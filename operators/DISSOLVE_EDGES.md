@@ -1,0 +1,1019 @@
+# Dissolve Edges
+
+This document describes the **dissolve-edges** operation in detail: the
+"remove every input edge and merge the two faces on either side of it
+into one" tool. It is the second member of the dissolve family. The
+first, [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md), introduced the
+**garbage-collect** post-pass that this operator reuses without
+re-defining; the **fan walk** of dissolve-verts §3.1 does *not* appear
+here — dissolve-edges merges face *pairs* one edge at a time, never
+fanning out from a single vert.
+
+Dissolve-edges, like dissolve-verts, is a *destructive selection-driven
+local merge*: a set of edges in, the same mesh minus those edges out,
+with each input edge replaced by a single merged face if it sat between
+two distinct faces. The set-input BMOP form adds two optional
+post-passes — `use_face_split` and `use_verts` — that change which
+*adjacent vertices* the operator also dissolves once the per-edge
+face-merges have run, and one numeric parameter — `angle_threshold` —
+that gates the vert dissolves on the dihedral angle around each
+candidate.
+
+The headline use of dissolve-edges is the **inverse of an edge cut**:
+selecting an interior edge between two triangles and dissolving it
+yields a quad, and selecting all the diagonals of a triangulated
+quad-mesh yields the original quad-mesh — provided `use_verts` is on
+and `angle_threshold` is wide. The same operator also handles the
+trivial cases (wire edges, boundary edges) by killing them outright.
+
+---
+
+## 1. Parameters
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `edges` | edge set | (required) | The input edges. Each is processed independently in iteration order. |
+| `use_verts` | bool | `false` | Post-pass: after the face-merges have run, dissolve any vertex that became an edge-pair (exactly two incident edges). Implements "remove these edges as if they were never inserted" — the inverse of a cut. See §5. |
+| `use_face_split` | bool | `false` | Pre-pass: before any face-merge happens, draw a diagonal across every n-gon corner whose owning vert would become an edge-pair after the merges. Mirrors the dissolve-verts `use_face_split` pre-pass in shape (see [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4). See §4. |
+| `angle_threshold` | float (radians) | `π` (≈ 180°) | Gates `use_verts`. A candidate vert is only collapsed if the blended dihedral angle around it is *strictly less* than `angle_threshold − ε`. At the default `π`, every edge-pair vert qualifies; at `0`, none do (and the operator additionally short-circuits the `use_verts` pass entirely). See §6. |
+
+The operator emits one output buffer: `region.out`, the set of merged
+faces produced by the per-edge `BM_faces_join_pair` calls. The output
+buffer is not strictly part of the algorithm — it is for the operator
+framework's selection-flush machinery — and downstream consumers may
+ignore it.
+
+The four parameter knobs interact:
+
+- `use_face_split` runs first, as a pre-pass, *before* any face-merge.
+- The per-edge face-merges run unconditionally over the input set.
+- `use_verts` runs last, as a post-pass, *after* every merge.
+- `angle_threshold` only matters when `use_verts == true` *and* the
+  threshold is meaningfully below π. At an angle below the epsilon
+  floor the operator forces `use_verts` off entirely.
+
+---
+
+## 2. The structural picture
+
+For a single input edge `e` between two distinct manifold faces `f_a`
+and `f_b` (i.e. the radial cycle of `e` has length 2), the surgery is:
+
+```
+   before:                              after:
+
+   +-------+-------+                    +---------------+
+   |       |       |                    |               |
+   |  f_a  e  f_b  |        -->         |    f_merged   |
+   |       |       |                    |               |
+   +-------+-------+                    +---------------+
+
+   2 faces sharing edge e                 1 face whose perimeter is the
+   in their radial cycle.                 union of f_a's and f_b's
+                                          perimeters, minus the two
+                                          corner loops that touched e.
+```
+
+The two faces `f_a` and `f_b` are merged into one face `f_merged` whose
+boundary is the union of the perimeters of `f_a` and `f_b` minus the
+two corner loops that touched `e`. The edge `e` and its two loops are
+deleted. The vertices of `e` (`v1` and `v2`) **survive** unless
+`use_verts` is on and the post-pass classifies them as edge-pair (see
+§5).
+
+For an input edge between an `n_a`-gon and an `n_b`-gon, the surgery
+yields:
+
+- **−1 edge** (`e` itself; the perimeter edges of both source faces
+  survive),
+- **−1 face** (the two faces merge into one; the merged face has
+  `n_a + n_b − 2` corners),
+- **0 vertices** under default parameters.
+
+Compared to dissolve-verts, the per-edge surgery is *strictly local*:
+it touches the two faces on either side of one edge, then moves on.
+There is no fan-walk because the input is the edge, not the vert; the
+"which faces participate" question is answered by the edge's radial
+cycle directly.
+
+For non-manifold, wire, or boundary edges, the picture changes — see
+§3 for the per-edge classification.
+
+---
+
+## 3. Pre-dissolve classification of an input edge
+
+Before the surgery happens, each input edge is classified by the shape
+of its incident topology. Unlike dissolve-verts (where the
+classification drives the *choice of Euler operator*), dissolve-edges'
+classification only drives *whether the per-edge merge runs at all*:
+the merge invoked is always `BM_faces_join_pair`, and it short-circuits
+silently when its preconditions (exactly two faces) aren't met.
+
+| Class | Condition on `e` | Outcome |
+|---|---|---|
+| **Wire** | Radial cycle empty (`e.l == None`, `BM_edge_is_wire(e)` true; see [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). | The operator's per-edge merge attempt fails the `BM_edge_loop_pair` test and is skipped. The edge survives phase 4 unless the GC sweep finds it wire-with-the-GC-bit-set (it won't be — wire edges in the input are not seeded with the GC bit because the bit is only seeded around face-pair edges; see §4.2). **Net: no-op for this edge.** |
+| **Boundary** | Radial cycle length 1 (`BM_edge_is_boundary(e)` true). | Same: the `BM_edge_loop_pair` test fails (only one loop, not a pair), the merge is skipped. **Net: no-op for this edge.** |
+| **Manifold face-pair** | Radial cycle length exactly 2; the two loops belong to two *distinct* faces (`BM_edge_face_pair(e, &fa, &fb)` returns true). | The headline case. `BM_faces_join_pair(bm, l_a, l_b)` is invoked; the two faces merge into one and `e` is killed. |
+| **Self-radial** | Radial cycle length 2, but both loops belong to the *same* face (e.g. a "fin" — an n-gon with two of its perimeter loops sharing the same edge). | `BM_edge_face_pair` returns false (it requires two *distinct* faces). The merge is skipped. **Net: no-op for this edge.** |
+| **Non-manifold (3 or more radial)** | Radial cycle length ≥ 3. | `BM_edge_face_pair` returns false. The merge is skipped. **Net: no-op for this edge.** |
+
+The dispatch table is intentionally permissive: anything that isn't a
+"two distinct faces flanking the edge" is silently skipped. The
+operator does **not** attempt to kill wire or boundary input edges
+directly. Callers who want "remove this edge unconditionally including
+wire and boundary edges" should use the lower-level edge-kill API.
+
+### 3.1 What "merge" actually means
+
+For the manifold face-pair case, `BM_faces_join_pair` performs the
+**JFKE** Euler operation
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4): the
+two loops sharing the edge are removed, the two faces' loop cycles are
+spliced into one, and one of the two original face headers is retained
+to become the merged face's identity. The first-passed loop's face is
+the survivor; this matters for per-face customdata.
+
+The merged face's *boundary* is the **symmetric difference** of the two
+source faces' boundaries: every edge that bounded either source face
+*except* `e` itself bounds the merged face exactly once.
+
+The shape of the surgery is the same as the per-edge step of
+dissolve-verts' phase 3 ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3),
+because dissolve-verts' fan-merge is decomposed into pairwise face
+joins around each spoke. Dissolve-edges performs just one such join per
+input edge; dissolve-verts performs `k` of them per input vert. The
+algorithmic difference is the *what is in the input set*, not the
+per-edge primitive.
+
+---
+
+## 4. The `use_face_split` pre-pass
+
+When the input set includes edges whose endpoints would become
+edge-pair verts *after* the merges (and `use_verts` is on), naively
+running the merges might widen the post-merge n-gon at the
+edge-pair-endpoint corners, just as dissolve-verts §4 describes for its
+own setting. `use_face_split` addresses this by triangulating those
+corners *before* any merge runs.
+
+### 4.1 What the pre-pass does
+
+The pre-pass operates over **vertices**, not edges. It runs in two
+sub-passes:
+
+1. **Mark candidate verts.** A vertex `v` is marked iff the count of
+   `v`'s incident edges that are *not* in the input set ("untagged
+   edges", where the input set is itself tagged) is at most 2. In other
+   words: after the input edges are dissolved, `v` would have ≤ 2
+   surviving edges — i.e. it would be an edge-pair (or less).
+
+2. **Diagonal-split around marked verts.** For every marked vert `v`
+   that is **not** already an edge-pair (i.e. currently has more than 2
+   incident edges, so the marking came from "many input edges meet at
+   v" rather than from `v` already being a corner), and for every face
+   `f` incident at `v` whose corner count is `> 3`, draw the diagonal
+   `(prev_corner_of_v, next_corner_of_v)` provided **neither** of
+   `prev_corner_of_v` and `next_corner_of_v` is itself a marked vert.
+   This uses the same internal `bm_face_split` helper that
+   dissolve-verts' `use_face_split` uses (see
+   [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4.1) — same code path,
+   different marking criterion.
+
+The diagonal split slices each surrounding n-gon into a triangle
+containing `v` plus an `(n−1)`-gon containing the rest of `f`'s
+perimeter. After the pre-pass, every marked vert sits at a fan of
+triangles instead of a fan of n-gons.
+
+### 4.2 Why a *vert* pre-pass for an *edge* operator
+
+The slicing has to happen *around the vert that will become an
+edge-pair*, not *around the edge being dissolved*. The vert is the
+geometric centre of the widening — the merged face's boundary at `v`
+sweeps through whatever corners of the surrounding faces touched `v`.
+Slicing those n-gons at `v`'s corner cuts the touching corners off into
+small triangles that the face-merge can sweep through cleanly; the rest
+of each source face survives as an `(n−1)`-gon.
+
+The result, after the full operator runs (merges + `use_verts`
+collapses), is that the merged face's corner count is bounded by `2k`
+per dissolved vert rather than `sum(n_i) − 2k`, where `k` is the
+number of incident dissolved edges at the vert. This is the same
+arithmetic as dissolve-verts §4.2, applied to the edge-driven setting.
+
+### 4.3 Interaction with input-edge tagging
+
+The pre-pass needs to know which edges are in the input set to compute
+each vert's "untagged edge count". To this end, when `use_face_split`
+(or `use_verts`) is set, the operator tags every input edge with
+`EDGE_TAG` up front, *before* the pre-pass runs. The tagging is
+internal — the operator's input set is the source of truth — and the
+tag is cleared by the BMOP framework once the operator finishes.
+
+### 4.4 When the pre-pass is a no-op
+
+The pre-pass does nothing in any of these situations:
+
+- `use_face_split` is `false` (the flag was never set on the operator).
+- `use_face_split` is `true` but no vert in the mesh has ≤ 2 untagged
+  edges (no candidate verts to slice around).
+- Every candidate vert is already an edge-pair (the "more than 2
+  incident edges" pre-condition fails — there's nothing to slice).
+- Every triangle-only fan around a candidate vert is already triangles
+  (the "corner count > 3" pre-condition fails — there's no n-gon
+  diagonal to draw).
+
+In particular, on a fully-triangulated mesh, `use_face_split` has no
+effect because every face is already a triangle.
+
+---
+
+## 5. The `use_verts` post-pass
+
+After the per-edge face-merges have run, some vertices that *used to*
+have ≥ 3 incident edges may now have exactly 2. These are the
+"would-have-been-removed-too" verts: in the inverse-of-a-cut workflow,
+the user wants the dissolve to also remove the verts that the original
+edge-insertion brought in.
+
+`use_verts` does this in three sub-passes:
+
+1. **Mark candidates** (pre-merge — see §6.1 for the full ordering).
+   The dispatch is deliberately *not* "every now-edge-pair vert
+   collapses". It is a more selective set of rules that handle several
+   common edge-selection patterns (mid-chain dissolves, T-junctions,
+   crossing-loop-cut dissolves, corner-incidental-touch leave-faces).
+   The complete predicate is described in §5.1.
+
+2. **Angle-test surviving candidates** (post-merge). For each marked
+   candidate that is *still* an edge-pair after the merges, blend the
+   raw edge-pair angle with the dihedral angle around the vert's
+   normal (§5.2). Compare to `angle_threshold − ε`. If the angle is
+   smaller than the threshold, the vert remains marked; otherwise it
+   is unmarked and survives.
+
+3. **Collapse marked candidates** (post-merge). Run
+   `BM_vert_collapse_edge` on every vert still marked. Each collapse
+   merges the two incident edges into one, removes the vert, and
+   updates the surrounding face's loop cycle to skip that corner.
+
+The three sub-passes correspond to the three "would I dissolve this
+vert?" questions: *intent* (which verts does the caller mean?), *shape*
+(is the vert smooth enough across the dissolved edge?), and *surgery*
+(do the actual collapses).
+
+### 5.1 Candidate-marking rules (the intent layer)
+
+For each input edge `e` with two distinct adjacent faces `f_a`, `f_b`
+(other edges are skipped, since they're not getting merged), and for
+each of `e`'s two endpoints `v_edge`:
+
+- **Skip the triangle-to-quad anti-degeneration guard.** If both
+  `f_a.len == 3` and `f_b.len == 3` (the merge produces a quad from
+  two triangles) AND `v_edge` has exactly one tagged edge in total (the
+  edge `e` is the only one of `v_edge`'s edges in the input set), skip
+  marking `v_edge`. Rationale: collapsing the corner would shrink the
+  freshly-merged quad back to a triangle (or worse, a wire), undoing
+  the merge's "join two triangles into a quad" result. This guard is
+  *not* applied when `use_face_split` is also on, because the
+  pre-triangulation may have produced triangle pairs that genuinely
+  should collapse.
+
+- **Walk to chain end.** If `v_edge` is already an edge-pair (two
+  incident edges, both presumably in some chain through the mesh),
+  walk along the chain — repeatedly following `BM_DISK_EDGE_NEXT` —
+  until reaching a vertex that has more than 2 incident edges. That
+  end-of-chain vertex becomes the marking candidate instead of
+  `v_edge`. Rationale: when the user selects a chain of edges
+  (e.g. a loop cut), the entire chain's collapses are unambiguously
+  determined by what happens at the chain's *termini*. Marking only
+  the chain-endpoint, not the mid-chain verts, avoids double-work and
+  prevents intermediate verts from being individually angle-tested.
+
+- **T-junction / incidental-touch test.** If `v_edge` touches an
+  *unselected* face (a face none of whose three perimeter edges at
+  `v_edge` are in the input set), AND `v_edge` has more than one
+  tagged edge in total, skip marking `v_edge`. Rationale: this is the
+  "selected edges incidentally pass through a corner of an unselected
+  face" pattern — the user did not intend to alter the unselected
+  face, and dissolving `v_edge` would alter it (the face would lose
+  one corner). The "more than one tagged edge" carve-out preserves
+  the T-junction case where only one selected edge ends at `v_edge`,
+  the canonical pattern for "the selected dissolve ends at a T on a
+  loop cut, dissolve the T-junction vert too".
+
+- **Otherwise:** mark the candidate vert (the post-merge angle test
+  in §5.2 decides whether the collapse actually happens).
+
+The marking is recorded on the vert itself; both ends of every input
+edge are tested independently, so a vert can be marked from any of
+the input edges that touch it.
+
+### 5.2 The blended edge-pair angle (the shape layer)
+
+After every merge has run, the operator visits each candidate vert
+that is *still* an edge-pair (the merges may have demoted some
+candidates back below "edge-pair" — e.g. if a triangle-anti-degenerate
+neighbour collapsed the surrounding face away). The angle test:
+
+Let `v` be the candidate, `e_0`, `e_1` its two incident edges, and
+`v_a` = other endpoint of `e_0`, `v_b` = other endpoint of `e_1`.
+
+- **Raw edge-pair angle:** `α_raw = π − ∠(v_a, v, v_b)`, the
+  supplement of the corner angle. For a perfectly straight chain
+  (`v_a`, `v`, `v_b` collinear), `α_raw = 0`. For a 90° corner,
+  `α_raw = π/2`.
+
+- **Normal-axis angle:** if `e_0` (or `e_1` — pick `v.e`) has exactly
+  two adjacent faces, compute `α_normal = π − ∠axis(v_a, v, v_b,
+  v.no)`, the corner angle measured around the vertex normal. This
+  treats `v.no` as the axis of rotation and projects the two
+  edge-directions into the perpendicular plane before measuring the
+  angle. For a flat-fold vert, `α_normal == α_raw`; for a vert at a
+  sharp dihedral, `α_normal < α_raw` because the projection foreshortens
+  the corner.
+
+- **Raw-blend factor:** `r = clamp(−dot(no_a, no_b), 0, 1)`, where
+  `no_a` and `no_b` are the normals of the two faces flanking
+  `v.e`. For coplanar / shallow dihedrals, `dot == 1` (faces face the
+  same way) so `r == 0`. For fold-back / sharp dihedrals where
+  `dot ≤ 0`, `r > 0`, ramping toward 1 as the faces fold past
+  90°. (`r` saturates at 1 when the dihedral is 180° — the
+  faces face exactly opposite directions.)
+
+- **Final blended angle:** `α = lerp(α_raw, α_normal, r) = α_raw + r ·
+  (α_normal − α_raw)`. Note the lerp direction: at flat dihedrals
+  (`r == 0`) the result is the raw angle; at fold-back dihedrals
+  (`r == 1`) the result is the normal-axis angle. The normal-axis
+  angle is more *intuitive* in flat / shallow-fold cases (it correctly
+  reports a straight chain as "0°" even if the chain is on a slight
+  curve), but at sharp dihedrals the projection-into-the-normal plane
+  becomes ill-conditioned (the normal points nearly edge-on to the
+  faces) and the raw angle is more reliable. The lerp pivots smoothly
+  between the two.
+
+The candidate is collapsed iff `α < angle_threshold − ε`, with `ε ≈
+RAD2DEG(0.0001)` worth of float-noise slack. At the default
+`angle_threshold = π`, this is `α < π − ε`, which every finite
+edge-pair angle satisfies — so every candidate vert collapses. At
+`angle_threshold = 0`, the operator additionally short-circuits the
+whole `use_verts` pass (see §1) and no candidate is even marked.
+
+If the candidate `v` was reached via the chain-walk in §5.1 (i.e. it is
+in a chain of selected edges), the angle test is **skipped**: such
+verts are always collapsed regardless of `angle_threshold`. This
+preserves the canonical "selected chain dissolves entirely" behaviour.
+
+### 5.3 The collapse surgery (the surgery layer)
+
+For each candidate vert that survived the marking + angle test, the
+operator invokes `BM_vert_collapse_edge` (specifically, the
+hidden-flag-aware wrapper that merges the two edges' BM_ELEM_HIDDEN
+bits before the call). The surgery is the same as the edge-pair branch
+of dissolve-verts ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §3 row 3 +
+§6.4): the two incident edges merge into one, the vert is killed, and
+the two faces on either side of the original pair (now the same merged
+face from the §3 surgery) each lose one corner.
+
+The collapse pass is a single iteration of the mesh; it re-tests
+`BM_vert_is_edge_pair` per vert (a previous collapse may have demoted a
+neighbour out of edge-pair status, in which case the neighbour is
+silently skipped). The pass does **not** loop until convergence — only
+verts marked in §5.1 are candidates.
+
+### 5.4 Cross-link to dissolve-verts §6.4
+
+The collapse step is exactly the same Euler operation
+(`BM_vert_collapse_edge`) and the same "re-test edge-pair before
+calling" guard that dissolve-verts uses in its phase 4. The shared
+infrastructure here is *just the surgical primitive* —
+dissolve-edges' candidate selection is fundamentally different
+(input-edge-driven with chain-walk and T-junction logic), and the two
+operators do not share a marking pass.
+
+---
+
+## 6. Topology surgery
+
+The operator runs in five phases. The phases are sequenced so that
+predicates evaluated in earlier phases see the pre-modification
+topology while later phases consume the marks.
+
+### 6.1 Phase 1 — tag inputs and seed the garbage-collect bits
+
+For every input edge `e`:
+
+- If `use_face_split` or `use_verts` is set, mark `e` with
+  `EDGE_TAG`. (This is the tag the pre- and post-passes use to
+  detect "is this edge in the input set?".)
+- Detect whether either endpoint of `e` is an edge-pair (`v1.is_edge_pair`
+  OR `v2.is_edge_pair`). If so, mark `e` with `EDGE_CHAIN` — this
+  edge is part of a chain through edge-pair midpoints.
+- If `e` has exactly two adjacent faces (`BM_edge_face_pair` returns
+  true), walk both face perimeters and mark every loop's vert and
+  edge with the **garbage-collect bit** (`VERT_ISGC`, `EDGE_ISGC`).
+  Same role as the GC bit in dissolve-verts
+  ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.1): the marked elements
+  are candidates for the post-merge cleanup pass.
+- If both `use_verts` and `EDGE_CHAIN` are set on `e`, walk both ends
+  of `e`'s chain (via `BM_DISK_EDGE_NEXT` on each endpoint) and tag
+  every edge along the chain with `EDGE_TAG` too. This extends the
+  "input set" to include the unselected chain edges that will dissolve
+  *as a consequence* of the selected edge's removal — so the candidate
+  count in §4.1 sees them.
+
+Wire and boundary edges in the input set are still iterated, but they
+don't pass the `BM_edge_face_pair` test, so they neither receive the
+GC seed nor (under `use_verts`) extend the chain. They simply pass
+through phase 1 without effect.
+
+### 6.2 Phase 2 — mark `use_verts` candidates (if on)
+
+Per the rules in §5.1, for every input edge with two adjacent faces,
+and for each of its two endpoints, mark the endpoint (or its
+chain-end equivalent) with `VERT_MARK` unless one of the skip rules
+applies.
+
+This phase exists *before* the merges run so the predicates ("does
+this vert have N tagged edges?", "does it touch an unselected face?")
+evaluate against the pre-merge topology. The merges in §6.4 *would*
+change these predicates' answers; the snapshot-before-action pattern
+is the same as dissolve-verts §6.2.
+
+### 6.3 Phase 3 — `use_face_split` pre-pass (if on)
+
+Per the rules in §4.1, mark every vert in the mesh whose count of
+*untagged* incident edges is ≤ 2 (the `VERT_TAG` marker, separate
+from the `VERT_MARK` of §6.2 and `VERT_ISGC` of §6.1). Then run the
+`bm_face_split` helper across the marked set, drawing diagonals
+across the n-gons around each marked vert.
+
+This phase is independent of phase 2 — neither affects the other's
+markers. Both phases produce per-vert marks that subsequent phases
+consume, but their marker bits are distinct.
+
+### 6.4 Phase 4 — per-edge face-merges
+
+For every input edge `e`:
+
+- Test `BM_edge_loop_pair(e, &l_a, &l_b)`. If true (the edge has
+  exactly two adjacent loops belonging to two distinct faces), call
+  `BM_faces_join_pair(bm, l_a, l_b, do_del=false, r_double=null)`.
+  The two faces merge into one; the edge and its two loops are
+  destroyed; the merged face's loop cycle picks up the corners from
+  both source faces (minus the corners that touched `e`).
+- If `BM_edge_loop_pair` returns false (wire, boundary, self-radial,
+  or non-manifold per §3), the merge call is skipped silently.
+
+The `do_del=false` flag passed to `BM_faces_join_pair` tells the
+primitive *not* to garbage-collect the orphaned edges itself —
+the operator does its own GC sweep in phase 5 (§6.5) so the bit
+flags from phase 1 stay coherent.
+
+Per-edge dispatch ordering: the input set is iterated by the BMOP
+slot's own ordering (typically insertion order). Order-dependence is
+discussed in §8.
+
+### 6.5 Phase 5 — garbage collect + `use_verts` collapses
+
+The cleanup pass runs in three sub-steps, in this order:
+
+1. **GC orphaned edges.** Iterate every edge in the mesh; if it has
+   the `EDGE_ISGC` bit AND its radial cycle is now empty (`e.l ==
+   None`), kill it. This sweeps away the interior edges of any
+   "fin"-like configuration that became wire after a face-merge,
+   plus any other edge that lost both of its adjacent loops as a
+   side-effect.
+
+2. **GC orphaned verts.** Iterate every vert; if it has the
+   `VERT_ISGC` bit AND `v.e == None` (no incident edges), kill it.
+   This sweeps away any vert whose surrounding topology fully
+   evaporated.
+
+3. **`use_verts` post-pass.** Per §5, iterate the `VERT_MARK`-marked
+   verts. For each: re-test `BM_vert_is_edge_pair`; skip if false
+   (the merges may have demoted it). If the vert reached the marker
+   via the chain-walk of §5.1 (i.e. is in an EDGE_CHAIN), skip the
+   angle test and collapse directly. Otherwise compute the blended
+   angle (§5.2); skip if the angle is ≥ `angle_threshold − ε`.
+   Collapse the surviving candidates.
+
+The two-pass-then-collapse sequencing matters: each collapse changes
+the topology around its neighbour candidates (a vert's two incident
+edges merge, the neighbour now has the merged edge as one of its
+incident edges, the neighbour's `is_edge_pair` predicate is unchanged
+but the angle around it shifts as the edge direction changes). The
+operator does not re-evaluate the angle test for previously-skipped
+candidates; the angle is sampled once per candidate, in the order the
+mesh-iteration emits them.
+
+The first two sub-steps (GC sweeps) cannot trigger the `use_verts`
+pass — they only kill orphaned elements, never collapse edge-pairs.
+The collapses in sub-step 3 may strand more verts (each collapse
+removes one vert and one edge from the mesh, but the surviving edge
+may have an endpoint that was *also* a candidate, in which case the
+candidate is re-checked and may now be skipped). The pass does
+**not** loop back to the GC sweeps after a collapse — any
+collapse-orphaned wire edges or isolated verts that survive sub-step 3
+are left in the mesh. (In practice, collapses don't orphan such
+elements directly; they only ever merge two edges into one and
+remove one vert. The GC sweeps in 1–2 are sufficient.)
+
+---
+
+## 7. Per-classification outcome summary
+
+For each of the five edge classes (§3), the post-surgery state of an
+input edge under default parameters:
+
+| Edge class | Surgery used | Mesh delta |
+|---|---|---|
+| Wire (radial = 0) | None — phase 4 short-circuits on `BM_edge_loop_pair` failure; no GC seed in phase 1 either. | No change. Wire edges in the input survive. |
+| Boundary (radial = 1) | None — phase 4 short-circuits on `BM_edge_loop_pair` failure. | No change. Boundary edges in the input survive. |
+| Manifold face-pair (radial = 2, distinct faces) | Phase 4 `BM_faces_join_pair`. | `−1 E`, `−1 F`. Endpoints of `e` survive (unless `use_verts` collapses them in phase 5). |
+| Self-radial (radial = 2, same face) | None — `BM_edge_face_pair` returns false. | No change. |
+| Non-manifold (radial ≥ 3) | None — `BM_edge_face_pair` returns false. | No change. |
+
+With `use_verts = true` and `angle_threshold = π`, the manifold-pair
+row additionally collapses every now-edge-pair endpoint of `e` (per
+§5.1's filters): each collapse is `−1 V`, `−1 E`. For the canonical
+"two triangles joined into a quad" case (both endpoints become 2-valent
+but the anti-degeneration guard fires at both, so neither collapses;
+see §5.1), the net change remains `−1 E, −1 F`.
+
+With `use_verts = true` and `use_face_split = true`, the
+pre-triangulation runs at corners around the candidate verts, adding
+diagonal edges. Each diagonal is `+1 E`, `+0 V`, `+1 F`. The post-merge
+state then has more (smaller) merged faces, and the post-collapse state
+matches the expected "inverse of a triangulated quad-cut" topology.
+
+For wire and boundary edges, no parameter changes the outcome —
+they are always no-ops. Callers who want to also kill wire / boundary
+edges as part of a dissolve workflow should compose dissolve-edges
+with explicit `BM_edge_kill` calls (or use a different operator).
+
+---
+
+## 8. Edge cases
+
+Cases worth calling out:
+
+- **Empty `edges` input.** The operator does nothing. No phases
+  observe any input. The output `region.out` is empty.
+
+- **Single input edge between two distinct faces.** The headline
+  case: two faces merge into one, the edge dies, the endpoints
+  survive. With `use_verts=false` and default parameters, this is
+  the "remove this edge as a face boundary" operation in its purest
+  form.
+
+- **Two adjacent input edges sharing a vert.** Each edge merges
+  *its* two faces; the surgeries are partially independent. If both
+  merges succeed, the two source-face pairs become two merged faces,
+  and the shared endpoint vert now has fewer incident edges. With
+  `use_verts=true`, the shared endpoint may become a candidate
+  (or be filtered out by §5.1's chain-walk or T-junction rules).
+
+- **A chain of input edges (each shares an endpoint with the next).**
+  The phase 4 merges run one at a time. The first merge reduces the
+  number of faces by one and may reshape the chain's mid-vert's
+  topology. The second merge then runs on the *post-first-merge*
+  topology — and because `BM_edge_loop_pair` is re-tested, it may
+  now apply to a different face pair than naive analysis would
+  predict. In practice the chain dissolves cleanly: each merge consumes
+  one edge and one face from the chain, and the final state has the
+  chain replaced by one big merged face. With `use_verts=true`, the
+  chain's interior verts (each now edge-pair) collapse, leaving
+  exactly the two terminal verts of the chain.
+
+- **Two input edges that bound the same pair of faces** (e.g. a
+  triangle pair sharing two edges — a degenerate non-simple polygon).
+  The first merge over either edge joins the two faces. The second
+  merge then finds the now-single merged face on both sides of its
+  edge — i.e. the edge is now self-radial — and `BM_edge_face_pair`
+  returns false. The merge for the second edge is silently skipped.
+  The second edge survives as an interior wire-on-the-merged-face
+  edge unless it had the GC bit set, in which case phase 5's GC sweep
+  removes it.
+
+- **Input edge between an n-gon and a triangle (n ≥ 4).** The merge
+  produces an `(n + 1)`-gon (n - 1 + 3 - 2 = n + 0 corners; wait —
+  let me recount: source corners are `n` + `3`; subtract the 2 corners
+  that touched the shared edge — one corner from each face — so the
+  merged face has `n + 3 − 2 = n + 1` corners). Yes — `n + 1`
+  corners. With `use_verts=true` and `use_face_split=false`, the
+  triangle's "far" corner stays untouched (it didn't touch the
+  dissolved edge and isn't an edge-pair); the n-gon's far corners
+  also stay untouched. Only the *two endpoints of the dissolved
+  edge* are candidates, and the anti-degeneration guard does *not*
+  fire here (the n-gon-side endpoint is not in a "two triangles into
+  a quad" scenario), so they collapse if angle-threshold permits.
+
+- **Input edge connecting two faces with very different vert
+  counts** (e.g. a 3-gon and an 8-gon). The merge produces a 9-gon.
+  No special handling — n-gon merges work uniformly.
+
+- **Input edge in a "fin"** (two perimeter loops of the same face
+  share an edge). Self-radial: `BM_edge_face_pair` returns false; the
+  merge is skipped. Net: no-op for this edge.
+
+- **Input edge in a non-manifold configuration** (radial ≥ 3).
+  `BM_edge_face_pair` returns false; the merge is skipped. The
+  operator does **not** attempt any per-pair partial dissolve; the
+  edge survives. This is the same "no-op" policy dissolve-verts uses
+  for non-manifold input verts ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md)
+  §3, row 5).
+
+- **An entire closed loop of input edges**, e.g. the four edges of
+  one face of a cube. The four merges run; after the first merge,
+  two cube faces are joined; the second merge joins another pair;
+  and so on. The final state depends on the iteration order of the
+  edges: in some orderings two of the merges produce edges that
+  become self-radial (the merged face touches itself across the edge)
+  and are no-ops; in other orderings the entire cube collapses to a
+  single face. The operator does not specifically handle this case;
+  it's "garbage in, garbage out". A/B testing in this scenario must
+  match BMesh's iteration order to be deterministic.
+
+- **`use_verts = true`, `angle_threshold = 0.0`.** The operator
+  evaluates the special case `angle_threshold > angle_epsilon` and
+  **forces `use_verts = false`**. The post-pass is entirely
+  short-circuited. No vert is marked, no angle is computed, no
+  collapse happens. This is a deliberate fast-path for "I only want
+  to dissolve the edges, never the verts".
+
+- **`use_verts = true`, `angle_threshold = 0.001` (just above the
+  epsilon floor).** `use_verts` is *not* forced off, but the angle
+  test will reject every non-perfectly-straight edge-pair vert. Only
+  candidates with `α < 0.001 − ε ≈ 0` survive, i.e. only
+  exactly-straight chains. Useful for "only dissolve verts that are
+  on a perfectly straight line".
+
+- **`use_verts = true`, `angle_threshold = π` (default).** Every
+  edge-pair candidate satisfies `α < π − ε`. Every marked candidate
+  (per §5.1) is collapsed. This is the canonical "inverse of an edge
+  cut" parameter set.
+
+- **A chain candidate whose chain crosses an EDGE_CHAIN that's
+  already been walked** (e.g. two intersecting selection chains).
+  `bmo_find_end_of_chain` returns null when it encounters an
+  already-tagged edge mid-walk; the candidate vert is then skipped
+  with no marking. Avoids double-marking and avoids degenerate
+  re-walks. The user's selection is allowed to be self-intersecting
+  but the operator only acts on each chain's terminal vert once.
+
+- **A vert that's both `VERT_MARK`ed (for collapse) and `VERT_ISGC`ed
+  (for orphan-vert sweep).** The orphan sweep runs first (sub-step 2
+  of phase 5); if the vert is by then isolated (`v.e == None`), it
+  is killed by the orphan sweep and the collapse pass never sees it.
+  If it still has edges, the orphan sweep skips it (its `v.e` is
+  non-null) and the collapse pass handles it. The two cleanup paths
+  do not conflict.
+
+- **Customdata on the merged face.** `BM_faces_join_pair`'s identity
+  rule (first-passed loop's face wins) determines which source face's
+  per-face customdata survives. The two source faces' per-loop
+  customdata for the surviving loops is unchanged; only the two
+  loops that touched the dissolved edge are removed (and their
+  customdata freed). Pinning the per-face customdata identity in an
+  A/B test requires per-face attributes set distinctly on the two
+  source faces.
+
+- **Customdata on the surviving edge after a `use_verts` collapse.**
+  `BM_vert_collapse_edge` merges the two incident edges' customdata
+  per the collapse primitive's rule (the kept side's edge keeps its
+  identity and customdata). Pinning this requires per-edge customdata
+  on the source edges. Same caveat as dissolve-verts §11.
+
+---
+
+## 9. Implementation pseudocode
+
+A whole-of-operator outline. The five-phase structure is the same as
+§6, with the pre-/post-passes injected at the right phases.
+
+```rust
+fn dissolve_edges(mesh: &mut Mesh, params: DissolveEdgesParams) {
+    let edges: Vec<EdgeRef> = params.edges.iter().collect();
+
+    let angle_eps = (0.0001_f32).to_degrees().to_radians();
+    let use_verts = params.use_verts && params.angle_threshold > angle_eps;
+    let dissolve_all = params.angle_threshold > (PI - angle_eps);
+    let use_face_split = params.use_face_split;
+
+    // §6.1 — Phase 1: tag inputs, seed GC bits, mark chain edges.
+    if use_face_split || use_verts {
+        for &e in &edges {
+            mark_edge_tag(mesh, e);
+        }
+    }
+    for &e in &edges {
+        if is_edge_pair_vert(mesh, e.v1) || is_edge_pair_vert(mesh, e.v2) {
+            mark_edge_chain(mesh, e);
+        }
+        if let Some((f_a, f_b)) = edge_face_pair(mesh, e) {
+            for f in [f_a, f_b] {
+                for l in loops_of_face(mesh, f) {
+                    mark_vert_isgc(mesh, vertex_of(l));
+                    mark_edge_isgc(mesh, edge_of(l));
+                }
+            }
+            if use_verts && is_edge_chain(mesh, e) {
+                walk_chain_and_tag(mesh, e, e.v1, EDGE_TAG);
+                walk_chain_and_tag(mesh, e, e.v2, EDGE_TAG);
+            }
+        }
+    }
+
+    // §6.2 — Phase 2: mark `use_verts` candidates (§5.1 rules).
+    if use_verts {
+        for &e in &edges {
+            let Some((f_a, f_b)) = edge_face_pair(mesh, e) else { continue };
+            for v_edge in [e.v1, e.v2] {
+                // Triangle-to-quad anti-degeneration guard.
+                if face_corner_count(mesh, f_a) == 3
+                    && face_corner_count(mesh, f_b) == 3
+                    && tagged_edges_count_at_most(mesh, v_edge, EDGE_TAG, 2) == 1
+                    && !use_face_split
+                {
+                    continue;
+                }
+                let v_target = if is_edge_pair_vert(mesh, v_edge) {
+                    match find_end_of_chain(mesh, e, v_edge, EDGE_CHAIN) {
+                        Some(v) => v,
+                        None => continue,
+                    }
+                } else {
+                    v_edge
+                };
+                if vert_touches_unselected_face(mesh, v_target, EDGE_TAG)
+                    && tagged_edges_count_at_most(mesh, v_target, EDGE_TAG, 2) != 1
+                {
+                    continue;
+                }
+                mark_vert_mark(mesh, v_target);
+            }
+        }
+    }
+
+    // §6.3 — Phase 3: `use_face_split` pre-pass.
+    if use_face_split {
+        for v in iter_all_verts(mesh) {
+            let untag = edges_of_vert(mesh, v)
+                .filter(|&e| !is_edge_tag(mesh, e))
+                .count();
+            if untag <= 2 {
+                mark_vert_tag(mesh, v);
+            }
+        }
+        face_split_pre_pass(mesh, VERT_TAG, /* delete_edges = */ false);
+    }
+
+    // §6.4 — Phase 4: per-edge face merges.
+    for &e in &edges {
+        if let Some((l_a, l_b)) = edge_loop_pair(mesh, e) {
+            let _ = faces_join_pair(mesh, l_a, l_b, /* do_del = */ false);
+        }
+    }
+
+    // §6.5 — Phase 5: GC + `use_verts` collapses.
+    for e in iter_all_edges(mesh).collect::<Vec<_>>() {
+        if is_edge_isgc(mesh, e) && radial_is_empty(mesh, e) {
+            kill_edge(mesh, e);
+        }
+    }
+    for v in iter_all_verts(mesh).collect::<Vec<_>>() {
+        if is_vert_isgc(mesh, v) && edge_count(mesh, v) == 0 {
+            kill_vert(mesh, v);
+        }
+    }
+    if use_verts {
+        // Two-pass collapse: angle-test first (without modifying the mesh),
+        // then collapse, so each angle test sees the post-merge geometry.
+        let mut to_collapse = Vec::new();
+        for v in iter_all_verts(mesh) {
+            if !is_vert_mark(mesh, v) { continue; }
+            if !is_edge_pair_vert(mesh, v) { continue; }
+            if dissolve_all || is_in_chain(mesh, v) {
+                to_collapse.push(v);
+                continue;
+            }
+            let angle = blended_edge_pair_angle(mesh, v);
+            if angle < params.angle_threshold - angle_eps {
+                to_collapse.push(v);
+            }
+        }
+        for v in to_collapse {
+            if !is_edge_pair_vert(mesh, v) { continue; } // re-check; may have shifted
+            let _ = vert_collapse_edge_and_merge_hidden(mesh, v);
+        }
+    }
+}
+```
+
+The Euler-operator inventory the algorithm uses (per
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8):
+
+- **JFKE** (`BM_faces_join_pair`) — for the per-edge face-merge in
+  phase 4.
+- **SFME** (`BM_face_split`) — for the n-gon corner diagonal in the
+  `use_face_split` pre-pass (the same `bm_face_split` helper
+  dissolve-verts uses; see [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4
+  and §6.5).
+- **JVKE** / **edge collapse** (`BM_vert_collapse_edge`) — for the
+  `use_verts` post-pass collapses.
+- **Vertex kill** / **edge kill** — for the GC sweeps at the start of
+  phase 5.
+
+No SEMV, no loop-reverse, no edge-separate, no vertex-separate calls
+are needed.
+
+---
+
+## 10. Complexity
+
+For a single input edge `e` between two faces with corner counts `n_a`
+and `n_b`, the per-edge cost is:
+
+- Phase 1 (tagging + GC seed): O(`n_a + n_b`).
+- Phase 2 (`use_verts` candidate marking): O(1 + chain walk). The
+  chain walk is O(chain length), bounded by the worst-case mesh
+  diameter through edge-pair midpoints but typically small.
+- Phase 3 (`use_face_split`): O(faces incident at each candidate vert
+  × that face's corner count). For a candidate vert with `k`
+  surrounding faces totalling `C` corners, O(`C`).
+- Phase 4 (per-edge merge): `BM_faces_join_pair` is O(`n_a + n_b`)
+  for the loop-cycle splice + customdata copy.
+- Phase 5: O(touched mesh) — each GC sweep iterates every flagged
+  edge / vert, bounded by the union of seeds from phase 1.
+
+Per-edge: O(`n_a + n_b + chain length`).
+
+For the operator as a whole over an `edges` input of size `E` with
+total edge-flanking-corner count `C_total`:
+
+- Phase 1 + 2 each scan the input once: O(`E + total chain length`).
+- Phase 3 scans every vert in the mesh: O(`V_mesh`) — note this is
+  one of the few non-input-bounded scans the dissolve family does.
+- Phase 4 scans the input once: O(`E + C_total`) on the merges.
+- Phase 5 scans every edge and every vert in the mesh: O(`V_mesh +
+  E_mesh`). Plus O(`marked candidates`) for the collapse pass.
+
+Total: O(`V_mesh + E_mesh + C_total`) in the worst case (the
+mesh-wide scans in phase 3 and phase 5 dominate). On a sparse input
+relative to the mesh, the constant is small but the scans are still
+linear in the mesh. There is no `O(E²)` or `O(E × diameter)` worst
+case provided the chain walks terminate (they do — each chain edge
+is walked at most twice, once per end).
+
+The persistent allocations are just the input edge buffer, the BMOP
+flag-bit layer (one bit per relevant element kind), and the
+candidate-vert collapse buffer for sub-pass 5.3 (size bounded by the
+mesh vert count).
+
+---
+
+## 11. Equivalence and testing
+
+Two dissolve-edges implementations are considered compatible if, for
+every operator-parameter tuple and every input mesh, the
+post-dissolve meshes are **isomorphic per
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+
+- **Customdata identity on merged faces.** The first-passed loop's
+  face wins per `BM_faces_join_pair`. The iteration order of the
+  input edge set determines which loop is "first", so both
+  implementations must walk the input set in matching order.
+- **Customdata identity on collapsed-edge survivors** (`use_verts`).
+  Same rule as dissolve-verts §11; pinning requires per-edge
+  customdata on the source edges.
+- **Order of operations on chains.** The two-stage angle-test +
+  collapse (§5.3 + §6.5 sub-step 3) sample the angle once per
+  candidate; the per-candidate ordering matters for chains where one
+  collapse's geometry change feeds the next candidate's angle (it
+  doesn't, in BMesh's current implementation, because angles are
+  sampled all-at-once, then collapses run all-at-once). Both A/B
+  sides must follow this snapshot-then-act discipline.
+- **Order of the `region.out` buffer.** The output buffer's
+  enumeration order tracks the input set's iteration order through
+  phase 4. Implementations that re-order the input internally will
+  emit `region.out` in a different order, which the canonical
+  comparison ignores (set-equality, not list-equality).
+
+Strong A/B cases to cover (building on the fixtures in
+`bmesh-compat-tests/src/fixtures.rs`):
+
+- **Single interior edge between two quads.** A 3x3 vertex grid: pick
+  the shared edge between two adjacent quads. Default parameters.
+  The two quads merge into a hexagon; the edge and its two loops are
+  killed; no verts change. Pins the headline manifold-pair surgery.
+
+- **Edge between two triangles producing a quad.** A triangulated
+  quad fixture: pick the diagonal. Default parameters. The two
+  triangles merge into a quad; the verts' valences are unchanged at
+  this point. Pins the "inverse of a triangulate" base case (without
+  the `use_verts` collapse).
+
+- **Edge between two triangles, `use_verts = true`.** Same fixture
+  as above, with `use_verts` on and a wide angle threshold. The
+  merge produces a quad; the anti-degeneration guard fires at both
+  endpoints (each endpoint has exactly one tagged edge `e`, both
+  faces are triangles), so neither endpoint collapses. The result
+  is identical to the `use_verts = false` case for this single-edge
+  input — pins the anti-degeneration guard.
+
+- **Wire edge in input.** A mesh with one wire edge plus some
+  faces; the input is just the wire edge. The merge is skipped (no
+  face pair). The wire edge survives. Pins the wire no-op branch.
+
+- **Boundary edge in input.** A single triangle; the input is one
+  of its boundary edges. The merge is skipped (only one adjacent
+  face). The boundary edge survives. Pins the boundary no-op branch.
+
+- **Chain of three collinear edges, `use_verts = true`.** Three edges
+  along a straight line through a quad-grid where each interior
+  vert is currently 4-valence (intersection of two grid lines). The
+  three edges merge their respective face pairs (one merge per
+  edge); the two interior verts then become edge-pair candidates;
+  their blended angle is approximately 0 (the chain is straight);
+  both collapse. The post-state has three quads merged into a
+  longer rectangle and the two interior verts removed. Pins both
+  the per-edge merge dispatch and the `use_verts` chain-collapse
+  logic.
+
+- **Chain of edges with a sharp dihedral mid-chain, narrow
+  `angle_threshold`.** Same chain, but a vert of the chain sits at
+  a fold-back angle. With `angle_threshold` set just below the
+  blended angle, that vert is *not* collapsed; the surrounding
+  verts (with smaller angles) are. Pins the angle test (§5.2).
+
+- **`angle_threshold = 0`, `use_verts = true`.** Confirm that
+  `use_verts` is short-circuited: no candidate is marked, no
+  collapse runs. The mesh after the merges is identical to the
+  `use_verts = false` case. Pins the §1 short-circuit.
+
+- **Multi-edge input where dissolve order matters.** Two adjacent
+  edges of a quad selected as input. The first merge dissolves one
+  edge, joining two faces; the second merge may now operate on a
+  different face pair (or be a no-op if the second edge became
+  self-radial in the merged geometry). Pins the iteration-order
+  sensitivity and ensures both A/B sides walk the input in matching
+  order.
+
+- **`use_face_split = true` on a candidate vert ringed by n-gons.**
+  An n-gon-grid fixture where the input edges all converge on one
+  vert; that vert would become an edge-pair after the dissolves.
+  Without `use_face_split`, the post-merge n-gon at the vert is
+  wide; with it on, the pre-triangulation slices the corners off
+  and the post-merge n-gon is tight. Pins the pre-pass shape change.
+
+- **T-junction case.** A loop cut crosses a chain of selected
+  edges. The crossing vert is marked because exactly one selected
+  edge ends at it (the chain's end) and the loop cut is
+  unselected; the §5.1 rules dictate it *should* collapse. Pins
+  the chain-end + T-junction marking interaction.
+
+---
+
+## 12. Sequencing in the dissolve family
+
+Dissolve-edges sits between dissolve-verts and dissolve-faces in
+algorithmic complexity:
+
+- **dissolve-verts** (see [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md)) —
+  input is a vert set; the operator merges the fan of faces around
+  each input vert. Uses the **fan walk** to enumerate the faces in
+  disk-cycle order, then per-edge `BM_faces_join_pair` to merge them
+  pairwise. Pre-passes: `use_face_split`, `use_boundary_tear`.
+  Introduces the **garbage-collect** infrastructure.
+
+- **dissolve-edges** (this document) — input is an edge set; the
+  operator merges the two faces flanking each input edge. **One
+  merge per edge**, no fan walk. Pre-pass: `use_face_split`.
+  Post-pass: `use_verts` (with the angle-threshold gate).
+  Reuses the GC infrastructure.
+
+- **dissolve-faces** — input is a face set; the operator walks each
+  selected face's "manifold island" of selected neighbours and
+  merges each island into a single face via `BM_faces_join` (the
+  many-input form). The walk is a distinct algorithm (`BMW_ISLAND_MANIFOLD`).
+  Post-pass: `use_verts` (without the angle gate or the chain logic).
+  Reuses the GC infrastructure.
+
+The `use_verts` post-pass is conceptually shared between
+dissolve-edges and dissolve-faces: in both, it's "after the merges,
+collapse any vert that became edge-pair". The dissolve-edges version
+adds the chain-walk + T-junction + anti-degeneration rules (§5.1)
+because the edge-input case has many more "did the user really mean
+this?" patterns to filter. The dissolve-faces version is simpler:
+just collapse every newly-edge-pair vert that was *originally* not
+an edge-pair (the dissolve-faces marker pattern, recorded pre-merge).
+
+The angle-threshold gate is unique to dissolve-edges. Dissolve-verts
+and dissolve-faces do not consult vertex angles; they dissolve every
+input element unconditionally (modulo their respective topology
+preconditions).
+
+When the dissolve-faces chapter lands, the GC infrastructure pattern
+(§6.5 sub-steps 1–2 here, §6.4 in dissolve-verts) is the cross-link
+target for "same cleanup".

@@ -1,0 +1,880 @@
+# Inset
+
+This document describes the **inset** operation in detail: the high-level
+"shrink a face region inward and stitch a wall around it" tool that is, with
+extrude and bevel, one of the three load-bearing modifier-stack operators.
+
+Inset comes in two flavours that share an interpolation core but use very
+different topology surgery:
+
+- **Region inset** (the main subject of this chapter) operates on a *connected
+  set* of selected faces, treating their *outer* boundary as the inset's seam.
+  The selected region is shrunk inward toward its interior and a ribbon of new
+  "wall" quads is stitched into the gap. Interior edges of the selection
+  remain interior; only the boundary moves.
+- **Individual inset** operates on each selected face independently — the
+  selected face is replaced by a smaller copy of itself in its own plane,
+  surrounded by a ring of wall quads, with no awareness of neighbouring
+  selected faces.
+
+The two share the per-face customdata-snapshot machinery (§7) and the
+per-vertex offset solver's math kernels (§5), but their topology surgery is
+otherwise disjoint. Region inset is described first and in full; individual
+inset is described as a simplification in §10.
+
+For the topologically-similar extrude family — same "selection detached
+inside a ribbon of walls" output, reached by duplication rather than
+in-plane offset — see [`EXTRUDE.md`](EXTRUDE.md).
+
+---
+
+## 1. Parameters
+
+The operator is configured through a small bag of floats and booleans. They
+fall into three groups: *what to do*, *how to size the offset*, and *how to
+treat boundaries*.
+
+| Parameter | Type | Group | Meaning |
+|---|---|---|---|
+| `faces` | face set | input | The selected region. Faces are *tagged* internally; topology surgery happens at the boundary between tagged and untagged faces. |
+| `faces_exclude` | face set | input | (Outset only.) Faces to *additionally* mark as untagged when the input set is being inverted. |
+| `thickness` | float | offset | Distance the boundary moves inward (in the surface plane). Zero means no shrink. |
+| `depth` | float | offset | Distance the moved boundary additionally lifts along the face normal. Zero means the inset stays coplanar with its source faces. |
+| `use_even_offset` | bool | offset | Scale the offset by `1/cos(half-angle)` at each corner so the inset stays at uniform perpendicular distance from the original boundary regardless of corner sharpness. See §5.2. |
+| `use_relative_offset` | bool | offset | Scale the offset by local edge lengths so denser regions get proportionally smaller insets. See §5.3. |
+| `use_boundary` | bool | boundary | Treat the *mesh* boundary (edges with only one face, where that face is tagged) as part of the inset seam, not just the *region* boundary. Ignored if `use_outset` is set. |
+| `use_edge_rail` | bool | boundary | At corner vertices, prefer to slide the new vertex along an *existing* edge rather than along the bisector of the two new face tangents. Useful where the region's selection corner is also a sharp mesh corner. See §5.5. |
+| `use_outset` | bool | mode | Invert: instead of inset-ing the selected region inward, treat the selected region as the *outside* and inset the *unselected* faces around it. Implemented by inverting the tag and forcing `use_boundary = false`. |
+| `use_interpolate` | bool | attributes | Sample face-corner customdata (UVs, vertex colours, ...) from the *original* faces and rebake it on the rebuilt faces so attributes flow smoothly across the seam. See §7. |
+
+The output is the same shape as for any region-shaped operator: an element
+buffer of the *newly-created* wall faces (the ribbon between the original
+boundary and the inset boundary). Interior moved verts and edges of the
+shrunken region are not enumerated in the output, but they remain in place
+with the same identities as before the inset.
+
+---
+
+## 2. The structural picture
+
+The whole operation is most easily understood by classifying input elements
+by their role and then applying surgery class by class. A region inset
+distinguishes:
+
+- **Tagged faces** — the selected region. The selection set, conceptually
+  marked with a tag bit on each face.
+- **Boundary edges** — edges with mixed-tag radial. Specifically:
+  - **interior region boundary** — radial 2 (or more), where *exactly one*
+    radial face is tagged. This is the seam every region inset must split.
+  - **mesh-boundary region boundary** — radial 1, where that one face is
+    tagged. Treated as part of the seam if and only if `use_boundary` is set.
+  Edges where *all* radial faces are tagged, and edges where *no* radial face
+  is tagged, are not boundary edges and are left alone.
+- **Boundary vertices** — vertices incident to one or more boundary edges.
+  These are the ones that have to be split and moved.
+- **Interior vertices** — vertices of the tagged region all of whose
+  incident edges are tagged-only (no mixed radial). These do not move during
+  the in-plane (`thickness`) step; they only move if `depth` is non-zero, in
+  which case they lift along the average face normal of the tagged region.
+
+A picture of a simple case — a 3×3 quad grid with the centre face tagged —
+clarifies the roles before we discuss the algorithm:
+
+```
+                                                ┌────────┐
+       ┌────┬────┬────┐       ┌────┬────┬────┐  │┌──────┐│
+       │    │    │    │       │    │    │    │  ││      ││
+       ├────┼────┼────┤       ├────┼────┼────┤  │└──────┘│
+       │    │ TT │    │  -->  │    │ tt │    │  └────────┘
+       ├────┼────┼────┤       ├────┼────┼────┤
+       │    │    │    │       │    │    │    │
+       └────┴────┴────┘       └────┴────┴────┘
+                                                inset face
+            before                 after        in cross-section
+```
+
+The four edges of the centre face are all mixed-radial: their tagged side is
+the centre face, their untagged side is one of the four neighbours. Each of
+those four edges is split into two coincident edges (a "duplicate" edge) by
+edge-separate; the four shared vertices are each split into one corner per
+incident region; the original centre face is left to ride on the new copy of
+its boundary, which is then translated inward; finally a quad is built across
+each gap.
+
+The rest of this document expands every step of that procedure to handle
+non-square corners, non-manifold radials, multi-face regions, isolated faces,
+non-zero `depth`, and customdata interpolation.
+
+---
+
+## 3. The five phases
+
+Inset is built in five passes. The order matters because later passes assume
+the bookkeeping of earlier ones.
+
+1. **Classify** (§4). Walk every edge of the mesh, decide if it is a boundary
+   edge, and if so tag it and both its endpoints with a transient tag bit.
+   Compact a `SplitEdge` info record for each boundary edge into a flat array
+   so later passes can index it by edge.
+2. **Separate the seam** (§4.4). For every boundary edge, run an edge-separate
+   so the tagged-side loops and the untagged-side loops live on *distinct*
+   copies of that edge. For mesh-boundary edges (only when `use_boundary` is
+   set) there is no untagged side to separate; instead a parallel copy of the
+   edge is fabricated with element creation. After this pass, the tagged
+   region is topologically detached from the untagged surround.
+3. **Solve and move the boundary verts** (§5). For each boundary vertex, run
+   vertex-separate so it splits into one copy per "fan" of attached faces.
+   For each new copy that lies on the *tagged* side, compute a direction and
+   distance for it to move inward and apply that displacement.
+4. **(Optional) re-interpolate face attributes** (§7). If `use_interpolate` is
+   on, the customdata for tagged-side faces is rebaked from the snapshot
+   taken in §4.5, using the new corner positions in the source face's plane.
+5. **Build wall quads** (§6). For each boundary edge's `SplitEdge` record,
+   build a four-vert face spanning the original (untagged-side) edge and its
+   new (tagged-side) copy. Copy or merge loop customdata across the seam.
+
+If `depth` is non-zero, a sixth pass (§8) recomputes the inward face normals
+on the tagged region's verts and lifts every tagged-region vertex (boundary
+*and* interior) along that normal by `depth`.
+
+The rest of this document walks each phase in turn.
+
+---
+
+## 4. Phase one — classification and seam separation
+
+### 4.1 The "mixed-radial" predicate
+
+The phase-one core is one predicate, applied to every edge: *is the radial
+cycle of this edge mixed-tag?* By "mixed-tag" we mean: among the loops in
+this edge's radial cycle, at least one belongs to a tagged face and at least
+one belongs to an untagged face. The predicate has three answers that matter:
+
+- **Mixed, with exactly one tagged radial loop** — this is the *clean* case
+  the algorithm is designed for, including non-manifold edges where the
+  tagged region touches the unselected mesh at a single face. The single
+  tagged loop is the *seam loop* and the algorithm will keep working with it.
+- **Mixed, with two or more tagged radial loops** — two parts of the selected
+  region meet at one non-manifold edge with at least one unselected face also
+  joining. The operator declines this case (returns null seam-loop) and the
+  edge is *not* separated; treating it would require deciding which tagged
+  side gets the inset, which is ambiguous.
+- **Uniform** — all radial loops are tagged or all are untagged. Not a seam.
+
+```rust
+fn seam_loop_for(edge: EdgeRef, tag: impl Fn(FaceRef) -> bool) -> Option<LoopRef> {
+    let mut tagged_count = 0;
+    let mut untagged_count = 0;
+    let mut seam_loop = None;
+    for l in radial_cycle(edge) {
+        if tag(l.face) {
+            if tagged_count == 1 { return None; }  // ambiguous
+            seam_loop = Some(l);
+            tagged_count += 1;
+        } else {
+            untagged_count += 1;
+        }
+    }
+    if tagged_count == 1 && untagged_count >= 1 { seam_loop } else { None }
+}
+```
+
+The same predicate is used a second time after seam separation (§4.4) when
+the algorithm needs to pick the seam loop on a newly-separated edge: the
+edge's old radial may have collapsed to one loop on each side, but the
+predicate still returns the tagged loop on the right side, and that is what
+later phases iterate over.
+
+The mesh-boundary case (radial 1, tagged side) is treated as a degenerate
+"mixed" — the test `use_boundary && is_boundary(edge) && tag(face_of_only_loop(edge))`
+adds those edges to the seam set on top of the mixed-radial ones.
+
+### 4.2 The boundary-edge sweep
+
+Phase one is one mesh-wide iteration over edges. For each edge, the
+predicate decides if the edge is a seam edge; if so, it:
+
+- enables the tag bit on the edge,
+- enables the tag bit on both endpoints,
+- assigns a fresh **boundary-edge index** to the edge (a small integer that
+  later phases will use to address it),
+- records a `SplitEdge` struct holding the edge's pre-inset length, the old
+  edge handle, and the seam loop.
+
+Otherwise it disables the tag bit on the edge and both endpoints and assigns
+the special index `-1` (meaning "not a seam edge"). Endpoint-clearing is
+done first per-edge and only re-enabled on edges that are seams; this is
+correct because the iteration order over the edges is irrelevant — an
+endpoint that touches *any* seam edge will be re-enabled by that edge's pass.
+
+The result is a flat `SplitEdge[edge_count_in_seam]` array, plus per-edge
+indices that map an edge to its row in that array.
+
+### 4.3 Edge tangent: the inward direction at a seam edge
+
+For each seam edge the algorithm also computes a unit vector in the source
+face's plane, perpendicular to the edge, pointing *into* the tagged face.
+This vector — the **edge tangent**, also known as the inward normal of the
+edge in its face — is the direction the edge will translate during the
+offset solve.
+
+It is computed as `tangent = normalize(edge_dir × face_normal)`, with
+`edge_dir` oriented in the same direction as the seam loop's traversal (the
+*ordered* endpoints of the edge as seen from the loop). The cross-product
+sign is what guarantees the result points inward into the seam loop's face,
+not outward.
+
+### 4.4 Seam separation
+
+For each seam edge, the algorithm now runs edge-separate (§8.7 of the radial
+edge structure doc) to peel the seam loop off into its own copy of the edge.
+After the call:
+
+- the *new* edge (`e_new`) is what the seam loop now sits on; it has
+  exactly one face on it (the tagged face) and no untagged side;
+- the *old* edge (`e_old`) is what the untagged loops still sit on; it has
+  the original untagged side(s) and no tagged side.
+
+The two edges share their endpoints — vertex separation happens in phase
+three, not here.
+
+There are two degenerate cases that the seam separation handles specially:
+
+- *Mesh-boundary seam.* The original edge is radial-1 already (only the
+  tagged face touches it). There is no untagged side to peel off. Edge
+  separate is a no-op (`e_new == e_old`). The algorithm fabricates a fresh
+  parallel edge between the same two endpoints — a *double edge*, in the
+  language of [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.3 —
+  and stores it as `e_old`. The wall face built in phase five will use the
+  fabricated parallel edge as one side and the original as the other; the
+  shared-endpoint configuration is fixed up in phase three when the verts
+  are split.
+- *Non-manifold seam with multiple untagged radials.* The edge had radial
+  three or more, one tagged, the rest untagged. Edge separate peels the
+  tagged loop into `e_new`; `e_old` keeps the remaining untagged radial of
+  size ≥ 2. The wall built in phase five spans `e_new` on the tagged side
+  and `e_old` on the (still non-manifold) untagged side; the new wall face's
+  edge on the untagged side increases that edge's radial count by one. This
+  is the unique correct outcome — the operator does not try to flatten the
+  non-manifold radial.
+
+Once the seam separation is finished, *every seam edge has been turned into
+a pair* `(e_new, e_old)` of edges between the same endpoints, with all
+tagged-face loops on `e_new` and all untagged-face loops on `e_old`.
+
+### 4.5 (Optional) customdata snapshot
+
+If `use_interpolate` is enabled, the algorithm at this point also takes a
+snapshot of the face-corner and per-vertex-corner customdata for every face
+that is adjacent (via any vertex of any seam edge) to the seam region. The
+snapshot records, per face:
+
+- the source face handle,
+- a deep copy of each loop's customdata block,
+- a deep copy of each vertex's customdata block,
+- the 2D coordinates of each corner projected into a face-local plane (using
+  the axis-dominant projection of the face's normal),
+- the face-local 3×3 axis matrix used for the projection.
+
+The deep copies are necessary because the inset will overwrite those blocks
+during phases three through five; without a snapshot, the re-interpolation
+in phase four would see corrupted data.
+
+The snapshot is allocated from a memory arena that the operator owns for the
+duration of the run and frees on exit.
+
+---
+
+## 5. Phase three — the per-vertex offset solver
+
+After phase two has separated every seam edge but left the endpoints shared,
+every boundary vertex is touched by some mix of:
+
+- **tagged edges** — its new copy on the tagged side, freshly created by
+  edge-separate;
+- **untagged edges** — its old copy on the untagged side, original;
+- possibly **interior tagged edges** that are not seams (their radial is
+  fully tagged) but were tagged for offset purposes;
+- possibly **wire or unrelated edges** that just happen to touch this vertex.
+
+Phase three first splits each boundary vertex into one *fan-instance* per
+distinct face-fan touching it (vertex-separate, §8.7 of
+[`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)), then for each
+fan-instance that lies on the *tagged* side, computes a direction and a
+distance for it to move inward, and applies the displacement.
+
+### 5.1 Per-vertex fan classification
+
+After vertex-separate, a fan-instance has between zero and many seam edges
+touching it. Three cases drive the offset:
+
+- **Two seam edges** — the common interior-of-region case. The fan-instance
+  sits at the corner of the region between two seam edges; its move
+  direction is the **bisector** of those two edges' inward tangents (§4.3).
+  This is the dominant case in any region inset.
+- **One seam edge** — the boundary-of-mesh-meets-region case. The fan-instance
+  touches only one seam edge; its move direction is along that single edge's
+  inward tangent, but adjusted so the fan-instance slides *along* the
+  adjacent non-seam edge rather than perpendicular to the seam (see §5.5).
+- **Zero seam edges** — the fan-instance was tagged because its source
+  vertex was an endpoint of some other seam edge, but after vertex-separate
+  this particular fan no longer touches any seam. This happens for
+  fan-instances that live entirely on the untagged side. They are left in
+  place; no offset is applied.
+
+The number of seam edges may also be three or more — non-manifold corners
+where the region has three or more seams meeting at one vertex. The
+algorithm treats these the same way as the two-seam case but only looks at
+the first two seams it encounters (a *first-two-wins* fallback); this is a
+deliberate simplification and an implementation may choose to flag such
+configurations rather than silently truncating.
+
+### 5.2 Direction — the bisector, and `use_even_offset`
+
+In the two-seam case, the raw move direction is
+
+```
+tvec = normalize(tangent_a + tangent_b)
+```
+
+This bisects the angle between the two inward tangents and is correct *in
+direction* regardless of corner sharpness. But its *length* is only equal
+to the perpendicular distance from the original boundary at right-angle
+corners; at sharp corners, an offset of magnitude `thickness` along this
+bisector results in the inset boundary being *farther* from the original
+boundary than `thickness` measured perpendicularly. This is the visual bump
+that `use_even_offset` exists to eliminate.
+
+When `use_even_offset` is on, the bisector is multiplied by `1/cos(θ/2)`,
+where `θ` is the angle between the two inward tangents. (Equivalently:
+multiplied by `1/|tangent_a · bisector|`, since `bisector` is normalized.)
+This factor scales the displacement so the inset boundary is at
+perpendicular distance exactly `thickness` from the original boundary.
+
+```rust
+fn even_factor(tangent_a: Vec3, tangent_b: Vec3) -> f32 {
+    let mid = (tangent_a + tangent_b).normalize_or_zero();
+    let cos_half = tangent_a.dot(mid).abs();
+    if cos_half < EPS { 1.0 } else { 1.0 / cos_half }
+}
+```
+
+A symmetric formula handles the one-seam case (§5.5): there the multiplier
+is `1/|tangent · slide_direction|`, scaling the slide so its perpendicular
+projection onto the seam tangent equals `thickness`.
+
+### 5.3 Distance — `thickness` and `use_relative_offset`
+
+The displacement applied to the fan-instance is `tvec * thickness * relative`
+where `relative` is:
+
+- `1.0` if `use_relative_offset` is off;
+- the **arithmetic mean** of the two seam edges' pre-inset lengths if
+  `use_relative_offset` is on (or the single edge's length in the one-seam
+  case).
+
+The pre-inset lengths come from the `SplitEdge` records taken in phase one,
+not from the current edge state — by the time phase three runs the verts
+may have moved, so post-state lengths are not reliable.
+
+Why pre-inset lengths? The intuition is "an edge gives proportional
+authority over its endpoint's inset", so a long edge produces a wide
+inset and a short edge produces a narrow one. This makes the inset on
+sub-regions of varying mesh density look uniform in *parametric* width
+rather than in absolute distance.
+
+### 5.4 Vertex-glue (3+ fan-instances)
+
+After the per-fan offset is applied, a tidying step runs only when
+vertex-separate produced **three or more** fan-instances at one source
+vertex. Multi-fan separations happen at non-manifold pinch points. The
+algorithm walks the new fan-instances and, for each one that has *no
+incident tagged face*, marks it as a "glue candidate"; if two or more glue
+candidates result, they are spliced back together into a single vertex
+(vertex-splice, the inverse of vertex-separate).
+
+This is a tidying step: the goal is that two unselected fans that happened
+to share a non-manifold pinch shouldn't end up as two separate vertices
+just because the inset machinery walked through. The displaced tagged-side
+fan-instances are never glued together — they correctly want their own
+identity.
+
+### 5.5 `use_edge_rail`
+
+`use_edge_rail` changes the *direction* of the offset at corners between
+two faces of the tagged region that share *a common non-seam edge* leading
+out of the corner — i.e. where the region's selection itself has a kink
+that follows an existing mesh edge.
+
+The geometric question: if the user has selected a region whose corner is
+on top of an existing edge, should the inset corner slide
+
+- along the bisector of the two new face tangents (default), or
+- along the existing mesh edge itself (`use_edge_rail` on)?
+
+The default gives a "round" corner that ignores existing geometry; the rail
+mode gives a corner that follows the existing mesh, which is usually what's
+wanted when the selection corner is an explicit feature edge. The rule:
+
+- For each two-seam fan-instance, look up the "other loop" each seam edge
+  contributes from the corner. If both seam edges' "other loops" point at
+  the *same* far vertex, the two seam edges are sharing a common non-seam
+  edge through that far vertex.
+- In that case, set `tvec` to the direction from `v_split` to that shared
+  far vertex (using the *pre-inset* coordinates of the far vertex, stored
+  on first sight in a separate `vert_coords` map — using current coordinates
+  would feedback-loop because the far vertex itself may have been moved by
+  a previous fan-instance).
+- Apply the same `use_even_offset` scaling as in the bisector case but
+  using this slide direction (`tvec`) and one of the two seam tangents as
+  the input pair to the shell function (whichever forms a larger angle with
+  `tvec`).
+
+When `use_edge_rail` is on but the two seam edges *don't* share a common
+far vertex (their corner is a "free" corner in the selection), the rule
+falls back to the bisector formula.
+
+### 5.6 One-seam boundary verts (the mesh-boundary case)
+
+When `use_boundary` is on, a boundary vertex may end up touching just one
+seam edge — its other incident edges all sit on the mesh boundary too,
+without being seams. In this case the offset direction is taken as the
+direction from the fan-instance to its neighbour along the *non*-seam
+boundary edge (i.e. *along* the mesh boundary, not perpendicular to it).
+The distance is then projected onto the seam edge's tangent so that the
+inset stays at thickness `thickness` from the original seam edge — this is
+the `1/|tangent · slide|` scaling mentioned in §5.2. Without this
+projection, a 90°-degree mesh corner would produce an inset corner that
+poked away from the seam.
+
+The `use_relative_offset` scaling in this case uses the single seam edge's
+length, not an average.
+
+### 5.7 Interior verts (depth-only motion)
+
+Interior region vertices — vertices of tagged faces all of whose incident
+edges are tagged with no mixed radial — are *not* moved during the
+in-plane (`thickness`) phase. They stay at their original positions.
+
+They are, however, moved during the depth pass if `depth` is non-zero
+(§8). Their direction is the **per-vertex shell normal**: the normalised
+sum of the normals of every tagged face they're incident to. The shell
+normal is recomputed by the depth pass after the boundary verts have
+moved, so it picks up the correct post-inset face normals.
+
+---
+
+## 6. Phase five — building the wall quads
+
+Once all boundary vertices have been split and displaced, every seam edge
+has the configuration:
+
+```
+                v1_new ──── e_new ──── v2_new        (tagged side, displaced)
+                  │                       │
+                  │                       │
+                v1_old ──── e_old ──── v2_old        (untagged side, original)
+```
+
+with `v1_new == v1_old` and `v2_new == v2_old` if the vertex separations in
+phase three did not split that endpoint (which can happen if the endpoint
+only had one fan-instance), or with distinct verts on the two sides if they
+did. Phase five builds a face spanning this rectangle.
+
+### 6.1 Vert ordering
+
+The four-vertex array is assembled in a winding-preserving order, with two
+slots for the new (tagged) edge's verts in the order the seam loop sees them
+and up to two slots for the old (untagged) edge's verts in the *opposite*
+order. If `v1_new == v1_old`, that vertex is contributed only once; same
+for `v2`. The resulting face is therefore a *triangle* if exactly one
+endpoint coincides, a *quad* if neither does, and *degenerate* (only two
+distinct verts) if both coincide — in which case the wall face cannot be
+built and that seam edge contributes no wall (this happens only in
+pathological setups where vertex-separate didn't split either endpoint
+because they had only one fan-instance each, which is hard to reach in
+practice).
+
+### 6.2 Loop customdata on the wall
+
+The wall face has four loops (or three in the triangle case). The pairing
+of source loops to wall loops is:
+
+- The wall face's two loops on the **new (tagged) edge** copy their
+  customdata from the corresponding loops of the *tagged* face across the
+  seam — these are the *near* corners of the seam.
+- The wall face's two loops on the **old (untagged) edge** copy their
+  customdata from the corresponding loops of the *untagged* face across the
+  seam — these are the *far* corners of the seam.
+
+In effect the wall is *attribute-transparent*: per-corner data flows
+continuously across it from the original untagged face into the moved
+tagged face.
+
+### 6.3 Loop customdata merge at corners (`use_interpolate`)
+
+A subtle case arises when two wall faces meet at a shared corner and the
+faces on either side of the seam carry per-corner attributes with their own
+math (UVs are the canonical example). The two wall faces, each having
+correctly copied attributes from one neighbour, may produce *diverged*
+values at the shared corner — for example two slightly different UV
+coordinates at what used to be one vertex.
+
+The merge step (only run if `use_interpolate` and any loop layer is marked
+as having math) addresses this. For each pair of wall faces meeting at a
+common corner, the algorithm:
+
+1. Finds the four loops involved: the two "outer" loops on the original
+   (untagged) face on either side of the corner, and the two "inner" loops
+   on the inset face on either side of the corner.
+2. Checks that the outer pair had *equal* values (i.e. the original
+   untagged face didn't already have a UV seam at this corner — if it did,
+   no merge happens, because the seam was the user's intent).
+3. Computes the midpoint of the two inner loops' values and writes that
+   midpoint back to both inner loops.
+4. If the two faces "behind" the inner loops are themselves connected via
+   yet more faces around the same corner vertex, propagates the midpoint
+   to those further loops too (only to loops whose current value matches
+   one of the original two values, to avoid clobbering unrelated UV islands).
+5. Writes the merged midpoint into the wall's own loops on the inner edge.
+
+This is the equivalent of the `bm_loop_customdata_merge` step in the BMesh
+source. Skipping it produces visible UV breaks at every inset corner.
+
+---
+
+## 7. Phase four — face re-interpolation
+
+If `use_interpolate` is enabled, the tagged faces themselves now have moved
+corners but stale per-corner attributes (the loop customdata was sampled at
+the *old* corner positions in §4.5 but the corners have since moved). Phase
+four rebakes each snapshotted face's customdata so attributes look smooth
+across the new corner geometry.
+
+For each snapshotted face:
+
+1. Project the current (post-displacement) corner positions into the
+   face-local 2D plane using the axis matrix stored in the snapshot.
+2. For each current corner, interpolate per-corner attributes from the
+   snapshot's recorded corners — using a barycentric-style 2D interpolation
+   inside the (post-displacement) face polygon. Same for per-vertex
+   attributes.
+3. Write the interpolated values to the live face's loops and verts.
+
+This treats the face as a 2D polygon with attributes sampled at its
+original corners and resampled at its new corners. Faces all of whose
+corners are interior (not moved by the inset) get an identity rebake;
+faces with one or more moved corners get a meaningful interpolation. The
+operator is conservative about which faces it snapshots — every face
+incident to any seam-edge vertex is snapshotted, which over-snapshots
+faces on the *untagged* side of the seam too. Those untagged faces are
+re-interpolated to the same values they already had, which is wasteful but
+correct.
+
+---
+
+## 8. The depth pass
+
+Run iff `depth != 0.0` after the in-plane offset has finished. The pass:
+
+1. Clears the normal on every endpoint of every seam edge.
+2. Walks the seam edges again and accumulates each seam loop's face normal
+   into both endpoint normals (this is essentially a per-vertex *area-less*
+   normal averaging restricted to tagged faces).
+3. Normalises each endpoint's normal in place.
+4. Re-enables the tag bit on every vertex and edge of every input face
+   (boundary *and* interior vertices, this time).
+5. For each tagged vertex, computes the depth offset:
+
+   ```
+   offset = depth
+          * (use_relative_offset ? avg_seam_edge_length_at(v) : 1.0)
+          * (use_even_offset     ? shell_factor_at(v)         : 1.0)
+   ```
+
+   and writes `v.position + offset * v.normal` into a scratch buffer.
+6. After the whole pass has run, copies the scratch positions back to the
+   verts. The two-pass shape exists because step 5's `shell_factor_at(v)`
+   walks the verts' incident face *angles*, and updating positions in step
+   5 would feed back into later steps' angle measurements.
+
+### 8.1 Average seam length, with topological fallback
+
+`avg_seam_edge_length_at(v)` is straightforward when `v` is touched by at
+least one seam edge: the average of the recorded pre-inset lengths of those
+seam edges (the per-edge `length` recorded in §4.2).
+
+The interesting case is *interior* tagged verts (no incident seam edge). In
+the in-plane phase those verts don't move and the question doesn't arise.
+In the depth phase they do, and they need a length scale to know how much
+depth to apply when `use_relative_offset` is on. The algorithm computes a
+*topological-distance-weighted average*: starting from every seam-touching
+vert with its own `avg_seam_edge_length_at(v)` already set, it walks
+outward through tagged edges, accumulating an averaged length at each
+interior vert by averaging the lengths at its already-resolved neighbours.
+Repeat until every tagged vert has a length. (This is BFS-style relaxation,
+each pass averaging-and-flagging-done.)
+
+This fallback is only built lazily on the first interior vert that needs it
+and reused for the rest.
+
+### 8.2 `shell_factor_at(v)` — the depth analogue of `use_even_offset`
+
+`shell_factor_at(v)` is, conceptually, the same `1/cos(half-angle)` scale
+factor as in §5.2 but generalised to a multi-edge corner: it is the factor
+by which the displacement along the *vertex normal* must be scaled so that
+the displaced vertex stays at a uniform *perpendicular* distance from the
+plane each incident tagged face was in before. In practice this is what
+keeps a depth-extruded inset boundary parallel to the original boundary
+across surfaces of varying curvature.
+
+---
+
+## 9. Outset — running inset backward
+
+`use_outset` runs the same operator with one change: the tag is
+**inverted**. Where inset tags the input `faces` set and treats their
+boundary, outset tags every face *except* `faces` (and also except
+`faces_exclude`). The boundary detection, seam separation, vertex offset,
+and wall construction phases then run unmodified.
+
+`use_boundary` is forced off when `use_outset` is on. The reason: if the
+input was the user's selected region, outset's "every other face" is most
+naturally read as "every face that the user *didn't* explicitly select,
+including faces on the mesh boundary". Including the mesh boundary as a
+seam would build walls *into* the mesh boundary, which is geometrically
+meaningless.
+
+In practice, outset is therefore a useful tool for *padding* a selection:
+the selected region stays put, and a ribbon of walls is inserted around it
+in the unselected surround.
+
+---
+
+## 10. Individual inset
+
+The individual variant operates on each selected face independently. There
+is no notion of "boundary between selected and unselected" — every selected
+face is treated as its own one-face region. The phases collapse to:
+
+1. **Detach all loops** of the face. Walk the face's loop cycle and
+   *separate each corner*: for each loop, ensure the vertex it touches is
+   freshly created (so the face's own corner vertex is unique). This is
+   equivalent to running vertex-separate on each corner so the face shares
+   no vertices with its neighbours, only positions.
+2. **Recompute corner positions.** Each new corner is the original vertex
+   plus a bisector-tangent inset, using the same `use_even_offset` and
+   `use_relative_offset` math as region inset (§5.2, §5.3). The bisector
+   inputs are the inward tangents of the two incident edges *of the source
+   face* at this corner. Apply `depth` along the face's normal at the same
+   time (no shell-factor or topological-fallback math — individual inset is
+   strictly per-face).
+3. **Build wall quads.** For each edge of the source face, build a quad
+   spanning the original edge and its new (detached) copy. Loop customdata
+   on each wall is copied from the *neighbouring face across the original
+   edge* in the same near/far pattern as §6.2.
+4. **(Optional) re-interpolate** the source face's customdata, mirroring
+   §7 — but on a single face, with no need to over-snapshot.
+
+The customdata-merge step (§6.3) is not needed for individual inset because
+adjacent wall faces meet at corners on the *outside* of the face (between
+the source face and its untouched neighbour), and the source face's own
+corners are no longer shared with anything — there is no seam at which
+divergence could arise.
+
+The same `bm_interp_face_store` / `bm_interp_face_free` machinery and the
+same per-corner offset math is shared between the two operators; the
+fundamental difference is that *individual inset's "boundary" is every edge
+of the face*, whereas *region inset's "boundary" is only the edges where
+the tag changes*.
+
+---
+
+## 11. Edge cases and ambiguity flags
+
+The following cases have well-defined behaviour but are worth calling out
+because they're easy to get wrong:
+
+- **Isolated selected face (no selected neighbours).** Every edge of the
+  face is a seam (mixed-radial against the unselected surround). The
+  operator builds wall quads on every edge, producing a result
+  topologically equivalent to extrude-then-shrink: the original face is
+  detached from the surround and a ring of walls is inserted. If the face
+  also touches the mesh boundary, `use_boundary` controls whether the
+  boundary side gets walls too.
+- **Wire edges touching a selected face.** Wire edges (radial 0) are not
+  considered seams — they don't appear in any radial cycle, so the
+  mixed-tag predicate never sees them. They remain attached to the same
+  endpoint vertices, which may or may not be split by vertex-separate
+  depending on which fan they belong to.
+- **Holes in the selected region.** A selected region can be non-simply
+  connected: e.g. a tagged annulus with a hole in the middle. The inner
+  boundary is just another mixed-radial seam and is handled identically to
+  the outer boundary. The annulus shrinks inward from both sides — the
+  outer seam moves in, the inner seam moves out.
+- **`thickness == 0`, `depth != 0`.** No in-plane motion; the depth pass
+  still runs and lifts the whole tagged region (boundary verts included)
+  along its shell normal. The seam separation in phases one and two still
+  runs because the algorithm doesn't special-case `thickness == 0`; the
+  result is *the selected region detached from its surround and lifted by
+  depth*, with degenerate-area wall quads sitting in the plane of the
+  surround. This is rarely what a user wants but is the well-defined
+  consequence of the operator's structure.
+- **`thickness == 0` and `depth == 0`.** A no-op in terms of positions, but
+  the seam is still topologically separated and walls (degenerate
+  zero-area) are built. The original boundary edges become double edges.
+  Most callers special-case this away before invoking the operator.
+- **Non-manifold seam with ≥2 tagged radial loops.** The mixed-radial
+  predicate returns null (§4.1), the edge is not added to the seam set,
+  and the operator silently leaves it un-inset. From the user's
+  perspective, those edges just don't take part in the inset. An A/B test
+  should pin this no-inset outcome.
+- **A tagged-region vertex with 3+ seam edges.** The offset solver takes
+  the first two seam edges it encounters (§5.1). Different traversal
+  orders can therefore produce different `tvec`s. The radial-edge-mesh
+  guides treat this as ambiguous — an implementation should match BMesh's
+  iteration order to pass A/B (the order is the disk-cycle order at the
+  vertex), or document the deviation and accept the A/B mismatch.
+
+---
+
+## 12. Implementation pseudocode
+
+A whole-of-operator outline in pseudocode, glossing only over the
+sub-routines above:
+
+```rust
+fn inset_region(mesh: &mut Mesh, params: InsetRegionParams) -> Vec<FaceRef> {
+    // Phase 0: tag input.
+    let tag_face: Box<dyn Fn(FaceRef) -> bool> = if params.use_outset {
+        clear_face_tag(mesh);
+        for f in mesh.faces_iter() { if !params.faces.contains(&f) && !params.faces_exclude.contains(&f) { tag(mesh, f); } }
+        Box::new(|f| face_is_tagged(mesh, f))
+    } else {
+        clear_face_tag(mesh);
+        for &f in &params.faces { tag(mesh, f); }
+        Box::new(|f| face_is_tagged(mesh, f))
+    };
+
+    // Phase 1: classify edges, build SplitEdge[].
+    let mut split_edges = Vec::new();
+    for e in mesh.edges_iter() {
+        let seam = if params.use_boundary && !params.use_outset && is_mesh_boundary(mesh, e) && tag_face(only_face(e)) {
+            Some(only_loop(e))
+        } else {
+            seam_loop_for(e, &tag_face)
+        };
+        if let Some(l) = seam {
+            tag_vert(mesh, e.v1); tag_vert(mesh, e.v2); tag_edge(mesh, e);
+            split_edges.push(SplitEdge {
+                e_old: e,
+                length: edge_length(mesh, e),
+                seam_loop: l,
+                // e_new + edge tangent filled in next pass
+            });
+        }
+    }
+
+    // Phase 2: snapshot customdata, separate seams.
+    let snapshots = if params.use_interpolate { snapshot_neighbouring_faces(mesh, &split_edges) } else { Default::default() };
+
+    for s in &mut split_edges {
+        if !is_mesh_boundary(mesh, s.e_old) {
+            bmesh_kernel_edge_separate(mesh, s.e_old, s.seam_loop);
+        }
+        s.e_new = s.seam_loop.edge;
+        s.tangent = edge_inward_tangent_in_face(mesh, s.e_new, s.seam_loop);
+        if s.e_new == s.e_old {
+            // mesh-boundary seam: fabricate a parallel edge as the "old" side.
+            s.e_old = create_parallel_edge(mesh, s.e_old);
+        }
+    }
+
+    // Phase 3: vertex-separate + offset.
+    let original_coords = if params.use_edge_rail { capture_coords_of_split_vert_set(mesh, &split_edges) } else { Default::default() };
+    for s in &split_edges {
+        for v in [s.e_new.v1, s.e_new.v2] {
+            if vert_is_tagged(mesh, v) {
+                untag_vert(mesh, v);
+                let fans = bmesh_kernel_vert_separate(mesh, v);
+                offset_each_fan(mesh, fans, &split_edges, &original_coords, &params);
+            }
+        }
+    }
+
+    // Phase 4: re-interpolate.
+    if params.use_interpolate {
+        for snap in &snapshots { rebake_face_attributes(mesh, snap); }
+    }
+
+    // Phase 5: build walls.
+    let mut new_faces = Vec::new();
+    for s in &split_edges {
+        if let Some(f) = build_wall_face(mesh, s) {
+            copy_or_merge_wall_loop_data(mesh, s, f, &snapshots, params.use_interpolate, has_loop_math(mesh));
+            new_faces.push(f);
+        }
+    }
+
+    // Phase 6: depth.
+    if params.depth != 0.0 {
+        apply_depth(mesh, &split_edges, &params);
+    }
+
+    new_faces
+}
+```
+
+`offset_each_fan` is the per-vertex solver from §5; `apply_depth` is the
+two-pass depth solver from §8; `build_wall_face` is the four-vert
+construction from §6.
+
+The Euler-operator inventory the algorithm uses, in
+[`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8 terminology:
+
+- `bmesh_kernel_edge_separate` (§8.7) — phase two.
+- `bmesh_kernel_vert_separate` (§8.7) — phase three.
+- `bmesh_kernel_vert_splice` (§8.7) — phase three, glue step.
+- element creation (`BM_vert_create`, `BM_edge_create`, `BM_face_create_verts`)
+  — phase two (mesh-boundary fabricated edge) and phase five (wall faces).
+
+No SEMV, SFME, JEKV, JVKE, JFKE, or loop-reverse calls are needed. The
+operator is built almost entirely out of the *non-manifold disentangling
+primitives* (§8.7 of the radial-edge structure doc) plus element creation.
+
+---
+
+## 13. Equivalence and testing
+
+Two inset implementations are considered compatible if, for every
+operator-parameter tuple and every input mesh, the post-inset meshes are
+**isomorphic per [`MESH_COMPARISON.md`](MESH_COMPARISON.md)** modulo:
+
+- vertex positions to within a small floating-point tolerance (the offset
+  solver uses different-but-equivalent arithmetic across implementations);
+- the *order* of newly-created wall faces in any output buffer (the wall
+  construction iterates over the seam-edge array, whose order is the
+  edge-iteration order of phase one);
+- the choice of which fan-instance gets the "original" vertex identity
+  versus a new one after vertex-separate (vertex-separate's identity
+  contract per §8.7 of the radial-edge structure doc).
+
+Strong A/B cases to cover:
+
+- Single quad face selected in a 3×3 grid (the canonical centre-inset case).
+- Selected region with one face touching the mesh boundary, with and
+  without `use_boundary`.
+- Triangle strip with the middle triangle selected (sharp corner test).
+- Selected ring around a hole (multi-component boundary test).
+- Two non-adjacent selected faces (multi-region test).
+- One face of a non-manifold T-junction selected (mixed-radial with one
+  tagged side, multi untagged).
+- Two adjacent faces of a non-manifold T-junction selected at the same
+  T-edge (mixed-radial with two tagged sides — the operator-declines case).
+- All seven of the offset-parameter axis flips (`thickness`, `depth`,
+  `use_even_offset`, `use_relative_offset`, `use_edge_rail`,
+  `use_interpolate`, `use_boundary`, `use_outset`) on a representative
+  cube/grid fixture.
+- A face with a UV layer and `use_interpolate` on, to exercise the loop
+  customdata merge step.
+- `thickness == 0` and `thickness == 0 && depth != 0` degenerate paths.

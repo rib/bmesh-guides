@@ -1,0 +1,784 @@
+# The BMesh API: low- and mid-level reference
+
+This document lays out the shape and behaviour of Blender's BMesh API at the
+low (kernel / Euler) and mid levels, expressed as Rust pseudocode. It builds on
+two companion documents:
+
+- [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) — the radial-edge data
+  structure and the Euler operators that mutate it (the *what* of the topology
+  surgery).
+- [`BMESH.md`](BMESH.md) — the engineering layer BMesh adds (pooled storage,
+  flags, the slot-based operator interface, custom data, index tables,
+  iteration).
+
+The scope here is the bmesh API call surface: the functions, macros, and
+iteration constructs that high-level operators are built from, described
+precisely enough to (a) build a compatibility layer that maps these calls onto
+another radial-edge mesh implementation, and (b) help understand and port BMesh
+operator algorithms onto such an implementation. Higher-level operators
+themselves (the `BMO_*` operator framework and the individual modeling
+operators) are the subject of separate documentation and are only pointed to
+here.
+
+---
+
+## 1. Conventions and scope
+
+**Pseudocode.** Every function and macro is given a Rust-flavoured signature and
+a behaviour description. The signatures keep BMesh's real names (`BM_*`,
+`bmesh_kernel_*`, `BM_ITER_*`, `BMW_*`) which may help with interpreting and
+understanding BMesh's operator algorithms (written against the C API) but
+there's currently not enough detail that would make it possible to fully
+replicate the C API / ABI in case your goal was to build a fully-compatible
+drop-in replacement for BMesh. Parameter names are chosen to be descriptive
+(`position`, `template`, `near_endpoint`, `delete`, `cuts`) rather than to
+mirror the short Blender source conventions, but short single-letter names (`v`,
+`e`, `f`, `l`) are often used for the four element domains.
+
+C out-parameters are rendered as additional tuple return values.  The leading
+`BMesh *` argument becomes `mesh: &mut Mesh` (or `&Mesh` for read-only calls).
+
+**Elements as opaque handles.** The four element pointers are modelled as opaque
+handle types — they correspond one-to-one to the elements of
+`RADIAL_EDGE_STRUCTURE.md`:
+
+```rust
+struct Mesh;   // BMesh — the whole mesh
+
+type Vert;     // BMVert
+type Edge;     // BMEdge
+type Loop;     // BMLoop  (one face corner; the connective element)
+type Face;     // BMFace
+
+/// Many APIs accept "any element". The element kind is carried by a header
+/// type tag (vert / edge / loop / face); a handle that may be any of them:
+enum Elem { Vert(Vert), Edge(Edge), Loop(Loop), Face(Face) }
+```
+
+The internal field layout is not described here (see `BMESH.md` §3–4); only
+the public accessor surface (§2) is.
+
+**What is in scope:** element accessors; creation/deletion; kernel/Euler
+functions; mid-level topology functions; representative queries; iteration
+macros and the iterator API; key connectivity walkers; flags / marking /
+selection; index and table management; representative custom-data access and
+interpolation hooks.
+
+**What is deferred** (with a list of the relevant entry points given at each
+site so a port knows what it will eventually need): the `BMO_*` operator
+framework and the catalogue of modeling operators; the Euler *surgery* details
+(in `RADIAL_EDGE_STRUCTURE.md` §8); the exhaustive query and custom-data
+catalogues (only a porting-relevant subset appears here).
+
+---
+
+## 2. Element handles and accessors
+
+The accessors are cheap, near-constant-time reads. They are the vocabulary every
+higher function and every ported algorithm is written in. Each maps directly to
+a field or trivial walk of the radial-edge structure
+(`RADIAL_EDGE_STRUCTURE.md` §4).
+
+```rust
+impl Vert {
+    fn position(&self) -> Vec3;       // coordinates
+    fn normal(&self) -> Vec3;         // cached normal (derived data; BMESH.md §11)
+    fn any_edge(&self) -> Option<Edge>; // one incident edge — disk entry; None if isolated
+}
+
+impl Edge {
+    fn verts(&self) -> [Vert; 2];        // the two endpoints
+    fn any_loop(&self) -> Option<Loop>;  // one loop on the radial cycle; None if wire
+}
+
+impl Loop {
+    fn vert(&self) -> Vert;        // the vertex this corner sits at
+    fn edge(&self) -> Edge;        // the edge this loop runs along
+    fn face(&self) -> Face;        // the owning face
+    fn next(&self) -> Loop;        // next loop around the face (loop cycle)
+    fn prev(&self) -> Loop;        // previous loop around the face
+    fn radial_next(&self) -> Loop; // next loop around the edge (radial cycle)
+    fn radial_prev(&self) -> Loop; // previous loop around the edge
+}
+
+impl Face {
+    fn len(&self) -> usize;        // number of sides == loop-cycle length
+    fn first_loop(&self) -> Loop;  // an entry loop of the boundary
+    fn normal(&self) -> Vec3;      // cached normal
+}
+
+/// Header accessors available on every element kind (see §8 for flags,
+/// §9 for index):
+impl Elem {
+    fn kind(&self) -> ElemKind;    // vert / edge / loop / face
+}
+```
+
+A compatibility layer implements these as thin wrappers over the backing
+structure's own accessors. Everything below is expressed in terms of them.
+
+---
+
+## 3. Creation and deletion
+
+Creation allocates an element and splices it into the cycles it participates in;
+deletion ("kill") removes it and cascades to its dependents
+(`RADIAL_EDGE_STRUCTURE.md` §8 lists the cycle surgery; `BMESH.md` §13 covers
+the lifecycle).
+
+```rust
+/// Create a loose vertex at `position`. `template`, if given, donates header
+/// flags and custom-data values to the new vertex.
+fn BM_vert_create(mesh: &mut Mesh, position: Vec3, template: Option<Vert>,
+                  flags: CreateFlags) -> Vert;
+
+/// Create an edge between `v1` and `v2`. With `NO_DOUBLE` set, an existing
+/// edge between the two vertices is returned instead of a duplicate.
+fn BM_edge_create(mesh: &mut Mesh, v1: Vert, v2: Vert, template: Option<Edge>,
+                  flags: CreateFlags) -> Edge;
+
+/// Create a face from an ordered loop of vertices plus the edges connecting
+/// consecutive pairs. `verts[i]`–`verts[i+1]` must be spanned by `edges[i]`.
+fn BM_face_create(mesh: &mut Mesh, verts: &[Vert], edges: &[Edge],
+                  template: Option<Face>, flags: CreateFlags) -> Face;
+
+/// Create a face from vertices alone; missing edges are created (or reused with
+/// `NO_DOUBLE`) as needed.
+fn BM_face_create_verts(mesh: &mut Mesh, verts: &[Vert], template: Option<Face>,
+                        flags: CreateFlags, create_edges: bool) -> Face;
+
+/// Convenience constructors used heavily by operators.
+fn BM_face_create_quad_tri(mesh: &mut Mesh, v1: Vert, v2: Vert, v3: Vert,
+                           v4: Option<Vert>, template: Option<Face>,
+                           flags: CreateFlags) -> Face;
+/// Build an n-gon from edges, seeded by a starting vertex pair to fix winding.
+fn BM_face_create_ngon(mesh: &mut Mesh, v1: Vert, v2: Vert, edges: &[Edge],
+                       template: Option<Face>, flags: CreateFlags) -> Face;
+```
+
+```rust
+/// Kill a vertex: also kills its incident edges (which kill their loops).
+fn BM_vert_kill(mesh: &mut Mesh, v: Vert);
+/// Kill an edge: also kills the loops on its radial cycle (and the faces
+/// those loops belong to).
+fn BM_edge_kill(mesh: &mut Mesh, e: Edge);
+/// Kill a face: kills only its loops; leaves its edges and vertices.
+fn BM_face_kill(mesh: &mut Mesh, f: Face);
+/// Kill a face, additionally removing edges/vertices left loose by its removal.
+fn BM_face_kill_loose(mesh: &mut Mesh, f: Face);
+```
+
+**Porting note.** The `template` argument is the mechanism for propagating
+header flags and custom-data layers onto freshly created geometry; a
+compatibility layer must apply the same copy so attribute data is not lost.
+`CreateFlags` carries options such as "select the new element" and "do not
+duplicate an existing edge".
+
+---
+
+## 4. Low-level kernel (Euler) functions
+
+These are the topology primitives. Their *surgery* — the exact disk/radial/loop
+relinking and the counts they change — is documented in
+`RADIAL_EDGE_STRUCTURE.md` §8; this section gives the BMesh call shape,
+argument order, return value, preconditions, and side effects that a port must
+reproduce to land on an *isomorphic* result (see
+[`MESH_COMPARISON.md`](MESH_COMPARISON.md)) — not an identically-ordered one.
+
+```rust
+/// SEMV — split `e` by inserting a new vertex. `near_endpoint` is the endpoint
+/// the new vertex is created *next to*; `e` is shortened to span from its far
+/// endpoint to the new vertex, and a new edge fills the gap to `near_endpoint`.
+/// Returns the new vertex and the newly created edge.
+fn bmesh_kernel_split_edge_make_vert(mesh: &mut Mesh, near_endpoint: Vert, e: Edge)
+    -> (Vert /* new vertex */, Edge /* new edge */);
+
+/// JEKV — inverse of SEMV. Remove degree-2 `v_kill` lying on `e_kill`, merging
+/// its two edges. Returns the surviving edge, or None if the merge is rejected
+/// (e.g. it would create a duplicate edge). `delete` controls whether the
+/// killed element is freed or just unlinked. `check_double` rejects the merge
+/// if it would produce a duplicate edge between the surviving endpoints.
+fn bmesh_kernel_join_edge_kill_vert(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
+                                    delete: bool, check_double: bool)
+    -> Option<Edge>;
+
+/// SFME — split `f` along a new edge from `l_a.vert` to `l_b.vert`. Returns
+/// the new face and a loop of the new edge on the new face.
+fn bmesh_kernel_split_face_make_edge(mesh: &mut Mesh, f: Face, l_a: Loop,
+                                     l_b: Loop, no_double: bool)
+    -> (Face /* new face */, Loop /* new-edge loop */);
+
+/// JFKE — inverse of SFME. Merge `f1` and `f2`, which share `e`, into `f1`;
+/// remove `e`. Returns the surviving face, or None on precondition failure
+/// (e.g. the faces share more than one edge).
+fn bmesh_kernel_join_face_kill_edge(mesh: &mut Mesh, f1: Face, f2: Face, e: Edge)
+    -> Option<Face>;
+
+/// JVKE — edge collapse. Merge `v_kill` (an endpoint of `e_kill`) onto the
+/// other endpoint. Works for any vertex degree and may leave degenerate faces
+/// (fewer than 3 sides) for the caller to clean up. Returns the surviving
+/// vertex.
+fn bmesh_kernel_join_vert_kill_edge(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
+                                    delete: bool, check_double: bool,
+                                    kill_degenerate_faces: bool)
+    -> Option<Vert>;
+
+/// Peel the single face corner `corner` away from the fan around its vertex,
+/// placing it on a freshly created vertex. Returns the new vertex.
+fn bmesh_kernel_unglue_region_make_vert(mesh: &mut Mesh, corner: Loop) -> Vert;
+fn bmesh_kernel_unglue_region_make_vert_multi(mesh: &mut Mesh, corners: &[Loop])
+    -> Vert;
+
+/// Split a vertex into one vertex per connected face-fan in its disk. Returns
+/// the resulting vertices (input vertex first, then one per extra fan).
+/// `copy_select` propagates selection to the new vertices.
+fn bmesh_kernel_vert_separate(mesh: &mut Mesh, v: Vert, copy_select: bool)
+    -> Vec<Vert>;
+
+/// Detach `corner` from `e`'s radial cycle, moving it onto a new duplicate edge
+/// with the same endpoints. Requires `e` to have radial count >= 2.
+fn bmesh_kernel_edge_separate(mesh: &mut Mesh, e: Edge, corner: Loop,
+                              copy_select: bool);
+
+/// Reverse the winding of `f`'s loop cycle (and so its implied normal),
+/// reassigning each loop's edge so the loop↔edge invariant still holds.
+fn bmesh_kernel_loop_reverse(mesh: &mut Mesh, f: Face);
+```
+
+**Porting notes.**
+- The kernels are the only functions permitted to leave the mesh in an
+  intermediate state mid-call; on return they restore every cycle invariant
+  (the `RADIAL_EDGE_STRUCTURE.md` §5.1 loop↔edge invariant in particular).
+- The `delete` flag distinguishes "free the element now" from "unlink it but
+  leave the handle valid for the caller to free later" — operators that batch
+  deletions rely on the latter. A compatibility layer must offer both.
+- Several kernels propagate custom data on creation sites (a new loop inherits
+  from its neighbours; see §10). The split kernels are the ones that create
+  loops, so the interpolation hooks fire there.
+
+---
+
+## 5. Mid-level topology functions
+
+These compose the kernels into the operations operators reach for directly.
+They are the layer most BMesh operator algorithms are written against, so a
+faithful port of these is the bulk of a compatibility layer.
+
+```rust
+/// Split `e` at parameter `t` along its length, measured from `v` (which must
+/// be an endpoint of `e`). Returns the new vertex and the new edge.
+/// Composes SEMV plus a position set and custom-data interpolation.
+fn BM_edge_split(mesh: &mut Mesh, e: Edge, v: Vert, t: f32)
+    -> (Vert /* new vertex */, Edge /* new edge */);
+
+/// Split `e` into `cuts + 1` segments with evenly spaced new vertices.
+/// Returns the new vertices in order along the edge.
+fn BM_edge_split_n(mesh: &mut Mesh, e: Edge, cuts: usize)
+    -> Vec<Vert>;
+
+/// Split `f` with a new edge between the vertices of loops `l_a` and `l_b`
+/// (both of `f`). `template` donates attributes to the new edge; `no_double`
+/// avoids creating an edge that already exists. Returns the new face and
+/// a loop of the new edge. Wraps SFME with attribute handling.
+fn BM_face_split(mesh: &mut Mesh, f: Face, l_a: Loop, l_b: Loop,
+                 template: Option<Edge>, no_double: bool)
+    -> (Face /* new face */, Loop /* new-edge loop */);
+
+/// Like BM_face_split but the new edge is itself subdivided by inserting
+/// vertices at the given coordinates. Returns the new face and a loop of the
+/// new edge.
+fn BM_face_split_n(mesh: &mut Mesh, f: Face, l_a: Loop, l_b: Loop,
+                   positions: &[Vec3], template: Option<Edge>)
+    -> (Face /* new face */, Loop /* new-edge loop */);
+
+/// Collapse `e_kill` by merging `v_kill` onto its other endpoint. `delete`
+/// frees the killed geometry; `kill_degenerate_faces` removes faces that drop
+/// below three sides. Returns the surviving vertex. (Thin wrapper over JVKE.)
+fn BM_edge_collapse(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert, delete: bool,
+                    kill_degenerate_faces: bool) -> Option<Vert>;
+
+/// Collapse a degree-2 `v_kill` along `e_kill` (routes through JEKV). Returns
+/// the surviving edge. The `kill_*` flags clean up degenerate / duplicate
+/// faces produced by the merge.
+fn BM_vert_collapse_edge(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
+                         delete: bool, kill_degenerate_faces: bool,
+                         kill_duplicate_faces: bool) -> Option<Edge>;
+
+/// As above but interpolates the surviving vertex toward the far endpoint by
+/// `t`, and can join the faces around the collapsed edge.
+fn BM_vert_collapse_faces(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert, t: f32,
+                          delete: bool, join_faces: bool,
+                          kill_degenerate_faces: bool,
+                          kill_duplicate_faces: bool) -> Option<Edge>;
+
+/// Rotate the interior edge `e`: remove it and re-create the diagonal between
+/// the opposite corners of the two faces it joins. `counter_clockwise` chooses
+/// the rotation direction; `checks` enables validity / degeneracy / "beauty"
+/// guards. Returns the rotated edge, or None if a guard rejects the rotation.
+fn BM_edge_rotate(mesh: &mut Mesh, e: Edge, counter_clockwise: bool,
+                  checks: RotateFlags) -> Option<Edge>;
+
+/// Merge a connected set of faces sharing edges into one. `delete` frees the
+/// removed geometry. Returns the surviving face plus, if any, a face that
+/// could not be merged because doing so would duplicate the result.
+fn BM_faces_join(mesh: &mut Mesh, faces: &[Face], delete: bool)
+    -> (Option<Face>, Option<Face> /* unmergeable double, if any */);
+fn BM_faces_join_pair(mesh: &mut Mesh, l_a: Loop, l_b: Loop, delete: bool)
+    -> Option<Face>;
+
+/// Dissolve `v`: remove it and repair the surrounding geometry. `BM_vert_dissolve`
+/// handles more configurations (boundary fans, wire) than `BM_disk_dissolve`,
+/// which targets a clean manifold disk. Return false if the configuration is
+/// not dissolvable.
+fn BM_vert_dissolve(mesh: &mut Mesh, v: Vert) -> bool;
+fn BM_disk_dissolve(mesh: &mut Mesh, v: Vert) -> bool;
+
+/// Fuse two coincident edges with the same endpoints into one (`e_src` onto
+/// `e_dst`), moving all of `e_src`'s loops onto `e_dst`. Inverse of edge
+/// separate.
+fn BM_edge_splice(mesh: &mut Mesh, e_dst: Edge, e_src: Edge) -> bool;
+/// Merge `v_src` onto `v_dst` (all of `v_src`'s edges move to `v_dst`).
+fn BM_vert_splice(mesh: &mut Mesh, v_dst: Vert, v_src: Vert) -> bool;
+
+/// High-level vertex separate: pull `v` apart so the faces reachable through
+/// the given subset of incident edges land on their own vertex. Wraps the
+/// vertex- and edge-separate kernels. Returns the resulting vertices.
+fn BM_vert_separate(mesh: &mut Mesh, v: Vert, edges: &[Edge], copy_select: bool)
+    -> Vec<Vert>;
+
+/// Peel the face corner(s) at `corner` onto their own vertex (composes
+/// edge-separate + vertex-separate).
+fn BM_face_loop_separate(mesh: &mut Mesh, corner: Loop) -> Vert;
+```
+
+The step-by-step algorithms for these — the collapse cleanup contract, the
+`ccw`/guard rules for rotate, the per-case vertex dissolve, and the faces-join
+boundary walk — are in [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)
+§8.5 and §9; the non-manifold separate/splice/unglue primitives are in §8.7.
+
+**Porting notes.**
+- The `kill_degenerate_faces` / `kill_duplicate_faces` / `delete` flags encode
+  cleanup policy that operator algorithms depend on; reproduce their exact
+  meaning, since callers frequently pass `delete = false` and free later.
+- `BM_edge_split`'s `t` is measured from the passed endpoint `v`, not from a
+  fixed end — getting this orientation wrong silently mirrors operators.
+- Mid-level functions perform the custom-data interpolation their kernels imply
+  (new loops blended from neighbours, new verts from endpoints); see §10.
+
+The remaining mid-level helpers (rotation guards, beauty checks, swaps) used by
+the above: `BM_edge_calc_rotate`, `BM_edge_rotate_check`,
+`BM_edge_rotate_check_degenerate`, `BM_edge_rotate_check_beauty`,
+`BM_edge_verts_swap`, `BM_vert_collapse_check_double_face`.
+
+---
+
+## 6. Queries and predicates
+
+A representative subset — the adjacency walks, counts, and classifications a
+port actually needs. BMesh's full query set is much larger; the remainder are
+combinations and geometric variants of these.
+
+**Adjacency walks** (constant-time pointer hops):
+
+```rust
+fn BM_edge_other_vert(e: Edge, v: Vert) -> Vert;       // the endpoint that isn't `v`
+fn BM_loop_other_vert(l: Loop) -> Vert;                // the vertex at the loop's far end
+fn BM_edge_other_loop(e: Edge, l: Loop) -> Loop;       // the other radial loop (manifold)
+fn BM_face_other_edge_loop(f: Face, e: Edge, v: Vert) -> Loop; // step along a face
+fn BM_vert_step_fan_loop(l: Loop, current_edge: &mut Edge) -> Option<Loop>; // walk a vert fan
+fn BM_loop_other_edge_loop(l: Loop, v: Vert) -> Loop;  // the loop's neighbour at `v`
+```
+
+**Membership / existence:**
+
+```rust
+fn BM_vert_in_edge(e: Edge, v: Vert) -> bool;
+fn BM_verts_in_edge(v1: Vert, v2: Vert, e: Edge) -> bool;
+fn BM_edge_in_face(e: Edge, f: Face) -> bool;
+fn BM_vert_in_face(v: Vert, f: Face) -> bool;
+fn BM_edge_exists(v1: Vert, v2: Vert) -> Option<Edge>;     // the edge joining them, if any
+fn BM_face_exists(verts: &[Vert]) -> Option<Face>;         // a face on exactly these verts
+```
+
+**Counts:**
+
+```rust
+fn BM_vert_edge_count(v: Vert) -> usize;          // disk length (== BM_disk_count)
+fn BM_vert_face_count(v: Vert) -> usize;
+fn BM_edge_face_count(e: Edge) -> usize;          // radial length
+fn BM_edge_face_count_at_most(e: Edge, n: usize) -> usize; // capped, for cheap tests
+// face side count is just Face::len()
+```
+
+**Classification** (the manifold predicates the radial cycle exists to answer):
+
+```rust
+fn BM_edge_is_manifold(e: Edge) -> bool;   // radial length == 2
+fn BM_edge_is_boundary(e: Edge) -> bool;   // radial length == 1
+fn BM_edge_is_wire(e: Edge) -> bool;       // radial length == 0
+fn BM_edge_is_contiguous(e: Edge) -> bool; // its two faces wind consistently
+fn BM_vert_is_manifold(v: Vert) -> bool;
+fn BM_vert_is_boundary(v: Vert) -> bool;
+```
+
+**Sharing:**
+
+```rust
+fn BM_edge_share_vert(e1: Edge, e2: Edge) -> Option<Vert>;
+fn BM_edge_share_face_check(e1: Edge, e2: Edge) -> bool;
+fn BM_vert_pair_share_face(v_a: Vert, v_b: Vert) -> Option<Face>;
+```
+
+**Geometry** (read-only computations; no topology change):
+
+```rust
+fn BM_edge_calc_length(e: Edge) -> f32;
+fn BM_face_calc_normal(f: Face) -> Vec3;
+fn BM_face_calc_center_median(f: Face) -> Vec3;
+fn BM_face_calc_area(f: Face) -> f32;
+fn BM_loop_calc_angle(l: Loop) -> f32;
+```
+
+Other geometry/angle entry points operators use: `BM_edge_calc_face_angle`
+(and signed / matrix variants), `BM_edge_calc_face_tangent`,
+`BM_face_calc_center_bounds`, `BM_vert_calc_normal`,
+`BM_loop_calc_face_normal`.
+
+---
+
+## 7. Iteration
+
+Iteration is uniform: pick a *domain* (a value telling the iterator what to walk
+and over which base element), then step until exhausted. The domain enum maps
+directly onto the three cycles of `RADIAL_EDGE_STRUCTURE.md`.
+
+```rust
+struct Iter;  // BMIter — holds the walk state (POD; no borrow of the mesh)
+
+enum Domain {              // the domain passed to BM_iter_new / the macros
+    // mesh-wide
+    VertsOfMesh,           // BM_VERTS_OF_MESH
+    EdgesOfMesh,           // BM_EDGES_OF_MESH
+    FacesOfMesh,           // BM_FACES_OF_MESH
+    // around a vertex (disk cycle and what hangs off it)
+    EdgesOfVert,           // BM_EDGES_OF_VERT   — the disk cycle
+    FacesOfVert,           // BM_FACES_OF_VERT
+    LoopsOfVert,           // BM_LOOPS_OF_VERT
+    // around an edge (radial cycle)
+    VertsOfEdge,           // BM_VERTS_OF_EDGE   — the two endpoints
+    FacesOfEdge,           // BM_FACES_OF_EDGE   — the radial cycle (as faces)
+    LoopsOfEdge,           // BM_LOOPS_OF_EDGE   — the radial cycle (as loops)
+    // around a face (loop cycle)
+    VertsOfFace,           // BM_VERTS_OF_FACE
+    EdgesOfFace,           // BM_EDGES_OF_FACE
+    LoopsOfFace,           // BM_LOOPS_OF_FACE   — the loop cycle
+    // around a loop
+    LoopsOfLoop,           // BM_LOOPS_OF_LOOP   — the radial loops of l.edge
+}
+
+/// Begin a walk. `base` is the element to walk *around* (a Vert/Edge/Face) for
+/// the `*_OF_*` element domains; it is `None` for the mesh-wide domains.
+/// Returns the first element, or `None` if the walk is empty.
+fn BM_iter_new(iter: &mut Iter, mesh: &Mesh, domain: Domain, base: Option<Elem>)
+    -> Option<Elem>;
+/// Advance; returns the next element or None at the end.
+fn BM_iter_step(iter: &mut Iter) -> Option<Elem>;
+/// Collect a domain into an array in one call.
+fn BM_iter_as_array(mesh: &Mesh, domain: Domain, base: Option<Elem>) -> Vec<Elem>;
+fn BM_iter_at_index(mesh: &Mesh, domain: Domain, base: Option<Elem>,
+                    index: usize) -> Option<Elem>;
+```
+
+In C these are wrapped in macros; the pseudocode equivalents:
+
+```rust
+// BM_ITER_MESH(elem, &iter, bm, domain)
+for elem in iter_mesh(mesh, Domain::FacesOfMesh) { /* ... */ }
+
+// BM_ITER_ELEM(elem, &iter, base, domain)
+for elem in iter_elem(mesh, edge, Domain::LoopsOfEdge) { /* radial loops */ }
+
+// BM_ITER_MESH_INDEX(elem, &iter, bm, domain, index)  — yields (index, elem)
+// BM_ITER_ELEM_INDEX(elem, &iter, base, domain, index)
+```
+
+**The snapshot-before-mutate rule.** A plain `BM_ITER_*` walk borrows the mesh;
+killing or creating elements during it is undefined. To mutate while iterating,
+collect first (`BM_iter_as_array`, or the `BM_ITER_MESH_MUTABLE` macro, which
+caches the next element before yielding) and iterate the snapshot. Any ported
+algorithm that deletes during a walk must be reproduced against a snapshot.
+
+Counting / filtering helpers built on the same machinery:
+`BM_iter_mesh_count`, `BM_iter_mesh_count_flag`, `BM_iter_elem_count_flag`,
+`BM_iter_mesh_bitmap_from_filter`.
+
+---
+
+## 8. Connectivity walkers
+
+Where iterators visit the *immediate* neighbourhood of one element, **walkers**
+(`BMW_*`) perform breadth-/depth-first traversals across the mesh — following
+loops, rings, shells, and islands. Operators that act on extended regions
+(loop select, region grow, island fill, edge-ring operations) are built on
+them, so the key walker types are described here; understanding them is a
+prerequisite for the operator documentation.
+
+```rust
+struct Walker;  // BMWalker — holds traversal state and a visited set
+
+enum WalkerType {
+    VertShell,        // BMW_VERT_SHELL  — all verts connected through edges
+    FaceShell,        // BMW_FACE_SHELL  — faces connected through edges
+    LoopShell,        // BMW_LOOP_SHELL
+    EdgeLoop,         // BMW_EDGELOOP    — an edge loop (continues straight on)
+    FaceLoop,         // BMW_FACELOOP    — a face loop (a strip of quads)
+    EdgeRing,         // BMW_EDGERING    — the ring perpendicular to an edge loop
+    Island,           // BMW_ISLAND      — faces reachable without crossing a delimiter
+    IslandBound,      // BMW_ISLANDBOUND
+    ConnectedVertex,  // BMW_CONNECTED_VERTEX
+}
+
+/// Walk delimiters stop traversal at marked boundaries (seams, sharp edges,
+/// material changes, n-gons). Operators use these to scope a walk.
+struct WalkerFlags;   // BMW_FLAG_* (e.g. test-hidden)
+struct WalkerDelimit; // BMW_DELIMIT_* (seam / sharp / material / ngon ...)
+
+/// Initialise a walker. The `mask_*` operator-flag selectors (tool flags,
+/// BMESH.md §7) restrict the walk to flagged elements; `layer` selects the
+/// tool-flag layer to test.
+fn BMW_init(w: &mut Walker, mesh: &Mesh, ty: WalkerType,
+            mask_vert: i32, mask_edge: i32, mask_face: i32,
+            flags: WalkerFlags, layer: i32);
+fn BMW_begin(w: &mut Walker, start: Elem) -> Option<Elem>;
+fn BMW_step(w: &mut Walker) -> Option<Elem>;
+fn BMW_reset(w: &mut Walker);
+fn BMW_end(w: &mut Walker);
+
+// BMW_ITER(elem, &walker, start) expands to begin/step in a loop.
+```
+
+**Key walkers a porter will meet first:**
+
+- **Shell walkers** (`VertShell` / `FaceShell` / `LoopShell`) — flood the
+  connected component reachable from a start element. The basis for
+  "select linked", region operations, and component counting.
+- **Edge loop / edge ring** (`EdgeLoop` / `EdgeRing`) — follow an edge loop
+  along a quad strip, or the ring crossing it; the basis for loop select, loop
+  cut, and ring-based bevels. Their delimiters decide where a loop terminates
+  (n-gons, poles, marked edges).
+- **Face loop** (`FaceLoop`) — the strip of faces a face loop passes through.
+- **Island** (`Island` / `IslandBound`) — faces reachable without crossing a
+  delimiter edge; the basis for UV-island-style grouping and seam-bounded
+  region operations.
+
+A compatibility layer can implement walkers entirely on top of the iteration
+and query surface (§6–7) plus a per-walk visited set; they introduce no new
+structural requirements.
+
+---
+
+## 9. Flags, marking, and selection
+
+Every element carries persistent header flags and a transient tool-flag layer
+(see `BMESH.md` §6–7 for the model). The access surface a port needs:
+
+```rust
+enum HFlag { Select, Hidden, Seam, Smooth, Tag, InternalTag } // BM_ELEM_*
+
+fn BM_elem_flag_test(elem: Elem, flag: HFlag) -> bool;
+fn BM_elem_flag_enable(elem: Elem, flag: HFlag);
+fn BM_elem_flag_disable(elem: Elem, flag: HFlag);
+fn BM_elem_flag_toggle(elem: Elem, flag: HFlag);
+fn BM_elem_flag_set(elem: Elem, flag: HFlag, value: bool);
+fn BM_elem_flag_merge(a: Elem, b: Elem);   // OR flags across two elements
+```
+
+Selection is more than the `Select` bit: it is a domain-consistent model with an
+ordered history identifying the *active* element.
+
+```rust
+/// Set selection on an element, flushing the implication across domains
+/// (selecting a face selects its edges and vertices, etc.).
+fn BM_elem_select_set(mesh: &mut Mesh, elem: Elem, select: bool);
+fn BM_vert_select_set(mesh: &mut Mesh, v: Vert, select: bool);
+fn BM_edge_select_set(mesh: &mut Mesh, e: Edge, select: bool);
+fn BM_face_select_set(mesh: &mut Mesh, f: Face, select: bool);
+// `*_noflush` variants set the bit without propagating across domains.
+
+/// Recompute the consistent selection state across domains.
+fn BM_mesh_select_flush(mesh: &mut Mesh);
+fn BM_mesh_select_mode_flush(mesh: &mut Mesh);
+
+/// The active element (last selected) and its history.
+fn BM_mesh_active_vert_get(mesh: &Mesh) -> Option<Vert>;
+fn BM_mesh_active_face_get(mesh: &Mesh) -> Option<Face>;
+fn BM_mesh_active_face_set(mesh: &mut Mesh, f: Face);
+// Selection-history management: BM_select_history_store / _remove / _clear /
+// _active_get / _validate.
+```
+
+Bulk flag operations operators use: `BM_mesh_elem_hflag_enable_all`,
+`BM_mesh_elem_hflag_disable_all`, `BM_mesh_elem_hflag_count_enabled`.
+
+**Porting note.** Reproduce both the *flush* semantics (cross-domain selection
+implication) and the active-element history; many interactive operators read the
+active element to choose a reference direction or pivot.
+
+---
+
+## 10. Index and table management
+
+Random access by index, and the dirty-bit discipline that keeps it cheap (the
+model is `BMESH.md` §5). The entry points a port needs:
+
+```rust
+fn BM_elem_index_get(elem: Elem) -> i32;       // read the cached dense index
+fn BM_elem_index_set(elem: Elem, index: i32);  // set it (marks the domain dirty)
+
+/// Assign dense indices to every element of the given domains (no-op if clean).
+fn BM_mesh_elem_index_ensure(mesh: &mut Mesh, domains: DomainMask);
+/// Build the index → element lookup tables for the given domains.
+fn BM_mesh_elem_table_ensure(mesh: &mut Mesh, domains: DomainMask);
+
+fn BM_vert_at_index(mesh: &Mesh, index: usize) -> Vert;  // requires a current table
+fn BM_edge_at_index(mesh: &Mesh, index: usize) -> Edge;
+fn BM_face_at_index(mesh: &Mesh, index: usize) -> Face;
+// `*_at_index_find` variants walk instead of requiring a built table.
+```
+
+`DomainMask` is an OR of vert/edge/face selectors, so a caller ensures only the
+domains it needs. **Porting note:** any mutation invalidates indices/tables for
+the affected domain; an algorithm that interleaves `*_ensure` with creation/
+deletion must re-ensure, exactly as it does against BMesh.
+
+---
+
+## 11. Custom data and interpolation
+
+Per-element attribute layers (UVs, colours, weights, …) and the hooks that blend
+them when topology changes. The data model and interpolation semantics are in
+`BMESH.md` §9–10; the porting-relevant access and interpolation surface:
+
+```rust
+/// Add / remove a named attribute layer on a domain (vert/edge/loop/face).
+fn BM_data_layer_add_named(mesh: &mut Mesh, domain: ElemKind,
+                           layer_type: CDType, name: &str);
+fn BM_data_layer_free(mesh: &mut Mesh, domain: ElemKind, layer_type: CDType);
+
+/// Typed read/write of one layer's value on one element (by layer offset).
+fn elem_get_float3(elem: Elem, offset: usize) -> Vec3;
+fn elem_set_float3(elem: Elem, offset: usize, value: Vec3);
+// ... and the float / float2 / float4 / int variants.
+
+/// Copy all attribute values (and chosen header flags) from one element to
+/// another of the same kind.
+fn BM_elem_attrs_copy(src_mesh: &Mesh, dst_mesh: &mut Mesh, src: Elem, dst: Elem);
+```
+
+The interpolation hooks — the functions the kernels and mid-level ops call when
+they create geometry, so new elements inherit blended attributes:
+
+```rust
+/// Blend a new loop's attributes from the loops of `src_face` at the
+/// position of `dst`. `interp_vertex_layers` also pulls vertex-domain
+/// attributes onto the loop's vertex; `interp_multires` blends multires
+/// grid data when present.
+fn BM_loop_interp_from_face(mesh: &mut Mesh, dst: Loop, src_face: Face,
+                            interp_vertex_layers: bool, interp_multires: bool);
+/// Blend a new vertex's attributes from a face's vertices.
+fn BM_vert_interp_from_face(mesh: &mut Mesh, dst: Vert, src_face: Face);
+/// Blend an element's attributes from a weighted set of source vertices/edges/
+/// faces. `t` is the source-A → source-B interpolation parameter.
+fn BM_data_interp_from_verts(mesh: &mut Mesh, src_a: Vert, src_b: Vert,
+                             dst: Vert, t: f32);
+fn BM_data_interp_from_edges(mesh: &mut Mesh, src_a: Edge, src_b: Edge,
+                             dst: Edge, t: f32);
+fn BM_data_interp_face_vert_cd(mesh: &mut Mesh, /* loop blend on a face */ ...);
+```
+
+**Porting note.** To stay equivalent to BMesh (see
+[`MESH_COMPARISON.md`](MESH_COMPARISON.md)), the compatibility layer must fire
+the equivalent interpolation at the *same* creation sites: a new
+vertex from `BM_edge_split` interpolates from the edge's endpoints; a new loop
+from a face split copies/blends from the adjacent loops in the face cycle;
+integer "id" layers (e.g. material index) must use nearest/copy rather than a
+numeric blend.
+
+---
+
+## 12. Building a compatibility layer
+
+The mapping below is the spine of a shim that lets BMesh-shaped algorithms run
+against another radial-edge implementation. Each BMesh API group rests on a
+construct already defined in the companion documents.
+
+The bar for "compatible" is **isomorphic**, not identical, output: a shim must
+reproduce BMesh's *topological and attribute* result, but is free to differ in
+internal ordering, element indices, and exact float values within tolerance.
+[`MESH_COMPARISON.md`](MESH_COMPARISON.md) defines this equivalence precisely
+and is the assumed basis for the behavioural notes below.
+
+| BMesh API group | Rests on |
+|---|---|
+| Element accessors (§2) | The element references of `RADIAL_EDGE_STRUCTURE.md` §4 |
+| Create / kill (§3) | Element creation + the kill cascade, `RADIAL_EDGE_STRUCTURE.md` §8 / `BMESH.md` §13 |
+| Kernel functions (§4) | The Euler operators, `RADIAL_EDGE_STRUCTURE.md` §8 |
+| Mid-level functions (§5) | Compositions of the kernels (this doc) |
+| Queries (§6) | Disk / radial / loop cycle walks, `RADIAL_EDGE_STRUCTURE.md` §4–6 |
+| Iteration (§7) | The three cycles + mesh-wide element lists, `BMESH.md` §12 |
+| Walkers (§8) | Iteration + queries + a visited set (this doc) |
+| Flags / selection (§9) | Persistent flags + selection model, `BMESH.md` §6 |
+| Index / tables (§10) | Index assignment + lookup tables + dirty bits, `BMESH.md` §5 |
+| Custom data (§11) | Attribute layers + interpolation, `BMESH.md` §9–10 |
+
+**Behavioural details a shim must reproduce** (the places a naive mapping
+silently diverges):
+
+- **Argument orientation.** Several functions take a reference element that
+  fixes direction or which side is removed — `BM_edge_split`'s `t` from a
+  named endpoint, `bmesh_kernel_split_edge_make_vert`'s `near_endpoint`,
+  `*_collapse`'s `v_kill`. Preserve which element is named.
+- **Returned vs. mutated in place.** Some functions return a new element and
+  leave inputs valid; others mutate an input and return it. The return-value
+  contracts above are part of the API.
+- **Degenerate output contracts.** Collapses and dissolves may intentionally
+  leave sub-triangle faces unless a `kill_degenerate_faces` flag is set; callers
+  rely on the chosen behaviour.
+- **Deferred deletion.** The `delete` flag distinguishes "free now" from
+  "unlink and let the caller free later"; batch algorithms depend on the latter.
+- **Custom-data side effects.** Creation sites interpolate attributes (§11);
+  omitting this passes topology tests but corrupts UVs/colours/weights.
+- **Tool-flag layers.** Operators tag working sets with pushed tool-flag layers
+  (`BMESH.md` §7) and walkers test them via their `mask_*` arguments; the shim
+  needs the same push/pop scratch-flag facility.
+- **Index/table invalidation.** Mutations mark the affected domain dirty;
+  algorithms that random-access between edits must re-ensure indices/tables.
+
+**Above this layer.** The high-level operator framework (the `BMO_*` slot-based
+operator interface — `BMESH.md` §8) and the catalogue of individual modeling
+operators build entirely on the functions in this document. They are covered by
+separate documentation; an algorithm ported against this reference will have the
+substrate it expects.
+
+---
+
+## 13. Glossary and cross-references
+
+- **Kernel / Euler function** — a topology primitive (`bmesh_kernel_*`) that
+  changes element counts by ±1 while preserving every cycle invariant. Surgery
+  detailed in `RADIAL_EDGE_STRUCTURE.md` §8.
+- **Mid-level function** — a `BM_*` operation composing kernels into a useful
+  unit (split, collapse, rotate, dissolve, join, splice, separate).
+- **Domain** — the selector passed to `BM_iter_new` / `BM_ITER_*` naming which
+  cycle or mesh-wide list to walk.
+- **Walker (`BMW_*`)** — a multi-step connectivity traversal (shell, loop, ring,
+  island) built on iteration + queries.
+- **Header flag (`HFlag`)** — a persistent per-element bit (select / hidden /
+  seam / smooth / tag). Tool flags (transient, layered) are separate; see
+  `BMESH.md` §7.
+- **Tool-flag layer** — a pushed/popped transient per-element flag bank used as
+  operator scratch and as walker masks.
+
+**Companion documents:** [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)
+(structure + Euler operators), [`BMESH.md`](BMESH.md) (storage, flags, slots,
+custom data, iteration model).

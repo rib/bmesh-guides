@@ -1,0 +1,198 @@
+# Radial-Edge Meshes, and the design of Blender's BMesh
+
+This repo provides a self-contained reference for implementing
+**radial-edge mesh data structures**: a family of boundary representations used
+to edit and operate on 3D surface meshes. It also explains how **Blender’s BMesh**
+realises a mature, scalable, and simplified variant of that family.
+
+The documents are implementation-agnostic. Their aim is twofold: to explain the
+ideas behind radial-edge meshes clearly enough to reason about and build one,
+and to draw on BMesh as a real-world worked example of a radial-edge mesh that
+is known to scale to large meshes and to express a wide range of high-level
+modeling operations.
+
+If you are setting out to implement your own radial-edge mesh editing library
+with the same kind of expressiveness and performance as BMesh, these are meant
+to be a useful reference.
+
+A lot of this documentation has been written with the help of Claude Code / Opus
+4.7, which has been invaluable for clarifying radial-edge concepts that come
+from Weiler's early work in the 1980s. Weiler's original papers and PhD thesis
+are the primary sources for the ideas that underpin BMesh but are not always the
+easiest to read. Blender's BMesh implementation is also one of the few modern
+implementations of a radial-edge structure - even though the concept is very
+powerful - and so it's one of the few resources to learn from. So this
+documentation is also meant to be a bridge between those sources.
+
+## Why radial-edge meshes?
+
+A *boundary representation* describes a surface by its vertices, edges, and
+faces together with the adjacency between them — "which faces meet at this
+edge?", "which edges surround this vertex?", "what bounds this face?". Editing
+operations (extrude, bevel, dissolve, subdivide, …) are mostly walks and small
+local surgeries over those adjacencies, so the data structure that stores them
+largely determines what is expressible and how fast it runs.
+
+Classic half-edge and winged-edge structures assume a clean 2-manifold surface:
+at most two faces per edge. Real editing — and especially the output of Boolean
+operations — routinely produces **non-manifold** geometry: an edge shared by
+three or more faces, wire edges, isolated vertices, surfaces pinched at a single
+point. The *radial-edge* structure (Weiler, 1988) was designed to represent
+exactly these cases, by letting an edge carry an arbitrary number of incident
+faces and making the faces around an edge enumerable. That capability, in a
+simplified form, is what underpins BMesh.
+
+## The documents
+
+Read in order; each builds on the previous.
+
+1. **[`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)** — the data
+   structure itself. Weiler's original model, the simplification BMesh uses,
+   the four elements (vertex / edge / loop / face) and the three cycles
+   (disk / radial / loop) that wire them together, and the low-level **Euler
+   operators** that mutate topology while preserving the structure's invariants.
+   Start here.
+
+2. **[`BMESH.md`](BMESH.md)** — the engineering layer a production system adds on
+   top of the bare structure: data-oriented pooled storage, persistent flags and
+   the selection model, transient tool-flag layers, the typed slot interface
+   operators communicate through, custom-data attribute layers and their
+   interpolation on topology changes, index/lookup tables with dirty-bit
+   maintenance, and iteration. These are the ideas that make the structure scale
+   and compose.
+
+3. **[`BMESH_API.md`](BMESH_API.md)** — the shape of BMesh's low- and mid-level
+   API (kernel/Euler functions, mid-level operations, queries, iteration macros,
+   connectivity walkers, flags, indices, custom data), expressed as Rust
+   pseudocode. This is the bridge to real algorithms: enough detail to build a
+   compatibility layer over another radial-edge implementation, or to port BMesh
+   operator algorithms onto one.
+
+Alongside these, **[`MESH_COMPARISON.md`](MESH_COMPARISON.md)** explains how two
+meshes can be checked for equivalence — by *isomorphism*, not exact equality —
+which is the assumed basis for judging whether an implementation of any
+radial-edge operation is compatible with BMesh (thus also guiding the level of
+detail provided here).
+
+Some algorithms are shared across multiple operators or contexts and earn
+their own chapter so the per-operator docs can refer to them without
+duplicating the detail:
+
+- **[`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md)** — how
+  BMesh turns an n-gon face into triangles. Covers the three-case dispatch
+  (triangle / quad / n-gon), the 3D-to-2D axis-dominant projection, the
+  quad-flip detection used by render-time tessellation, the five quad-method
+  policies the destructive operator exposes, the ear-clipping kernel used
+  for n-gons, and the diagonal-swap beautify pass. Shared between
+  render-time tessellation and the destructive **triangulate** operator.
+
+After the structural foundation, a growing set of per-operator chapters
+distil the algorithms of the high-level modeling tools BMesh builds on top of
+its Euler-operator core:
+
+4. **[`EXTRUDE.md`](operators/EXTRUDE.md)** — the **extrude** family of
+   operations: region extrude (the main subject — selection duplicated and
+   side-walled), discrete per-face extrude, edge-only extrude, and per-vertex
+   extrude. Input flagging and deletion classification, the duplicate
+   sub-operator, wall construction with `use_normal_flip` /
+   `use_normal_from_adjacent`, `use_keep_orig` for solidify-style chaining,
+   the ortho-edge dissolve cleanup, and the wire / non-manifold / isolated-vert
+   edge cases.
+
+5. **[`INSET.md`](operators/INSET.md)** — the **inset** operation, in its two
+   flavours (`inset_region` and `inset_individual`). Edge classification, per-vertex
+   offset solver (`use_even_offset`, `use_relative_offset`, `use_edge_rail`),
+   wall construction, loop-customdata merge at corners, the `depth` pass with
+   its topological-distance length fallback, and the `use_outset` inversion.
+
+6. **[`POKE.md`](operators/POKE.md)** — the **poke** operation: insert a
+   centre vertex into a face and fan-triangulate around it. Covers the three
+   `center_mode` formulae (`MEAN`, `MEAN_WEIGHTED`, `BOUNDS`), the
+   `offset` lift along the face normal with `use_relative_offset` scaling,
+   the customdata interpolation pattern (perimeter loops copy, apex loops
+   interpolate once and reuse), and the output buffers.
+
+7. **[`DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md)** — the
+   **dissolve-verts** operation: remove a set of vertices and re-stitch
+   the faces around each one into a single face per topologically
+   connected fan. Covers the pre-dissolve classification (isolated /
+   wire-only / edge-pair / manifold-interior / non-manifold), the
+   `use_face_split` pre-pass that keeps n-gon-vert removal from producing
+   a wider n-gon, the `use_boundary_tear` pre-pass that opens holes at
+   boundary input verts instead of healing them, and the four-phase
+   surgery (GC seed + wire kill, edge-pair snapshot, per-edge face join,
+   GC sweep + edge-pair collapse). Introduces the **fan walk** and
+   **garbage-collect** infrastructure that the rest of the dissolve
+   family reuses.
+
+8. **[`DISSOLVE_EDGES.md`](operators/DISSOLVE_EDGES.md)** — the
+   **dissolve-edges** operation: remove a set of edges and merge each
+   input edge's two adjacent faces into one. Covers the per-edge
+   classification (wire / boundary / manifold face-pair / self-radial /
+   non-manifold), the `use_face_split` pre-pass (vert-centred,
+   marking-criterion-driven) that mirrors the dissolve-verts pre-pass
+   in shape, the `use_verts` post-pass with its chain-walk +
+   T-junction + anti-degeneration candidate filters, the
+   `angle_threshold`-gated angle test (blended raw + normal-axis
+   angle), and the five-phase surgery sequencing. Reuses the
+   garbage-collect infrastructure from `DISSOLVE_VERTS.md` and
+   cross-links to the shared edge-pair collapse primitive.
+
+9. **[`DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md)** — the
+   **dissolve-faces** operation: take a set of faces and merge each
+   topologically-connected (manifoldly-connected) subset into a
+   single face. Covers the region walker that partitions the input
+   via shared edges of radial cycle 2 with both flanking faces in
+   the input set, the many-input `BM_faces_join` primitive (with its
+   self-intersecting-perimeter failure mode and double-face
+   detection), the post-merge cleanup via `delete` with
+   `DEL_FACES` context, and the `use_verts` post-pass — a *simpler*
+   form of dissolve-edges' post-pass with no chain-walk, no
+   T-junction filter, and no angle gate, driven purely by the
+   pre-merge "was this vert already an edge-pair?" snapshot.
+
+10. **[`DISSOLVE_LIMIT.md`](operators/DISSOLVE_LIMIT.md)** — the
+    **dissolve-limit** operation: greedy heap-driven coplanar
+    simplification. The first *priority-driven* member of the
+    dissolve family — inputs are candidate sets rather than strict
+    work sets, and the operator pops the lowest-angle candidate
+    next, stopping when the next pop would exceed the supplied
+    limit. Covers the two-pass structure (edge pass first via
+    `BM_faces_join_pair`, vert pass second via
+    `BM_vert_collapse_edge`), the cost functions (cosine-domain
+    for edges, multiplicatively-modulated radians for verts), the
+    five-bit `delimit` bitmask (NORMAL / MATERIAL / SEAM / SHARP /
+    UV) that hard-filters disqualified candidates, the silent
+    `angle_limit` clamp to π/2, the `use_dissolve_boundaries`
+    unconditional-sweep shortcut, and the degeneracy guard. Reuses
+    the surgical primitives from dissolve-edges and dissolve-verts
+    but adds entirely new priority-sweep + cost-function +
+    delimit-filter machinery on top.
+
+11. **[`DISSOLVE_DEGENERATE.md`](operators/DISSOLVE_DEGENERATE.md)** —
+    the **dissolve-degenerate** operation: numeric cleanup pass that
+    collapses input edges shorter than a `dist` tolerance and clips
+    loop ears whose collinearity error is within `dist`. The fifth
+    and final dissolve-family member, and the first *geometry-driven*
+    sibling — the input edge set is a candidate filter, the actual
+    work is gated by length / collinearity tests against vert
+    coordinates. Covers the three-phase structure (short-edge mark,
+    first batched `collapse`, ear-clip walk + second batched
+    `collapse`), the collinearity-error metric (unit-vector chord
+    length × shorter edge length), the per-shape ear surgery
+    (equal-length triangle / non-triangle, asymmetric incoming-shorter
+    / outgoing-shorter), and the caller-driven fixed-point loop
+    required for full convergence. Composes the existing `collapse`
+    BMOP and the `BM_edge_split` / `BM_face_split` Euler operators
+    rather than owning new surgery primitives.
+
+Further per-operator chapters (bevel, subdivide, ...) will land here
+as the parity work uncovers a need for them.
+
+## License
+
+This work is marked CC0 1.0. To view a copy of this mark, visit
+<https://creativecommons.org/publicdomain/zero/1.0/> or see
+[LICENSES/CC0-1.0.txt](LICENSES/CC0-1.0.txt).
+
+SPDX-License-Identifier: CC0-1.0
