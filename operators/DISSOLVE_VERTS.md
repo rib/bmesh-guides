@@ -120,7 +120,7 @@ operators the surgery resolves to. The four classes are:
 | Class | Condition on `v` | Outcome |
 |---|---|---|
 | **Isolated** | No incident edges (`v.e == None`). | Vertex is killed outright. The mesh otherwise unchanged. |
-| **Wire-only** | One or more incident edges, all of them wire (each edge's radial cycle is empty, see [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). | Every wire edge incident at `v` is killed; then `v` is killed. The other endpoints of those wire edges survive. If `v` happens to be a wire-edge-pair (`BM_vert_is_edge_pair` returns true), the two wire edges are *collapsed* into a single edge connecting `v`'s two neighbours rather than both killed. |
+| **Wire-only** | One or more incident edges, all of them wire (each edge's radial cycle is empty, see [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). | Every wire edge incident at `v` is killed (unconditionally — see §9 phase 1); then `v` is killed by the isolated-vert sweep. The other endpoints of those wire edges survive. (The single-vert helper `BM_vert_dissolve` differs here: for a 2-valence *wire*-edge-pair it *collapses* the two wire edges into one rather than killing both — see [`../BMESH_API.md`](../BMESH_API.md) §5. The set-input operator does not, because its phase-1 wire-kill runs before the edge-pair collapse phase can fire, so the vert is already edge-less by then.) |
 | **Edge-pair on a face boundary** | Exactly two incident edges, and the two edges together bound a single face. This is the "vert sitting on the edge of an open patch" case. | The vert is removed via an edge-collapse (`BM_vert_collapse_edge`); the two edges merge into one, the face loses one corner. |
 | **Manifold interior fan** | Some number `k ≥ 2` of incident edges, each with radial length 2, with all of `v`'s incident faces topologically connected via the manifold disk-cycle walk (i.e. `BM_vert_is_manifold(v)` returns true). | The `k` faces fanning around `v` are joined into one merged face; the `k` spoke edges and `v` are then deleted. This is the main case the operator exists to handle. |
 | **Multi-fan / non-manifold** | Anything else: the disk cycle of `v` partitions into ≥ 2 fans of faces, or the incident edges include a mix of wire / boundary / non-manifold; in any case `BM_vert_is_manifold(v)` returns false and `v` is not solely wire-only. | **No-op for this vert.** The dispatch keeps `v` alive because there is no unambiguous "what is the merged face here?" — different fans would have to merge into different faces, and the set-input form does not attempt the per-fan dispatch the single-vert helper has for some specific shapes (e.g. it does not handle non-manifold `v` at all). |
@@ -406,8 +406,10 @@ After every fan-merge is done:
 - For every input vert `v` flagged as edge-pair in phase 2 *and* still
   an edge-pair at this point (the predicate is re-tested because phase
   3's joins around neighbouring verts may have changed the count), run
-  `BM_vert_collapse_edge` on `v`. This merges the two incident edges
-  into one, removing `v` and one of its edges.
+  the **edge-collapse primitive** (`BM_vert_collapse_edge`) on `v`. This
+  splices the two incident edges into one, removing `v` and one of its
+  edges, and — crucially — **reaps any adjacent face that the collapse
+  pushed below 3 sides** (see §6.6).
 - For every garbage-collect-flagged vertex whose edge count is now zero
   (i.e. the vert is isolated after the joins and collapses), kill it.
   This sweeps away any input vert whose surrounding topology fully
@@ -449,6 +451,119 @@ versus the `BM_faces_join_pair` "left face wins" rule applying
 repeatedly — which on the disk-cycle walk both resolve to "the first
 face in the walk").
 
+### 6.6 The edge-collapse primitive and degenerate-face reaping
+
+The edge-collapse used in phase 4 (`BM_vert_collapse_edge`, the
+JVKE/join-edge-kill-vert Euler operator of
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8) is a
+**cross-operator primitive**. The same primitive — with the same
+degenerate-reaping contract described here — is reused by
+dissolve-edges (its `use_verts` post-pass, §12), dissolve-limit, and
+dissolve-degenerate whenever a 2-valence vert needs to be removed.
+The reaping behaviour is therefore a property of the *primitive*, not a
+quirk of dissolve-verts.
+
+#### What the primitive does
+
+Given a 2-valence vert `v` whose two incident edges are `e_kill`
+(connecting `v` to a neighbour `tv`) and `e_old` (connecting `v` to a
+neighbour `tv2`), the collapse:
+
+1. Interpolates `v`'s vertex customdata and the per-loop customdata of
+   the corner at `v` toward the surviving neighbour, then re-points
+   `e_old` so it spans `tv – tv2` directly, removing `v` from the
+   picture.
+2. For **every** loop in `e_kill`'s radial cycle (i.e. on every face
+   that had `v` as a corner), unhooks that face's corner loop at `v`
+   and **decrements that face's side count by one**. A face that had
+   `v` as one of its corners now has one fewer side.
+3. Frees `e_kill` and (when `delete`) `v`.
+
+The side-count decrement in step 2 is where a face can go degenerate.
+
+#### When a face goes degenerate
+
+A face drops below 3 sides exactly when it had only 3 sides *before* the
+collapse and `v` was one of its corners — a **triangle-corner collapse**.
+Removing `v` from a triangle's perimeter leaves a 2-gon (a face with two
+sides), which is not a valid face: BMesh's face-validity invariant
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §5.1)
+requires at least 3 sides. A face with 4+ sides drops only to 3+ and
+survives; only triangle corners bottom out.
+
+```
+   before collapse of v:              after collapse of v:
+
+        tv2                                 tv2
+        /  \                                |
+   e_old    e_third                         | e_third  (the 2-gon's two
+      /        \                            |           sides span the
+     v -------- tv          -->            tv           same vert pair,
+        e_kill                                           so it is reaped)
+
+   triangle (tv, v, tv2):              the 2-gon (tv, tv2) bounded
+   3 sides, v is one corner            by e_old and e_third is killed,
+                                       e_old and e_third are spliced
+                                       into one surviving edge
+```
+
+#### The reaping contract
+
+When the collapse primitive runs with its **kill-degenerate-faces**
+behaviour enabled (the dissolve family always enables it), any face the
+collapse pushed below 3 sides is **reaped** as part of the same
+operation, before the primitive returns:
+
+- The degenerate face itself is killed (its remaining loops are
+  unhooked from their edges' radial cycles and freed, then the face
+  record is freed).
+- The collapse leaves the two surviving sides of the would-be 2-gon
+  spanning the *same* vertex pair (`tv – tv2`). One of them is the
+  re-pointed `e_old`; the other is the triangle's third edge `e_third`,
+  which already connected `tv – tv2`. These are now a **duplicate edge
+  pair**. The primitive's **kill-duplicate** behaviour (also enabled by
+  the dissolve family) splices them into a single edge: the duplicate's
+  loops migrate onto the survivor and the now-empty duplicate is killed.
+
+So the net result of collapsing a triangle corner is that the triangle
+*vanishes entirely* — face, the collapsed vert, the collapsed edge, and
+the redundant duplicate edge are all gone — leaving a single edge
+between the two surviving neighbours.
+
+#### V/E/F deltas
+
+Two cases, both for a single edge-collapse:
+
+| Collapse target | Face side count before | V | E | F |
+|---|---|---|---|---|
+| Corner of a face with 4+ sides | `n ≥ 4` | `−1` | `−1` | `0` |
+| Corner of a triangle (3 sides) | `3` | `−1` | `−2` | `−1` |
+
+The 4+-sided case is the "normal" collapse: the vert and one edge go,
+the face merely loses a corner (`n → n−1`, still valid), no face is
+reaped. This is the row already summarised in §7 for the edge-pair
+class. The triangle-corner case loses an **extra** edge (the duplicate
+spliced away) and an **extra** face (the reaped 2-gon).
+
+Concretely, collapsing the lone interior corner of an isolated triangle
+(`V=3, E=3, F=1`) yields `V=2, E=1, F=0`: a single edge between the two
+surviving verts, no face. Without the reaping contract — i.e. if the
+primitive merely decremented the side count and stopped — the 2-gon
+would survive (`V=2, E=2, F=1`), which is an invalid mesh and a parity
+divergence from BMesh.
+
+#### Why this lives in the primitive
+
+The multi-face dissolve cases never reach this branch on their own: a
+manifold-interior fan merges via face-join (phase 3), which never leaves
+a sub-triangle face. It is specifically the **edge-pair collapse on a
+small face** — a triangle whose corner is being removed — that bottoms
+out below 3 sides, and that is reachable from any dissolve mode that
+collapses a 2-valence vert sitting on a triangle. Implementing the
+reaping inside the collapse primitive (rather than as a dissolve-verts
+post-check) is what keeps every caller correct without each one
+re-deriving the cleanup.
+
 ---
 
 ## 7. Per-classification outcome summary
@@ -460,9 +575,18 @@ of an input vert `v`:
 |---|---|---|
 | Isolated (`v.e == None`) | Phase 4 isolated-vert sweep. | `−1 V`. No edges, faces, or loops involved. |
 | Wire-only | Phase 1 wire-edge sweep + phase 4 isolated-vert sweep. | `−1 V, −w E` where `w` is the wire-edge count. |
-| Edge-pair on a face boundary | Phase 4 edge collapse (`BM_vert_collapse_edge`). | `−1 V, −1 E`. The face on either side loses one corner. |
+| Edge-pair on a face boundary, face has 4+ sides | Phase 4 edge collapse (§6.6). | `−1 V, −1 E`. The face on either side loses one corner; no face is reaped. |
+| Edge-pair on a face boundary, face is a triangle | Phase 4 edge collapse (§6.6) with degenerate-face reaping. | `−1 V, −2 E, −1 F`. The triangle is pushed to a 2-gon and reaped; the redundant duplicate edge is spliced away. |
 | Manifold interior fan, `k` faces | Phase 3 `k×BM_faces_join_pair`. | `−1 V, −k E, −(k−1) F`. The `k` faces merge into one. |
 | Multi-fan / non-manifold | None — flag is left in place but no Euler is invoked. | Mesh unchanged; the input vert survives. |
+
+The two edge-pair rows are the same surgery (§6.6) — they differ only in
+whether the collapse pushes an adjacent face below 3 sides. A face with
+4+ sides survives the corner removal; a triangle bottoms out at a 2-gon
+and is reaped. **Invariant: no face below 3 sides ever survives a
+collapse.** The reaping (and the duplicate-edge splice that follows it)
+is performed inside the collapse primitive, so this holds for every
+caller of the primitive, not just dissolve-verts.
 
 With `use_face_split` set, the *manifold interior fan* row's `k` is
 1 per source-face *triangle slice* rather than 1 per source-face: the
@@ -524,9 +648,14 @@ Cases worth calling out because they're easy to get wrong:
 - **An input vert on a corner of the mesh boundary, `use_face_split =
   false`, `use_boundary_tear = false`.** Classified as edge-pair (if it
   has exactly two incident edges, one a boundary and one an interior)
-  — phase 4 collapses it via `BM_vert_collapse_edge`. The face on the
-  interior side loses one corner; the boundary continues across `v`'s
-  position as one edge instead of two.
+  — phase 4 collapses it via the edge-collapse primitive. If the single
+  incident face is a quad or larger, that face loses one corner and the
+  boundary continues across `v`'s position as one edge instead of two.
+  If the single incident face is a **triangle**, the collapse pushes it
+  to a 2-gon and the primitive reaps it (§6.6): the triangle vanishes
+  and a single edge is left between the two surviving neighbours
+  (`−1 V, −2 E, −1 F`). This is the triangle-corner case the per-class
+  table (§7) splits out.
 
 - **An input vert that's a corner of the mesh boundary with more than
   two incident edges, `use_face_split = false`, `use_boundary_tear =
@@ -607,6 +736,12 @@ fn dissolve_verts(mesh: &mut Mesh, params: DissolveVertsParams) {
     }
 
     // §6.1 — Phase 1: seed GC bits and kill wire edges at every input vert.
+    // Wire edges are killed unconditionally here — there is no
+    // wire-edge-pair collapse special case in the set-input form (that
+    // is the single-vert helper's behaviour; see §3, Wire-only row).
+    // Because this runs before the edge-pair collapse phase, a
+    // wire-edge-pair input vert is left edge-less and is removed by the
+    // phase-4 isolated-vert sweep, not by a collapse.
     for &v in &verts {
         for l in loops_of_vert(mesh, v) {
             mark_gc(mesh, vertex_of(l));
@@ -648,7 +783,18 @@ fn dissolve_verts(mesh: &mut Mesh, params: DissolveVertsParams) {
     }
     for &v in &verts {
         if is_edge_pair(mesh, v) {
-            let _ = vert_collapse_edge(mesh, first_edge(mesh, v), v);
+            // §6.6 — collapse with degenerate-face reaping and
+            // duplicate-edge splicing both enabled. A triangle corner
+            // collapse reaps the resulting 2-gon and merges the
+            // duplicate edge; a 4+-gon corner collapse just loses a side.
+            let _ = vert_collapse_edge(
+                mesh,
+                first_edge(mesh, v),
+                v,
+                /* delete                = */ true,
+                /* kill_degenerate_faces = */ true,
+                /* kill_duplicate_faces  = */ true,
+            );
         }
     }
     for v in iter_all_verts(mesh).collect::<Vec<_>>() {
@@ -707,7 +853,10 @@ The Euler-operator inventory the algorithm conceptually uses (per
 - **SFME** (`BM_face_split`) — for the n-gon corner diagonal in the
   `use_face_split` pre-pass and inside the `bm_face_split` helper.
 - **JVKE** / **edge collapse** (`BM_vert_collapse_edge`) — for the
-  edge-pair branch of phase 4.
+  edge-pair branch of phase 4. Its degenerate-face-reaping and
+  duplicate-edge-splice contract is §6.6; reaping a 2-gon internally
+  uses **face kill** and **edge splice**, but these are subsumed by the
+  collapse primitive and are not invoked directly by the operator.
 - **Vertex kill** / **edge kill** — for the wire-edge and isolated-vert
   garbage collection in phases 1 and 4.
 
@@ -772,9 +921,34 @@ meshes are **isomorphic per
   source faces will catch implementations that pick a different
   winner.
 - **Customdata identity on collapsed edges.** The edge that survives
-  after a `BM_vert_collapse_edge` keeps the customdata of whichever of
+  after an edge collapse (§6.6) keeps the customdata of whichever of
   the two input edges was the "kept" side of the collapse. Pinning
-  this requires per-edge customdata in the test fixture.
+  this requires per-edge customdata in the test fixture. When the
+  collapse also reaps a degenerate triangle (the triangle-corner case),
+  the *reaped* 2-gon's per-face customdata is **freed, not interpolated
+  onto any survivor** — the face simply ceases to exist, exactly as if
+  it had been killed directly. The surviving single edge between the
+  two neighbours is the result of splicing the re-pointed collapsed
+  edge into the triangle's pre-existing third edge; the **duplicate
+  that is killed by the splice contributes no customdata to the
+  survivor** (the splice keeps the destination edge's data). An A/B
+  test that pins per-face / per-edge attributes around a triangle
+  corner being dissolved will catch implementations that interpolate
+  the reaped face's data, keep the 2-gon alive, or pick the wrong
+  surviving edge.
+
+- **No sub-triangle face survives a collapse.** This is a hard
+  invariant, not a tolerance: a compatible implementation must reap the
+  degenerate face during the collapse (§6.6), yielding `V=2, E=1, F=0`
+  for a lone triangle corner — *not* the `V=2, E=2, F=1` an
+  unreaped 2-gon would leave. The reaping and the subsequent
+  duplicate-edge splice are both part of the collapse primitive's
+  contract; an implementation that omits either diverges on topology
+  (face count, edge count), which the canonical comparison catches even
+  without per-element attribute pinning. This applies equally to every
+  dissolve mode that collapses a 2-valence vert on a triangle
+  (dissolve-edges `use_verts`, dissolve-limit, dissolve-degenerate),
+  since they share the same primitive (§6.6, §12).
 - **Iteration order of the input vert set.** Two implementations that
   process the input verts in a different order may produce different
   intermediate states (phase 3's joins around `v_1` change `v_2`'s
@@ -812,8 +986,19 @@ Strong A/B cases to cover (built on the fixtures in
 - **Edge-pair vert on an open strip boundary.** A pair of adjacent
   quads where the shared edge's far end has a vert with exactly two
   incident edges (one of which is a boundary edge). Dissolve that
-  vert: the two boundary edges merge into one and the face loses one
-  corner. Pins the edge-pair-collapse branch of phase 4.
+  vert: the two boundary edges merge into one and the quad loses one
+  corner (4 → 3 sides, still valid; no face reaped). Pins the
+  4+-sided edge-pair-collapse branch of phase 4 (§6.6, top table row).
+- **Edge-pair vert on a triangle corner.** A vert with exactly two
+  incident edges sitting on the corner of a single triangle (so the
+  collapse pushes that triangle below 3 sides). Dissolve that vert:
+  the triangle is reaped to nothing and the redundant duplicate edge is
+  spliced away, leaving a single edge between the two surviving
+  neighbours — `V=2, E=1, F=0`. Pins the **degenerate-face-reaping**
+  branch of §6.6; an implementation lacking the reaping leaves a
+  `V=2, E=2, F=1` 2-gon and diverges here. (This is the case the
+  multi-face quad → triangle variant does *not* reach, because it never
+  bottoms out below 3 sides.)
 - **Manifold interior vert with `use_boundary_tear = true`.** Same as
   the grid centre, but with the tear flag on. The flag should *not*
   trigger because the vert has no boundary edges; the surgery
@@ -839,10 +1024,14 @@ here:
   face on each side of every input edge (each edge invokes
   `BM_faces_join_pair` once), with an optional `use_verts` flag that
   cascades into vert collapses at the now-edge-pair verts that
-  result from the edge dissolves. The fan walk concept does not appear
-  in dissolve-edges, but the GC-bit cleanup pattern does. The
-  angle-threshold and chain-tracking machinery dissolve-edges adds is
-  not part of dissolve-verts.
+  result from the edge dissolves. Those cascade collapses use the
+  **same edge-collapse primitive** as phase 4 here, including its
+  degenerate-face-reaping contract (§6.6) — a `use_verts` collapse that
+  lands on a triangle corner reaps the 2-gon exactly as documented
+  there. The fan walk concept does not appear in dissolve-edges, but
+  the GC-bit cleanup pattern does. The angle-threshold and
+  chain-tracking machinery dissolve-edges adds is not part of
+  dissolve-verts.
 - **dissolve-faces** — input is a face set; the operator walks each
   selected face's "manifold island" of selected neighbours, joins each
   island into one face via `BM_faces_join` (the many-input form),
