@@ -174,6 +174,42 @@ compatibility layer must apply the same copy so attribute data is not lost.
 `CreateFlags` carries options such as "select the new element" and "do not
 duplicate an existing edge".
 
+**Porting note — perimeter-edge creation order in `BM_face_create_verts`.**
+When `BM_face_create_verts` is asked to create the missing perimeter edges
+(`create_edges = true`), the order in which it creates them is observable
+and load-bearing: it fixes each newly-introduced vertex's disk head `v.e`
+(the head being the *first* edge ever created at that vertex — see §7,
+"creation order"), which in turn fixes the start of every around-a-vertex
+walk and thus the survivor a face-merge picks. The order, for a vertex ring
+`[v0, v1, …, v(n−1)]`, is:
+
+1. The **closing edge** `v(n−1)–v0` is created **first**.
+2. Then the **opening edges** in ascending ring order:
+   `v0–v1`, `v1–v2`, …, `v(n−2)–v(n−1)`.
+
+Equivalently: walk the ring starting from the *last* vertex, creating the
+edge that closes back to `v0`, then sweep forward `v0 → v1 → … → v(n−1)`.
+Each edge is created with the "do not duplicate" flag, so an edge already
+present (built by an earlier face that shares it) is reused, not recreated —
+reuse appends a loop to that edge's radial cycle but does **not** change its
+disk position or any vertex's `v.e`.
+
+Consequence for a single vertex `vk` interior to the ring
+(`1 ≤ k ≤ n−1`): its two perimeter edges are the *incoming* edge
+`v(k−1)–vk` and the *outgoing* edge `vk–v(k+1)`. The incoming edge is created
+at sweep step `k`; the outgoing edge at step `k+1`. **The incoming edge is
+therefore created first.** If `vk` had no incident edge before this face was
+built, the incoming edge becomes `vk`'s disk head `v.e`, and the
+later-created outgoing edge splices in behind the head without displacing it
+(§7). For the ring's seam vertex `v0`, the two perimeter edges are the
+closing edge `v(n−1)–v0` (created first, step 1) and the opening edge
+`v0–v1` (created at step 2), so the closing edge wins the head for `v0` by
+the same rule. A port that creates perimeter edges in a different order
+(e.g. a straight `v0–v1, v1–v2, …, v(n−1)–v0` sweep with the closing edge
+*last*) assigns different disk heads and diverges on every walk-anchored
+survivor choice; reproducing BMesh requires the closing-edge-first order
+above.
+
 ---
 
 ## 4. Low-level kernel (Euler) functions
@@ -321,8 +357,20 @@ fn BM_edge_rotate(mesh: &mut Mesh, e: Edge, counter_clockwise: bool,
 /// Merge a connected set of faces sharing edges into one. `delete` frees the
 /// removed geometry. Returns the surviving face plus, if any, a face that
 /// could not be merged because doing so would duplicate the result.
+///
+/// Survivor identity: the merged face is freshly created and seeded with the
+/// per-face customdata of `faces[0]` (the first entry of the array). The
+/// other input faces contribute no per-face customdata. A port must take
+/// `faces[0]` as the customdata source so the winner is reproducible.
 fn BM_faces_join(mesh: &mut Mesh, faces: &[Face], delete: bool)
     -> (Option<Face>, Option<Face> /* unmergeable double, if any */);
+/// Pair form: merges the two faces flanking a shared edge, given the edge's
+/// two radial loops. The merged face inherits `l_a`'s face's per-face
+/// customdata (`l_a` is passed as `faces[0]` internally), so the survivor's
+/// identity is "the face on `l_a`". Callers that want a specific winner pass
+/// that face's loop as `l_a` — e.g. dissolve-verts passes the firing edge's
+/// representative radial loop `e.l` (see
+/// [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.3).
 fn BM_faces_join_pair(mesh: &mut Mesh, l_a: Loop, l_b: Loop, delete: bool)
     -> Option<Face>;
 
@@ -533,6 +581,36 @@ for elem in iter_elem(mesh, edge, Domain::LoopsOfEdge) { /* radial loops */ }
 // BM_ITER_MESH_INDEX(elem, &iter, bm, domain, index)  — yields (index, elem)
 // BM_ITER_ELEM_INDEX(elem, &iter, base, domain, index)
 ```
+
+**Start element and direction of the around-a-vertex / around-an-edge
+walks.** These walks are *not* order-agnostic — operators that pick a
+"first" element (e.g. the customdata winner of a face merge) depend on the
+exact start point and step direction, so a port must reproduce them:
+
+- `EdgesOfVert` (`BM_EDGES_OF_VERT`) starts at the vertex's representative
+  disk edge — the same edge `Vert::any_edge` (§2) returns, the head of the
+  disk cycle — and steps in the disk "next" direction. The head is set when
+  the vertex's first incident edge is created and is not moved by later edge
+  insertions (each new incident edge is spliced in behind the head), so the
+  walk enumerates the incident edges in **creation order**. When several of a
+  vertex's edges are created together while building one face, the order
+  among *those* edges is the perimeter-edge creation order of
+  `BM_face_create_verts` (§3, closing edge first, then the opening sweep) —
+  which fixes which of two adjacent perimeter edges becomes the head.
+- `FacesOfVert` / `LoopsOfVert` are derived from the same disk walk; their
+  per-edge starting loop is the edge's representative radial loop (`e.l`,
+  the head of the radial cycle), which is the **last** loop appended to that
+  edge — i.e. the loop of the most-recently-built face on the edge.
+- `LoopsOfEdge` / `FacesOfEdge` (`BM_LOOPS_OF_EDGE` / `BM_FACES_OF_EDGE`)
+  start at the edge's representative radial loop `e.l` and step
+  `radial_next`.
+
+These start/direction facts make "the first element a walk yields" a pure
+function of topology plus element-creation order; algorithms that pin a
+survivor to "the first face in the disk walk" (e.g. dissolve-verts'
+merged-face customdata, see
+[`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §3.1 / §6.3)
+rely on this.
 
 **The snapshot-before-mutate rule.** A plain `BM_ITER_*` walk borrows the mesh;
 killing or creating elements during it is undefined. To mutate while iterating,
