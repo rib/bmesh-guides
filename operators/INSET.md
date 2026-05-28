@@ -856,6 +856,168 @@ plane each incident tagged face was in before. In practice this is what
 keeps a depth-extruded inset boundary parallel to the original boundary
 across surfaces of varying curvature.
 
+The rest of this section gives the closed form. The single-edge intuition
+(§5.2) is the right starting point: there, a displacement along the corner
+bisector is divided by `cos(half-angle)` so that its *perpendicular* drop
+onto the original boundary edge equals `thickness`. The depth pass faces
+the same geometry but with the roles of "offset direction" and "reference
+plane" swapped to 3D: the offset direction is now the **vertex normal**
+`v.no` (computed in §8 steps 1–3), and there is no single reference plane —
+there are *several*, one per tagged face incident to `v`. The shell factor
+reconciles them into one scalar.
+
+#### 8.2.1 Inputs
+
+The computation reads only quantities already established before step 5:
+
+- **`v.no`** — the per-vertex shell normal, the unit vector the depth pass
+  built in §8 steps 1–3 by summing each incident tagged seam loop's face
+  normal into the endpoint and normalising. This is the direction the
+  vertex will move. For interior tagged verts, the same averaging applies
+  over all incident tagged faces (§5.7). It is treated as a unit vector.
+- **For each face `f` incident to `v`** (via the loops of `v`): the unit
+  **face normal** `f.no`, and the **corner angle** `corner_angle(f, v)` —
+  the interior angle of `f` at `v`, i.e. the angle between the two edges of
+  `f` that meet at `v`. Concretely, if the face's loop at `v` has previous
+  corner vertex `p` and next corner vertex `n`, the corner angle is the
+  angle `∠(p, v, n)` measured at `v`'s current position. This is a plain
+  unsigned angle in `[0, π]`.
+
+  The iteration is over **all** faces incident to `v`, not only the tagged
+  ones. In the inset depth pass the only faces with any meaningful normal
+  relationship to `v.no` are the tagged ones (the untagged surround is
+  already detached from `v` after the seam separation of §4.4 and the
+  vertex separations of §5), so in practice the sum is dominated by the
+  tagged fan; the formula does not special-case this.
+
+#### 8.2.2 The per-face factor and the angle-weighted average
+
+For a *single* face `f`, the perpendicular-preserving scale is the direct
+3D analogue of §5.2's `1/cos`:
+
+```
+per_face_shell(v, f) = 1 / |dot(v.no, f.no)|
+```
+
+`dot(v.no, f.no)` is the cosine of the angle between the move direction and
+that face's normal. Moving `v` a distance `d` along `v.no` lifts it
+`d · |dot(v.no, f.no)|` perpendicular to `f`'s plane; dividing by that
+cosine makes the *perpendicular* lift equal `d` regardless of how oblique
+`v.no` is to `f`. When `v.no` is parallel to `f.no` (a flat corner where
+the vertex normal already points straight out of the face) the factor is
+`1`; as the move direction tilts away from the face normal the factor grows
+without bound.
+
+A corner generally touches several faces with several different normals, so
+there is no single `1/cos` that satisfies all of them at once. The shell
+factor is their **angle-weighted average** — each face contributes its own
+`per_face_shell` weighted by how much of the corner that face subtends:
+
+```
+              Σ_f  per_face_shell(v, f) · corner_angle(f, v)
+shell(v)  =  ───────────────────────────────────────────────
+                     Σ_f  corner_angle(f, v)
+```
+
+The corner-angle weighting is what makes the result orientation-independent
+and mesh-density-independent: a face that wraps a wide angle around `v`
+(e.g. one big quad) has proportionally more say in the factor than a face
+that touches `v` at a thin sliver, and subdividing a face into two halves
+(splitting its corner angle in two without changing its plane) leaves the
+weighted average unchanged. The denominator is the total angle swept by all
+incident faces around `v` (for a manifold interior vertex this is near
+`2π`; for a boundary vertex it is less).
+
+This reduces to §5.2 in the single-edge / two-face case in the expected
+way. Consider a vertex shared by exactly two tagged faces meeting along one
+seam: `v.no` is the normalised sum of the two face normals, i.e. it bisects
+them, so the angle between `v.no` and each face normal is half the dihedral
+angle between the faces. Each face's `per_face_shell` is then
+`1/cos(half-dihedral)` — exactly the §5.2 `1/cos(half-angle)` form, now
+measured between face *normals* rather than in-plane *tangents* — and the
+angle-weighted average of two equal values is that same value. The
+multi-face formula is the natural generalisation that keeps working when a
+corner has three, four, or more incident faces with no common bisecting
+plane.
+
+#### 8.2.3 Degenerate and clamping cases
+
+Two guards keep the factor finite and well-defined:
+
+- **Near-perpendicular move direction (per face).** When `|dot(v.no, f.no)|`
+  falls below a small epsilon — the move direction lies (nearly) *in* that
+  face's plane, so an infinitesimal lift produces essentially no
+  perpendicular displacement and the raw `1/cos` would blow up — that
+  face's `per_face_shell` is clamped to `1` rather than diverging. This is
+  the same `cos < EPS ⇒ factor = 1` guard the single-edge `even_factor`
+  uses in §5.2; it bounds the contribution of any one near-tangent face.
+- **Zero total angle.** If every incident face has a degenerate (zero)
+  corner angle at `v` — a fully collapsed corner, or a vertex with no
+  area-bearing incident face — the denominator is zero and the weighted
+  average is undefined. In that case `shell(v)` is defined to be `1`
+  (the identity scale: depth is applied along `v.no` with no even-offset
+  correction).
+
+Note the asymmetry: the per-face guard clamps to `1` when the *normals* are
+near-perpendicular (the geometric blow-up), while the global guard returns
+`1` when the *corner angles* sum to zero (no weight to average). They guard
+different denominators and both resolve to the identity factor.
+
+#### 8.2.4 Pseudocode
+
+```rust
+fn shell_factor_at(v: VertRef) -> f32 {
+    let mut accum_shell = 0.0;
+    let mut accum_angle = 0.0;
+    for l in loops_of_vert(v) {              // every face-corner at v
+        let face_angle = corner_angle(l);    // angle ∠(prev, v, next) in l.face
+        accum_shell += per_face_shell(v.no, l.face.no) * face_angle;
+        accum_angle += face_angle;
+    }
+    if accum_angle != 0.0 {
+        accum_shell / accum_angle
+    } else {
+        1.0
+    }
+}
+
+fn per_face_shell(vert_normal: Vec3, face_normal: Vec3) -> f32 {
+    let cos = vert_normal.dot(face_normal).abs();
+    if cos < EPS { 1.0 } else { 1.0 / cos }
+}
+
+fn corner_angle(l: LoopRef) -> f32 {
+    // unsigned interior angle of l.face at l.v, in [0, PI]
+    angle_between(l.prev.v.pos - l.v.pos, l.next.v.pos - l.v.pos)
+}
+```
+
+Both `v.no` and each `face.no` are assumed already unit-length, so the
+per-face cosine is just their dot product; if an implementation does not
+maintain unit face normals it must normalise before the dot.
+
+#### 8.2.5 Tie-back to §8 step 5
+
+`shell_factor_at(v)` is exactly the `use_even_offset` multiplier in §8
+step 5's depth offset:
+
+```
+offset = depth
+       * (use_relative_offset ? avg_seam_edge_length_at(v) : 1.0)
+       * (use_even_offset     ? shell_factor_at(v)         : 1.0)
+```
+
+and the vertex is moved to `v.position + offset * v.no`. Because the factor
+is `≥ 1` (each clamped per-face term is `≥ 1`, and an average of values
+`≥ 1` is `≥ 1`), turning `use_even_offset` on can only *lengthen* the depth
+displacement relative to the bare `depth · (relative?)` value — never
+shorten it — which matches the in-plane behaviour in §5.2 where the even
+factor `1/cos(half-angle)` is likewise `≥ 1`. The two-pass structure of §8
+(step 5 writes to a scratch buffer, step 6 copies back) exists precisely
+because `corner_angle(f, v)` reads the verts' *current* positions; moving a
+vertex in step 5 would perturb the corner angles its neighbours see, so all
+factors must be measured against the pre-depth geometry.
+
 ---
 
 ## 9. Outset — running inset backward
