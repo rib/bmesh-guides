@@ -442,27 +442,30 @@ poke much cheaper than inset on the same input.
 Three classes of new element are created — the centre vertex `v_c`, the
 spawned triangle faces, and their loops — and each needs customdata
 populated. The operator follows the conventions of
-[`../BMESH.md`](../BMESH.md) §11 ("Attribute interpolation hooks") with
+[`../BMESH.md`](../BMESH.md) §10 ("Custom data interpolation on topology
+change"), and in particular the polygon-interior resample of §10.1, with
 specific rules per class.
 
 ### 6.1 Centre vertex — interpolated from the face's corners
 
-`v_c`'s per-vertex customdata is the **uniform-weight average** of the
-input face's corner vertices' per-vertex customdata. This is the same
-formula `MEAN` uses for the geometric centre (§3.1), but applied to every
-per-vertex attribute layer rather than only to position. Equivalently, it
-is the result of `BM_vert_interp_from_face` applied to `v_c` from `f`:
-project each corner into the face's local 2D plane, evaluate barycentric
-weights at the projected position of `v_c`, and interpolate.
+`v_c`'s per-vertex customdata is resampled from the input face's corners at
+`v_c`'s position, using the **polygon-interior customdata resample** specified
+in [`../BMESH.md`](../BMESH.md) §10.1. Equivalently, it is the result of
+`BM_vert_interp_from_face` applied to `v_c` from `f`: project each corner and
+`v_c` into the face's axis-dominant 2D plane (§10.1.1), compute one **mean value
+coordinate** weight vector at the projected position of `v_c` (§10.1.2), and
+blend every per-vertex layer by those weights. The weights are *not* a
+triangle-fan barycentric or bilinear blend; for an n-gon (n ≥ 4) they are
+the mean-value weights the shared subsection pins.
 
-For a centre at the geometric `MEAN` position (§3.1), the barycentric
-weights at the projection of `v_c` are exactly the uniform `1/n` weights,
-so the result matches the uniform average exactly.
+For a centre at the geometric `MEAN` position (§3.1) on a *regular* polygon,
+the mean-value weights at the projection of `v_c` collapse to the uniform
+`1/n` weights, so the result matches the uniform average exactly.
 
-For a centre at `MEAN_WEIGHTED` or `BOUNDS`, the geometric centre is *not*
-the uniform centroid, so the barycentric weights at the projection of
-`v_c` are not uniform — they are whatever the face polygon's barycentric
-interpolation says they are at that 2D point. This is the correct
+For a centre at `MEAN_WEIGHTED` or `BOUNDS`, or for an irregular polygon, the
+geometric centre is *not* the uniform centroid, so the mean-value weights at
+the projection of `v_c` are not uniform — they are whatever §10.1.2's formula
+yields at that 2D point. This is the correct
 behaviour for spatially-varying attributes (UVs, colours, masks): the
 interpolated value at `v_c` should reflect `v_c`'s actual position within
 the face's parameter space.
@@ -496,8 +499,9 @@ Each spawned triangle has three loops:
 - the **`v_{i+1}` loop** (at the end of the perimeter edge) copies
   verbatim from `f`'s loop at `v_{i+1}`;
 - the **`v_c` loop** (the spike apex's corner in this triangle) is
-  interpolated from *every* corner loop of `f` using the same
-  barycentric-style interpolation as for `v_c`'s vertex data (§6.1).
+  interpolated from *every* corner loop of `f` using the same mean-value
+  resample as for `v_c`'s vertex data (§6.1, i.e.
+  [`../BMESH.md`](../BMESH.md) §10.1).
 
 This means perimeter-side loop attributes (UVs, vertex colours, etc.)
 flow continuously from `f` into every triangle — there is no seam at the

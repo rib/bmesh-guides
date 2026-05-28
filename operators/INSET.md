@@ -554,22 +554,46 @@ across the new corner geometry.
 For each snapshotted face:
 
 1. Project the current (post-displacement) corner positions into the
-   face-local 2D plane using the axis matrix stored in the snapshot.
-2. For each current corner, interpolate per-corner attributes from the
-   snapshot's recorded corners — using a barycentric-style 2D interpolation
-   inside the (post-displacement) face polygon. Same for per-vertex
-   attributes.
-3. Write the interpolated values to the live face's loops and verts.
+   face-local 2D plane using the axis matrix stored in the snapshot — the
+   *same* axis-dominant projection (§4.5) that flattened the snapshot's
+   recorded corners, so the new corners and the recorded corners live in one
+   shared 2D frame.
+2. For each current corner, treat its projected position as a query point and
+   resample per-corner attributes from the snapshot's recorded corners. The
+   resample is the **polygon-interior customdata resample** specified in
+   [`../BMESH.md`](../BMESH.md) §10.1: compute one **mean value coordinate**
+   weight vector over the snapshot's recorded corners at the query point
+   (§10.1.2), handle the on-corner / on-edge boundary cases exactly (§10.1.3),
+   and blend every per-loop and per-vertex layer by that single weight vector
+   under its per-layer policy (§10.1.4). Per-vertex attributes use the same
+   weight vector as the per-loop attributes for that corner.
+3. Write the resampled values to the live face's loops and verts.
 
-This treats the face as a 2D polygon with attributes sampled at its
-original corners and resampled at its new corners. Faces all of whose
-corners are interior (not moved by the inset) get an identity rebake;
-faces with one or more moved corners get a meaningful interpolation. The
-operator is conservative about which faces it snapshots — every face
-incident to any seam-edge vertex is snapshotted, which over-snapshots
-faces on the *untagged* side of the seam too. Those untagged faces are
-re-interpolated to the same values they already had, which is wasteful but
-correct.
+This treats the face as a 2D polygon with attributes sampled at its *original*
+(snapshot) corners and resampled at its new corners. The weight algorithm is
+load-bearing for lane-for-lane UV parity: it is mean value coordinates, **not**
+a triangle-fan barycentric or a bilinear quad blend — for any tagged face with
+four or more corners those schemes give different non-uniform weights and would
+mismatch BMesh. See [`../BMESH.md`](../BMESH.md) §10.1.2 for why the choice
+matters and §10.1.1 for the projection's role in the parity statement.
+
+Two consequences of the boundary behaviour (§10.1.3) shape what an implementor
+should expect:
+
+- **Unmoved corners rebake to their own value, exactly.** A corner the offset
+  solver did not move is still at its snapshot position, so its query point
+  coincides with its own recorded corner; the on-corner branch returns that
+  corner's stored attributes with no float drift. Faces all of whose corners
+  are interior (none moved by the inset) therefore get an **identity rebake** —
+  a byte-exact copy of the snapshot. The operator is conservative about which
+  faces it snapshots — every face incident to any seam-edge vertex is
+  snapshotted, which over-snapshots faces on the *untagged* side of the seam
+  too. Those untagged faces have no moved corners, so they rebake to the same
+  values they already had, which is wasteful but correct.
+- **Corners that land on a polygon edge blend linearly along that edge.** A
+  moved corner that happens to slide onto the segment between two recorded
+  corners resamples as the linear blend of just those two — the
+  smooth-interior weights are bypassed for that query point.
 
 ---
 

@@ -403,11 +403,12 @@ The implementation calls these at element-creation sites in the Euler operators:
 - **Collapse / merge** — the surviving vertex is typically a blend of the
   merged endpoints.
 - **Separate / duplicate** — duplicates copy their source verbatim.
-- **Poke (fan-triangulate a face)** — the new centre vertex is the uniform
-  average of the face's corner vertices; every spawned triangle copies the
-  source face's data; each triangle's two perimeter loops copy the
-  corresponding original corner loops, while its centre loop is the uniform
-  average of all the original corner loops.
+- **Poke (fan-triangulate a face)** — the new centre vertex and the spawned
+  triangles' centre loops are resampled from the face's corners at the centre
+  point by the polygon-interior resample of §10.1 (which collapses to a uniform
+  average only when the centre is the centroid of a regular polygon); every
+  spawned triangle copies the source face's data; each triangle's two perimeter
+  loops copy the corresponding original corner loops.
 
 A useful refinement is a per-layer **interpolation policy** — linear blend,
 nearest-source, copy-first, or none — chosen to match each attribute's meaning
@@ -419,6 +420,212 @@ Two implementations that follow the same per-creation-site interpolation rules
 produce **equivalent** attribute results after the same edits — equal up to the
 element correspondence and float tolerance used to compare meshes (see
 [`MESH_COMPARISON.md`](MESH_COMPARISON.md)), not necessarily bit-for-bit.
+
+### 10.1 Resampling attributes at a point inside a face polygon
+
+Several operators need a *spatial* resample rather than a fixed-arity blend:
+given a source face with attributes stored at its corners, compute the
+attribute value at an arbitrary query point that lies in (or near) the face's
+polygon. This is the primitive behind:
+
+- **inset's `use_interpolate` rebake** ([`operators/INSET.md`](operators/INSET.md)
+  §7), where each *moved* corner of a tagged face is resampled from the face's
+  *original* corner attributes;
+- **poke's centre-vertex and apex-loop interpolation**
+  ([`operators/POKE.md`](operators/POKE.md) §6.1), where the new centre point is
+  resampled from the face's corners;
+- any other "blend a face's per-corner data at an interior position" site.
+
+All of these reduce to one shared routine: turn the query point into a vector
+of **per-corner weights** over the source polygon, then blend each attribute
+layer by those weights using its per-layer policy (above). The weight vector is
+independent of the attribute being blended, so it is computed once per query
+point and reused across all layers and across both the per-loop and per-vertex
+domains. The remainder of this section pins the weight algorithm exactly,
+because the choice is load-bearing for lane-for-lane parity: a quad or n-gon
+interior point gives *non-uniform* weights, and triangle-fan barycentric,
+bilinear, and mean-value schemes all disagree on those weights.
+
+#### 10.1.1 The plane projection
+
+The polygon and the query point are first flattened to 2D. The projection is
+the **axis-dominant** projection of the source face's stored normal: pick the
+axis (x, y, or z) along which the normal's component is largest in magnitude,
+and drop that axis, keeping the other two as the 2D coordinates (with a fixed
+handedness so the projection is orientation-stable). Equivalently, the face's
+normal selects a 3×3 axis matrix that maps a 3D position to its 2D projected
+coordinate; the same matrix is applied to every source corner and to the query
+point. See [`operators/INSET.md`](operators/INSET.md) §4.5 for where inset
+captures this matrix in its snapshot.
+
+The projection need not be metrically faithful — it only has to be a consistent
+affine flattening shared by the corners and the query point — because the weight
+formula below is invariant to the in-plane affine frame up to the boundary-case
+tolerances. Two implementations that choose the same dominant axis produce
+identical 2D coordinates and therefore identical weights; an implementation that
+chooses a *different* dominant axis (only possible when two normal components are
+near-equal in magnitude) can produce weights that differ within float tolerance,
+which is why parity is stated up to tolerance rather than bit-for-bit.
+
+#### 10.1.2 Mean value coordinates — the weight formula
+
+The per-corner weights are **mean value coordinates** (the Floater / Mark Meyer
+et al. construction), evaluated at the query point over the projected polygon.
+Mean value coordinates are the scheme that generalises barycentric coordinates
+from a triangle to an *arbitrary* (convex or concave) planar polygon while
+staying smooth across the interior and reducing to the ordinary linear blend on
+the boundary. They are *not* the same as a triangle-fan barycentric blend or a
+bilinear (quad) blend, and substituting either of those will mismatch BMesh on
+any non-triangular face.
+
+Let the projected corners be `p[0..n-1]` in loop-cycle order and let `q` be the
+projected query point. For each corner `i`, let `d[i] = p[i] - q` be the
+vector from the query point to that corner and `r[i] = |d[i]|` its length. The
+construction uses, for each *edge* of the polygon (the corner pair `i → i+1`), a
+**half-tangent** quantity that is the tangent of half the angle subtended at `q`
+by that edge:
+
+```rust
+// Half-tangent of the angle between two spokes d_a, d_b emanating from q.
+// Equals tan(theta/2) where theta is the angle between them. Built from
+// |d_a||d_b| - d_a·d_b over the (signed) 2D cross product to avoid an
+// explicit atan and to keep the sign of the swept angle.
+fn half_tan(d_a: Vec2, d_b: Vec2) -> f64 {
+    let area = cross_2d(d_a, d_b);            // signed parallelogram area
+    if area == 0.0 { return 0.0; }           // exactly collinear spokes
+    let dot = d_a.dot(d_b);
+    let len = d_a.length() * d_b.length();
+    let result = (len - dot) / area;
+    if result.is_finite() { result } else { 0.0 }
+}
+```
+
+The unnormalised weight at corner `i` is the **sum of the half-tangents of the
+two edges meeting at `i`** (the edge `i-1 → i` and the edge `i → i+1`), divided
+by `r[i]`:
+
+```rust
+fn mean_value_weights(p: &[Vec2], q: Vec2) -> Vec<f32> {
+    let n = p.len();
+    // 1. spoke vectors and their lengths
+    let d: Vec<Vec2> = p.iter().map(|&pi| pi - q).collect();
+
+    // 2. half-tangent for each edge i -> (i+1), indexed by its start corner.
+    //    ht_edge[i] is tan(half-angle) subtended by edge (i, i+1) at q.
+    let mut ht_edge = vec![0.0f64; n];
+    for i in 0..n {
+        let j = (i + 1) % n;
+        ht_edge[i] = half_tan(d[i], d[j]);
+    }
+
+    // 3. weight at corner i = (ht of incoming edge + ht of outgoing edge) / r[i]
+    let mut w = vec![0.0f32; n];
+    let mut total = 0.0f32;
+    for i in 0..n {
+        let prev = (i + n - 1) % n;          // edge (i-1, i) ends at i
+        let r_i = d[i].length() as f32;
+        // on-corner (q == p[i]) is handled by the §10.1.3 short-circuit
+        // before this runs; the r_i == 0 branch here is only a
+        // divide-by-zero guard, not the on-corner identity itself.
+        let wi = if r_i == 0.0 { 0.0 } else { ((ht_edge[prev] + ht_edge[i]) / r_i as f64) as f32 };
+        w[i] = wi;
+        total += wi;
+    }
+
+    // 4. normalise to a partition of unity
+    if total != 0.0 {
+        for wi in &mut w { *wi /= total; }
+    }
+    w
+}
+```
+
+The two halves are: a per-edge `tan(half-angle)` term, and a `1/r[i]`
+radial-falloff term. The corner weight folds in the half-tangents of *both*
+incident edges because each interior edge contributes to the two corners it
+joins. After accumulation the weights are normalised to sum to one, giving a
+true partition of unity — so blending corner values that are all equal returns
+that value unchanged, and blending positions returns the query point itself when
+the point is inside a convex polygon.
+
+Numerical notes that matter for parity:
+
+- **The half-tangent accumulation should be done in `f64`.** A query point that
+  lands outside the polygon's bounds (which happens for `BOUNDS`-mode poke
+  centres and for some post-displacement inset corners) makes nearly-collinear
+  spokes whose `f32` cross products lose all precision; doubles keep the result
+  meaningful. The final normalised weights are stored back as `f32`.
+- **The `area == 0` and non-finite guards return a zero half-tangent**, so an
+  edge whose two spokes are exactly collinear with `q` contributes nothing
+  through that edge — the genuine on-boundary case is caught separately
+  (§10.1.3), and this guard only protects the smooth-interior path from a
+  divide-by-zero.
+- **The signed cross product is used, not its absolute value.** This is what
+  lets the formula stay correct for concave polygons and for query points
+  outside the polygon: the swept angle can be negative, and the sign has to be
+  carried through so the contributions cancel correctly.
+
+#### 10.1.3 Boundary, on-corner, and identity behaviour
+
+The smooth interior formula degenerates when the query point sits *on* the
+polygon's boundary, and an exact result is substituted in two cases, tested per
+corner as the corners are walked (with an epsilon scaled by the largest
+coordinate magnitude seen, so the tolerance tracks the data's scale):
+
+- **On a corner.** If `q` coincides with corner `i` (its spoke length `r[i]`
+  falls below the epsilon), the weight vector is all zeros except `w[i] = 1`.
+  The resampled value is exactly corner `i`'s value. This is the **identity
+  guarantee that an unmoved corner rebakes to its own value**: in inset's
+  `use_interpolate` rebake, a face corner that the offset solver did not move is
+  still at its snapshot position, so the query point equals its own original
+  projected corner and this branch returns that corner's stored attributes
+  byte-for-byte (no float drift). Faces all of whose corners are unmoved
+  therefore rebake to an exact copy of their snapshot — the "identity rebake"
+  noted in [`operators/INSET.md`](operators/INSET.md) §7.
+- **On an edge.** If `q` lies on the segment between corners `i` and `i+1`
+  (its squared distance to that segment falls below the epsilon squared) without
+  coinciding with either endpoint, the weight vector is all zeros except for a
+  **linear blend between the two segment endpoints**: `w[i] = 1 - t`,
+  `w[i+1] = t`, where `t` is the clamped projection parameter of `q` along the
+  segment (`t = 0` at corner `i`, `t = 1` at corner `i+1`). This makes the
+  resample reduce to ordinary edge-linear interpolation on the boundary, which
+  is what keeps attributes continuous across a shared edge between two faces
+  resampled independently.
+
+The boundary tests are applied as the walk proceeds and short-circuit the rest
+of the accumulation the moment one fires; only one boundary case can apply to a
+given query point. When neither fires, the smooth interior formula of §10.1.2 is
+used and normalised.
+
+#### 10.1.4 Composing with the per-layer policy
+
+The weight vector from §10.1.2/§10.1.3 is a fixed-arity blend descriptor: `n`
+source corners and `n` weights summing to one. It is handed to the *same*
+per-layer interpolation machinery described above — each layer blends its `n`
+source values by these weights according to its own policy:
+
+- **Linear-policy layers** (UVs, vertex colours, masks, generic float layers)
+  take the weighted sum of the source corner values. This is the case the
+  mean-value weights are designed for and the one parity tests exercise.
+- **Non-blendable layers** (integer ids, material-index-like layers, string
+  layers) ignore the fractional weights and fall back to their copy/nearest
+  policy — typically copying the dominant source corner. An operator that
+  resamples such a layer at an interior point must not produce a fractional
+  value for it.
+
+Because the weight vector is computed once per query point, the per-loop layers
+and the per-vertex layers of the same query corner are blended by the *identical*
+weight vector — the loop-domain attributes of the face's corners and the
+vertex-domain attributes of the face's corner vertices both resolve at the same
+2D point. This is why inset's snapshot records both a per-loop block and a
+per-vertex block per corner (§4.5): one weight solve drives both blends.
+
+The upshot for an implementor: to reproduce BMesh's resampled UVs lane-for-lane,
+match (a) the axis-dominant projection choice, (b) the mean-value weight formula
+including the `f64` half-tangent accumulation and the signed cross product, and
+(c) the two boundary short-circuits. Get those three right and a face whose
+corners moved by an inset will carry exactly BMesh's blended attributes at the
+new corners, and a face whose corners did not move will rebake to an exact copy.
 
 ---
 
