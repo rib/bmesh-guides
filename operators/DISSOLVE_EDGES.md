@@ -131,8 +131,35 @@ For the manifold face-pair case, `BM_faces_join_pair` performs the
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4): the
 two loops sharing the edge are removed, the two faces' loop cycles are
 spliced into one, and one of the two original face headers is retained
-to become the merged face's identity. The first-passed loop's face is
-the survivor; this matters for per-face customdata.
+to become the merged face's identity. The survivor is the face on the
+**first-passed loop** `l_a`, and this matters for per-face customdata.
+
+Which physical face that resolves to is fixed by the
+`BM_edge_loop_pair` ordering convention. `BM_edge_loop_pair(e, &l_a,
+&l_b)` returns `l_a = e.l` (the dissolved edge's **primary loop** — the
+head of `e`'s radial cycle) and `l_b = e.l`'s radial-next (the other
+loop of the two-loop radial cycle). `BM_faces_join_pair` keeps `l_a`'s
+face, so **the merged face inherits the identity and per-face customdata
+of the face on `e.l`** — the dissolved edge's primary loop. This is the
+direct analogue of dissolve-verts' rule, where the merged face inherits
+the customdata of the face on `(v.e).l`
+([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §11): there the merge is
+anchored on the vert's representative disk edge `v.e`, here it is
+anchored on the dissolved edge `e` itself, with `e` playing the role of
+`v.e`.
+
+A loopmesh-only implementor needs two things to reproduce this winner.
+First, choose `l_a = e.l` as the first-passed loop (not `l_b`, not an
+arbitrary loop of `e`). Second, know which physical face `e.l` resolves
+to after the mesh is built: `e.l` is the **head** of `e`'s radial cycle,
+which under the standard build order is the loop of the **second-built**
+of the two faces flanking `e` (each face that claims an existing edge
+appends its loop to the radial cycle, so the last appender becomes the
+head; see the "disk order is build order" rule in
+[`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §3.1 and the
+[`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §11 worked example). An A/B comparison
+matches BMesh only if both the primary-loop choice and the build-order
+assignment of `e.l` agree.
 
 The merged face's *boundary* is the **symmetric difference** of the two
 source faces' boundaries: every edge that bounded either source face
@@ -659,6 +686,13 @@ For every input edge `e`:
   The two faces merge into one; the edge and its two loops are
   destroyed; the merged face's loop cycle picks up the corners from
   both source faces (minus the corners that touched `e`).
+  `BM_edge_loop_pair` yields `l_a = e.l` (the dissolved edge's primary
+  loop, the head of its radial cycle) and `l_b = e.l`'s radial-next, so
+  the merged face keeps the identity and per-face customdata of the face
+  on `e.l`. This is the same survivor convention dissolve-verts uses for
+  `(v.e).l` ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §11), with the
+  dissolved edge `e` standing in for the vert's primary disk edge `v.e`
+  (see §3.1).
 - If `BM_edge_loop_pair` returns false (wire, boundary, self-radial,
   or non-manifold per §3), the merge call is skipped silently.
 
@@ -890,8 +924,10 @@ Cases worth calling out:
   do not conflict.
 
 - **Customdata on the merged face.** `BM_faces_join_pair`'s identity
-  rule (first-passed loop's face wins) determines which source face's
-  per-face customdata survives. The two source faces' per-loop
+  rule (first-passed loop `l_a`'s face wins) determines which source
+  face's per-face customdata survives; with `l_a = e.l` from
+  `BM_edge_loop_pair`, the survivor is the face on the dissolved edge's
+  primary loop (§3.1, §6.4, §11). The two source faces' per-loop
   customdata for the surviving loops is unchanged; only the two
   loops that touched the dissolved edge are removed (and their
   customdata freed). Pinning the per-face customdata identity in an
@@ -990,6 +1026,10 @@ fn dissolve_edges(mesh: &mut Mesh, params: DissolveEdgesParams) {
 
     // §6.4 — Phase 4: per-edge face merges.
     for &e in &edges {
+        // edge_loop_pair yields l_a = e.l (the dissolved edge's primary
+        // loop) and l_b = e.l's radial-next. faces_join_pair keeps l_a's
+        // face, so the merged face inherits the per-face customdata of the
+        // face on e.l — the dissolve_verts (v.e).l analogue (§3.1, §11).
         if let Some((l_a, l_b)) = edge_loop_pair(mesh, e) {
             let _ = faces_join_pair(mesh, l_a, l_b, /* do_del = */ false);
         }
@@ -1146,10 +1186,28 @@ every operator-parameter tuple and every input mesh, the
 post-dissolve meshes are **isomorphic per
 [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
-- **Customdata identity on merged faces.** The first-passed loop's
-  face wins per `BM_faces_join_pair`. The iteration order of the
-  input edge set determines which loop is "first", so both
-  implementations must walk the input set in matching order.
+- **Customdata identity on merged faces.** Both implementations must
+  pick *the same* source-face winner for the merged face's per-face
+  customdata. For each dissolved edge `e`, the winner is **the face on
+  `e.l`** — the dissolved edge's primary loop, the head of its radial
+  cycle (§3.1, §6.4). `BM_edge_loop_pair(e, &l_a, &l_b)` returns
+  `l_a = e.l` and `l_b = e.l`'s radial-next, and `BM_faces_join_pair`
+  keeps `l_a`'s face. Under the standard build order `e.l` resolves to
+  the **second-built** of the two faces flanking `e` (an edge's
+  representative loop is its last-appended radial loop). This is the
+  direct analogue of dissolve-verts' `(v.e).l` rule
+  ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §11), with the dissolved
+  edge `e` itself playing the role of `v.e`. An A/B test that pins
+  distinct per-face attributes on the source faces — see
+  `dissolve_edges_merged_face_cd_identity_first_passed_loop_wins` —
+  catches implementations that anchor on the wrong loop or build the
+  edge's radial cycle in the wrong order: on `grid_3x3_faces` dissolving
+  the interior edge `{1,5}`, the correct winner is the face on that
+  edge's primary loop, not the other flanking face. The iteration order
+  of the input edge set only affects *which merged face* a given source
+  face's customdata flows into when several edges merge overlapping face
+  regions; for a single isolated edge the survivor is fixed entirely by
+  `e.l`.
 - **Customdata identity on collapsed-edge survivors** (`use_verts`).
   Same rule as dissolve-verts §11; pinning requires per-edge
   customdata on the source edges.
