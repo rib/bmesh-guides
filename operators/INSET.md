@@ -902,7 +902,7 @@ face is treated as its own one-face region. The phases collapse to:
    on each wall is copied from the *neighbouring face across the original
    edge* in the same near/far pattern as §6.2.
 4. **(Optional) re-interpolate** the source face's customdata, mirroring
-   §7 — but on a single face, with no need to over-snapshot.
+   §7 — but on a single face, with no need to over-snapshot. See §10.2.
 
 The customdata-merge step (§6.3) is not needed for individual inset because
 adjacent wall faces meet at corners on the *outside* of the face (between
@@ -916,6 +916,73 @@ operators; the
 fundamental difference is that *individual inset's "boundary" is every edge
 of the face*, whereas *region inset's "boundary" is only the edges where
 the tag changes*.
+
+### 10.2 `use_interpolate` — the per-face rebake
+
+When `use_interpolate` is off, individual inset takes the cheap path: the
+shrunken inset face keeps the source face's loop (and per-vertex-corner)
+customdata **verbatim** — each surviving corner carries forward the exact
+customdata block it had before the offset moved it. This is correct only in
+the sense that the *values* are unchanged; geometrically the corner has moved
+inward, so a continuous attribute (a UV, a colour) no longer lines up with the
+new corner positions. The wall loops are then filled by the same
+near/far copy as §6.2, with the live loops standing in for both sides
+(non-interpolate path).
+
+When `use_interpolate` is on, the inset face's loop and per-vertex customdata
+are **rebaked** at the moved corner positions instead of copied verbatim. The
+rebake is *exactly* the §7 face re-interpolation, applied to the single inset
+face — there is no behavioural difference in the resample itself, only in the
+surrounding bookkeeping:
+
+- **Snapshot scope is one face, not a neighbourhood.** Region inset
+  over-snapshots every face incident to any seam-edge vertex (§4.5), because
+  its seam touches several faces and the wall copy reads neighbours. Individual
+  inset's "region" is the one face, and its walls draw their loop customdata
+  from the *neighbour across each original edge* (§10 step 3), not from a
+  snapshot of multiple tagged faces. So the only snapshot needed is of the one
+  inset face: a deep copy of each of its loops' and corner verts' customdata
+  blocks, plus the per-corner 2D coordinates projected into the face-local
+  axis-dominant plane and the 3×3 axis matrix used for that projection — the
+  same record §4.5 describes, sized to one face.
+
+- **The resample is identical to §7.** For each *current* (post-offset) corner
+  of the inset face, project its position into the same face-local 2D frame the
+  snapshot recorded, treat that projected point as a query point, and resample
+  every per-loop and per-vertex layer from the snapshot's recorded corners. The
+  weight vector is one **mean value coordinate** weight over the snapshot's
+  corners at the query point — *not* a triangle-fan barycentric or a bilinear
+  quad blend — handling the on-corner and on-edge boundary cases exactly as
+  [`../BMESH.md`](../BMESH.md) §10.1.3 specifies, and blending each layer under
+  its per-layer policy (§10.1.4). Per-vertex attributes reuse the same weight
+  vector as the per-loop attributes at that corner. This is the load-bearing
+  parity statement: an individual inset with a non-affine layer (e.g. a UV
+  whose value is a non-linear function of position, like `u = x·y`, `v = x²`)
+  resamples to *different* values under mean-value coordinates than under any
+  other weight scheme, so a verbatim copy or a wrong weight scheme diverges
+  from BMesh at the moved corners. An affine layer would be reproduced
+  identically by either path and so cannot distinguish them.
+
+- **No corner merge.** The §6.3 corner-merge step that region inset runs to
+  reconcile two adjacent walls' independently-rebaked shared corner does *not*
+  apply here, for the reason given just above: individual inset's source-face
+  corners are no longer shared with anything after step 1, so two rebakes can
+  never disagree at a shared corner. There is nothing to merge.
+
+- **Wall loop customdata is unaffected by the flag.** The walls of individual
+  inset always copy from the *neighbour across the original edge* (§10 step 3),
+  in the near/far pattern of §6.2. `use_interpolate` changes only what the
+  *inset face itself* carries; the walls read the untouched neighbour either
+  way.
+
+The net contract for an implementor: with `use_interpolate` off, the inset
+face's corner customdata equals the source face's corner customdata
+value-for-value; with it on, each inset-face corner's customdata is the
+mean-value resample (§7 / [`../BMESH.md`](../BMESH.md) §10.1) of the source
+face's pre-offset corner customdata evaluated at the moved corner's projected
+position. The two paths agree exactly only for corners that did not move and
+for affine layers; they differ — observably — for moved corners on a
+non-affine layer.
 
 ---
 
