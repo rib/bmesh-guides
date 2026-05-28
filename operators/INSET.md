@@ -497,28 +497,133 @@ practice).
 
 ### 6.2 Loop customdata on the wall
 
-The wall face has four loops (or three in the triangle case). The pairing
-of source loops to wall loops is:
+The wall face has four loops (or three in the triangle case). It is helpful
+to name them by which seam edge they sit on:
 
-- The wall face's two loops on the **new (tagged) edge** copy their
-  customdata from the corresponding loops of the *tagged* face across the
-  seam — these are the *near* corners of the seam.
-- The wall face's two loops on the **old (untagged) edge** copy their
-  customdata from the corresponding loops of the *untagged* face across the
-  seam — these are the *far* corners of the seam.
+- the two **near loops** sit on the *new (tagged) edge* `e_new` — the side
+  the inset face rides on after the offset;
+- the two **far loops** sit on the *old (untagged) edge* `e_old` — the side
+  that stayed put (or, for a mesh-boundary seam, the fabricated parallel
+  edge).
 
-In effect the wall is *attribute-transparent*: per-corner data flows
-continuously across it from the original untagged face into the moved
-tagged face.
+The pairing rule is the subtle part, and it is **not** the
+"near-from-tagged, far-from-untagged" gradient an attribute-transparency
+intuition suggests. The wall draws *all four* loops' customdata from the
+**tagged inset face only** — the untagged neighbour never contributes. The
+two sides differ only in *which snapshot in time* of the inset face they
+read:
+
+- **Near loops** copy from the inset face's loops in their *current* state
+  — i.e. after the phase-four re-interpolation (§7) has already rebaked
+  them at the moved corner positions. Each near loop copies from the inset
+  face's loop that shares the same tagged corner vertex.
+- **Far loops** copy from the inset face's loops as they were *before* the
+  offset moved them — the per-corner customdata blocks recorded in the
+  §4.5 snapshot. The two far loops are filled from the snapshot in
+  *swapped* corner order relative to the near loops, so that the value at
+  each wall corner lines up with the inset-face corner that wound up at the
+  same position (this swap preserves the wall's winding; getting it
+  backwards mirrors the gradient).
+
+The non-interpolate path (`use_interpolate == false`, no snapshot taken)
+is the same idea with the live loops standing in for both sides: all four
+wall loops copy from the inset face's current loops, so the wall is
+uniform per corner.
+
+#### Why "all from the tagged face" still reads as transparent for math layers
+
+The gradient an implementor *sees* on a UV-style layer is real, but it is a
+gradient between the inset face's *moved* corner value (near) and its
+*original* corner value (far) — not between the tagged and untagged faces.
+It happens to coincide with what a tagged↔untagged transparency would
+produce **only because** a continuous UV is identical on both sides of the
+seam to begin with: the untagged neighbour's seam-corner value equals the
+tagged face's *original* seam-corner value, which is exactly what the
+snapshot holds. So for a continuous math layer the two framings give the
+same numbers, and the existing `inset_interpolate_face_uv_*` cases pass
+under either description. The "all from the tagged face, near=moved /
+far=original" framing is the one that stays correct when the layer is *not*
+a fractional blend.
+
+#### The math-vs-non-math branch
+
+The "near = moved, far = original" split only produces *distinct* near and
+far values for layers that interpolate by **fractional blend** — the math
+layers (UV, color, the float family; see [`../BMESH.md`](../BMESH.md)
+§10.1.4 for the per-layer policy taxonomy). For those, the §7 rebake moves
+the near corner's value off its original, so near ≠ far and the wall
+carries a genuine gradient.
+
+For **non-math** layers — the integer family, blended by a *nearest /
+winner-take-one* policy rather than a fractional mix — the §7 rebake is a
+no-op on any corner whose mean-value resample stays within a region of
+equal source values (which, for a per-face-uniform integer, is the whole
+face). The moved (live) corner value therefore *equals* the original
+(snapshot) corner value. Near and far then read the **same** integer, so
+the wall comes out **uniform with the tagged face's value** — there is no
+gradient to carry because a nearest policy cannot produce an intermediate.
+
+Stated as a single rule that predicts both: *every wall loop takes the
+inset-face corner value at the corner it shares — near loops the post-move
+(rebaked) value, far loops the pre-move (snapshot) value. For a math layer
+those differ and the wall is a near→far gradient; for a non-math layer they
+are identical and the wall is uniform with the tagged value.*
+
+#### Worked example — a per-face-uniform integer layer
+
+Take a single non-math `Int32` loop layer where the tagged face's four
+loops all hold `10` and the untagged neighbour holds `0`. Tracing one wall:
+
+Using the §6.1 wall-corner names (`v1_new`/`v2_new` on the tagged edge,
+`v1_old`/`v2_old` on the old edge):
+
+```
+        far loops (e_old, old edge)               near loops (e_new, tagged edge)
+        snapshot of inset corners                 live (rebaked) inset corners
+                 │                                          │
+   wall corner   ▼            wall quad                     ▼   wall corner
+   v1_old ●───────────────────────────────────────────────● v2_old
+          │  far = 10            far = 10                   │
+          │  (snapshot at        (snapshot at              │
+          │   inset corner A)     inset corner B)           │
+   v1_new ●───────────────────────────────────────────────● v2_new
+             near = 10              near = 10
+             (rebaked corner B)     (rebaked corner A)
+```
+
+Note the swapped corner order described above: the *far* loop at `v1_old`
+reads the snapshot of inset corner **A**, while the *near* loop directly
+below it at `v1_new` reads the rebaked inset corner **B** — far and near at
+the same wall edge come from *opposite* inset corners (A↔B), the swap that
+preserves the wall's winding. Because both inset corners hold the same
+per-face integer here, every wall loop still resolves to `10`; the swap is
+invisible in the *values* but is the structural rule a math layer makes
+visible (the gradient case immediately below). The untagged `0` never
+reaches the wall.
+
+A transparency rule that copied the far loops from the *untagged* face
+would instead give `[0, 0, 10, 10]` — the gradient that is correct for a
+continuous math layer but **wrong** for a nearest-policy integer, which has
+no intermediate value to interpolate to. This is the divergence the
+math-vs-non-math branch exists to prevent.
 
 ### 6.3 Loop customdata merge at corners (`use_interpolate`)
 
 A subtle case arises when two wall faces meet at a shared corner and the
 faces on either side of the seam carry per-corner attributes with their own
-math (UVs are the canonical example). The two wall faces, each having
-correctly copied attributes from one neighbour, may produce *diverged*
-values at the shared corner — for example two slightly different UV
-coordinates at what used to be one vertex.
+math (UVs are the canonical example). The two wall faces, each having taken
+its near-loop value from its own re-interpolated inset-face corner (§6.2),
+may produce *diverged* values at the shared corner — the two inset faces
+rebaked that shared corner independently in §7, so two slightly different
+UV coordinates can land at what used to be one vertex.
+
+Because this divergence is between two *fractionally rebaked* values, it
+only arises on math layers — which is exactly why the merge is gated on a
+math layer existing (the same math-vs-non-math distinction as §6.2). A
+nearest-policy integer layer cannot diverge this way: both inset faces
+rebake the shared corner to the same per-face integer, so there is nothing
+to merge, and running the merge on such a layer would instead *force* one
+corner's integer onto the other and clobber it.
 
 The merge step (only run if `use_interpolate` and any loop layer is marked
 as having math) addresses this. For each pair of wall faces meeting at a
@@ -538,8 +643,8 @@ common corner, the algorithm:
    one of the original two values, to avoid clobbering unrelated UV islands).
 5. Writes the merged midpoint into the wall's own loops on the inner edge.
 
-This is the equivalent of the `bm_loop_customdata_merge` step in the BMesh
-source. Skipping it produces visible UV breaks at every inset corner.
+This is the corner-merge step. Skipping it produces visible UV breaks at
+every inset corner.
 
 ---
 
@@ -706,8 +811,9 @@ the source face and its untouched neighbour), and the source face's own
 corners are no longer shared with anything — there is no seam at which
 divergence could arise.
 
-The same `bm_interp_face_store` / `bm_interp_face_free` machinery and the
-same per-corner offset math is shared between the two operators; the
+The same face-customdata snapshot/restore machinery (the §4.5 snapshot and
+its teardown) and the same per-corner offset math are shared between the two
+operators; the
 fundamental difference is that *individual inset's "boundary" is every edge
 of the face*, whereas *region inset's "boundary" is only the edges where
 the tag changes*.
