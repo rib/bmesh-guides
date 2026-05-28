@@ -158,7 +158,8 @@ the deletion flags to be settled before it runs.
    isolated-vert map of the lone input verts. Track that map.
 4. **Build the walls.** For each boundary edge, look up its duplicate via
    the boundary map and build a four-vert quad spanning the two; copy
-   loop-customdata from the original's neighbour face onto the wall (§5).
+   loop-customdata from the other radial loop across the original edge
+   onto the wall (§4.3).
    For each isolated input vert, build a wire edge spanning original and
    duplicate (§3.5).
 5. **Delete the originals.** If the region had any face neighbour outside
@@ -411,37 +412,89 @@ operator builds a normal-consistent wall either way.
 
 ### 4.3 Wall loop customdata
 
-A wall has four loops. The customdata for each is sourced from the
-*surround* of the boundary edge, not from the duplicate, so the wall is
-**attribute-transparent** between the surround face and itself:
+A wall has four loops, and all four are filled from a **single source
+loop pair** read across the *original* boundary edge. The wall is built so
+that its first loop sits on the original edge `e_old`, running from
+`v1_old` to `v2_old` (the §5 winding rule guarantees this ordering). Label
+the wall's four loops in cycle order starting from that edge:
 
-- The wall's two loops *on the original edge* (i.e. the two corners that
-  sit at `v1_old` and `v2_old`) copy their per-corner data from the
-  surround face's two loops on that same edge.
-- The wall's two loops *on the duplicate edge* (the corners at `v1_dup`
-  and `v2_dup`) also copy from the surround face's loops — same two
-  source loops, because the wall is meant to look like a continuation of
-  the surround across the boundary in attribute space.
+```
+              l_far_1 ──── e_dup ──── l_far_2        (duplicate side, top)
+                  │                       │
+                  │                       │
+              l_near_1 ─── e_old ──── l_near_2       (original side, bottom)
+```
 
-In effect, if the surround face has a UV gradient running across the
-boundary, the wall picks up the same gradient at both top and bottom; the
-gradient flows continuously over the wall surface from the surround into
-the (now-lifted) duplicate. If the surround face has *per-edge* attribute
-discontinuity (a UV seam exactly on the boundary edge), the wall picks up
-the values that meet the edge on the surround's side, and the duplicate's
-adjacent loops keep whatever values the duplicated face had — so the seam
-ends up split: one side of the boundary edge in the surround, the other in
-the duplicate-face-cum-cap. That's the intended behaviour for a tool that
-is, by definition, separating two regions that used to be one.
+- `l_near_1` sits at `v1_old`, `l_near_2` at `v2_old` — the two loops on
+  the original edge.
+- `l_far_2` sits at `v2_dup`, `l_far_1` at `v1_dup` — the two loops on the
+  duplicate edge.
+
+The source is the **other loop across `e_old`** — i.e. the loop belonging
+to whatever face shares the original edge with the wall, found by stepping
+once around `e_old`'s radial cycle from the wall's own loop. Call that
+face the *source face* and its two loops on `e_old` the *source loops*. By
+endpoint:
+
+- The source loop at `v1_old` (call it `src_1`) is copied to **both**
+  `l_near_1` and `l_far_1` — the near and far corners that sit over
+  `v1_old`'s column.
+- The source loop at `v2_old` (`src_2`) is copied to **both** `l_near_2`
+  and `l_far_2` — the corners over `v2_old`'s column.
+
+So each *column* of the wall (the near corner on the original edge and the
+far corner directly above it on the duplicate edge) inherits the single
+source-loop value at that column's original vertex. The wall therefore
+reads as a vertical extrusion of the source face's corner data: the top
+and bottom of each side carry identical attributes, and any across-edge
+gradient the source face had is reproduced left-to-right across the wall.
+
+**Which face is the source face is the load-bearing detail, and it is
+decided uniformly by "the other radial loop across `e_old`":**
+
+- **Surround present (the original edge had a non-input face).** The
+  source face is that *surround* face, and the wall becomes attribute-
+  transparent between the surround and itself: the surround's per-corner
+  values flow continuously over the wall into the lifted duplicate.
+- **No surround (the original edge was a mesh boundary — only the selected
+  face was attached).** The other radial loop across `e_old` is the
+  *original selected face's own loop* on that edge. The wall therefore
+  inherits the **original selected face's per-corner data at `v1_old` and
+  `v2_old`** — *not* default-zero. Concretely: the source loops are the
+  two loops the about-to-be-relifted face had on `e_old`, at exactly those
+  two verts, mapped column-for-column as above.
+
+The two cases are the *same rule* — "copy from the source loops across
+`e_old`" — differing only in which face happens to supply that loop. There
+is no special-cased zero for the no-surround case; the only configuration
+that yields default loop data is one where `e_old` has *no* other radial
+loop at all (a genuinely isolated wire edge with no face on either side —
+see §8.3), which never arises for a face-region boundary edge because the
+original selected face always furnishes that loop.
+
+A worked check on `two_quads_shared_edge` extruding face 0 (corner UVs
+`(0,0),(1,0),(1,1),(0,1)` at verts `v0,v1,v2,v3`): the shared edge
+`v1–v2` is a surround edge, so its wall sources from the surround face's
+loops — `(1,0)` at `v1` and `(1,1)` at `v2`. The three mesh-boundary edges
+have no surround, so each sources from face 0's own loops: the `v0–v1`
+wall gets `(0,0)` and `(1,0)`; the `v2–v3` wall gets `(1,1)` and `(0,1)`;
+the `v3–v0` wall gets `(0,1)` and `(0,0)`. Every wall column carries the
+same value top and bottom. This is the behaviour an A/B test pins; the
+earlier "no surround → default zero" reading was wrong.
+
+In all cases the duplicate face's *own* loop customdata is untouched by
+wall construction — it was set by the duplicate sub-operator in §3.4 from
+the original face's loops. So when the source is a surround face that
+carried a UV seam exactly on the boundary edge, the seam ends up split:
+the wall's loops take the surround-side values, while the duplicate cap's
+adjacent loops keep the duplicated face's values. That split is the
+intended outcome for a tool that separates two regions that used to be
+one.
 
 The face-level customdata (per-face material, smoothness flags, the
-seam/sharp hflags on the new edges) is copied from the surround face onto
-the wall, again so the wall reads as an extension of the surround. The
+seam/sharp hflags on the wall face itself) is copied from the same source
+face onto the wall, so the wall reads as an extension of its source. The
 hflag merge rule for the new *vertical* edges is described in §4.4.
-
-The duplicate face's own loop customdata was set by the duplicate
-sub-operator in §3.4 from the original face's loops — independent of any
-wall construction.
 
 ### 4.4 Vertical edge hflag inference
 
@@ -848,10 +901,12 @@ because they may still be attached to non-input faces in the surround.
 The result is "each input edge has a quad lifted off it; if the input
 was a contiguous strip of edges, the quads form a continuous ribbon".
 
-The wall's loop customdata uses the same surround-source rule as §4.3 —
-each wall's loops on the original edge copy from the adjacent face's
-loops (when there is one). If the original edge is wire (no surround
-face), loop customdata is default-initialised.
+The wall's loop customdata uses the same "other loop across the original
+edge" rule as §4.3 — each wall column copies from the source loop the
+adjacent face has on the original edge (when there is one). Unlike region
+extrude, edge-only extrude has *no input face*, so a wire input edge has
+no other radial loop at all; in that genuinely-faceless case the wall's
+loop customdata is default-initialised.
 
 The edge-only variant is useful for extruding the boundary of a
 sub-mesh, or for growing ribbons from open edge curves. It is
