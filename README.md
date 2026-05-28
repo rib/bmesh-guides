@@ -116,7 +116,10 @@ its Euler-operator core:
    **dissolve-verts** operation: remove a set of vertices and re-stitch
    the faces around each one into a single face per topologically
    connected fan. Covers the pre-dissolve classification (isolated /
-   wire-only / edge-pair / manifold-interior / non-manifold), the
+   wire-only / edge-pair / manifold fan — interior *or* boundary /
+   non-manifold), including why a boundary fan corner is dissolved rather
+   than no-opped (join the interior spoke, then collapse the resulting
+   2-valence vert), and the
    `use_face_split` pre-pass that keeps n-gon-vert removal from producing
    a wider n-gon, the `use_boundary_tear` pre-pass that opens holes at
    boundary input verts instead of healing them, and the four-phase

@@ -122,27 +122,52 @@ operators the surgery resolves to. The four classes are:
 | **Isolated** | No incident edges (`v.e == None`). | Vertex is killed outright. The mesh otherwise unchanged. |
 | **Wire-only** | One or more incident edges, all of them wire (each edge's radial cycle is empty, see [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). | Every wire edge incident at `v` is killed (unconditionally — see §9 phase 1); then `v` is killed by the isolated-vert sweep. The other endpoints of those wire edges survive. (The single-vert helper `BM_vert_dissolve` differs here: for a 2-valence *wire*-edge-pair it *collapses* the two wire edges into one rather than killing both — see [`../BMESH_API.md`](../BMESH_API.md) §5. The set-input operator does not, because its phase-1 wire-kill runs before the edge-pair collapse phase can fire, so the vert is already edge-less by then.) |
 | **Edge-pair on a face boundary** | Exactly two incident edges, and the two edges together bound a single face. This is the "vert sitting on the edge of an open patch" case. | The vert is removed via an edge-collapse (`BM_vert_collapse_edge`); the two edges merge into one, the face loses one corner. |
-| **Manifold interior fan** | Some number `k ≥ 2` of incident edges, each with radial length 2, with all of `v`'s incident faces topologically connected via the manifold disk-cycle walk (i.e. `BM_vert_is_manifold(v)` returns true). | The `k` faces fanning around `v` are joined into one merged face; the `k` spoke edges and `v` are then deleted. This is the main case the operator exists to handle. |
-| **Multi-fan / non-manifold** | Anything else: the disk cycle of `v` partitions into ≥ 2 fans of faces, or the incident edges include a mix of wire / boundary / non-manifold; in any case `BM_vert_is_manifold(v)` returns false and `v` is not solely wire-only. | **No-op for this vert.** The dispatch keeps `v` alive because there is no unambiguous "what is the merged face here?" — different fans would have to merge into different faces, and the set-input form does not attempt the per-fan dispatch the single-vert helper has for some specific shapes (e.g. it does not handle non-manifold `v` at all). |
+| **Manifold fan** | `v`'s incident faces form a single topologically-connected fan — every face reachable from every other by stepping across a shared interior (radial-2) edge of `v`, with no edge of `v` having radial length ≥ 3, and at most two of `v`'s edges being boundary edges (radial length 1). `BM_vert_is_manifold(v)` returns true. This **includes** boundary fans: a fan whose two outermost spokes are boundary edges and whose interior spokes are radial-2 still satisfies the manifold predicate, because a single-face-user (boundary) edge is permitted — only a loose edge, a radial-≥3 edge, or a *third* boundary edge breaks it (see [`../BMESH_API.md`](../BMESH_API.md) §6, `BM_vert_is_manifold`). | The fan's interior (radial-2) spokes are joined pairwise, merging the fan's faces into one face. For a **fully-interior** fan (no boundary edge) this consumes every spoke and `v` along with them — `−1 V, −k E, −(k−1) F`. For a **boundary** fan (two boundary spokes), the joins consume only the `k−1` interior spokes; afterwards `v` is left with exactly its two boundary spokes, i.e. it is now a 2-valence edge-pair on the boundary, and a final edge-collapse removes it (§7). This is the main case the operator exists to handle. |
+| **Multi-fan / non-manifold** | The disk cycle of `v` does **not** reduce to a single fan: either two or more face-fans meet at `v` with no interior edge bridging them (a bowtie — two faces sharing only the vert), or some incident edge has radial length ≥ 3 (a T-junction / book spine), or `v` has three or more boundary edges. In all of these `BM_vert_is_manifold(v)` returns false and `v` is not solely wire-only. | **No-op for this vert.** No incident edge join reduces `v` to an edge-pair (bowtie: every spoke is a boundary, so no radial-2 join fires; T-junction: the radial-≥3 spoke has no loop-*pair* to join and the boundary spokes don't either), so neither the fan-join phase nor the edge-collapse phase touches `v`. It survives. The distinction from the boundary *fan* row above is precise: a boundary fan has **at least one** interior radial-2 edge bridging its faces (so a join can fire and demote `v` to an edge-pair); a bowtie has **zero** such bridging edges, so nothing fires. |
 
-The classification is the same one `BM_vert_dissolve` uses internally
-(see [`../BMESH_API.md`](../BMESH_API.md) §5). The BMOP form layers a
-batch-pre-pass on top — once a vert's `use_face_split` or
-`use_boundary_tear` pre-pass has run, the vert's classification *may
-change*, and the post-pre-pass classification is what drives the
-surgery. In particular, `use_face_split` is specifically designed to
-*demote* an n-gon-interior manifold vert into a triangle-interior
-edge-pair vert, so the merged face after surgery is a clean
+This table is a *descriptive* classification — it names the four shapes
+of incident topology and the outcome each one earns. The single-vertex
+helper `BM_vert_dissolve` computes the class explicitly (it calls
+`BM_vert_is_manifold` and the edge-count predicates, then dispatches —
+see [`../BMESH_API.md`](../BMESH_API.md) §5). The **set-input form does
+not classify by `BM_vert_is_manifold` at all.** It realises the same
+outcomes through a pair of unconditional, predicate-driven phases (§6):
+
+- **Phase 3** joins every *radial-2* (interior) edge of every
+  non-edge-pair input vert. Boundary edges (radial-1) and radial-≥3
+  edges have no loop-*pair* to join, so they are silently skipped; only
+  interior spokes fuse their two faces.
+- **Phase 4** re-tests `BM_vert_is_edge_pair` on each input vert *after*
+  the joins and collapses any that are now 2-valence.
+
+The two phases compose to produce exactly the per-class outcomes in the
+table. The boundary-fan row is the case where this matters most: its one
+interior spoke is joined in phase 3 (merging the fan into a single
+boundary face), which leaves `v` holding only its two boundary spokes,
+so phase 4's `BM_vert_is_edge_pair` test — which was *false* before the
+join (3 incident edges) — now reports *true*, and the collapse fires.
+The bowtie and T-junction no-op precisely because neither phase ever
+fires on them: phase 3 finds no joinable interior spoke, so phase 4
+still sees a non-edge-pair vert and skips it. **It is therefore wrong to
+gate the set-input surgery on a `BM_vert_is_manifold` check up front** —
+doing so would incorrectly no-op the boundary fan, which BMesh dissolves.
+
+The BMOP form also layers a batch pre-pass on top of phases 3–4 — once a
+vert's `use_face_split` or `use_boundary_tear` pre-pass has run, the
+topology phases 3–4 see *may change*, and the post-pre-pass topology is
+what drives the surgery. In particular, `use_face_split` is specifically
+designed to *demote* an n-gon-interior fan vert into a triangle-interior
+shape, so the merged face after surgery is a clean
 quad-from-two-triangles rather than a wide n-gon-merged-with-n-gon.
 
 ### 3.1 The fan walk
 
-For a vert `v` in the manifold interior class, the **fan walk** is the
-ordered enumeration of the `k` faces around `v`, in disk-cycle order.
-Concretely: start from any face `f0` incident at `v`, find the loop of
-`f0` whose vertex is `v`, cross the spoke that loop is sitting on into
-the next face along the disk cycle, and continue until the walk closes
-back at `f0`.
+For a vert `v` in the manifold *interior* class (no boundary edge), the
+**fan walk** is the ordered enumeration of the `k` faces around `v`, in
+disk-cycle order. Concretely: start from any face `f0` incident at `v`,
+find the loop of `f0` whose vertex is `v`, cross the spoke that loop is
+sitting on into the next face along the disk cycle, and continue until
+the walk closes back at `f0`.
 
 ```rust
 fn fan_walk(v: VertRef) -> Vec<FaceRef> {
@@ -164,15 +189,27 @@ fn fan_walk(v: VertRef) -> Vec<FaceRef> {
 }
 ```
 
-For a manifold fan, this walk visits every face exactly once and returns
-the faces in disk-cycle order. The same walk is the input to
-`BM_faces_join` (§5), which performs the n-way merge.
+For a closed (interior) manifold fan, this walk visits every face
+exactly once and returns the faces in disk-cycle order, then closes back
+on `f0`. The same walk is the input to `BM_faces_join` (§5), which
+performs the n-way merge.
 
-For a non-manifold vert, the walk would either revisit a face (the disk
-cycle of `v` does not partition cleanly into single-fan rings) or step
-off into a boundary edge whose radial-other is undefined — that's
-exactly what the `BM_vert_is_manifold` precondition rejects, and the
-set-input operator opts out of attempting a per-fan walk in that case.
+For a **boundary** manifold fan, the walk is *open*, not closed: starting
+from the boundary-most face, stepping across interior spokes visits every
+face of the fan once and then steps off into the second boundary edge,
+whose radial-other loop does not exist — the walk terminates there rather
+than closing. This open walk is still a single, unambiguous fan; it is
+just bounded by the mesh's outline at both ends. The set-input form does
+not perform this walk explicitly (it joins interior spokes directly, §6.3),
+but the open-walk picture is the right mental model for *which* faces fuse
+into the boundary fan's single merged face.
+
+For a genuinely non-manifold vert, no single fan walk exists: a bowtie's
+disk cycle splits into two disjoint single-face rings with no spoke
+bridging them, and a T-junction's radial-≥3 spoke has no well-defined
+"next face" to step to. The single-vert helper's `BM_vert_is_manifold`
+precondition rejects both; the set-input form needs no explicit rejection
+because its interior-spoke joins simply never fire on these shapes (§3).
 
 ---
 
@@ -251,18 +288,25 @@ strictly fewer, not more.
 
 A vert on a mesh boundary (some of its incident edges have radial cycle
 length 1 — see [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
-§6.2) has no faces *outside* the boundary to fuse with on that side.
-The default surgery (face-join across every incident edge) cannot
-proceed for the boundary-side spoke, because there is only one face for
-the join to take loops from. The single-vert helper recognises this and
-falls back to an edge-collapse-style branch when the vert is a
-manifold-interior-of-a-boundary-edge-pair; for everything else
-boundary-touching, it returns false.
+§6.2) has no faces *outside* the boundary edge to fuse with on that
+side. The face-join phase cannot operate on a boundary spoke directly —
+there is only one face there for a join to take loops from — so the
+default surgery *repairs* a boundary fan rather than tearing it: it
+joins the fan's **interior** (radial-2) spokes only, leaving the two
+boundary spokes alone, then collapses the now-2-valence corner across
+the boundary (§3 manifold-fan row, §7). This is a clean,
+hole-free outcome: a boundary fan corner dissolves and the boundary
+outline simply continues across its position. The single-vert helper
+reaches the same outcome through its own manifold-fan path (§3); only a
+*genuinely* non-manifold boundary shape — a third boundary spoke, a
+radial-≥3 edge, or disjoint fans — makes it return false.
 
-`use_boundary_tear` is the BMOP form's way to say "if the input vert is
-on a boundary, don't try to repair the surface; *tear it open* — kill
-the faces that touched the vert and leave wire-edge stubs in their
-place".
+`use_boundary_tear` exists for the opposite intent: when the caller does
+**not** want the surface repaired but wants the dissolve site *torn
+open*. It tells the BMOP form "if the input vert touches a boundary,
+don't repair — kill the faces that touched the vert and leave wire-edge
+stubs in their place." It is a deliberately destructive alternative to
+the default repair, not a prerequisite for boundary verts to dissolve.
 
 ### 5.1 What the pre-pass does
 
@@ -395,6 +439,20 @@ are collapsed in phase 4 instead. (The flag-then-act pattern: phase 2's
 flag carves the input set into "join here" and "collapse here", and
 phase 3 only touches the "join here" subset.)
 
+**The boundary-fan corner threads through this phase.** Take the
+two-face case: a boundary fan corner with one interior radial-2 spoke
+and two boundary spokes is *not* flagged in phase 2 — it has three
+incident edges, so it is not an edge-pair before phase 3 runs. Phase 3
+therefore *does* process it: its single interior spoke qualifies for
+`BM_edge_loop_pair`, so the two faces of the fan (e.g. one body face
+and one tab face) fuse into one, and that interior spoke is consumed.
+A `k`-face boundary fan generalises this: it has `k − 1` interior
+spokes, each joined in turn (§7), and once the last is consumed, what
+remains incident at `v` is just the two boundary spokes — `v` is now a
+2-valence vert on the boundary. It does not get an edge-pair flag retroactively (the flag was
+snapshotted in phase 2); instead phase 4 re-tests the predicate fresh
+(§6.4) and catches it there.
+
 ### 6.4 Phase 4 — collapse edge-pair verts and garbage-collect
 
 After every fan-merge is done:
@@ -403,13 +461,22 @@ After every fan-merge is done:
   (i.e. the edge is now wire after the joins), kill it. This sweeps
   away the spoke edges that became internal-to-the-merged-face
   artefacts of phase 3.
-- For every input vert `v` flagged as edge-pair in phase 2 *and* still
-  an edge-pair at this point (the predicate is re-tested because phase
-  3's joins around neighbouring verts may have changed the count), run
-  the **edge-collapse primitive** (`BM_vert_collapse_edge`) on `v`. This
-  splices the two incident edges into one, removing `v` and one of its
-  edges, and — crucially — **reaps any adjacent face that the collapse
-  pushed below 3 sides** (see §6.6).
+- For every input vert `v` that is an edge-pair **at this point**, run
+  the **edge-collapse primitive** (`BM_vert_collapse_edge`) on `v`. The
+  predicate is tested *fresh* here over the whole input set — it is
+  **not** the phase-2 flag. This matters in both directions: a vert that
+  *was* an edge-pair in phase 2 may have stopped being one (a
+  neighbouring join changed its count), and — the load-bearing case — a
+  vert that was *not* an edge-pair in phase 2 may have *become* one
+  because phase 3 consumed one of its spokes. The **boundary-fan corner**
+  is exactly the second case: 3 edges before phase 3, 2 edges after, so
+  it qualifies for collapse here even though it carried no edge-pair flag.
+  The collapse splices the two incident edges into one, removing `v` and
+  one of its edges, and — crucially — **reaps any adjacent face that the
+  collapse pushed below 3 sides** (see §6.6). On a boundary fan, the two
+  spliced edges are the two boundary spokes, and the merged face (the
+  single face the phase-3 join produced) loses one corner across the
+  boundary.
 - For every garbage-collect-flagged vertex whose edge count is now zero
   (i.e. the vert is isolated after the joins and collapses), kill it.
   This sweeps away any input vert whose surrounding topology fully
@@ -577,8 +644,9 @@ of an input vert `v`:
 | Wire-only | Phase 1 wire-edge sweep + phase 4 isolated-vert sweep. | `−1 V, −w E` where `w` is the wire-edge count. |
 | Edge-pair on a face boundary, face has 4+ sides | Phase 4 edge collapse (§6.6). | `−1 V, −1 E`. The face on either side loses one corner; no face is reaped. |
 | Edge-pair on a face boundary, face is a triangle | Phase 4 edge collapse (§6.6) with degenerate-face reaping. | `−1 V, −2 E, −1 F`. The triangle is pushed to a 2-gon and reaped; the redundant duplicate edge is spliced away. |
-| Manifold interior fan, `k` faces | Phase 3 `k×BM_faces_join_pair`. | `−1 V, −k E, −(k−1) F`. The `k` faces merge into one. |
-| Multi-fan / non-manifold | None — flag is left in place but no Euler is invoked. | Mesh unchanged; the input vert survives. |
+| Manifold interior fan, `k` faces (no boundary edge) | Phase 3 `k×BM_faces_join_pair`. | `−1 V, −k E, −(k−1) F`. The `k` faces merge into one. |
+| Manifold **boundary** fan, `k` faces (2 boundary spokes, `k−1` interior spokes) | Phase 3 `(k−1)×BM_faces_join_pair` then phase 4 edge collapse (§6.6). | `−1 V, −k E, −(k−1) F` when the merged face has 4+ sides. Breakdown: the joins remove the `k−1` interior spokes (`−(k−1) E`) and merge `k → 1` face (`−(k−1) F`); the collapse then removes `v` (`−1 V`) and merges its two boundary spokes into a single edge (`−1 E`, total `−k E`), with the merged face merely losing a corner (no face reaped). If the merged face is itself a triangle, the collapse pushes it to a 2-gon and reaps it per §6.6, costing one extra E and one extra F: `−1 V, −(k+1) E, −k F`. |
+| Multi-fan / non-manifold (bowtie, T-junction, ≥3 boundary spokes) | None — neither phase 3 nor phase 4 fires (§3, §6.3–6.4). | Mesh unchanged; the input vert survives. |
 
 The two edge-pair rows are the same surgery (§6.6) — they differ only in
 whether the collapse pushes an adjacent face below 3 sides. A face with
@@ -658,23 +726,51 @@ Cases worth calling out because they're easy to get wrong:
   table (§7) splits out.
 
 - **An input vert that's a corner of the mesh boundary with more than
-  two incident edges, `use_face_split = false`, `use_boundary_tear =
-  false`.** Classified as "non-manifold or multi-fan" — `BM_vert_is_manifold`
-  returns false because some incident edge has radial length 1 — and
-  the operator no-ops on this vert. The vert survives. Callers that
-  *expect* such verts to dissolve should set `use_boundary_tear` to
-  opt into the tear-and-leave-a-hole branch instead.
+  two incident edges that still forms a single manifold fan,
+  `use_face_split = false`, `use_boundary_tear = false`.** The canonical
+  case is a vert with **one interior (radial-2) spoke and two boundary
+  (radial-1) spokes** — a two-face fan (e.g. a body face plus a tab
+  face) that opens onto the boundary. **This vert is dissolved, not
+  no-opped.** It satisfies `BM_vert_is_manifold` (a boundary edge is
+  permitted; only loose, radial-≥3, or a *third* boundary edge breaks
+  the predicate — §3), so the single-vert helper `BM_vert_dissolve`
+  routes it through the manifold-fan path and removes it. The set-input
+  form removes it too, by a different mechanism: phase 3 joins the one
+  interior spoke (fusing the fan's two faces into one boundary face),
+  which demotes `v` to a 2-valence edge-pair on the boundary, and
+  phase 4 collapses it. The merged boundary face loses one corner where
+  `v` used to be; the boundary outline continues across `v`'s position
+  as one edge instead of two. Net delta `−1 V, −k E, −(k−1) F` for a
+  `k`-face fan (§7). This is the corrected behaviour — earlier
+  descriptions that asserted a no-op here were wrong; BMesh dissolves
+  this vert in both the single-vert helper and the set-input form.
+  `use_boundary_tear` is *not* required to make such a vert dissolve;
+  it is only needed for the deliberately destructive tear-and-leave-a-
+  hole behaviour (§5).
 
 - **An input vert that's part of a bowtie (shared corner of two
-  triangles that share no edge).** Classified as "multi-fan" — the disk
-  cycle of `v` partitions into two singleton fans, so
-  `BM_vert_is_manifold` returns false. The operator no-ops on this
-  vert. Same default behaviour as the single-vert
-  `BM_vert_dissolve(v)` returning false.
+  triangles that share no edge), `use_boundary_tear = false`.** The
+  operator **no-ops** on this vert. The disk cycle of `v` splits into
+  two disjoint single-face fans with **no interior (radial-2) spoke
+  bridging them** — every one of `v`'s edges is a boundary edge. The
+  single-vert helper refuses because `BM_vert_is_manifold` returns
+  false (the fan-region walk visits fewer loops than are incident). The
+  set-input form no-ops for the operationally equivalent reason that no
+  phase fires: phase 3 finds no radial-2 spoke to join, so `v` is never
+  demoted to an edge-pair, and phase 4 skips it. The distinction from
+  the dissolvable boundary fan above is exactly the **absence of an
+  interior bridging edge** — a bowtie has zero, a boundary fan has at
+  least one.
 
 - **An input vert that's a non-manifold "T-junction" — an edge meeting
-  three faces at this vert.** One incident edge has radial cycle length
-  3. The operator no-ops on this vert.
+  three or more faces at this vert.** The operator **no-ops** on this
+  vert. One incident edge has radial cycle length ≥ 3. The single-vert
+  helper refuses (`BM_vert_is_manifold` false). The set-input form
+  no-ops because `BM_edge_loop_pair` returns false for a radial-≥3 edge
+  (it is not a clean two-loop radial), so phase 3 cannot join across
+  it; the vert's other (boundary) spokes don't join either, so `v` is
+  never demoted to an edge-pair and phase 4 skips it. The mesh is left
+  unchanged.
 
 - **An input vert whose fan walk closes early because of a
   customdata-only "doubled face".** `BM_faces_join` detects the
@@ -782,6 +878,9 @@ fn dissolve_verts(mesh: &mut Mesh, params: DissolveVertsParams) {
         }
     }
     for &v in &verts {
+        // Fresh predicate, NOT the phase-2 flag. A boundary-fan corner
+        // becomes a 2-valence edge-pair only after phase 3 fuses its one
+        // interior spoke, so it qualifies here despite carrying no flag.
         if is_edge_pair(mesh, v) {
             // §6.6 — collapse with degenerate-face reaping and
             // duplicate-edge splicing both enabled. A triangle corner
@@ -979,6 +1078,22 @@ Strong A/B cases to cover (built on the fixtures in
   corner of two non-edge-sharing triangles. The operator should
   **no-op** on this vert; both impls leave the mesh unchanged. Pins
   the multi-fan / non-manifold no-op branch.
+- **Boundary manifold-fan corner vert.**
+  `Fixture::hexagon_with_two_triangle_tabs()`'s corner verts 0 and 2 —
+  each a two-face fan (hexagon body + one triangle tab) that opens onto
+  the boundary with one interior radial-2 spoke and two boundary spokes.
+  The operator must **dissolve** these verts (it is *not* a no-op):
+  phase 3 fuses the tab into the hexagon across the interior spoke, then
+  phase 4 collapses the now-2-valence corner across the boundary.
+  Dissolving both `{0, 2}` reduces the mesh to a single hexagon
+  (`8 V, 10 E, 3 F → 6 V, 6 E, 1 F`). This is the **contrast partner**
+  of the bowtie no-op above: same "boundary corner with >2 incident
+  edges" shape, but with an interior bridging edge present, which is
+  what makes it dissolvable. Pins the corrected §3 / §7 / §8 boundary-
+  fan classification; an implementation that gates the surgery on an
+  up-front `BM_vert_is_manifold`-style "has a boundary edge → refuse"
+  check leaves both corner verts alive (`8 V, 8 E, 1 F`) and diverges
+  here.
 - **Two non-adjacent grid centres.** A larger grid (`grid_3x3_faces`)
   with two non-adjacent interior verts selected. Both fans merge
   independently. Pins the multi-vert case where the surgeries are

@@ -421,6 +421,38 @@ fn BM_vert_is_manifold(v: Vert) -> bool;
 fn BM_vert_is_boundary(v: Vert) -> bool;
 ```
 
+`BM_vert_is_manifold` is the vertex-level companion to `BM_edge_is_manifold`,
+and its definition is more permissive than "every incident edge is manifold".
+A vert is non-manifold the moment any of three local conditions holds:
+
+- it is **loose** (no incident edge at all), or
+- any incident edge is **wire** (radial length 0) or shared by **three or more
+  faces** (radial length ≥ 3), or
+- it carries **three or more boundary edges** (radial length 1).
+
+A *boundary* (single-face-user) edge is otherwise permitted: an open fan
+corner with up to two boundary spokes — its two outermost edges — can still be
+manifold. So the open edge of a flat patch, or the corner where two boundary
+edges meet around a single connected fan of faces, both pass. This is the
+property the boundary-fan dissolve relies on
+([`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §3): a fan whose
+two outermost spokes are boundary edges and whose interior spokes are
+radial-2 is manifold, even though it touches the mesh's outline.
+
+The second half of the predicate is a **connectivity** test that the
+per-edge counts alone cannot express. Even when every incident edge is
+radial-≤2 and there are at most two boundary edges, the incident faces must
+form a *single* connected fan-region around `v` — reachable from one another
+by stepping across shared interior edges. A bowtie (two faces meeting at `v`
+but sharing only the vert, with no interior edge bridging them) satisfies all
+the per-edge conditions yet fails the connectivity test, because its incident
+loops split into two disjoint regions. `BM_vert_is_manifold` therefore returns
+false for the bowtie even though none of its edges is individually
+non-manifold. The implementation walks the fan from one incident loop and
+compares the number of loops reachable in that single region against the total
+loop count incident at `v`; the two match exactly when (and only when) the
+fan is one connected piece.
+
 **Sharing:**
 
 ```rust
