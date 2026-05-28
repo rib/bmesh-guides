@@ -899,8 +899,12 @@ face is treated as its own one-face region. The phases collapse to:
    strictly per-face).
 3. **Build wall quads.** For each edge of the source face, build a quad
    spanning the original edge and its new (detached) copy. Loop customdata
-   on each wall is copied from the *neighbouring face across the original
-   edge* in the same near/far pattern as §6.2.
+   on each wall is copied from the **source (inset) face's own loops** at
+   the two corners of that edge — never from any neighbour across the
+   original edge. This is the same "from the inset face only" rule region
+   inset uses (§6.2); individual inset's walls simply read the one face
+   being inset rather than a snapshot of several tagged faces. The exact
+   wall-corner→source-loop correspondence is in §10.1.
 4. **(Optional) re-interpolate** the source face's customdata, mirroring
    §7 — but on a single face, with no need to over-snapshot. See §10.2.
 
@@ -917,6 +921,89 @@ fundamental difference is that *individual inset's "boundary" is every edge
 of the face*, whereas *region inset's "boundary" is only the edges where
 the tag changes*.
 
+### 10.1 Wall loop customdata — sourced from the inset face
+
+Like region inset (§6.2), individual inset draws **every** wall loop's
+customdata from the **source (inset) face itself**. The neighbouring face
+across the original edge never contributes. This matters for parity even on
+an *isolated* face that has no neighbour across any edge: the walls are
+still filled, because their values come from the face being inset, not from
+anything outside it. (A "copy from the neighbour" rule would leave the walls
+of an isolated face empty, which is wrong — BMesh fills them.)
+
+Fix one edge of the source face and name its two corners by the order the
+source face's loop cycle visits them: the **start corner** (the loop's own
+vertex) and the **end corner** (the next loop's vertex). The wall quad built
+across this edge has four corners — two on the new *inset-side* edge (between
+the freshly detached copies of the two corner verts) and two on the
+*original* edge (the corners that stayed put):
+
+```
+        inset-side edge (detached copies)
+   near_start ●───────────────────────────● near_end
+              │                            │
+              │           wall             │
+              │                            │
+    far_start ●───────────────────────────● far_end
+        original edge (untouched corners)
+```
+
+The correspondence each wall corner copies from is **direct, not swapped** —
+each wall corner reads the source-face loop at the original corner directly
+above or below it:
+
+| Wall corner | Edge it sits on | Source-face loop it copies from |
+|---|---|---|
+| `near_start` | inset-side | source loop at the **start** corner |
+| `near_end`   | inset-side | source loop at the **end** corner |
+| `far_start`  | original   | source loop at the **start** corner |
+| `far_end`    | original   | source loop at the **end** corner |
+
+So the two corners that share an original vertex (`near_start`/`far_start`,
+and `near_end`/`far_end`) read the *same* source loop. There is no
+corner-swap here: region inset needs the §6.2 swap because its two wall
+sides come from two edges (`e_new`/`e_old`) whose verts are listed in
+opposite winding order, so the source corners have to be crossed to line up
+with the wall corners; individual inset builds the whole wall in one face
+creation with both sides in matching order, so each wall corner maps
+straight to the source corner over/under it.
+
+What differs by flag is *which snapshot in time* of the source-face loop the
+two sides read — the same near/far split as §6.2, but with the roles of the
+two wall edges reversed because individual inset's inset-side edge is the
+*new* one:
+
+- With `use_interpolate` **off**, the source-face loops are never rebaked, so
+  both the inset-side and original-side wall corners copy the source face's
+  pre-offset (verbatim) corner value. The wall is uniform per corner, sourced
+  from the inset face.
+- With `use_interpolate` **on**, the original-side (stayed-put) wall corners
+  are filled from the source-face loops *before* the §7 rebake (their
+  pre-offset values) and the inset-side (moved) wall corners are filled
+  *after* the rebake (their moved, re-interpolated values). This is the same
+  moved→post-rebake / stayed-put→pre-offset split as §6.2: the inset face's
+  corners are the ones that slide inward, so it is the inset-side wall loops
+  that ride on the rebaked values, while the original-edge wall loops keep the
+  pre-offset snapshot. On a math layer this produces a genuine gradient across
+  the wall — between the inset face's moved corner value and its original
+  corner value — never involving the neighbour. On a non-math
+  (nearest-policy) layer the rebake is a no-op on a per-face uniform value, so
+  both sides read the same value and the wall is uniform (the §6.2
+  math-vs-non-math reasoning applies unchanged).
+
+An implementer reworking the wall copy can do it deterministically from the
+table above: for each source-face edge, copy the start-corner source loop
+into both the `near_start` and `far_start` wall loops and the end-corner
+source loop into both the `near_end` and `far_end` wall loops, taking the
+original-side (`far_*`) values from the pre-offset source loops and the
+inset-side (`near_*`) values from the post-rebake source loops (when
+`use_interpolate` is on; from the pre-offset values for both sides when it is
+off). The timing falls out naturally if the `far_*` loops are filled *before*
+the rebake (while the source loops still hold their pre-offset blocks) and the
+`near_*` loops *after* it (once the rebake has overwritten the source loops at
+the moved corner positions) — the moved side reads the rebaked value, the
+stayed-put side reads the pre-offset value, exactly mirroring §6.2.
+
 ### 10.2 `use_interpolate` — the per-face rebake
 
 When `use_interpolate` is off, individual inset takes the cheap path: the
@@ -925,9 +1012,9 @@ customdata **verbatim** — each surviving corner carries forward the exact
 customdata block it had before the offset moved it. This is correct only in
 the sense that the *values* are unchanged; geometrically the corner has moved
 inward, so a continuous attribute (a UV, a colour) no longer lines up with the
-new corner positions. The wall loops are then filled by the same
-near/far copy as §6.2, with the live loops standing in for both sides
-(non-interpolate path).
+new corner positions. The wall loops are then filled from this same inset
+face's loops per §10.1, with the (un-rebaked) source loops standing in for
+both wall sides, so each wall is uniform per corner.
 
 When `use_interpolate` is on, the inset face's loop and per-vertex customdata
 are **rebaked** at the moved corner positions instead of copied verbatim. The
@@ -937,14 +1024,13 @@ surrounding bookkeeping:
 
 - **Snapshot scope is one face, not a neighbourhood.** Region inset
   over-snapshots every face incident to any seam-edge vertex (§4.5), because
-  its seam touches several faces and the wall copy reads neighbours. Individual
-  inset's "region" is the one face, and its walls draw their loop customdata
-  from the *neighbour across each original edge* (§10 step 3), not from a
-  snapshot of multiple tagged faces. So the only snapshot needed is of the one
-  inset face: a deep copy of each of its loops' and corner verts' customdata
-  blocks, plus the per-corner 2D coordinates projected into the face-local
-  axis-dominant plane and the 3×3 axis matrix used for that projection — the
-  same record §4.5 describes, sized to one face.
+  its seam touches several faces. Individual inset's "region" is the one
+  face, and its walls draw their loop customdata from that one inset face's
+  own loops (§10.1) — never from a neighbour. So the only snapshot needed is
+  of the one inset face: a deep copy of each of its loops' and corner verts'
+  customdata blocks, plus the per-corner 2D coordinates projected into the
+  face-local axis-dominant plane and the 3×3 axis matrix used for that
+  projection — the same record §4.5 describes, sized to one face.
 
 - **The resample is identical to §7.** For each *current* (post-offset) corner
   of the inset face, project its position into the same face-local 2D frame the
@@ -969,11 +1055,18 @@ surrounding bookkeeping:
   corners are no longer shared with anything after step 1, so two rebakes can
   never disagree at a shared corner. There is nothing to merge.
 
-- **Wall loop customdata is unaffected by the flag.** The walls of individual
-  inset always copy from the *neighbour across the original edge* (§10 step 3),
-  in the near/far pattern of §6.2. `use_interpolate` changes only what the
-  *inset face itself* carries; the walls read the untouched neighbour either
-  way.
+- **The flag changes the inset face, not where the walls source from.** The
+  walls of individual inset always copy from the **source (inset) face's own
+  loops** (§10.1), never from any neighbour. `use_interpolate` changes only
+  *which* source-face values reach the inset-side vs. original-side wall
+  corners: with the flag on, the inset-side (moved) wall corners take the
+  source-face loops' post-rebake values and the original-side (stayed-put)
+  wall corners take their pre-rebake snapshot values (a near→far gradient on a
+  math layer, per §10.1, with the moved side carrying the rebaked value just
+  as in §6.2); with the flag off, the source-face loops are never rebaked, so
+  both wall sides read the verbatim source value and the wall is uniform.
+  Either way the source is the inset face itself — the flag does not route
+  the walls to a different element.
 
 The net contract for an implementor: with `use_interpolate` off, the inset
 face's corner customdata equals the source face's corner customdata
