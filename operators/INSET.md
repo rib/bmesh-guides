@@ -556,10 +556,21 @@ edges are tagged with no mixed radial — are *not* moved during the
 in-plane (`thickness`) phase. They stay at their original positions.
 
 They are, however, moved during the depth pass if `depth` is non-zero
-(§8). Their direction is the **per-vertex shell normal**: the normalised
-sum of the normals of every tagged face they're incident to. The shell
-normal is recomputed by the depth pass after the boundary verts have
-moved, so it picks up the correct post-inset face normals.
+(§8). Their direction is the vertex's own normal `v.no` as it stands at
+depth-pass time. It is important to be precise here, because the depth
+pass treats interior verts differently from boundary (seam-edge) verts:
+the pass recomputes a fresh per-vertex shell normal **only for the
+seam-edge endpoints** (§8 steps 1–3), summing the incident tagged seam
+loops' face normals into each endpoint and normalising. An *interior*
+tagged vert has no incident seam edge, so it is never visited by that
+recompute — it is lifted along whatever `v.no` it carried into the depth
+pass, **un-recomputed**. So the natural reading "the interior vert lifts
+along the normalised sum of its incident tagged-face normals" describes
+the *intent* of the shell-normal direction, but it is **not** what the
+surgery does for an interior vert; the literal direction is the incoming
+`v.no`. See the step-5 note in §8 and §8.1.1 for why this matters in
+practice (an interior vert can come out of the depth pass barely moved,
+because its incoming normal may be stale or degenerate).
 
 ---
 
@@ -826,6 +837,21 @@ Run iff `depth != 0.0` after the in-plane offset has finished. The pass:
    walks the verts' incident face *angles*, and updating positions in step
    5 would feed back into later steps' angle measurements.
 
+> **Which `v.normal` step 5 reads — and the interior-vert subtlety.** Steps
+> 1–3 only touch the **seam-edge endpoints**: they are the only verts whose
+> normal is cleared and re-accumulated from the tagged seam loops. The tag
+> *set* in step 4, by contrast, covers boundary **and** interior verts, so
+> step 5 lifts both. But step 5 reads `v.normal` as it stands at depth-pass
+> time, and for an **interior tagged vert** (no seam edge) that normal was
+> **never recomputed by steps 1–3** — it is whatever the vertex normal held
+> coming into the depth pass. The operator does not run a normal recompute
+> for interior verts. The practical consequence is in §8.1.1: an interior
+> vert can come out of the depth pass barely moved, even though it is tagged
+> and step 5 "lifts" it, because the vector it is lifted along is a stale (or
+> degenerate) normal rather than a freshly-averaged shell normal. This is the
+> one place where §5.7's "lift along the per-vertex shell normal" is an
+> idealisation rather than a literal description of the surgery.
+
 ### 8.1 Average seam length, with topological fallback
 
 `avg_seam_edge_length_at(v)` is straightforward when `v` is touched by at
@@ -844,7 +870,71 @@ Repeat until every tagged vert has a length. (This is BFS-style relaxation,
 each pass averaging-and-flagging-done.)
 
 This fallback is only built lazily on the first interior vert that needs it
-and reused for the rest.
+and reused for the rest. The relaxation is therefore gated on all three of:
+`depth != 0`, `use_relative_offset` on, and at least one interior tagged vert
+with no incident seam edge. If any of those is false the BFS never runs (an
+interior vert without `use_relative_offset` takes scale `1.0`; a region with
+no interior verts never reaches the fallback at all).
+
+### 8.1.1 What the BFS length actually multiplies
+
+It is worth being precise about what the §8.1 length scale buys, because a
+fixture can satisfy every gate above and *still* show no visible difference
+from a trivial `scale = 1.0` fallback — which makes the BFS look untested
+when it is in fact running.
+
+The length the BFS computes is the `avg_seam_edge_length_at(v)` factor in
+step 5's `offset`. The *other* parts are `depth` (a constant), the optional
+`shell_factor_at(v)`, and the interior vert's `v.no`. As the step-5 note
+above spells out, an interior vert's `v.no` is **not** recomputed by the
+depth pass — it is the incoming, un-recomputed normal the vertex held
+coming in. So the interior vert's net displacement is exactly the step-5
+offset of §8:
+
+```
+v.position + offset * v.no
+  where offset = depth
+               * (use_relative_offset ? avg_seam_edge_length_at(v) : 1.0)
+               * (use_even_offset     ? shell_factor_at(v)         : 1.0)
+```
+
+(for an interior vert, `v.no` here is the un-recomputed incoming normal,
+not a freshly-averaged shell normal — see the step-5 note and §8.2.1).
+
+If `v.no` is degenerate (zero-length, or never validly computed
+after the inset surgery rebuilt the local topology), the whole product is the
+zero vector regardless of how large or non-trivial `avg_seam_edge_length_at(v)`
+is, and the interior vert does not move. An A/B comparison then matches
+**trivially** — both a `scale = 1.0` and a `scale = avg_seam_edge_length_at(v)`
+implementation leave the vert at its original position, because both are
+multiplied into a zero direction.
+
+Two implications for anyone trying to *discriminate* the BFS-length value
+(rather than merely exercise the code path):
+
+- **A flat, uniform grid hides the BFS twice over.** Every seam edge has the
+  same length, so the BFS relaxes to that one length everywhere (no spatial
+  variation to detect), *and* the flat interior normal tends to leave the
+  vert lifting straight along `+normal` by an amount that is the same whether
+  the scale is `1.0` or the (uniform) edge length times a constant — the two
+  are indistinguishable up to the global `depth`.
+- **Even a curved, graded grid may not discriminate it** if the interior
+  vert's incoming normal is degenerate. The BFS length is genuinely
+  non-trivial there (varying seam-edge lengths give a real spatial blend),
+  but if it multiplies a near-zero normal the displacement is near-zero and
+  the canonical comparison cannot see the length. Discriminating the *value*
+  of `avg_seam_edge_length_at(v)` requires a configuration where the interior
+  vert carries a well-defined, non-degenerate normal into the depth pass
+  **and** the seam
+  edges have non-uniform lengths — a stronger fixture than merely "interior
+  vert present on a curved surface".
+
+The robust statement an A/B test can make today is therefore the weaker one:
+the §8.1 path *runs* on a region with a no-seam interior tagged vert under
+`depth != 0` + `use_relative_offset`, and the result matches the BMesh oracle
+(which, on the fixtures available, means both leave the interior vert governed
+by its incoming normal). Pinning the *length value* itself is the open
+follow-up and needs the stronger fixture described above.
 
 ### 8.2 `shell_factor_at(v)` — the depth analogue of `use_even_offset`
 
@@ -870,11 +960,15 @@ reconciles them into one scalar.
 
 The computation reads only quantities already established before step 5:
 
-- **`v.no`** — the per-vertex shell normal, the unit vector the depth pass
-  built in §8 steps 1–3 by summing each incident tagged seam loop's face
-  normal into the endpoint and normalising. This is the direction the
-  vertex will move. For interior tagged verts, the same averaging applies
-  over all incident tagged faces (§5.7). It is treated as a unit vector.
+- **`v.no`** — the unit vector the vertex will move along. For a
+  **seam-edge endpoint**, this is the per-vertex shell normal the depth
+  pass built in §8 steps 1–3 by summing each incident tagged seam loop's
+  face normal into the endpoint and normalising. For an **interior tagged
+  vert** (no incident seam edge), the recompute of steps 1–3 never visits
+  it, so `v.no` is the **incoming, un-recomputed** vertex normal it carried
+  into the depth pass — *not* a fresh average over its incident tagged
+  faces (§5.7, and the step-5 note in §8). It is treated as a unit vector
+  either way.
 - **For each face `f` incident to `v`** (via the loops of `v`): the unit
   **face normal** `f.no`, and the **corner angle** `corner_angle(f, v)` —
   the interior angle of `f` at `v`, i.e. the angle between the two edges of
