@@ -84,49 +84,66 @@ of "manifoldly connected" the walker uses), the surgery is:
 The `n` faces in the region are merged into one face `f_merged` whose
 boundary is the **symmetric difference** of the input perimeters — every
 edge that bounded an input face is on the merged perimeter except those
-that bordered *two* input faces (the interior shared edges). The interior
-shared edges and their corner loops are deleted. The vertices that
-bordered only interior edges may become isolated (if all their incident
-edges were interior) — those are killed as part of the join, and on the
-typical "rectangle of grid cells" input the merged face's perimeter
-verts survive unchanged.
+that bordered exactly *two* input faces on its radial cycle (the
+interior shared edges). The interior shared edges' corner loops on the
+input faces are deleted; the *edges themselves* are killed only when no
+out-of-region face also uses them — see §4.1 step 2 and the keep-alive
+sub-case below. The vertices that bordered only interior edges may
+become isolated (if all their incident edges were interior and were
+all killed) — those are killed as part of the join, and on the typical
+"rectangle of grid cells" input the merged face's perimeter verts
+survive unchanged.
 
 For an `n`-face region, the surgery yields:
 
 - **−(n − 1) faces** (`n` source faces merge into 1),
-- **−i edges** where `i` is the number of interior edges of the region
-  (i.e. the number of edges flanked by two input faces),
+- **−i_killed edges**, where `i_killed` is the number of interior
+  shared edges whose total radial cycle was length 2 (the manifold
+  sub-case). Interior edges whose total radial cycle was ≥ 3 — i.e.
+  edges where two input faces met but an additional out-of-region
+  face also used the edge — survive (the §4.1 step 2 keep-alive
+  sub-case) and are *not* counted here.
 - **0 or more vertices** depending on whether any vert had all its
-  incident edges interior to the region.
+  incident edges interior to the region *and* killed (per the rule
+  above; a vert with an incident surviving keep-alive edge stays).
 
 If the input contains `k` disjoint connected regions, the surgery is
 the per-region surgery applied independently `k` times.
 
-For non-manifold input edges and degenerate regions where `BM_faces_join`
-fails (e.g. when the union perimeter would self-intersect, or when the
-union would form a face with a hole), the operator declines to perform
-the merge on that region and the region's input faces survive intact —
-see §4.4 and §7.
+For input edges that would carry more than two input faces on a single
+edge's radial cycle and degenerate regions where the merge primitive
+fails (e.g. when the union perimeter would self-intersect, or when
+the union would form a face with a hole), the operator declines to
+perform the merge on that region and the region's input faces survive
+intact — see §4.3 and §7. The "two of three input faces share a
+non-manifold edge" case is **not** a failure: it crosses (§3.3) and
+the merge succeeds with the shared edge surviving on the un-input
+face's perimeter (§4.1 step 2's keep-alive sub-case).
 
 ---
 
 ## 3. Region identification
 
 Before any surgery happens, the operator partitions the input face set
-into **connected manifold regions** via a walker rooted at each unvisited
-input face. The walker is the same primitive BMesh uses internally for
+into **regions of input faces connected by mergeable edges** via a
+walker rooted at each unvisited input face. A "mergeable edge" is one
+that the per-region merge primitive (§4.3) accepts; the walker's
+crossability predicate (§3.3) is engineered to admit exactly those
+edges. The walker is the same primitive BMesh uses internally for
 selection-style island detection — its operation is:
 
 > Starting from a seed input face, visit every face reachable by stepping
-> across an edge whose radial cycle contains exactly two faces, *both of
-> which are in the input set*.
+> across an edge **exactly two of whose radial-cycle faces are in the
+> input set** (regardless of how many other faces sit on that edge's
+> radial cycle).
 
-The "exactly two faces" gate is the *manifold* qualifier: an edge whose
-radial cycle has three or more faces (a non-manifold "T-junction") is
-not crossed even if two of its three faces happen to be in the input set
-— the walker treats such edges as boundaries of the region, so a
-non-manifold edge effectively splits the input into separate regions on
-each side.
+The predicate is *input-set membership counted on the radial cycle*, not
+total radial-cycle length — see §3.3 for the full statement and the
+worked book-spine example. The predicate is the same one the per-region
+merge primitive (§4.3) defends against on the failure side: the
+walker's "count exactly 2" filter is precisely what keeps the merge
+primitive from ever being handed a region whose interior includes >2
+input-faces sharing a single edge.
 
 ### 3.1 Single-face regions
 
@@ -149,17 +166,164 @@ visited faces and the operator passes them as one batch to
 arbitrary BFS / DFS order; the order is irrelevant because the merge
 primitive consumes them as an unordered set.
 
-### 3.3 Non-manifold splitting
+### 3.3 The crossability predicate, in full
 
-Concretely, when an input face borders a non-manifold edge (radial ≥ 3)
-that has two other input faces on the other side, the walker will not
-cross that edge. The result is that the input face set may be partitioned
-into more regions than naive shared-edge connectivity would suggest:
-two input faces that look adjacent because they share a 3-radial edge
-are treated as belonging to two separate regions, each merged with
-whatever other input faces *are* reachable manifoldly. This is the same
-"non-manifold edges are not crossed" policy the rest of the dissolve
-family uses (`DISSOLVE_EDGES.md` §3 row 5).
+The walker's step rule, stated as the implementor would write it:
+
+> **Crossability is defined on the pair `(edge, input-set)`, not on
+> `edge` alone.** An edge `e` is crossable iff **exactly two** of the
+> faces on `e`'s radial cycle belong to the input set, regardless of
+> the radial cycle's total length.
+
+Equivalently: count how many faces on `e`'s radial cycle are
+FACE_MARK-tagged (where FACE_MARK is the per-face tag set on every
+input face before the walk begins). The walker steps across `e` iff
+that count is exactly 2.
+
+The "exactly 2" gate subsumes both the manifold case and the
+"two-of-three" non-manifold case under a single rule, and excludes the
+"all-three" non-manifold case:
+
+| Radial cycle length | Input faces on radial | Crossable? |
+|---|---|---|
+| 2 (manifold) | 2 (both input) | yes |
+| 2 (manifold) | 1 (one input, one not) | no — the lone input face is on a boundary |
+| 2 (manifold) | 0 | no — neither is input (the walk never visits a non-input face's edges anyway) |
+| 3 (non-manifold "book spine") | 2 (two of three are input) | **yes** — count is 2 |
+| 3 (non-manifold "book spine") | 3 (all three are input) | no — count is 3, not 2 |
+| 3 (non-manifold) | 1 | no |
+| 5 (non-manifold) | 2 (two of five are input) | **yes** — count is 2 |
+| `k ≥ 3` | `m`, with `m == 2` | **yes** |
+| `k ≥ 3` | `m`, with `m ≠ 2` | no |
+
+The "exactly 2" predicate is the right number because **the walker is
+looking for a pair of faces to merge across the edge**. The per-region
+merge primitive (§4.3) cannot merge three input faces across a single
+shared edge (its `rlen > 2` defensive reject fires immediately), so the
+walker pre-filters: any edge that has more than two input faces on its
+radial would, if crossed, end up handed to the merge primitive as
+part of a region whose interior contains an unmergeable spine. The
+walker's "count exactly 2" rule keeps such spines off-limits as
+region-internal edges in the first place, partitioning the input into
+sub-regions that the merge primitive can each handle.
+
+#### 3.3.1 The book-spine example
+
+Three triangles `f0`, `f1`, `f2` all share a single non-manifold spine
+edge `e_spine = {v0, v1}`. The spine has exactly **two** endpoints,
+`v0` and `v1`; every triangle's base corners land on those same two
+verts, and each triangle's third corner (`v_top0`, `v_top1`, `v_top2`)
+is its own. Three coplanar triangles cannot share one edge in a flat
+drawing, so the picture below is a *hinge*: the spine `{v0, v1}` is the
+book's binding and the three triangular pages fan out of the plane —
+`f0` toward the viewer, `f1` in the plane of the spine, `f2` away from
+the viewer.
+
+```
+   Three pages (f0, f1, f2) fanning about a single hinge edge {v0, v1}.
+   The hinge is ONE edge with exactly TWO endpoints — not a subdivided
+   chord. No vertex lies between v0 and v1. Each page is a closed
+   triangle whose two slanted sides run to BOTH hinge endpoints; the
+   pages fan out of the plane so they don't overlap. f0 fans up-left,
+   f1 fans up-right, f2 fans straight down.
+
+           v_top0                        v_top1
+             /\                            /\
+            /  \                          /  \
+           /    \                        /    \
+          /  f0  \                      /  f1  \
+         /        \                    /        \
+        /          \                  /          \
+      v0 ======================================= v1   <- hinge e_spine
+        \                                       /        = {v0, v1}
+         \                                     /
+          \                                   /
+           \                f2               /
+            \                               /
+             \                             /
+              \                           /
+               \                         /
+                \                       /
+                 \                     /
+                  \                   /
+                   \                 /
+                    \               /
+                     \             /
+                      \           /
+                       \         /
+                        \       /
+                         \     /
+                          \   /
+                           \ /
+                          v_top2
+
+   f0 = {v0, v1, v_top0}     f1 = {v0, v1, v_top1}     f2 = {v0, v1, v_top2}
+
+   e_spine = {v0, v1}: radial cycle length 3, threads f0 -> f1 -> f2 -> f0.
+   All three triangles' base corners ARE v0 and v1; only the apex differs.
+```
+
+The case labels below read off this one picture: which of the three
+pages carry the FACE_MARK tag decides whether the hinge edge is
+crossable (count the *tagged* pages on the radial), and the surviving
+page (if any) is what keeps the hinge edge — and its endpoints `v0`,
+`v1` — alive after a merge.
+
+Case A — **all three triangles** in the input set (`f0`, `f1`, `f2` all
+FACE_MARK-tagged). Crossability of `e_spine`: 3 of its 3 radial faces
+are FACE_MARK-tagged → count is 3 → **not crossable**. From `f0`'s
+seed, the walker tries to step across `e_spine` and fails (and across
+`f0`'s other two edges, which are boundary edges with radial-1 cycles —
+those have at most 1 input face on them, also not 2). `f0` becomes a
+singleton region, skipped per §3.1. The walker then seeds `f1`,
+yields singleton, skips; seeds `f2`, yields singleton, skips. No merge.
+Mesh unchanged.
+
+Case B — **two of the three triangles** in the input set
+(`f0`, `f1` FACE_MARK-tagged; `f2` not). Crossability of `e_spine`: 2
+of its 3 radial faces are FACE_MARK-tagged → count is 2 → **crossable**.
+From `f0`'s seed, the walker steps across `e_spine` to `f1`. The
+region is `{f0, f1}`. The merge primitive (§4) sees a region of two
+faces sharing edge `e_spine`; the spine has `rlen == 2` (two input
+faces on its radial), so it qualifies as an interior shared edge of
+the region; but the spine's *total* radial cycle is 3, not 2, because
+`f2` is still on it. §4.1 step 2 handles this: the interior edge's
+radial loops on the two merged-away input faces are killed; the
+edge itself **stays alive** because it still has `f2`'s loop on its
+radial. After the merge: a single merged 4-corner face replaces `f0`
+and `f1`; `e_spine` survives as a now-radial-1 stub on `f2`'s
+perimeter. Mesh delta: `−1 F, 0 E, 0 V` (one fewer face; the spine
+edge survives; no verts killed because the spine endpoints retain
+incidence to `f2`).
+
+Case C — **one of the three triangles** in the input set (`f0` only).
+Crossability of `e_spine`: 1 of its 3 radial faces is FACE_MARK-tagged
+→ count is 1 → not crossable. `f0`'s other two edges are also not
+crossable (their radials are radial-1; even if `f0` is FACE_MARK,
+that's only 1 input face on the radial, not 2). `f0` is a singleton
+region, skipped. Mesh unchanged.
+
+#### 3.3.2 Reading the predicate against §4
+
+The predicate's "exactly 2" rule is **the walker's contract with the
+merge primitive**: every region the walker emits has interior shared
+edges with `rlen == 2` (where `rlen` counts input-set faces on the
+edge's radial) and only such edges. The merge primitive's §4.3
+defensive reject (`rlen > 2` → fail) therefore never fires through the
+walker — it is a backstop for callers that bypass the walker (e.g. a
+direct call to the many-input merge with a hand-built face array). In
+the BMOP-wrapped flow the §4.3 reject is dead code on the success
+path; what matters is the merge primitive's `rlen == 2` interior-edge
+branch (§4.1), which has *two* sub-cases depending on the edge's
+*total* radial cycle length (§4.1 step 2).
+
+This shared-edge-count rule replaces the older "non-manifold edges are
+not crossed" framing (used elsewhere in the dissolve family —
+[`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §3 row 5 — where the predicate
+is genuinely a binary "manifold edge yes / non-manifold edge no" because
+that operator's input is edges, not faces). Dissolve-faces' walker is
+sharper: it crosses non-manifold edges *when the input set happens to
+provide exactly two consumers for the merge*.
 
 ### 3.4 The walker's edge mask
 
@@ -184,17 +348,34 @@ full region as input. This is a different primitive from the per-edge
 ### 4.1 What `BM_faces_join` does, conceptually
 
 The primitive computes the **boundary** of the input region (every edge
-that bounds exactly one of the input faces) and the set of **interior
-shared edges** (every edge that bounds exactly two of the input faces).
+exactly one of whose radial-cycle faces is in the input set) and the
+set of **interior shared edges** (every edge exactly two of whose
+radial-cycle faces are in the input set). Both predicates count
+input-set membership on the radial cycle, not total radial-cycle
+length — see §4.1.5 for why the *total* length still matters at step
+2 even though it is not part of the boundary/interior classification.
 It then:
 
-1. Allocates a new face whose corner cycle is the boundary, traversed in
-   a winding consistent with the input faces' windings.
-2. Kills the interior shared edges and their corner loops on the old
-   faces.
+1. Allocates a new face whose corner cycle is the boundary, traversed
+   in a winding consistent with the input faces' windings. The winding
+   is reconstructed from the boundary edge set (an Eulerian chaining
+   from a chosen start edge); §4.1.5 covers the per-corner attribute
+   transfer that aligns the new face's loops with the corresponding
+   source loop, including the case where two adjacent source faces use
+   their shared interior edge in the same direction.
+2. Kills the interior shared edges' corner loops on the merged-away
+   input faces. The interior edge itself is killed **only if its total
+   radial cycle, post-loop-removal, is empty** — i.e. only when no
+   out-of-region face also uses the edge. When the interior edge has
+   out-of-region radial loops (the non-manifold-edge-keep-alive
+   sub-case discussed below), the edge survives with its radial cycle
+   reduced to those surviving loops.
 3. Kills the old face headers (the input faces themselves).
-4. Kills any vertex that was *only* incident to interior edges (a vertex
-   surrounded on all sides by the merged region with no edges escaping).
+4. Kills any vertex that was *only* incident to edges killed by step
+   2 (a vertex surrounded on all sides by killed interior edges with
+   no surviving edges escaping). A vertex whose disk includes a
+   surviving non-manifold-edge-keep-alive edge is **not** killed even
+   if its other incident edges were all interior.
 
 The merged face inherits the **per-face customdata of the first input
 face** (in the order passed to the call). The surviving boundary loops
@@ -202,6 +383,78 @@ on the merged face keep *their own* per-loop customdata, unchanged from
 their source faces (each boundary loop sat on the perimeter of exactly
 one input face, and that face's per-loop customdata at that corner
 becomes the per-loop customdata at the same corner on the merged face).
+
+### 4.1.5 Cross-face winding alignment at interior edges
+
+Each interior shared edge `e_int` of the region has, by construction
+(§3.3's "exactly 2 input faces on the radial"), two input-face loops
+on its radial cycle — call them `l_a` on face `f_a` and `l_b` on
+face `f_b`. Because faces are oriented (their loop cycle has a
+direction), `l_a` and `l_b` each traverse `e_int` in some direction
+along its endpoint pair `(v0, v1)`. There are exactly two cases:
+
+- **Opposite-direction case** — `l_a` traverses `e_int` as `v0 → v1`
+  and `l_b` traverses it as `v1 → v0` (or vice versa). Equivalently,
+  `l_a.start_vert != l_b.start_vert` at the shared edge: the two loops'
+  shared-edge start vertices differ. This is the geometrically
+  natural case: a manifold mesh's two adjacent faces' shared edge is
+  always traversed in opposite directions by the two faces' loop
+  cycles, because that's what makes their orientations consistent
+  across the edge. Most real-world inputs land here.
+
+- **Same-direction case** — `l_a` and `l_b` both traverse `e_int` as
+  `v0 → v1`. Equivalently, `l_a.start_vert == l_b.start_vert`. This
+  arises when the
+  two faces have inconsistent windings across the shared edge — they
+  both think `v0 → v1` is the "outgoing" direction. Most often this is
+  a non-manifold or hand-built mesh where face orientations were not
+  reconciled, but it can also arise post-edit (e.g. after a
+  reverse-face operation on one of the two).
+
+The merged face's winding is *determined by the boundary cycle*
+(step 1) — it doesn't depend on the source faces' windings at the
+interior edges, because the interior edges are not part of the
+merged face's boundary. So the merged face is always well-oriented
+regardless of which case obtains.
+
+What *does* depend on the case is **how step 1's per-loop attribute
+transfer aligns each merged-face boundary loop with its source loop**.
+For each boundary loop `l_new` of the merged face on some boundary
+edge `e_b`, the transfer must find the source loop on `e_b` — i.e.
+the loop on the input-face side of `e_b`'s radial — and copy
+per-loop attributes from it. The two endpoints of `e_b` are shared
+between `l_new` and the source loop; whether they're in the same or
+opposite order on the two loops determines which corner of the source
+maps to which corner of the merged face. The transfer's per-corner
+"same-vert vs other-vert" check (`l_source.start_vert == l_new.start_vert`?)
+routes to the right source corner.
+
+For an implementor distilling this rule, the operative test is at
+each shared-edge crossing:
+
+```rust
+// Two loops on the same edge, one from each adjacent face.
+let same_direction = l_a.start_vert == l_b.start_vert;
+```
+
+When `same_direction == false` (the common case), the two loop cycles
+mesh together along `e_int` as-is: walking `l_a`'s cycle until `e_int`
+and then stepping onto `l_b`'s cycle gives a continuous traversal of
+the union region's boundary. When `same_direction == true`, the two
+cycles do not mesh directly — splicing them would yield a
+self-intersecting traversal of the union boundary. The reconciliation
+is to reverse one face's loop cycle before splicing (an implementor
+choice that may be deferred via the boundary-reconstruction strategy
+of step 1, which doesn't splice the source loops at all; or made
+explicit via a pairwise-splice strategy that does — see §9 for the
+trade-offs).
+
+Either way the *output* mesh is identical: the merged face is the
+same n-gon with the same winding (determined by step 1's boundary
+chaining) and the same per-corner attributes (copied per the
+"same-vert vs other-vert" routing above). The same-direction case is
+purely an internal scheduling concern for the surgery, not an
+observable difference in the result.
 
 ### 4.2 The "double face" check
 
@@ -225,20 +478,33 @@ perimeter.
 `BM_faces_join` returns the merged face on success and a null sentinel
 on failure. Failure modes the operator must handle:
 
-- **Non-manifold input edge (`rlen > 2`).** When an edge of an input
-  face has more than two input faces on its radial cycle (i.e. three or
-  more input faces all share that edge), `BM_faces_join` declines
-  immediately — see §4.4. In the BMOP-wrapped form, this case is
-  *additionally* fenced off by the region walker (§3.3): radial-3 edges
-  are not crossed, so faces meeting at such an edge are partitioned
-  into separate regions and never even handed to `BM_faces_join` as a
-  joint region. The primitive's own check is a defensive backstop for
-  callers that bypass the walker.
+- **Too many input faces share an edge (`rlen > 2`).** Let `rlen(e)`
+  be the number of input-set faces on edge `e`'s radial cycle (the
+  same count §3.3 uses). When any edge of any input face has
+  `rlen > 2` — i.e. three or more input faces all share that edge —
+  the primitive declines immediately. `rlen > 2` is the **input-set
+  predicate**, not "the edge has > 2 total radial faces": an edge
+  with a radial cycle of length 5 has `rlen == 2` if only two of
+  those five faces are in the input set, and crosses successfully
+  (§4.1 step 2's keep-alive branch). The `rlen > 2` reject fires only
+  when the input set itself contributes more than two faces to one
+  edge's radial.
+
+  In the BMOP-wrapped form, this case is **never reached on the
+  success path** — the region walker (§3.3) pre-filters: an edge with
+  `rlen > 2` would not be crossed (the predicate requires exactly 2,
+  not more), so input faces sharing such an edge get partitioned into
+  separate regions and the merge primitive sees each sub-region with
+  `rlen ≤ 2` everywhere. The primitive's own `rlen > 2` reject is a
+  defensive backstop for callers that bypass the walker (e.g. direct
+  many-input merge from external code with a hand-built face array
+  spanning a non-manifold spine).
 - **Boundary that fails to chain into a simple cycle.** The merged
   face's perimeter is computed from the input's boundary edges (every
   edge with exactly one input face). When those boundary edges cannot
   be sorted into a single simple Eulerian cycle around the union
-  region (the underlying `bm_edges_sort_winding` returns false),
+  region (the boundary-edge winding-sort step cannot produce a
+  consistent winding and returns false),
   `BM_face_create_ngon` returns null and the merge fails. This catches
   pathological boundary shapes — disconnected components, missing
   edges due to fixture bugs, or perimeters that fork at a shared
@@ -328,8 +594,10 @@ is not invoked.
 The cleanup also does *not* run a garbage-collect sweep of the
 `VERT_ISGC` / `EDGE_ISGC` style that dissolve-verts and dissolve-edges
 use, because `BM_faces_join` itself handles the cleanup of interior
-shared edges and now-isolated verts as part of the merge (§4.1 steps 2
-and 4). The dissolve-faces operator does not flag its own GC bits.
+shared edges (manifold sub-case: kill the edge; non-manifold-keep-alive
+sub-case: leave the edge with its surviving out-of-region radial loops
+— §4.1 step 2) and now-isolated verts (§4.1 step 4) as part of the
+merge. The dissolve-faces operator does not flag its own GC bits.
 
 ---
 
@@ -466,9 +734,10 @@ For each region (§3), the per-region outcome:
 | Region shape | Surgery used | Mesh delta |
 |---|---|---|
 | Singleton (1 input face) | None — walker skips per §3.1. | No change. |
-| Multi-face manifold region (`n ≥ 2`, `i` interior edges, `m` interior-only verts), join succeeds | `BM_faces_join` once on the region. | `−(n−1) F, −i E, −m V`. |
-| Multi-face region, join fails (non-manifold input edge with `rlen > 2`, boundary cannot chain into a simple cycle, or genus > 0) | `BM_faces_join` returns null; region is skipped. | No change — the input faces survive. |
-| Multi-face region, double face produced | `BM_faces_join` succeeds but the result is a duplicate of an existing face; the duplicate is killed and the pre-existing face becomes the "merged" face for `region.out`. | `−n F, −i E, −m V`. (The `−n` reflects that the new merged face was killed *and* all `n` input faces were killed — net `−n`.) |
+| Multi-face manifold region (`n ≥ 2`, `i_killed` killed-interior edges, `m` interior-only verts), join succeeds | `BM_faces_join` once on the region. | `−(n−1) F, −i_killed E, −m V`. |
+| Multi-face region with one or more non-manifold-edge-keep-alive interior edges (`n ≥ 2`, `i_killed` interior edges with total radial 2, `i_kept` interior edges with total radial ≥ 3), join succeeds | `BM_faces_join` once on the region; §4.1 step 2 keep-alive sub-case fires for each `i_kept` edge. | `−(n−1) F, −i_killed E, −m V`. The `i_kept` interior edges survive on the perimeters of their out-of-region radial faces; verts incident to a surviving keep-alive edge are not killed. |
+| Multi-face region, join fails (an edge with `rlen > 2` reached `BM_faces_join`'s defensive backstop, boundary cannot chain into a simple cycle, or genus > 0) | `BM_faces_join` returns null; region is skipped. | No change — the input faces survive. |
+| Multi-face region, double face produced | `BM_faces_join` succeeds but the result is a duplicate of an existing face; the duplicate is killed and the pre-existing face becomes the "merged" face for `region.out`. | `−n F, −i_killed E, −m V`. (The `−n` reflects that the new merged face was killed *and* all `n` input faces were killed — net `−n`.) |
 
 With `use_verts = true`, every row above is additionally subject to the
 post-pass collapses (§6): every vert that was not-edge-pair pre-merge
@@ -539,14 +808,27 @@ Cases worth calling out:
   boundary, so the face ends up as a singleton region and is skipped
   per §3.1. The non-manifold-edge faces are not merged with anything.
 
-- **Three or more faces all sharing one edge** (a non-manifold "book
-  spine"; e.g. three triangles all incident at edge `{v0, v1}`). The
-  walker (§3.3) treats the spine edge as non-crossable because its
-  radial cycle is length 3; each triangle becomes its own singleton
-  region, skipped per §3.1. The mesh is unchanged. Even if a caller
-  bypasses the walker and hands `BM_faces_join` all three pages at
-  once, the primitive's `rlen > 2` check (§4.3) fails the merge and
-  leaves them intact.
+- **Three or more faces all sharing one edge, all in the input set**
+  (a non-manifold "book spine"; e.g. three triangles all incident at
+  edge `{v0, v1}`, all three FACE_MARK-tagged). The walker (§3.3) does
+  not cross the spine edge because its input-set count on the radial
+  is 3, not 2. Each triangle becomes its own singleton region, skipped
+  per §3.1. The mesh is unchanged. Even if a caller bypasses the
+  walker and hands the merge primitive all three pages at once, the
+  primitive's `rlen > 2` check (§4.3) fails the merge and leaves them
+  intact.
+
+- **Two of three (or more) faces sharing a non-manifold edge in the
+  input set** — e.g. the three-triangle book-spine fixture above with
+  only two of the three triangles FACE_MARK-tagged. The walker (§3.3)
+  *does* cross the spine because its input-set count on the radial is
+  exactly 2. The region is `{f0, f1}`; the merge primitive
+  consumes them via §4.1's keep-alive path (§4.1 step 2's "interior
+  edge stays alive when total radial cycle has surviving out-of-region
+  loops"). Result: one merged 4-corner face replaces `f0` and `f1`;
+  the spine edge survives as a now-radial-1 stub on `f2`'s perimeter.
+  Mesh delta: `−1 F, 0 E, 0 V`. See §3.3.1 case B for the worked
+  walk-through.
 
 - **`use_verts = true` on a fixture where no vert changes status.**
   The pass runs but collapses nothing. The result is identical to
@@ -712,9 +994,57 @@ The Euler-operator inventory the algorithm conceptually uses (per
 - **Face kill** — for the §5 cleanup-delete of merged-away input faces
   (issued as a `delete` sub-operator with context `DEL_FACES`).
 
-No SEMV, no SFME, no loop-reverse, no edge-separate, no vertex-separate
-calls are needed. The operator is built from a region walker plus
-`BM_faces_join` plus the standard cleanup primitives.
+The Euler-operator inventory depends on which surgical strategy the
+implementor picks for §4.1, and on whether the input regions stay on
+the manifold path or hit the non-manifold-edge-keep-alive sub-case.
+Two cases distinguish:
+
+- **Default-parameter manifold path** (every interior edge has total
+  radial cycle length 2, i.e. no out-of-region faces share any
+  interior edge — the typical "rectangle of grid cells" input). No
+  SEMV, no SFME, no loop-reverse, no edge-separate, no
+  vertex-separate calls are needed. The region walker plus a
+  many-input merge plus the standard cleanup primitives suffices.
+
+- **Non-manifold-edge-keep-alive path** (some interior edge has
+  `rlen == 2` but total radial cycle length ≥ 3 — the "two of three
+  in the input set" book-spine case, §3.3 case B). The merge surgery
+  must:
+  - Detach the two doomed input-face loops from the interior edge's
+    radial cycle (the edge survives at radial-`k − 2` length, where
+    `k` was the original radial cycle length, since 2 of the `k`
+    radial loops belonged to merged-away input faces).
+  - Keep the interior edge alive (do not call edge-kill on it).
+  - Keep the interior edge's endpoint vertices alive if they have any
+    other incidence (they will — they're on the surviving radial
+    loops). Step 2 of §4.1's "kill verts whose every incident edge
+    was interior" predicate filters these out automatically.
+  - If using a **pairwise-splice** strategy for the merge surgery
+    (splice the two input faces' loop cycles directly through the
+    interior edge), invoke a **loop-reverse** on one face's cycle
+    when the same-direction case (§4.1.5) applies — otherwise the
+    splice produces a self-intersecting boundary.
+  - If using a **boundary-reconstruction** strategy (compute the
+    union perimeter from boundary edges, build a new face directly
+    via an ngon constructor that reorders the boundary edges into a
+    simple cycle), the loop-reverse step is unnecessary because the
+    source faces' loop cycles are never spliced — the merged face's
+    winding is reconstructed from the boundary edges and the source
+    loops are simply killed. The same-direction case still has to be
+    detected at step 1's per-corner attribute transfer (§4.1.5), but
+    only to route attribute copies to the correct source corner.
+
+Other Euler operators not used by either strategy: SEMV
+(split-edge-make-vert), SFME (split-face-make-edge), edge-separate,
+and vertex-separate are not needed by dissolve-faces in any of its
+sub-cases.
+
+The operator is built from a region walker plus a many-input merge
+plus the standard cleanup primitives, with the merge surgery
+internally choosing between a no-loop-reverse boundary-reconstruction
+form and a loop-reverse-on-same-direction pairwise-splice form. The
+two strategies produce the same observable output mesh (§4.1.5); the
+choice is an implementor's call about which primitives to compose.
 
 ---
 
@@ -817,12 +1147,29 @@ Strong A/B cases to cover (building on the fixtures in
   the bottom and top rows each become a single rectangle; the middle
   row is unchanged.
 
-- **Non-manifold "book spine" → all faces survive.** Build a fixture
-  with three triangles all sharing one edge (the "3-page book"). The
-  walker partitions the input into three singleton regions per §3.3
-  + §3.1, so no merge is attempted; alternatively `BM_faces_join` on
-  all three at once fails the `rlen > 2` check (§4.3). Either way:
-  result unchanged. Pin the §4.3 failure branch.
+- **Non-manifold "book spine", all three pages input → all faces
+  survive.** Build a fixture with three triangles all sharing one
+  edge (the "3-page book"), with all three triangles in the input
+  set. The walker's input-set count on the spine is 3, not 2, so
+  the spine is not crossed; the input partitions into three
+  singleton regions per §3.3 case A + §3.1, so no merge is
+  attempted. (For callers that bypass the walker: the merge
+  primitive's `rlen > 2` check (§4.3) backstops the same outcome.)
+  Either way: result unchanged. Pin the §3.3 case A + §3.1 path.
+
+- **Non-manifold "book spine", two of three pages input → merge with
+  the spine edge surviving.** Same 3-page fixture, but only two of
+  the three triangles in the input set. The walker's input-set
+  count on the spine is exactly 2, so the spine is crossed; the
+  region is the two input triangles; the merge primitive's §4.1
+  step 2 keep-alive branch fires, killing the two input faces'
+  spine loops but leaving the spine edge alive on the third
+  triangle's perimeter. Result: one merged 4-corner face replaces
+  the two input triangles; the third triangle is unchanged; the
+  spine edge survives as a now-radial-1 stub. Pins the §3.3 case B
+  + §4.1 step 2 keep-alive path. This is the test that distinguishes
+  the §3.3 "exactly 2" predicate from the older "non-manifold edges
+  are not crossed" predicate the rest of the dissolve family uses.
 
 - **`use_verts = true` on a fixture where the merge creates an
   edge-pair vert** — dissolve a row of quads where one of the
