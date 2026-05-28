@@ -305,22 +305,54 @@ distance for it to move inward, and applies the displacement.
 
 ### 5.1 Per-vertex fan classification
 
-After vertex-separate, a fan-instance has between zero and many seam edges
-touching it. Three cases drive the offset:
+After vertex-separate, the per-fan offset is driven by a **seam count**, and
+it is worth being precise about what is counted, because the count is what
+selects the one-seam arm in §5.6 (and getting it wrong makes that arm look
+unreachable — see the note at the end of this section).
+
+The count is *not* "how many seam edges touch this vertex" in a loose
+topological sense. It is: **how many of this fan-instance's incident edges
+are both (a) a separated tagged-side seam edge (the `e_new` copies created
+in §4.4, which carry the transient tag bit) and (b) have their seam loop on
+a tagged face.** Equivalently: how many seam edges bound *this fan* on its
+*tagged* side. Untagged-side copies (`e_old`), region-interior all-tagged
+edges (which are not seams and never get the tag bit), and non-promoted
+mesh-boundary edges all count as **zero**. Three cases drive the offset:
 
 - **Two seam edges** — the common interior-of-region case. The fan-instance
   sits at the corner of the region between two seam edges; its move
   direction is the **bisector** of those two edges' inward tangents (§4.3).
-  This is the dominant case in any region inset.
-- **One seam edge** — the boundary-of-mesh-meets-region case. The fan-instance
-  touches only one seam edge; its move direction is along that single edge's
-  inward tangent, but adjusted so the fan-instance slides *along* the
-  adjacent non-seam edge rather than perpendicular to the seam (see §5.5).
+  This is the dominant case in any region inset, and it is the case at
+  *every* boundary vertex of a tagged region whose boundary is a closed
+  loop: the boundary enters the vertex on one seam edge and leaves on
+  another.
+- **One seam edge** — the case where the tagged region's boundary
+  **terminates** at this vertex rather than passing through it: exactly one
+  seam edge bounds the tagged fan, and the fan's *other* bounding edge is
+  **not** a seam. This is the §5.6 case, and the only way the fan's other
+  bounding edge can be a non-seam is if it is a **mesh-boundary edge that
+  was not promoted to a seam** — which happens precisely when `use_boundary`
+  is *off* (or when that boundary edge belongs to an untagged face). The
+  move direction is along the single seam edge's inward tangent, optionally
+  adjusted to slide *along* the adjacent non-seam boundary edge when
+  `use_even_offset` is on (see §5.6).
 - **Zero seam edges** — the fan-instance was tagged because its source
   vertex was an endpoint of some other seam edge, but after vertex-separate
   this particular fan no longer touches any seam. This happens for
   fan-instances that live entirely on the untagged side. They are left in
   place; no offset is applied.
+
+> **Why the count is never one when `use_boundary` is on.** With
+> `use_boundary` on, *every* mesh-boundary edge of a tagged face is promoted
+> to a seam (§4.1). A tagged fan is a maximal contiguous arc of tagged faces
+> around the vertex; its two ends are exactly where the tagged region stops —
+> either at a tagged/untagged interior seam or at a (now-promoted) tagged
+> mesh-boundary edge. Both ends are therefore seams, so the count is two.
+> The one-seam arm becomes reachable only when one of those two ends is a
+> mesh-boundary edge that *stays* non-seam, i.e. when `use_boundary` is off.
+> An implementation that searches for the one-seam case only while
+> `use_boundary` is on will find it structurally unreachable; the trigger is
+> the opposite parameter value.
 
 The number of seam edges may also be three or more — non-manifold corners
 where the region has three or more seams meeting at one vertex. The
@@ -359,9 +391,12 @@ fn even_factor(tangent_a: Vec3, tangent_b: Vec3) -> f32 {
 }
 ```
 
-A symmetric formula handles the one-seam case (§5.5): there the multiplier
-is `1/|tangent · slide_direction|`, scaling the slide so its perpendicular
-projection onto the seam tangent equals `thickness`.
+A symmetric formula handles the one-seam case (§5.6): when
+`use_even_offset` is on there, the multiplier is
+`1/|tangent · slide_direction|`, scaling the slide so its perpendicular
+projection onto the seam tangent equals `thickness`. When `use_even_offset`
+is off, the one-seam case does not slide at all — it moves along the bare
+seam tangent (§5.6).
 
 ### 5.3 Distance — `thickness` and `use_relative_offset`
 
@@ -436,16 +471,80 @@ falls back to the bisector formula.
 
 ### 5.6 One-seam boundary verts (the mesh-boundary case)
 
-When `use_boundary` is on, a boundary vertex may end up touching just one
-seam edge — its other incident edges all sit on the mesh boundary too,
-without being seams. In this case the offset direction is taken as the
-direction from the fan-instance to its neighbour along the *non*-seam
-boundary edge (i.e. *along* the mesh boundary, not perpendicular to it).
-The distance is then projected onto the seam edge's tangent so that the
-inset stays at thickness `thickness` from the original seam edge — this is
-the `1/|tangent · slide|` scaling mentioned in §5.2. Without this
-projection, a 90°-degree mesh corner would produce an inset corner that
-poked away from the seam.
+This is the case a tagged-region vertex hits when its tagged fan is bounded
+by exactly **one** seam edge (§5.1) — the region's boundary *terminates* at
+the vertex instead of passing through it. As §5.1 spells out, the reachable
+trigger is `use_boundary` **off** (not on): the vertex lies on the mesh
+boundary, one of its tagged-face edges is the single mixed-radial seam that
+detaches the region from its neighbour, and its *other* tagged-face edge is
+a **mesh-boundary edge that was not promoted to a seam** (because
+`use_boundary` is off, or because that boundary edge's only face is
+untagged). That non-seam boundary edge is the "rail" the corner slides
+along.
+
+#### A vertex you can actually construct
+
+Take two quads sharing a single interior edge, and tag **only one** of them,
+with `use_boundary` off:
+
+```
+        v3 ───────────── v2 ───────────── v5
+        │                │ s                │
+        │   TAGGED (f0)  │ e  (untagged f1) │
+        │                │ a                │
+        │                │ m                │
+        v0 ───────────── v1 ───────────── v4
+        └──── rail ──────┘
+```
+
+The right vertical edge `v1–v2` (shared between f0 and f1) carries the
+`seam` caption; the bottom edge `v0–v1` and the top edge `v2–v3` are the
+non-seam mesh-boundary "rail" edges the corners slide along (only the bottom
+one is labelled `rail` to keep the figure readable).
+
+The shared edge `v1–v2` is mixed-radial (f0 tagged, f1 untagged) → it is the
+seam. The tagged face's three *other* edges (`v0–v1`, `v3–v0`, `v2–v3`) are
+all mesh-boundary, and with `use_boundary` off **none** of them is promoted.
+At `v1`, the tagged fan is just f0, bounded by the seam edge `v1–v2` on one
+side and the *non-seam* boundary edge `v0–v1` on the other — exactly one
+seam edge. The same is true at `v2` (seam `v1–v2`, non-seam boundary
+`v2–v3`). Both are one-seam verts. (Contrast: flip `use_boundary` on and the
+boundary edges become seams, so `v1` and `v2` each pick up a second seam and
+revert to the two-seam bisector case of §5.2.)
+
+#### Direction — gated on `use_even_offset`
+
+The one-seam offset direction has two distinct forms, and which one is used
+is gated on `use_even_offset`. This gate is load-bearing: it is the only
+place the two `use_even_offset` values produce *visibly different geometry*
+at a one-seam vertex, so an implementation that ignores the flag here passes
+casual inspection but diverges from BMesh.
+
+- **`use_even_offset` off.** The direction is simply the seam edge's inward
+  tangent (§4.3) — the fan-instance moves *perpendicular to the seam*, the
+  same direction a degenerate "no-corner" inset would use. The non-seam
+  boundary edge is ignored entirely. The displacement is
+  `tangent * thickness`, so its magnitude is exactly `thickness`.
+- **`use_even_offset` on.** The direction is the vector *along* the non-seam
+  boundary edge (from the fan-instance toward its neighbour across that
+  edge — i.e. *along* the mesh boundary, not perpendicular to the seam). The
+  magnitude is then scaled by `1/|tangent · slide|` (the §5.2 one-seam shell
+  factor) so that the displacement's *perpendicular projection onto the seam
+  tangent* equals `thickness`. This keeps the inset corner at a uniform
+  perpendicular distance `thickness` from the original seam edge even when
+  the boundary edge meets the seam at a non-right angle; without it, a sharp
+  mesh corner would produce an inset corner that pokes away from the seam.
+
+A worked check on the two-quad fixture above, with the shared edge skewed so
+the boundary edges meet the seam off-perpendicular (say `v1` pushed below the
+`v0–v4` line and `v2` pushed above the `v3–v5` line): with `use_even_offset`
+**off**, both `v1` and `v2` move by the *same* vector — the seam tangent
+times `thickness` — because both share the one seam edge and the boundary
+edge plays no role. With `use_even_offset` **on**, `v1` and `v2` move in
+*different* directions (each slides along its own boundary edge) and by
+slightly different magnitudes (each scaled by its own boundary-vs-seam
+angle). The two parameter values therefore disagree at both verts, which is
+what an A/B test pins.
 
 The `use_relative_offset` scaling in this case uses the single seam edge's
 length, not an average.
