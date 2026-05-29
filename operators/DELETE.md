@@ -65,7 +65,7 @@ deletion* and *how far the kill is allowed to spread*. The seven modes:
 | **edges+faces** | edges to delete | the seed edges and their incident faces (implicitly, via edge-kill) | *all* verts — even ones left loose | "delete these edges and the faces on them, but keep every vertex" |
 | **faces-only** | faces to delete | only the seed faces themselves | every boundary edge and vert of those faces | "punch holes: remove the face elements, keep the wireframe" |
 | **faces** | faces to delete | the seed faces, plus any boundary edge / vert used by *no* surviving face | edges/verts still shared with an out-of-set face | "delete this region of the surface and clean up the geometry it solely owned" |
-| **faces-keep-edges** | faces to delete | the seed faces, plus interior boundary verts/edges used by no surviving face — **except** edges that end up on the mesh boundary, which are always kept | shared geometry, *and* every edge that becomes a boundary edge | like **faces**, but never lets the surface develop a new open edge that loses its wire |
+| **faces-keep-edges** | faces to delete | the seed faces, plus solely-owned boundary verts/edges used by no surviving face — **except** edges that are *already* boundary edges (radial cycle length 1) at op time, which are always kept | shared geometry, *and* every edge already on the mesh boundary | like **faces**, but keeps the pre-existing wire/boundary fringe a seeded face solely owned (does *not* keep interior edges that would only become boundary after deletion) |
 | **tagged-only** | mixed verts/edges/faces to delete | exactly the seeded elements of each type, with no expansion in either direction | everything not seeded | "remove precisely this set and nothing else" — caller has already worked out the closure |
 
 Three orthogonal axes underlie the table:
@@ -340,19 +340,36 @@ natural A/B pair to pin (see §7).
 A refinement of **faces** with one extra carve-out. It runs the same §4.3
 mark/unmark of boundary elements, but adds a rule applied just before the sweep:
 
-> Any edge that — after the seeded faces are removed — would be a **boundary
-> edge** (i.e. would have exactly one face left on its radial cycle, or zero) is
-> *unmarked*, i.e. kept, regardless of whether the region solely owned it.
+> Any edge that is **already a boundary edge at the moment the operator runs** —
+> i.e. its radial cycle currently has length 1 (exactly one face on it) on the
+> mesh *as it stands before any deletion* — is *unmarked*, i.e. kept, regardless
+> of whether the region solely owned it.
 
-The intent is to never let the delete open a new *bare* boundary by removing the
-edge along it: where **faces** would drop an interior edge whose both faces were
-seeded (leaving the hole's rim with no wire), **faces-keep-edges** keeps that
-edge as a wire on the rim. Concretely, the only difference from §4.3 is an extra
-unmark pass over edges, gated on "is this edge a boundary edge once the doomed
-faces are gone?", applied before phase 1c so that the kept edge's verts are then
-also rescued by 1c. Verts that become loose with no surviving edge at all are
-still removed (the carve-out is about *edges* on the boundary, not about loose
-verts).
+The test is on the edge's *present* radial count, not on a hypothetical
+post-deletion count. An interior edge that is currently radial-2 (two faces on
+its cycle) — even one whose *both* faces are seeded, so that it would only
+*become* a boundary edge once the region is gone — fails this test and is **not**
+spared: it stays marked and dies with the region. The carve-out fires only for
+edges that the surface already presents as boundary/wire fringe.
+
+The intent, then, is narrower than "never let the delete open a new bare
+boundary": it is to keep the *existing* open-boundary or wire fringe that a
+seeded face happened to be the sole owner of, rather than letting that face's
+removal sweep away pre-existing fringe geometry. Where **faces** would drop such
+a solely-owned fringe edge along with the face, **faces-keep-edges** leaves it
+standing as wire. It does **not** synthesise new wire along edges that merely
+*turn into* boundaries because the region around them was removed.
+
+Concretely, the only difference from §4.3 is an extra unmark pass over edges,
+gated on "is this edge a boundary edge *right now*?" (radial cycle length 1),
+applied before phase 1c. Because the unmark of a kept edge and the rescue of its
+endpoints happen in the same edge pass — an unmarked edge's verts are then also
+unmarked when 1c flushes keep-marks from surviving edges down to their verts —
+the kept edge's verts ride along and survive too. This ordering is unchanged by
+the correction: the test simply evaluates the radial count on the live mesh
+rather than on a projected post-sweep state. Verts that are left loose with no
+surviving edge at all are still removed (the carve-out is about *edges* already
+on the boundary, not about loose verts).
 
 This mode is documented here for completeness of the taxonomy; the scaffolds in
 §7 target **faces** and **faces-only**, which are the pair dissolve-faces and the
@@ -392,13 +409,22 @@ boundary edges into two classes: `b` **shared** boundary edges (each still on at
 least one surviving face's radial cycle) and `i` **interior / solely-owned**
 boundary edges (every face on their radial cycle was seeded). The `b` shared
 edges always survive — that is the §4.2 keep-alive — so only the `i` class is
-ever at risk:
+ever at risk.
+
+For **faces-keep-edges** alone, sub-divide `i` by the edge's *current* radial
+count, measured on the live mesh before any deletion (§5.2): let `i_wire` be the
+solely-owned edges that are *already* boundary edges at op time (radial cycle
+length 1 — the seeded face is their sole user and they had no second face to
+begin with), and `i_int = i − i_wire` the solely-owned edges that are currently
+radial-2 (both their faces seeded) and would only *become* boundary once the
+region is gone. **faces-keep-edges** spares `i_wire` and still removes `i_int`;
+plain **faces** removes all of `i`.
 
 | Context | Δ faces | Δ edges | Δ verts |
 |---|---|---|---|
 | **faces-only** | −n | 0 (all `b + i` kept) | 0 |
 | **faces** | −n | −i (the `b` shared edges kept) | −(verts left with no surviving edge) |
-| **faces-keep-edges** | −n | −(i minus those that become boundary edges) | −(verts left with no surviving edge) |
+| **faces-keep-edges** | −n | −i_int (the `b` shared edges and the `i_wire` already-boundary edges kept) | −(verts left with no surviving edge) |
 
 The natural scaffold pair seeds an interior patch — one whose every boundary
 edge is *shared* with a surrounding face (`b` = the whole outer ring) so the
