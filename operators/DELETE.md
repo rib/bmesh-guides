@@ -1,0 +1,445 @@
+# Delete
+
+This document describes the **delete** operation: BMesh's general-purpose
+geometry-removal utility. Unlike the dissolve family — which *merges* the
+neighbourhood of the removed elements back into the surface — delete simply
+**kills** a set of elements and optionally cascades the kill outward (or holds
+it back) according to a **context mode**. It does no re-stitching: there is no
+"merge the faces on either side", no fan re-triangulation, no perimeter union.
+The only intelligence in the operator is *which elements the kill should reach*,
+and that is entirely determined by the chosen context.
+
+Delete is a low-glamour but load-bearing operator. It is the cleanup pass that
+several higher-level operators lean on — for example, the
+[`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §5 cleanup uses delete with the
+**faces** context to drop the merged-away input faces while leaving their now-on-
+the-merged-perimeter boundary edges and verts intact. So getting the context
+taxonomy and its kill-ordering invariants exactly right matters beyond delete's
+own callers.
+
+The operator takes a single **mixed-type element buffer** (`geom`: any
+combination of verts, edges, and faces) plus a **context** enum that selects one
+of seven removal modes. The buffer is treated as a *seed set*; the context
+decides how the seed is expanded (downward to incident lower-dimensional
+elements, upward to bounded higher-dimensional elements, or not at all) and which
+of those expanded elements are actually killed versus spared.
+
+---
+
+## 1. Parameters
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The seed elements. How they are interpreted depends on `context` — a face in `geom` means "delete this face" under the **faces** contexts but "this is one of the tagged things to remove" under **tagged-only**, and so on. |
+| `context` | enum | (required) | One of the seven modes in §2. Selects the kill-expansion policy. |
+
+Delete emits **no output buffer**. Its observable result is the mesh minus the
+killed elements; there is no "deleted geometry" slot to consume.
+
+Two framework-level points worth stating up front, because they shape what
+"correct" means for the operator:
+
+- **Selection flush / validate.** The operator is registered with the mesh's
+  selection-flush and selection-validate behaviour, so after a delete the
+  remaining selection is made internally consistent (a face whose vert was just
+  killed can no longer be selected, etc.). This is a side effect of the framework
+  wrapper, not of the kill logic, and does not change which elements survive.
+- **No customdata interpolation.** Because delete never *creates* a replacement
+  element, there is nothing to interpolate. Surviving elements keep their
+  attributes byte-for-byte; killed elements' attributes are discarded with them.
+  This is the sharpest behavioural contrast with the dissolve family, every
+  member of which produces at least one new survivor face whose attributes must
+  be sourced from the inputs.
+
+---
+
+## 2. The context taxonomy
+
+The context enum names *what dimension of geometry the seed nominates for
+deletion* and *how far the kill is allowed to spread*. The seven modes:
+
+| Context | Seed is read as | Kills | Spares | Typical use |
+|---|---|---|---|---|
+| **verts** | verts to delete | the seed verts, and — implicitly, via the kernel vert-kill — every edge and face incident to them | nothing incident survives | "delete these vertices and everything that touched them" |
+| **edges** | edges to delete | the seed edges, their incident faces (implicitly, via edge-kill), and any of the edges' endpoints that are left *loose* (no remaining edge) | endpoints still used by another surviving edge | "delete these edges; drop a vert only if nothing else holds it" |
+| **edges+faces** | edges to delete | the seed edges and their incident faces (implicitly, via edge-kill) | *all* verts — even ones left loose | "delete these edges and the faces on them, but keep every vertex" |
+| **faces-only** | faces to delete | only the seed faces themselves | every boundary edge and vert of those faces | "punch holes: remove the face elements, keep the wireframe" |
+| **faces** | faces to delete | the seed faces, plus any boundary edge / vert used by *no* surviving face | edges/verts still shared with an out-of-set face | "delete this region of the surface and clean up the geometry it solely owned" |
+| **faces-keep-edges** | faces to delete | the seed faces, plus interior boundary verts/edges used by no surviving face — **except** edges that end up on the mesh boundary, which are always kept | shared geometry, *and* every edge that becomes a boundary edge | like **faces**, but never lets the surface develop a new open edge that loses its wire |
+| **tagged-only** | mixed verts/edges/faces to delete | exactly the seeded elements of each type, with no expansion in either direction | everything not seeded | "remove precisely this set and nothing else" — caller has already worked out the closure |
+
+Three orthogonal axes underlie the table:
+
+1. **Which dimension does the seed name?** verts / edges / faces / mixed.
+2. **Does the kill cascade *downward*** to the elements the seed is built from
+   (a face's edges and verts; an edge's verts)? The **faces** and
+   **faces-keep-edges** contexts cascade downward but *conditionally* — only to
+   sub-elements that no survivor still needs. **tagged-only** never cascades
+   downward; **faces-only** never cascades downward.
+3. **Does the kill cascade *upward*** to elements the seed bounds (the faces on
+   an edge; the faces and edges on a vert)? This is implicit in the kernel
+   element-kill primitives: killing a vert necessarily kills every edge and face
+   that used it, and killing an edge necessarily kills every face that used it
+   (see §3). The **verts**, **edges**, and **edges+faces** contexts rely on this
+   upward cascade; the face-seeded contexts do not (a face-kill never forces a
+   neighbour face to die).
+
+The two contexts the rest of this document develops in full — **faces** and
+**faces-only** — are exactly the pair that differ *only* in whether the
+downward cascade runs. They are the cleanest illustration of the operator's one
+real decision: "having killed the seed faces, do I also drop the geometry those
+faces solely owned, or leave it standing as wire?"
+
+---
+
+## 3. The kill primitives and the upward cascade
+
+Delete is built on three kernel element-kill primitives, one per element type.
+They are the same primitives every destructive operator bottoms out in; the
+[`BMESH_API.md`](../BMESH_API.md) anchors are `BM_vert_kill`, `BM_edge_kill`,
+and `BM_face_kill`. What matters for delete is the **cascade each one performs
+on its own**, before delete's context logic adds anything:
+
+- **Face-kill** removes a single face: it unlinks the face's loop cycle from the
+  radial cycles of its boundary edges and frees the face header and its loops.
+  It touches **no** vert or edge — the boundary edges and verts survive with one
+  fewer face on their radial / disk. Face-kill is therefore the *non-cascading*
+  primitive: it is exactly "remove this 2-cell, leave its 1- and 0-cells alone".
+
+- **Edge-kill** removes a single edge. Because an edge cannot be a boundary of a
+  face that no longer has that edge, edge-kill **first kills every face on the
+  edge's radial cycle** (each via face-kill), then unlinks the edge from the disk
+  cycles of its two endpoints and frees the edge. The endpoints survive (now with
+  one fewer edge on their disk). So edge-kill cascades *upward* to faces but not
+  *downward* to verts.
+
+- **Vert-kill** removes a single vert. A vert cannot be an endpoint of an edge
+  that no longer has that vert, so vert-kill **first kills every edge on the
+  vert's disk cycle** (each via edge-kill, which in turn kills the faces on those
+  edges), then frees the vert. So vert-kill cascades upward through both edges
+  and faces.
+
+These upward cascades are why the **verts** / **edges** / **edges+faces**
+contexts need almost no logic of their own: they seed the right element type,
+optionally pre-mark some lower elements, and let the kernel's upward cascade do
+the rest. The face-seeded contexts (**faces**, **faces-only**,
+**faces-keep-edges**) are the interesting ones precisely because face-kill does
+*not* cascade, so delete must decide for itself which lower elements to also
+kill.
+
+### 3.1 The mark / sweep discipline and its ordering invariant
+
+Delete never kills an element the moment it decides to. It works in two phases:
+
+1. **Mark.** Walk the mesh and set a transient per-element flag (a tool-flag /
+   op-flag bit — see [`BMESH.md`](../BMESH.md) on transient flag layers) on every
+   element the context wants gone. This phase only reads topology and sets bits;
+   it mutates no connectivity.
+2. **Sweep.** Walk the mesh once per element type and kill every marked element,
+   **faces first, then edges, then verts**.
+
+The **face-before-edge-before-vert sweep order is a hard invariant**, and it is
+the reason the mark phase can use the simple non-cascading face-kill in the sweep
+without tripping over the kernel's own cascades:
+
+- If edges were swept before faces, edge-kill's upward cascade (§3) would re-enter
+  the kill logic *the kernel chooses*, not the kill set the mark phase computed.
+  In the faces contexts the mark phase has already resolved, per edge, whether it
+  dies — and by construction a *marked* edge has no surviving face on its radial
+  cycle (phase 1b unmarks every edge a spared face touches; see §4.3). So killing
+  marked edges before the marked faces would not threaten a spared face, but it
+  *would* make the kernel's cascade do the face kills instead of the sweep — kills
+  the sweep is about to perform anyway, now happening out of order and on elements
+  the sweep will revisit. Sweeping faces first keeps each kill a *leaf* kill: by
+  the time the edge sweep runs, every doomed face is already gone, so each marked
+  edge is freed by a plain edge-kill with an empty radial cycle and no cascade to
+  surprise.
+- Likewise, sweeping verts last means every marked vert has already lost its
+  marked edges, so the vert-kill is a clean free with no surprise upward cascade
+  into a survivor edge.
+
+In other words: the sweep order is chosen so that each kill in the sweep is, in
+practice, a *leaf* kill — the higher-dimensional elements that would have
+cascaded are already marked-and-swept by the time we reach the lower-dimensional
+one. The mark phase is responsible for marking a *closed* set under "if I mark
+this face, I must also have decided about its edges and verts", and the sweep
+order makes that closed set safe to kill bottom-of-the-cascade-first.
+
+A second consequence: because the sweep iterates the mesh and kills as it goes,
+it must use a **kill-safe iteration** (capture the next element before killing
+the current one). This is a generic requirement of mutating a mesh during
+iteration and is not specific to delete; it is noted here only because the sweep
+walks the *entire* mesh element list rather than a private worklist, so the
+iterator sees elements that may already have been freed by an earlier cascade.
+Re-testing the mark bit on each candidate before killing it makes the sweep
+idempotent against elements a prior kill already removed.
+
+---
+
+## 4. The **faces** context
+
+This is the headline face-seeded mode and the one [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md)
+§5 builds on. Its contract:
+
+> Kill the seeded faces. Additionally kill every boundary edge and vert of those
+> faces that is **used by no surviving face** — i.e. geometry the deleted region
+> *solely owned*. Spare any boundary edge or vert still shared with a face
+> outside the seed set. Leave the rest of the mesh untouched.
+
+### 4.1 Preconditions
+
+- `geom` contains faces (verts/edges in `geom` are ignored by this context —
+  only the faces drive the kill).
+- No requirement on manifoldness, connectivity, or selection state. A seed of
+  one face, a connected patch, or scattered faces across the mesh are all valid;
+  each face is processed by the same mark rule.
+
+### 4.2 Postcondition / invariant
+
+After the operator:
+
+- Every seeded face is gone.
+- An edge that bounded a seeded face survives **iff** at least one *surviving*
+  face still uses it. Equivalently: a boundary edge dies iff *every* face on its
+  radial cycle was in the seed set.
+- A vert that bounded a seeded face survives **iff** at least one surviving edge
+  still uses it. Because edges are resolved first, this reduces to: a vert dies
+  iff every edge incident to it was itself killed.
+- No face outside the seed set is killed, and no edge or vert *not* incident to a
+  seeded face is touched.
+
+Note the **shared-boundary keep-alive** that falls out of the second bullet: the
+shared edge between a seeded face and a spared face has both faces on its radial
+cycle; one survives, so the edge survives, and so do its two endpoints (each
+still used by that surviving edge). This is exactly the property dissolve-faces
+relies on — the merged region's perimeter edges, which still border the merged
+survivor face, are kept by the **faces**-context cleanup.
+
+### 4.3 The mark algorithm
+
+The downward cascade is "conditional": a boundary edge/vert is killed only if no
+survivor needs it. Delete decides this with a **mark-then-unmark** pass rather
+than by computing, per edge, how many survivors use it. The shape, in original
+pseudocode:
+
+```rust
+// Phase 1a — mark: tentatively doom every boundary element of every
+// seeded face. Optimistically assume the whole boundary goes.
+for f in mesh.faces() {
+    if seeded(f) {
+        for loop_corner in f.loops() {
+            mark(loop_corner.vert);
+            mark(loop_corner.edge);
+        }
+    }
+}
+
+// Phase 1b — unmark survivors: any element still used by a NON-seeded
+// face must be kept, so clear its mark. Iterating the surviving faces and
+// clearing their boundary marks reverses the over-marking from 1a.
+for f in mesh.faces() {
+    if !seeded(f) {
+        for loop_corner in f.loops() {
+            unmark(loop_corner.vert);
+            unmark(loop_corner.edge);
+        }
+    }
+}
+
+// Phase 1c — protect verts of surviving edges. A vert on a surviving edge
+// (whether that edge bounds a face or is a wire edge) must be kept even
+// if every FACE it touched is doomed. Iterating all edges and clearing
+// the marks on the endpoints of every surviving (unmarked) edge does this.
+for e in mesh.edges() {
+    if !marked(e) {
+        unmark(e.v1);
+        unmark(e.v2);
+    }
+}
+
+// Phase 2 — sweep, faces then edges then verts (the §3.1 invariant).
+for f in mesh.faces_kill_safe() { if marked(f) { face_kill(f); } }
+for e in mesh.edges_kill_safe() { if marked(e) { edge_kill(e); } }
+for v in mesh.verts_kill_safe() { if marked(v) { vert_kill(v); } }
+```
+
+The three sub-phases of the mark are each a single mesh-wide pass, and their
+order matters:
+
+- **1a over-marks.** It assumes the entire boundary of the seed region dies.
+- **1b** is the *shared-face* keep-alive: any boundary element a survivor face
+  also touches is un-doomed. After 1b, a boundary edge is marked iff every face
+  on it was seeded; a boundary vert is marked iff every face touching it was
+  seeded.
+- **1c** is the *surviving-edge* keep-alive for verts, and it is what makes the
+  vert rule "a vert dies iff every incident *edge* dies" rather than "iff every
+  incident *face* dies". A vert all of whose faces are seeded but which still has
+  a surviving edge (e.g. a wire edge, or an edge shared with a survivor that 1b
+  already spared) is un-doomed here. Without 1c, such a vert would be wrongly
+  killed, orphaning the surviving edge's endpoint.
+
+The seeded faces themselves are marked separately (they are the input); the
+pseudocode above shows only the *boundary* marking that the context adds on top.
+
+### 4.4 Edge cases
+
+- **Shared boundary edge (the common case).** An edge between a seeded and a
+  spared face: marked in 1a, unmarked in 1b. Survives. Its verts survive via 1b
+  (still used by the spared face) and/or 1c (still used by the surviving edge).
+- **Interior edge of the seed region.** An edge both of whose faces are seeded:
+  marked in 1a, *not* unmarked in 1b (no survivor face touches it). Killed. Its
+  verts die too *unless* some other surviving edge keeps them (1c).
+- **Wire edge incident to the region.** A wire edge (no faces) is never marked in
+  1a (1a only marks boundary elements of *faces*). Its endpoints, if they were
+  marked by 1a as boundary verts of a seeded face, are rescued in 1c because the
+  wire edge survives. So deleting a face whose corner also anchors a wire edge
+  keeps that corner vert and its wire — the face goes, the wire stays.
+- **Isolated vert produced by the kill.** A vert all of whose edges were interior
+  and killed becomes loose during the sweep; it was marked (1a, never unmarked)
+  and is killed in the vert sweep. There is no "leave loose verts" carve-out in
+  the **faces** context — loose verts the region solely owned are removed.
+- **Non-manifold boundary edge (radial ≥ 3).** An edge with three faces, two
+  seeded and one spared: 1a marks it, 1b unmarks it (the spared face touches it).
+  Survives with its radial cycle dropping from 3 to 1. Same keep-alive logic; the
+  radial count is irrelevant — *any* surviving face on the edge keeps it.
+
+---
+
+## 5. The **faces-only** / faces-keep-edges contexts
+
+### 5.1 faces-only
+
+The simplest face-seeded mode, and the **faces** context's contrast:
+
+> Kill exactly the seeded faces. Touch nothing else — every boundary edge and
+> vert survives, including edges and verts the region solely owned.
+
+There is no mark phase and no downward cascade. The whole operator is the
+non-cascading face sweep:
+
+```rust
+for f in mesh.faces_kill_safe() {
+    if seeded(f) { face_kill(f); }
+}
+```
+
+Because face-kill (§3) leaves all 1- and 0-cells alone, the result is the seeded
+faces' headers and loops removed, with their entire boundary wireframe — shared
+*and* solely-owned — left standing. Deleting a single quad with **faces-only**
+turns it into a four-edge wire loop with four corner verts; deleting it with
+**faces** removes the quad and (if the quad owned all four edges) the wire loop
+and corners too.
+
+This pairing is the operator's purest expression of the conditional-downward-
+cascade decision: **faces** and **faces-only** take the *same* seed and differ
+*only* in whether §4.3's mark/unmark/sweep of the boundary runs. They are the
+natural A/B pair to pin (see §7).
+
+### 5.2 faces-keep-edges
+
+A refinement of **faces** with one extra carve-out. It runs the same §4.3
+mark/unmark of boundary elements, but adds a rule applied just before the sweep:
+
+> Any edge that — after the seeded faces are removed — would be a **boundary
+> edge** (i.e. would have exactly one face left on its radial cycle, or zero) is
+> *unmarked*, i.e. kept, regardless of whether the region solely owned it.
+
+The intent is to never let the delete open a new *bare* boundary by removing the
+edge along it: where **faces** would drop an interior edge whose both faces were
+seeded (leaving the hole's rim with no wire), **faces-keep-edges** keeps that
+edge as a wire on the rim. Concretely, the only difference from §4.3 is an extra
+unmark pass over edges, gated on "is this edge a boundary edge once the doomed
+faces are gone?", applied before phase 1c so that the kept edge's verts are then
+also rescued by 1c. Verts that become loose with no surviving edge at all are
+still removed (the carve-out is about *edges* on the boundary, not about loose
+verts).
+
+This mode is documented here for completeness of the taxonomy; the scaffolds in
+§7 target **faces** and **faces-only**, which are the pair dissolve-faces and the
+broader cleanup machinery actually depend on. faces-keep-edges, the three
+seed-by-lower-dimension contexts (**verts**, **edges**, **edges+faces**), and
+**tagged-only** are left as documented-but-unscaffolded rows in the parity matrix
+until a caller needs them.
+
+---
+
+## 6. Why delete has no merge step (contrast with dissolve)
+
+It is worth stating explicitly, because the operator name invites the confusion:
+**delete is not a dissolve.** Dissolve-faces takes a region and produces a single
+*merged* face whose perimeter is the union of the inputs' perimeters; the
+interior shared edges are removed and the surrounding surface closes up over the
+gap. Delete's **faces** context takes the *same* region and produces a *hole*:
+the faces are gone, the solely-owned boundary is gone, and the surrounding
+surface now has an open edge where the region used to be. No new face is created;
+no perimeter is unioned; no customdata is interpolated.
+
+The two operators *do* share the **faces**-context cleanup: dissolve-faces, after
+its `BM_faces_join` merge has produced the survivor face, issues a **faces**-
+context delete over the *merged-away* input faces to drop their now-redundant
+headers — but by that point the merge has already re-stitched the surface, so the
+boundary edges/verts the delete would otherwise reach are still used by the
+survivor face and are spared by the §4.2 keep-alive. That is the whole reason
+dissolve-faces can reuse delete for cleanup: the keep-alive rule means the
+merged perimeter survives the cleanup delete untouched.
+
+---
+
+## 7. Per-region outcome summary
+
+For a seed of `n` faces forming a single connected patch, partition the patch's
+boundary edges into two classes: `b` **shared** boundary edges (each still on at
+least one surviving face's radial cycle) and `i` **interior / solely-owned**
+boundary edges (every face on their radial cycle was seeded). The `b` shared
+edges always survive — that is the §4.2 keep-alive — so only the `i` class is
+ever at risk:
+
+| Context | Δ faces | Δ edges | Δ verts |
+|---|---|---|---|
+| **faces-only** | −n | 0 (all `b + i` kept) | 0 |
+| **faces** | −n | −i (the `b` shared edges kept) | −(verts left with no surviving edge) |
+| **faces-keep-edges** | −n | −(i minus those that become boundary edges) | −(verts left with no surviving edge) |
+
+The natural scaffold pair seeds an interior patch — one whose every boundary
+edge is *shared* with a surrounding face (`b` = the whole outer ring) so the
+patch's only at-risk geometry is its own interior cross-edges and the single
+vert they meet at:
+
+- **faces** on a 2×2 interior block of a 5×5 face grid: the four block faces die;
+  the block's four **interior cross-edges** (the edges between adjacent block
+  faces, each with both radial faces seeded — the `i` class) die; the block's
+  **outer-ring** edges (the `b` class, each shared with a surrounding grid face)
+  survive via the §4.2 keep-alive; and the single **interior centre vert** where
+  all four cross-edges meet — having no surviving incident edge — goes loose and
+  is killed in the vert sweep. The block's outer-ring verts each keep a surviving
+  ring edge (1c) and stay. Net: −4 F, −4 E (the four cross-edges), −1 V (the
+  centre).
+- **faces-only** on the *same* seed: only the four block face headers go; *every*
+  edge and vert — the four interior cross-edges and the centre vert included —
+  stays standing as wire. Net: −4 F, 0 E, 0 V. This is the contrast pin: it
+  asserts the interior geometry survives under faces-only exactly where it dies
+  under faces.
+
+These two share an input and a fixture and differ only in the context int, which
+is the contrast-pair shape the parity matrix calls for.
+
+---
+
+## 8. Complexity
+
+Both face-seeded modes are linear in the mesh size touched. **faces-only** is one
+kill-safe face sweep: O(F). **faces** is three mesh-wide mark passes (O(V + E +
+F) each, dominated by the per-face loop walks, so O(total loops)) plus the
+three-phase sweep (O(F + E + V)). No per-element search, no priority queue, no
+fixed-point iteration — delete is the cheapest member of its neighbourhood of
+operators, which is part of why it is the cleanup primitive of choice.
+
+---
+
+## 9. Inverse
+
+Delete has no inverse in the Euler-operator sense — it destroys information
+(killed elements and their attributes are gone). The closest practical inverse is
+to have *duplicated* the geometry before deleting (the **duplicate** operator) and
+to re-link the copy, but that is a caller-level undo strategy, not a property of
+delete itself.

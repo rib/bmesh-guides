@@ -189,6 +189,22 @@ its Euler-operator core:
     BMOP and the `BM_edge_split` / `BM_face_split` Euler operators
     rather than owning new surgery primitives.
 
+12. **[`DELETE.md`](operators/DELETE.md)** — the **delete** operation:
+    BMesh's general-purpose geometry-removal utility. Unlike the dissolve
+    family it does no re-stitching — it kills a seed set of elements and
+    cascades the kill outward (or holds it back) according to a **context
+    mode**. Covers the seven-mode context taxonomy
+    (verts / edges / edges+faces / faces-only / faces / faces-keep-edges /
+    tagged-only) and the three axes underlying it (seed dimension, downward
+    cascade, upward cascade); the kernel kill primitives and their built-in
+    upward cascades; the face-before-edge-before-vert sweep-order invariant
+    and the mark/unmark discipline; and the two scaffold-target modes in
+    detail — **faces** (mark/unmark/sweep boundary, sparing shared geometry)
+    and **faces-only** (kill the face headers, keep the whole wireframe) —
+    with their shared-boundary keep-alive, wire-edge, and isolated-vert edge
+    cases. The §5 cleanup of [`DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md)
+    builds on the **faces** context.
+
 Further per-operator chapters (bevel, subdivide, ...) will land here
 as the parity work uncovers a need for them.
 
