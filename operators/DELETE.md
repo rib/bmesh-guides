@@ -61,8 +61,8 @@ deletion* and *how far the kill is allowed to spread*. The seven modes:
 | Context | Seed is read as | Kills | Spares | Typical use |
 |---|---|---|---|---|
 | **verts** | verts to delete | the seed verts, and — implicitly, via the kernel vert-kill — every edge and face incident to them | nothing incident survives | "delete these vertices and everything that touched them" |
-| **edges** | edges to delete | the seed edges, their incident faces (implicitly, via edge-kill), and any of the edges' endpoints that are left *loose* (no remaining edge) | endpoints still used by another surviving edge | "delete these edges; drop a vert only if nothing else holds it" |
-| **edges+faces** | edges to delete | the seed edges and their incident faces (implicitly, via edge-kill) | *all* verts — even ones left loose | "delete these edges and the faces on them, but keep every vertex" |
+| **edges** (§7) | edges to delete | the seed edges, their incident faces (implicitly, via edge-kill), and any **seed-edge endpoint** that is left *loose* (empty disk — no remaining edge) | endpoints still used by another surviving edge; any vert that was not a seed endpoint | "delete these edges; drop a vert only if nothing else holds it" |
+| **edges+faces** (§7.5) | edges to delete | the seed edges and their incident faces (implicitly, via edge-kill) | *all* verts — even seed endpoints left loose | "delete these edges and the faces on them, but keep every vertex" |
 | **faces-only** | faces to delete | only the seed faces themselves | every boundary edge and vert of those faces | "punch holes: remove the face elements, keep the wireframe" |
 | **faces** | faces to delete | the seed faces, plus any boundary edge / vert used by *no* surviving face | edges/verts still shared with an out-of-set face | "delete this region of the surface and clean up the geometry it solely owned" |
 | **faces-keep-edges** | faces to delete | the seed faces, plus solely-owned boundary verts/edges used by no surviving face — **except** edges that are *already* boundary edges (radial cycle length 1) at op time, which are always kept | shared geometry, *and* every edge already on the mesh boundary | like **faces**, but keeps the pre-existing wire/boundary fringe a seeded face solely owned (does *not* keep interior edges that would only become boundary after deletion) |
@@ -333,7 +333,7 @@ and corners too.
 This pairing is the operator's purest expression of the conditional-downward-
 cascade decision: **faces** and **faces-only** take the *same* seed and differ
 *only* in whether §4.3's mark/unmark/sweep of the boundary runs. They are the
-natural A/B pair to pin (see §8).
+natural A/B pair to pin (see the `tests/op_delete_faces.rs` scaffolds).
 
 ### 5.2 faces-keep-edges
 
@@ -371,13 +371,15 @@ rather than on a projected post-sweep state. Verts that are left loose with no
 surviving edge at all are still removed (the carve-out is about *edges* already
 on the boundary, not about loose verts).
 
-This mode is documented here for completeness of the taxonomy; the scaffolds in
-§8 target **faces** and **faces-only**, which are the pair dissolve-faces and the
-broader cleanup machinery actually depend on. faces-keep-edges, two of the three
-seed-by-lower-dimension contexts (**edges**, **edges+faces**), and
-**tagged-only** are left as documented-but-unscaffolded rows in the parity matrix
-until a caller needs them. The third seed-by-lower-dimension context — **verts**
-— is the subject of §6.
+This mode is documented here for completeness of the taxonomy; the
+`tests/op_delete_faces.rs` scaffolds target **faces** and **faces-only**, which
+are the pair dissolve-faces and the broader cleanup machinery actually depend
+on. The two seed-by-lower-dimension contexts — **verts** (§6) and **edges**
+(§7) — have their own dedicated sections and scaffolds in
+`tests/op_delete_verts.rs` and `tests/op_delete_edges.rs`; the **edges+faces**
+contrast is covered alongside edges in §7.5 and pinned in
+`tests/op_delete_edges.rs`, and **tagged-only** is left as a documented-but-
+unscaffolded row in the parity matrix until a caller needs it.
 
 ---
 
@@ -421,12 +423,13 @@ After the operator:
   A neighbour vert whose every incident edge died (because the edge's *other*
   endpoint was seeded) is left standing as an isolated point; the context does
   not chase the cascade downward to sweep it up. This is the sharpest contrast
-  with the **edges** context (§2), which *does* sweep up endpoints left loose by
-  the kill in a follow-on loose-endpoint sweep, and with the **faces** context,
-  which sweeps up any vert left with no surviving edge.
+  with the **edges** context (§2), which *does* sweep up seed-edge endpoints
+  left loose by the kill in a follow-on loose-endpoint sweep, and with the
+  **faces** context, which sweeps up any vert left with no surviving edge.
 
 The asymmetry in that last bullet is the one genuinely surprising property of the
-verts context and the thing the scaffolds in §8.x pin: the kill propagates
+verts context and the thing the `tests/op_delete_verts.rs` scaffolds pin: the
+kill propagates
 *upward* without bound (every edge and face that touched a seed vert dies) but
 never propagates *downward* to a non-seed vert, no matter how isolated the
 cascade leaves it.
@@ -523,26 +526,213 @@ Two points connect this to the generic machinery:
 
 ### 6.5 Contrast with the edges context
 
-The verts context is often confused with the **edges** context (§2) because both
+The verts context is often confused with the **edges** context (§7) because both
 seed-by-lower-dimension and both lean on the upward cascade. The difference is
 entirely in the *downward* direction:
 
 | | seeds | upward cascade | downward sweep of left-loose verts |
 |---|---|---|---|
 | **verts** | verts | edges + faces (unconditional) | **none** — loose neighbour verts survive |
-| **edges** | edges | faces (unconditional) | yes — endpoints left with no remaining edge are swept up by the edges-context loose-endpoint sweep |
+| **edges** | edges | faces (unconditional) | yes — but only **seed endpoints** left with no remaining edge, via the §7.3 loose-endpoint sweep |
 
 So deleting the two endpoints of an edge with the **verts** context, versus
 deleting that edge with the **edges** context, can leave different residue: the
 verts context removes exactly those two verts and everything above them; the
-edges context removes the edge, its faces, and then *also* any third-party vert
-the edge solely anchored. The scaffolds pin the verts-context behaviour directly;
-the edges-context rows remain documented-but-unscaffolded until a caller needs
-them.
+edges context removes the edge, its faces, and then *also* any **seed
+endpoint** the edge solely anchored (left with an empty disk). The full
+edges-context treatment — including the keep-alive for an endpoint a survivor
+edge still holds, and the **edges+faces** contrast that drops the
+loose-endpoint sweep entirely — is §7.
 
 ---
 
-## 7. Why delete has no merge step (contrast with dissolve)
+## 7. The **edges** context
+
+This is the second seed-by-lower-dimension mode (the first being **verts**,
+§6), and the one whose downward behaviour is the most nuanced of the whole
+taxonomy. Its contract:
+
+> Kill every seeded edge. As a consequence — via the kernel edge-kill's
+> upward cascade (§3) — every face on a seeded edge's radial cycle dies with
+> it. Then, as a *bounded* downward sweep, remove an **endpoint of a seeded
+> edge** if and only if that endpoint is left with **no remaining edge at
+> all**. Spare every endpoint that still has at least one surviving edge, and
+> touch no vert that was not an endpoint of a seeded edge.
+
+The **edges** context sits exactly between **verts** (§6, which sweeps *no*
+neighbour vert, even fully loose ones) and **faces** (§4, whose vert rule is
+"die iff no surviving edge holds you, computed by mark/unmark"). Like verts,
+it leans on the kernel's unconditional upward cascade to take out the faces;
+unlike verts, it adds a *conditional* downward sweep — but the condition is
+the simplest possible one: "did the kill leave this seed endpoint with an
+empty disk?"
+
+### 7.1 Preconditions
+
+- `geom` contains edges. Verts and faces in `geom` are ignored by this
+  context — only the edges drive the kill.
+- No requirement on manifoldness, connectivity, or whether the seed edges
+  bound faces. A single wire edge, an interior manifold edge, a non-manifold
+  (radial ≥ 3) edge, or a scattered set are all valid; each seed edge is
+  processed by the same rule (kill it, let the face cascade run, then test
+  its endpoints for looseness).
+
+### 7.2 Postcondition / invariant
+
+After the operator:
+
+- Every seeded edge is gone.
+- Every face that used a seeded edge is gone. (A face cannot outlive one of
+  its boundary edges — the §3 edge-kill cascade.) Equivalently: a face dies
+  iff at least one of its boundary edges was seeded.
+- A vert that was an **endpoint of a seeded edge** survives **iff** at least
+  one edge still uses it after the kill. A seed endpoint with an empty disk
+  (every edge that touched it was itself seeded, *and* the upward cascade
+  removed nothing else that held it) is swept up.
+- No vert that was *not* a seed endpoint is touched — **even one the cascade
+  leaves completely loose.** A third-party vert whose every incident edge
+  died because those edges' *other* endpoints anchored them to the seed
+  region is *not* a seed endpoint of any killed edge unless one of its own
+  edges was seeded; the loose-endpoint sweep only ever reconsiders verts that
+  were directly on a seed edge.
+
+The two surprising properties, and the ones the `tests/op_delete_edges.rs`
+scaffolds pin:
+
+1. **The loose test is per-endpoint and live.** Whether a seed endpoint is
+   swept depends on its disk *after* all seed edges (and their cascaded
+   faces) are gone — not on a count taken up front. An endpoint shared
+   between a seed edge and a survivor edge is kept; an endpoint all of whose
+   edges were seeded is swept.
+2. **The downward sweep is scoped to seed endpoints only.** This is the
+   sharp contrast with the **faces** context, whose vert rule reaches *any*
+   boundary vert of the region. The **edges** context never reasons about a
+   vert it did not reach through a seeded edge.
+
+### 7.3 The mark algorithm
+
+Unlike the **faces** context (§4.3), the **edges** context needs no
+mark/unmark reconciliation — the kernel cascade and a single liveness test do
+all the work. In the mark/sweep framing of §3.1:
+
+```rust
+// Phase 1 — flush the seed marks down to the endpoint verts. Every seed
+// edge additionally marks both of its endpoints with the SAME doom mark.
+// (This is the only "downward" marking the context does, and it is
+// unconditional — the conditional part is deferred to the sweep's liveness
+// test below.)
+for e in seed_edges {
+    mark(e);
+    mark(e.v1);
+    mark(e.v2);
+}
+
+// Phase 2a — sweep the edges. Each edge-kill (§3) first kills every face on
+// the edge's radial cycle, then unlinks the edge from its endpoints' disks
+// and frees it. So this single edge sweep performs all the face kills
+// implicitly; no separate face sweep is written.
+for e in mesh.edges_kill_safe() {
+    if marked(e) { edge_kill(e); }
+}
+
+// Phase 2b — loose-endpoint sweep. Kill a MARKED vert only if it is now
+// loose (its disk is empty). A marked endpoint that still has a surviving
+// edge is left standing.
+for v in mesh.verts_kill_safe() {
+    if marked(v) && v.is_loose() { vert_kill(v); }
+}
+```
+
+Two points connect this to the generic machinery:
+
+- **No separate face sweep, but a distinct loose-vert sweep.** Compare §6.3,
+  where the **verts** context writes *only* a vert sweep (the cascade does
+  everything) and §4.3, where the **faces** context writes all three sweeps
+  (face-kill never cascades). The **edges** context is the hybrid: the edge
+  sweep subsumes the face kills (upward cascade), but a *separate* vert sweep
+  is still needed for the downward part — and that vert sweep carries the
+  extra `is_loose()` guard that neither of the other contexts uses.
+- **The `is_loose()` guard is what makes this context distinct from
+  `verts`.** Drop the guard and the vert sweep becomes unconditional —
+  identical to deleting both endpoints of every seed edge with the **verts**
+  context. The guard is the entire behavioural difference: it keeps a seed
+  endpoint that some *other* (non-seeded) edge still anchors.
+
+### 7.4 Edge cases
+
+- **Interior manifold edge (radial-2).** A seed edge shared by two faces:
+  both faces die (the radial cascade), and the edge dies. Each endpoint is
+  tested for looseness — for a typical interior grid edge each endpoint still
+  has three other edges, so both endpoints survive; only the two faces and
+  the one edge are removed, opening a two-face hole bounded by the survivors.
+- **Boundary / wire seed edge.** A wire seed edge (no faces) cascades to no
+  face; the edge simply dies and its two endpoints are looseness-tested.
+  Deleting an *isolated* wire edge (whose endpoints have no other edge) sweeps
+  up both endpoints — the whole 2-vert/1-edge component vanishes. Deleting a
+  wire edge one of whose endpoints anchors a second edge keeps that endpoint.
+- **Shared endpoint between a seed edge and a survivor edge.** Seed one edge
+  of a vertex's disk and leave the others unseeded: the vert is a marked
+  endpoint, but after the kill it still has its other edges, so the
+  `is_loose()` test fails and it survives. This is the keep-alive that
+  distinguishes edges from verts — under the **verts** context, seeding that
+  vert would have taken its whole disk and all the faces down.
+- **All edges of a face seeded.** Seed every boundary edge of a face: the
+  face dies (any one seeded edge suffices), all its edges die, and each
+  corner is tested. A corner with no edge outside the face is swept; a corner
+  that also anchors an external edge survives. So seeding a lone quad's four
+  edges erases the quad entirely (4 corners all go loose); seeding the four
+  edges of one face in a larger mesh keeps the corners that neighbouring faces
+  still hold.
+- **Non-manifold edge (radial ≥ 3).** A seed edge with three or more faces:
+  *every* face on its radial cycle dies (the cascade is exhaustive, not
+  "first two"). The two endpoints are then looseness-tested as usual; their
+  many other edges (the other spokes of a non-manifold fan, say) typically
+  keep them. Deleting the spine edge of an `n`-page "book" (n triangles
+  sharing one edge) kills the edge and all `n` triangles, but each spine
+  endpoint still anchors `n` page edges, so both endpoints survive with those
+  page edges left as wire — none of the page edges or apex verts is a seed
+  endpoint, so the downward sweep never reaches them.
+- **Third-party vert left loose by the cascade.** A vert that is not a seed
+  endpoint is never swept by this context, and in practice is never even left
+  loose. Edge-kill cascades *upward* to faces, not *downward* to sibling edges,
+  so killing a seed edge removes the faces around it but none of the other
+  edges anchoring a neighbouring corner vert. A non-seed-endpoint corner keeps
+  all of its own edges (none was seeded) and therefore stays held. Even in the
+  hypothetical where such a vert did go loose, the loose-endpoint sweep is
+  scoped to seed endpoints only, so it would still survive.
+
+### 7.5 Contrast with the verts and edges+faces contexts
+
+The three seed-by-lower-dimension modes differ only in their *downward*
+behaviour; all three share the same unconditional upward cascade. The
+**edges** context is the middle of the three:
+
+| | seeds | upward cascade | downward sweep of endpoints/verts |
+|---|---|---|---|
+| **verts** | verts | edges + faces (unconditional) | **none** — loose neighbour verts survive |
+| **edges** | edges | faces (unconditional) | seed endpoints **only**, and **only if** left loose (empty disk) |
+| **edges+faces** | edges | faces (unconditional) | **none** — *every* vert survives, even a seed endpoint left loose |
+
+The **edges+faces** context (§2) is the **edges** context minus the
+loose-endpoint sweep: same seed, same edge-and-face kills, but the
+endpoint-flush and the loose-endpoint sweep of §7.3 are skipped, so even a
+seed endpoint left with an empty disk is kept as an isolated point. That
+single dropped sweep is the entire difference between the two contexts, which
+makes them a natural contrast pair: same fixture, same seed edges, the
+loose-endpoint sweep toggled by the context int alone. The
+`tests/op_delete_edges.rs` scaffolds pin this pairing directly.
+
+So deleting an edge three different ways can leave three different residues at
+its endpoints: **verts** (seed the two endpoints) removes them and their whole
+neighbourhoods; **edges** removes the edge, its faces, and any endpoint the
+edge solely anchored; **edges+faces** removes the edge and its faces but keeps
+both endpoints no matter what. The `tests/op_delete_edges.rs` scaffolds pin the
+**edges**-context behaviour directly and pair it with the **edges+faces**
+contrast on the loose-endpoint axis.
+
+---
+
+## 8. Why delete has no merge step (contrast with dissolve)
 
 It is worth stating explicitly, because the operator name invites the confusion:
 **delete is not a dissolve.** Dissolve-faces takes a region and produces a single
@@ -564,7 +754,7 @@ merged perimeter survives the cleanup delete untouched.
 
 ---
 
-## 8. Per-region outcome summary
+## 9. Per-region outcome summary
 
 For a seed of `n` faces forming a single connected patch, partition the patch's
 boundary edges into two classes: `b` **shared** boundary edges (each still on at
@@ -613,7 +803,7 @@ is the contrast-pair shape the parity matrix calls for.
 
 ---
 
-## 9. Complexity
+## 10. Complexity
 
 Both face-seeded modes are linear in the mesh size touched. **faces-only** is one
 kill-safe face sweep: O(F). **faces** is three mesh-wide mark passes (O(V + E +
@@ -624,7 +814,7 @@ operators, which is part of why it is the cleanup primitive of choice.
 
 ---
 
-## 10. Inverse
+## 11. Inverse
 
 Delete has no inverse in the Euler-operator sense — it destroys information
 (killed elements and their attributes are gone). The closest practical inverse is
