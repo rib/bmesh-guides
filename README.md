@@ -224,6 +224,23 @@ its Euler-operator core:
     primitive ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8)
     that triangulate and dissolve's `use_face_split` pre-pass already use.
 
+14. **[`WELD_VERTS.md`](operators/WELD_VERTS.md)** — the **weld-verts**
+    operation: the foundational vertex-merge primitive that fuses each
+    source vert in a vert→target map onto its target, rewriting every
+    incident edge and face. The shared engine under remove-doubles,
+    find-doubles, pointmerge, mirror/symmetrize, and the edge-collapse
+    operator. Covers the map semantics (source verts removed, targets
+    survive, no transitive chaining), the optional `use_centroid` position
+    average, the non-adjacent self-merge **pre-split** (chord a face whose
+    own two corners would merge), the edge-rewrite pass (collapse zero-length
+    edges, re-point or reuse the rest), the face-rebuild pass (drop faces
+    that fall below 3 corners, adopt pre-existing duplicates, copy per-loop
+    customdata onto surviving corners), the deferred delete-tagged sweep, and
+    the full edge-case taxonomy (edge-collapse-as-weld, triangle reaping,
+    many-to-one pointmerge, non-manifold fans, wire edges, duplicate faces).
+    Stands on **face-split (SFME)**, edge/face create, and the **delete-tagged**
+    sweep ([`DELETE.md`](operators/DELETE.md) §8) — adds no new Euler operator.
+
 Further per-operator chapters (bevel, subdivide, ...) will land here
 as the parity work uncovers a need for them.
 
