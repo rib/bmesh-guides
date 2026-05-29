@@ -241,6 +241,23 @@ its Euler-operator core:
     Stands on **face-split (SFME)**, edge/face create, and the **delete-tagged**
     sweep ([`DELETE.md`](operators/DELETE.md) §8) — adds no new Euler operator.
 
+15. **[`FIND_DOUBLES.md`](operators/FIND_DOUBLES.md)** — the **find-doubles**
+    operation: the spatial *dedup-map builder* that sits in front of
+    weld-verts. It discovers which input verts are within a distance threshold
+    of one another, picks one survivor per cluster, and emits a vert→target
+    **map** (the `targetmap` slot) **without** touching topology — the map
+    weld-verts then consumes, the two composing to form remove-doubles. Covers
+    the two proximity models (the default spatial / k-d-tree pass and the
+    `use_connected` edge-flood pass, with the cluster-origin distance test that
+    makes them diverge), the `dist` squared-distance threshold, the survivor
+    tie-break (lower-index for pairs, centroid-closest with lower-index
+    tie-break for larger clusters; seed-survivor in connected mode), the
+    `keep_verts` protected-survivor set, and the **self-mapping omission** rule
+    (survivors and lone verts are *absent* as keys, never written as `v → v`)
+    that keeps the map flat for weld-verts. A pure query operator: it adds no
+    Euler operator and leaves the mesh unchanged. Cross-links
+    [`WELD_VERTS.md`](operators/WELD_VERTS.md) where the map is consumed.
+
 Further per-operator chapters (bevel, subdivide, ...) will land here
 as the parity work uncovers a need for them.
 
