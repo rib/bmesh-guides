@@ -91,9 +91,12 @@ between two regular faces, the surgery is:
                                         face on either side).
 ```
 
-The short edge is removed by the `collapse` BMOP (§5.2), which is
-itself a thin wrapper around the **edge-collapse** Euler operator
-(see [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.5).
+The short edge is removed by the `collapse` BMOP (§5.2; full algorithm
+in [`COLLAPSE.md`](COLLAPSE.md)), which floods each connected run of
+flagged edges into one component and merges that component to a single
+survivor at its centroid — for a lone short edge this is exactly an
+edge-collapse to the midpoint (cf.
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.5).
 The two endpoints `v0` and `v1` are merged into one vert `v_m`. Faces
 on either side that **did not** have the collapsed edge as one of their
 edges keep their topology; faces on either side that **did** lose a
@@ -768,10 +771,14 @@ meshes are **isomorphic per
 [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
 - **Collapse target choice.** Each per-edge collapse merges two verts
-  into one; both implementations must pick the same survivor (the
-  `collapse` BMOP's convention is to keep the lower-indexed vert in
-  the merge, but the canonical comparison should tolerate either
-  choice if positions are blended to the midpoint).
+  into one; both implementations must pick the same survivor. The
+  `collapse` BMOP reads the survivor off the top of its component-flood
+  stack — the first endpoint of the *last* edge it visits — so the
+  choice is flood-order-dependent, not index-based (see
+  [`COLLAPSE.md`](COLLAPSE.md) §4.2). The canonical comparison tolerates
+  either choice when positions are blended to the midpoint, since
+  survivor *position* is order-independent and only survivor *identity*
+  varies.
 - **Iteration order of the §5 marking pass.** The pass is whole-mesh
   iteration over edges; two implementations that iterate the edge set
   in a different order may produce intermediate flag-states with

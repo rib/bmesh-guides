@@ -285,6 +285,21 @@ its Euler-operator core:
     [`REMOVE_DOUBLES.md`](operators/REMOVE_DOUBLES.md) for the proximity-driven
     contrast.
 
+18. **[`COLLAPSE.md`](operators/COLLAPSE.md)** — the **collapse** operation:
+    the connected-selection vertex-merge. Takes an input *edge* set, floods
+    each edge's connected vertex shell into a component, and fuses every
+    vertex of a component to a single survivor at the component's
+    edge-endpoint-weighted centroid. Like pointmerge and remove-doubles it
+    builds a `targetmap` and delegates to weld-verts; unlike them it scopes
+    the merge by *edge connectivity*, not by a vertex set or a proximity
+    test. The chapter covers the connected-component flood, the centroid /
+    survivor rules, the optional `uvs` per-loop customdata blend, and the
+    chain / wire / non-manifold edge cases. It is the canonical home for the
+    `collapse` algorithm that [`DISSOLVE_DEGENERATE.md`](operators/DISSOLVE_DEGENERATE.md)
+    §5.2 / §7 compose. Cross-links
+    [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the inherited surgery and
+    [`POINTMERGE.md`](operators/POINTMERGE.md) for the forced-merge sibling.
+
 Further per-operator chapters (bevel, subdivide, ...) will land here
 as the parity work uncovers a need for them.
 
