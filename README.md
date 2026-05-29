@@ -272,6 +272,19 @@ its Euler-operator core:
     mesh. Cross-links [`FIND_DOUBLES.md`](operators/FIND_DOUBLES.md) and
     [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the two halves.
 
+17. **[`POINTMERGE.md`](operators/POINTMERGE.md)** — the **pointmerge**
+    operation: the simplest consumer of weld-verts. Unlike the doubles family it
+    makes **no** geometric decision — it merges *every* input vert into one
+    survivor unconditionally (no `dist`, no `use_connected`, no `keep_verts`),
+    moves that survivor to a caller-supplied `merge_co` point, and welds. The
+    chapter covers the two-slot parameter surface and its pointed omissions, the
+    first-in-input-order survivor rule, the move-to-target step (the one phase
+    weld-verts doesn't have, and the mirror image of remove-doubles' never-move
+    survivor), and the order-dependent survivor *identity* contract. Cross-links
+    [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the inherited surgery and
+    [`REMOVE_DOUBLES.md`](operators/REMOVE_DOUBLES.md) for the proximity-driven
+    contrast.
+
 Further per-operator chapters (bevel, subdivide, ...) will land here
 as the parity work uncovers a need for them.
 
