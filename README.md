@@ -258,6 +258,20 @@ its Euler-operator core:
     Euler operator and leaves the mesh unchanged. Cross-links
     [`WELD_VERTS.md`](operators/WELD_VERTS.md) where the map is consumed.
 
+16. **[`REMOVE_DOUBLES.md`](operators/REMOVE_DOUBLES.md)** — the
+    **remove-doubles** operation: the standard "merge by distance" cleanup,
+    which is the named *composition* of find-doubles (build the dedup map) and
+    weld-verts (apply it) with no intervening edit. Almost everything is
+    inherited from those two documents; this chapter covers only the
+    composition seam — the four forwarded parameters (`verts`, `keep_verts`,
+    `dist`, `use_connected`), the two pointed omissions (**no** `targetmap`
+    output, **no** `use_centroid` — the survivor keeps its own unmoved
+    position), the direct plumbing of find-doubles' arrows into the weld's
+    input slot (which gives the flat-map guarantee for free), the empty-map
+    no-op, and why survivor *position* becomes observable in the composed
+    mesh. Cross-links [`FIND_DOUBLES.md`](operators/FIND_DOUBLES.md) and
+    [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the two halves.
+
 Further per-operator chapters (bevel, subdivide, ...) will land here
 as the parity work uncovers a need for them.
 
