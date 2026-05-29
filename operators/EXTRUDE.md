@@ -57,7 +57,7 @@ and faces — and a small bag of booleans that fine-tune what comes out:
 | `use_keep_orig` | bool | If set, leave the original interior in place — both the original and the duplicate exist after the operator, sharing the same boundary side walls. If clear (the default), the original interior is deleted so only the duplicate remains, sharing walls with the surround. |
 | `use_normal_flip` | bool | Reverse the side wall winding. The default winding is chosen so that walls' outward face normals point away from the duplicated face (see §5.2); flipping inverts that choice. |
 | `use_normal_from_adjacent` | bool | Take side-wall winding cues from the *surrounding* (un-extruded) face's loop direction rather than the duplicated face's. Used when chaining extrudes (e.g. spin) so successive iterations' side walls stay consistent. |
-| `use_dissolve_ortho_edges` | bool | After building the walls, dissolve any boundary edges whose original face is roughly parallel to the average normal of the extruded region — i.e. dissolve away walls that would lie in the plane of the region. Geared at "extrude one face out of a co-planar patch" use cases where the operator would otherwise produce co-planar fold walls. |
+| `use_dissolve_ortho_edges` | bool | After building the walls, dissolve any boundary wall whose surviving surround face is roughly *perpendicular* to the average lift normal of the extruded region — an "orthogonal edge" wall — absorbing it into that surround. Geared at the extrude-manifold gesture (lifting a face whose neighbours stand at right angles, e.g. the top of a box) where the operator would otherwise leave a thin sliver wall on each already-perpendicular side. The gate reads cached face normals; see §7.1–§7.2 for the exact predicate and the normal-validity precondition. |
 | `use_select_history` | bool | Carry the editor's selection history across the extrude: where the history names an element that's been extruded, rewrite the entry to name the duplicate. Pure bookkeeping; topology is unaffected. |
 | `skip_input_flip` | bool | If set, do not flip the normals of the original input faces when `use_keep_orig` is on. Used by chained operators (e.g. spin) that want to keep the original orientation rather than let extrude flip them as part of its kept-original cleanup. |
 
@@ -665,49 +665,228 @@ question doesn't arise.
 ## 7. The optional ortho-edge dissolve
 
 `use_dissolve_ortho_edges` runs only when set, and only after phase 4's
-walls are all built. Its purpose is to clean up walls that ended up in
-the plane of the extruded region — i.e. fold walls that would create
-zero-thickness creases in the surface.
+walls are all built and phase 5's deletion has settled. Its purpose is to
+absorb a wall back into its surround whenever the wall stands at a *right
+angle* to the lift — an "orthogonal edge" wall — rather than leaving a
+needle-thin sliver face perched on the side of an already-perpendicular
+neighbour. The canonical use is the *extrude-manifold* gesture: lifting
+the top face of a box where the box's vertical side faces are
+perpendicular to that top. Without the dissolve, each lifted top edge
+sprouts a thin wall trapped between the rising cap and the side it grew
+out of; with it, those walls merge into the side faces so the box simply
+grows taller with clean corners.
 
-The pass:
+### 7.1 Precondition — cached face normals must be valid
 
-1. Compute the *average normal* of the duplicate face set (sum of the
-   duplicate faces' face normals, normalised; if zero, fall back to
-   `+Z`).
-2. Walk the boundary-map. For each boundary edge where the surround face
-   (the one on the non-input side of the original edge) has its normal
-   nearly perpendicular to the average normal — concretely, `|dot| <
-   0.0001` — flag this wall's two horizontal edges and both its endpoint
-   verts as ortho-dissolve candidates.
-3. After the boundary walk, immediately *join* the wall face with the
-   surround face by killing the original edge between them — using the
-   join-face-kill-edge Euler operator (§8.4 of
-   [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)). The wall and
-   the surround merge into a single n-gon.
-4. After all merges, walk the candidate verts and collapse those that
-   have become "edge-pair" verts — i.e. verts with exactly two incident
-   edges, one of which is one of the previously-flagged candidate edges.
-   The collapse uses the **edge-collapse** mid-level operation (kill the
-   vert, join the two edges into one), preferring to collapse along the
-   flagged candidate edge when both candidates qualify.
+The dissolve test is a comparison of two **cached face normals** (§7.2),
+and it is only meaningful when those caches hold the faces' true
+geometric normals. The operator does *not* recompute normals itself: it
+reads whatever `face.normal` each face currently carries. In a host that
+keeps face normals up to date across edits (the usual editing context)
+this is exactly the geometric normal. In a context where face normals
+have never been computed — freshly built faces whose normal cache is
+still zero, or a mesh edited without a normals refresh — the test
+degenerates: a zero surround normal makes the dot product zero
+regardless of geometry, so the gate fires for *every* boundary wall
+that has a surviving surround, dissolving walls the geometric test would
+have kept.
 
-The result is that walls that would lie flat (because the surround face
-was already in the plane of the extrude direction) are absorbed back into
-the surround, and the verts that connected those walls to their
-neighbours get cleaned up. A flat-face extrude with ortho-dissolve on
-therefore looks like "the face got pulled along its own plane, no walls
-sprouted, no creases formed" — the operator effectively does nothing
-*visually* in that direction, which is what the user wants.
+An implementation matching this operator must therefore decide, against
+its reference, whether the dissolve runs against *live* normals or
+against a possibly-stale cache, and reproduce the same choice. The
+predicate below is stated in terms of the cached normals the operator
+actually reads; a parity test that wants to exercise the *geometric*
+predicate must ensure both sides enter the operator with valid face
+normals (see §14).
 
-Without the dissolve, the user would see degenerate triangle/quad walls
-sitting in the surround's plane, producing visible artefacts under
-shading. With it, those walls disappear.
+### 7.2 The gate — orthogonality of surround to the average lift normal
 
-The vertex-collapse stage is conservative: it only fires on candidates
-that have become true edge-pair verts. If the candidate vert still has
-other edges incident (because some other wall there didn't ortho-
-dissolve), it's left alone — collapsing it would corrupt the other
-wall's structure.
+Two quantities drive the gate:
+
+- The **average lift normal** `n_avg`: the sum of the duplicate cap
+  faces' cached normals, normalised. If that sum normalises to zero
+  (e.g. the caps' normals cancel, or all are zero), fall back to `+Z`.
+- The **surround normal** `n_s`: the cached normal of the single face
+  that survives on the original boundary edge after phase 5. This face
+  exists only when the original edge is, *after deletion*, a true
+  boundary edge — exactly one incident face. That face is the surround:
+  the un-extruded neighbour the wall was stitched against.
+
+For each boundary-map entry, the wall is marked for dissolution when
+**the surround is perpendicular to the average lift normal**:
+
+```rust
+fn wall_dissolves(n_avg: Vec3, e_orig: EdgeRef) -> Option<FaceRef> {
+    // Only a wall whose original edge is now a genuine boundary edge
+    // (one surviving face) has a surround to merge into.
+    if !e_orig.is_boundary() {
+        return None;            // no surround → never dissolve
+    }
+    let surround = e_orig.any_loop().face();   // the lone survivor
+    let cos = n_avg.dot(surround.normal());     // both cached normals
+    if cos.abs() <= 1e-4 {
+        Some(surround)          // ~90° between surround and lift → dissolve
+    } else {
+        None                    // any non-right angle → keep the wall
+    }
+}
+```
+
+The threshold `1e-4` is a fixed near-zero cutoff on the cosine, so the
+gate accepts roughly the band within a hundredth of a degree of a right
+angle. The test is on the **absolute** value of the cosine, so it makes
+no distinction between a surround tilted `+90°` and one tilted `−90°`;
+either orientation that puts the surround edge-on to the lift qualifies.
+
+The orientation of the test is the load-bearing detail and the easy one
+to get backwards: **the gate fires when surround and lift are
+orthogonal (`|cos| ≈ 0`), and is *blocked* when they are coplanar
+(`|cos| ≈ 1`)**. A wall whose surround lies *in the same plane* as the
+cap (a coplanar neighbour, `|cos| ≈ 1`) is deliberately kept — that wall
+is a real fold the user introduced by lifting one face out of a flat
+patch, and absorbing it would silently re-flatten the extrusion.
+
+### 7.3 The merge — joining the wall into its surround, and what gets recorded
+
+For every wall the gate selects, the operator immediately performs the
+merge, in lock-step with the boundary walk:
+
+1. *Join* the wall face with its surround by killing the shared original
+   edge between them, using the join-face-kill-edge Euler operator (§8.4
+   of [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)). The wall
+   and the surround coalesce into a single larger face. The original
+   boundary edge disappears in the join.
+2. *Just before* the join — while the wall face and its two side
+   (vertical) edges still exist — the operator records the merge's
+   imprint for §7.4. Two distinct things are recorded, and the
+   distinction is load-bearing:
+   - The wall's two **horizontal** edges are flagged as
+     *collapse-candidate edges*. These are the original boundary edge
+     (`e_old`, about to be killed by the join) and the *near-side
+     vertical* edge of the wall — the edge `f_verts[1] → f_verts[2]`
+     in the §5 winding, i.e. the wall's left or right side running from
+     the original ring up to the duplicate ring. (The cap-side
+     horizontal `e_dup` is *not* flagged.) After the join, the only one
+     of these that survives is that vertical side edge; it carries the
+     collapse-candidate flag into §7.4.
+   - Both **endpoints of the original boundary edge** are appended to an
+     ordered *collapse-candidate vert list*, each vert added **at most
+     once** (a dedupe flag on the vert prevents a vert shared by two
+     dissolved walls from being listed twice). This list is the *only*
+     thing §7.4 iterates.
+
+The recording is **incremental and selective**: a vert lands on the
+candidate list *only* because at least one wall incident to it
+dissolved. A boundary vert all of whose walls were kept (no orthogonal
+surround) never reaches the list at all. The list therefore captures
+"verts touched by a dissolve," not "all boundary verts" — and it is
+captured *during* the merges, against the pre-collapse topology, not
+re-derived afterward.
+
+Because the merges run in lock-step with the boundary walk, the whole
+candidate-vert list is complete before any vertex collapse runs.
+
+### 7.4 The vertex collapse — the live-degree test
+
+After every qualifying wall has been merged, the operator walks the
+collapse-candidate vert list once and applies a single, purely
+*topological* test to each vert, evaluated against the **live**
+disk cycle at that moment:
+
+> Collapse the vert if and only if its current disk cycle has **at most
+> two edges** — degree 1 (a loose-edge endpoint) or degree 2 (an
+> edge-pair vert). Otherwise leave it untouched.
+
+There is **no** closed-region-versus-open-boundary signal, no count of
+"how many walls dissolved here versus were kept," and no comparison of
+the survivors against the candidate-edge flags to *decide whether* to
+collapse. The decision is the live degree and nothing else. The
+candidate-edge flag recorded in §7.3 is consulted only *after* the
+decision, to choose **which** of the two surviving edges the collapse
+is taken along (see below). The reason the rule is expressible this way:
+each dissolved wall's join removes exactly the original boundary edge
+that ran into the vert, so a vert whose every incident wall dissolved
+sheds one edge per dissolved wall and is driven down toward degree 2,
+whereas a vert with a surviving (kept) wall retains that wall's vertical
+edge and stays at degree ≥ 3.
+
+The collapse itself uses the edge-collapse mid-level operation (Join Vert,
+Kill Edge — §8.5 of [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md):
+kill the vert, fuse its two surviving edges into one). Of the two survivors, the
+operator collapses **along the one carrying the collapse-candidate edge
+flag** if either does — that flagged survivor is the wall's vertical
+side edge from §7.3, so the vert is fused *up its own vertical* into its
+duplicate, and the non-flagged survivor (the surround/chain edge the
+vert sat mid-way on) reconnects to the duplicate. If neither survivor is
+flagged (a pure loose-edge case), the collapse is taken along the vert's
+first disk edge.
+
+#### Worked traces — the L-fold and the closed cup collapse alike
+
+The signal is subtle precisely because two visibly different topologies
+reach the *same* corner-local state and therefore get the *same*
+verdict. Both collapse:
+
+- **L-fold / two-ortho-surround corner** (`corner_of_two_ortho_walls`).
+  The cap shares one boundary corner — vert `c` — between two surrounds
+  that are each perpendicular to the lift. `c` carries, before the
+  extrude, the two cap edges into the surrounds plus the shared
+  surround-surround vertical edge. Lifting the cap dissolves *both*
+  flanking walls; the two joins kill *both* cap edges at `c`. What
+  remains at `c` is the shared surround-surround vertical edge and the
+  one wall vertical (`c → c_dup`, shared by the two walls via §4.5) —
+  **degree 2**. The vert collapses, fusing `c` into `c_dup` along the
+  flagged wall vertical; the two surrounds end up meeting in a single
+  clean edge. The cap's *other* two boundary corners are also on the
+  candidate list — but for the §7.3 reason: each is a corner where exactly
+  *one* incident wall dissolved (the surround edges `{1,2}` and `{2,3}`
+  shared with the cap put verts 1 and 3 onto the list when their one
+  flanking wall dissolved). What keeps them off the collapse, though, is
+  the live degree: each retains a surviving wall vertical (from its
+  mesh-boundary cap edge) plus its *other* surround edge, leaving it at
+  degree 3, so the live-degree test declines them.
+
+- **Closed cup** (`open_box_cup`: a floor face with four standing walls
+  all around it). Extruding the floor dissolves *all four* walls (each
+  is orthogonal to the lift). At **every** floor corner the two flanking
+  floor edges are killed by the joins, leaving the corner with its
+  pre-existing cup vertical edge and the one new wall vertical — again
+  **degree 2**. So the collapse fires at all four corners; each floor
+  corner fuses into its duplicate. **BMesh collapses the closed-cup
+  corners**, exactly as it collapses the L-fold corner. There is no
+  "cup declines" exception — the earlier belief that a closed cup is
+  spared was an unverified assumption and does not match BMesh. An A/B
+  test of the cup must assert the floor corners are collapsed away.
+
+- **Degree-1 loose endpoint** (a wire fan: a single quad cap with one
+  bare wire edge dangling off a boundary corner `c`, that corner's only
+  surround being one orthogonal wall). Lifting the cap dissolves the wall
+  and the join kills `c`'s cap edge; what remains at `c` is the one wall
+  vertical and the dangling wire — but the wire's far end is loose, so
+  after the join `c` sits at the *end* of a one-edge stub on the disk
+  side that lost both face edges, reaching the walk at **degree 1**.
+  Neither survivor carries the candidate-edge flag in this pure
+  loose-edge case, so the collapse is taken along `c`'s first disk edge:
+  `c` fuses into its duplicate and the wire reconnects to `c_dup`. This
+  is the branch the rule's "degree 1 (a loose-edge endpoint)" clause and
+  the "neither survivor is flagged" fallback cover.
+
+The contrasting case — the test *declining* — is **not** a closed/open
+distinction and **not** "some neighbouring wall was kept" used as an
+explicit signal. It is simply a candidate vert that is still degree ≥ 3
+when the walk reaches it. That happens whenever the vert kept any edge
+the joins didn't consume: a surviving (non-orthogonal, non-dissolved)
+wall's vertical, an un-dissolved cap edge, or any third surround edge.
+The L-fold's two mesh-boundary corners above are exactly this: on the
+candidate list, but degree 3, so skipped. Collapsing them would tear a
+surviving wall, which is why the live-degree guard exists — but the
+guard is expressed as a degree count, not as wall bookkeeping.
+
+A live collapse thus needs a vert where the dissolves consumed every
+edge except a clean two-edge through-chain. The two smallest topologies
+that produce one are the L-fold's single shared corner and *every*
+corner of the closed cup; see §14 and the `corner_of_two_ortho_walls`
+and `open_box_cup` fixtures.
 
 ---
 
@@ -1105,11 +1284,39 @@ Strong A/B cases to cover (and the fixtures from
   cover §10 and §11.1 respectively.
 - **Repeated extrude** (extrude, translate, extrude again) — exercises
   `use_normal_from_adjacent` and the wall-winding chain.
-- **Co-planar surround test** for `use_dissolve_ortho_edges` — extrude
-  one face of a flat plate of co-planar faces with the option on, and
-  verify that the side walls dissolve and the result is just the
-  duplicate face floating above (or "moved within") the plate, with no
-  fold walls.
+- **Orthogonal-surround dissolve test** for `use_dissolve_ortho_edges`
+  (§7.2). Extrude one face whose surviving boundary surround is
+  *perpendicular* to the cap — e.g. the top face of a cube, whose four
+  vertical sides are orthogonal to the top. With the flag on and face
+  normals valid, each ortho wall is absorbed into its side face. The
+  gate's orientation is the thing under test, so this case must be run
+  with **valid cached face normals** (§7.1) — a stale/zero-normal run
+  degenerates the gate and masks the predicate. Always pair it with a
+  **coplanar-surround contrast**: extrude the centre face of a flat
+  co-planar strip with the flag on; with valid normals *nothing*
+  dissolves (`|cos| ≈ 1` for the coplanar neighbours), so the result is
+  identical to the flag-off run. The contrast is what proves the gate
+  keys on orthogonality rather than on "any surround present".
+- **Live vertex collapse test** for `use_dissolve_ortho_edges` (§7.4).
+  Extrude a face that meets *two* orthogonal surrounds at a single
+  boundary corner (the `corner_of_two_ortho_walls` fixture). With valid
+  normals both adjacent walls dissolve, and the shared corner vert is
+  reduced to an edge-pair vert and collapsed away. The fixture's other
+  two boundary corners each land on the candidate list because *one*
+  incident wall dissolved there (their shared surround edge), but they
+  retain a surviving wall vertical plus their other surround edge and so
+  stay degree 3, so the live-degree test declines them — the same fixture
+  therefore exercises **both** the collapse branch (the shared corner)
+  and the declined branch (the two degree-3 corners).
+- **Closed-cup collapse test** for `use_dissolve_ortho_edges` (§7.4).
+  Extrude the floor of `open_box_cup` (a floor face ringed by four
+  standing walls). With valid normals all four walls dissolve and *every*
+  floor corner is reduced to an edge-pair vert and collapsed away — the
+  cup is **not** spared. This pins the discriminator: the collapse is a
+  live-degree-2 test, not a closed/open-region distinction, so the cup
+  collapses exactly as the L-fold corner does. Starting from 8 verts,
+  the floor's 4 duplicates bring the count to 12, and the 4 corner
+  collapses bring it back to 8.
 
 For each, a strong assertion is `CanonicalMesh::from_loopmesh(&lm) ==
 CanonicalMesh::from_bmesh(&bm)` after the operator runs on the
