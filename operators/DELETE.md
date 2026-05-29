@@ -501,12 +501,25 @@ Two points connect this to the generic machinery:
   loose geometry because every vert that could have been left loose was itself
   seeded.
 - **Non-manifold hub vert.** A vert shared by three or more faces (e.g. the apex
-  of a fan or the shared corner of a bowtie): all faces and edges meeting at the
-  hub die in the cascade. Killing the bowtie's shared corner removes *both*
-  triangles, all their edges, and the corner, leaving the four non-shared corner
-  verts as isolated loose points (none were seeded). The non-manifold valence of
-  the seed vert does not change the rule — every incident edge is on its disk and
-  every such edge takes its faces down.
+  of a fan or the shared corner of a bowtie): every edge *on the hub's own disk*
+  dies, and each such edge takes the faces on its radial cycle down with it. The
+  cascade reaches only the hub's disk edges, not every edge of every face that
+  touched the hub. Take the bowtie of two triangles `{0,1,2}` and `{2,3,4}`
+  sharing only the hub vert `2`. The hub's disk holds exactly four edges —
+  `{0,2}`, `{1,2}`, `{2,3}`, `{2,4}` — so vert-kill removes those four edges and,
+  with them, *both* triangles (each triangle has two of its three edges on the
+  hub's disk), plus the hub itself. The two triangle edges that do *not* touch the
+  hub — `{0,1}` and `{3,4}` — are not on the hub's disk, so they **survive as wire
+  edges**. The four non-shared corner verts `0`, `1`, `3`, `4` survive too (none
+  were seeded), each kept alive as an endpoint of a surviving wire edge: `0` and
+  `1` remain joined by wire `{0,1}`, and `3` and `4` by wire `{3,4}`. The corners
+  are therefore left **pairwise-joined by surviving wire**, not as four isolated
+  loose points — exactly the §6.2 loose-neighbour-survives rule, since each corner
+  still anchors an edge that was never on the hub's disk. The net change is
+  −1 V (the hub), −4 E (the four disk edges), −2 F (both triangles), leaving
+  **4 V, 2 E, 0 F**. The non-manifold valence of the seed vert does not change the
+  rule — the cascade is governed by the hub's disk, and edges off that disk are
+  spared.
 
 ### 6.5 Contrast with the edges context
 
