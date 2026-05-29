@@ -333,7 +333,7 @@ and corners too.
 This pairing is the operator's purest expression of the conditional-downward-
 cascade decision: **faces** and **faces-only** take the *same* seed and differ
 *only* in whether §4.3's mark/unmark/sweep of the boundary runs. They are the
-natural A/B pair to pin (see §7).
+natural A/B pair to pin (see §8).
 
 ### 5.2 faces-keep-edges
 
@@ -372,15 +372,164 @@ surviving edge at all are still removed (the carve-out is about *edges* already
 on the boundary, not about loose verts).
 
 This mode is documented here for completeness of the taxonomy; the scaffolds in
-§7 target **faces** and **faces-only**, which are the pair dissolve-faces and the
-broader cleanup machinery actually depend on. faces-keep-edges, the three
-seed-by-lower-dimension contexts (**verts**, **edges**, **edges+faces**), and
+§8 target **faces** and **faces-only**, which are the pair dissolve-faces and the
+broader cleanup machinery actually depend on. faces-keep-edges, two of the three
+seed-by-lower-dimension contexts (**edges**, **edges+faces**), and
 **tagged-only** are left as documented-but-unscaffolded rows in the parity matrix
-until a caller needs them.
+until a caller needs them. The third seed-by-lower-dimension context — **verts**
+— is the subject of §6.
 
 ---
 
-## 6. Why delete has no merge step (contrast with dissolve)
+## 6. The **verts** context
+
+This is the headline seed-by-lower-dimension mode, and the simplest context in
+the whole taxonomy: it has no mark logic of its own at all. Its contract:
+
+> Kill every seeded vert. As a consequence — entirely via the kernel vert-kill's
+> upward cascade (§3) — every edge incident to a seeded vert and every face using
+> any of those edges dies with it. Nothing incident to a seeded vert survives.
+> Geometry that does not touch any seeded vert is untouched.
+
+Where the **faces** context (§4) has to *decide* which lower-dimensional elements
+to also remove (the conditional downward cascade, with its mark/unmark passes),
+the **verts** context decides nothing. It seeds verts and lets the kernel's
+upward cascade — which is *unconditional* — do the entire job. This is the
+mirror image of **faces-only** (§5.1): faces-only is "kill the seed, cascade
+nothing"; verts is "kill the seed, cascade everything upward".
+
+### 6.1 Preconditions
+
+- `geom` contains verts. Edges and faces in `geom` are ignored by this context —
+  only the verts drive the kill.
+- No requirement on manifoldness, connectivity, valence, or selection state. A
+  seed of one isolated vert, an interior manifold vert, a boundary vert, a
+  non-manifold hub, or a scattered set across the mesh are all valid; each seed
+  vert is processed by the same single rule (kill it, let the cascade run).
+
+### 6.2 Postcondition / invariant
+
+After the operator:
+
+- Every seeded vert is gone.
+- Every edge that had a seeded vert as **either** endpoint is gone. (An edge
+  cannot outlive an endpoint — see the §3 edge-kill / vert-kill cascade.)
+- Every face that used **any** of those now-dead edges is gone. Equivalently: a
+  face dies iff at least one of its corners was a seeded vert.
+- No vert *not* in the seed is killed — **even a vert left completely loose by
+  the cascade survives.** The verts context kills only the verts it was handed.
+  A neighbour vert whose every incident edge died (because the edge's *other*
+  endpoint was seeded) is left standing as an isolated point; the context does
+  not chase the cascade downward to sweep it up. This is the sharpest contrast
+  with the **edges** context (§2), which *does* sweep up endpoints left loose by
+  the kill in a follow-on loose-endpoint sweep, and with the **faces** context,
+  which sweeps up any vert left with no surviving edge.
+
+The asymmetry in that last bullet is the one genuinely surprising property of the
+verts context and the thing the scaffolds in §8.x pin: the kill propagates
+*upward* without bound (every edge and face that touched a seed vert dies) but
+never propagates *downward* to a non-seed vert, no matter how isolated the
+cascade leaves it.
+
+### 6.3 The mark algorithm
+
+There is effectively no algorithm beyond "mark the seed, sweep the verts". In
+the mark/sweep framing of §3.1:
+
+```rust
+// Phase 1 — mark: the seed verts, and nothing else. (No downward marking
+// of edges/faces is needed: the kernel vert-kill cascades upward on its
+// own during the sweep.)
+for v in seed_verts {
+    mark(v);
+}
+
+// Phase 2 — sweep: kill every marked vert. Each vert-kill (§3) first
+// kills every edge on the vert's disk (each of which first kills every
+// face on its radial cycle), then frees the vert. So the single vert
+// sweep performs all the edge and face kills implicitly.
+for v in mesh.verts_kill_safe() {
+    if marked(v) { vert_kill(v); }
+}
+```
+
+Two points connect this to the generic machinery:
+
+- **No separate face or edge sweep is written.** Compare §4.3, where the faces
+  context runs an explicit `face_kill` sweep, then an `edge_kill` sweep, then a
+  `vert_kill` sweep, precisely because face-kill does *not* cascade and so each
+  doomed lower element must be killed by name. Here the *single* vert sweep
+  subsumes all three: by the time a marked vert is freed, its edges and their
+  faces are already gone, killed by the same `vert_kill` call. The §3.1
+  face→edge→vert ordering invariant is still respected, but it is enforced
+  *inside* each `vert_kill` rather than across three top-level sweeps.
+- **The sweep must still be kill-safe.** The vert sweep walks the whole mesh vert
+  list while killing verts, and a single `vert_kill` can free *other* verts'
+  edges (never other verts themselves, though). Capturing the next vert before
+  killing the current one, and re-testing the mark bit, keeps the sweep correct —
+  the same generic mutate-during-iteration requirement noted in §3.1.
+
+### 6.4 Edge cases
+
+- **Interior manifold vert.** A 4-valence interior grid vert: vert-kill removes
+  its four disk edges, and each edge-kill removes the (up to two) faces on its
+  radial cycle. For a regular interior grid vert all four surrounding faces die,
+  the four spoke edges die, and the eight *outer* verts of those faces survive —
+  several of them now with fewer incident edges, none of them killed. The result
+  is a 2×2-face square hole (two faces wide and two faces tall — the four faces
+  that met at the seed vert), ringed by surviving verts and the edges between
+  them that did *not* touch the seed vert.
+- **Boundary vert.** A vert on the mesh boundary (some incident edges are
+  radial-1 or wire): every incident edge still dies (each is on the vert's disk),
+  and every face on those edges dies. A boundary vert simply has fewer faces to
+  cascade into than an interior one; the rule is unchanged.
+- **Vert anchoring a wire edge.** A seeded vert that is an endpoint of a wire edge
+  (a face-less edge): the wire edge is on the vert's disk, so vert-kill removes it
+  too. The wire edge's *other* endpoint survives (it was not seeded) and is left
+  loose if it had no other edge. So deleting a vert that anchors a wire drops the
+  wire but spares the wire's far endpoint as an isolated point — the §6.2
+  "loose-vert survives" rule in miniature.
+- **Deleting one corner of a face.** Seeding a single corner vert of an otherwise
+  untouched face kills the *whole face* (the face used two edges incident to that
+  corner; both die, so the face dies), plus those two edges, plus the seed vert.
+  The face's other corners survive, as do the face's edges that did not touch the
+  seed corner — those become wire/boundary edges of whatever remains. This is the
+  upward cascade reaching a face through just one of its corners.
+- **Deleting every vert of a face.** Seeding all corners of a face (or all verts
+  of the whole mesh) removes the face, all its edges, and all its verts — the
+  mesh, or that connected piece of it, is erased entirely. There is no surviving
+  loose geometry because every vert that could have been left loose was itself
+  seeded.
+- **Non-manifold hub vert.** A vert shared by three or more faces (e.g. the apex
+  of a fan or the shared corner of a bowtie): all faces and edges meeting at the
+  hub die in the cascade. Killing the bowtie's shared corner removes *both*
+  triangles, all their edges, and the corner, leaving the four non-shared corner
+  verts as isolated loose points (none were seeded). The non-manifold valence of
+  the seed vert does not change the rule — every incident edge is on its disk and
+  every such edge takes its faces down.
+
+### 6.5 Contrast with the edges context
+
+The verts context is often confused with the **edges** context (§2) because both
+seed-by-lower-dimension and both lean on the upward cascade. The difference is
+entirely in the *downward* direction:
+
+| | seeds | upward cascade | downward sweep of left-loose verts |
+|---|---|---|---|
+| **verts** | verts | edges + faces (unconditional) | **none** — loose neighbour verts survive |
+| **edges** | edges | faces (unconditional) | yes — endpoints left with no remaining edge are swept up by the edges-context loose-endpoint sweep |
+
+So deleting the two endpoints of an edge with the **verts** context, versus
+deleting that edge with the **edges** context, can leave different residue: the
+verts context removes exactly those two verts and everything above them; the
+edges context removes the edge, its faces, and then *also* any third-party vert
+the edge solely anchored. The scaffolds pin the verts-context behaviour directly;
+the edges-context rows remain documented-but-unscaffolded until a caller needs
+them.
+
+---
+
+## 7. Why delete has no merge step (contrast with dissolve)
 
 It is worth stating explicitly, because the operator name invites the confusion:
 **delete is not a dissolve.** Dissolve-faces takes a region and produces a single
@@ -402,7 +551,7 @@ merged perimeter survives the cleanup delete untouched.
 
 ---
 
-## 7. Per-region outcome summary
+## 8. Per-region outcome summary
 
 For a seed of `n` faces forming a single connected patch, partition the patch's
 boundary edges into two classes: `b` **shared** boundary edges (each still on at
@@ -451,7 +600,7 @@ is the contrast-pair shape the parity matrix calls for.
 
 ---
 
-## 8. Complexity
+## 9. Complexity
 
 Both face-seeded modes are linear in the mesh size touched. **faces-only** is one
 kill-safe face sweep: O(F). **faces** is three mesh-wide mark passes (O(V + E +
@@ -462,7 +611,7 @@ operators, which is part of why it is the cleanup primitive of choice.
 
 ---
 
-## 9. Inverse
+## 10. Inverse
 
 Delete has no inverse in the Euler-operator sense — it destroys information
 (killed elements and their attributes are gone). The closest practical inverse is
