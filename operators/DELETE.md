@@ -732,7 +732,221 @@ contrast on the loose-endpoint axis.
 
 ---
 
-## 8. Why delete has no merge step (contrast with dissolve)
+## 8. The **tagged-only** context
+
+This is the seventh and most distinctive mode, and the only one that takes a
+genuinely **mixed-type seed** — verts, edges, and faces all tagged together in
+the same `geom` buffer. It is also the only mode whose *stated intent* is to
+**cascade in neither direction**: kill exactly the seeded elements of each
+type, expand the kill set to nothing. The caller is presumed to have already
+computed the closure it wants removed and to hand the operator that closure
+whole. Its contract:
+
+> Kill exactly the seeded elements — every seeded face, every seeded edge, and
+> every seeded vert — and *intend* to touch nothing else. There is no
+> conditional downward cascade (as in **faces**), no loose-endpoint sweep (as
+> in **edges**), and no reliance on the kernel's upward cascade to find more
+> work (as in **verts**). Whatever the caller tagged is precisely the set the
+> mode aims to remove.
+
+The mode exists for callers that have *already* done the topological reasoning
+— a higher-level operator that has walked the mesh, decided exactly which
+verts, edges, and faces a transformation makes redundant, and tagged that whole
+set. Such a caller does not want the operator second-guessing it with a
+cascade; it wants a literal "remove these and only these" sweep.
+
+### 8.1 Preconditions
+
+- `geom` is a **mixed** element buffer: any combination of verts, edges, and
+  faces. Unlike every other context (where the seed's element type drives the
+  mode and off-type entries are ignored), tagged-only reads *all three* types
+  from the seed.
+- No requirement on manifoldness, connectivity, or selection state.
+- **The caller is responsible for closure.** See §8.3 — if the tag set is not a
+  topologically closed kill set, the kernel kill primitives' own upward cascade
+  (§3) will still fire during the sweep and remove untagged elements the caller
+  did not name. This mode's "no cascade" property is an *intent*, enforced by
+  the caller's choice of tags, not a guarantee the operator imposes on a
+  malformed tag set.
+
+### 8.2 Postcondition / invariant (for a closed tag set)
+
+When the caller's tag set *is* closed — i.e. no tagged vert is used by an
+untagged edge, and no tagged edge is used by an untagged face — the operator's
+result is exactly:
+
+- Every seeded face is gone.
+- Every seeded edge is gone.
+- Every seeded vert is gone.
+- **Nothing else is touched.** No untagged element of any type is removed; no
+  element is created.
+
+That is the whole contract for the well-formed case, and it is what makes
+tagged-only the literal-minded member of the family: the output mesh is the
+input mesh minus exactly the tagged set, with no inference.
+
+### 8.3 The mark algorithm and the closure-is-the-caller's-responsibility rule
+
+There is no mark *computation* — the seed already names every element to kill.
+The only structure is the sweep, and it obeys the same **face→edge→vert
+ordering invariant** (§3.1) as the other contexts:
+
+```rust
+// Phase 1 — mark: exactly the seeded elements, each by its own type.
+// No flushing down to sub-elements, no marking up to super-elements.
+for f in seed_faces { mark(f); }
+for e in seed_edges { mark(e); }
+for v in seed_verts { mark(v); }
+
+// Phase 2 — sweep, faces then edges then verts (the §3.1 invariant).
+for f in mesh.faces_kill_safe() { if marked(f) { face_kill(f); } }
+for e in mesh.edges_kill_safe() { if marked(e) { edge_kill(e); } }
+for v in mesh.verts_kill_safe() { if marked(v) { vert_kill(v); } }
+```
+
+The subtlety — and the one property a tagged-only implementer must get exactly
+right — is what happens when the tag set is **not** closed. The sweep uses the
+plain kernel kill primitives (`face_kill`, `edge_kill`, `vert_kill`), and those
+primitives **always** cascade upward (§3): killing an edge first kills every
+face on its radial cycle, and killing a vert first kills every edge on its disk
+(and their faces). The face→edge→vert sweep order makes each kill a *leaf* kill
+**only when the set is closed**; when it is not, the cascade reaches untagged
+elements:
+
+- **Tagged edge, untagged faces on it.** The face sweep runs first and kills
+  only *tagged* faces, so an untagged face on the edge's radial cycle survives
+  phase 1 of the sweep. Then the edge sweep reaches the tagged edge and
+  `edge_kill`s it — and `edge_kill` cascades up, killing that surviving
+  untagged face *anyway*. So a tagged edge effectively drags its untagged
+  faces down with it, exactly the **edges+faces**-context behaviour for that
+  one edge. The "no upward cascade" intent is violated because the caller's tag
+  set was not closed (it tagged an edge without tagging the faces that bound
+  it).
+- **Tagged vert, untagged edge on it.** The face and edge sweeps run first and
+  kill only tagged faces/edges, so an untagged edge on the vert's disk survives
+  to the vert sweep. Then `vert_kill` of the tagged vert cascades up, killing
+  that surviving untagged edge (and any faces on it) — exactly the
+  **verts**-context behaviour for that one vert. Again the cascade fires only
+  because the caller tagged a vert without tagging its edges.
+- **Tagged face, untagged edges/verts of it (the *benign* direction).** This is
+  the case the sweep order handles gracefully: a tagged face is killed by
+  `face_kill`, which does *not* cascade (§3), so its untagged boundary edges and
+  verts survive untouched. Tagging a face but not its boundary is therefore
+  safe — the face goes, the wire stays. This is the one direction in which an
+  "unclosed" tag set still behaves like the literal-removal intent, because the
+  missing elements are *below* the tagged one and face-kill never reaches
+  downward.
+
+The net rule to document for an implementer: **tagged-only kills the marked set
+with the plain kill primitives in face→edge→vert order, and performs no
+mark expansion of its own.** Closure is the caller's job; an unclosed tag set
+that tags a lower-dimensional element without its higher-dimensional users will
+still see those users removed by the kernel's upward cascade, while an unclosed
+set that tags a higher-dimensional element without its lower-dimensional
+sub-elements leaves those sub-elements standing. There is no loose-vert sweep
+and no `is_loose` guard — verts are killed iff tagged, full stop (contrast the
+**edges** context's §7.3 `is_loose` guard, which tagged-only does *not* use:
+the vert sweep here is the unconditional "kill every marked vert" variant).
+
+### 8.4 Worked example — same target, four contexts
+
+For the contrast to teach anything, the worked example must sit inside a mesh
+where the seeded region is genuinely *interior*: surrounded by faces that
+survive every context. A single quad as the whole mesh will not do — there the
+faces context simply erases everything and the four contexts collapse onto the
+same "nothing left" outcome, hiding the very distinction the table exists to
+show.
+
+Take `Fixture::grid_5x5_faces` (a 6×6 vert grid → 25 quads, vert `v = y·6 + x`)
+and the **interior 2×2 block** of faces `{6, 7, 11, 12}`. Those four faces meet
+at the single interior vert **14**, whose disk is exactly the four **cross-edges**
+`{8,14}`, `{13,14}`, `{14,15}`, `{14,20}` — each shared by two block faces and by
+*no* face outside the block. The block's other eight boundary edges are each
+shared with a surrounding grid face, so they (and the surrounding 21 faces) are
+the ring that survives in every context. The only geometry ever at risk is the
+block's four faces, its four cross-edges, and vert 14.
+
+Suppose a caller wants to remove exactly that: the four block faces, the four
+cross-edges, and the centre vert. The closed tag set is therefore:
+
+- the 4 block faces,
+- the 4 cross-edges,
+- the 1 centre vert (14).
+
+Under **tagged-only** with that closed set: the four faces are killed (each by
+`face_kill`, no cascade), the four cross-edges are killed (each `edge_kill` now
+finds an empty radial cycle, since its faces are already gone — a leaf kill), and
+vert 14 is killed (its disk now empty — a leaf kill). The block's eight boundary
+edges and their verts, and the 21 surrounding faces, are untouched (none tagged,
+and the surviving ring spares them under the keep-alive rules). Net:
+`−4 F, −4 E, −1 V`, leaving a hole bounded by the block's eight surviving boundary
+edges.
+
+The four contexts each *derive* that same outcome from a differently-typed,
+**minimal** seed:
+
+| Seed handed to the operator | Context | Result |
+|---|---|---|
+| centre vert 14 only | **verts** | `−4 F, −4 E, −1 V` — kernel upward cascade walks vert 14's disk, killing the four cross-edges and the four faces on them (§6.4 interior vert); the surrounding ring is untouched |
+| the 4 cross-edges only | **edges** | `−4 F, −4 E, −1 V` — cascade kills the four block faces; vert 14 then has an empty disk and is swept as loose (§7.3); the ring's boundary edges and verts survive |
+| the 4 block faces only | **faces** | `−4 F, −4 E, −1 V` — conditional downward cascade drops the four interior cross-edges (every face on each was seeded) and the now-loose centre vert 14; the eight boundary edges are each still on a surviving ring face's radial cycle, so the §4.2 keep-alive spares them (§4) |
+| centre vert + 4 cross-edges + 4 faces (closed set) | **tagged-only** | `−4 F, −4 E, −1 V` — literal removal, no inference |
+
+The faces row is the one that makes this fixture worth choosing over a single
+isolated patch: the conditional downward cascade removes the block's interior
+but the §4.2 keep-alive *halts* it at the ring, so the surrounding mesh stays.
+All four rows converge on `−4 F, −4 E, −1 V` — but only because the caller fed
+tagged-only the full closure that the other three contexts each *derive* from a
+smaller seed. The point of the table is the contrast in **what the caller must
+supply**: the cascading contexts expand a minimal seed of a single element type;
+tagged-only expands nothing and demands the whole mixed set up front.
+
+Now the *un*closed contrast, which is where tagged-only stops matching: tag only
+the centre vert 14 **and** only one block face under **tagged-only**. The single
+tagged face is killed by `face_kill` (no cascade) — its three untagged sibling
+block faces survive that step. Then the centre vert sweep runs: `vert_kill` of
+vert 14 cascades up its disk, killing all four cross-edges and *all four* block
+faces (the three untagged ones included). So the unclosed tagged-only seed
+`{vert 14, one face}` removes the same `−4 F, −4 E, −1 V` as the closed set — not
+because tagged-only expanded the seed, but because the kernel's upward cascade
+from the one tagged vert did. This is the §8.3 "tagged vert, untagged
+edges/faces" rule in action, and the precise behaviour an implementer must
+reproduce: tagged-only does not *protect* untagged elements from the kill
+primitives' cascade; it merely declines to *add* anything to the kill set on its
+own.
+
+The same "−4 F, −4 E, −1 V" algebra holds for *any* "centre vert with its disk
+edges and the faces around it" target, regardless of how much surrounding ring
+the mesh provides; the interior 2×2 block above is chosen only so the faces
+context has a ring to spare and the divergence stays visible. The A/B scaffolds
+for this mode exercise the identical principle on the smaller `grid_3x3` shape
+(its four quads, the four disk edges of that grid's centre vert, and the vert
+itself) — the same closed set and the same unclosed `{centre vert, one face}`
+cascade, just with no surviving ring around it, so its faces context would erase
+the whole mesh. The arithmetic of the *tagged-only* path is identical on both
+shapes; only the leftover wireframe (and what the other contexts would do)
+differs.
+
+### 8.5 Note for the loopmesh-side seed representation
+
+Every other delete context is driven by a single-type seed, and the
+implemented `delete` entry point accepts the seed via a trait with concrete
+impls for `&[FaceKey]`, `&[VertexKey]`, and `&[EdgeKey]` — one element type per
+call. **tagged-only is the one context whose seed is genuinely mixed**: a single
+buffer carrying verts, edges, and faces together. A future loopmesh
+implementation will therefore need a seed shape the current single-type trait
+impls cannot express — for example a struct or tuple of three key slices
+(`{ verts: &[VertexKey], edges: &[EdgeKey], faces: &[FaceKey] }`), or an enum
+element-key sequence — distinct from the single-slice seeds the other contexts
+use. This is flagged here so the eventual implementation cycle plans the mixed
+seed up front rather than discovering it mid-implementation; the A/B scaffold
+for this mode (see below) drives the BMesh side through a single mixed
+element-pointer buffer carrying all three element types together, which is the
+shape the loopmesh seed must be able to mirror.
+
+---
+
+## 9. Why delete has no merge step (contrast with dissolve)
 
 It is worth stating explicitly, because the operator name invites the confusion:
 **delete is not a dissolve.** Dissolve-faces takes a region and produces a single
@@ -754,7 +968,7 @@ merged perimeter survives the cleanup delete untouched.
 
 ---
 
-## 9. Per-region outcome summary
+## 10. Per-region outcome summary
 
 For a seed of `n` faces forming a single connected patch, partition the patch's
 boundary edges into two classes: `b` **shared** boundary edges (each still on at
@@ -803,7 +1017,7 @@ is the contrast-pair shape the parity matrix calls for.
 
 ---
 
-## 10. Complexity
+## 11. Complexity
 
 Both face-seeded modes are linear in the mesh size touched. **faces-only** is one
 kill-safe face sweep: O(F). **faces** is three mesh-wide mark passes (O(V + E +
@@ -814,7 +1028,7 @@ operators, which is part of why it is the cleanup primitive of choice.
 
 ---
 
-## 11. Inverse
+## 12. Inverse
 
 Delete has no inverse in the Euler-operator sense — it destroys information
 (killed elements and their attributes are gone). The closest practical inverse is
