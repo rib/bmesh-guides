@@ -25,9 +25,11 @@ it removes geometry the caller has decided is "too small to matter for
 downstream operations".
 
 Unlike its siblings, dissolve-degenerate **owns no surgery primitives
-of its own**: it composes existing operators (the `collapse` BMOP) and
-existing Euler operators (`BM_edge_split`, `BM_face_split`) to do its
-work. It is a *driver* that decides which collapses and splits to
+of its own**: it composes the higher-level `collapse` operator and the
+two Euler operators **split-edge-make-vert (SEMV)** and
+**split-face-make-edge (SFME)**
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1, §8.3)
+to do its work. It is a *driver* that decides which collapses and splits to
 schedule based on geometry, then delegates the actual mutation. The
 algorithm has two passes (§5, §6) and a single re-cleanup step (§7);
 both passes mark edges with the same transient flag, and the re-cleanup
@@ -111,9 +113,10 @@ canonical-comparison axes of [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md))
 because each pairwise collapse commutes with every other pairwise
 collapse on the same straight chain.
 
-For a near-collinear ear loop — a face corner where the two incident
-edges `l->prev->e` and `l->e` are *both* in the input set and the corner
-"sticks out" by less than `dist` — the §6 ear-clip surgery is more
+For a near-collinear ear loop — a face corner where the corner's two
+incident edges (the loop's previous edge around its face, and the loop's
+own edge) are *both* in the input set and the corner "sticks out" by
+less than `dist` — the §6 ear-clip surgery is more
 nuanced: depending on whether the two edges have the same length, the
 ear is collapsed by introducing a *joining edge* across the ear and
 flagging that joining edge for the next §7 cleanup pass. See §6 for
@@ -150,10 +153,11 @@ The operator runs three sequential phases over the input edge set:
 3. **§6 Ear-clip pass.** Iterate every edge of the mesh; for each
    *surviving* input edge with a non-empty radial cycle, walk the
    radial cycle and test each loop for the **ear condition** —
-   `l->prev->e` is also an input edge, neither is flagged for collapse,
-   and the corner `l->prev->v → l->v → l->next->v` sticks out by less
-   than `dist`. Apply the per-shape ear surgery (§6.2) and flag the
-   introduced joining edge for collapse.
+   the loop's previous edge around its face is also an input edge,
+   neither incident edge is flagged for collapse, and the corner formed
+   by the previous corner vertex, the corner vertex, and the next corner
+   vertex sticks out by less than `dist`. Apply the per-shape ear surgery
+   (§6.2) and flag the introduced joining edge for collapse.
 4. **§7 Second collapse batch.** If any edges were flagged in §6,
    invoke the `collapse` BMOP again on the flagged subset.
 
@@ -183,19 +187,24 @@ and faces have no role in the per-edge gating beyond their geometry
 ## 4. The collinearity-error metric
 
 The ear-clip pass §6 needs to decide whether a face corner is
-"sufficiently collinear" to clip. The corner is at loop `l`; the two
-incident edges of the corner are `l->prev->e` (from `l->prev->v` to
-`l->v`) and `l->e` (from `l->v` to `l->next->v`). The geometric
-question is: how far does the corner vert `l->v` deviate from the
-straight line through `l->prev->v` and `l->next->v`?
+"sufficiently collinear" to clip. The corner is described by a single
+loop: the **corner vertex** is the loop's vertex, the **incoming edge**
+is the loop's previous edge around its face (running from the previous
+corner vertex into the corner vertex), and the **outgoing edge** is the
+loop's own edge (running from the corner vertex out to the next corner
+vertex). The geometric question is: how far does the corner vertex
+deviate from the straight line through the previous corner vertex and
+the next corner vertex?
 
-The exact metric the operator uses, after normalising both direction
-vectors to unit length and reading their original lengths off the
-normalisation:
+The exact metric the operator uses is built by normalising both
+direction vectors to unit length and reading their original lengths off
+the normalisation. Let `prev_pos`, `corner_pos`, and `next_pos` be the
+positions of the previous corner vertex, the corner vertex, and the next
+corner vertex:
 
 ```
-  d_prev = l->prev->v.co - l->v.co     # vector pointing away from corner
-  d_next = l->next->v.co - l->v.co     # vector pointing away from corner
+  d_prev = prev_pos - corner_pos       # vector pointing away from corner
+  d_next = next_pos - corner_pos       # vector pointing away from corner
 
   len_prev = |d_prev|                  # length of the incoming edge
   len_next = |d_next|                  # length of the outgoing edge
@@ -208,8 +217,8 @@ normalisation:
 
 Geometrically, `|u_prev - u_next|` is the chord length between the two
 unit-vector tips on the unit sphere; multiplied by the shorter edge
-length, it approximates the perpendicular distance from the corner vert
-to the chord between the two neighbouring verts (the "sagitta" of the
+length, it approximates the perpendicular distance from the corner
+vertex to the chord between the two neighbouring verts (the "sagitta" of the
 corner triangle, in the small-angle limit).
 
 The corner is **clipped** when:
@@ -280,16 +289,18 @@ operator handles:
 The dissolve-degenerate operator always passes `uvs=true` — the
 customdata cleanup is part of the intended semantics, not a separate
 opt-in. Callers wanting topology-only collapse without customdata
-blending must use a different operator (e.g. raw `BM_edge_collapse`).
+blending must use a different operator (e.g. a bare edge-collapse Euler
+operator, JVKE — see
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.5).
 
 ### 5.3 Why one batched call
 
-Each individual collapse could be invoked as a single Euler operator
-(`BM_edge_collapse`) per edge. The batched `collapse` BMOP is used
+Each individual collapse could be invoked as a single edge-collapse
+Euler operator (JVKE) per edge. The batched `collapse` operator is used
 instead for three reasons:
 
-- **Single normals-update.** The `BMO_OPTYPE_FLAG_NORMALS_CALC` flag on
-  `collapse` schedules one normals refresh at the end of the call,
+- **Single normals-update.** The `collapse` operator defers normals
+  recalculation to a single pass after the whole operator completes,
   rather than the implicit refresh per pairwise collapse that the
   per-edge form would do.
 - **Chain handling.** The BMOP handles chains by re-resolving collapse
@@ -315,12 +326,14 @@ For each loop `l` in `e`'s radial cycle:
 - Skip if `l` is already loop-tested (the flag set by an earlier
   iteration on a sibling edge — see §5.1). Otherwise: mark it
   loop-tested.
-- Skip if `l->prev->e` is **not** in the input set. The ear-clip pass
-  requires both incident edges of the corner to be candidates; an
-  isolated input edge with non-input neighbours does not qualify even
-  if the corner happens to be collinear. This restricts the ear-clip
-  surgery to edge runs the caller has scoped together.
-- Skip if either `l->e` or `l->prev->e` is flagged for collapse from
+- Skip if the loop's previous edge around its face is **not** in the
+  input set. The ear-clip pass requires both incident edges of the
+  corner to be candidates; an isolated input edge with non-input
+  neighbours does not qualify even if the corner happens to be
+  collinear. This restricts the ear-clip surgery to edge runs the caller
+  has scoped together.
+- Skip if either the loop's own edge or the loop's previous edge is
+  flagged for collapse from
   §5. Those edges are about to be (re-)collapsed in §7; running the
   ear-clip on a corner whose edges are already going to disappear is
   wasted work and would interfere with §7's batched collapse.
@@ -340,50 +353,53 @@ The two incident edges are within `dist` of each other in length. The
 corner is a "symmetric" near-flat: the two neighbour verts are roughly
 equidistant from the corner. Two sub-sub-cases:
 
-- **Triangle face (`l->f->len == 3`).** The face is a triangle and
+- **Triangle face (side count is 3).** The face is a triangle and
   the ear is one of its three corners; clipping it would have to merge
-  the entire face into a degenerate edge. The operator flags
-  `l->next->e` (the edge *opposite* the corner — i.e. the third side
-  of the triangle, not one of the corner's incident edges) for
-  collapse. Collapsing the opposite side will pinch the triangle
-  closed, killing the face during the §7 batch.
+  the entire face into a degenerate edge. The operator flags the
+  loop's next edge around the face — the edge *opposite* the corner,
+  i.e. the third side of the triangle, not one of the corner's incident
+  edges — for collapse. Collapsing the opposite side will pinch the
+  triangle closed, killing the face during the §7 batch.
 
   Note this means a triangle face whose third edge was *not* in the
   input set is still collapsed via that edge, even though the §5 +
   §6 input-set check would otherwise spare it. The triangle case is
   the exception to the "input set scopes the work" principle of §3.
 
-- **Non-triangle face.** Split the face along the diagonal
-  `l->prev->v ↔ l->next->v` via `BM_face_split` (SFME, see
+- **Non-triangle face.** Split the face along the diagonal joining the
+  previous corner vertex to the next corner vertex via
+  split-face-make-edge (SFME, see
   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3),
-  creating a triangle on one side of the new diagonal (containing
-  `l->v` as its sole corner) and an `(n−1)`-gon on the other side.
-  Flag the new diagonal edge for collapse. The next §7 batch
+  creating a triangle on one side of the new diagonal (containing the
+  corner vertex as its sole corner) and an `(n−1)`-gon on the other
+  side. Flag the new diagonal edge for collapse. The next §7 batch
   collapses the diagonal, which pinches the triangle closed and
   eliminates the ear corner.
 
 #### 6.2.2 `len_prev < len_next` (incoming edge shorter)
 
 The corner is "asymmetric": the incoming edge is shorter than the
-outgoing edge by more than `dist`. The corner vert is much closer to
-`l->prev->v` than to `l->next->v`. The surgery:
+outgoing edge by more than `dist`. The corner vertex is much closer to
+the previous corner vertex than to the next corner vertex. The surgery:
 
-- Split the outgoing edge `l->e` at the fractional length
-  `len_prev / len_next` from `l->v` via `BM_edge_split` (SEMV, see
+- Split the outgoing edge at the fractional length
+  `len_prev / len_next` measured from the corner vertex, via
+  split-edge-make-vert (SEMV, see
   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.1).
-  The split inserts a new vert on `l->e` at the same distance from
-  `l->v` as `l->prev->v` is — i.e. it equalises the corner's two
-  incident edge lengths in the post-split topology.
-- The new vert is **the same vert that the next iteration will
-  identify as `l->next->v`** (the split is engineered so the new vert
+  The split inserts a new vert on the outgoing edge at the same distance
+  from the corner vertex as the previous corner vertex is — i.e. it
+  equalises the corner's two incident edge lengths in the post-split
+  topology.
+- The new vert becomes **the corner's next corner vertex for the
+  diagonal split that follows** (the split is engineered so the new vert
   lands at exactly the right position). Note this is an artefact of
   the position arithmetic: the new vert's position is
-  `l->v + (len_prev/len_next) * (l->next->v - l->v)`, which is the
-  same as `l->next->v` only when the corner is exactly collinear — in
-  general it is close but not exact.
-- Split the face along the diagonal `l->prev->v ↔ l->next->v` (with
-  `l->next->v` now being the newly-inserted vert). Flag the new
-  diagonal edge for collapse.
+  `corner_pos + (len_prev/len_next) * (next_pos - corner_pos)`, which
+  coincides with the original next corner vertex only when the corner is
+  exactly collinear — in general it is close but not exact.
+- Split the face along the diagonal joining the previous corner vertex
+  to the next corner vertex (with the next corner vertex now being the
+  newly-inserted vert). Flag the new diagonal edge for collapse.
 
 The two-step (edge-split then face-split) ensures that the diagonal
 the face-split inserts has both endpoints at the same distance from
@@ -394,13 +410,14 @@ straight edge replacing the ear.
 
 #### 6.2.3 `len_next < len_prev` (outgoing edge shorter)
 
-Symmetric to §6.2.2 but with the roles of `l->prev` and `l->next`
-swapped. The shorter side is the incoming edge:
+Symmetric to §6.2.2 but with the roles of the previous and next corner
+vertices swapped. The shorter side is the incoming edge:
 
-- Split the incoming edge `l->prev->e` at fractional length
-  `len_next / len_prev` from `l->v`.
-- Split the face along the diagonal `l->prev->v ↔ l->next->v` (with
-  `l->prev->v` now being the newly-inserted vert).
+- Split the incoming edge at fractional length `len_next / len_prev`
+  measured from the corner vertex.
+- Split the face along the diagonal joining the previous corner vertex
+  to the next corner vertex (with the previous corner vertex now being
+  the newly-inserted vert).
 - Flag the new diagonal edge for collapse.
 
 ### 6.3 Mid-walk state
@@ -411,7 +428,7 @@ loop on `e`, which lengthens `e`'s radial cycle by one. The operator
 handles this by **resetting the walk's start position** to `l_iter`
 (the current loop) after a successful ear surgery, so the
 `l_iter != l_first` termination condition does not fire on a stale
-`l_first` pointer.
+start loop.
 
 The loop-tested flag is set on `l_iter` *before* the geometry test, so
 even if the surgery introduces new loops on `e`, the walk does not
@@ -451,8 +468,9 @@ After §7 the operator returns. No further passes; no convergence loop.
 Cases worth calling out because they're easy to get wrong:
 
 - **Empty `edges` input.** The §5 input-flag check never fires (every
-  edge sees a `false` for the input-set test); the §6 walk's "is
-  `l->prev->e` in the input set" check also never fires. The operator
+  edge sees a `false` for the input-set test); the §6 walk's "is the
+  loop's previous edge in the input set" check also never fires. The
+  operator
   is a complete no-op. The mesh is unchanged even if it contains
   degeneracies.
 
@@ -512,8 +530,9 @@ Cases worth calling out because they're easy to get wrong:
 
 - **A near-collinear corner on an n-gon (`n ≥ 4`) where one corner
   edge is NOT in the input set.** §6 *does not* fire on this corner
-  (the §6.1 check rejects it because `l->prev->e` is not an input
-  edge). The corner survives even if it is geometrically clip-worthy.
+  (the §6.1 check rejects it because the loop's previous edge is not an
+  input edge). The corner survives even if it is geometrically
+  clip-worthy.
   The triangle carve-out above does not apply.
 
 - **A near-collinear corner that is *also* sub-tolerance on the
@@ -611,7 +630,7 @@ fn dissolve_degenerate(mesh: &mut Mesh, params: DissolveDegenerateParams) {
         let mut l_iter = l_first;
         loop {
             if is_loop_tested(mesh, l_iter) {
-                l_iter = radial_next(mesh, l_iter);
+                l_iter = radial_step(mesh, l_iter);
                 if l_iter == l_first { break; }
                 continue;
             }
@@ -631,7 +650,7 @@ fn dissolve_degenerate(mesh: &mut Mesh, params: DissolveDegenerateParams) {
                 }
             }
 
-            l_iter = radial_next(mesh, l_iter);
+            l_iter = radial_step(mesh, l_iter);
             if l_iter == l_first { break; }
         }
     }
@@ -674,25 +693,27 @@ fn apply_ear_surgery(mesh: &mut Mesh, l: LoopRef, dist: f32,
 }
 ```
 
-The Euler / BMOP inventory the algorithm uses (per
+The Euler-operator and higher-level-operator inventory the algorithm
+uses (per
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8):
 
-- **`collapse` BMOP** — the heart of both §5.3 and §7. Itself composed
-  of edge-collapse (JVKE — `BM_edge_collapse`) and degenerate-face
-  cleanup. The BMOP form is used for the batched, chain-aware
+- **`collapse` operator** — the heart of both §5.3 and §7. Itself
+  composed of the edge-collapse Euler operator (JVKE, §8.5) and
+  degenerate-face cleanup. The batched form is used for the chain-aware
   collapse.
-- **SEMV** (`BM_edge_split`) — for the asymmetric ear cases §6.2.2 and
-  §6.2.3 to equalise the corner's incident edge lengths before the
-  face-split.
-- **SFME** (`BM_face_split`) — for the non-triangle equal-length case
-  §6.2.1 and for the asymmetric cases §6.2.2/§6.2.3, to introduce the
-  diagonal that the §7 batch will collapse.
+- **split-edge-make-vert (SEMV, §8.1)** — for the asymmetric ear cases
+  §6.2.2 and §6.2.3 to equalise the corner's incident edge lengths
+  before the face-split.
+- **split-face-make-edge (SFME, §8.3)** — for the non-triangle
+  equal-length case §6.2.1 and for the asymmetric cases §6.2.2/§6.2.3,
+  to introduce the diagonal that the §7 batch will collapse.
 
-No JFKE (face-join), no JVKE direct (the operator does not call
-`BM_edge_collapse` directly; it goes through the `collapse` BMOP), and
-no fan-walk (cf. [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §3.1) appear
-in dissolve-degenerate. The operator is a thin driver layer over the
-`collapse` BMOP and two SE\*/SF\* Euler operators.
+No face-join (JFKE), no direct edge-collapse (the operator does not call
+the edge-collapse Euler operator directly; it goes through the
+`collapse` operator), and no fan-walk
+(cf. [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §3.1) appear in
+dissolve-degenerate. The operator is a thin driver layer over the
+`collapse` operator and the two SEMV/SFME Euler operators.
 
 ---
 
@@ -788,8 +809,9 @@ meshes are **isomorphic per
 - **Iteration order of the §6 ear-clip walk.** The walk visits radial
   cycles in edge order, then loops within a radial cycle in cycle
   order. The walk's outcome depends on whether the per-corner surgery
-  fires *first* on `l` or on `l->radial_next` (each may flag a
-  different diagonal). On well-behaved input the two outcomes converge
+  fires *first* on a loop or on the next loop reached by the radial step
+  (each may flag a different diagonal). On well-behaved input the two
+  outcomes converge
   in the §7 batch; on adversarial inputs (multiple overlapping ear
   candidates) the two outcomes may differ.
 - **Floating-point precision in the collinearity-error metric.** The
@@ -863,7 +885,7 @@ intent:
   machinery; adds `use_verts` + `angle_threshold` post-pass.
 - **[dissolve-faces](DISSOLVE_FACES.md)** — input is a face set;
   merge each topologically-connected island into one face. Drops the
-  fan walk; uses the many-input `BM_faces_join`.
+  fan walk; uses the many-input face-join (JFKE-family) primitive.
 - **[dissolve-limit](DISSOLVE_LIMIT.md)** — input is a vert + edge
   candidate set; greedily merge co-planar / collinear elements within
   an angle tolerance. First geometry-aware sibling; introduces the
