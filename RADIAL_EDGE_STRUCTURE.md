@@ -828,6 +828,57 @@ therefore part of the contract.
 *Split Face, Make Edge (SFME): a new diagonal edge divides one face into two;
 its two new loops form a radial pair.*
 
+#### 8.3.1 The edge-reuse variant
+
+Step 1 above creates a *fresh* edge between `v_a` and `v_b`. That is the
+default and the only behaviour most callers want, because the precondition
+"`l_a` and `l_b` are distinct loops of one face, not already adjacent" implies
+there is no perimeter edge between them. There is, however, a rarer
+configuration the same precondition permits: `v_a` and `v_b` may already be
+joined by an *interior* edge that does not lie on `face`'s loop cycle — for
+instance a wire edge (radial length 0) left behind by an earlier operation, or
+a diagonal belonging to some other face entirely. A naive split would then
+allocate a *second* edge with the same two endpoints, leaving a duplicate.
+
+To handle this, the SFME primitive accepts an optional **reuse flag** (BMesh
+threads it as the `no_double` argument, alongside an `example` edge to copy
+attributes from):
+
+```rust
+fn split_face_make_edge(
+    mesh: &mut Mesh,
+    face: FaceRef,
+    l_a: LoopRef,
+    l_b: LoopRef,
+    reuse_existing_edge: bool,   // when true, adopt an edge that already joins v_a–v_b
+) -> (FaceRef, EdgeRef);
+```
+
+When `reuse_existing_edge` is set, step 1 first looks up whether an edge
+between `v_a` and `v_b` already exists. If one does, that edge is **adopted**
+as the splitting edge (the two new loops are spliced onto its radial cycle)
+instead of a fresh edge being created; if none exists, the behaviour is
+identical to the default. The reuse path is what keeps the operation from
+manufacturing parallel duplicate edges.
+
+Reuse has a second-order consequence the caller must be ready for. Adopting a
+pre-existing edge can produce a **duplicate face** — a sub-face whose corner
+set coincides with a face already present in the mesh (the same outcome the
+triangulate operator can reach by its own edge-reuse route; see
+[`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) §9.4). SFME
+itself does **not** detect or remove such duplicates — that is left to the
+caller, which inspects the resulting sub-faces after the split and kills any
+that duplicate an existing face. The default (non-reuse) path can never create
+a duplicate face, so a caller that never sets the flag never needs the
+cleanup.
+
+This variant is still a single SFME call — no second Euler operator is
+involved. The reuse flag changes only *which* edge the split is built around
+(a fresh one versus an adopted one); the loop-cycle surgery, the `+1 F` delta,
+and the winding contract are exactly as in §8.3. The edge delta is `+1 E` on
+the fresh path and `0 E` on the reuse path, since an existing edge is adopted
+rather than created.
+
 ### 8.4 Join Face, Kill Edge (JFKE)
 
 **Purpose.** The inverse of SFME. Merge two faces that share an edge into one,

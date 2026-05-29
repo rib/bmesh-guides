@@ -205,6 +205,25 @@ its Euler-operator core:
     cases. The §5 cleanup of [`DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md)
     builds on the **faces** context.
 
+13. **[`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md)** — the
+    **connect-verts** operation: draw new edges between selected verts that
+    share a face, cutting each such face into pieces. The constructive
+    counterpart to the dissolve family — strictly additive in faces and
+    edges, never moving or removing a vertex. Vert-seeded like
+    dissolve-verts but opposite in effect. Covers the vert-seeded candidate
+    collection and exclude/output tagging; the per-face **anchor pairing**
+    rule (isolated-within-a-contiguous-run filter + consecutive-cycle
+    pairing that closes the loop, with adjacency suppression); the two
+    pre-cut filters (the default **optimal** shared-face-ownership filter
+    and the `check_degenerate` **legal** in-polygon filter); the split phase
+    with per-chord working-face re-resolution, `edge_exists` reuse, and
+    deferred duplicate-face cleanup; the `edges.out` set semantics; and the
+    full edge-case taxonomy (adjacent vs non-adjacent pairs, contiguous
+    runs, single tagged vert, triangles, cross-face and shared-face pairs,
+    non-manifold and degenerate inputs). Stands on the **face-split (SFME)**
+    primitive ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8)
+    that triangulate and dissolve's `use_face_split` pre-pass already use.
+
 Further per-operator chapters (bevel, subdivide, ...) will land here
 as the parity work uncovers a need for them.
 
