@@ -283,8 +283,14 @@ operator handles:
   killed and its remaining loops are cleaned up.
 - **UV / customdata preservation.** The `uvs=true` slot tells the
   `collapse` operator to also blend per-loop customdata at the
-  collapse site, using the same midpoint blend rule the topology uses
-  for vert positions.
+  collapse site. This blend is the `collapse_uvs` pass, fully specified
+  in [`COLLAPSE.md`](COLLAPSE.md) §6 (the canonical home): a per-layer
+  loop-data island flood (§6.2) followed by a per-component min/max
+  midpoint snap (§6.3). Note this is a *different* rule from the vertex
+  position centroid — the position merge uses the edge-endpoint-weighted
+  centroid of [`COLLAPSE.md`](COLLAPSE.md) §4.1, whereas the customdata
+  blend uses the bounding-box midpoint of the island's per-loop values,
+  which is not a weighted mean.
 
 The dissolve-degenerate operator always passes `uvs=true` — the
 customdata cleanup is part of the intended semantics, not a separate

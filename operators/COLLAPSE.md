@@ -141,11 +141,12 @@ centroid; the components do not interact.
 Collapse runs four phases:
 
 1. **Optional UV blend (§6).** If `uvs` is set, run the `collapse_uvs`
-   pass first: for every per-loop customdata layer that has an
-   interpolation rule, walk each connected *loop-data island* across the
-   input edges and snap every loop's value in that layer to the island's
-   centroid value. This happens *before* the topology surgery so the
-   loops still exist to be averaged.
+   pass first: for every per-loop customdata layer that satisfies the
+   has-math predicate (§6.1), walk each connected *loop-data island*
+   across the input edges (§6.2) and snap every loop's value in that
+   layer to the island's per-scalar-component min/max midpoint (§6.3 — the
+   centre of the value's bounding box, *not* a mean). This happens
+   *before* the topology surgery so the loops still exist to be blended.
 2. **Mark the input edges.** Flag every edge of the input set with
    a transient mark so the component flood (§5) can recognise them.
 3. **Per-component flood and survivor pick (§4, §5).** Iterate the
@@ -293,31 +294,30 @@ Properties of the flood worth stating precisely:
 
 ## 6. The `uvs` customdata blend
 
-When `uvs` is set, a companion pass runs *before* the topology surgery
-and blends per-loop customdata that carries an interpolation rule (UV
-layers, vertex-colour layers — any per-loop layer the customdata system
-marks as "has math"). Layers without an interpolation rule are left
-untouched.
+When `uvs` is set, a companion pass (`collapse_uvs`) runs *before* the
+topology surgery and blends per-loop customdata that carries an
+interpolation rule, so the loops that survive the weld already agree on
+their UV / colour values across the collapsed corner. It runs before the
+weld precisely because the loops it averages are about to be reaped or
+re-pointed — once weld-verts has rewritten the faces, the corners it
+would have read no longer exist as distinct loops.
 
-The blend is a **loop-data island** flood, structurally parallel to the
-vertex-shell flood of §5 but walking *loops* rather than verts: starting
-from a loop on an input edge, it gathers every loop connected to it
-across the marked edges within one customdata layer, computes the
-**midpoint of that island's value range** (the average of the
-per-island min and max for the layer), and snaps every loop in the
-island to that midpoint value.
+The pass has three pieces, each of which §6 must pin exactly: **which
+layers participate** (§6.1), **which loops form an island** (§6.2), and
+**what value the island snaps to** (§6.3). A worked numeric example
+follows in §6.4. The salient framing facts:
 
-The salient facts for a parity implementation:
-
-- The blend runs **per interpolating layer**, independently. Each UV
-  layer, each colour layer, blends within its own island flood.
+- The blend runs **per participating layer**, independently. Each UV
+  layer, each colour layer, gets its own island flood and its own snap;
+  layers never interact.
 - It runs **before** the weld, so the loops still exist. After the weld
   reaps loops at collapsed corners, the *surviving* loops already carry
   the blended value.
-- It is a **min/max midpoint**, not a true average of every loop value.
-  For a two-loop island this coincides with the average; for larger
-  islands it is the centre of the bounding range, which a parity
-  implementation must match rather than substituting a mean.
+- It is a **per-scalar-component min/max midpoint**, not a true average of
+  every loop value (§6.3). For a two-loop island this coincides with the
+  mean; for larger islands it is the centre of the value's bounding box,
+  which a parity implementation must match rather than substituting a
+  mean.
 - With `uvs` **clear**, none of this runs; the loop customdata that
   survives is whatever weld-verts copies through from the original
   loops unchanged ([`WELD_VERTS.md`](WELD_VERTS.md) §5.4).
@@ -325,7 +325,250 @@ The salient facts for a parity implementation:
 The dissolve-degenerate cleanup always passes `uvs = true`
 ([`DISSOLVE_DEGENERATE.md`](DISSOLVE_DEGENERATE.md) §5.2) because its
 intent is a clean post-cleanup mesh with coherent UVs; callers wanting a
-topology-only collapse leave `uvs` clear.
+topology-only collapse leave `uvs` clear. Dissolve-degenerate is the
+reason this section must be exact: its `collapse uvs=true` step (see
+[`DISSOLVE_DEGENERATE.md`](DISSOLVE_DEGENERATE.md) §5.2) shares this
+identical primitive, so the spec below is the single canonical home for
+both operators' UV blend.
+
+### 6.1 Which layers participate — the interpolating-layer predicate
+
+The pass iterates **every per-loop customdata layer** and runs the blend
+only on those that satisfy a single predicate, here called
+**has-math**. A layer is has-math iff its element type provides *all
+five* of these value operations:
+
+1. **equals** — a tolerant value-equality test between two values of the
+   layer (used by the island flood, §6.2).
+2. **add** — component-wise addition of one value into another.
+3. **multiply** — scaling a value by a scalar factor.
+4. **init-min-max** — seed a running min accumulator to `+∞` and a
+   running max accumulator to `−∞` (in practice a large sentinel such
+   as `±1e30` for floats, or the type's saturating extremes — `255`/`0`
+   per channel for an 8-bit colour).
+5. **do-min-max** — fold one value into the running (min, max)
+   accumulators component-wise.
+
+If a layer's type is missing *any* one of these five, it is **skipped**
+entirely — left byte-for-byte untouched by the pass. The predicate is a
+property of the *type*, not of the individual layer or its data, so an
+implementer can decide participation from the layer's type tag alone,
+with no inspection of the values.
+
+Concretely, for the per-loop layer types loopmesh must support, the
+predicate resolves as:
+
+| Per-loop layer type | Channels | Has-math? | In the blend? |
+|---|---|---|---|
+| **Float2** (modern UV) | 2 × f32 | yes | **yes** |
+| **Color** (float colour, RGBA) | 4 × f32 | yes | **yes** |
+| **Byte colour** (RGBA, 8-bit) | 4 × u8 | yes | **yes** |
+| Float3 (e.g. a 3-vector attribute) | 3 × f32 | **no** (has interp, but no equals / min-max) | no |
+| Float (scalar) | 1 × f32 | **no** (has interp, but no equals / min-max) | no |
+| legacy UV map (pre-Float2) | 2 × f32 | **no** (no math ops) | no |
+| Int / Int2 / Bool / String | — | no | no |
+
+Two non-obvious consequences worth stating, because a naive
+"interpolate every float layer" implementation gets them wrong:
+
+- **A scalar Float per-loop layer is NOT blended.** Even though it is
+  per-loop and numeric and *does* interpolate under face-split, its type
+  carries no equals/min-max operations, so it fails has-math and is
+  skipped. The blend is narrower than "every interpolating layer".
+- **A Float3 per-loop layer is NOT blended either**, for the same
+  reason — it has an interpolation rule but no equals/min-max, so it is
+  skipped. Only the four-channel colour and two-channel UV (and the
+  8-bit colour) types qualify.
+
+The early-out: if *no* per-loop layer is has-math, the whole pass
+returns immediately and the result is identical to `uvs = false`
+(see §7, "`uvs = true` on a mesh with no interpolating loop layers").
+
+> **Primitive loopmesh will need.** A per-layer-type predicate
+> `layer_participates_in_collapse_blend(type) -> bool` returning true
+> exactly for the three has-math per-loop types above, plus a
+> per-component min/max accumulator and snap for each (§6.3). Describe
+> them by type; do not gate on runtime values.
+
+### 6.2 Which loops form an island — the loop-data island flood
+
+The blend's island is **not** simply "every loop touching a marked
+edge". It is a flood with two gates — an **edge-mask** gate and a
+**value-equality** gate — and getting either wrong changes membership.
+
+**Seeding.** Iterate every loop of every face. A loop `l` seeds an
+island flood iff its own edge `l.edge` (the edge from `l.vert` to
+`l.next.vert`) is a **marked input edge**. Loops whose edge is not an
+input edge never seed (but may still be *pulled into* an island that a
+seed reaches — see below). Each loop is visited at most once across the
+whole pass (a global visited-set), so each island is flooded exactly
+once regardless of which of its loops is reached first.
+
+**Expansion step.** Pop a loop `l` from the flood frontier. If `l.edge`
+is *not* a marked input edge, `l` is a leaf: it contributes its value to
+the island (it was admitted by some earlier step) but expands no
+further. Otherwise `l.edge` is marked, and `l` expands from **both** of
+its edge's endpoints. For each **pivot** in `{ l, l.next }` (the loop at
+each end of `l.edge`):
+
+- Take `pivot.vert`, the pivot's vertex, and let `pivot_value` be the
+  pivot loop's value in this layer.
+- Walk **every loop `r` incident to `pivot.vert`** — the full fan of
+  loops around that vertex (its disk's worth of corners), in both
+  directions, across every face meeting there. This is an
+  *around-the-vertex* walk, not a single radial step across one edge.
+- For each candidate `r` not already visited, admit it to the island
+  **iff both gates pass**:
+  1. **Edge-mask gate.** If `r` sits at the *far* vertex of its own edge
+     relative to the pivot (i.e. `r.vert != pivot.vert`), then `r.edge`
+     must itself be a marked input edge. If `r` sits *at* the pivot
+     vertex (`r.vert == pivot.vert`), this gate is waived. (A boundary
+     refinement: a loop reachable only as the *previous* loop around a
+     boundary edge is also admitted when that previous edge is a marked
+     boundary input edge — this catches the winding-dependent case where
+     no loop's own `edge` field references the boundary edge from the
+     pivot's side.)
+  2. **Value-equality gate.** Let `r_value` be `r`'s value if
+     `r.vert == pivot.vert`, else the value of `r.next` (so the compared
+     corner always sits at the pivot vertex). Admit `r` **only if
+     `r_value` equals `pivot_value`** under the layer's tolerant
+     equals test (§6.1).
+
+Loops that pass both gates are pushed onto the frontier and join the
+island; the flood continues until the frontier drains.
+
+```
+   marked input edge e = {v0, v1}, • marks input edges.
+   Loops drawn as corners; layer values shown as letters.
+
+        f_a                         f_b              f_c
+     c0 ---- c1                  c1'---- c0'        d0 ---- d1
+      \      |                    |      /           |      |
+       \    [a] • e • [a]        [a] • e • [a]      [b]     |
+        \    |                    |      /           |      |
+         (v0)·····················(v1)··············(d1)
+
+   Seed: a loop whose edge is e.  Pivots: the two loops at v0 and v1.
+   Around v0 and v1, every loop whose corner value equals the pivot's
+   [a] joins the island; the corner at f_c carrying a different value [b]
+   does NOT join, even though it touches the same vertex (v1).
+```
+
+**Parallels and differences vs the §5 vertex-shell flood:**
+
+| | §5 vertex-shell flood | §6.2 loop-data island flood |
+|---|---|---|
+| Walks | edges (yields edges, collects verts) | loops (yields loops) |
+| Conducts across | marked input edges only | marked input edges only |
+| Extra gate | none (pure connectivity) | **value-equality** at the connecting corner |
+| Stops when | no more marked edges reachable | frontier drained: no unvisited equal-valued loop reachable across a marked edge |
+| Unit produced | one survivor + centroid per component | one snapped value per island |
+
+The decisive difference is the **value-equality gate**. The §5 flood is
+pure connectivity: a component is everything wired together through
+marked edges. The §6.2 island additionally requires that adjoining
+corners *already share* the layer's value — so a single collapsing
+vertex shell can host *several* islands within one layer (one per
+distinct pre-existing UV value at that corner), each snapped
+independently. This is why the blend is described as "per island" and
+not "per component": a UV seam crossing a collapsed edge keeps its two
+sides as two islands and blends them separately, preserving the seam.
+
+> **Primitive loopmesh will need.** A loop-island flood helper
+> parameterised by (a) the marked-edge mask, (b) the layer offset, and
+> (c) the layer's equals predicate, yielding the loops of one island
+> from a seed loop, with a global visited-set so each loop is emitted
+> once. Structurally it mirrors the §5 walk but emits loops and applies
+> the value-equality gate at each around-the-vertex step.
+
+### 6.3 What the island snaps to — the component-wise min/max midpoint
+
+Once an island's loops are gathered, every loop in it is snapped to a
+single value computed as the **component-wise midpoint of the island's
+value range**:
+
+```
+   for each scalar component k of the layer's value:
+       lo[k] = min over all island loops of loop.value[k]
+       hi[k] = max over all island loops of loop.value[k]
+       mid[k] = (lo[k] + hi[k]) / 2
+   then set every island loop's value to mid.
+```
+
+The min and max are taken **independently per scalar component**, not by
+any vector norm and not by picking a single "most central" loop. The
+result is the **centre of the value's axis-aligned bounding box**:
+
+- A **Float2 UV** value `(u, v)` snaps to
+  `( (min_u + max_u)/2 , (min_v + max_v)/2 )`. The u-midpoint and
+  v-midpoint are computed from independent u- and v-ranges; the result
+  is generally *not* any loop's original value and *not* the mean of the
+  values.
+- A **Color** value `(r, g, b, a)` snaps to the component-wise
+  bounding-box centre over all four channels independently.
+- A **byte colour** snaps the same way per channel; the running min/max
+  is over the integer channel values and the midpoint
+  `(lo + hi) / 2` is computed in the channel's arithmetic (the engine
+  accumulates in a wider type and writes back the rounded channel byte —
+  match the same rounding to stay bit-exact, but the
+  [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md) canonical comparison's
+  epsilon absorbs a ±1 channel difference if a parity implementation
+  rounds differently).
+
+Why min/max-midpoint and not a mean: the midpoint depends only on the
+two extreme values per component, so it is **insensitive to how many
+loops carry interior values** and to the order they were visited. A mean
+would shift toward whichever value is duplicated more. Matching the
+midpoint exactly is required for parity; substituting a mean diverges
+the moment an island has three or more loops with non-symmetric values.
+
+> **Primitive loopmesh will need.** For each has-math per-loop type, a
+> `(init_minmax, fold_minmax, midpoint)` triple operating component-wise:
+> seed `lo`/`hi` to the type's sentinels, fold every island value into
+> them, then write `mid = (lo + hi) * 0.5` per component. This is the
+> same shape as the "average-vert-facedata" min/max-midpoint used
+> elsewhere; collapse-uvs differs only in *which loops* it gathers
+> (§6.2's island) before snapping.
+
+### 6.4 Worked numeric example
+
+A three-loop island in one Float2 UV layer, with three distinct corner
+UVs gathered into the same island (all three corners already shared a
+value through the equality gate transitively — e.g. via a chain of
+marked edges each whose adjoining corners matched):
+
+```
+   island loops and their UVs:
+       l0 : (0.0, 0.2)
+       l1 : (0.4, 0.1)
+       l2 : (0.1, 0.9)
+
+   per-component min / max:
+       u: min = 0.0, max = 0.4   ->  mid_u = (0.0 + 0.4) / 2 = 0.20
+       v: min = 0.1, max = 0.9   ->  mid_v = (0.1 + 0.9) / 2 = 0.50
+
+   snapped value written to ALL THREE loops:
+       (0.20, 0.50)
+```
+
+Note the result `(0.20, 0.50)`:
+
+- is **not** any input loop's value;
+- is **not** the mean, which would be
+  `((0.0+0.4+0.1)/3, (0.2+0.1+0.9)/3) = (0.1667, 0.40)` — distinctly
+  different, because `l2`'s high v=0.9 and `l0`'s low u=0.0 are extremes
+  that the midpoint centres on but the mean dilutes;
+- couples the two components only through *which loops are extremal*:
+  the u-midpoint comes from `l0` (min) and `l1` (max), the v-midpoint
+  from `l1` (min) and `l2` (max) — each axis independent.
+
+A two-loop island degenerates to the mean of the two values (the
+midpoint of a two-point range is its mean), which is why the simplest
+shared-edge collapse (§9's `two_quads_shared_edge` UV pin) cannot
+distinguish midpoint from mean — the contrast only appears at three or
+more loops with non-symmetric values, as above. A parity test that wants
+to pin the *midpoint* contract specifically must use a 3+-loop island
+with values whose mean and bounding-box centre differ.
 
 ---
 
@@ -476,9 +719,10 @@ fn collapse(mesh: &mut Mesh, params: CollapseParams) {
 
 The Euler / BMOP inventory:
 
-- **`collapse_uvs`** (the §6 pass) — a loop-data island flood plus a
-  customdata min/max-midpoint snap. Runs only when `uvs` is set, only on
-  interpolating layers.
+- **`collapse_uvs`** (the §6 pass) — a loop-data island flood (§6.2)
+  plus a per-scalar-component customdata min/max-midpoint snap (§6.3). Runs only
+  when `uvs` is set, and only on has-math per-loop layers (§6.1 — Float2
+  UV, float Color, byte colour; scalar Float and Float3 are skipped).
 - **vertex-shell flood masked to the input set** (§5) — the one walk
   unique to collapse.
 - **weld-verts** ([`WELD_VERTS.md`](WELD_VERTS.md)) — the engine that
