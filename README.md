@@ -323,7 +323,28 @@ its Euler-operator core:
     [`DELETE.md`](operators/DELETE.md) (split deletes the originals;
     delete-the-clone is duplicate's inverse).
 
-Further per-operator chapters (bevel, subdivide, ...) will land here
+20. **[`SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md)** — the
+    **subdivide-edges** operation: BMesh's edge-driven, face-aware
+    refinement tool. Cuts every named edge into `cuts + 1` equal
+    segments (inserting midpoint verts via the split-edge-make-vert
+    Euler operator) and then **re-splits every touched face** by a
+    pattern keyed on **how many of that face's edges were cut**. Covers
+    the per-edge midpoint phase, the per-face pattern dispatch (the tri
+    1/2/3-edge and quad 1/2/3/4-edge re-split templates, with ASCII
+    diagrams), the rotation-matched start corner, the generic n-gon
+    fallback, the crack-free shared-edge behaviour, and the
+    linear-along-edge attribute interpolation at the new midpoints
+    (centroid blend at the four-edge quad's inner vert). Develops the
+    **core uniform single-cut** form (`cuts = 1`, no smooth, no fractal,
+    `STRAIGHT_CUT` corners) in full and surveys the deferred parameters
+    (`smooth` / `fractal` / `quad_corner_type` / `use_grid_fill` /
+    `use_single_edge` / `use_only_quads` / `use_sphere` / multi-cut).
+    Composes the split-edge-make-vert and split-face-make-edge Euler
+    operators ([`../RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)
+    §8); cross-links [`DUPLICATE.md`](operators/DUPLICATE.md) for the
+    verbatim per-fragment face-CD copy.
+
+Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
 ## License
