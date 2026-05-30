@@ -375,12 +375,17 @@ interior geometry:
 
 - `STRAIGHT_CUT` (default): connect `m01` → `m12` directly, cutting off
   the corner at `v1` as a triangle and leaving a pentagon. Detailed in
-  §5.2.1 (this is the only strategy the core implements).
-- `PATH`: connect `m01` → `m12` and `m12` → `v3` (or the symmetric path),
-  producing a chain of fragments. **Deferred** (§9.3).
-- `FAN`: connect both `m01` and `m12` to the far corner `v3`, fanning the
-  quad from `v3`. **Deferred** (§9.3).
-- `INNERVERT`: introduce an inner vert and fan to it. **Deferred** (§9.3).
+  §5.2.1. 1 quad → 2 fragments.
+- `PATH`: the `m01` → `m12` corner cut, plus a **chained second cut**
+  across the remaining pentagon (the `v0` → `v2` diagonal). Detailed in
+  §5.2.3. 1 quad → 3 fragments, no inner vert.
+- `FAN`: spoke **both** midpoints to the far corner `v3` (the corner
+  diagonally opposite the shared corner `v1`), fanning the quad from
+  `v3`. Detailed in §5.2.4. 1 quad → 3 fragments, no inner vert.
+- `INNERVERT`: the `m01` → `m12` corner cut, then introduce an **inner
+  vert** on that cut and spoke it to the far corner `v3`. Detailed in
+  §5.2.2. 1 quad → 3 fragments, and the only strategy that adds an inner
+  vert.
 
 The four strategies are listed above in *behavioural* order with the
 default first; do **not** read that as their integer order. The enum's
@@ -400,10 +405,21 @@ must use that mapping; the default core invocation passes `3`.
         (corner v1 cut off)       (fan to v3)
 ```
 
-Only `STRAIGHT_CUT` is part of the core (§5.2.1); the other three
-(`PATH`, `FAN`, `INNERVERT`) are surveyed in §9.3 and remain deferred —
-their interior-geometry algorithms are **not** distilled in
-implementable detail here this cycle.
+All four strategies share the same **shared corner `v1`** anchor (found
+by the §4.2 rotation matching the cut mask `{1,1,0,0}`) and the same far
+corner `v3` (the corner two steps from `v1`). They differ only in the
+interior geometry laid down once `m01`, `m12` exist. The element deltas
+over an isolated quad (4 V / 4 E / 1 F) are:
+
+| Strategy | Inner vert | Fragments | ΔV | ΔE | ΔF | V / E / F |
+|---|---|---|---|---|---|---|
+| `STRAIGHT_CUT` | no | tri + pentagon | +2 | +3 | +1 | 6 / 7 / 2 |
+| `PATH` | no | tri + quad + tri | +2 | +4 | +2 | 6 / 8 / 3 |
+| `FAN` | no | tri + quad + tri | +2 | +4 | +2 | 6 / 8 / 3 |
+| `INNERVERT` | yes (`c`) | 4-gon + quad + quad | +3 | +5 | +2 | 7 / 9 / 3 |
+
+`STRAIGHT_CUT` is detailed in §5.2.1, the three non-default strategies in
+§5.2.2 (`INNERVERT`), §5.2.3 (`PATH`), and §5.2.4 (`FAN`).
 
 #### 5.2.1 Adjacent edges, `STRAIGHT_CUT` (the default, implementable)
 
@@ -489,6 +505,173 @@ one corner is flanked by two cut edges), so unlike the symmetric
 opposite-edge mask there is no rotation tiebreak: both backends pick the
 same `v1` and produce congruent fragments. The §8 canonical comparison is
 tolerant of which fragment keeps the original face's identity.
+
+#### 5.2.2 Adjacent edges, `INNERVERT`
+
+The only adjacent-case strategy that adds a vertex *interior* to the
+quad. It begins exactly like `STRAIGHT_CUT` — one `m01` → `m12` cut
+across the shared corner — then drops an inner vert onto that fresh cut
+and spokes it outward.
+
+Setup. The same post-§3 hexagon as §5.2.1, loop cycle
+`v0 → m01 → v1 → m12 → v2 → v3`, shared corner `v1` between the two rim
+midpoints, far corner `v3` two steps from `v1`.
+
+Surgery, in order:
+
+1. **Corner cut.** Face-split `m01` → `m12`, the shared-corner diagonal.
+   This carves the corner triangle `{m01, v1, m12}` off the hexagon and
+   leaves the pentagon `{v0, m01, m12, v2, v3}` — identical to the
+   `STRAIGHT_CUT` intermediate.
+2. **Inner vert.** Insert a new vert `c` at the **midpoint of the
+   `m01–m12` cut** just laid down (a split-edge-make-vert on that fresh
+   interior edge — see
+   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8). Both
+   faces sharing the `m01–m12` edge see `c`: the corner triangle's edge
+   gains `c` as a flat (180°) rim corner, turning it into the 4-gon
+   `{m01, v1, m12, c}`; the pentagon's `m01–m12` side likewise gains `c`.
+3. **Spoke.** Face-split `c` → `v3`, the far corner. This splits the
+   pentagon along `c–v3` into two quads: `{v0, m01, c, v3}` and
+   `{v3, c, m12, v2}`.
+
+```
+   before (post-§3 hexagon):        after INNERVERT:
+
+   v3 ----------- v2                v3 --------- v2
+   |              |                 | \        / |
+   |              m12               |  \      /  |
+   |              |                 |   c----m12 |
+   |              |                 |  /     \   |
+   v0 -- m01 --- v1                 v0-m01----v1
+                                    (m01-m12 cut, inner vert c
+                                     at its midpoint, spoke c->v3)
+```
+
+Resulting faces — **three**, one of which holds the inner vert `c` on
+two of its sides:
+
+- A **4-gon** at the shared corner: ring `{m01, v1, m12, c}` (the only
+  fragment with `v1`; `c` is a flat corner on its `m01–m12` side, split
+  in two by the inner vert).
+- Two **quads** filling the rest: `{v0, m01, c, v3}` and
+  `{v3, c, m12, v2}`, meeting along the `c–v3` spoke.
+
+Element delta (isolated quad, `cuts = 1`): **+3 V / +5 E / +2 F** →
+**V 7 / E 9 / F 3**. The two §3 splits give `+2V / +2E`; the corner cut
+gives `+1E / +1F`; the inner-vert split of that cut gives `+1V / +1E`;
+the `c–v3` spoke gives `+1E / +1F`. INNERVERT is the **only** adjacent
+strategy with `ΔV = +3` — the extra vert is `c`.
+
+Attribute interpolation. The two rim midpoints follow the ordinary §7.2
+two-source-linear rule. The inner vert `c` is the §7.2 *two-source*
+blend of the `m01–m12` edge's endpoints at `t = 0.5` (i.e. the average
+of `m01` and `m12`) — **not** the polygon-wide centroid blend of §5.4's
+four-edge inner vert, because `c` is born from a single interior
+edge-split, not a face-wide fill. Each fragment inherits the original
+quad's per-face CD verbatim (§7.2 one-source copy); the new interior
+edges and their loops take copied/default attributes the way any
+face-split's new edge does.
+
+#### 5.2.3 Adjacent edges, `PATH`
+
+A two-cut chain with no inner vert. It lays the same `m01` → `m12`
+corner cut as `STRAIGHT_CUT`, then **chains a second cut across the
+remaining pentagon** to its far diagonal.
+
+Setup. Same post-§3 hexagon, shared corner `v1`, far corner `v3`.
+
+Surgery, in order:
+
+1. **Corner cut.** Face-split `m01` → `m12` — the shared-corner
+   diagonal, carving off the corner triangle `{m01, v1, m12}` and
+   leaving the pentagon `{v0, m01, m12, v2, v3}`.
+2. **Chained cut.** Face-split the pentagon along its `v0` → `v2`
+   diagonal (the two pentagon corners that are *not* `v3` and not on the
+   `m01–m12` side's far end). This splits the pentagon into the quad
+   `{v0, m01, m12, v2}` and the triangle `{v0, v2, v3}`.
+
+```
+   before (post-§3 hexagon):        after PATH:
+
+   v3 ----------- v2                v3 --------- v2
+   |              |                 |          /|
+   |              m12               |        /  m12
+   |              |                 |      /   \ |
+   |              |                 |    /      \|
+   v0 -- m01 --- v1                 v0--m01-----v1
+                                    (m01-m12 corner cut, then
+                                     v0→v2 chained second cut)
+```
+
+Resulting faces — **three**, no inner vert:
+
+- The corner **triangle** `{m01, v1, m12}` (holds `v1`).
+- A central **quad** `{v0, m01, m12, v2}` between the two cuts.
+- A far-corner **triangle** `{v0, v2, v3}` (holds `v3`, bounded by the
+  two uncut original edges `{v3,v0}` and `{v2,v3}`).
+
+Element delta (isolated quad, `cuts = 1`): **+2 V / +4 E / +2 F** →
+**V 6 / E 8 / F 3**. Two §3 splits (`+2V / +2E`), the corner cut
+(`+1E / +1F`), the chained cut (`+1E / +1F`). PATH and FAN share the
+same V/E/F triple but differ in fragment shape and in which corners the
+second cut touches.
+
+Attribute interpolation. Both rim midpoints follow the §7.2 two-source
+rule; there is no inner vert, so no face-wide blend arises. Each
+fragment copies the original quad's per-face CD (§7.2).
+
+#### 5.2.4 Adjacent edges, `FAN`
+
+A fan from the far corner, no inner vert. Rather than cut across the
+shared corner, FAN spokes **both** rim midpoints to the far corner `v3`.
+
+Setup. Same post-§3 hexagon, shared corner `v1`, far corner `v3` (two
+steps from `v1`).
+
+Surgery — two spokes, no shared-corner diagonal:
+
+1. **First spoke.** Face-split `m01` → `v3`. This carves the triangle
+   `{v3, v0, m01}` off the hexagon (the wedge between the far corner and
+   the first cut edge's outer half).
+2. **Second spoke.** Face-split `m12` → `v3`. This carves the triangle
+   `{v3, m12, v2}` off the remaining region (the wedge between the far
+   corner and the second cut edge's outer half).
+
+The region left between the two spokes is the quad `{v3, m01, v1, m12}`,
+which **contains the shared corner `v1`** — unlike `STRAIGHT_CUT` /
+`PATH` / `INNERVERT`, FAN never cuts across `v1`, so `v1` stays a real
+corner of a fragment.
+
+```
+   before (post-§3 hexagon):        after FAN:
+
+   v3 ----------- v2                v3 --------- v2
+   |              |                 |\  \__      |
+   |              m12               | \    \__  m12
+   |              |                 |  \      \_/|
+   |              |                 |   \      / |
+   v0 -- m01 --- v1                 v0--m01----v1
+                                    (spokes m01→v3 and m12→v3)
+```
+
+Resulting faces — **three**, no inner vert:
+
+- A **triangle** `{v3, v0, m01}` (bounded by the uncut edge `{v3,v0}`).
+- A central **quad** `{v3, m01, v1, m12}` (the only fragment holding the
+  shared corner `v1`).
+- A **triangle** `{v3, m12, v2}` (bounded by the uncut edge `{v2,v3}`).
+
+Element delta (isolated quad, `cuts = 1`): **+2 V / +4 E / +2 F** →
+**V 6 / E 8 / F 3**. Two §3 splits (`+2V / +2E`) plus the two spokes
+(each `+1E / +1F`). Same triple as PATH, distinct topology: FAN's two
+new edges both terminate at `v3` (a degree-4 fan hub), whereas PATH's
+two cuts chain `m01–m12` then `v0–v2`.
+
+Attribute interpolation. Both rim midpoints follow the §7.2 two-source
+rule; no inner vert, so no face-wide blend. Each fragment copies the
+original quad's per-face CD (§7.2). The far corner `v3` keeps its
+original attributes (it is an original corner, not a new vert) but
+becomes a degree-4 hub after the fan.
 
 ### 5.3 Quad, three edges cut
 
@@ -831,11 +1014,20 @@ that configuration. What remains deferred here:
   that *declines* the adjacent case (inserting the two midpoints but
   laying no cut) diverges from BMesh at default params.
 - **`quad_corner_type` non-default strategies** (`INNERVERT` / `PATH` /
-  `FAN`) for the quad-two-adjacent case (§5.2) remain **deferred**. Each
-  lays down distinct interior geometry — `PATH` chains a second cut to a
-  far corner, `FAN` spokes both midpoints to `v3`, `INNERVERT` introduces
-  an inner vert — and none is distilled into implementable detail here.
-  They are tracked as a separate parity row and surveyed only.
+  `FAN`) for the quad-two-adjacent case are now **fully distilled** in
+  §5.2.2 (`INNERVERT`), §5.2.3 (`PATH`), and §5.2.4 (`FAN`) — each with
+  its surgery order, fragment rings, and V/E/F deltas (INNERVERT
+  V 7 / E 9 / F 3 with an inner vert; PATH and FAN both V 6 / E 8 / F 3
+  with no inner vert). They share the §5.2.1 shared-corner anchor and the
+  far corner `v3`, differing only in interior geometry: `PATH` chains the
+  corner cut with a `v0–v2` second cut, `FAN` spokes both midpoints to
+  `v3`, `INNERVERT` drops a vert on the corner cut and spokes it to `v3`.
+  Each is pinned by a runnable self-test scaffold in
+  `bmesh-compat-tests/tests/op_subdivide_edges.rs`
+  (`subdivide_edges_quad_two_adjacent_edges_innervert` / `_path` / `_fan`)
+  driving the BMesh BMOP with the strategy's `quad_corner_type` integer;
+  the loopmesh dispatch for these strategies (and a `SubdivideParams`
+  corner-type setter) is the remaining implementation work.
 - **`use_only_quads`** — restricts the per-face re-split to quad faces,
   skipping triangles and n-gons; used by loop-cut. **Specified at
   `cuts = 1` below; the multi-cut interaction is deferred to §9.5.**
