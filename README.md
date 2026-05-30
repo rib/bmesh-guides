@@ -368,6 +368,27 @@ its Euler-operator core:
     own — the active-face re-point through duplicate's `face_map` is the only
     split-specific surgery beyond the two halves.
 
+22. **[`MIRROR.md`](operators/MIRROR.md)** — the **mirror** operation: reflect a
+    selection across a plane and weld the reflected copy back onto the original at
+    the seam. A thin composition — **mirror = duplicate the selection
+    ([`DUPLICATE.md`](operators/DUPLICATE.md)), reflect the clone across the
+    mirror plane (a determinant-−1 transform that also flips the clone faces'
+    winding so normals stay outward), optionally mirror the cloned UVs, then weld
+    ([`WELD_VERTS.md`](operators/WELD_VERTS.md)) each clone whose original lies
+    within `merge_dist` of the plane onto that original**. Covers the parameter
+    surface (`geom`, `matrix`, `merge_dist`, `axis`, `mirror_u` / `mirror_v` /
+    `mirror_udim`, `use_shapekey`); the reflection transform and the winding flip
+    it induces (§3); the seam test that builds the weld map (clone → original,
+    keyed on the original's mirror-space axis coordinate, §4); the UV-mirror flags
+    — the one attribute axis mirror flips rather than copies verbatim (§5); the
+    element-count deltas and the welded-strip worked example (§2); and the
+    edge-case / A/B contrast taxonomy (welded vs disconnected `merge_dist`,
+    winding-via-normals, UV fires-vs-verbatim). Adds **no Euler operator** of its
+    own; cross-links [`DUPLICATE.md`](operators/DUPLICATE.md) for the clone half,
+    [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the seam merge, and
+    [`FIND_DOUBLES.md`](operators/FIND_DOUBLES.md) for the proximity-merge sibling
+    whose clustering the seam test replaces.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
