@@ -300,6 +300,29 @@ its Euler-operator core:
     [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the inherited surgery and
     [`POINTMERGE.md`](operators/POINTMERGE.md) for the forced-merge sibling.
 
+19. **[`DUPLICATE.md`](operators/DUPLICATE.md)** — the **duplicate**
+    operation: BMesh's foundational geometry-cloning primitive. Takes a
+    mixed selection (verts ∪ edges ∪ faces in one buffer) and produces a
+    topologically disjoint, geometrically coincident, attribute-identical
+    copy of the selection's **closure** in place, leaving the originals
+    untouched. The clone half of split / mirror / symmetrize / spin.
+    Covers the three-pass element-kind routing and the shared vert/edge
+    **ledger** that copies each closure element exactly once (a face
+    implies its edges and verts; an edge implies its endpoints); the
+    verbatim per-element customdata copy (never interpolation — each clone
+    has exactly one source); the seven output slots (`geom_orig.out` /
+    `geom.out` plus the bidirectional `vert_map` / `edge_map` / `face_map`
+    and the filtered `boundary_map` — frontier edges with in-selection
+    radial count < 2 — and `isovert_map` — selected verts with no selected
+    incidence); the `use_edge_flip_from_face` winding hygiene for the
+    duplicate-then-extrude composition; and the full edge-case taxonomy
+    (loose verts, wire edges, partial-endpoint selection, un-named face
+    sub-elements, shared and non-adjacent face pairs, non-manifold seed
+    edges, the cross-mesh `dest` remap). Adds no Euler operator — pure
+    element create + customdata copy. Cross-links
+    [`DELETE.md`](operators/DELETE.md) (split deletes the originals;
+    delete-the-clone is duplicate's inverse).
+
 Further per-operator chapters (bevel, subdivide, ...) will land here
 as the parity work uncovers a need for them.
 

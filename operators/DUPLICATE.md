@@ -1,0 +1,547 @@
+# Duplicate
+
+This document describes the **duplicate** operation: BMesh's foundational
+geometry-cloning primitive. Duplicate takes a selection — any mixture of
+vertices, edges, and faces named in a single buffer — and produces a fresh,
+**topologically disjoint copy** of that selection *in place*, sharing nothing
+with the originals. The originals are left entirely untouched. Every cloned
+element carries a verbatim copy of its source's customdata, and the operator
+hands back a family of correspondence maps that let a caller relate each new
+element to the original it came from (and vice versa).
+
+Duplicate is a low-glamour but structurally load-bearing operator. It does no
+geometric surgery of its own — no splitting, no merging, no offsetting — yet it
+is the clone half of several higher-level tools. **Split** is duplicate followed
+by a delete of the originals; **spin** chains duplicate (or extrude) around an
+axis; **mirror** and **symmetrize** duplicate a selection, reflect the copy, and
+weld it back at the seam. So getting duplicate's element-routing, its
+copy-once-per-shared-element discipline, and its correspondence maps exactly
+right matters well beyond duplicate's own callers.
+
+The operator's one real subtlety is **closure**: a face named in the selection
+implies its edges and verts whether or not the caller also named them, and an
+edge implies its endpoints. Duplicate walks that implied closure and copies each
+implied element exactly once, no matter how many selected elements reach it.
+Everything else — the maps, the customdata copy, the edge cases — follows from
+that closure walk plus a per-element "have I already copied this?" ledger.
+
+For the customdata copy machinery this operator leans on (a verbatim
+per-element attribute copy, *not* an interpolation), see
+[`../BMESH.md`](../BMESH.md) §10 and the `BM_elem_attrs_copy` anchor in
+[`../BMESH_API.md`](../BMESH_API.md) §11. Unlike the dissolve / poke / inset
+family, duplicate never *interpolates* — each clone is a byte-for-byte
+attribute copy of its source, because each clone has exactly one source.
+
+---
+
+## 1. Parameters
+
+Duplicate takes a single mixed-type input buffer and three flags:
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The seed selection. Each entry is read by its element kind and routed per §3. A face implies its edges and verts (its **closure**); an edge implies its endpoints. The caller need not name the implied lower elements — duplicate walks the closure itself. |
+| `dest` | mesh pointer | none (same mesh) | Optional destination mesh. When null, the copy lands in the *same* mesh as the source (the in-place case, which is the one this document develops in full and the one every loopmesh consumer needs). When set, the copy lands in a *different* mesh; see §8.5. |
+| `use_select_history` | bool | `false` | When set, the source mesh's ordered selection history is remapped onto the clones so the copy inherits the same "most recently selected" ordering. A selection-model convenience; it does not change which elements are copied or their topology. Only meaningful in the same-mesh case. |
+| `use_edge_flip_from_face` | bool | `false` | When set, a cloned **boundary** edge whose source edge's sole face traverses it "start-first" has its endpoint order swapped, so that a later operator (extrude in particular) building a wall off the clone gets a consistent winding. A normals-hygiene knob for the duplicate-then-extrude composition; see §7. It touches only the *internal endpoint order* of cloned boundary edges, never their incidence. |
+
+Duplicate emits a rich set of output slots — far more than most operators,
+because its job is partly to *report the correspondence* between source and
+copy:
+
+| Output | Type | Contents |
+|---|---|---|
+| `geom_orig.out` | mixed element set | A verbatim copy of the input `geom` buffer — the **original** elements, echoed back so a caller that consumed the input slot can still find the sources. No new elements; just the input re-exposed. |
+| `geom.out` | mixed element set | The **new** elements — every cloned vert, edge, and face. This is the headline output: "the duplicate". |
+| `vert_map.out` | element→element map | A **bidirectional** vert correspondence: each entry maps a source vert to its clone *and* the clone back to its source (both directions are inserted). See §5. |
+| `edge_map.out` | element→element map | The same, bidirectional, for edges. |
+| `face_map.out` | element→element map | The same, bidirectional, for faces. |
+| `boundary_map.out` | edge→edge map | The subset of `edge_map` for edges that are **boundary relative to the selection** — a cloned edge fewer than two of whose source faces are in the selection. This is the "seam" map a stitching consumer (split, mirror) uses to find where the copy meets the original. See §6. |
+| `isovert_map.out` | vert→vert map | The subset of `vert_map` for **isolated** seed verts — verts named in the selection that touch *no* selected edge and *no* selected face, so their clone is a free-floating point. See §6.2. |
+
+The three per-kind maps are bidirectional by construction (the operator inserts
+both `src → dst` and `dst → src` for every element it copies). The
+`boundary_map` and `isovert_map` are *uni*directional `src → dst` subsets,
+filtered by the selection-relative classification of §6.
+
+There is no boolean to disable the customdata copy — the copy always happens,
+verbatim, on every cloned element. There is no "copy-loose-only" or
+"faces-only" filter on `duplicate` itself; that filtering belongs to **split**'s
+`use_only_faces` slot, which post-processes duplicate's output rather than
+changing what duplicate copies.
+
+---
+
+## 2. The structural picture
+
+Duplicate makes a disconnected twin of the selection. For a selection of a
+single quad face `f` with corners `v0..v3` and perimeter edges `e0..e3`:
+
+```
+   before (one quad selected):        after (quad + its disjoint clone):
+
+   v3 --------- v2                     v3 --------- v2       v3'--------- v2'
+   |            |                      |            |        |            |
+   |            |                      |     f      |        |     f'     |
+   |     f      |          =====>      |            |        |            |
+   |            |                      |            |        |            |
+   v0 --------- v1                     v0 --------- v1       v0'--------- v1'
+
+   1 face, 4 verts, 4 edges           original untouched     a full disjoint
+                                                              copy alongside it
+```
+
+The clone `f'` shares **nothing** with `f`: new verts `v0'..v3'` (at the *same
+positions* as `v0..v3`, so the copy is geometrically coincident with the
+original — duplicate does not move anything), new edges `e0'..e3'`, a new face
+`f'`. The two quads occupy the same space but are topologically independent: the
+clone's perimeter edges are radial-1 (one face, the clone) exactly as the
+original's were before any neighbour, and no edge of the clone appears in any
+disk or radial cycle of the original.
+
+For a selection of `n` faces / `m` edges / `k` isolated verts, the surgery
+yields:
+
+- **+(copied verts)** — one new vert per *distinct* source vert in the closure
+  of the selection (counted once even if reached through several selected
+  elements).
+- **+(copied edges)** — one new edge per *distinct* source edge in the closure.
+- **+(copied faces)** — one new face per selected face.
+
+and **removes nothing**. Duplicate is purely additive. The disk cycle of every
+original vert is unchanged; the radial cycle of every original edge is
+unchanged; no original loop is touched. All the new topology lives in fresh
+elements that reference only each other.
+
+The geometric coincidence (clone at the same coordinates as the source) is
+intentional and is what makes duplicate composable: split deletes the source so
+the clone stands alone where the source was; mirror reflects the clone off the
+coincident position; spin rotates each clone away from the last. The caller is
+expected to move the clone afterward via the `geom.out` buffer.
+
+---
+
+## 3. Element-kind routing and the closure walk
+
+The input is a single buffer carrying verts, edges, and faces together. Each
+element is routed by its kind, but the routing is not independent per kind —
+the three passes share one **vert ledger** (source vert → clone) and
+one **edge ledger** (source edge → clone) so that an element reached
+through several selected elements is copied exactly once.
+
+The operator runs three passes in a fixed order. The order matters because a
+later pass relies on the ledgers the earlier passes filled.
+
+### 3.1 Pass A — selected verts (with the isolation test)
+
+Walk every vert named in the selection. For each one not already in the vert
+ledger:
+
+1. Copy it (create a clone at the same position, copy per-vert customdata, add
+   `src → clone` and `clone → src` to `vert_map`, record `src → clone` in the
+   vert ledger, tag the clone for the `geom.out` output buffer).
+2. Decide whether the vert is **isolated within the selection**: does it touch
+   any *selected* face, or (if not) any *selected* edge? If it touches neither,
+   it is an isovert — record `src → clone` in `isovert_map` (§6.2).
+
+The isolation test is what separates a free-floating selected point (which has
+nowhere to be stitched) from a selected corner of a selected face (which the
+face pass will reach anyway). The test reads the *source* element's incidence
+against the selection flags, not the clone's.
+
+### 3.2 Pass B — selected edges (closing endpoints first)
+
+Walk every edge named in the selection. For each one not already in the edge
+ledger:
+
+1. **Close its endpoints.** For each endpoint vert not yet in the vert ledger,
+   copy it now (same copy routine as pass A, minus the isolation test — an edge
+   endpoint is by definition not isolated). This is the closure walk: a selected
+   edge whose endpoints the caller did *not* name still gets its endpoints
+   cloned, because an edge cannot exist without its verts.
+2. Copy the edge itself: create a clone joining the two endpoint clones (looked
+   up through the vert ledger), copy per-edge customdata, add both directions to
+   `edge_map`, classify it for `boundary_map` (§6.1), record it in the edge
+   ledger, tag the clone for `geom.out`.
+
+### 3.3 Pass C — selected faces (corners first, then perimeter, then assemble)
+
+Walk every face named in the selection. For each one, the work falls naturally
+into three steps: clone the corner verts, then the perimeter edges, then
+assemble the new face from them.
+
+1. **Clone the corner verts.** For each corner vert of the face not yet in the
+   vert ledger, copy it (same routine as pass B's endpoint copy). A corner the
+   caller named explicitly, or that an earlier selected edge already reached, is
+   skipped via the ledger.
+2. **Clone the perimeter edges.** For each boundary edge of the face not yet in
+   the edge ledger, copy it (same routine as pass B, including the `boundary_map`
+   classification). A perimeter edge shared with another selected face, or named
+   explicitly, is copied once.
+3. **Assemble the new face.** Build the clone face: gather the clone verts and clone edges
+   in the source face's loop-cycle order (looked up through the two ledgers),
+   create the face, copy per-face customdata, copy each loop's customdata
+   verbatim in loop order, add both directions to `face_map`, tag the clone for
+   `geom.out`.
+
+Because the face is built from clone verts and clone edges pulled out of the
+ledgers, two selected faces that share an edge end up sharing the *clone* of
+that edge — the clone region is internally stitched exactly as the source region
+was. The ledgers are the entire mechanism: "look up the clone; if absent, make
+it and record it."
+
+### 3.4 Why the pass order is A → B → C
+
+The order guarantees that by the time a face is built (pass C), every vert and
+edge it needs already has a clone in the ledgers — either from an earlier pass
+or from pass C's own vert/edge sub-passes. Running faces first would force the
+face copy to create endpoint verts on the fly anyway, which is what the
+sub-passes do; the explicit vert-then-edge-then-face ordering simply makes the
+"create if absent" discipline uniform. The vert pass running *first overall* is
+what lets the isolation test (§3.1) see a clean "this vert was named on its own,
+before any edge or face reached it" signal — an isovert is precisely a
+pass-A vert that no edge pass (B) or face pass (C) would have produced.
+
+---
+
+## 4. Customdata: verbatim copy, never interpolation
+
+Every cloned element copies its source's customdata **verbatim**:
+
+- **Cloned vert** — per-vert customdata block copied as-is from the source vert.
+- **Cloned edge** — per-edge customdata block copied as-is.
+- **Cloned face** — per-face customdata block (material index, smooth flag,
+  custom face attributes) copied as-is.
+- **Cloned loop** — each loop of the clone face copies its source loop's
+  per-loop customdata (UVs, vertex colours, etc.) verbatim, in loop order.
+
+This is the sharpest contrast with every face-splitting operator
+([`POKE.md`](POKE.md) §6, [`INSET.md`](INSET.md) §10, the dissolve family):
+those operators create a new element whose attributes must be *blended* from
+several sources, so they interpolate. Duplicate's clone has exactly **one**
+source — the element it is a copy of — so there is nothing to blend. The copy is
+a straight attribute-block memcpy (modulo the layer-layout remap of §8.5 when
+copying into a destination mesh with a different customdata layout).
+
+Because the copy is verbatim, duplicate preserves *every* attribute axis a
+canonical-equality check can observe: positions, per-element flags that live in
+customdata, UVs, colours, material indices, all carried onto the clone exactly.
+A parity test that decorates the source with a UV layer and a material index can
+assert the clone carries identical values — provided the canonical form captures
+those axes (see §9).
+
+---
+
+## 5. The per-kind correspondence maps
+
+For each element it copies, duplicate records the correspondence in the matching
+per-kind map — and it records it **both ways**:
+
+```rust
+// Conceptual, per copied vert (edges and faces are identical in shape):
+fn copy_vert(src: VertRef) -> VertRef {
+    let clone = create_vert_at(position_of(src));
+    copy_vert_customdata(clone, src);
+    vert_map.insert(src,   clone);   // forward:  source -> clone
+    vert_map.insert(clone, src);     // backward: clone  -> source
+    vert_ledger.insert(src, clone);
+    clone
+}
+```
+
+The bidirectionality means a consumer can ask "what is the clone of this source
+vert?" *and* "what source did this clone come from?" against the same map. Split
+uses the backward direction to fix up the active face after the originals are
+deleted; mirror uses the forward direction to find each clone for the reflect
+step.
+
+The three maps (`vert_map`, `edge_map`, `face_map`) are populated for **every**
+copied element of their kind — they are the complete correspondence, not a
+filtered subset. The two filtered maps of §6 are subsets of these, selected by a
+selection-relative classification.
+
+A consumer should treat the maps' *contents* as the contract and their internal
+ordering as unspecified — equivalence is by the set of `(src, dst)` pairs, not by
+iteration order (per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)).
+
+---
+
+## 6. The boundary and isovert maps
+
+These two maps classify cloned elements by their relationship **to the selection
+boundary** — the frontier where the copied region meets geometry that was *not*
+copied. They are what a stitching consumer (split, mirror, symmetrize) uses to
+find the seam.
+
+### 6.1 `boundary_map` — edges on the selection frontier
+
+When duplicate copies an edge, it counts how many of that source edge's incident
+faces are themselves *in the selection*. Call that count the edge's
+**in-selection radial count**:
+
+- **0** — a wire edge (no faces at all), or an edge none of whose faces were
+  selected. The edge was named directly in the selection.
+- **1** — a boundary edge of the selected region: exactly one of its faces is in
+  the selection, so the copied region has an open edge here.
+- **≥ 2** — an interior edge of the selected region: two or more selected faces
+  share it, so the clone is fully surrounded within the copy.
+
+An edge is added to `boundary_map` (as `source_edge → clone_edge`) **iff its
+in-selection radial count is fewer than 2** — i.e. wire edges and
+single-selected-face boundary edges, but *not* fully-interior edges. The
+boundary map is therefore exactly "the edges where the copy is not internally
+welded to a second copied face" — the frontier edges a stitch operation must
+reconnect or reflect across.
+
+```rust
+// Conceptual, inside the edge copy:
+let in_sel_radial = src.faces().filter(|f| selected(*f)).count();
+let clone = create_edge(/* clone endpoints */);
+// ... edge_map both directions, customdata copy ...
+if in_sel_radial < 2 {
+    boundary_map.insert(src, clone);   // frontier edge: record it
+}
+```
+
+The "< 2, not exactly 1" threshold is deliberate: a wire edge (0 faces) is just
+as much a frontier as a single-face boundary edge, because neither is welded to
+a *second* copied face. The non-manifold case (≥ 3 faces, several selected) is
+not specially handled — any count ≥ 2 means "interior enough", and the edge is
+omitted from the boundary map. This is the one spot where duplicate makes a
+coarse choice about non-manifold input; the threshold simply asks "is this edge
+internal to the copied region (≥ 2 copied faces) or on its frontier (< 2)?"
+
+### 6.2 `isovert_map` — selected verts with no selected incidence
+
+When pass A (§3.1) copies a selected vert, it tests whether that vert touches
+any *selected* face or any *selected* edge. If it touches **neither**, the vert
+is **isolated within the selection** — its clone is a free-floating point with
+no cloned edge or face attached — and it is recorded in `isovert_map` as
+`source_vert → clone_vert`.
+
+The isovert map is the vert-level analogue of the boundary map: it singles out
+the cloned elements that have *no* higher-dimensional clone holding them, which a
+stitching consumer must handle specially (there is no edge or face to reflect or
+reconnect them through — they are just points).
+
+A selected vert that *is* a corner of a selected face, or an endpoint of a
+selected edge, is **not** an isovert: its clone is held by the cloned face / edge
+and is reachable through `vert_map`. Only the genuinely free-floating selected
+verts land in `isovert_map`.
+
+### 6.3 How a consumer reads the two filtered maps
+
+The two filtered maps exist for one reason: a consumer that copies a region and
+then needs to *re-attach* the copy to (or reflect it off) the originals must
+know **where the copy's frontier is**. `boundary_map` answers that for edges
+(every frontier edge, with its source→clone correspondence) and `isovert_map`
+answers it for the degenerate vert-only case. The fully-interior edges and the
+face-or-edge-held verts are *not* on the frontier and so are absent from these
+maps — a consumer never needs to stitch them, because they are already welded
+within the copy.
+
+This is why **split** can reuse duplicate wholesale: after duplicate makes the
+copy, split deletes the originals and consults `boundary_map` to know which
+clone edges were the frontier (and therefore which now-orphaned clone edges
+correspond to deleted source edges — split rewrites those entries to be
+self-mapping once the source is gone, since the source key no longer exists).
+
+---
+
+## 7. `use_edge_flip_from_face` — winding hygiene for the extrude composition
+
+By default, a cloned edge's endpoint order (`v1`, `v2`) is copied directly from
+its source edge. For most uses that is fine — endpoint order is an internal
+detail, not observable topology. But there is one composition where it matters:
+**extrude builds a wall off each frontier edge**, and the wall's winding depends
+on the edge's endpoint order relative to the face it bordered. A duplicated
+boundary edge whose source face traversed it "v1-first" will, if extruded
+directly, produce a wall with a flipped normal.
+
+`use_edge_flip_from_face`, when set, fixes this at copy time: for a cloned edge
+whose source edge is a **boundary edge** (exactly one face) and whose source
+face's loop on that edge starts at the edge's `v1`, the clone's two endpoints are
+swapped. The swap changes only the clone's internal `(v1, v2)` order — it does
+*not* change which two verts the edge connects, nor any incidence — so it is
+invisible to a topology-only canonical comparison but visible to a downstream
+operator that reads endpoint order to choose a winding.
+
+This flag is off by default and is only meaningful when the duplicate feeds an
+extrude (as in spin's duplicate-mode path). A loopmesh consumer that does not
+chain duplicate into extrude can ignore it; a parity test for it must observe
+the *post-extrude* winding, not duplicate's own output, since duplicate's
+topology is identical with the flag on or off.
+
+---
+
+## 8. Edge cases
+
+The following cases have well-defined behaviour and are worth calling out:
+
+- **Isolated / loose seed vert.** A vert named in the selection with no incident
+  edge or face: copied in pass A, recorded in `isovert_map` (§6.2). Its clone is
+  a free-floating point at the same position. This is the minimal duplicate —
+  one vert in, one vert out, one isovert-map entry.
+
+- **Wire edge (face-less) selected.** An edge with no faces, named in the
+  selection: copied in pass B, its two endpoints copied as part of the closure
+  walk (§3.2). Its in-selection radial count is 0, so it lands in `boundary_map`
+  (§6.1). The endpoints are *not* isoverts (they are held by the cloned wire
+  edge), so they do **not** appear in `isovert_map`. The clone is a disjoint
+  2-vert / 1-edge wire component.
+
+- **Selected edge, only one endpoint also selected.** Irrelevant to duplicate's
+  behaviour: the edge's closure copies *both* endpoints regardless of which the
+  caller named (§3.2). Naming one endpoint, both endpoints, or neither alongside
+  the edge produces the *same* clone (the ledger dedupes), differing only in
+  whether the explicitly-named endpoint would have been an isovert had it been
+  named *without* the edge — but since the edge reaches it, it never is. This is
+  the closure rule doing its job: the caller cannot under-specify an edge's
+  endpoints.
+
+- **Face whose verts/edges aren't all individually selected.** The face's
+  closure (§3.3) copies every corner vert and every boundary edge whether or not
+  the caller named them. A selection of one face with none of its verts/edges
+  named produces a complete clone of that face — verts, edges, loops, and all.
+  The caller never needs to name a face's sub-elements; naming the face suffices.
+
+- **Two selected faces sharing an edge.** The shared edge is copied once (the
+  first face's edge pass creates it; the second face's edge pass finds it in the
+  ledger and reuses it). The clone region is internally welded across the shared
+  clone edge exactly as the source region was — the shared clone edge is radial-2
+  in the copy. Its in-selection radial count is 2, so it is **absent** from
+  `boundary_map` (it is interior to the copy). The region's *outer* perimeter
+  edges (radial count 1) are the ones in `boundary_map`.
+
+- **Two non-adjacent selected faces.** Each is copied independently; the two
+  clones share nothing. The vert/edge ledgers never collide (the faces share no
+  sub-element), so the result is two disjoint clone faces. Every perimeter edge
+  of each (count 1) is a boundary-map entry.
+
+- **Non-manifold seed edge (radial ≥ 3) with some faces selected.** The edge is
+  copied once; its in-selection radial count is whatever number of its faces were
+  selected. If ≥ 2 of them were selected, the edge is interior to the copy
+  (absent from `boundary_map`); if < 2, it is a frontier edge (present). The
+  clone edge's actual radial cycle in the copy holds only the *cloned* faces
+  (those selected faces that were copied), not the unselected ones — duplicate
+  copies only what was selected.
+
+- **Empty selection.** The operator does nothing: `geom.out` is empty, all maps
+  are empty, `geom_orig.out` is empty. A no-op.
+
+- **Whole connected mesh selected.** Every vert, edge, and face is copied once
+  via the ledgers; the result is a complete, disjoint, geometrically-coincident
+  second copy of the mesh. Internal edges (radial-2) are absent from
+  `boundary_map`; only the mesh's open-boundary / wire edges are present.
+
+### 8.5 The `dest` (cross-mesh) case
+
+When `dest` names a *different* mesh, the clones land in that mesh instead of the
+source mesh, and the customdata copy goes through a **layer-layout remap**: the
+source and destination meshes may declare their customdata layers in a different
+order or with a different set, so the copy maps each source layer onto the
+matching destination layer by name/type rather than by raw offset. In the
+same-mesh case (the default, and the only one a loopmesh consumer needs today)
+the layouts are identical, so the remap is the identity and the copy is a direct
+block copy. The maps, the boundary/isovert classification, and the pass
+structure are otherwise unchanged. This document develops the same-mesh case in
+full; the cross-mesh remap is noted here for completeness and is a natural
+follow-up once loopmesh grows a multi-mesh story.
+
+---
+
+## 9. Equivalence and testing
+
+Two duplicate implementations are compatible if, for every selection and every
+input mesh, the post-duplicate meshes are **isomorphic per
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** — the originals unchanged and
+the clone a disjoint, coincident, attribute-identical copy of the selection's
+closure. Specifically the observable contract is:
+
+- **Topology of the clone** — one clone vert per distinct closure vert, one
+  clone edge per distinct closure edge, one clone face per selected face, with
+  the clone region internally stitched exactly as the source region (shared
+  source edges → shared clone edges).
+- **Positions** — each clone vert at its source's exact position (duplicate
+  moves nothing; equality here is exact, not within a tolerance, because no
+  arithmetic is performed).
+- **Customdata** — each clone element's per-vert / per-edge / per-face / per-loop
+  attributes equal to its source's, verbatim (§4). **This axis is only pinned if
+  the canonical form captures it** — see the canonical-form note below.
+- **The maps** — as *sets* of `(src, dst)` pairs: `vert_map` / `edge_map` /
+  `face_map` bidirectional and complete; `boundary_map` exactly the
+  in-selection-radial-count-< 2 edges; `isovert_map` exactly the no-selected-
+  incidence verts. Map *order* is not part of the contract.
+
+What is **not** observable and must not be asserted: the internal endpoint order
+of cloned edges (unless `use_edge_flip_from_face` is exercised and observed
+*through a downstream extrude*), the iteration order of any output buffer or map,
+and the exact element indices of the clones.
+
+**Canonical-form note.** A scaffold that decorates the source with customdata
+(UVs, a material index, a per-vert colour) to pin the §4 verbatim-copy contract
+needs the canonical form to actually compare those attribute axes between the
+two meshes' clone elements — otherwise the assertion only pins topology and the
+attribute copy could silently diverge. Confirm
+`bmesh-compat-tests/src/canonical.rs` captures the relevant layer kind before
+relying on a decorated scaffold to pin §4; if it does not, either strengthen the
+canonical form or add an explicit read-back assertion at the clone element (per
+the project's canonical-coverage rule).
+
+Strong A/B cases to cover (built on fixtures from
+`bmesh-compat-tests/src/fixtures.rs`):
+
+- **Single quad face.** The minimal face clone — pins the closure walk (all four
+  verts + four edges copied from naming just the face), the four boundary-map
+  entries (every perimeter edge radial-1), the empty isovert map, and the
+  topology-disjoint coincident copy.
+- **Single loose vert.** Pins the isovert path — one isovert-map entry, empty
+  boundary map.
+- **Single wire edge.** Pins the wire path — the edge in `boundary_map` (count
+  0), both endpoints copied via closure, no isoverts.
+- **Two adjacent faces sharing an edge.** Pins the copy-once-per-shared-edge
+  ledger discipline and the interior-edge exclusion from `boundary_map` (the
+  shared clone edge is radial-2, absent; the outer perimeter present).
+- **Mixed selection (a face + a disjoint wire edge + a loose vert).** Pins the
+  three-kind routing in one buffer — the face's closure, the wire edge's
+  closure, and the isolated vert, each handled by its pass, with the maps
+  partitioned correctly (face perimeter + wire edge in `boundary_map`, loose vert
+  in `isovert_map`).
+- **Quad with a UV layer and a material index.** Pins the §4 verbatim
+  customdata copy (clone loops carry identical UVs; clone face carries the same
+  material index) — *subject to the canonical-form coverage note above*.
+- **Whole small mesh (e.g. a grid).** Pins the full-mesh copy and the
+  interior-vs-boundary edge partition of `boundary_map` at scale.
+
+---
+
+## 10. Complexity
+
+Duplicate is linear in the size of the selection's closure:
+
+- One copy (constant-cost customdata block copy + a couple of map inserts) per
+  distinct closure vert, per distinct closure edge, and per selected face.
+- The per-face loop copy is O(corners) per face.
+- The ledger lookups are O(1) amortised (hash maps keyed by source element).
+- The boundary classification reads each copied edge's radial cycle once: O(edge
+  radial length) per edge, summed to O(total selected loops).
+
+Total: O(closure verts + closure edges + selected loops). No search, no
+fixed-point iteration, no geometric solve. The only allocations are the output
+buffers, the maps, and the two ledgers — all proportional to the closure size.
+Duplicate is among the cheapest operators per element it touches, which is part
+of why the higher-level tools lean on it as their clone primitive.
+
+---
+
+## 11. Inverse
+
+Duplicate's inverse is to **delete the clone** (the `geom.out` buffer) with a
+context that removes its closure — restoring the mesh to its pre-duplicate state,
+since duplicate added only the clone and changed nothing about the originals.
+This is exactly what **split** does *not* do (split deletes the *originals*, not
+the clone), which is why split and duplicate are siblings rather than inverses:
+duplicate + delete-the-clone is a no-op; duplicate + delete-the-originals is
+split. See [`DELETE.md`](DELETE.md) for the delete contexts a clone-removal would
+use, and [`DELETE.md`](DELETE.md) §12, which already notes "duplicate before
+deleting" as the caller-level undo strategy duplicate underwrites.
