@@ -264,7 +264,7 @@ positions (adjacent vs opposite) and the `quad_corner_type` strategy:
 | Face | `cut_count` | Pattern | Section |
 |---|---|---|---|
 | Triangle | 1 | connect midpoint → opposite apex | §6.1 |
-| Triangle | 2 | connect the two midpoints + one diagonal | §6.2 |
+| Triangle | 2 | single corner cut (connect the two midpoints) | §6.2 |
 | Triangle | 3 | inner triangle (4-way split) | §6.3 |
 | Quad | 1 | connect midpoint → two opposite corners (3 fragments) | §5.1 |
 | Quad | 2 (opposite edges) | connect the two midpoints straight across | §5.2 |
@@ -557,20 +557,73 @@ The A/B scaffold for the `tri`-one-edge case pins the apex-connect split
 
 ### 6.2 Triangle, two edges cut
 
-Two midpoints (say `m01`, `m12`). Connect `m01` → `m12` (cutting off the
-corner at `v1` as a small triangle), then connect `m01` → `v2` (or the
-symmetric diagonal) to split the remaining quad-shaped fragment:
+Two of the triangle's three edges carry a midpoint (say `m01` on `{v0,v1}`
+and `m12` on `{v1,v2}`; edge `{v2,v0}` uncut). The two cut edges meet at the
+**shared corner `v1`**. This is the direct triangle analogue of the
+quad-adjacent `STRAIGHT_CUT` case (§5.2.1): a **single** corner cut, one
+connecting edge, no inner vert and no second diagonal.
+
+After the §3 per-edge split the face is momentarily a pentagon whose loop
+cycle reads
+
+```
+   v0 → m01 → v1 → m12 → v2 → (back to v0)
+```
+
+with `m01` and `m12` flat (180°) corners on the rim and `v1` the still-sharp
+shared corner sitting *between* the two midpoints.
+
+Surgery. Lay down **one** connecting edge with a single face-split Euler
+operator (split-face-make-edge): connect `m01` → `m12`, cutting straight
+across the shared corner `v1`. This is the only interior edge the pattern
+adds.
 
 ```
         v2                      v2
-       /  \                    /|\ \
-      /   m12       ==>       / | \ m12     (m01 -> m12 corner cut,
-     /  f   \                /  |  \/ \      then m01 -> v2 across
-    v0 - m01 - v1           v0 -m01-- v1     the remaining quad)
+       /  \                    /    \
+      /   m12       ==>       /     m12     (m01 -> m12 corner cut:
+     /  f   \                /     ／ |      peel the shared corner v1
+    v0 - m01 - v1           v0 - m01  v1     off as a small triangle)
 ```
 
-The diagonal choice mirrors the quad-adjacent strategy but the triangle
-two-edge case uses a fixed cut, not the `quad_corner_type` param.
+(The `{v2,v0}` edge is uncut, so there is no `m20`; the right-hand diagram
+labels only the two midpoints that exist. The quad fragment `{v0, m01,
+m12, v2}` is the region above/left of the `m01–m12` cut; the small triangle
+`{m01, v1, m12}` is the corner below/right of it.)
+
+Resulting faces — **exactly two**, no inner vert:
+
+- A **triangle** carved off the shared corner: corner ring
+  `{m01, v1, m12}`. This is the only fragment that contains `v1`.
+- A **quad** holding the rest: corner ring `{v0, m01, m12, v2}` (the
+  connecting edge `m01–m12` is one of its sides; `v1` is *not* on this
+  fragment, and the uncut edge `{v2,v0}` is its fourth side).
+
+So `cut_count = 2` on a triangle takes **1 triangle → 2 fragments (1 small
+triangle + 1 quad)**. Unlike the quad-adjacent case (which leaves a
+pentagon), the triangle's remaining fragment is a quad, because the
+uncut edge contributes only one extra corner rather than two.
+
+Element delta (single isolated triangle, `cuts = 1`):
+
+- **Verts:** `+2` — the two rim midpoints `m01`, `m12`. No inner vert.
+  `3 → 5`.
+- **Edges:** `+3` — the two cut edges are each halved (`+2`) and the one
+  `m01–m12` connecting cut is added (`+1`). `3 → 6`.
+- **Faces:** `+1` — the lone triangle becomes the small-triangle + quad
+  pair. `1 → 2`.
+
+This is Euler-consistent: the two §3 edge-splits contribute `+2V / +2E`,
+then the single face-split contributes `+1E / +1F`. There is **no** second
+diagonal cut across the quad fragment — a second cut would instead give
+`+2E / +2F` (V 5 / E 7 / F 3), which is *not* the pinned outcome.
+
+The cut is fixed (the shared-corner diagonal); unlike the quad-adjacent
+case there is no `quad_corner_type` strategy choice. As in §5.2.1, the
+shared corner is unambiguous — only one corner is flanked by two cut edges
+— so both backends pick the same `v1` and produce congruent fragments. The
+§8 canonical comparison is tolerant of which fragment keeps the original
+face's identity.
 
 ### 6.3 Triangle, three edges cut
 
@@ -707,6 +760,12 @@ deltas below are the **observed** BMOP outcomes, pinned cross-backend:
 
 - **Triangle, one edge cut.** `tri` fixture, one edge selected. Pins §3 +
   the §6.1 connect-to-apex split: +1 midpoint (4 V), 5 E, 1 tri → 2 tris.
+
+- **Triangle, two adjacent edges cut.** `tri` fixture, two edges sharing
+  a corner selected (`{0,1}` and `{1,2}`). Pins §3 over two edges + the
+  §6.2 single corner cut: +2 rim midpoints (5 V), 6 E, 1 tri → **2
+  fragments (1 small triangle `{m01,v1,m12}` + 1 quad `{v0,m01,m12,v2}`)**
+  via the single `m01`→`m12` corner cut, no inner vert.
 
 - **Triangle, all three edges cut.** `tri` fixture, all three edges
   selected. Pins §3 + the §6.3 1-to-4 split: +3 midpoints (6 V), 9 E, 1
