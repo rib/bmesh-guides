@@ -836,8 +836,34 @@ that configuration. What remains deferred here:
   far corner, `FAN` spokes both midpoints to `v3`, `INNERVERT` introduces
   an inner vert — and none is distilled into implementable detail here.
   They are tracked as a separate parity row and surveyed only.
-- **`use_only_quads`** — restricts the re-split to quad faces (skipping
-  triangles and n-gons); used by loop-cut. Deferred.
+- **`use_only_quads`** — restricts the per-face re-split to quad faces,
+  skipping triangles and n-gons; used by loop-cut. **Specified at
+  `cuts = 1` below; the multi-cut interaction is deferred to §9.5.**
+
+  The gate sits in front of the per-face dispatch (§4 / §5 / §6), *not*
+  in front of the per-edge midpoint insertion (§3). The two passes are
+  independent: every cut edge gains its midpoint and is halved by §3
+  regardless of `use_only_quads`, because midpoint insertion walks the
+  cut-edge set, not the touched-face set. The gate then filters the
+  per-face pass — when a touched face has a corner count other than 4,
+  that face is dropped from re-split dispatch and left as a flat-cornered
+  n-gon: the §3 midpoint(s) dangle as 180° corners on its rim, exactly
+  the same "midpoint inserted, no interior connection" outcome as a
+  gate-off face (the §1 pattern-gating note). A touched *quad* still
+  re-splits by its normal §5 pattern (§5.1 one-edge, §5.2 two-edge,
+  §5.4 four-edge).
+
+  The discriminating configuration is a cut edge **shared between a quad
+  and a non-quad**. The shared midpoint is created once by the kernel
+  edge-split and is seen by both faces' loop cycles (the §2 / §4
+  shared-edge contract), so the strip stays crack-free. With
+  `use_only_quads` on, the quad side re-splits (its §5.1 one-edge
+  pattern fires off the shared midpoint) while the non-quad side is left
+  flat — the midpoint sits as a 180° corner on the non-quad's rim, raising
+  its corner count by one but not splitting it. With `use_only_quads`
+  **off** (the default), both faces re-split off the shared midpoint
+  (§5.1 / §6.1), so the two configurations produce distinct topology on
+  the non-quad side: this is the contrast that makes the gate observable.
 - The **`use_grid_fill` grid-vs-fan divergence for `cuts ≥ 2`**: for
   `cuts = 1` the four-edge quad fill is the same one-inner-vert plus
   either way, so the divergence only appears once §9.5 (multi-cut) lands.
