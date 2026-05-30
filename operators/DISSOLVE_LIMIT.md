@@ -437,9 +437,20 @@ For each candidate vert `v` that survived the edge-pass cleanup
 
 - Compute `corner_angle = BM_vert_calc_edge_angle(v)`. For a vert
   whose disk cycle has exactly two edges and the two edges' "other
-  endpoints" are `a` and `b`, this is `angle(a − v, b − v)`. For
-  any other vert (more or fewer incident edges), the helper returns
-  a sentinel.
+  endpoints" are `a` and `b`, this is the **supplement** of the
+  angle subtended at `v`: `corner_angle = π − angle(a − v, b − v)`.
+  The supplement convention is what makes a **collinear** corner the
+  cheapest: when `v` sits exactly on the straight line through `a`
+  and `b`, the subtended `angle(a − v, b − v)` is ≈ π, so
+  `corner_angle ≈ 0` — the smallest possible cost, popped first. A
+  sharp 90° corner subtends `angle(a − v, b − v) ≈ π/2`, so
+  `corner_angle ≈ π/2`; a fold-back where the two edges nearly
+  overlap subtends ≈ 0, so `corner_angle ≈ π` — the most expensive.
+  This matches the worked examples of §2 and §8 (collinear interior
+  verts have corner angle ≈ 0) and the supplement convention used
+  for the analogous blended angle in
+  [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §5.2.1. For any other vert
+  (more or fewer incident edges), the helper returns a sentinel.
 
 - If `v.e` is **manifold** *and* `v` is not a delimiter vert:
   modulate the cost by the dihedral angle of `v.e`:
@@ -455,10 +466,17 @@ For each candidate vert `v` that survived the edge-pass cleanup
   radians. The geometric intent: a vert is "easy to dissolve" only
   if *both* the corner angle (collinearity of its two edges) and
   the surrounding dihedral (coplanarity of the faces it sits on)
-  are small. A vert at the apex of a sharp ridge has a small
-  corner angle (its two edges meet at a tight V) but a large
-  dihedral (the surrounding faces fold sharply); the multiplicative
-  form rejects it.
+  are small. With the supplement convention of §6.1, a collinear
+  pass-through vert has `corner_angle ≈ 0`; the moment its two
+  edges bend away from collinear, `corner_angle` grows toward π/2
+  (a right-angle bend) and beyond. A vert lying across a sharp
+  dihedral ridge — where the two faces it sits on fold sharply but
+  its two edges still run nearly straight along the ridge crest —
+  has a small corner angle on its own, yet the large `e_angle`
+  dihedral term drives the modulated cost up, so the multiplicative
+  form rejects it. Conversely, a vert whose two edges bend sharply
+  in the plane is rejected by the large `corner_angle` term even if
+  the surrounding faces are coplanar.
 
 - Otherwise (`v.e` non-manifold, or `v` is a delimiter): cost is
   just `corner_angle` (un-modulated). The delimited vert's corner
