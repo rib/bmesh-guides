@@ -75,7 +75,7 @@ plus a per-face pattern dispatcher.
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
 | `edges` | edge set | (required) | The edges to cut. Each is split into `cuts + 1` equal segments. An edge **not** in this set is never cut, but a face *bordered* by a cut edge is still re-split (§4). |
-| `cuts` | int | `1` | Number of midpoint verts to insert per edge. `cuts = 1` is the core single-midpoint case (this guide). `cuts = N` inserts `N` evenly-spaced verts (§3.3) and the per-face patterns generalise to grids of `N+1` × `N+1` cells; that generalisation is a separate parity row (§9). |
+| `cuts` | int | `1` | Number of midpoint verts to insert per edge. `cuts = 1` is the core single-midpoint case (the bulk of this guide). `cuts = N` inserts `N` evenly-spaced verts at `t = i/(N+1)` (§3.3) and the per-face patterns generalise to `(N+1) × (N+1)` lattices; that generalisation is now fully distilled in §9.5. |
 | `smooth` | float | `0.0` | Catmull–Clark smoothing offset (§9.1). At `0.0` (the core) midpoints land exactly on the straight segment between the edge's endpoints. |
 | `smooth_falloff` | enum | `SMOOTH` | The falloff curve applied to the `smooth` offset (§9.1). No effect when `smooth = 0`. |
 | `fractal` | float | `0.0` | Random displacement magnitude (§9.2). At `0.0` (the core) no displacement. |
@@ -223,15 +223,57 @@ first endpoint. For an A/B comparison this matters only when the
 per-edge cut-parameter override is non-trivial; at `t = 0.5` the
 midpoint is the same regardless of endpoint order.
 
-### 3.3 N>1 cuts (deferred)
+### 3.3 N>1 cuts (the multi-cut per-edge split)
 
-For `cuts = N`, the edge is split into `N + 1` equal segments by
-inserting `N` evenly-spaced verts at `t = i/(N+1)` for `i = 1..=N`. The
-per-edge kernel split is invoked `N` times (or once via the
-multi-vert split-edge form), and the per-face patterns of §5 / §6
-generalise from "connect two verts" to "lay down a row/grid of
-connecting edges". This generalisation is **deferred** to a separate
-parity row (§9.5); the rest of this guide assumes `cuts = 1`.
+For `cuts = N`, an input edge `e = {v_a, v_b}` is split into `N + 1`
+equal segments by inserting `N` evenly-spaced verts. The cut at index
+`i` lands at parameter
+
+```
+   t_i = i / (N + 1)          for i = 1 .. N
+```
+
+measured from the edge's first endpoint `v_a` (the cut parameter is
+**directional**, exactly as in §3.2). So for `N = 2` the two midpoints
+sit at `t = 1/3` and `t = 2/3`; for `N = 3` at `1/4, 2/4, 3/4`; and so
+on. Each new vert's position is the chord lerp
+`(1 - t_i)·v_a.co + t_i·v_b.co` (the smooth / fractal parameters then
+displace it off the chord per §9, but at their defaults it stays on the
+straight segment).
+
+```
+   before:   v_a ------------------------------ v_b      (edge e)
+
+   N = 2:    v_a ------ m1 ------ m2 ------ v_b           (3 segments)
+                       t=1/3     t=2/3
+
+   N = 3:    v_a --- m1 --- m2 --- m3 --- v_b             (4 segments)
+                   t=1/4  t=2/4  t=3/4
+```
+
+The kernel split is the same split-edge-make-vert Euler operator as the
+single-cut case (§3.1), invoked `N` times along `e` (equivalently the
+multi-vert split-edge form, `BM_edge_split_n`, which inserts all `N`
+verts in one call). As in §3.1, **every radial cycle is preserved**:
+each loop of each face incident to `e` is duplicated `N` times so the
+face's loop cycle now reads `... v_a → m1 → m2 → ... → mN → v_b ...`,
+with all `N` midpoints sitting as flat (180°) corners on the rim until
+phase three re-splits the face. All `N` midpoints are **tagged** as
+inner / newly created (§3.1) so the per-face dispatch can find them.
+
+Because the midpoint insertion is purely per-edge and shared-midpoint
+(§2), a cut **interior** edge gets its `N` midpoints **once**, seen by
+both incident faces' loop cycles — so a multi-cut of a shared edge is
+crack-free for the same reason the single-cut is (each midpoint vert is
+a single shared element, not duplicated per face). This is what lets a
+fully-multi-cut grid stay welded (§9.5).
+
+The ordering of the `N` midpoints along the edge is the load-bearing
+input to the per-face multi-cut re-split (§9.5): the patterns walk each
+cut edge's midpoint run *in segment order* to build the `(N+1) × (N+1)`
+lattice, so an implementation must record the midpoints per edge in the
+`v_a → v_b` order the cuts were placed (or recover that order by sorting
+on `t_i`).
 
 ---
 
@@ -970,6 +1012,20 @@ deltas below are the **observed** BMOP outcomes, pinned cross-backend:
   edge's two corners; the §5.4 inner vert's UV is the face-corner average)
   — *subject to the canonical-form coverage note above*.
 
+- **Multi-cut (`cuts ≥ 2`), the canonical lattice cases (§9.5).** Drive
+  the operator the standard-subdivide way with `cuts = 2` (and a
+  `cuts = 3` spot-check) and pin the §9.5 lattice deltas:
+  - Fully-cut quad, `cuts = 2` → the `3 × 3` grid (§9.5.1): `quad`
+    fixture, all four edges, **V 16 / E 24 / F 9**; `cuts = 3` →
+    **V 25 / E 40 / F 16**.
+  - Fully-cut triangle, `cuts = 2` → the tri lattice (§9.5.2): `tri`
+    fixture, all three edges, **V 10 / E 18 / F 9** (one interior vert);
+    `cuts = 3` → **V 15 / E 30 / F 16** (three interior verts).
+  - One-edge quad / triangle at `cuts = 2` (§9.5.3 fans):
+    **V 6 / E 8 / F 3** and **V 5 / E 7 / F 3**.
+  - Shared interior edge of two quads at `cuts = 2` (§9.5.4 crack-free):
+    `two_quads_shared_edge`, shared edge, **V 8 / E 13 / F 6**.
+
 ---
 
 ## 9. Deferred parameters (survey)
@@ -1058,7 +1114,9 @@ that configuration. What remains deferred here:
   the non-quad side: this is the contrast that makes the gate observable.
 - The **`use_grid_fill` grid-vs-fan divergence for `cuts ≥ 2`**: for
   `cuts = 1` the four-edge quad fill is the same one-inner-vert plus
-  either way, so the divergence only appears once §9.5 (multi-cut) lands.
+  either way, so the divergence only appears for multi-cut — now
+  specified in §9.5.3 (the flag selects the regular `(N+1) × (N+1)` grid
+  fill over a degenerate fan fill once `N ≥ 2`).
 
 ### 9.4 `use_sphere`
 
@@ -1067,10 +1125,188 @@ constructing spherical primitives from a coarse cage. Deferred.
 
 ### 9.5 Multi-cut (`cuts ≥ 2`)
 
-Generalises the per-edge split to `N` evenly-spaced midpoints (§3.3) and
-the per-face patterns to `(N+1) × (N+1)` grids / tri-fans. The dispatch
-key is the same `(face corners, cut_count)`; only the per-pattern surgery
-scales up. Deferred — the core pins `cuts = 1` first.
+Multi-cut keeps everything about the single-cut operator — the same
+per-edge midpoint phase (now §3.3, `N` evenly-spaced verts), the same
+per-face dispatch key `(face corners, cut_count)` (§4.1), the same
+pattern gates (§1), the same attribute-interpolation family (§7.2) — and
+**scales the per-face surgery up** from "connect a vert or two" to "fill
+a lattice". A pattern that produced a flat 1-to-2 / 1-to-3 / 1-to-4 split
+at `cuts = 1` produces a `k`-deep version of the same split at
+`cuts = N`. The cut parameter `N` is the operator's `cuts` input; the
+single-cut sections (§5 / §6) are exactly the `N = 1` instances of the
+rules below.
+
+The element deltas pinned below are the **observed** standard-subdivide
+BMOP outcomes (`use_grid_fill` / `use_single_edge` on,
+`quad_corner_type = STRAIGHT_CUT`), and are what the A/B scaffolds in
+`bmesh-compat-tests/tests/op_subdivide_edges.rs` assert cross-backend.
+
+#### 9.5.1 Fully-cut quad — the `(N+1) × (N+1)` grid
+
+When **all four** of a quad's edges are cut at `cuts = N` and
+`use_grid_fill` is on, the quad is filled with a regular
+`(N+1) × (N+1)` grid of cells. This is the multi-cut generalisation of
+the §5.4 single-cut "plus" split (which is exactly the `N = 1`,
+`2 × 2`-cell case).
+
+Each of the four edges carries `N` rim midpoints (§3.3). The fill then
+introduces a regular lattice of **interior verts** — `N × N` of them,
+one at each interior grid node — and connects the lattice into a grid of
+edges: the rim midpoints on opposite edges are joined by `N` "horizontal"
+grid lines and `N` "vertical" grid lines through the interior nodes. The
+result is `(N + 1)²` quad cells.
+
+```
+   cuts = 2, all four edges cut  →  3 × 3 grid of quad cells:
+
+   v3 -- a -- b -- v2          rim midpoints: a,b (top)  c,d (bottom)
+   |     |    |    |                            e,f (left) g,h (right)
+   f --- p -- q -- g           interior lattice verts: p q r s (N×N = 2×2)
+   |     |    |    |
+   e --- r -- s -- h           9 quad cells, every interior node deg-4
+   |     |    |    |
+   v0 -- c -- d -- v1
+```
+
+Counts for a fully-cut quad at `cuts = N`, over the lone quad base
+(4 V / 4 E / 1 F):
+
+| Quantity | Formula | `N = 1` | `N = 2` | `N = 3` |
+|---|---|---|---|---|
+| Total verts | `(N + 2)²` | 9 | 16 | 25 |
+| Rim midpoints | `4N` | 4 | 8 | 12 |
+| Interior verts | `N²` | 1 | 4 | 9 |
+| Total edges | `2(N + 1)(N + 2)` | 12 | 24 | 40 |
+| Cells (faces) | `(N + 1)²` | 4 | 9 | 16 |
+
+(The vertex total counts the four original corners plus `4N` rim
+midpoints plus `N²` interior verts: `4 + 4N + N² = (N + 2)²`. At `N = 1`
+the single interior vert is the §5.4 centre `c`.)
+
+**Crack-free shared edges.** Because the `N` rim midpoints on a *shared*
+interior edge are created once (§3.3) and seen by both faces, two
+fully-cut quads sharing an edge produce two `(N+1) × (N+1)` grids that
+**meet exactly** along that edge's `N` shared midpoints — no crack, the
+same shared-midpoint contract as §2 but with `N` welds instead of one.
+Subdividing every edge of a quad mesh at `cuts = N` therefore yields a
+uniformly `N`-times-finer quad grid.
+
+**Attribute interpolation.** Each rim midpoint is the §7.2 two-source
+lerp of its edge's endpoints, now at `t = i/(N+1)` rather than `0.5`.
+Each interior lattice vert is a **bilinear** blend of the quad's four
+corners at its `(u, v)` grid coordinates (`u = col/(N+1)`,
+`v = row/(N+1)`) — the multi-cut generalisation of the §5.4 single inner
+vert's equal-weight centroid (which is the bilinear blend at the centre
+`(0.5, 0.5)`). Per-loop CD follows the same bilinear rule across the
+face's corner loops.
+
+#### 9.5.2 Fully-cut triangle — the `(N+1)²`-cell tri lattice
+
+When **all three** of a triangle's edges are cut at `cuts = N` and
+`use_grid_fill` is on, the triangle is filled with the regular triangular
+lattice: it is split into `(N + 1)²` small triangles. This is the
+multi-cut generalisation of the §6.3 single-cut 1-to-4 split (the `N = 1`
+case).
+
+Each edge carries `N` rim midpoints. Unlike the `N = 1` case — where the
+three midpoints meet pairwise and need **no** interior vert — the
+multi-cut triangle lattice *does* introduce interior verts at the inner
+lattice nodes: there are `(N - 1)N/2` of them (0 at `N = 1`, 1 at
+`N = 2`, 3 at `N = 3`). Connecting the lattice nodes row-by-row yields
+`(N + 1)²` congruent small triangles in the usual up/down alternating
+arrangement.
+
+```
+   cuts = 2, all three edges cut  →  9 small triangles:
+
+              v2
+             /  \
+            e    d           rim midpoints: a,b (bottom)  c,d (right)  e,f (left)
+           / \  / \          interior lattice vert: p   ((N-1)N/2 = 1)
+          f -- p -- c
+         / \  / \  / \
+        v0 - a -- b - v1
+```
+
+Counts for a fully-cut triangle at `cuts = N`, over the lone triangle
+base (3 V / 3 E / 1 F):
+
+| Quantity | Formula | `N = 1` | `N = 2` | `N = 3` |
+|---|---|---|---|---|
+| Total verts | `(N + 2)(N + 3)/2`* | 6 | 10 | 15 |
+| Rim midpoints | `3N` | 3 | 6 | 9 |
+| Interior verts | `(N − 1)N/2` | 0 | 1 | 3 |
+| Total edges | `3(N + 1)(N + 2)/2` | 9 | 18 | 30 |
+| Cells (faces) | `(N + 1)²` | 4 | 9 | 16 |
+
+(*The total-vert column counts `3` corners `+ 3N` rim midpoints
+`+ (N−1)N/2` interior verts; the closed form is the triangular lattice
+node count. `N = 1`: `3 + 3 + 0 = 6`; `N = 2`: `3 + 6 + 1 = 10`;
+`N = 3`: `3 + 9 + 3 = 15`.)
+
+At `N = 1` the interior count is 0 — recovering §6.3's no-inner-vert
+1-to-4 split — so this rule's interior verts first appear at `N = 2`.
+
+**Attribute interpolation.** Each rim midpoint is the §7.2 two-source
+lerp at `t = i/(N+1)`. Each interior lattice vert is the
+**barycentric** blend of the three triangle corners at its lattice
+barycentric coordinates — the natural extension of §7.2's face-wide
+blend to a tri lattice (the `N = 1` case has no interior vert, so this
+rule first bites at `N = 2`).
+
+#### 9.5.3 Partially-cut faces — fans and mixed strips
+
+The single-cut partial-cut patterns (§5.1 one-edge quad, §5.2 two-edge
+quad, §5.3 three-edge quad, §6.1 one-edge tri, §6.2 two-edge tri)
+generalise the same way: the cut edge's `N` midpoints fan or strip into
+the interior rather than the single midpoint.
+
+- **One-edge quad** (§5.1 at `N = 1` → 3 fragments). At `cuts = N` the
+  single cut edge carries `N` midpoints; the standard-subdivide fan
+  connects them into the interior toward the two opposite corners,
+  producing a fan of `N + 1` fragments. Pinned outcome at `N = 2`:
+  **V 6 / E 8 / F 3** (the cut edge split into 3 segments, two interior
+  connecting cuts, three fragments).
+
+- **One-edge triangle** (§6.1 at `N = 1` → 2 tris). At `cuts = N` the
+  `N` midpoints on the cut edge each connect to the opposite apex,
+  fanning the triangle into `N + 1` triangles. Pinned outcome at
+  `N = 2`: **V 5 / E 7 / F 3**.
+
+- **Two-edge / three-edge quad and two-edge triangle.** These follow the
+  same "fan/strip the midpoint run" generalisation; the dispatch key is
+  unchanged and the fragment count scales with `N`. Pinned standard-
+  subdivide outcomes at `N = 2`: two-opposite-edge quad
+  **V 8 / E 10 / F 3** (two parallel loop cuts → 3 quad strips);
+  two-adjacent-edge quad (`STRAIGHT_CUT`) **V 8 / E 10 / F 3**;
+  three-edge quad **V 10 / E 14 / F 5**; two-edge triangle
+  **V 7 / E 9 / F 3**.
+
+A face's re-split still depends only on **how many of its edges were
+cut** (the §4.1 dispatch key) — `cuts = N` changes the *depth* of each
+pattern, not which pattern is selected. The pattern gates (§1) and
+`quad_corner_type` strategy (§5.2) keep their single-cut meaning; only
+the surgery laid down behind each gate scales up.
+
+**`use_grid_fill` grid-vs-fan at `cuts ≥ 2`.** This is the one place the
+multi-cut behaviour *qualitatively* differs from single-cut. At
+`cuts = 1` the four-edge quad fill is a single inner-vert "plus" no
+matter how `use_grid_fill` reads (§5.4 note). At `cuts ≥ 2` the flag
+genuinely selects between the regular `(N+1) × (N+1)` **grid** fill
+(§9.5.1, flag on) and a degenerate fan fill (flag off / fall-back), so
+the §9.5.1 grid is specifically the `use_grid_fill`-on outcome. The
+scaffolds drive it on (standard subdivide).
+
+#### 9.5.4 Crack-free shared multi-cut and the whole-mesh case
+
+The §2 / §9.5.1 shared-midpoint contract makes multi-cut compose at
+mesh scale exactly like single-cut: cutting a shared interior edge at
+`cuts = N` inserts its `N` midpoints once, both incident faces re-split
+off the same shared run, and the two re-splits meet crack-free along the
+`N` welds. Pinned outcome for two quads sharing an edge, that shared edge
+cut at `N = 2` (single-edge re-split on each quad off the shared
+2-midpoint run): **V 8 / E 13 / F 6** (6 corners + 2 shared midpoints;
+each quad → 3 fragments).
 
 ---
 
