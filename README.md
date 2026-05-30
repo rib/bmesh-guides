@@ -344,6 +344,28 @@ its Euler-operator core:
     §8); cross-links [`DUPLICATE.md`](operators/DUPLICATE.md) for the
     verbatim per-fragment face-CD copy.
 
+21. **[`SPLIT.md`](operators/SPLIT.md)** — the **split** operation: tear a
+    selection loose into a topologically disjoint copy of itself, in place.
+    A thin composition — **split = duplicate the closure, then delete the
+    originals** — so it cross-links [`DUPLICATE.md`](operators/DUPLICATE.md)
+    for the clone half (the three-pass closure walk, verbatim CD copy,
+    correspondence maps, and the `boundary_map` / `isovert_map` frontier
+    classification it re-exposes) and [`DELETE.md`](operators/DELETE.md) for
+    the original-removal half (the **faces** context with its shared-boundary
+    keep-alive, the load-bearing rule that leaves the surrounding mesh's side
+    of the seam standing). Covers the reduced output-slot surface (`geom.out`,
+    `boundary_map.out`, `isovert_map.out` — no `geom_orig` or per-kind maps);
+    the `use_only_faces` flag that widens the delete set to sweep the
+    selection's loose verts and wire edges (so they aren't left as doubled-up
+    coincident pairs); the `boundary_map.out` key fix-up that rewrites a
+    deleted-source frontier edge to a `clone → clone` self-map; the
+    element-count deltas (`+(Vc−Vd) / +(Ec−Ed) / +Fc`, degenerating to a no-op
+    for a fully isolated selection); and the edge-case / A/B contrast taxonomy
+    (isolated vs interior tear, the `use_only_faces` on/off pair, the shared
+    vs solely-owned `boundary_map` branches). Adds no Euler operator of its
+    own — the active-face re-point through duplicate's `face_map` is the only
+    split-specific surgery beyond the two halves.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
