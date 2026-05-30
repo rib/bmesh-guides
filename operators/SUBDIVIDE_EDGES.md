@@ -374,12 +374,13 @@ strategies all consume the same two midpoints but lay down different
 interior geometry:
 
 - `STRAIGHT_CUT` (default): connect `m01` → `m12` directly, cutting off
-  the corner at `v1` as a triangle and leaving a pentagon.
+  the corner at `v1` as a triangle and leaving a pentagon. Detailed in
+  §5.2.1 (this is the only strategy the core implements).
 - `PATH`: connect `m01` → `m12` and `m12` → `v3` (or the symmetric path),
-  producing a chain of fragments.
+  producing a chain of fragments. **Deferred** (§9.3).
 - `FAN`: connect both `m01` and `m12` to the far corner `v3`, fanning the
-  quad from `v3`.
-- `INNERVERT`: introduce an inner vert and fan to it.
+  quad from `v3`. **Deferred** (§9.3).
+- `INNERVERT`: introduce an inner vert and fan to it. **Deferred** (§9.3).
 
 The four strategies are listed above in *behavioural* order with the
 default first; do **not** read that as their integer order. The enum's
@@ -399,8 +400,95 @@ must use that mapping; the default core invocation passes `3`.
         (corner v1 cut off)       (fan to v3)
 ```
 
-Only `STRAIGHT_CUT` is part of the core; the other three are the §9.3
-parity row.
+Only `STRAIGHT_CUT` is part of the core (§5.2.1); the other three
+(`PATH`, `FAN`, `INNERVERT`) are surveyed in §9.3 and remain deferred —
+their interior-geometry algorithms are **not** distilled in
+implementable detail here this cycle.
+
+#### 5.2.1 Adjacent edges, `STRAIGHT_CUT` (the default, implementable)
+
+This is the default-parameter outcome for the two-adjacent-edge quad, and
+the only adjacent-case strategy the core develops. It is a **single
+corner cut**, not a fan or grid: exactly one connecting edge is laid down,
+straight across the corner the two cut edges share.
+
+Setup. Label the quad's corners `v0, v1, v2, v3` in loop order from the
+§4.2 start corner, with the two cut edges being `{v0,v1}` and `{v1,v2}`
+— i.e. the two edges meeting at the **shared corner `v1`**. After the §3
+per-edge split the face is momentarily a hexagon whose loop cycle reads
+
+```
+   v0 → m01 → v1 → m12 → v2 → v3 → (back to v0)
+```
+
+with `m01` on edge `{v0,v1}` and `m12` on edge `{v1,v2}`, both flat (180°)
+corners on the rim, and `v1` the still-sharp shared corner sitting
+*between* the two midpoints.
+
+Surgery. Lay down **one** connecting edge with a single face-split Euler
+operator (split-face-make-edge, see
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8): connect
+`m01` → `m12`, cutting straight across the shared corner. This is the only
+interior edge the strategy adds.
+
+```
+   before (post-§3 hexagon):        after STRAIGHT_CUT:
+
+   v3 ----------- v2                v3 ----------- v2
+   |              |                 |              |
+   |              m12               |             m12
+   |              |                 |          ／  |
+   |              |                 |       ／     |
+   v0 -- m01 --- v1                 v0 -- m01 --- v1
+                                          (m01 → m12 cut)
+```
+
+Resulting faces — **exactly two**, no inner vert:
+
+- A **triangle** carved off the shared corner: corner ring
+  `{m01, v1, m12}`. This is the small "cut-off corner" — the only
+  fragment that contains the shared corner `v1`.
+- A **pentagon** holding the rest of the quad: corner ring
+  `{v0, m01, m12, v2, v3}` (the connecting edge `m01–m12` is its fifth
+  side; `v1` is *not* on this fragment).
+
+So `cut_count = 2` adjacent under `STRAIGHT_CUT` takes **1 quad → 2
+fragments (1 triangle + 1 pentagon)**. Contrast the opposite-edge case
+(§5.2 above), which produces 2 *quads* via a cut between two midpoints
+that do **not** share a corner; the adjacent case's single cut is the
+shared-corner diagonal instead.
+
+Element delta (single isolated quad, `cuts = 1`):
+
+- **Verts:** `+2` — the two rim midpoints `m01`, `m12`. No inner vert is
+  created (unlike the four-edge §5.4 plus-split). `4 → 6`.
+- **Edges:** `+3` — the two cut edges are each halved (`+2`) and the one
+  `m01–m12` connecting cut is added (`+1`). `4 → 7`.
+- **Faces:** `+1` — the lone quad becomes the triangle + pentagon pair.
+  `1 → 2`.
+
+This is Euler-consistent: the two §3 edge-splits contribute `+2V / +2E`
+(each split adds a vert and one edge half), then the single face-split
+contributes `+1E / +1F`.
+
+Attribute interpolation. The two rim midpoints `m01`, `m12` follow the
+ordinary §7.2 two-source-linear rule — each is the `t = 0.5` blend of its
+own cut edge's endpoints (per-vert CD), and its per-loop CD is the
+along-that-edge lerp. There is **no inner vert**, so the §5.4 polygon-wide
+centroid blend does not arise here. The triangle and pentagon fragments
+each inherit the original quad's per-face CD verbatim (the §7.2
+one-source-per-fragment copy, like [`DUPLICATE.md`](DUPLICATE.md) §4); the
+connecting edge `m01–m12` and its two loops take default / copied
+attributes the same way any face-split's new edge does.
+
+Rotation tolerance. Per §4.2 the strategy is phrased relative to the
+shared corner `v1`, found by rotating the template until the cut mask
+`{1,1,0,0}` (two adjacent edges cut, two uncut) lines up — not by assuming
+a fixed loop index. The two cut edges' shared corner is unambiguous (only
+one corner is flanked by two cut edges), so unlike the symmetric
+opposite-edge mask there is no rotation tiebreak: both backends pick the
+same `v1` and produce congruent fragments. The §8 canonical comparison is
+tolerant of which fragment keeps the original face's identity.
 
 ### 5.3 Quad, three edges cut
 
@@ -605,6 +693,14 @@ deltas below are the **observed** BMOP outcomes, pinned cross-backend:
   vert, the cut edge halved plus the interior connects (7 E total), 1 quad
   → 3 faces.
 
+- **Quad, two adjacent edges cut (`STRAIGHT_CUT`, default).** `quad`
+  fixture, two edges sharing a corner selected (e.g. `{0,1}` and `{1,2}`).
+  Pins §3 over two edges + the §5.2.1 single corner cut at the default
+  `quad_corner_type`: +2 rim midpoints (6 V), 7 E, 1 quad → **2 fragments
+  (1 triangle + 1 pentagon)**, no inner vert. Contrast the opposite-edge
+  case (2 quads) — same cut count, different topology because the cut
+  edges share a corner.
+
 - **Quad, all four edges cut.** `quad` fixture, all four perimeter edges
   selected. Pins §3 over four edges + the §5.4 plus-split: +4 rim
   midpoints + 1 centre vert (9 V), 12 E, 1 quad → 2×2 grid (4 faces).
@@ -668,11 +764,19 @@ The pattern gates `use_grid_fill` (§5.4 / §6.3 all-edges) and
 standard subdivide drives them on, and the §5 / §6 patterns are written for
 that configuration. What remains deferred here:
 
+- **`quad_corner_type` default strategy** (`STRAIGHT_CUT`) for the
+  quad-two-adjacent case is **part of the core** and fully specified in
+  §5.2.1 (one straight `m01–m12` corner cut → 1 triangle + 1 pentagon,
+  `+2V / +3E / +1F`). It is the default-parameter outcome, so an
+  implementor must produce it for a defaults-driven subdivide; a backend
+  that *declines* the adjacent case (inserting the two midpoints but
+  laying no cut) diverges from BMesh at default params.
 - **`quad_corner_type` non-default strategies** (`INNERVERT` / `PATH` /
-  `FAN`) for the quad-two-adjacent case (§5.2). The core uses
-  `STRAIGHT_CUT`, which leaves the two-adjacent case to the plain
-  two-midpoint-connect fallback; the other three strategies lay down
-  distinct interior geometry and are a separate parity row.
+  `FAN`) for the quad-two-adjacent case (§5.2) remain **deferred**. Each
+  lays down distinct interior geometry — `PATH` chains a second cut to a
+  far corner, `FAN` spokes both midpoints to `v3`, `INNERVERT` introduces
+  an inner vert — and none is distilled into implementable detail here.
+  They are tracked as a separate parity row and surveyed only.
 - **`use_only_quads`** — restricts the re-split to quad faces (skipping
   triangles and n-gons); used by loop-cut. Deferred.
 - The **`use_grid_fill` grid-vs-fan divergence for `cuts ≥ 2`**: for
