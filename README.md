@@ -356,8 +356,10 @@ its Euler-operator core:
     of the seam standing). Covers the reduced output-slot surface (`geom.out`,
     `boundary_map.out`, `isovert_map.out` — no `geom_orig` or per-kind maps);
     the `use_only_faces` flag that widens the delete set to sweep the
-    selection's loose verts and wire edges (so they aren't left as doubled-up
-    coincident pairs); the `boundary_map.out` key fix-up that rewrites a
+    **orphaned extremities** the default path leaves behind (the unnamed
+    endpoints of a torn wire edge — the default already deletes *named* loose
+    verts and wire edges, so only those spared endpoints, plus the clone's loose
+    parts, flip with the flag); the `boundary_map.out` key fix-up that rewrites a
     deleted-source frontier edge to a `clone → clone` self-map; the
     element-count deltas (`+(Vc−Vd) / +(Ec−Ed) / +Fc`, degenerating to a no-op
     for a fully isolated selection); and the edge-case / A/B contrast taxonomy
