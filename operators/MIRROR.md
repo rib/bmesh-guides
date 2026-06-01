@@ -50,9 +50,9 @@ their originals, and whatever edges/faces collapse as a consequence of that weld
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
 | `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The selection to mirror. Routed and closure-walked exactly as duplicate's `geom` ([`DUPLICATE.md`](DUPLICATE.md) §1, §3): a face implies its edges and verts, an edge implies its endpoints. The clone is built over this closure. |
-| `matrix` | 4×4 transform | identity | The frame the reflection happens in. The clone's positions are mapped into this frame, the chosen `axis` coordinate is negated, and the result is mapped back. With the identity matrix the mirror plane is the coordinate plane through the origin perpendicular to `axis` (e.g. `axis = X` ⇒ the `x = 0` plane). A non-identity matrix lets the caller mirror about an arbitrary plane (a shifted / rotated mirror) without moving the mesh first. See §3. |
-| `merge_dist` | float | (required) | The seam-weld tolerance. A cloned vert welds onto its original **iff the original's mirror-space `axis` coordinate is within `merge_dist` of zero** (i.e. the original lies on, or within tolerance of, the mirror plane). `merge_dist = 0` welds only verts *exactly* on the plane; a larger value pulls near-plane verts into the seam too. See §4. |
-| `axis` | enum {X, Y, Z} | X | Which mirror-space coordinate the reflection negates — equivalently, which plane (perpendicular to that axis) the geometry reflects across. The seam test reads the *same* axis coordinate. |
+| `matrix` | 4×4 transform | identity | The frame the **reflection** happens in (§3 only). The clone's positions are mapped into this frame, the chosen `axis` coordinate is negated, and the result is mapped back. With the identity matrix the mirror plane is the coordinate plane through the origin perpendicular to `axis` (e.g. `axis = X` ⇒ the `x = 0` plane). A non-identity matrix lets the caller reflect about an arbitrary plane (a shifted / rotated mirror) without moving the mesh first. **Important:** `matrix` affects *only* the reflection — the **seam test (§4) ignores it** and reads each original vert's raw *world* `axis` coordinate. So a shifted/rotated `matrix` reflects across the shifted plane but still welds only verts on the world `axis = 0` plane, generally producing a disconnected reflected copy. See §3 and §4. |
+| `merge_dist` | float | (required) | The seam-weld tolerance. A cloned vert welds onto its original **iff the original's raw *world* `axis` coordinate is within `merge_dist` of zero** (i.e. the original lies on, or within tolerance of, the world `axis = 0` coordinate plane — **not** the `matrix`-shifted reflection plane). `merge_dist = 0` welds only verts *exactly* on that world plane; a larger value pulls near-plane verts into the seam too. See §4. |
+| `axis` | enum {X, Y, Z} | X | Which coordinate the reflection negates — equivalently, which plane (perpendicular to that axis) the geometry reflects across. The seam test (§4) reads the *same* axis coordinate, but in **world** space rather than the reflection's mirror-space frame. |
 | `mirror_u` | bool | `false` | When set, the cloned face loops' UV `u` coordinate is mirrored (§5). Off ⇒ UVs are copied verbatim onto the clone like any other loop customdata. |
 | `mirror_v` | bool | `false` | Same as `mirror_u` for the UV `v` coordinate. |
 | `mirror_udim` | bool | `false` | Modifies how `mirror_u` / `mirror_v` reflect: when set, the UV is reflected **within its UDIM tile** (mirror about the tile's local centre) rather than about `0.5` of the unit square. Only meaningful when `mirror_u` or `mirror_v` is also set (§5). |
@@ -187,12 +187,19 @@ Two facts about this transform are load-bearing:
   or by re-reversing the loop order to "fix" it), the reflected normals would
   invert and the two halves would shade as if the copy were inside-out.
 
-- **The seam coordinate is preserved at zero.** A vert whose mirror-space `axis`
-  coordinate is `0` (exactly on the plane) maps to `−0 = 0`: its clone lands at
-  the *same* mirror-space position. That coincidence is what makes the seam weld
-  a true merge (the clone is coincident with the original, distance 0), and it is
-  why the seam test (§4) keys on the *original's* axis coordinate — an original
-  on the plane has a clone exactly on top of it.
+- **A vert on the mirror-space plane clones onto itself — but that is *not* the
+  weld test.** A vert whose mirror-space `axis` coordinate is `0` (exactly on the
+  reflection plane the frame `matrix` defines) maps to `−0 = 0`: its clone lands at
+  the *same* mirror-space position, coincident with the original. That coincidence
+  produces a zero-distance pair, but whether it *welds* is decided by §4's
+  **world** `axis = 0` seam test, which does not consult `matrix` — so the
+  "on-plane clone ⇒ welds" reasoning holds only when the two frames coincide
+  (identity `matrix`, or any transform leaving the world `axis = 0` plane fixed).
+  Concretely, when the two frames diverge (an off-origin mirror), §3 reflects
+  across the shifted plane but §4 still welds only verts on the world `axis = 0`
+  plane; see §4's "`matrix` does NOT participate" bullet for the
+  disconnected-result consequence. The frame split is intentional: **§3 owns
+  the `matrix` frame; §4 does not.**
 
 Normals are recomputed after the weld (the operator carries a normals-calc flag),
 so a parity implementation recomputes face/vertex normals on the affected
@@ -222,14 +229,17 @@ whether that vert's clone should weld back onto it:
 ```rust
 // Conceptual. Iterate the verts NAMED IN THE `geom` INPUT (not the
 // duplicate's closure verts); weld the clone of any such vert whose original
-// lies within merge_dist of the mirror plane.
+// lies within merge_dist of the WORLD `axis = 0` coordinate plane.
+//
+// NOTE: `matrix` is deliberately NOT used here. The seam test reads the
+// vert's RAW WORLD `axis` coordinate, not its mirror-space coordinate. The
+// `matrix` participates only in the §3 reflection, never in this predicate.
 fn build_seam_weld_map(geom_input_verts: &[VertRef], vert_map: &Map<VertRef, VertRef>,
-                       matrix: Mat4, axis: Axis, merge_dist: f32) -> WeldMap {
-    let to_mirror = matrix;
+                       axis: Axis, merge_dist: f32) -> WeldMap {
     let mut weld = WeldMap::new();
     for v in geom_input_verts {
-        let p = to_mirror.transform_point(position_of(v));
-        if p[axis].abs() <= merge_dist {
+        // Raw world coordinate — no matrix transform applied.
+        if position_of(v)[axis].abs() <= merge_dist {
             let clone = vert_map[v];          // the reflected copy of v
             weld.insert(clone, v);            // weld CLONE onto ORIGINAL
         }
@@ -255,10 +265,27 @@ The rules baked into this test, each easy to get wrong:
   welded cases names every vert of the fixture in `geom`, not just the faces.)
 
 - **The test reads the *original's* axis coordinate, not the clone's.** Because
-  the clone is the reflection, the original at mirror-space `+ε` has its clone at
-  `−ε`; both are within `merge_dist` of the plane exactly when `|ε| ≤ merge_dist`,
-  so testing the original is equivalent and is what the operator does. The clone's
+  the clone is the reflection, the original at world `+ε` has its clone at `−ε`;
+  both are within `merge_dist` of the plane exactly when `|ε| ≤ merge_dist`, so
+  testing the original is equivalent and is what the operator does. The clone's
   own coordinate is never measured.
+
+- **The `matrix` does NOT participate in the seam test.** This is the rule most
+  easily confused with §3. The seam test reads the original vert's **raw world**
+  `axis` coordinate — `position_of(v)[axis]` — with **no** transform applied. The
+  weld band is therefore pinned to the **world coordinate plane** `axis = 0`,
+  regardless of any shift or rotation carried in `matrix`. The `matrix` frame is
+  owned entirely by §3's reflection and is invisible here. The consequence is
+  sharp and easy to get wrong: an **off-origin** (shifted or rotated) mirror plane
+  reflects the clone across that *shifted/rotated* plane (§3) but only **welds
+  verts that already sit on the world `axis = 0` coordinate plane** (within
+  `merge_dist`). So a selection that lies on a shifted mirror plane — but not on
+  the world `axis = 0` plane — reflects correctly yet **welds nothing**, producing
+  a **disconnected** reflected copy. Put plainly: an off-origin mirror plane
+  generally yields a disjoint reflected shell, because the reflection frame and
+  the seam-test frame are different frames. A parity implementation must build the
+  weld map from raw world coordinates and must not pass `matrix` into this
+  predicate. (See §3, which owns the `matrix` frame; this section does not.)
 
 - **The weld direction is clone → original.** The map's *key* is the cloned
   (reflected) vert; its *value* is the original. So the **original survives** and
@@ -388,12 +415,14 @@ fn mirror(mesh: &mut Mesh, params: MirrorParams) -> Vec<ElemRef> {
     reflect_clone_positions(&dup.geom_out_verts, params.matrix, params.axis);
 
     // 3. Build the seam weld map: weld each clone whose ORIGINAL lies within
-    //    merge_dist of the plane, onto that original (§4). Note this ranges
-    //    over the verts NAMED IN `params.geom` directly — NOT the closure
-    //    verts the duplicate pulled in. A face-only selection welds nothing.
+    //    merge_dist of the WORLD `axis = 0` plane, onto that original (§4).
+    //    Note this ranges over the verts NAMED IN `params.geom` directly — NOT
+    //    the closure verts the duplicate pulled in (a face-only selection welds
+    //    nothing) — and reads the RAW WORLD coordinate: `params.matrix` is NOT
+    //    passed in (§4). The matrix reflects (step 2); it does not gate the weld.
     let weld_map = build_seam_weld_map(
         &input_verts_of(&params.geom), &dup.vert_map,
-        params.matrix, params.axis, params.merge_dist,
+        params.axis, params.merge_dist,
     );
 
     // 4. Mirror the clone faces' UVs if requested (§5), after the verbatim
@@ -472,11 +501,20 @@ position/attribute passes between them.
 - **Empty selection.** Duplicate does nothing, the weld map is empty, the weld is
   a no-op. A no-op overall.
 
-- **Non-identity `matrix`.** The plane is wherever the matrix places it; the
-  algorithm is unchanged (the transform is applied to and from the mirror frame,
-  §3). A loopmesh consumer that only ever mirrors about a coordinate plane can
-  treat `matrix` as the identity and the seam test as "world `axis` coordinate
-  within `merge_dist` of 0".
+- **Non-identity `matrix`.** The **reflection** plane is wherever the matrix
+  places it (§3), but the **seam test does not follow it** — the seam test always
+  reads the raw *world* `axis` coordinate and welds only verts on the world
+  `axis = 0` plane (§4). So an off-origin (shifted or rotated) `matrix` reflects
+  the clone across the shifted/rotated plane yet welds only verts that already lie
+  on world `axis = 0`. The common case — a selection on the shifted plane but
+  *not* on world `axis = 0` — therefore reflects correctly but welds **nothing**,
+  yielding a **disconnected** reflected copy (the same no-weld outcome as §4.1,
+  reached for a different reason). The two frames coincide only when `matrix`
+  leaves the `axis = 0` plane fixed (the identity being the obvious case), and a
+  loopmesh consumer that only ever mirrors about a coordinate plane can treat
+  `matrix` as the identity and the seam test as "world `axis` coordinate within
+  `merge_dist` of 0" — but must **not** generalise that to "mirror-space coordinate
+  within `merge_dist` of 0" for shifted planes.
 
 ---
 
@@ -486,16 +524,17 @@ Two mirror implementations are compatible if, for every `(geom, matrix,
 merge_dist, axis, mirror_*)` and input mesh, the post-operator meshes are
 **isomorphic per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** — the
 originals unchanged, the reflected half added at the mirrored positions, the seam
-verts within `merge_dist` of the plane welded onto their originals. The
-observable contract:
+verts within `merge_dist` of the **world `axis = 0` plane** (§4) welded onto their
+originals. The observable contract:
 
 - **Topology** — original selection intact; one surviving clone per closure vert
   *off* the seam, the seam clones welded away; clone edges intact except the
   seam-internal ones that collapsed; one clone face per selected face (modulo
   degenerate drops).
 - **Positions** — each surviving clone vert at the reflection of its source's
-  position across the mirror plane; each welded seam vert at its original's
-  position (the original survives, §4). Position equality is within the canonical
+  position across the `matrix`-defined mirror plane (§3); each welded seam vert
+  (a vert within `merge_dist` of the **world `axis = 0` plane**, §4) at its
+  original's position (the original survives, §4). Position equality is within the canonical
   quantisation epsilon (the reflection performs arithmetic; the seam coincidence
   is exact).
 - **Winding / normals** — the reflected half's face normals point **opposite** to
@@ -520,8 +559,9 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
 
 - **`merge_dist` fires vs blocks (contrast).** The same fixture run with a
   `merge_dist` that catches the seam (verts weld, two halves share the seam edge)
-  and with `merge_dist = 0` on a fixture with **no** vert exactly on the plane
-  (nothing welds; the reflected copy is a disconnected shell). The contrast that
+  and with `merge_dist = 0` on a fixture with **no** vert exactly on the world
+  `axis = 0` plane (§4) (nothing welds; the reflected copy is a disconnected
+  shell). The contrast that
   makes `merge_dist` observable — a regression ignoring it fails one side.
 
 - **Winding flip via normals (welded multi-face fixture).** Mirror a **welded
@@ -550,7 +590,7 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
   it) while `mirror_udim = false` reflects about `0.5` and jumps tiles. Pins the
   §5 in-tile-vs-unit-square distinction.
 
-- **Disconnected mirror (`merge_dist = 0`, nothing on plane).** The reflected
+- **Disconnected mirror (`merge_dist = 0`, nothing on world `axis = 0` plane).** The reflected
   copy is a full disjoint shell — pins the §4.1 no-weld path and the doubled
   element counts.
 
