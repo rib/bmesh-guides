@@ -649,6 +649,141 @@ dirty bit. A compatible implementation should treat normals and tessellation as 
 caches with explicit ensure/invalidate, not as primary state that every edit
 must maintain.
 
+### 11.1 Computing a face's geometric normal (and the zero-area fallback)
+
+A face's geometric normal is derived from its corner positions. The exact
+recipe matters for parity because two implementations that compute the normal
+differently will disagree on its **direction** and **sign**, and parity tests
+compare normals (winding is observable only through them — see
+[`operators/SYMMETRIZE.md`](operators/SYMMETRIZE.md) §4.1). Equally important,
+and easy to get wrong, is the **degenerate (zero-area) case**: a face whose
+corners are collinear or coincident has no well-defined normal, and the result
+stored there must match BMesh exactly rather than being left as `NaN` or an
+arbitrary axis.
+
+The normal is computed by **arity-specialised cases**, all of which end by
+running the *same* normalisation routine (§11.1.4), which is where the
+degenerate fallback lives:
+
+#### 11.1.1 Triangle
+
+For a 3-corner face with corners `a`, `b`, `c` (in loop-cycle order), the
+unnormalised normal is the cross product of two edge vectors sharing the middle
+corner:
+
+```rust
+// Unnormalised triangle normal: (a - b) × (b - c).
+let raw = (a - b).cross(b - c);
+let normal = normalize_or_zero(raw);   // §11.1.4
+```
+
+Its length is twice the triangle's area, so `raw` is the zero vector exactly
+when the three corners are collinear (zero area).
+
+#### 11.1.2 Quad — the cross of the two *diagonals*
+
+For a 4-corner face, BMesh does **not** average two triangle normals or take an
+edge cross product. It takes the cross product of the quad's two **diagonals**:
+
+```rust
+// Quad corners c0, c1, c2, c3 in loop-cycle order.
+// Unnormalised normal: (c0 - c2) × (c1 - c3) — diagonal 0→2 against diagonal 1→3.
+let raw = (c0 - c2).cross(c1 - c3);
+let normal = normalize_or_zero(raw);   // §11.1.4
+```
+
+This is a deliberate, parity-relevant choice. The diagonal cross gives a single
+normal for the *whole* quad that is symmetric in the four corners and matches
+the n-gon (Newell) result for planar quads, rather than privileging one
+triangulation. It is also why a **zero-area quad whose diagonals happen to be
+parallel** (for example a sliver quad with two coincident-corner pairs, where
+both diagonals point along the same line) produces a zero `raw` and falls
+through to the degenerate path — even though some of its edges are non-zero.
+
+#### 11.1.3 General n-gon — Newell's method
+
+For a face with five or more corners (and as the general fallback for any
+arity), the unnormalised normal is accumulated with **Newell's method**: walk
+the loop cycle and, for each consecutive corner pair `(prev, curr)`, add the
+"Newell cross" contribution. The pair sequence **wraps around** the cycle, so
+the closing pair — the last corner paired with the first — is included and all
+N edges of the polygon contribute to the accumulator.
+
+```rust
+// Newell accumulation over the loop cycle. `acc` starts at zero.
+// For each consecutive corner pair (p, c) around the face:
+acc.x += (p.y - c.y) * (p.z + c.z);
+acc.y += (p.z - c.z) * (p.x + c.x);
+acc.z += (p.x - c.x) * (p.y + c.y);
+// ...then:
+let normal = normalize_or_zero(acc);   // §11.1.4
+```
+
+The accumulator's length is twice the polygon's projected area; Newell's method
+gives a stable normal for non-planar polygons (it is the area-weighted average
+of the per-edge contributions) and is robust to the choice of starting corner.
+A planar convex polygon reduces to the same direction the triangle and quad
+cases give. The accumulator is the zero vector exactly when the polygon encloses
+zero signed area in every coordinate plane — i.e. all corners collinear or
+coincident.
+
+#### 11.1.4 The normalisation step and the exact zero-area fallback
+
+Every arity case above ends by **normalising the raw/accumulated vector in
+place**, and this single routine is where the degenerate result is decided. The
+routine is *not* a naive divide-by-length; it guards the small-magnitude case
+explicitly:
+
+```rust
+// Normalise `v` in place, returning the pre-normalisation length.
+// `v` is the unnormalised normal vector; its squared length (derived
+// below via `v.dot(v)`) is what gets tested against the threshold.
+fn normalize_or_zero(v: Vec3) -> Vec3 {
+    let len_sq = v.dot(v);              // squared length
+    if len_sq > 1.0e-35 {              // threshold is on the SQUARED length
+        let len = len_sq.sqrt();
+        v / len                         // unit vector
+    } else {
+        Vec3::ZERO                      // <-- the degenerate fallback
+    }
+}
+```
+
+The exact rule an implementor must reproduce:
+
+- **Threshold.** The degeneracy test is `dot(v, v) <= 1.0e-35` — a comparison on
+  the **squared** length, with the literal threshold `1.0e-35` (single
+  precision). This is deliberately far below ordinary float epsilon: it fires
+  only for a vector that is genuinely (near-)zero or contains a `NaN` component
+  (a `NaN` fails the `> 1.0e-35` test and so takes the fallback branch too). It
+  is *not* a "this face is nearly flat" tolerance — a face with any measurable
+  area passes it and is normalised normally.
+
+- **Fallback value — direction and magnitude.** When the test fails, the normal
+  is set to the **all-zero vector `(0, 0, 0)`**. There is **no fixed-axis
+  fallback** (it is *not* `+Z`, not `−Z`, not the un-normalised accumulator).
+  The stored magnitude is **zero**, not unit. The function's returned length is
+  likewise `0.0`.
+
+This is the load-bearing detail. A zero-area face — a collinear triangle, a
+sliver quad with parallel diagonals, a degenerate n-gon — ends up with the
+face normal `(0, 0, 0)`. An implementation that instead computes
+`raw.normalize()` directly will produce `NaN` for these faces (dividing the zero
+vector by its zero length), which diverges from BMesh on every degenerate face.
+The fix is to mirror the guard above: test the squared length against
+`1.0e-35` and store `(0, 0, 0)` when it fails.
+
+A subtle but important consequence for parity comparisons: because the fallback
+is the zero vector, it compares equal to its own negation, so the
+"normal up to sign" canonicalisation used by [`MESH_COMPARISON.md`](MESH_COMPARISON.md)
+treats two degenerate faces as matching regardless of any phantom sign — but
+only if both backends produced the zero vector. A `NaN` does *not* compare equal
+to `(0, 0, 0)`, so the parity gate correctly reddens when one side fails to
+apply the fallback. This is exactly the divergence the welded-strip winding
+scaffold in [`operators/SYMMETRIZE.md`](operators/SYMMETRIZE.md) §4.1 surfaces:
+the on-plane seam slivers it produces are zero-area quads, identical on both
+backends, whose normals must both be `(0, 0, 0)`.
+
 ---
 
 ## 12. Iteration and traversal

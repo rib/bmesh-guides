@@ -268,6 +268,19 @@ reflected half's orientation is fixed *relative to* the welded-in survivors —
 not on an isolated reflected face (which canonicalises identically whether or
 not it flipped). See §8.1.
 
+> **Note — degenerate seam slivers carry a zero normal.** When the source has a
+> column lying exactly on the cut plane, the weld can leave **zero-area sliver
+> faces** at the seam (a quad whose corners collapse onto the plane). Such a
+> face has no well-defined geometric normal: per
+> [`BMESH.md`](../BMESH.md) §11.1.4 the normal-computation routine stores the
+> **all-zero vector `(0, 0, 0)`** for any face whose unnormalised normal falls
+> below the squared-length threshold `1.0e-35`. It does **not** assign a fixed
+> axis. An implementation that instead normalises the zero vector directly
+> yields `NaN` and diverges from BMesh on exactly these slivers, even though the
+> topology matches. A normal-capturing winding scaffold over a plane-straddling
+> strip therefore pins the zero-area fallback as well as the reflect-and-rewind
+> orientation.
+
 ---
 
 ## 5. The seam-weld map — which clones weld

@@ -58,8 +58,9 @@ Read in order; each builds on the previous.
    the selection model, transient tool-flag layers, the typed slot interface
    operators communicate through, custom-data attribute layers and their
    interpolation on topology changes, index/lookup tables with dirty-bit
-   maintenance, and iteration. These are the ideas that make the structure scale
-   and compose.
+   maintenance, derived/cached data (including **face-normal computation** and
+   its exact zero-area degenerate fallback, §11.1), and iteration. These are the
+   ideas that make the structure scale and compose.
 
 3. **[`BMESH_API.md`](BMESH_API.md)** — the shape of BMesh's low- and mid-level
    API (kernel/Euler functions, mid-level operations, queries, iteration macros,
