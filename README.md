@@ -413,6 +413,22 @@ its Euler-operator core:
     [`DUPLICATE.md`](operators/DUPLICATE.md) for the clone half, and
     [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the seam merge.
 
+24. **[`BISECT_PLANE.md`](operators/BISECT_PLANE.md)** — the **bisect-plane**
+    operation: slice the mesh with an arbitrary plane, optionally throw away one
+    or both sides, and report the cut seam. Symmetrize's cutting half, stood up
+    as its own operator. Covers the plane definition (`plane_co` + `plane_no`
+    and the signed-distance side test, §1, §3), the per-vert on-plane
+    classification with the `dist` tolerance (§3), the `use_snap_center` snap
+    that places near-plane verts exactly onto the plane (§3.1), cutting
+    straddling edges at their crossing point (§4) and splitting straddling faces
+    along the new seam (§4), the `clear_inner` / `clear_outer` half-clears (§4.1),
+    the `geom.out` survivor and `geom_cut.out` seam slots (§1, §5), and the
+    edge-case / winding taxonomy (§7, §8). Adds **no Euler operator** of its own;
+    cross-links [`SYMMETRIZE.md`](operators/SYMMETRIZE.md) for the chief consumer,
+    [`SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) for the shared edge-split,
+    [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md) for the face-split, and
+    [`DELETE.md`](operators/DELETE.md) for the half-clear.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
