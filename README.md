@@ -389,6 +389,30 @@ its Euler-operator core:
     [`FIND_DOUBLES.md`](operators/FIND_DOUBLES.md) for the proximity-merge sibling
     whose clustering the seam test replaces.
 
+23. **[`SYMMETRIZE.md`](operators/SYMMETRIZE.md)** — the **symmetrize**
+    operation: make the mesh symmetric across an origin coordinate plane by
+    keeping one half and reflecting it onto the other. Mirror's near-twin and a
+    thin composition — **symmetrize = bisect the input along the plane and
+    discard the half the `direction` names (snapping near-plane verts onto the
+    plane and reporting the cut seam), duplicate the surviving half
+    ([`DUPLICATE.md`](operators/DUPLICATE.md)), reflect the clone by negating the
+    axis coordinate and explicitly re-reverse the cloned faces so normals stay
+    outward, then weld ([`WELD_VERTS.md`](operators/WELD_VERTS.md)) each clone of
+    a bisect-reported seam vert back onto its survivor**. Covers the parameter
+    surface (`input`, `direction`, `dist`, `use_shapekey`); the six-value
+    signed-axis **direction** enum and which half it keeps vs discards (§2); the
+    bisect-and-clear step that produces the kept half and the seam (§3); the
+    reflect-and-rewind transform and why symmetrize re-reverses faces where
+    mirror lets the geometric flip stand (§4); the seam-weld map built from the
+    **bisect's reported on-plane verts** rather than a post-reflect distance test
+    — the sharpest divergence from mirror's seam rule (§5); the element/symmetry
+    contract and the edge-case taxonomy (straddling vs one-sided input, `dist`
+    snap, on-plane edges/faces, the direction and `dist` A/B contrasts). Adds
+    **no Euler operator** of its own; cross-links
+    [`MIRROR.md`](operators/MIRROR.md) for the near-twin contrast,
+    [`DUPLICATE.md`](operators/DUPLICATE.md) for the clone half, and
+    [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the seam merge.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
