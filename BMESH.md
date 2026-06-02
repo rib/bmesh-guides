@@ -636,7 +636,13 @@ and is expensive enough to be worth caching with the same dirty-bit discipline
 as index tables (§5):
 
 - **Normals.** Face normals follow from face geometry; vertex normals are
-  weighted blends of surrounding face normals; **loop (split) normals** capture
+  **angle-weighted** blends of the surrounding unit face normals — each
+  incident face contributes its unit normal scaled by the interior corner
+  angle the vertex subtends in that face, then the sum is renormalised
+  (the Thürmer–Wüthrich scheme; *not* area-weighted). See
+  [`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §9.1.5 for
+  the exact formula, since the smooth-subdivide bulge depends on it.
+  **Loop (split) normals** capture
   per-corner normals where shading is discontinuous (sharp edges, custom
   normals), and need a small per-corner "normal space" to encode a custom
   direction relative to the geometric normal. All are derived and dirty-tracked.

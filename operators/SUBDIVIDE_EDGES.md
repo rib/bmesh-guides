@@ -1062,12 +1062,16 @@ centre cut, `i/(N+1)` for the multi-cut runs):
 
 - `co_a = v_a.co`, `co_b = v_b.co` — the endpoint positions. The flat
   chord position is `co_flat = lerp(co_a, co_b, t)` (the §3 midpoint).
-- `no_a = v_a.no`, `no_b = v_b.no` — the endpoint **vertex** normals
-  (each the area-or-angle-weighted average of that vert's incident face
-  normals; see [`../BMESH.md`](../BMESH.md) for vertex-normal
-  computation). These are the load-bearing inputs: the curved target is
-  derived entirely from how `no_a` and `no_b` lean relative to the chord
-  direction.
+- `no_a = v_a.no`, `no_b = v_b.no` — the endpoint **vertex** normals.
+  The weighting convention here is load-bearing for floating-point parity
+  and is pinned precisely in §9.1.5: BMesh uses the **angle-weighted**
+  (Thürmer–Wüthrich) vertex normal — the incident face normals summed
+  with each weighted by the *interior corner angle* the vertex subtends
+  in that face, then renormalised — **not** an area-weighted or a plain
+  unweighted average. These are the load-bearing inputs: the curved
+  target is derived entirely from how `no_a` and `no_b` lean relative to
+  the chord direction, so the weighting choice changes the bulge
+  direction even at otherwise-identical geometry.
 - `smooth` (the scalar parameter), `smooth_falloff` (a curve enum), and
   `use_smooth_even` (a bool) — the three knobs this row tracks.
 
@@ -1079,47 +1083,186 @@ never mattered; for `smooth ≠ 0` it is a real ordering constraint.)
 
 #### 9.1.2 The curved target (direction off the chord)
 
-The curved position is a **normal-guided spherical interpolation** along
-the edge: instead of walking straight from `co_a` to `co_b`, the rule
-sweeps along a circular arc whose curvature is set by the endpoint
-normals. Conceptually, each endpoint defines a sphere it would sit on
-(centre along its normal); interpolating positions *on that sphere*
-rather than on the chord curves the path outward.
+The curved position is the point a **circular arc** would reach at
+parameter `t`, where the arc is chosen so that it passes through both
+endpoints and meets the surface tangentially at each end. "Tangentially"
+means the arc leaves each endpoint travelling in the plane perpendicular
+to that endpoint's vertex normal — the same plane the surface is locally
+flat in. Rather than walking the straight chord from `co_a` to `co_b`, the
+midpoint rides this arc, so it bows off the chord by an amount that grows
+with how far the endpoint normals lean away from being perpendicular to
+the chord. Where both normals are already chord-perpendicular (a flat
+strip), the arc straightens into the chord and there is no bow.
 
-The shape of the arc is fixed by reflecting each endpoint's normal across
-the **edge direction** `dir = normalize(co_a − co_b)`:
+Reproducing the bulge to floating-point parity needs the arc's geometry
+pinned exactly: it is a true circular arc with a definite centre and a
+radius that varies along it, **not** "lerp along the chord, then push out
+along the average normal." The rest of this subsection derives that arc
+from its defining conditions and states the interpolation rule and the
+degeneracy fallbacks. The pseudocode is illustrative geometry, with
+descriptive names; the identifier choices and step ordering here are the
+guide's, not anyone's source layout.
 
-- When `no_a` and `no_b` are equal **and perpendicular to `dir`** (the
-  flat case), the spherical interpolation degenerates back to the straight
-  lerp — the arc has infinite radius — so `co_curved = co_flat`.
-- When the normals lean (a crease, a curved fan), the arc bows off the
-  chord on the side the normals point away from, by an amount that grows
-  with the angle between the normals.
+##### Geometry of the single arc
 
-To suppress a visible seam between the two endpoints' influence, the rule
-computes the arc **twice** — once biased toward `v_a`'s normal, once
-toward `v_b`'s — and blends the two results at `t`. The dual evaluation
-is a smoothing detail, not a separate behaviour: each evaluation is the
-same normal-guided arc, and a degenerate (flat) endpoint makes its
-evaluation collapse to the straight lerp. Call the blended result
-`co_curved`. Original Rust-pseudocode shape (illustrative; the helper is
-the per-endpoint spherical interpolation):
+Take two endpoint positions `start`, `end`, a unit normal the arc must
+respect at each (`normal_at_start`, `normal_at_end` — in the dual blend
+below these are *not* simply the two raw vertex normals), the unit chord
+direction `chord_dir = normalize(start − end)`, and a parameter `t`.
+
+The arc lives in a single plane — the **arc plane** — that contains both
+endpoints. Pick its normal `arc_plane_normal` as the chord-perpendicular
+component of the two respected normals: average them, then take the part
+orthogonal to the chord. Concretely `cross(average_normal, chord_dir)`,
+renormalised, where `average_normal = normalize(normal_at_start +
+normal_at_end)`. This direction is, by construction, perpendicular to the
+chord and to the "up" that both endpoint normals share, so spinning a
+radius in this plane sweeps the arc from one endpoint to the other.
+
+The arc's **centre** is the point equidistant from the two endpoints whose
+radius to each end is perpendicular to that end's respected normal — that
+is what makes the arc tangent to the surface there. Within the arc plane
+this is two linear constraints, one per endpoint: the centre lies on the
+line through `start` along the in-plane part of `normal_at_start`, and on
+the line through `end` along the in-plane part of `normal_at_end`. A third
+constraint pins the result into the arc plane itself. Solving the three
+together gives the centre; any reasonable formulation that enforces these
+three conditions lands the same point. One direct way is to intersect
+three planes:
 
 ```rust
-// dir points along the edge; normals reflected across it define each arc.
-let dir = normalize(co_a - co_b);
+fn arc_point(start, normal_at_start, end, normal_at_end, chord_dir, t) -> Vec3 {
+    // Arc plane: perpendicular to the chord and to the shared "up".
+    let average_normal = normalize(normal_at_start + normal_at_end);
+    let arc_plane_normal = cross(average_normal, chord_dir);
+    if length(arc_plane_normal) == 0.0 {
+        // The respected normals are parallel to the chord: no bow exists.
+        return lerp(start, end, t);
+    }
+    let arc_plane_normal = normalize(arc_plane_normal);
 
-let co_toward_a = spherical_interp(co_a, no_a, co_b, reflect(no_b, dir), t);
-let co_toward_b = spherical_interp(co_a, reflect(no_a, dir), co_b, no_b, t);
+    // Centre = equidistant point whose radius is perpendicular to each
+    // endpoint normal, confined to the arc plane. Express each condition
+    // as a plane the centre must lie on, then intersect:
+    //   - radius at `start` ⊥ normal_at_start  (in-plane part of that normal)
+    //   - radius at `end`   ⊥ normal_at_end    (in-plane part of that normal)
+    //   - centre lies in the arc plane itself.
+    let in_plane_start = project_out(cross(arc_plane_normal, normal_at_start),
+                                     arc_plane_normal);
+    let in_plane_end   = project_out(cross(arc_plane_normal, normal_at_end),
+                                     arc_plane_normal);
+    let arc_center = match intersect_three_planes(
+        plane_through(start, in_plane_start),
+        plane_through(end,   in_plane_end),
+        plane_through(start, arc_plane_normal),
+    ) {
+        Some(c) => c,
+        // Near-parallel constraints: no finite centre, treat as straight.
+        None => return lerp(start, end, t),
+    };
 
-// blend the two single-sided arcs to kill the midline seam
-let co_curved = lerp(co_toward_a, co_toward_b, t);
+    // Two radius vectors out of the centre, one to each endpoint.
+    let radius_vec_start = start - arc_center;
+    let radius_vec_end   = end   - arc_center;
+    let radius_at_start = length(radius_vec_start);
+    let radius_at_end   = length(radius_vec_end);
+    let unit_radius_start = radius_vec_start / radius_at_start;
+    let unit_radius_end   = radius_vec_end   / radius_at_end;
+
+    // Sweep DIRECTION by great-arc interpolation; blend RADIUS LINEARLY.
+    match slerp_unit(unit_radius_start, unit_radius_end, t) {
+        Some(swept_direction) =>
+            arc_center + swept_direction * lerp(radius_at_start, radius_at_end, t),
+        // Endpoints diametrically opposite: no unique sweep, go straight.
+        None => lerp(start, end, t),
+    }
+}
 ```
 
-When an endpoint's reflected normal coincides with its own normal (a
-degenerate fold), that side's `spherical_interp` falls back to the
-straight `lerp(co_a, co_b, t)` for numerical safety. `co_curved` is the
-*maximum-bulge* target — where the midpoint would land at full smoothing.
+Either constraint endpoint anchors the in-plane confinement equally well;
+what matters is that all three conditions hold simultaneously. The two
+specifics that are easy to get wrong:
+
+- **The radius varies — `lerp(radius_at_start, radius_at_end, t)`, never a
+  constant.** Only the radius *direction* follows the great-arc sweep; its
+  *length* is the straight linear blend of the two endpoint radii. On an
+  asymmetric crease the two radii differ, and holding the radius fixed
+  moves the midpoint off where BMesh places it.
+- **The chord direction is `normalize(start − end)`** — start minus end —
+  and that one sign convention has to flow through every step. It sets the
+  sign of `arc_plane_normal`, which the in-plane projections and the plane
+  that pins the arc plane all share; flipping it for some steps but not
+  others computes a different centre. Keep the single `start − end`
+  convention everywhere.
+
+##### Why a dual blend, and which normal each arc respects
+
+A single arc honouring `n_a` at one end and `n_b` at the other leaves a
+visible kink down the middle of the swept strip when the two endpoint
+normals differ. The fix is to build **two** one-sided arcs — each keyed to
+a *single* endpoint's normal — and blend them across the edge. Each
+one-sided arc treats the edge as if it were creased symmetrically about
+its one endpoint:
+
+- The **start-keyed** arc respects `n_a` at `co_a` and, at the far end
+  `co_b`, the **reflection of `n_a`** across the chord. `n_b` plays no part.
+- The **end-keyed** arc respects `n_b` at `co_b` and, at the near end
+  `co_a`, the **reflection of `n_b`** across the chord. `n_a` plays no part.
+
+Reflecting an endpoint's normal to stand in for the far-end normal is what
+makes each arc one-sided: the far end behaves as a mirror image of the near
+end, so the arc bulges purely according to that one endpoint's lean.
+Blending the start-keyed and end-keyed results at the same `t` cancels the
+midline kink.
+
+```rust
+let chord_dir = normalize(co_a - co_b);
+
+// Start-keyed arc: driven entirely by n_a (its own reflection supplies
+// the far-end normal).
+let reflected_n_a = reflect(n_a, chord_dir);
+let toward_start = if nearly_equal(n_a, reflected_n_a) {
+    lerp(co_a, co_b, t)
+} else {
+    arc_point(co_a, n_a, co_b, reflected_n_a, chord_dir, t)
+};
+
+// End-keyed arc: driven entirely by n_b.
+let reflected_n_b = reflect(n_b, chord_dir);
+let toward_end = if nearly_equal(n_b, reflected_n_b) {
+    lerp(co_a, co_b, t)
+} else {
+    arc_point(co_a, reflected_n_b, co_b, n_b, chord_dir, t)
+};
+
+let co_curved = lerp(toward_start, toward_end, t);
+```
+
+`reflect(n, chord_dir)` is the ordinary reflection of `n` in the plane
+whose normal is `chord_dir`, i.e. `n − 2·(n·chord_dir)·chord_dir`. Note
+this means the `average_normal` each `arc_point` call forms (§9.1.2 above)
+is *not* the average of the two distinct endpoint normals — within a single
+call it averages one endpoint's normal with that **same** normal's
+reflection across `chord_dir`. The component of `n` along `chord_dir`
+cancels under that average, so `average_normal` is exactly the
+chord-perpendicular part of that one endpoint's normal — which is precisely
+the "up" the arc plane needs.
+
+Each arc has its own degeneracy guard, comparing an endpoint's normal
+against **its own** reflection (`n_a` vs `reflect(n_a, chord_dir)` for the
+start-keyed arc; `n_b` vs its reflection for the end-keyed arc). When a
+normal coincides with its reflection it already lies in the
+chord-perpendicular plane, so reflecting changes nothing and there is no
+bow on that side — that arc collapses to the straight chord lerp. The
+coincidence test uses a squared-distance threshold of `1e-5` between the
+unit normal and its reflection.
+
+The two arcs and their final `lerp(toward_start, toward_end, t)` produce
+`co_curved`, the **maximum-bulge** target the midpoint would reach at full
+smoothing, before the §9.1.3 magnitude factor scales it back. When both
+endpoint normals are equal and perpendicular to the chord (the flat case),
+both arcs degenerate and `co_curved = co_flat`, so `smooth` is a no-op on
+flat geometry exactly as §9.1 states.
 
 #### 9.1.3 The offset magnitude (how far toward the curved target)
 
@@ -1249,16 +1392,66 @@ quantised position.
 
 The one cross-backend subtlety is the **vertex-normal convention**: the
 bulge direction is read from `no_a`, `no_b`, so a backend whose
-vertex-normal weighting (area vs angle vs face-count average) differs
-from BMesh's will bow midpoints in a slightly different direction even
-with identical positions. An A/B test should therefore drive a fixture
-whose endpoint normals are unambiguous (a clean dihedral fold, where the
-crease verts' normals bisect the fold and the flat verts' normals are the
-face normal) so the two backends agree on `no_a`/`no_b` before the offset
-is even computed. The canonical form already buckets verts by quantised
-position, so a divergent bulge is caught directly as a position mismatch
-— no canonical-form extension is needed for this row (contrast the §7.2
-UV row, which needs the layer-aware canonical form).
+vertex-normal weighting differs from BMesh's will bow midpoints in a
+slightly different direction even with identical positions. This row
+**pins BMesh's convention exactly**, because the A/B oracle recomputes
+per-vertex normals across the whole mesh before the BMOP and the bulge is
+a direct function of those normals.
+
+**The pinned convention: angle-weighted vertex normals.** BMesh computes
+each vertex normal as the sum of its incident face normals, weighted by
+the **interior corner angle** the vertex subtends in each face, then
+renormalised. This is the Thürmer–Wüthrich (angle-weighted) scheme. It is
+**not** area-weighted (the loopmesh side currently guesses area-weighted —
+that guess must change to match), **not** an unweighted face-normal sum,
+and **not** a plain count average. Precisely, for a vertex `v`:
+
+```rust
+let mut n = Vec3::ZERO;
+for face_corner in faces_incident_to(v) {
+    // The two face edges meeting at this corner of v, as unit vectors.
+    let to_prev = normalize(prev_corner.co - v.co); // v -> previous corner
+    let to_next = normalize(next_corner.co - v.co); // v -> next corner
+    // Interior corner angle of the face at v.
+    let angle = acos(clamp(dot(to_prev, to_next), -1.0, 1.0));
+    n += face_corner.face.normal * angle;
+}
+let v_normal = if n != Vec3::ZERO { normalize(n) } else { Vec3::ZERO };
+```
+
+Two parity-critical sub-details:
+
+- **The face normal used is the unit (already-renormalised) face normal**,
+  *not* an area-scaled face normal. Area scaling is what would make this
+  area-weighted; BMesh deliberately uses the unit face normal times the
+  corner angle, so the angle is the *only* weight. A face contributes more
+  to a vertex normal when the vertex sits at a wider corner of it, not
+  when the face is larger.
+- **The angle is the corner angle, computed from the two edge directions
+  emanating from `v`** (the previous and next corners of that face in loop
+  order). Equivalently it is `acos(−dot(e_in, e_out))` where
+  `e_in = normalize(v − prev)` and `e_out = normalize(next − v)` are the
+  in/out edge vectors in loop order — the same value, just expressed with
+  the loop-order edge vectors rather than the corner-emanating vectors.
+  BMesh clamps the dot through a safe `acos` so a degenerate (zero-length)
+  edge does not produce a NaN; an implementation should clamp likewise.
+
+A backend that reproduces this angle-weighting lands `no_a` and `no_b`
+bit-for-bit (up to float order-of-summation noise, which the `1e-5`
+position quantum absorbs after the bulge), so the §9.1.2 arc evaluates on
+identical inputs. An A/B test should additionally drive a fixture whose
+endpoint normals are unambiguous (a clean dihedral fold, where each crease
+vert is shared by exactly the two fold quads so its angle-weighted normal
+bisects the fold, and the flat verts' normals are the face normal) so any
+residual weighting disagreement shows up as a gross position mismatch
+rather than a sub-quantum drift. The canonical form already buckets verts
+by quantised position, so a divergent bulge is caught directly as a
+position mismatch — no canonical-form extension is needed for this row
+(contrast the §7.2 UV row, which needs the layer-aware canonical form).
+
+(The same angle-weighting feeds the §9.2 fractal path's `normal` basis and
+the §9.1.3 even-offset shell factor, both of which read `no_a`/`no_b`; so
+pinning the convention here pins it for those rows too.)
 
 **FFI status — the position axis is now pinned.** The offset reads the
 cut edge's endpoint **vertex** normals (the endpoint vertex normal
