@@ -462,6 +462,94 @@ but it never enables a merge that a gate forbade or disables a merge a gate
 allowed. With `topology_influence == 0` none of §6 runs and the order is pure
 §5.1 quality.
 
+### 6.4 When the influence is observable: a flipped contested winner
+
+Because §6 only reorders the queue, it is *unobservable* unless the reorder
+actually changes the merge set — which happens only at a **contested triangle**
+(§5.3) where the influence-biased order pops a different candidate first. Where
+no triangle is contested, every candidate eventually merges regardless of order,
+so influence changes nothing observable.
+
+The subtlety is *what kind* of order change the influence has to cause. The
+re-prioritisation can only ever *lower* a candidate's error toward a
+grid-aligned neighbour quad's, never raise it (§6.3). So if two candidates that
+contest the same triangle already sit at **different** §5.1 errors and the
+better-shaped one is the grid-aligned one, the influence merely reinforces the
+order it would have had anyway — nothing flips. The flip needs the influence to
+change *which candidate pops first*, and there are two ways that can happen:
+
+1. **A genuine error gap is overcome.** The grid-aligned candidate builds a
+   measurably *worse* quad (higher §5.1 error) than its unaligned competitor;
+   the §6.3 discount lowers the aligned candidate's error past the competitor's,
+   so the aligned one now pops first. This is reachable only when the
+   competitor's error is not already at the floor — the discount is capped short
+   of fully matching the neighbour quad (§6.3), so against a *perfect-error*
+   (zero-error) competitor the aligned candidate can never win no matter how
+   high `topology_influence` is set. See the general note at the end of this
+   section.
+
+2. **A §5.1 tie is broken the other way.** The two contesting candidates build
+   **equal-§5.1-error** quads. At `topology_influence == 0` that tie is resolved
+   by the priority queue's insertion-order tiebreak — i.e. by mesh
+   edge-iteration order (§8) — so *some* candidate pops first by an order
+   accident, not by quality. Turning the influence on discounts the
+   grid-continuing candidate *below* the tie, so it now pops strictly first,
+   ahead of its equal-error rival. The tiebreak no longer decides; the alignment
+   discount does. This is the mechanism the `contested_tri_topology_influence`
+   fixture exercises — see below.
+
+Either way, the candidate that pops first consumes the contested triangle `T`,
+and its rival is **declined** when its turn comes because `T` is no longer a
+triangle (§5.3). The two settings therefore merge a different pair across `T`,
+build a different quad, and leave a **different triangle un-merged**. The
+resulting meshes have the **same vertex, edge, and face counts** but different
+incidence, so they are **not isomorphic**
+([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) — the cleanest observable
+signature of the parameter.
+
+#### The tie-break flip, concretely
+
+The pinned fixture (`contested_tri_topology_influence`) is an equal-error
+case — mechanism (2). One contested apex triangle has two candidate partners,
+and the two quads they would build are **congruent**: same area, same
+side-length multiset, same corner-angle deviations. Every term of the §5.1
+quad-error measure (planarity, rectangularity, concavity) is invariant under
+congruence, so the two candidates score *exactly equal* error. There is no
+"better-shaped" quad here — that is the point.
+
+- At `topology_influence == 0`, the equal-error tie is broken by insertion order
+  (§8). The candidate that happens to have been enqueued first pops first,
+  consumes the apex, and its rival is declined. One specific triangle survives
+  un-merged.
+- At `topology_influence == 2`, the pre-existing quad's grid-alignment discount
+  (§6.3) lowers *one* of the two tied candidates — the one that continues the
+  quad's grid row — strictly below the tie. It now pops ahead of its rival
+  regardless of insertion order, consumes the apex, and the *other* rival is
+  declined. A **different** triangle survives un-merged.
+
+Both outcomes are **7 V / 9 E / 3 F** (one quad, one quad, one leftover
+triangle); they differ only in *which* quad and *which* leftover triangle, hence
+the non-isomorphism. The parameter is genuinely observable on this fixture not
+because the influence picked a worse-but-aligned quad over a better one, but
+because it converted an order-dependent §5.1 tie into a determinate,
+alignment-driven choice — and chose the opposite candidate from the one the
+tiebreak happened to pick at influence 0.
+
+#### General note: overcoming a real error gap (mechanism 1)
+
+Mechanism (1) above is the *other* way the parameter flips a contested winner,
+and it carries a design constraint the equal-error fixture does not. Because the
+discount is capped short of fully matching the neighbour quad (§6.3), it can
+overcome a non-zero error gap only when the unaligned competitor is *merely
+better*, not perfect: against a zero-error competitor the aligned candidate can
+never win. A fixture built to pin *that* mechanism — an unequal-error flip —
+would therefore have to make the unaligned winner merely *better* (non-zero
+error) and the aligned loser *worse but grid-continuing*, with the gap small
+enough for the capped discount to bridge. The `contested_tri_topology_influence`
+fixture does **not** rely on this — its competitors are equal-error (gap = 0),
+so the constraint does not apply to it; the constraint is recorded here only so
+an implementor designing an unequal-error pin knows the bound.
+
 ---
 
 ## 7. Output selection
