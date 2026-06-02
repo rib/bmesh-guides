@@ -1037,13 +1037,268 @@ separate parity row.
 
 ### 9.1 `smooth` / `smooth_falloff` / `use_smooth_even`
 
-After a midpoint is placed on its chord, the smooth offset pushes it off
-the chord along an interpolated direction derived from the edge
-endpoints' normals — approximating where a Catmull–Clark limit surface
-would put it. `smooth_falloff` selects the curve mapping cut-parameter to
-offset magnitude; `use_smooth_even` keeps the offset even across uneven
-edges. At `smooth = 0` (the core) every midpoint stays on its chord and
-these are no-ops. Deferred.
+After a midpoint is placed on its chord by §3, the `smooth` offset pushes
+it **off the chord** toward where a Catmull–Clark limit surface would
+bow the edge. The displacement is built per-midpoint from the **vertex
+normals of the cut edge's two endpoints**: where those normals diverge
+(a creased or curved region), the midpoint bulges out; where they agree
+(a flat region) the midpoint stays on the chord and `smooth` is a no-op.
+This is why `smooth` is only observable on **non-coplanar** geometry — a
+flat grid has uniform vertex normals, so its endpoint normals never
+diverge and the offset is identically zero.
+
+This section is a **placement rule** layered on top of §3, not a change
+to the per-face dispatch: it alters *only* where each inserted midpoint
+lands. Every topology rule of §3–§7 (which edges are cut, which faces
+re-split, fragment counts) is unchanged. The §3 chord position is the
+`smooth = 0` instance of the rule below; the whole offset scales linearly
+in `smooth`, so `smooth = 0` recovers the flat midpoint exactly.
+
+#### 9.1.1 Inputs the placement reads
+
+For a midpoint inserted on edge `e = {v_a, v_b}` at cut parameter
+`t = perc` (the §3.2 / §3.3 directional parameter, `0.5` for a single
+centre cut, `i/(N+1)` for the multi-cut runs):
+
+- `co_a = v_a.co`, `co_b = v_b.co` — the endpoint positions. The flat
+  chord position is `co_flat = lerp(co_a, co_b, t)` (the §3 midpoint).
+- `no_a = v_a.no`, `no_b = v_b.no` — the endpoint **vertex** normals
+  (each the area-or-angle-weighted average of that vert's incident face
+  normals; see [`../BMESH.md`](../BMESH.md) for vertex-normal
+  computation). These are the load-bearing inputs: the curved target is
+  derived entirely from how `no_a` and `no_b` lean relative to the chord
+  direction.
+- `smooth` (the scalar parameter), `smooth_falloff` (a curve enum), and
+  `use_smooth_even` (a bool) — the three knobs this row tracks.
+
+A precondition: the endpoint vertex normals must be **current** before
+the offset is computed. An implementation that defers normal computation
+must ensure the cut edge's endpoint normals are up to date at placement
+time, or the bulge direction is undefined. (For the chord-only core this
+never mattered; for `smooth ≠ 0` it is a real ordering constraint.)
+
+#### 9.1.2 The curved target (direction off the chord)
+
+The curved position is a **normal-guided spherical interpolation** along
+the edge: instead of walking straight from `co_a` to `co_b`, the rule
+sweeps along a circular arc whose curvature is set by the endpoint
+normals. Conceptually, each endpoint defines a sphere it would sit on
+(centre along its normal); interpolating positions *on that sphere*
+rather than on the chord curves the path outward.
+
+The shape of the arc is fixed by reflecting each endpoint's normal across
+the **edge direction** `dir = normalize(co_a − co_b)`:
+
+- When `no_a` and `no_b` are equal **and perpendicular to `dir`** (the
+  flat case), the spherical interpolation degenerates back to the straight
+  lerp — the arc has infinite radius — so `co_curved = co_flat`.
+- When the normals lean (a crease, a curved fan), the arc bows off the
+  chord on the side the normals point away from, by an amount that grows
+  with the angle between the normals.
+
+To suppress a visible seam between the two endpoints' influence, the rule
+computes the arc **twice** — once biased toward `v_a`'s normal, once
+toward `v_b`'s — and blends the two results at `t`. The dual evaluation
+is a smoothing detail, not a separate behaviour: each evaluation is the
+same normal-guided arc, and a degenerate (flat) endpoint makes its
+evaluation collapse to the straight lerp. Call the blended result
+`co_curved`. Original Rust-pseudocode shape (illustrative; the helper is
+the per-endpoint spherical interpolation):
+
+```rust
+// dir points along the edge; normals reflected across it define each arc.
+let dir = normalize(co_a - co_b);
+
+let co_toward_a = spherical_interp(co_a, no_a, co_b, reflect(no_b, dir), t);
+let co_toward_b = spherical_interp(co_a, reflect(no_a, dir), co_b, no_b, t);
+
+// blend the two single-sided arcs to kill the midline seam
+let co_curved = lerp(co_toward_a, co_toward_b, t);
+```
+
+When an endpoint's reflected normal coincides with its own normal (a
+degenerate fold), that side's `spherical_interp` falls back to the
+straight `lerp(co_a, co_b, t)` for numerical safety. `co_curved` is the
+*maximum-bulge* target — where the midpoint would land at full smoothing.
+
+#### 9.1.3 The offset magnitude (how far toward the curved target)
+
+The final placement is a lerp from the flat chord position toward the
+curved target by a scalar `factor`:
+
+```rust
+let co_final = lerp(co_flat, co_curved, factor);
+```
+
+`factor` is assembled from three multiplicative pieces, in this order:
+
+1. **Falloff shaping** (`smooth_falloff`). A tent function of the cut
+   parameter, `tent = 1 − 2·|0.5 − t|` (peaks at `1` for the centre cut
+   `t = 0.5`, falls to `0` at the endpoints), is run through the falloff
+   curve and added to `1`:
+
+   ```rust
+   let mut factor = if falloff == Linear {
+       1.0
+   } else {
+       1.0 + falloff_curve(falloff, 1.0 - 2.0 * (0.5 - t).abs())
+   };
+   ```
+
+   The `1.0 +` base is load-bearing and must **not** be "corrected" out
+   of the formula. At the *exact centre* cut (`t = 0.5`, a single
+   midpoint), the tent peaks at `1`, and every non-linear falloff curve
+   returns `1` at input `1` (SMOOTH: `3·1² − 2·1³ = 1`; SPHERE:
+   `√(2·1 − 1²) = 1`; ROOT: `√1 = 1`; SHARP: `1² = 1`; INVERSE_SQUARE:
+   `1·(2 − 1) = 1`). So at the centre `factor = 1.0 + 1.0 = 2.0` for
+   *all* the non-linear curves, and the final `lerp(co_flat, co_curved,
+   2.0)` **overshoots `co_curved` by ~2×** — uniformly, regardless of
+   which non-linear curve is selected. The only curve that lands the
+   centre midpoint *exactly* on `co_curved` is **LINEAR**, which pins
+   `factor = 1.0` outright. The falloff curve choice therefore makes **no
+   difference between the non-linear curves at a single centre cut** (they
+   all overshoot identically); the curves only diverge from one another at
+   *off-centre* multi-cut midpoints (§3.3), where the tent input is `< 1`
+   and each curve shapes the sub-unit tent value differently. The curve
+   enum and its shaping function (each maps `[0,1] → [0,1]`, monotonic,
+   fixing `0↦0` and `1↦1` except as noted):
+
+   | `smooth_falloff` | Shape of `falloff_curve(val)` | Effect on the bulge |
+   |---|---|---|
+   | `SMOOTH` (default) | smoothstep `3v² − 2v³` | gentle S-curve taper |
+   | `SPHERE` | `sqrt(2v − v²)` | rounder, fuller near the ends |
+   | `ROOT` | `sqrt(v)` | fast rise, full early |
+   | `SHARP` | `v²` | slow rise, pinched |
+   | `LINEAR` | bypassed — `factor` held at `1.0` | uniform full offset, no taper |
+   | `INVERSE_SQUARE` | `v·(2 − v)` | similar to SPHERE, slightly fuller |
+
+   `LINEAR` is special-cased *before* the curve: it pins `factor = 1.0`
+   outright, skipping the tent entirely, so every midpoint (centre or
+   off-centre) gets the same full offset landing exactly on `co_curved`.
+   The non-linear curves instead all reach `factor = 2.0` at the centre
+   cut (the 2× overshoot noted above), so at a single centre cut the
+   observable distinction is *only* LINEAR (on-target) versus the
+   non-linear curves (2× overshoot, all coincident). The non-linear
+   curves diverge from *each other* only for off-centre multi-cut
+   midpoints (§3.3), where the tent input drops below `1` and each curve
+   tapers the bulge differently along the run.
+
+2. **Even-offset shell factor** (`use_smooth_even`). When set, `factor`
+   is multiplied by a **shell factor** derived from the two endpoint
+   normals — the reciprocal of how much the averaged endpoint normal
+   foreshortens, i.e. `1 / cos(half-angle between no_a and no_b)`. This
+   compensates for uneven edge geometry so the bulge stays a consistent
+   *height* rather than a consistent *fraction* across edges of differing
+   crease angle. At a flat edge (parallel normals) the shell factor is
+   `1.0`, so `use_smooth_even` is a no-op there; it only bites where the
+   normals diverge.
+
+   ```rust
+   if use_smooth_even {
+       factor *= shell_factor(no_a, no_b); // 1.0 when normals are parallel
+   }
+   ```
+
+3. **The `smooth` scalar.** Finally `factor *= smooth`. This is the
+   linear master gain: `smooth = 0` zeroes `factor`, so `co_final =
+   co_flat` (the §3 chord midpoint — the core), and the offset scales
+   linearly in `smooth`. As a micro-optimisation the final lerp is
+   skipped when `factor == 1.0` (already on the curved target).
+
+So the full assembly is:
+
+```rust
+let mut factor = falloff_base(falloff, t);   // step 1 (tent + curve, or 1.0 for LINEAR)
+if use_smooth_even {
+    factor *= shell_factor(no_a, no_b);      // step 2
+}
+factor *= smooth;                            // step 3 (master gain)
+let co_final = lerp(co_flat, co_curved, factor);
+```
+
+The inserted midpoint's **vertex normal** is itself the lerp of the
+endpoint normals at `t`, renormalised — so a chain of smoothed cuts keeps
+plausible normals for any downstream pass.
+
+#### 9.1.4 What `smooth` does *not* touch
+
+- **Topology.** `smooth` moves verts; it never changes which faces
+  re-split or how (§4–§7). A `smooth`-on subdivide of a quad is the same
+  fragment set as `smooth = 0`, with the inserted verts displaced.
+- **Attribute interpolation.** Per-vert / per-loop CD is still the §7.2
+  along-edge lerp at `t`; the smooth offset is a *position* displacement
+  only and does not re-weight customdata.
+- **Original corners.** Only the newly inserted midpoints (and, for the
+  four-edge quad, the inner vert) move; pre-existing corners keep their
+  positions. The inner vert's `smooth` displacement is its own §5.4/§7.2
+  centroid-blend placement, *not* part of the per-midpoint curved offset
+  described here. (`use_sphere`, §9.4, is a separate, independently-gated
+  option — it projects verts onto a sphere and is orthogonal to the
+  `smooth` offset; neither implies the other.)
+
+#### 9.1.5 A/B-pinning notes
+
+The offset is a deterministic function of the endpoint positions,
+endpoint vertex normals, `t`, and the three knobs — no RNG (contrast the
+§9.2 fractal path, which is RNG-seeded and far harder to pin). So a
+`smooth ≠ 0` subdivide is bit-stable up to the canonical position quantum
+(`MESH_COMPARISON.md`; the compat harness quantises positions at
+`1e-5`), and two backends that share the same vertex-normal convention
+and the same arc/falloff/shell formulae land every midpoint at the same
+quantised position.
+
+The one cross-backend subtlety is the **vertex-normal convention**: the
+bulge direction is read from `no_a`, `no_b`, so a backend whose
+vertex-normal weighting (area vs angle vs face-count average) differs
+from BMesh's will bow midpoints in a slightly different direction even
+with identical positions. An A/B test should therefore drive a fixture
+whose endpoint normals are unambiguous (a clean dihedral fold, where the
+crease verts' normals bisect the fold and the flat verts' normals are the
+face normal) so the two backends agree on `no_a`/`no_b` before the offset
+is even computed. The canonical form already buckets verts by quantised
+position, so a divergent bulge is caught directly as a position mismatch
+— no canonical-form extension is needed for this row (contrast the §7.2
+UV row, which needs the layer-aware canonical form).
+
+**FFI status — the position axis is now pinned.** The offset reads the
+cut edge's endpoint **vertex** normals (the endpoint vertex normal
+`v_a.no` / `v_b.no`). The test harness populates those by recomputing
+per-vertex normals across the whole mesh *before* the subdivide BMOP, so
+the curved target is real rather than the degenerate zero-normal collapse
+onto the chord. With divergent endpoint normals a non-zero `smooth`
+therefore produces an **observable** displacement, and the
+position-bucketing canonical form catches it directly.
+
+The runnable self-test scaffolds in
+`bmesh-compat-tests/tests/op_subdivide_edges.rs` pin three things:
+
+- `subdivide_edges_quad_smooth_displaces_midpoint` — the **displaced
+  position**. On a 60° fold it cuts the flat-quad edge `{0,1}` (whose two
+  endpoints have divergent normals) with `smooth = 1.0`, asserts the
+  result is *not* equal to the `smooth = 0` core (the midpoint moved off
+  the chord), and asserts the element counts are unchanged (the §9.1.4
+  topology-invariance contract — a backend that mis-routed `smooth` into
+  the per-face dispatch would fail it). It is paired with
+  `subdivide_edges_quad_smooth_zero_keeps_chord_midpoint`, the `smooth = 0`
+  contrast that keeps the midpoint on the chord.
+- `subdivide_edges_quad_smooth_falloff_linear_vs_smooth` — the
+  `smooth_falloff` distinction observable at a single centre cut: LINEAR
+  lands the midpoint *on* `co_curved` (`factor = 1.0`) while the
+  non-linear SMOOTH curve overshoots ~2× (`factor = 2.0`), so the two
+  land in different position buckets (§9.1.3).
+- `subdivide_edges_quad_smooth_even_shell_factor` — the `use_smooth_even`
+  blocks/contrast on the non-parallel fold edge, where the shell factor is
+  `> 1` and so the flag moves the midpoint further than the flag-off run.
+
+Each scaffold's candidate side is a runnable STUB (the BMesh BMOP run a
+second time, standing in for the future
+`LoopMesh::subdivide_edges(.., smooth = ..)` call) and will become a real
+cross-backend position A/B test the moment the loopmesh smooth path
+lands — provided the loopmesh side shares BMesh's vertex-normal
+convention (above). The two FFI hooks these scaffolds stand on are the
+extended `subdivide_edges` shim (which now takes `smooth_falloff` and
+`use_smooth_even` alongside `smooth`) and a per-vertex-normals-update
+shim invoked before the BMOP.
 
 ### 9.2 `fractal` / `along_normal` / `seed`
 

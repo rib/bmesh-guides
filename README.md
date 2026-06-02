@@ -337,9 +337,12 @@ its Euler-operator core:
     linear-along-edge attribute interpolation at the new midpoints
     (centroid blend at the four-edge quad's inner vert). Develops the
     **core uniform single-cut** form (`cuts = 1`, no smooth, no fractal,
-    `STRAIGHT_CUT` corners) in full and surveys the deferred parameters
-    (`smooth` / `fractal` / `quad_corner_type` / `use_grid_fill` /
-    `use_single_edge` / `use_only_quads` / `use_sphere` / multi-cut).
+    `STRAIGHT_CUT` corners) in full, distils the multi-cut (§9.5),
+    `quad_corner_type` strategies (§5.2.2–§5.2.4), `use_only_quads` (§9.3),
+    and the **`smooth` off-chord offset placement** (§9.1 — the
+    normal-guided spherical arc, the falloff/shell/`smooth` magnitude
+    assembly, and the six `smooth_falloff` curves), and surveys the
+    remaining deferred parameters (`fractal` / `use_sphere` / output slots).
     Composes the split-edge-make-vert and split-face-make-edge Euler
     operators ([`../RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)
     §8); cross-links [`DUPLICATE.md`](operators/DUPLICATE.md) for the
