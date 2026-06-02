@@ -44,7 +44,7 @@ operators respectively.
 | `use_cyclic` | bool | `false` | When set (and `use_pairs` is clear, and there are more than two loops), the chain is closed: after bridging loop `n−1` to loop `n`, the operator also bridges the last loop back to the first, so a stack of loops becomes a closed tube. Forced off whenever `use_merge` is set (§8). |
 | `use_merge` | bool | `false` | When set, the operator does **not** build a band of faces — it **welds** the two loops together vertex-for-vertex (§8), collapsing the pair into a single loop. Requires every loop to have the *same* edge count (§4.1). |
 | `merge_factor` | float | `0.5` | Only consulted when `use_merge` is set. The interpolation fraction along each weld pair: `0.0` snaps the merged vertex onto loop A's position, `1.0` onto loop B's, `0.5` to the midpoint (§8). Customdata is blended by the same fraction. |
-| `twist_offset` | int | `0` | Only consulted for **closed** loop pairs. After the lowest-distance rotation (§5.4) aligns the two rings, `twist_offset` rotates loop B by a further `twist_offset` vertices (modulo the loop length), spiralling the band. Lets the caller correct or introduce a deliberate twist. |
+| `twist_offset` | int | `0` | Only consulted for **closed** loop pairs, and only when non-zero. After the lowest-distance rotation (§5.4) aligns the two rings into `A_i → B_i`, a non-zero `twist_offset = t` re-shifts the rung correspondence to `A_i → B_{(i − t − 1) mod n}` (floored modulo, `n` = loop length), spiralling the band; `t = 0` leaves §5.4 untouched. The sign and the one-time `−1` reference correction are load-bearing — see §5.6. Lets the caller correct or introduce a deliberate twist. |
 
 | Output | Type | Contents |
 |---|---|---|
@@ -278,12 +278,77 @@ B loop is left intact for any further pairing.)
 
 ### 5.6 Twist offset (closed loops)
 
-After §5.4's lowest-distance rotation, a non-zero `twist_offset` rotates
-loop B by a further `twist_offset` vertices (taken modulo B's length, so any
-integer is valid and negative values rotate the other way). This spirals the
+After §5.4's lowest-distance rotation has fixed the baseline correspondence
+`A_i → B_i`, a non-zero `twist_offset` applies a *further* cyclic rotation to
+loop B, re-shifting which B vertex each A vertex pairs with. This spirals the
 band deliberately — useful to correct an off-by-one alignment the
 lowest-distance heuristic landed on, or to introduce an intentional twist
-when lofting between two rings.
+when lofting between two rings. The twist composes with §5.4: it is applied to
+the *already-rotated* loop B, so its effect is measured relative to the
+straight-across correspondence, not relative to B's discovery order. It is
+**only** consulted for closed loop pairs (open loops are anchored by §5.1/§5.3
+instead) and only when its value is non-zero.
+
+The sign and reference conventions are *not* the naïve "rotate B by
+`twist_offset`": there are two pitfalls a reader will hit if they implement it
+that way, and both must be honoured to match the reference behaviour.
+
+**1. The positive sense is negative on the rung index.** Let `n` be the
+(equal, post-padding) length of the two loops and let `B_i` denote the loop-B
+vertex that §5.4 paired with `A_i`. For a **non-zero** `twist_offset = t`,
+the rung correspondence becomes
+
+```
+    A_i  ->  B_{(i - t - 1) mod n}        (n = loop length, t != 0)
+```
+
+where `mod` is the **floored** modulo (the Python `%` / GLSL `mod` sense:
+the result is always in `0 .. n-1`, even for negative arguments). So a
+*positive* `twist_offset` advances each A vertex to a B vertex with a
+*lower* baseline index (loop B effectively turns in the `+i` direction
+underneath the fixed A walk). A *negative* `twist_offset` turns it the
+other way. Concretely, for `n = 4`:
+
+```
+    t =  0 :  A0->B0  A1->B1  A2->B2  A3->B3   (identity; see pitfall 2)
+    t =  1 :  A0->B2  A1->B3  A2->B0  A3->B1   (shift of +2 on the index)
+    t =  2 :  A0->B1  A1->B2  A2->B3  A3->B0   (shift of +1)
+    t = -1 :  A0->B0  A1->B1  A2->B2  A3->B3   (identity again; pitfall 2)
+```
+
+Note the consequence: BMesh's `t = 2` produces the same connectivity that a
+naïve "rotate B left by `t`" (`A_i -> B_{(i + t) mod n}`) would produce at
+`t = 1`. An implementor matching only "twist rotates the rungs by `t`" in the
+obvious sense will land one step off and with the wrong sign.
+
+**2. The `-1` reference correction appears only when the twist fires.** The
+`- 1` term in the formula above is *not* present at `twist_offset = 0` — at
+zero the operator skips the twist step entirely and leaves §5.4's
+`A_i -> B_i` untouched. The `- 1` is introduced the moment any non-zero twist
+is applied (it comes from the reference vertex the rotation anchors on, which
+sits one step back from the loop's start). The practical effects:
+
+- The mapping is **discontinuous** in `twist_offset` across zero. Going from
+  `t = 0` to `t = 1` shifts the rung index by `-2`, not `-1`, because the
+  one-time `- 1` correction switches on at the same moment. Going from
+  `t = 1` to `t = 2` shifts it by the expected `-1`.
+- Because of the `- 1`, `twist_offset = -1` is the value that *reproduces*
+  the identity `A_i -> B_i`, the same connectivity as `twist_offset = 0`.
+  Two distinct offsets thus collapse to the no-twist result. Do **not**
+  assume `+t` and `-t` are mirror images of each other around the identity:
+  the family of mappings is the single ramp `B_{(i - t - 1) mod n}` over the
+  non-zero integers (which, modulo `n`, cycles through all `n` rotations),
+  with `t = 0` punched out to the un-shifted identity. To reason about how
+  any two twist values relate, evaluate the formula for each — never negate
+  or subtract the raw offsets.
+
+An implementor can reproduce both `t = 1` and `t = 2` (and the
+identity-at-`t = -1` quirk) by applying exactly the single formula
+`A_i -> B_{(i - t - 1) mod n}` for every non-zero `t`, and skipping the step
+(leaving `A_i -> B_i`) when `t == 0`. Equivalently, treating the
+post-§5.4 loop B as a cyclic list and choosing its new starting vertex to be
+the one `t` positions before the *last* entry (with the floored-modulo wrap)
+yields the same correspondence.
 
 ---
 
@@ -472,8 +537,12 @@ an A/B comparison against BMesh's `bridge_loops`.
   Pins the §4.1 pair grouping and the even-count validation.
 
 - **`twist_offset` on a closed pair.** Two rings bridged with `twist_offset =
-  0` vs a non-zero offset; the band's rung connectivity rotates by that many
-  vertices, spiralling the tube. Pins the §5.6 twist.
+  0` vs a non-zero offset; the band's rung connectivity re-shifts to
+  `A_i → B_{(i − t − 1) mod n}` (§5.6), spiralling the tube. Because the
+  mapping is discontinuous across zero and carries a one-time `−1` reference
+  correction, the natural pins are `t = 1` and `t = 2` against the BMesh
+  oracle — `t = 1` shifts the rung index by `+2`, `t = 2` by `+1` (for
+  `n = 4`). Pins the §5.6 twist sign and offset convention.
 
 - **Direction-reversed open loops.** Two open loops discovered running in
   opposite directions; without §5.1's flip the band would twist into an
