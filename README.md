@@ -475,6 +475,33 @@ its Euler-operator core:
     shared per-edge mechanics and [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md)
     for the by-hand per-face re-split a caller composes on top.
 
+27. **[`CONNECT_VERTS_CONCAVE.md`](operators/CONNECT_VERTS_CONCAVE.md)** — the
+    **connect-verts-concave** operation: take a face set and cut every concave
+    face into convex pieces, leaving convex faces and triangles untouched. The
+    *automatic* member of the connect-verts family — the caller names only
+    faces, not corner pairs, and the operator decides the cuts itself. Despite
+    the family name it does **not** call
+    [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md); it reaches the convex
+    decomposition by **over-cutting then merging back**: fully triangulate each
+    concave face with the beautify triangulator
+    ([`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) §7/§8),
+    then greedily join triangle pairs back across each interior diagonal
+    (**JFKE**, [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.4)
+    *only when* the merged face stays convex at both endpoints of the removed
+    diagonal. Covers the per-corner reflex/convexity test and reflex tagging,
+    the triangulate-over-cut step, the two-key diagonal ordering
+    (reflex-vs-reflex pairs last, longest first within each class), the
+    convexity-preserving merge-back predicate, the deferred doubled-face
+    cleanup, the `edges.out` / `faces.out` slots, worked V/E/F deltas (concave
+    quad → one diagonal, convex/triangle → no-op, concave pentagon →
+    multi-cut), and the parity surface (the cut set is inherited almost
+    entirely from the beautify triangulation). Stands on **triangulate** and
+    **JFKE**; cross-links [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md) for
+    the selection-driven contrast,
+    [`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) for the
+    over-cut it stands on, and [`DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md)
+    for the merge-back primitive.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 

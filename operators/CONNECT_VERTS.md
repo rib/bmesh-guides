@@ -793,11 +793,19 @@ Connect-verts sits between two families:
   for connect-verts.
 
 - **`connect_verts_concave`** and **`connect_verts_nonplanar`** are sibling
-  operators that drive the *same* chord-cutting machinery from a *face* set
-  with an automatic corner-selection rule (split concave faces into convex
-  pieces; split non-planar faces along the least-bent diagonal). They reuse
-  connect-verts' per-face split phase (§6) with a different pairing source.
-  Their guides will cross-link this document once they land.
+  *face-set-driven* operators that share connect-verts' family name and goal —
+  add interior edges to a face — but **not** its cutting primitive. Despite the
+  shared name they do **not** call connect-verts or reuse its per-face split
+  phase (§6). `connect_verts_concave`
+  ([`CONNECT_VERTS_CONCAVE.md`](CONNECT_VERTS_CONCAVE.md)) reaches the convex
+  decomposition by a different route entirely: it **fully triangulates** each
+  concave face (the over-cut) and then **merges adjacent triangles back** with
+  the Join-Face-Kill-Edge Euler operator wherever the merged face stays convex —
+  triangulate + JFKE, not SFME chord-cutting. `connect_verts_nonplanar` is the
+  non-planar counterpart (split faces whose corners leave one plane beyond an
+  `angle_limit`); its algorithm is not yet documented, but it is the same family
+  of automatic face-set tools, distinct from connect-verts' selection-driven
+  cut.
 
 The vert-pair connect operator (`connect_vert_pair`, Blender's "connect two
 specific verts along the shortest in-face path") is a *different* algorithm —

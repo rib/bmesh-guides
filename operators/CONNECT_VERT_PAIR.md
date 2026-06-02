@@ -620,7 +620,12 @@ to this operator.
   signed-plane side test.
 
 - **`connect_verts_concave` / `connect_verts_nonplanar`** are the sibling
-  *face-set-driven* connect-verts forms (split concave / non-planar faces along
-  an automatically chosen diagonal). They, like connect-vert-pair, drive
-  connect-verts' cutting machinery from a different chord-selection source; their
-  guides cross-link this family once they land.
+  *face-set-driven* forms (split concave / non-planar faces along an
+  automatically chosen diagonal). They share the connect-verts family name and
+  the goal of adding interior face edges, but — unlike connect-vert-pair — they
+  do **not** drive connect-verts' cutting machinery. `connect_verts_concave`
+  ([`CONNECT_VERTS_CONCAVE.md`](CONNECT_VERTS_CONCAVE.md)) instead **fully
+  triangulates** each concave face and then **merges the surplus triangles back**
+  with the Join-Face-Kill-Edge Euler operator wherever convexity is preserved
+  (triangulate + JFKE). `connect_verts_nonplanar` is the non-planar counterpart
+  and is not yet documented.
