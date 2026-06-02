@@ -892,11 +892,12 @@ corner's integer onto the other and clobber it.
 The merge step (only run if `use_interpolate` and any loop layer is marked
 as having math) addresses this. It is driven by **two invocations per wall
 face**, one keyed on **each of the wall's two side edges** — the side edge,
-call it `e_connect`, being one of the two edges of the wall quad that run
-from a **rim (outer) vertex** down to a **moved inset boundary corner** `v`
-(i.e. the two edges of the wall that are *neither* the inset-side edge
-`e_new` *nor* the rim-side edge `e_old`). (§6.3.1.1 uses the name
-`e_connect` when it resolves *which* side edge keys the hub invocation.) Each invocation
+which this guide labels `side_edge`, being one of the two edges of the wall
+quad that run from a **rim (outer) vertex** down to a **moved inset boundary
+corner** `v` (i.e. the two edges of the wall that are *neither* the inset-side
+edge `e_new` *nor* the rim-side edge `e_old`). (§6.3.1.1 uses the same
+`side_edge` label when it resolves *which* side edge keys the hub invocation.)
+Each invocation
 fires only if that side edge is **manifold** (exactly two faces). Call the
 wall that owns the invocation **wall A** and the **face across the side
 edge** (the side edge's radial-other face) **face B**. The three things
@@ -996,7 +997,7 @@ Then the algorithm, in execution order:
    **returns immediately, before touching anything** (this is the common
    low-valence corner — a single inset face fills the wedge between the two
    walls). This test is the **very first thing the merge does**: it
-   short-circuits the gate, the midpoint, and the propagation walk all at
+   short-circuits the gate, the step-6 collapse, and the propagation walk all at
    once. Only invocations whose behind pair lands on two *distinct* inset
    faces proceed to step 5.
 5. **Gate.** Checks that the **rim pair had equal values** — i.e. that
@@ -1025,12 +1026,36 @@ Then the algorithm, in execution order:
    > differ in their low bits, so a byte-compare gate flips to "skip" (or the
    > propagation guard fails to match) on corners that should reconcile. Use
    > the per-layer tolerant equality for **all** of the merge's comparisons.
-6. **Midpoint the behind pair.** Computes the **midpoint** of `behind_wall`'s
-   and `behind_B`'s values (the two loops one face inward from `v`) and
-   writes that midpoint back to *both* of them. It is the **behind** pair
-   that is averaged — not the corner pair. Then copies that merged value
-   onto the corner pair `corner_wall` and `corner_B` as well, so the corner
-   loops at `v` agree with the reconciled behind corners.
+6. **Collapse the behind pair to `behind_wall`'s value.** This step is where
+   an earlier draft of this guide was wrong, and the correction is
+   load-bearing — see the resolved note in §6.3.1.1. The merge *looks* like
+   it midpoints the behind pair, but the two writes it actually performs
+   leave no midpoint behind:
+
+   1. a tolerant **mix** that blends `behind_B`'s value toward
+      `behind_wall`'s by half, writing the midpoint **into `behind_B`**
+      (`behind_wall` is the *source* of the mix and is left untouched);
+      then
+   2. a plain **copy** of `behind_wall` **onto `behind_B`**, which
+      immediately **overwrites the midpoint just written in (1)**.
+
+   The net effect is that **the midpoint is dead — computed, then clobbered
+   the very next line.** After step 6 both behind loops carry
+   **`behind_wall`'s original §7 value** — a *single* behind-face value, not
+   an average of the two. `behind_wall` here is the loop reached by crossing
+   wall A's inset edge (step 2), i.e. the **A-side** behind loop of *this*
+   invocation.
+   The reconciled value the invocation then propagates (`data_src`) is this
+   single `behind_wall` value. Then it copies that value onto the corner pair
+   `corner_wall` and `corner_B` (step 8) so the corner loops at `v` agree
+   with the now-equal behind corners.
+
+   An implementation that literally averages the two behind values diverges:
+   on a UV where the two arc-end behind loops carry *unequal* values (the A/B
+   fixture's antisymmetric `[x·y + x, …]` UV is exactly this), the true
+   surviving value is one arc end's value (`±0.14142` on the 4-of-8 fixture),
+   while a midpoint collapses to their average (`0`) — a value BMesh never
+   writes. Collapse to `behind_wall`'s value; do **not** midpoint.
 7. **Propagates around the corner (the further-loops step).** Whether
    propagation runs is decided by a single topological test on the two
    behind-loops (the *behind* pair, the inset-face loops at `v` located in
@@ -1039,7 +1064,7 @@ Then the algorithm, in execution order:
    the remaining choice is:
 
    - If the two behind (inset) faces are **edge-adjacent at `v`** (they
-     share an inset-face edge through `v`), the midpoint written in step 6
+     share an inset-face edge through `v`), the value written in step 6
      already covers every loop at the corner — the **simple case**, no
      propagation needed.
    - Else — the two behind (inset) faces are **distinct and not
@@ -1048,19 +1073,21 @@ Then the algorithm, in execution order:
      **every loop incident to `v`** and, for each loop that (a) belongs to a
      **tagged-region** face and (b) is **not** one of the four
      already-handled loops (`corner_wall`, `corner_B`, `behind_wall`,
-     `behind_B`), overwrites its value with the merged midpoint **only if**
+     `behind_B`), overwrites its value with the reconciled value
+     (`behind_wall`'s value from step 6, *not* a midpoint) **only if**
      its current value is **tolerant-equal** (the fuzzy predicate of the
      step-5 note, *not* a byte-compare) to one of the **two comparison
      values** carried by this invocation — `corner_wall`'s or `corner_B`'s
-     value as they stand at the moment the walk begins. These two comparison
-     values are the **corner-pair** values at `v`, read while they still hold
+     value as they stand at the moment the walk begins (the reconciled value
+     copied onto matching loops is `behind_wall`'s value from step 6). These
+     two comparison values are the **corner-pair** values at `v`, read while they still hold
      the value they carried *into* this invocation: the merge writes the
-     merged midpoint onto the corner pair only *after* this walk completes
+     reconciled value onto the corner pair only *after* this walk completes
      (step 8 below), so reading the corner-pair values during the walk
      naturally sees their incoming values. An implementation that re-orders
-     the writes — copying the midpoint onto `corner_wall`/`corner_B` *before*
-     the walk — must instead cache the two comparison values up front, or it
-     will compare against the merged midpoint and poison the value-match so
+     the writes — copying the reconciled value onto `corner_wall`/`corner_B`
+     *before* the walk — must instead cache the two comparison values up
+     front, or it will compare against the reconciled value and poison the value-match so
      it either matches nothing or matches everything. The value-match guard
      is what stops the propagation from clobbering an unrelated UV island
      that happens to share the corner vertex — but it is a *tolerant* guard:
@@ -1068,11 +1095,12 @@ Then the algorithm, in execution order:
      loop further away is left at its rebaked value.
 
 8. **Seed the corner pair.** As its final act the invocation copies the
-   behind-pair midpoint of step 6 onto **both** corner loops `corner_wall`
-   and `corner_B`. This keeps the two corner loops at `v` agreeing with the
-   reconciled behind corners. It is a *local* write to the two corner-pair
-   loops of **this** invocation — it does **not** ripple out to collapse the
-   whole hub fan (see the empirical note below).
+   reconciled value of step 6 (`behind_wall`'s value — *not* a midpoint) onto
+   **both** corner loops `corner_wall` and `corner_B`. This keeps the two
+   corner loops at `v` agreeing with the reconciled behind corners. It is a
+   *local* write to the two corner-pair loops of **this** invocation — it does
+   **not** ripple out to collapse the whole hub fan (see the empirical note
+   below).
 
 > **What the merge actually does at a fan hub — and what it does *not*.**
 > An earlier version of this section claimed the per-invocation merge
@@ -1083,14 +1111,15 @@ Then the algorithm, in execution order:
 > triangle fan:
 >
 > - The two **arc-end** inset faces' hub loops are the *behind pair* of the
->   two hub invocations and are midpointed. **What value they end at is an
->   open, instrumentation-gated question** — see §6.3.1.1's "⚠ Open" note. An
->   earlier draft asserted that on a symmetric fan the two arc-end pre-merge
->   values are equal, so the midpoint leaves them unchanged; that holds only
->   for a UV symmetric in the fan's mirror axis, and is **false** for the A/B
->   fixture's antisymmetric `[x·y + x, …]` UV (the two arc ends rebake to
->   mirror-image, *unequal* values there). The behind-pair value is not
->   settled by this guide.
+>   two hub invocations. They are **not** midpointed: as step 6 (corrected)
+>   spells out, the per-invocation merge collapses the behind pair to a
+>   **single** behind loop's value (`behind_wall`), not
+>   their average. On the A/B fixture's antisymmetric `[x·y + x, …]` UV the
+>   two arc ends rebake to mirror-image, *unequal* values (`±0.14142` in u on
+>   the 4-of-8 fixture); BMesh leaves the arc-end hub loops at the **single**
+>   nonzero value `(−0.14142, −0.2)`, never the average `(0, −0.2)`. **Which**
+>   of the two arc-end values survives is decided by the operator's
+>   connecting-face traversal order (§6.3.1.1's resolved note).
 > - The **interior** inset faces' hub loops are reconciled only insofar as
 >   the step-7 propagation walk's *tolerant* value-match reaches them; loops
 >   whose rebaked value lands outside the epsilon of either comparison value
@@ -1129,8 +1158,8 @@ match.
 The merge runs **once per manifold side edge per wall**. At a moved hub
 ringed by a tagged arc, the two arc-end walls each contribute one
 hub-incident side-edge invocation. The behind step of each crosses that
-wall's wall↔inset boundary edge into the fan; the gate, the midpoint, and
-the tolerant propagation walk then do exactly what steps 4–8 say — no more.
+wall's wall↔inset boundary edge into the fan; the gate, the step-6 collapse,
+and the tolerant propagation walk then do exactly what steps 4–8 say — no more.
 
 **Phase order.** The merge runs *after* §7. The face re-interpolation of §7
 completes for every snapshotted inset face before the first wall is built;
@@ -1146,10 +1175,12 @@ flatten the whole fan.
 > are the *behind pair* of the two hub invocations; the interior inset faces'
 > hub loops are reconciled only where the tolerant step-7 walk reaches them.
 > The net result is several distinct surviving hub UVs on the larger fans, not
-> one. (What value the *arc-end* behind pair itself ends at is the open,
-> instrumentation-gated question of §6.3.1.1 — the "equal values → midpoint
-> unchanged" shortcut earlier asserted here is false on the antisymmetric A/B
-> fixture and has been removed.) This directly contradicts the
+> one. (What value the *arc-end* behind pair ends at is now **resolved** in
+> §6.3.1.1: the merge collapses each invocation's behind pair to a *single*
+> behind loop's §7 value — `behind_wall`'s — not their midpoint; the
+> "equal values → midpoint unchanged" shortcut earlier asserted here is false
+> on the antisymmetric A/B fixture and has been removed.) This directly
+> contradicts the
 > "all-hub-collapse / cascade" model that earlier drafts of this section and
 > the companion A/B test comments asserted; that model is removed here.
 > Implementations should reproduce steps 1–8 with the tolerant comparator
@@ -1166,16 +1197,18 @@ hub-wide collapse on top.
 
 > **Step-numbering note (for older cross-references).** Earlier drafts of
 > this section, and some A/B test comments that cite it, used a five-item
-> list in which "step 3" was the **midpoint of the behind pair** and "step
-> 4" was the **propagation walk**. Those map to **step 6** (midpoint) and
+> list in which "step 3" was the **behind-pair reconciliation** and "step
+> 4" was the **propagation walk**. Those map to **step 6** (behind-pair
+> collapse — see its correction: a single behind value, not a midpoint) and
 > **step 7** (propagation) in the list above; steps 1–3 here split out the
 > loop-pair *location* that the older list folded into its step 1, and the
 > same-behind-face early-out — which the older list buried inside its
 > propagation step — is now broken out as its own **step 4** so that the
 > printed order matches runtime order. A reference to "§6.3 step 3 —
-> midpoint the behind loops" means step 6 here; "§6.3 step 4 — propagation"
-> means step 7 here. The substance (early-out, then gate, then midpoint the
-> *behind* pair, then propagate, then seed the corner pair) is unchanged; only
+> reconcile the behind loops" means step 6 here; "§6.3 step 4 — propagation"
+> means step 7 here. The substance (early-out, then gate, then reconcile the
+> *behind* pair to a single behind value, then propagate, then seed the corner
+> pair) is unchanged; only
 > the location model in steps 1–3 was corrected (the corner pair is on the
 > wall/face-B faces, the behind pair is one face further in, and the gate's
 > rim pair is at the rim vertex — see the diagram above), and the
@@ -1194,10 +1227,10 @@ performs on the two one-deeper inset-behind loops `behind_wall` and
 - **(a)** Do `behind_wall` and `behind_B` lie on the **same inset face**? If so
   the invocation early-returns (step 4) — there is nothing further to
   reconcile. (This same-inset-face test is the very first thing the merge
-  does, *before* the gate and midpoint: it short-circuits the whole
-  invocation.)
+  does, *before* the gate and the step-6 collapse: it short-circuits the
+  whole invocation.)
 - **(b)** If they are on distinct inset faces, do those two behind (inset)
-  faces **share an edge through `v`**? If so the step-6 midpoint already
+  faces **share an edge through `v`**? If so the step-6 collapse already
   covers the whole corner (step 7's first bullet, the simple case). (`v` is
   the shared corner of `behind_wall` and `behind_B` by construction.)
 
@@ -1229,7 +1262,7 @@ triangles sit around the hub:
   face → they **coincide**, early-out (step 4); no propagation.
 - **Arc of two**: the two arc-end inset triangles are the only two, and they
   **share the middle spoke** at the hub → **edge-adjacent**, simple case
-  (step 6's midpoint suffices); no propagation.
+  (step 6's collapse suffices); no propagation.
 - **Arc of three or more**: at least one further inset triangle sits
   *between* the two arc-end inset triangles around the hub, so they are
   **distinct and non-edge-adjacent** → propagation **fires**.
@@ -1283,9 +1316,11 @@ is **false** and has been removed throughout this section. The correct
 behaviour is the literal steps 1–8 with the tolerant comparator, run once
 per manifold side edge — which reproduces BMesh's interior-hub loops exactly.
 The arc-end inset-face hub loops are the behind pair of the hub invocations
-and are midpointed; **§6.3.1.1 pins down exactly which two inset-face loops
-form that behind pair at a fan hub**, because getting that wrong is the one
-remaining way a backend diverges from BMesh on these fans.
+and are collapsed to a *single* behind loop's value (step 6, corrected — not
+midpointed); **§6.3.1.1 pins down exactly which two inset-face loops form that
+behind pair at a fan hub, and which of the two the merge keeps**, because
+getting either wrong is the one remaining way a backend diverges from BMesh on
+these fans.
 
 ##### 6.3.1.1 The behind pair at a fan hub: which two inset faces
 
@@ -1348,7 +1383,7 @@ inset face of the tagged arc. So:
                        \ | /                     wall A, wall B, behind_B)
                   side edge to ORIGINAL centre
                   (shared by wall A and wall B;
-                   this is e_connect — face B = wall B)
+                   this is side_edge — face B = wall B)
 
    Note: the four ● are spread out for legibility only — they are the
    *same* one moved hub vertex, so every one of these loops sits on it.
@@ -1359,78 +1394,95 @@ inset face of the tagged arc. So:
 ```
 
 The topological navigation above — key the invocation on the inter-wall side
-edge `e_connect` to the original centre, then cross each arc-end wall's inset
+edge `side_edge` to the original centre, then cross each arc-end wall's inset
 edge `e_new` — is the sound, source-faithful part of this subsection. Locate
 the behind pair this way:
 
 1. Find the hub's **side edge to the original centre** — the edge incident to
    the moved hub whose other endpoint is the un-inset fan centre, shared by
-   the two arc-end walls. This is `e_connect`; face B is the wall across it.
+   the two arc-end walls. This is `side_edge`; face B is the wall across it.
 2. From wall A's corner loop at the hub, cross wall A's **inset edge** (its
-   edge at the hub that is *not* `e_connect`) → `behind_wall`, on the
+   edge at the hub that is *not* `side_edge`) → `behind_wall`, on the
    first arc-end inset face.
 3. From face B's corner loop at the hub, cross face B's **inset edge** (its
-   edge at the hub that is *not* `e_connect`) → `behind_B`, on the last
+   edge at the hub that is *not* `side_edge`) → `behind_B`, on the last
    arc-end inset face.
 
-> **⚠ Open, instrumentation-gated: what value the behind pair resolves to.**
-> An earlier draft of this subsection asserted a *value-corollary*: that on a
+> **Resolved: the behind pair collapses to a single behind loop's value, not
+> a midpoint.** An earlier draft asserted a *value-corollary*: that on a
 > symmetric fan the first and last arc-end inset faces rebake the shared hub
-> corner to the **same** value, so the step-6 midpoint of the `{first, last}`
-> behind pair leaves the arc-end loops unchanged at their §7 value. **That
-> corollary is refuted by the actual A/B fixture and is removed.** It held
-> only on a continuous UV that happens to be *symmetric* in the mirror axis of
-> the fan; the A/B fixture's UV is **antisymmetric** in x, and on it the
-> corollary fails outright:
+> corner to the **same** value, so a step-6 midpoint of the `{first, last}`
+> behind pair would leave the arc-end loops unchanged. That corollary was
+> **refuted** by the A/B fixture's antisymmetric UV and is gone. The actual
+> rule — confirmed by reading the operator's merge body directly *and* by a
+> runtime trace of its pre/post loop values — is the corrected **step 6**:
+> the merge does **not** average the behind pair. It writes a midpoint into
+> one behind loop and then overwrites that midpoint with the *other* behind
+> loop's original value on the very next line, so the surviving value is a
+> **single** behind loop's §7 value — specifically `behind_wall`'s (the
+> A-side behind loop reached by crossing wall A's inset edge). That single
+> value is then stamped onto `behind_B`, the corner
+> pair, and (in the propagation branch) every tolerant-matching deeper loop.
 >
-> - The `disk_fan(8)` 4-of-8 fixture seeds `[u, v] = [x·y + x, x² − y²]`
->   (op_inset_region_axes.rs). The `x·y + x` term is **odd in x**, while the
->   tagged arc is mirrored about the y-axis (the arc's mid-line). So the two
->   arc-end inset faces, though geometric mirror images, rebake the shared hub
->   corner to **mirror-image, unequal** values: empirically `(+0.14142, −0.2)`
->   on one arc end and `(−0.14142, −0.2)` on the other. (The two interior
->   faces rebake to `(~0, −0.2)`.)
-> - Midpointing that `{first, last}` cross-arc behind pair therefore yields
->   `(0, −0.2)` — which is **not** the value BMesh leaves at the arc-end hub
->   loops. BMesh's observed arc-end hub value on this fixture is the *single,
->   nonzero* `(−0.14142, −0.2)`, carried by the arc-ends **and** the walls,
->   with the interiors at a distinct `~0` (§6.3.1's verified two-value note).
-> - A `{first, last}` midpoint of `±0.14142` collapses to `0`, which would
->   coincide with the interiors' value — leaving the hub with **one** distinct
->   value where BMesh shows **two**. So the cross-arc midpoint cannot be what
->   BMesh computes here.
+> The numbers, on the `disk_fan(8)` fixture seeding `[u, v] = [x·y + x,
+> x² − y²]` (op_inset_region_axes.rs; `x·y + x` is **odd in x** so the two
+> mirror-image arc ends carry *unequal* values):
 >
-> To land BMesh's `(−0.14142, −0.2)` the merge would have to resolve each hub
-> invocation's behind value to a **single arc-end face's** §7 value — e.g.
-> both behind loops of an invocation lying within *one* arc-end inset face, or
-> each invocation staying inside its own arc-end face — rather than averaging
-> across the two arc ends. The exact intermediate-loop navigation that
-> produces this **cannot be derived from source-shape reasoning or post-op
-> output alone with confidence**: the loop-pair identity at a fan hub is
-> exactly the ambiguity that the antisymmetric fixture exposes, and resolving
-> it requires reading BMesh's **intermediate merge loops at runtime** — the
-> four loops this guide tracks conceptually as `l_a_inner` / `l_b_inner` /
-> `l_a_inner_inset` / `l_b_inner_inset` — and their pre- and post-merge values
-> per hub invocation. The `bms_*` instrumentation hook that resolves this is
-> specified in `bmesh-parity/BMESH_PARITY.md` (the `use_interpolate` corner-merge row)
-> and is the next step before a backend can byte-match the arc-end hub loops.
+> - **4-of-8.** The two arc-end inset faces rebake the hub corner to
+>   `(+0.14142, −0.2)` and `(−0.14142, −0.2)`; the two interiors to
+>   `(0, −0.2)`. BMesh leaves the arc-end hub loops (and the walls) at the
+>   **single** value `(−0.14142, −0.2)` — *one* arc end's value, never the
+>   midpoint `(0, −0.2)`. A backend that averages lands `(0, −0.2)` and
+>   diverges on exactly those loops while every other loop matches.
+> - **5-of-8.** The behind pair carries `(+0.05858, −0.28284)` and
+>   `(−0.22426, +0.28284)`. BMesh's surviving hub value is the single
+>   `(−0.22426, +0.28284)` — again one behind loop's value, not the midpoint
+>   `(−0.08284, 0)`. The hub ends with **three** distinct values overall
+>   (this arc-end value; the symmetric inner pair; the lone centre face).
+> - **6-of-8.** Same shape: the arc-ends + walls settle at one behind loop's
+>   value and the four interiors split into two symmetric pairs — three
+>   distinct hub values, none of them a cross-arc average.
+>
+> **Residual: which of the two behind loops is the survivor is traversal-order
+> dependent.** The value rule above (collapse to `behind_wall`, not a
+> midpoint) is fully settled and source-faithful. What is **not** pin-downable
+> from the present instrumentation is *which* arc-end face ends up as
+> `behind_wall` for the firing invocation — i.e. the **sign** of the surviving
+> value (`+0.14142` vs `−0.14142` on the 4-of-8 fixture). The merge is
+> **first-writer-wins per hub**: once the first invocation at a hub collapses
+> the participating loops, later invocations at the same hub see already-equal
+> loops and their gate no-ops. So the survivor is decided by the order in
+> which the operator visits the connecting faces, which is driven by its
+> internal edge-split iteration. An implementation must reproduce **that
+> traversal order** (visit the connecting faces in the operator's own
+> edge-creation order, run the per-invocation merge of steps 1–8 in that
+> order, and let first-writer-wins settle each hub) to match BMesh's sign.
+> A re-walk of the finished output faces in a *different* order reproduces the
+> value rule and magnitude but can pick the opposite arc end — that is exactly
+> what the current `bms_inset_region_merge_trace` hook does, so its post-merge
+> values match BMesh's *magnitudes* but not its *signs* (see the diagnostic
+> note in `bmesh-parity/BMESH_PARITY.md`, `use_interpolate` corner-merge row).
+> Implement the merge inline with the connecting-face construction, not as a
+> post-pass over the operator's newly-created connecting faces.
 >
 > What stays settled: the **topological** behind-pair navigation (steps 1–3
-> above, `e_connect` / `e_new` wall-sharing) is confirmed in the live
-> implementation. What is open: which §7 value(s) the behind pair *carries*,
-> and therefore the step-6 result at the arc-end hub loops.
+> above, `side_edge` / `e_new` wall-sharing) **and** the value rule (single
+> `behind_wall` value, not a midpoint). What an implementor must still get
+> right from the operator's own structure: the connecting-face visit order
+> that decides which behind loop is the survivor.
 
 **The parity trap, stated as a rule.** Mis-locating the behind pair is a real
-divergence source: keying the hub invocation on `e_new` instead of `e_connect`
+divergence source: keying the hub invocation on `e_new` instead of `side_edge`
 (so face B comes out as an *adjacent inset face*) lands the behind pair on the
-wrong loops entirely. But getting the *topology* of the pair right (steps 1–3)
-is necessary, not sufficient — the value the pair resolves to is the open
-question flagged above. A backend that midpoints two *unequal* arc-end §7
-values to `(0, −0.2)` diverges from BMesh's `(−0.14142, −0.2)` exactly on the
-arc-end hub loops while every interior and non-hub loop matches — and that is
-the signature seen against the current A/B fixture. Whether the fix is a
-different behind-loop identity, a single-face resolution, or a per-invocation
-scoping is the instrumentation-gated question, not a settled rule.
+wrong loops entirely. Getting the *topology* of the pair right (steps 1–3) and
+**collapsing to `behind_wall`'s single value rather than the midpoint** (step
+6, corrected) are both necessary. A backend that midpoints two *unequal*
+arc-end §7 values to `(0, −0.2)` diverges from BMesh's `(−0.14142, −0.2)`
+exactly on the arc-end hub loops while every interior and non-hub loop matches
+— and that is the signature seen against the current A/B fixture. The last
+detail — which behind loop survives, hence the value's sign — follows from the
+connecting-face traversal order (first-writer-wins per hub), which an
+implementation must mirror; it is not a free choice.
 
 #### 6.3.2 What UV pattern makes the merge testable
 
@@ -1445,8 +1497,9 @@ of the step-5 gate:
 - **Continuous UV → gate passes, merge fires.** Seed every face from one
   continuous function of position (a single `uv(x, y)`). At each rim vertex
   the two walls then carry equal rim-pair values, so the gate (step 5)
-  passes and the merge proceeds: it midpoints the behind pair and (on a fan
-  of three or more tagged triangles) propagates. The merge's effect is
+  passes and the merge proceeds: it collapses the behind pair to a single
+  behind loop's value (step 6, corrected — not a midpoint) and (on a fan of
+  three or more tagged triangles) propagates. The merge's effect is
   visible because each tagged face's §7 rebake of the moved hub lands a
   *distinct* per-corner value when the UV is **non-affine** — so a single
   continuous-but-curved UV (e.g. `u = x·y + x`, `v = x² − y²`) both passes
