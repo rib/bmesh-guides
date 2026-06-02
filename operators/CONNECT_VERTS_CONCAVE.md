@@ -611,11 +611,16 @@ the way the contiguous-run fixture is canonical for connect-verts' anchor filter
   connect-verts-concave is "triangulate, then dissolve back every diagonal that
   isn't needed for convexity."
 
-- **`connect_verts_nonplanar`** is the sibling automatic operator: it decomposes
-  *non-planar* faces (faces whose corners don't lie in one plane beyond an
-  `angle_limit`). Its algorithm is not yet documented here; it is expected to
-  follow the same automatic, face-set-driven family pattern (decide an interior
-  cut set from geometry rather than from a caller-named corner selection), with a
-  planarity-based criterion in place of the convexity criterion this operator
-  uses. The exact decomposition mechanism it lands on is left for that operator's
-  own guide, which will cross-link this document.
+- **`connect_verts_nonplanar`** ([`CONNECT_VERTS_NONPLANAR.md`](CONNECT_VERTS_NONPLANAR.md))
+  is the sibling automatic operator: it decomposes *non-planar* faces (faces
+  whose corners don't lie in one plane beyond an `angle_limit`). It follows the
+  same automatic, face-set-driven family pattern (decide an interior cut set from
+  geometry rather than from a caller-named corner selection), with a
+  **planarity-based** criterion in place of the convexity criterion this operator
+  uses — but it reaches its decomposition by a *different* mechanism: rather than
+  over-cutting and merging back, it picks the single diagonal whose two halves are
+  each flattest (an O(n²) Newell-normal + planar-error search), cuts it with
+  **face-split (SFME)** only if the fold exceeds the tolerance, and **recurses**
+  on the two halves. So the two automatic siblings share the family name and the
+  face-set input but differ on both criterion (convexity vs planarity) and
+  primitive (triangulate + JFKE vs recursive SFME).

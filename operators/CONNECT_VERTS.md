@@ -801,11 +801,14 @@ Connect-verts sits between two families:
   decomposition by a different route entirely: it **fully triangulates** each
   concave face (the over-cut) and then **merges adjacent triangles back** with
   the Join-Face-Kill-Edge Euler operator wherever the merged face stays convex —
-  triangulate + JFKE, not SFME chord-cutting. `connect_verts_nonplanar` is the
-  non-planar counterpart (split faces whose corners leave one plane beyond an
-  `angle_limit`); its algorithm is not yet documented, but it is the same family
-  of automatic face-set tools, distinct from connect-verts' selection-driven
-  cut.
+  triangulate + JFKE, not SFME chord-cutting. `connect_verts_nonplanar`
+  ([`CONNECT_VERTS_NONPLANAR.md`](CONNECT_VERTS_NONPLANAR.md)) is the non-planar
+  counterpart (split faces whose corners leave one plane beyond an
+  `angle_limit`); it is the same family of automatic face-set tools, and — unlike
+  `connect_verts_concave` — it *does* cut with **SFME**, the same primitive
+  connect-verts uses (and it shares connect-verts' in-polygon legality test, §5.2),
+  but it picks the diagonal itself by a flattest-halves search and recurses,
+  rather than chording a caller-named selection.
 
 The vert-pair connect operator (`connect_vert_pair`, Blender's "connect two
 specific verts along the shortest in-face path") is a *different* algorithm —

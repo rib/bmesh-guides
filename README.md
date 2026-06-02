@@ -591,6 +591,39 @@ its Euler-operator core:
     refinement, and [`EXTRUDE.md`](operators/EXTRUDE.md) for the quad-band
     contrast.
 
+32. **[`CONNECT_VERTS_NONPLANAR.md`](operators/CONNECT_VERTS_NONPLANAR.md)** —
+    the **connect-verts-nonplanar** operation: take a face set and a fold
+    tolerance and cut every face that bends out of a single plane beyond the
+    tolerance along the diagonal that flattens it best, recursing on each half
+    until every piece is flat enough. The *automatic, planarity-driven* member
+    of the connect-verts family — the caller names only faces and an
+    `angle_limit`, and the operator decides every cut. Like
+    [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md) (and unlike
+    [`CONNECT_VERTS_CONCAVE.md`](operators/CONNECT_VERTS_CONCAVE.md)) it cuts
+    with **face-split (SFME)**
+    ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.3) — but it
+    *chooses* the diagonal by an O(n²) search that scores each candidate by the
+    summed planarity error of its two half-faces (each measured against its own
+    Newell best-fit normal), filters by the same in-polygon legality test as
+    connect-verts' `check_degenerate` path, and **commits the cut only when the
+    fold across it exceeds `angle_limit`** — so the tolerance is a *stop*
+    condition, not a where-to-cut one. Covers the per-half Newell normal +
+    total-height-variation planar-error measure, the lowest-error legal-diagonal
+    search and its tie-break, the cosine-fold commit gate, the recursive
+    re-examination of both halves, triangles/flat faces as leaves, the
+    SFME-inherited customdata behaviour, the `edges.out` / `faces.out` slots,
+    worked V/E/F deltas (flat n-gon → no-op, folded quad → one cut, non-planar
+    pentagon → recursive multi-cut, tolerance sweep), and the parity surface.
+    Adds **no new Euler operator** — every cut is one SFME. Cross-links
+    [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md) for the shared SFME
+    primitive and legality test,
+    [`CONNECT_VERTS_CONCAVE.md`](operators/CONNECT_VERTS_CONCAVE.md) for the
+    sibling automatic operator (convexity vs planarity),
+    [`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) for the
+    exhaustive triangulate relative, and
+    [`DISSOLVE_LIMIT.md`](operators/DISSOLVE_LIMIT.md) for the angle-tolerant
+    removal counterpart.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
