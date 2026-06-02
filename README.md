@@ -624,6 +624,29 @@ its Euler-operator core:
     [`DISSOLVE_LIMIT.md`](operators/DISSOLVE_LIMIT.md) for the angle-tolerant
     removal counterpart.
 
+33. **[`TRANSFORM.md`](operators/TRANSFORM.md)** — the **transform** operation:
+    apply a 4×4 matrix to the positions of a named vertex set. The simplest of
+    the mesh-wide transform family — a pure per-vertex coordinate edit plus a
+    normals-invalidation flag, with **no topology change and no customdata
+    touched**. Covers the matrix convention (an affine 4×4 applied to the
+    homogeneous point, so translation is included, stored column-major, §3); the
+    `space` parameter (a *second* matrix that conjugates the first —
+    `space⁻¹ · matrix · space` — with the all-zeros default acting as a "no
+    space" sentinel that must not be inverted, §4); the determinant-sign rule
+    (a negative-determinant matrix reflects positions but **does not rewind any
+    face** — the sharp contrast with mirror/symmetrize, §3.1); what is and isn't
+    touched (positions and cached normals yes; topology, customdata, and base
+    positions-under-`use_shapekey` no, §5); the end-to-end algorithm (§6); the
+    edge-case taxonomy (empty input, identity, partial vert selection, singular
+    matrix, the `space` sentinel, §7); and the equivalence / A/B contract — a
+    *position comparison on a fixed combinatorial mesh* rather than an
+    isomorphism search, with the canonical-form coverage note for the CD and
+    normals axes (§8). Adds **no Euler operator** of its own. Cross-links
+    [`MIRROR.md`](operators/MIRROR.md) / [`SYMMETRIZE.md`](operators/SYMMETRIZE.md)
+    for the reflect-and-manage-winding compositions built on the same
+    position-reflection primitive, and the `translate` / `rotate` / `scale`
+    siblings as restricted-matrix wrappers of the same core.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
