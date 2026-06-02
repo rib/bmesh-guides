@@ -995,7 +995,7 @@ Then the algorithm, in execution order:
 5. **Gate.** Checks that the **rim pair had equal values** — i.e. that
    wall A's and face B's *rim-vertex* loops agree. Because the wall's rim
    loop carries the snapshot of its inset face's original seam-corner value,
-   the two agree exactly when the original mesh carried a **continuous** UV
+   the two agree when the original mesh carried a **continuous** UV
    across that rim corner, and differ when the user had placed a deliberate
    UV seam there. If they differ, the merge is **skipped entirely**,
    preserving the user's seam. (This is why a fixture with a *continuous* UV
@@ -1003,6 +1003,21 @@ Then the algorithm, in execution order:
    island-boundary UV at the rim exercises the merge-skips path — see
    §6.3.2.) The gate is reached only after the step-4 early-out has let the
    invocation through.
+
+   > **The equality test is fuzzy, not bit-exact — and this is load-bearing.**
+   > Every value comparison the merge performs — the gate here, *and* the
+   > value-match in the step-7 propagation walk — uses the layer's own
+   > equality predicate, which for a float-vector layer (UV is the canonical
+   > case) is a **squared-distance-within-tolerance** test, not a bitwise
+   > compare. For a two-component float layer the tolerance is a squared
+   > distance below `1e-5` (so two UVs within roughly `3.2e-3` units of each
+   > other count as equal). An implementation that compares the raw bytes of
+   > the customdata block (a byte-for-byte "fingerprint") instead of this
+   > tolerant predicate will get the gate and the propagation guard *subtly*
+   > wrong: float resamples that the operator treats as "the same value"
+   > differ in their low bits, so a byte-compare gate flips to "skip" (or the
+   > propagation guard fails to match) on corners that should reconcile. Use
+   > the per-layer tolerant equality for **all** of the merge's comparisons.
 6. **Midpoint the behind pair.** Computes the **midpoint** of `behind_wall`'s
    and `behind_B`'s values (the two loops one face inward from `v`) and
    writes that midpoint back to *both* of them. It is the **behind** pair
@@ -1027,131 +1042,111 @@ Then the algorithm, in execution order:
      **tagged-region** face and (b) is **not** one of the four
      already-handled loops (`corner_wall`, `corner_B`, `behind_wall`,
      `behind_B`), overwrites its value with the merged midpoint **only if**
-     its current value equals one of the **two comparison values** carried
-     by this invocation — `corner_wall`'s or `corner_B`'s value as they
-     stand at the moment the walk begins. These two comparison values are
-     the **corner-pair** values at `v`, read while they still hold the value
-     they carried *into* this invocation: the merge writes the merged
-     midpoint onto the corner pair only *after* this walk completes (step 8
-     below), so reading the corner-pair values during the walk naturally
-     sees their incoming values. An implementation that re-orders the writes
-     — copying the midpoint onto `corner_wall`/`corner_B` *before* the walk —
-     must instead cache the two comparison values up front, or it will
-     compare against the merged midpoint and poison the value-match so it
-     either matches nothing or matches everything. The value-match guard is
-     what stops the propagation from clobbering an unrelated UV island that
-     happens to share the corner vertex.
+     its current value is **tolerant-equal** (the fuzzy predicate of the
+     step-5 note, *not* a byte-compare) to one of the **two comparison
+     values** carried by this invocation — `corner_wall`'s or `corner_B`'s
+     value as they stand at the moment the walk begins. These two comparison
+     values are the **corner-pair** values at `v`, read while they still hold
+     the value they carried *into* this invocation: the merge writes the
+     merged midpoint onto the corner pair only *after* this walk completes
+     (step 8 below), so reading the corner-pair values during the walk
+     naturally sees their incoming values. An implementation that re-orders
+     the writes — copying the midpoint onto `corner_wall`/`corner_B` *before*
+     the walk — must instead cache the two comparison values up front, or it
+     will compare against the merged midpoint and poison the value-match so
+     it either matches nothing or matches everything. The value-match guard
+     is what stops the propagation from clobbering an unrelated UV island
+     that happens to share the corner vertex — but it is a *tolerant* guard:
+     a loop within the layer's epsilon of a comparison value is collapsed, a
+     loop further away is left at its rebaked value.
 
 8. **Seed the corner pair.** As its final act the invocation copies the
    behind-pair midpoint of step 6 onto **both** corner loops `corner_wall`
-   and `corner_B`. This is not bookkeeping: it is what turns a per-invocation
-   value-match into a **corner-wide collapse**, and §6.3.1's "BMesh forces
-   all hub loops to the merged value" is a statement about the *cascade*
-   this seeding produces across the several invocations that fire at one
-   moved corner — see "The cascade" below.
+   and `corner_B`. This keeps the two corner loops at `v` agreeing with the
+   reconciled behind corners. It is a *local* write to the two corner-pair
+   loops of **this** invocation — it does **not** ripple out to collapse the
+   whole hub fan (see the empirical note below).
 
-#### Why step 7's guard is not a contradiction of "all hub loops collapse"
+> **What the merge actually does at a fan hub — and what it does *not*.**
+> An earlier version of this section claimed the per-invocation merge
+> compounds across invocations into a "cascade" that forces **every** tagged
+> loop at a moved hub to one merged value. **That claim is false**, verified
+> against BMesh on the `disk_fan(8)` family (4-, 5-, and 6-of-8 tagged
+> arcs). What BMesh actually produces at a moved hub ringed by a tagged
+> triangle fan:
+>
+> - The two **arc-end** inset faces' hub loops are the *behind pair* of the
+>   two hub invocations and are midpointed; on a symmetric fan their two
+>   pre-merge values are equal, so the midpoint leaves them **unchanged** at
+>   their §7-rebaked value.
+> - The **interior** inset faces' hub loops are reconciled only insofar as
+>   the step-7 propagation walk's *tolerant* value-match reaches them; loops
+>   whose rebaked value lands outside the epsilon of either comparison value
+>   are **left at their own §7 value**.
+> - On a fan large enough that several distinct rebaked values survive, the
+>   hub therefore ends up carrying **several different UV values**, not one.
+>   For the 5-of-8 arc, BMesh leaves *five distinct* hub-corner UVs (two
+>   equal at the arc ends, three distinct in the interior); for the 6-of-8
+>   arc it leaves the central pair equalised and the rest distinct. There is
+>   no single "merged hub value."
+>
+> So the correct mental model is the **literal per-invocation algorithm**
+> (steps 1–8), applied once per manifold side edge, with the *tolerant*
+> comparison of the step-5 note. It is **not** "all hub loops collapse to one
+> value," and it is **not** a cross-invocation cascade. An implementation
+> that faithfully reproduces steps 1–8 with the tolerant comparator matches
+> BMesh's interior-hub loops exactly; an implementation that adds an
+> all-hub-collapse pass on top of steps 1–8 *over-*reconciles and diverges.
 
-Read in isolation, step 7's value-match guard looks like it would *leave
-behind* any interior hub loop whose §7 rebake landed on a third value
-matching neither comparison value — which is precisely the worry §6.3.1 and
-§6.3.2 appear to contradict when they say BMesh forces **all** hub-corner
-loops to one merged value. Both are true at once, because the merge does
-**not** run once at a moved corner: it runs **once per manifold side edge
-per wall**, and the corner of a tagged fan is ringed by several such side
-edges. The all-collapse is an emergent property of that **cascade**, not of
-any single invocation's guard.
+#### A note on locating the loop pairs (the recurring parity hazard)
 
-This already covers the smallest divergent fan — a contiguous arc of
-**four** tagged triangles around a moved hub (the `disk_fan(8)` 4-of-8
-case), where the captured residual is a *single* stranded interior loop.
-That hub is bounded by exactly two seam spokes, so exactly **two**
-invocations fire there: one per seam-spoke wall, each keyed on the
-hub-incident side edge of its wall quad. For both, the two arc-end behind
-faces are distinct and non-adjacent around the hub (see §6.3.1's corollary
-for why four triangles is already past the propagation floor — which is
-three, not the five an earlier draft claimed), so propagation **fires** in
-each. Between the two arc-end inset faces sits exactly one interior hub loop,
-and its §7 rebake leaves it on a third value matching neither fingerprint of
-the *first* invocation's corner pair — so the first invocation's walk passes
-it over. The first invocation nonetheless midpoints its behind pair and, by
-**step 8**, seeds the merged value onto its own corner pair at the hub. The
-**second** invocation then reads a hub neighbourhood the first has partly
-collapsed: its corner-pair fingerprints (or the partly-collapsed loops its
-walk visits) now line up so that its walk reaches the lone interior loop and
-overwrites it with the behind-pair midpoint — the captured `(0, -0.2)`. Drop
-step 8 and the first invocation never seeds, so the second invocation's guard
-still misses the interior loop and it stays stranded at its rebaked `(-0.141,
--0.2)` — exactly the captured 4-of-8 residual. So even at the floor of the
-divergent range the collapse is a **two-invocation cascade**, not a single
-walk; larger fans simply chain more invocations the same way.
+The merge is the same literal eight-step algorithm everywhere; the only
+thing that makes a fan hub "special" is that it presents the algorithm with
+several inset faces meeting at one moved corner. There is **no** extra
+fan-specific collapse pass and **no** cross-invocation cascade. The two
+things an implementer must get right are (1) the *tolerant* comparator
+(step-5 note) and (2) the precise navigation that locates the four loop
+pairs (`corner_wall`/`corner_B`, `behind_wall`/`behind_B`, the gate's rim
+pair). Mis-locating any of those pairs is the single recurring cause of fan
+parity failures — the symptom is always that a subset of the hub loops end
+up at a *different* value than BMesh while topology and every other loop
+match.
 
-Two source-grounded facts make the cascade work, and pin down which of the
-candidate rules is correct:
+The merge runs **once per manifold side edge per wall**. At a moved hub
+ringed by a tagged arc, the two arc-end walls each contribute one
+hub-incident side-edge invocation. The behind step of each crosses that
+wall's wall↔inset boundary edge into the fan; the gate, the midpoint, and
+the tolerant propagation walk then do exactly what steps 4–8 say — no more.
 
-- **Phase order: the collapse runs *after* the §7 rebake, not before.** The
-  face re-interpolation of §7 completes for *every* snapshotted inset face
-  before the first wall is built; the merge fires only while walls are being
-  built. So at collapse time the interior hub loops genuinely carry their
-  independently-rebaked third values — there is no phase trick that avoids
-  them (the "collapse happens before §7 so no third value exists" reading is
-  **wrong**). The cascade is what reconciles those third values, working on
-  them after the fact.
+**Phase order.** The merge runs *after* §7. The face re-interpolation of §7
+completes for every snapshotted inset face before the first wall is built;
+the merge fires only while walls are built. So at merge time the inset-face
+hub loops genuinely carry their independently-rebaked values, and the merge
+reconciles only those it tolerantly matches — it does not retroactively
+flatten the whole fan.
 
-- **Each invocation *seeds* the next (step 8).** Because step 8 writes the
-  merged midpoint onto both corner loops, and those corner loops are shared
-  loops at `v` that a *later* invocation will read — either directly as its
-  own `corner_wall`/`corner_B` comparison values, or as a tagged loop its
-  walk visits — the set of loops holding the merged value **grows** from one
-  invocation to the next. An interior hub loop that did **not** match the
-  first invocation's two comparison values is brought to the merged value as
-  soon as some invocation runs whose comparison values (post-seeding) it
-  *does* match, or whose walk reaches it after a neighbour has already been
-  seeded to that value.
-
-So the correct rule is **not** "unconditionally overwrite every hub loop"
-(there is a genuine value-match guard, which is what preserves a deliberate
-UV seam — §6.3.2's gate), and it is **not** a wider one-shot comparison set
-inside a single invocation (the comparison set really is just the two
-corner fingerprints of *that* invocation). It is the **iterated** rule: the
-per-invocation guard, applied repeatedly across the corner's invocations,
-with each invocation's step-8 seeding feeding the next invocation's guard.
-The "third value" a lone guard would strand is reached on a *later* pass,
-once a neighbouring loop carrying that same third value has been collapsed
-and re-seeded.
-
-> **The cascade, on the captured `disk_fan` divergences.** The four
-> empirically-captured residual divergences (a single hub loop on the 4-of-8
-> fan, four loops on the 5-of-8 fan, and so on) all have the same shape: the
-> diverging loops sit at the *interior* of the moved hub fan, and BMesh
-> brings them to the **behind-pair midpoint of step 6** while a guard that
-> fires once and never seeds leaves them at their §7-rebaked third value. On
-> the larger fans the tell is sharper: the captured pre-merge values are
-> **shared across several loops** — on the 5-of-8 fan, four loops diverge
-> from the *same* value. Independent §7 rebakes cannot produce one shared
-> value across four interior loops; that shared value is the footprint of an
-> **earlier** invocation that already collapsed those loops to a common
-> (intermediate) value, which a **later** invocation's guard then matches and
-> pulls to the final midpoint. Even the single 4-of-8 interior loop is the
-> same mechanism at its floor: two invocations fire at that hub, and the
-> second only reaches the loop because the first seeded the hub (step 8). An
-> implementation that runs the merge once per corner — or that runs it per
-> invocation but skips step 8's corner-pair seeding — reproduces exactly the
-> captured stranded values, because it severs the chain the next invocation
-> needs. The fix is to (a) run the merge for **every** manifold side edge of
-> **every** wall, in the order the walls are built, and (b) perform step 8 on
-> each invocation so the corner pair carries the merged value forward. With
-> both in place the guard, iterated, collapses the whole interior of the hub
-> fan to the merged value — matching BMesh on every captured loop.
+> **Verified against BMesh on the `disk_fan(8)` family.** Running BMesh's
+> own inset on the 4-, 5-, and 6-of-8 tagged arcs (continuous non-affine UV,
+> `use_interpolate` on) and reading the resulting hub-corner UVs shows the
+> hub does **not** collapse to one value. The arc-end inset faces' hub loops
+> are the *behind pair* of the two hub invocations; their midpoint (on a
+> symmetric fan, of two equal values) leaves them at their §7 value, and the
+> interior inset faces' hub loops are reconciled only where the tolerant
+> step-7 walk reaches them. The net result is several distinct surviving hub
+> UVs on the larger fans, not one. This directly contradicts the
+> "all-hub-collapse / cascade" model that earlier drafts of this section and
+> the companion A/B test comments asserted; that model is removed here.
+> Implementations should reproduce steps 1–8 with the tolerant comparator
+> and **nothing else** at the hub.
 
 This is the corner-merge step. Skipping it produces visible UV breaks at
-every inset corner; skipping **step 7** in particular produces breaks only
-at moved corners ringed by a tagged fan large enough to trip propagation
-(see §6.3.1 — a contiguous arc of four or more triangles); skipping **step
-8** (or collapsing the per-corner invocations into one) leaves the
-*interior* hub loops stranded even when step 7 runs — already at the 4-of-8
-floor, where a single un-seeded invocation strands the lone interior loop —
-which is the precise divergence the cascade explanation above resolves.
+every inset corner; skipping **step 7** in particular produces breaks at
+moved corners ringed by a tagged fan large enough to trip propagation (see
+§6.3.1 — a contiguous arc of three or more triangles). The merge reconciles
+the loops steps 6–7 reach with the *tolerant* comparator and leaves the rest
+at their §7 values; getting parity here is a matter of reproducing steps 1–8
+faithfully (loop-pair location + tolerant comparator), not of adding any
+hub-wide collapse on top.
 
 > **Step-numbering note (for older cross-references).** Earlier drafts of
 > this section, and some A/B test comments that cite it, used a five-item
@@ -1169,9 +1164,9 @@ which is the precise divergence the cascade explanation above resolves.
 > wall/face-B faces, the behind pair is one face further in, and the gate's
 > rim pair is at the rim vertex — see the diagram above), and the
 > corner-pair seeding the older list folded into the tail of its propagation
-> step is now broken out as its own **step 8**, because that seeding is the
-> mechanism by which the per-invocation guard becomes the corner-wide
-> collapse §6.3.1/§6.3.2 describe.
+> step is now broken out as its own **step 8**. (The earlier framing of step
+> 8 as the engine of a "corner-wide collapse cascade" was wrong and has been
+> removed — see the verified note under step 8.)
 
 #### 6.3.1 When step 7 actually changes anything — the topological trigger
 
@@ -1224,15 +1219,13 @@ triangles sit around the hub:
   **distinct and non-edge-adjacent** → propagation **fires**.
 
 The earlier "five or more consecutive triangles" reading of this threshold
-was **wrong** and is what the captured 4-of-8 case disproves: a contiguous
-arc of **four** tagged triangles already separates the two arc-end inset
-triangles by two inset triangles, so propagation fires there, and the
-`disk_fan(8)` 4-of-8 A/B case (§6.3.2) is precisely a *fired*-propagation
-fixture — its single stranded interior loop is the captured residual of an
-implementation that fires propagation but severs the step-8 cascade, not of
-one that never reaches the propagation branch. Four is the smallest fan the
-A/B suite pins; the geometric floor above is three. Whatever the exact floor,
-it is **not** five, and step 7 changes the result well below that.
+was **wrong**: a contiguous arc of **three or more** tagged triangles
+already separates the two arc-end inset triangles, so propagation fires
+there. Four is the smallest fan the A/B suite pins; the geometric floor is
+three. Whatever the exact floor, it is **not** five, and step 7 changes the
+result well below that. What step 7 *does* once it fires is the **tolerant
+value-match** walk of the list above — it does **not** collapse the whole
+hub to one value (see §6.3's verified note under step 8).
 
 Note what the corollary does *not* license: a clean early-out ladder keyed on
 the triangle count. The early-out and simple-case branches are reached or not
@@ -1254,31 +1247,24 @@ vertex, with the fan bounded by two seam edges so the shared vertex is a
 two-seam corner (§5.1) that the offset solver moves and phase five rings
 with walls. A disk fan of eight triangles with **four** consecutive ones
 tagged is the smallest fixture the A/B suite pins (`disk_fan(8)` 4-of-8): its
-hub is the moved corner, propagation fires, and BMesh forces all of that
-hub's tagged loops to one merged value while a step-7-less (or step-8-less)
-implementation strands its single interior hub loop at a rebaked value. The
-**five**-tagged variant (`disk_fan(8)` 5-of-8) is the more *legible* fixture,
-because the larger arc strands several interior loops at once, making the
-cascade's footprint (one shared pre-merge value across several loops)
-unmistakable — but it is not the threshold; four already trips propagation.
+hub is the moved corner and propagation fires there.
 
-"Forces all of the hub's tagged loops to one merged value" is exact, but its
-*mechanism* is the cascade described under §6.3 step 8, not a single
-unconditional overwrite. Step 7's value-match guard, run once, only collapses
-the loops that match one of *that* invocation's two corner fingerprints; an
-interior hub loop of the fan carrying a §7-rebaked third value that matches
-neither is left by that one invocation. It reaches the merged value because
-the merge runs **once per manifold side edge of each wall** and each
-invocation seeds its corner pair (step 8), so a later invocation's guard
-matches a value an earlier invocation already wrote — already at the 4-of-8
-floor, where the two hub invocations chain through one step-8 seed to reach
-the lone interior loop. An implementation that runs the merge once per
-corner, or that omits the step-8 seeding, reproduces the captured `disk_fan`
-residual: topology and every wall-corner UV match BMesh, but the *interior*
-hub loops stay at their rebaked third values (the single stranded loop on the
-4-of-8 fan; four loops stranded at one shared value on the 5-of-8 fan,
-instead of pulled to the behind-pair midpoint). See §6.3 "The cascade" for
-the source-grounded walk-through.
+**What BMesh actually leaves at the hub (verified).** Reading BMesh's own
+output on `disk_fan(8)` with continuous non-affine UV and `use_interpolate`:
+the hub does **not** end up at one merged value. On the 4-of-8 arc the two
+arc-end inset faces keep their (equal) §7 value and the two interior inset
+faces are reconciled to a common midpoint — two distinct hub values, not
+one. On the 5-of-8 arc the hub carries **five distinct** UVs (the two
+arc-ends equal, three interior values all different); on the 6-of-8 arc the
+central interior pair is equalised and the rest stay distinct. So the
+statement "BMesh forces all of the hub's tagged loops to one merged value"
+is **false** and has been removed throughout this section. The correct
+behaviour is the literal steps 1–8 with the tolerant comparator, run once
+per manifold side edge — which reproduces BMesh's interior-hub loops exactly.
+(The arc-end inset-face hub loops are the behind pair of the hub invocations
+and are midpointed; a separate parity hazard around exactly *which* inset
+loops a backend treats as the behind pair vs. the corner pair is the open
+follow-up tracked in BMESH_PARITY.md for this row.)
 
 #### 6.3.2 What UV pattern makes the merge testable
 
@@ -1294,13 +1280,15 @@ of the step-5 gate:
   continuous function of position (a single `uv(x, y)`). At each rim vertex
   the two walls then carry equal rim-pair values, so the gate (step 5)
   passes and the merge proceeds: it midpoints the behind pair and (on a fan
-  of four or more tagged triangles) propagates. The divergence a
-  step-7-less implementation leaves is
+  of three or more tagged triangles) propagates. The merge's effect is
   visible because each tagged face's §7 rebake of the moved hub lands a
   *distinct* per-corner value when the UV is **non-affine** — so a single
   continuous-but-curved UV (e.g. `u = x·y + x`, `v = x² − y²`) both passes
-  the gate and produces hub-corner values that only the merge reconciles.
-  This is the regime the `disk_fan(8)` fan cases use.
+  the gate and produces hub-corner values that the merge then *partially*
+  reconciles (it equalises the loops it tolerantly matches and the behind
+  pair, leaving the rest at their rebaked values — see §6.3.1's verified
+  note; the hub is **not** reduced to a single value). This is the regime
+  the `disk_fan(8)` fan cases use.
 
 - **Seam-discontinuous UV at the rim → gate fails, merge skips.** Seed the
   faces so that at the shared rim vertex the two walls' rim-pair values
