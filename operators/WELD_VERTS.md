@@ -54,10 +54,13 @@ implementation reproduces them at the call-site, not inside the core surgery.)
 
 The map's **keys** are the verts that disappear; its **values** are the verts
 that survive. The two sets should be disjoint in well-formed input — see §7 for
-what happens when a vert is *both* a key and a value (a chained map), which the
-operator does **not** resolve transitively. Each key maps to exactly one value
-(the map is single-valued on keys); many keys may share one value (many sources
-welding onto one survivor — the centroid-cluster case).
+what happens when a vert is *both* a key and a value (a chained map). The
+operator does **not** resolve chains by a transitive map lookup; each lookup is
+direct-once. (One pass — the edge rewrite — nonetheless *iterates* its own
+one-step rule and so flattens chains for the edges that survive, while the face
+rebuild does not; §5.1.1 and §7 spell out the resulting split.) Each key maps to
+exactly one value (the map is single-valued on keys); many keys may share one
+value (many sources welding onto one survivor — the centroid-cluster case).
 
 ---
 
@@ -251,6 +254,51 @@ So after this pass, for every edge that touched a source there is a
 corresponding survivor edge between the substituted endpoints (unless it
 collapsed), and the old edge is flagged to die.
 
+#### 5.1.1 The pass re-visits edges it creates — iterative re-pointing
+
+The substitution above is **direct-once**: an endpoint is replaced by its
+*immediate* map value, never chased transitively through a chain of map
+entries. But the edge pass is a **mesh-wide walk over the live edge set**, and a
+fresh `{v1', v2'}` edge created mid-walk is appended to that set, so the same
+walk **re-visits it before finishing**. When it does, the newly created edge is
+substituted by the exact same rule as any other edge. This matters only when the
+re-pointed endpoint is *itself* a source (a chained map, §7): the second visit
+re-points the created edge again.
+
+Concretely, with a chained map `{a → b, b → c}` and a survivor edge `{x, a}`
+(where `x` is not a source):
+
+1. First visit re-points `{x, a} → {x, b}` (created or reused), and marks the
+   original `{x, a}` for deletion.
+2. The walk re-visits the just-created `{x, b}`. Now endpoint `b` *is* a source
+   (its map entry is `b → c`), so the rule fires again: `{x, b} → {x, c}`
+   (created or reused), and `{x, b}` is in turn marked for deletion.
+3. `{x, c}` is re-visited; `c` is not a source, so it is left untouched and
+   survives.
+
+The net effect is that a *surviving* edge does get carried all the way to the
+**end of the chain** (`c`), not by a transitive map lookup but by **iterating
+the one-step rule over each edge the pass keeps minting**. Each intermediate
+edge along the way (`{x, b}` here) is delete-marked and dies in §6. This is the
+one place the operator's behaviour is *not* a pure direct-once substitution of
+the static map, and it is specific to the edge pass: the face rebuild (§5.2)
+does **not** re-iterate this way (see §5.2's note on the intermediate edge), so
+edges and faces can reach different endpoints under a chained map. §7 traces the
+full divergence.
+
+Note the asymmetry this exposes between the edge pass and the *positional* /
+*per-corner* substitution used elsewhere: §3's centroid clustering and §5.2's
+ring rebuild both read the static map exactly once per element and never
+re-iterate, so they realise the literal direct-once map. Only the edge pass,
+by re-walking its own output, effectively flattens chains **for the edges that
+survive**.
+
+For a **non-chained** (well-formed) map this subsection changes nothing: every
+re-pointed edge's new endpoints are map *values*, which in well-formed input are
+never themselves keys, so the re-visit finds no source endpoint and the rule
+never fires a second time. The iterative re-pointing is dormant unless the map
+is chained — see §7's confirmation that the ordinary rows are unaffected.
+
 ### 5.2 The face pass
 
 Walk every face `f`. First scan its corners: does any corner's vert map (is a
@@ -271,6 +319,25 @@ the substituted verts, dropping the collapsed edges:
    (§5.1), skipping any step where the two consecutive substituted verts are
    equal (a collapsed edge contributes no corner). The result is an ordered
    ring of distinct verts and the survivor edges between them.
+
+   The substitution here is **strictly direct-once and is not re-iterated** —
+   unlike §5.1's edge walk, the ring rebuild reads each corner's map value
+   exactly once. So under a chained map `{a → b, b → c}`, a corner on source
+   `a` becomes `b` (its *direct* value), **not** `c`, even though `b` is itself
+   a source that will be deleted in §6. The ring therefore can still contain a
+   delete-marked intermediate vert.
+
+   The edge the rebuild picks to join two consecutive ring verts is the one that
+   *currently exists* between them in the live mesh — found by an edge-existence
+   query, not by re-deriving it. Because §5.1 deferred all deletions, the
+   collapsed/intermediate edges are still present at rebuild time, so the
+   rebuild will happily pick up a **delete-marked** edge (e.g. the original
+   `{a, b}` edge, or an intermediate `{x, b}` edge §5.1 already superseded with
+   `{x, c}`) to span a ring step. That is intentional: the rebuilt face is only
+   provisional. If any edge or vert it leans on is delete-marked, §6's cascading
+   sweep reaps the rebuilt face along with that element. This is exactly why a
+   chained map drives the rebuilt face to **die** while the edge pass's
+   surviving re-pointed edges live on (§7).
 
 ### 5.3 Building (or adopting) the replacement face
 
@@ -324,9 +391,57 @@ incidence) is the primary contract and is always observable.
 After the edge and face passes have flagged every collapsed edge, every old
 rewritten edge, every source vert, and every original face that was rebuilt or
 dropped, a single **delete-tagged** sweep
-([`DELETE.md`](DELETE.md) §8) removes everything carrying the delete-bit, in the
-correct face→edge→vert order so no dangling references are left. The survivor
-edges and faces created/adopted in §5 are *not* flagged and remain.
+([`DELETE.md`](DELETE.md) §8, the *tagged-only* context) removes everything
+carrying the delete-bit. The sweep does not expand the tagged set — it never
+cascades *downward* to drag in sub-elements a survivor still needs — but each
+individual removal is a kernel element-kill that cascades **upward** through the
+incidence it bounds ([`DELETE.md`](DELETE.md) §3): killing a tagged vert first
+kills every edge still incident on it, and killing an edge first kills every
+face still incident on it. So the *reach* of the sweep is the upward closure of
+"incident on a tagged vert/edge," not merely the set of tagged elements
+themselves.
+
+For well-formed input this distinction is invisible, because nothing a survivor
+references is ever tagged: a survivor edge or face is built (§5.1, §5.3) only
+out of *substituted* verts, and in well-formed input every substituted vert is a
+map **value** — a target, never a key, hence never delete-marked. The cascade
+therefore touches only the doomed old elements and stops at the survivors. The
+cascade *does* bite in exactly one situation: a chained map (§7), where a map
+value is itself a key and so stays delete-marked through the whole run.
+
+Under a chained map the cascade splits the chained edges and the chained faces
+into **different** fates, and getting that split right is the subtle part of the
+contract:
+
+- **A face the §5.2 rebuild stitched onto a still-marked intermediate vert (or
+  onto a delete-marked intermediate edge) is reaped.** The rebuild does only
+  direct-once substitution (§5.2), so its ring can still name an intermediate
+  source vert, and it can lean on a still-tagged intermediate edge that §5.1
+  superseded. The sweep kills that vert/edge and the cascade drags the rebuilt
+  face down with it. This is why the chained-map face count collapses to zero in
+  §7.
+
+- **A survivor edge that §5.1's iterative re-pointing (§5.1.1) carried to the
+  *end* of the chain is *not* reaped.** Its endpoints are the chain's terminal
+  value (`c` in `{a → b, b → c}`) plus some non-source vert — neither of which is
+  delete-marked — so no tagged vert is incident on it and the cascade never
+  reaches it. The *intermediate* edge it superseded (`{x, b}`) is itself
+  delete-marked and dies, but its terminal replacement (`{x, c}`) lives.
+
+The decisive question — "what happens to a re-pointed survivor edge whose
+endpoint is itself a delete-marked source?" — is therefore answered **in §5.1's
+edge pass, not in §6's sweep**: such an edge is re-pointed *again* onto that
+source's own target the moment the pass re-visits it (§5.1.1), so by the time §6
+runs the surviving edge already lands on a non-marked terminal vert and escapes
+the cascade. It is *not* the case that the cascade silently keeps an edge on a
+deleted vert, nor that the edge is reaped: the edge is spliced forward in §5.1
+and survives at the chain's end. The naïve reading — re-point once, then let the
+sweep reap the edge that lands on a doomed vert — undercounts surviving edges;
+§5.1.1 is what corrects it.
+
+The survivor edges and faces created/adopted in §5 are not *directly* tagged and
+survive **unless** the cascade reaches them through a still-tagged vert or a
+still-tagged edge, as just described.
 
 This is why the operator marks-then-sweeps rather than deleting inline: the
 edge and face passes need to read the *original* (pre-deletion) topology to
@@ -344,13 +459,81 @@ Cases worth calling out because they are easy to get wrong:
   nothing is deleted. The mesh is unchanged.
 
 - **A target is also a source (chained map `a → b`, `b → c`).** The operator
-  does **not** chase chains transitively. Each key is substituted by its
-  *direct* value once. So with `a → b` and `b → c`, edges/faces touching `a`
-  are rewritten to `b` (not `c`), even though `b` is itself being removed onto
-  `c`. The result depends on mesh-walk order and is generally **not** what the
-  caller wants — callers (remove-doubles, find-doubles) are responsible for
-  pre-flattening their maps so that every value is a *final* survivor not itself
-  a key. This is a "garbage in, garbage out" contract, not a guarded error.
+  does **not** chase chains transitively *through the static map*. Each map
+  lookup substitutes a key by its *direct* value once. But the **edge pass
+  iteratively re-points the edges it creates** (§5.1.1), so a surviving edge is
+  carried forward step by step to the chain's terminal value, while the
+  **face rebuild** does only a single direct-once substitution per corner
+  (§5.2) and leans on the still-alive intermediate edges. The two passes
+  therefore reach *different* endpoints, and the §6 cascade keeps the edges but
+  reaps the faces. The whole outcome is still a fixed function of the static map
+  and the mesh, so it is **deterministic**; it is simply generally **not** what
+  the caller wanted, because the edge result has been chain-flattened while the
+  face result has not. Callers (remove-doubles, find-doubles) are responsible
+  for pre-flattening their maps so that every value is a *final* survivor not
+  itself a key. This is a "garbage in, garbage out" contract, not a guarded
+  error.
+
+  Concretely, take the `pentagon` (corner ring `0-1-2-3-4`, ring edges
+  `{0,1},{1,2},{2,3},{3,4},{4,0}`) under the chained map **`{0 → 1, 1 → 2}`** —
+  vert `1` is both the value of `0`'s entry and the key of its own entry.
+  Tracing the guide's own passes:
+
+  - **§3** delete-marks `0` and `1`; `2,3,4` are untouched.
+  - **§4** finds no pinch: `0`'s target `1` and `1`'s target `2` are each
+    *adjacent* on the ring, so no chord is cut.
+  - **§5.1** walks the live edge set:
+    - `{0,1}`: both endpoints substitute (`0→1`, `1→2`) to differing verts
+      `{1,2}` → reuse the existing `{1,2}` edge; `{0,1}` marked delete.
+    - `{1,2}`: substitutes to `{2,2}` → collapse-marked and delete-marked.
+    - `{2,3}`, `{3,4}`: neither endpoint a source → untouched.
+    - `{4,0}`: `0` substitutes to `1`, giving `{4,1}` (differs) → **create
+      `{4,1}`**; original `{4,0}` marked delete.
+    - **The pass now re-visits the freshly created `{4,1}` (§5.1.1).** Endpoint
+      `1` *is* a source (`1 → 2`), so the rule fires again: `{4,1}` differs from
+      `{4,2}` → **create `{4,2}`**; the intermediate `{4,1}` is marked delete.
+    - The pass re-visits `{4,2}`: neither `4` nor `2` is a source → untouched,
+      so `{4,2}` is a **terminal survivor**.
+  - **§5.2** rebuilds the pentagon face: substituted corner count `5 − 1 = 4 ≥ 3`,
+    so it rebuilds. Direct-once substitution gives the ring `(1,2,3,4)` (the
+    collapsed `1→2` step contributes no corner). To span the ring step from
+    corner `4` back to corner `1`, the rebuild's edge-existence query returns the
+    still-alive (but delete-marked) intermediate `{4,1}` — *not* the terminal
+    `{4,2}`, because the ring vert is `1`, not `2`. To span `1→2` it picks up the
+    still-alive (collapse/delete-marked) `{1,2}` edge.
+  - **§5.3** finds no duplicate and no repeated vert, so it **creates a fresh
+    4-gon `(1,2,3,4)`** spanning `{1,2}`, `{2,3}`, `{3,4}`, `{4,1}`. Note the
+    ring still contains vert `1` (still delete-marked) and leans on edges `{1,2}`
+    and `{4,1}` (both delete-marked) — nothing in §5.2/§5.3 strips those marks.
+  - **§6**'s cascading sweep runs faces → edges → verts:
+    - Tagged **edges** `{0,1}`, `{1,2}`, `{4,0}`, `{4,1}` are killed. Killing
+      `{1,2}` (and `{4,1}`) cascades upward to the rebuilt 4-gon — which used
+      them as boundary edges — **reaping the 4-gon**. **Final surviving face
+      count F = 0.**
+    - Tagged **verts** `0` and `1` are killed. By now no *surviving* edge is
+      incident on either: the terminal `{4,2}` is on verts `4` and `2`, so the
+      vert-kill cascade reaches nothing new.
+
+  **Surviving edges: `{2,3}`, `{3,4}`, and `{4,2}` — three edges, including the
+  chain-flattened `{4,2}`.** The re-pointed perimeter edge survived because
+  §5.1.1 spliced it forward off the doomed intermediate vert `1` onto `1`'s own
+  target `2`; the naïve "re-point once, then let the sweep reap `{4,1}` with
+  vert `1`" reading would wrongly report only two edges. The three surviving
+  verts are `{2,3,4}`.
+
+  The *flattened* intent — merge `0` onto `1` and keep `1` as the survivor — is
+  the single-entry map **`{0 → 1}`** (vert `1` is now a value only, never a key).
+  Now the edge pass re-points `{0,1}` and `{4,0}` onto `1` and finds, when it
+  re-visits the created `{4,1}`, that `1` is *not* a source — so no second
+  re-point fires and `{4,1}` is a terminal survivor. The face rebuild produces
+  the same `(1,2,3,4)` ring, but vert `1` and edge `{4,1}` are now **not**
+  delete-marked, so §6 kills only vert `0` and its doomed old edges; the 4-gon
+  **survives** (**F = 1**) and the surviving edges are the full ring
+  `{1,2},{2,3},{3,4},{4,1}`. The sole difference between the two readings is
+  whether the rebuilt ring's verts/edges are still delete-marked when §6 runs;
+  the surviving-face count (1 vs 0) is the observable that discriminates them,
+  and the surviving-edge sets differ in kind (a closed ring on `1` vs the open
+  set `{2,3},{3,4},{4,2}` whose `{4,2}` betrays the chain-flatten).
 
 - **Both endpoints of an edge welded together** (`{v1, v2}` with `v1 → v2`, or
   both `v1 → t` and `v2 → t`). The edge collapses to zero length: §5.1 marks it
@@ -440,12 +623,19 @@ fn weld_verts(mesh: &mut Mesh, params: WeldVertsParams) {
     }
 
     // §5.1 — Phase C edge pass.
-    for e in edges_of_mesh(mesh) {
+    //
+    // This walks the *live* edge set, and edges created below are appended to
+    // it, so the same walk re-visits them (§5.1.1). That re-visit is what
+    // chain-flattens a surviving edge whose re-pointed endpoint is itself a
+    // source: `{x, a}` -> `{x, b}` (created) -> re-visited -> `{x, c}`. An
+    // implementation that snapshots the edge set up front and skips its own
+    // freshly created edges will under-count surviving edges on chained maps.
+    for e in edges_of_mesh_including_newly_created(mesh) {
         let [v1, v2] = endpoints(mesh, e);
         let v1p = map.get(v1).unwrap_or(v1);
         let v2p = map.get(v2).unwrap_or(v2);
         if v1p == v1 && v2p == v2 {
-            continue; // neither endpoint mapped
+            continue; // neither endpoint a source (covers terminal created edges)
         }
         if v1p == v2p {
             mark_collapse(mesh, e);
@@ -454,7 +644,8 @@ fn weld_verts(mesh: &mut Mesh, params: WeldVertsParams) {
             let survivor = edge_between(mesh, v1p, v2p)
                 .unwrap_or_else(|| create_edge(mesh, v1p, v2p, /*from*/ e));
             merge_header_flags_onto(mesh, survivor, e); // except HIDDEN
-            mark_delete(mesh, e);
+            mark_delete(mesh, e); // a created intermediate edge gets re-pointed
+                                  // again and is itself marked here on re-visit
         }
     }
 
