@@ -430,6 +430,30 @@ its Euler-operator core:
     [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md) for the face-split, and
     [`DELETE.md`](operators/DELETE.md) for the half-clear.
 
+25. **[`CONNECT_VERT_PAIR.md`](operators/CONNECT_VERT_PAIR.md)** — the
+    **connect-vert-pair** operation: join *two specific* verts with a cut that
+    threads across whatever faces lie between them, splitting each. The
+    path-finding counterpart to [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md)
+    (which only chords corners of *one shared face*): connect-vert-pair fits a
+    **cutting plane** to the two endpoints and their normals (§3.3), runs a
+    length-ordered **shortest-path search** confined to that plane (§4, with the
+    touched-once termination guarantee and the closest-in-both-directions
+    tie-handling that lets a route traverse a concave face), splits every edge
+    the route crosses into a midpoint vert (§5, the one SEMV it owns), and then
+    **delegates the actual cutting to connect-verts** with `check_degenerate`
+    always on (§6) — so the per-face anchor pairing, legality filter, edge-reuse,
+    and deferred duplicate-face cleanup are all inherited. Covers the
+    exactly-two-verts gate, the `verts_exclude` / `faces_exclude` route
+    constraints, the forwarded `edges.out` slot, the share-a-face degeneracy
+    (reduces to one connect-verts chord), and the full edge-case taxonomy
+    (already-adjacent no-op, no-route failure, excluded-face/vert routing,
+    concave and non-planar strips, wire input). Stands on the **edge-split**
+    primitive ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.1) and
+    connect-verts' §4–§6 machinery; cross-links
+    [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md) for the cut it delegates and
+    [`BISECT_PLANE.md`](operators/BISECT_PLANE.md) for the global plane-cut
+    contrast.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
