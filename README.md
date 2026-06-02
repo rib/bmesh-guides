@@ -502,6 +502,26 @@ its Euler-operator core:
     over-cut it stands on, and [`DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md)
     for the merge-back primitive.
 
+28. **[`ROTATE_EDGES.md`](operators/ROTATE_EDGES.md)** — the **rotate-edges**
+    operator: spin a *set* of selected edges to their other diagonal, given a
+    direction flag. The operator-level layer over the single-edge edge-rotate
+    of [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9 — it adds the
+    per-edge eligibility predicate (2-manifold, would-not-duplicate, and — for
+    multi-edge selections only — would-not-degenerate), the selection-size
+    guard dispatch, the disjoint-vs-shared-face strategy choice, the
+    priority-ordered "boundaries first, then all" heap sweep with neighbour
+    re-evaluation that makes the result depend on the *edge set* not its input
+    order, the skip-don't-fail handling of ineligible edges, and the
+    `edges.out` slot. Adds **no new Euler operator** — every rotation is one
+    JFKE + SFME of the single-edge primitive; element counts are unchanged
+    (only incidence moves). Cross-links
+    [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9 for the primitive
+    it delegates to, [`DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) for the
+    shared filter-the-set / count-selected-neighbours discipline, and
+    [`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) for the
+    beautify pass that rotates edges by a geometric heuristic rather than a
+    selection.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
