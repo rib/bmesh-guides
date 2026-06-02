@@ -137,12 +137,12 @@ Before (and during) the sweep, each candidate edge is tested for
    directly connected through a third face.
 
 3. **(Multi-edge selections only) the result is not degenerate** — the two
-   re-split faces must not fold to zero area, become concave in a way the
-   guard rejects, or form a bow-tie. This is the "degenerate" guard, and it
-   is applied *only* when the selection has more than one edge (§3.2). On a
-   single-edge selection the degenerate guard is *off*, so a single edge
-   rotates even into a degenerate result (the caller asked for exactly that
-   edge; the operator obliges).
+   re-split faces must not fold the union quad inside-out. This is the
+   "degenerate" guard, and it is applied *only* when the selection has more
+   than one edge (§3.2). On a single-edge selection the degenerate guard is
+   *off*, so a single edge rotates even into a degenerate result (the caller
+   asked for exactly that edge; the operator obliges). The precise predicate
+   the guard applies is the **corner-orientation test** of §3.3.
 
 The eligibility test is cheap and is run **repeatedly** in the shared-face
 case: an edge that fails today (because a neighbouring face has not yet been
@@ -194,6 +194,167 @@ exactly `{exists}` or `{exists, degenerate}` and nothing else; beauty and
 splice belong to other callers of the primitive (the triangulate beautify
 pass uses the beauty heuristic — §11) and to the `use_merge` option this
 operator does not expose (§1).
+
+### 3.3 The degenerate predicate — the corner-orientation test
+
+The "degenerate" guard of §3 condition 3 is a single geometric test applied
+to the **candidate post-rotation edge** before it is committed. It answers
+one question: *would re-chording the union quad onto the other diagonal turn
+either re-split face inside-out (or paper-thin)?* If so, the rotation is
+declined. The test is fully local — it reads only the four corners of the
+union quad — and it is **3-D**, not a 2-D signed-area test, so it stays
+correct on a folded (non-planar) quad where projecting to a plane would lose
+the sign.
+
+Recall the §2 labelling: the current edge `e = {b, d}` is the diagonal
+shared by faces `f_a` and `f_b`; the candidate rotation moves it to the other
+diagonal `{a, c}`. So `b` and `d` are the corners the edge **leaves**, and
+`a` and `c` are the corners it **arrives at** (the new diagonal's endpoints).
+Each of `a` and `c` is a corner where one re-split face hinges.
+
+The predicate is **per-arrival-corner**. It evaluates each arrival corner
+*independently* — there is no step that compares the two re-split faces to
+one another. Work in normalized direction vectors so the test is
+scale-independent. Two vectors are shared by both arms, so name them once:
+
+- `dir_old` = direction along the *old* diagonal, `b → d` (the edge `e`
+  being rotated away).
+- `dir_new` = direction along the *new* diagonal, the candidate edge `{a, c}`.
+
+Each arrival corner reads two leaving corners — and they are *different*
+leaving corners for the old and new orientation. The two leaving corners are
+just the two endpoints of the rotated edge `e`, namely `b` and `d`; what is
+fixed per arrival corner is *which* of them each arm uses. For arrival
+corner `a`:
+
+> Let `b_a` be the leaving corner that sits in `a`'s **original** face beside
+> the loop the primitive entered from (`a`'s "old" partner), and let `d_a` be
+> the **other** endpoint of `e` (`a`'s "new" partner) — the corner the
+> *post-rotation* face leaves at `a`.
+
+For the two-triangle union `(a, b, c, d)` of §2 these are simply the two
+`e`-endpoints `b` and `d`, with the §9 direction/ccw contract
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9) fixing which
+endpoint plays `b_a` (old) and which plays `d_a` (new). That contract — not
+the geometry — is what removes all ambiguity on a non-symmetric or
+n-gon-flanked union: it pins, per arrival corner, the original face and the
+loop traversal, hence which endpoint is the old partner and which is the new.
+Write `step_a` for the **new** partner's direction *into* `a`, i.e. `d_a → a`
+(the edge the post-rotation face brings to `a`). Define `b_c`, `d_c`, and
+`step_c = d_c → c` symmetrically at the far arrival corner `c`.
+
+The guard runs **two checks at the arrival corners**, and rejects if *any* of
+them trips:
+
+- **(i) Per-corner orientation-preservation (the corner-flip test).**
+  Evaluated **independently at each arrival corner**. At arrival corner `a`,
+  form the corner's *old* orientation as the cross product
+  `cross_old = dir_old × (a → b_a)` — the signed turn at `a` before the
+  rotation, reading the old diagonal against the direction out of `a` toward
+  its *old* partner `b_a` — and its *new* orientation as
+  `cross_new = dir_new × step_a` — the signed turn at `a` after the rotation,
+  reading the new diagonal against `step_a` (the post-rotation edge into `a`,
+  `d_a → a`). If `cross_old · cross_new < 0` **at this corner**, that corner's
+  turn **reversed sign** under the rotation: **reject.** Then repeat the
+  *same* test at the far arrival corner `c` (using `dir_new`, `step_c`, and
+  `c`'s old orientation `dir_old × (c → b_c)`), and reject if *it* reverses
+  sign. The two corners are judged separately; a sign reversal at *either* one
+  is sufficient to decline. (Note the deliberate asymmetry: the old term reads
+  *out of* `a` toward the old partner, the new term reads *into* `a` from the
+  new partner. This pairing is what makes the dot-product sign track the
+  corner's turn reversal rather than a fixed handedness; an implementation
+  must keep both conventions exactly as paired here, or the predicate
+  inverts.) The danger to avoid is reading arm (i) as "compute the two
+  re-split triangles' signed areas and compare them" — that is **not** the
+  predicate, and it diverges from this per-corner test on exactly the
+  folded-quad case (§10).
+
+  *Informal intuition (not the rule the arm computes):* when a corner's turn
+  reverses, the union has folded inside-out at that corner, so the re-split
+  faces "look like" a bow-tie. But the per-corner sign test is strictly
+  *finer* than any whole-face "do the two faces wind oppositely" check — see
+  the bow-tie note below.
+
+- **(ii) Thinness (the collinear / grazing zero-area sliver check).**
+  Independently of (i), reject if the new diagonal would lie almost *along*
+  the post-rotation edge `step_a` (`step_c`) the new face brings to an arrival
+  corner, so that corner collapses to a near-straight sliver of vanishing
+  area. The sanctioned realization is the **two-sided** collinearity test:
+  reject at an arrival corner when `|dir_new · step_a| ≥ 0.999` (and
+  symmetrically `|dir_new · step_c| ≥ 0.999` at the far corner) — i.e. the new
+  diagonal is nearly collinear with the post-rotation edge *in either
+  direction*. A practical tolerance is a direction-cosine magnitude of about
+  `0.999` (roughly 2.5° of separation either side of straight).
+
+  Use the **absolute value**, not a one-sided `≈ +1` clause. A near-collinear
+  sliver can present at *either* polarity, depending on which corner of the
+  rotated edge is the grazing vertex: when the new diagonal points the *same*
+  way as `step` the corner grazes at ~0° (`dir_new · step ≈ +1`), and when it
+  points the *opposite* way it grazes at ~180° (`dir_new · step ≈ −1`). The
+  ~180° case is real, not hypothetical — a zero-area re-split triangle whose
+  collinear vertex is an *original* edge endpoint (rather than the new partner)
+  presents precisely as a ~180° sliver. A literal one-sided `≈ +1` clause
+  catches only the ~0° polarity and silently passes the ~180° one, leaving a
+  genuine zero-area triangle un-rejected. Taking the magnitude subsumes both
+  polarities in a single comparison and catches every collinear sliver.
+
+  The exact tolerance — and the choice to fold both polarities into one
+  absolute-value test — is **not parity-observable**. Only arm (i)'s
+  corner-flip verdict is pinned against BMesh (§10); arm (ii) governs only the
+  near-collinear sliver band, which sits below the canonical-form position
+  quantum ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) and so cannot
+  distinguish the two forms. The two-sided form is therefore a sound
+  *conservative* realization: it declines slightly *more* near-collinear
+  slivers than a one-sided clause would, never *fewer*, and only ever on
+  sub-2.5° slivers — so it stays inside BMesh's behaviour on every
+  parity-observable case while rejecting the degenerate results the one-sided
+  form misses. (Arm (ii)'s "zero-area sliver" nickname names only *this* arm —
+  it is **not** a claim that the whole degenerate predicate reduces to a
+  zero-area test; arm (i) does the orientation work and is what bites on the
+  non-zero-area folds.) This is the arm that catches the *collinear / grazing*
+  zero-area results, at either polarity.
+
+Together the two arms are the **whole** of the degenerate predicate — there is
+no separate "bow-tie" arm to bolt on. **Arm (i) subsumes the naive
+opposite-winding / bow-tie intuition, and is strictly finer than it.** A
+whole-face winding reversal (the two re-split faces winding oppositely) always
+manifests as a per-corner sign flip at *some* arrival corner, so arm (i)
+catches every bow-tie; but arm (i) *also* declines rotations where a single
+arrival corner's turn reverses while the two faces still wind the *same* way —
+cases a whole-face opposite-winding test would wrongly accept. Stating the
+predicate as per-corner orientation-preservation + thinness, in 3-D direction
+vectors, is what keeps it correct on the cases a planar winding test gets
+wrong:
+
+- a **concave (reflex-corner) quad**, where the rotated faces are non-zero and
+  *do* wind oppositely — caught by (i), and *also* (incidentally) by a naive
+  opposite-winding test;
+- a **folded quad** (the two faces span a real dihedral), where one arrival
+  corner's turn reverses but the two re-split faces still wind the *same* way
+  — caught by (i), and **missed** by any opposite-winding / bow-tie test; this
+  is the case that proves arm (i) is finer (§10); and
+- a **collinear / grazing zero-area** result, where the new diagonal grazes
+  an edge — caught by (ii).
+
+The predicate is **orientation-only**; it does **not** consult triangle
+quality, edge length, or the dihedral magnitude (those belong to the
+*beauty* guard, §3.2, which this operator never enables). A rotation that
+merely makes a face *thinner* or *more skewed* — but keeps every arrival
+corner's orientation and stays clear of the thinness tolerance — is
+**accepted**; the guard rejects only genuine inside-out / zero-area folds.
+
+A parity implementation must reproduce both arms, *and* arm (i) in its true
+per-corner form. Implementing only the thinness arm (ii) — the "zero-area"
+shortcut — passes the convex and exactly-collinear fixtures but **diverges
+from BMesh** on any quad whose rotated faces are non-zero-area yet have a
+flipped arrival corner: BMesh declines such a rotation via arm (i); a
+thinness-only guard wrongly commits it. Implementing arm (i) as a whole-face
+*opposite-winding* test instead of the per-corner sign test passes the
+*planar concave* fixture (whose faces happen to wind oppositely) but **still
+diverges** on a *folded* quad whose corner flips while the faces wind the
+same way. Both divergences are pinned in §10: the planar-concave case catches
+the thinness-only shortcut, and the folded case catches the
+opposite-winding shortcut.
 
 ---
 
@@ -691,6 +852,43 @@ Strong A/B cases to cover (building on
   a single-edge selection (rotates) and as part of a multi-edge selection on
   geometry where the rotation is degenerate (skipped); pins the §3.2
   selection-size guard dispatch.
+
+- **Concave quad → degenerate guard declines the rotation (§3.3 arm (i)).**
+  A *planar* reflex-notch triangulated quad whose rotated diagonal would pass
+  *outside* the polygon, flipping one re-split corner's orientation while both
+  re-split faces stay non-zero-area. Selected alongside a disjoint convex quad
+  (so the selection is multi-edge and the degenerate guard is *on*, §3.2), the
+  concave diagonal is **skipped** and the convex diagonal rotates. This case
+  distinguishes the corner-orientation predicate (§3.3) from a
+  *thinness-/zero-area-only* shortcut: a zero-area-only guard would wrongly
+  commit the concave rotation, because neither rotated face is degenerate by
+  area. The fixture (`concave_tri_quad_with_convex_neighbour`) is engineered so
+  the concave rotation is rejected by arm (i). **Note its limitation:** because
+  this fixture is planar, its two re-split faces wind *oppositely*, so it does
+  **not** separate arm (i) from a bow-tie / opposite-winding shortcut — a
+  whole-face opposite-winding test reaches the same verdict here. The folded
+  case below is what isolates that distinction.
+
+- **Folded (non-planar) quad → arm (i) declines without a bow-tie (§3.3
+  arm (i)).** The load-bearing case that pins arm (i)'s true *per-corner*
+  form against a whole-face opposite-winding / bow-tie shortcut. A **folded**
+  triangulated quad (its shared diagonal on a hinge, the free corner swung out
+  of plane through a large dihedral) whose rotation reverses **one arrival
+  corner's** old-vs-new turn — so arm (i) fires and BMesh declines — *yet whose
+  two re-split faces wind the **same** way* (same-sign normals in 3-D and
+  same-sign projected areas in 2-D), with all four involved faces non-zero
+  area. A guard that rejected only opposite-winding / bow-tie results would
+  **wrongly accept** this rotation (the faces wind the same way); a guard that
+  rejected only zero-area results would **also** wrongly accept it (no face is
+  degenerate by area). Only the full per-corner arm (i) declines it, as BMesh
+  does. Selected alongside a disjoint convex quad to engage the multi-edge
+  degenerate guard (§3.2). The fixture
+  (`folded_tri_quad_with_convex_neighbour`) was tuned by sweeping the fold
+  angle and checking the actual BMesh degenerate predicate numerically, landing
+  deep inside the (declined ∧ same-winding) plateau so the oracle outcome is
+  deterministic and stable under small perturbation. This is the case
+  promised by §3.3 arm (i)'s "folded quad … missed by any opposite-winding /
+  bow-tie test" bullet.
 
 The single-eligible-edge case and the shared-face heap case together
 exercise the two defining axes of rotate-edges: the single-edge primitive it
