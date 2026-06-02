@@ -454,6 +454,27 @@ its Euler-operator core:
     [`BISECT_PLANE.md`](operators/BISECT_PLANE.md) for the global plane-cut
     contrast.
 
+26. **[`BISECT_EDGES.md`](operators/BISECT_EDGES.md)** — the **bisect-edges**
+    operation: split each named edge at evenly-spaced midpoints and **stop**
+    — no per-face re-split, no interior edges, no inner verts, the face count
+    unchanged. Exactly the per-edge midpoint phase of
+    [`SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) (§3 / §3.3) with the
+    per-face pattern dispatch removed; a touched face is left as a
+    flat-cornered n-gon (the midpoints sit as 180° rim corners). Covers the
+    parameters (`edges`, `cuts`, the `edge_percents` per-edge cut-position
+    override), the single-cut and multi-cut per-edge split, the element deltas
+    (`ΔF = 0` always — the invariant distinguishing it from subdivide), the
+    degenerate / wire / non-manifold cases, the two-source-linear midpoint
+    interpolation, and the inverse (dissolve the midpoints — always clean
+    because no faces were split). Crucially distinguishes itself from
+    subdivide-edges-with-gates-off, which still runs an unconditional
+    two-cut-edges-per-face connect that bisect-edges never does — the reason
+    bisect-edges needs its own A/B oracle. Stands on the split-edge-make-vert
+    Euler operator ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8);
+    cross-links [`SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) for the
+    shared per-edge mechanics and [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md)
+    for the by-hand per-face re-split a caller composes on top.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 

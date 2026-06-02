@@ -1,0 +1,381 @@
+# Bisect edges
+
+This document describes the **bisect-edges** operation: BMesh's "split each
+named edge at evenly-spaced points, and *only* that" tool. Hand it a set of
+edges and a cut count, and it inserts `cuts` evenly-spaced midpoint verts on
+each named edge — and stops there. Every face that bordered a cut edge is left
+as an `(n + cuts)`-gon with the fresh midpoints sitting as flat (180°) corners
+on its rim: bisect-edges performs **no per-face re-split**.
+
+That single restriction is the whole story. Bisect-edges is exactly the
+**per-edge midpoint phase** of [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3 (and
+§3.3 for multi-cut) with the per-face pattern dispatch (§4–§7 of that guide)
+removed entirely. It is *not* "subdivide with the re-split gates off": even with
+`use_single_edge` and `use_grid_fill` both off, subdivide-edges still runs an
+unconditional two-cut-edges-per-face connect (it joins the two midpoints across
+any face that happens to have exactly two cut edges). Bisect-edges runs **no**
+such connect for any face under any configuration — a face with two, three, or
+four cut edges keeps every midpoint dangling. This is the operator's defining
+contrast and the reason it needs its own oracle for parity testing (§8).
+
+Because it only ever calls the split-edge-make-vert Euler operator and never
+the split-face-make-edge one, bisect-edges introduces no interior edges and no
+new faces at all. It is the minimal "refine the wireframe, leave the faces
+alone" primitive — useful when a caller wants the midpoint verts as attachment
+points (to weld other geometry onto, or to drive a later connect pass of its
+own) but does *not* want the operator deciding how to triangulate the touched
+faces.
+
+For the per-edge kernel split this operator is built from, see
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8 (the
+split-edge-make-vert Euler operator, `bmesh_kernel_split_edge_make_vert`,
+exposed for refinement as `BM_edge_split` / `BM_edge_split_n`). The midpoint
+placement, attribute interpolation, and shared-midpoint (crack-free) properties
+are all inherited verbatim from [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3 /
+§3.3 / §7.2 and are cross-referenced rather than restated here.
+
+---
+
+## 1. Parameters
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `edges` | edge set | (required) | The edges to bisect. Each is split into `cuts + 1` equal segments by inserting `cuts` evenly-spaced midpoint verts. An edge **not** in this set is never cut, and — unlike subdivide-edges — a face bordered by a cut edge is **not** re-split either (§3). |
+| `cuts` | int | `1` | Number of midpoint verts to insert per edge. `cuts = 1` inserts a single midpoint at the parametric centre `t = 0.5`; `cuts = N` inserts `N` evenly-spaced verts at `t = i/(N+1)` (`i = 1..N`), exactly as [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3. |
+| `edge_percents` | per-edge float map | empty | An optional **per-edge cut-position override**, keyed by edge. When an edge appears in this map **and `cuts = 1`**, its single midpoint lands at the mapped parameter `t ∈ (0, 1)` (measured from the edge's first endpoint) instead of at `t = 0.5`. The override is **directional** (it is read from the edge's first endpoint) and is **ignored when `cuts ≠ 1`**: with more than one cut, every edge falls back to the even `t = i/(N+1)` placement. An edge absent from the map keeps the default midpoint. This is the §3.2 cut-parameter override of [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md), surfaced as a first-class slot. |
+
+The operator emits one output buffer:
+
+- `geom_split.out` — the geometry created by the bisect: every new midpoint
+  vert and every new edge-half produced by splitting the input edges (and, by
+  the operator framework's convention, the input edges that were re-tagged as
+  one half of their split). This is the only output slot — there is **no**
+  `geom_inner.out` and **no** `geom.out`, because bisect-edges creates no
+  interior geometry and re-splits no face. Contrast subdivide-edges, which emits
+  all three (its `geom_inner.out` is the per-face re-split geometry bisect-edges
+  never produces). Like the dissolve family's `region.out`, this buffer is
+  operator-framework plumbing for selection flush; downstream consumers may
+  treat it as a set, not an ordered list (per
+  [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)).
+
+There is **no** `smooth`, `fractal`, `seed`, `quad_corner_type`,
+`use_single_edge`, `use_grid_fill`, `use_only_quads`, or `use_sphere` parameter.
+All of those modify the *displacement* of the midpoint or the *per-face re-split*
+that subdivide-edges performs; bisect-edges does neither, so none of them apply.
+A midpoint always lands exactly on its edge's chord at the cut parameter.
+
+---
+
+## 2. The structural picture
+
+Bisecting one edge of a quad, then bisecting all four — note that, unlike
+subdivide-edges, the face is **never** re-split: the midpoints stay flat on the
+rim and the quad simply gains corners.
+
+```
+   bisect 1 edge of a quad:             bisect all 4 edges of a quad:
+
+   v3 --------- v2                      v3 --- m2 --- v2
+   |            |                       |             |
+   |     f      |                       m3     f     m1
+   |            |                       |             |
+   v0 --- m --- v1                      v0 --- m0 --- v1
+
+   edge {v0,v1} split at m;             4 edges split at m0..m3;
+   face f is now a pentagon with        face f is now an octagon (8
+   m a flat 180° corner. NO            corners) with m0..m3 all flat
+   interior connect.                    on the rim. NO inner vert,
+   1 face -> 1 face (5 corners).        NO connect. 1 face -> 1 face.
+```
+
+Bisecting one edge or all three of a triangle behaves the same way — the
+triangle keeps being one face, just with more (flat) corners:
+
+```
+   bisect 1 edge of a tri:              bisect all 3 edges of a tri:
+
+        v2                                   v2
+       /  \                                 /  \
+      /    \                              m2    m1
+     /  f   \                             /  f   \
+    /        \                           /        \
+   v0 -- m -- v1                        v0 -- m0 -- v1
+
+   {v0,v1} split at m; the tri is       3 edges split; the tri is now a
+   now a quad (flat corner m).          hexagon, all three midpoints flat.
+   1 face -> 1 face.                    1 face -> 1 face.
+```
+
+The common thread: **midpoint insertion is per-edge and shape-agnostic, and
+that is the entire operation.** Face corner counts grow by one per cut edge per
+cut, but no face is split and the face count never changes. Compare
+[`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §2, whose right-hand "after" diagrams
+show the interior connects bisect-edges deliberately omits.
+
+For a cut that lands on a **shared** interior edge of two faces, the midpoint is
+created **once** (by the single kernel edge-split) and is seen by both adjacent
+faces' loop cycles, so the two faces stay welded across the midpoint — the same
+crack-free shared-midpoint property as [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md)
+§2. Both faces simply gain the midpoint as a flat rim corner; neither is
+re-split.
+
+Bisect-edges is also **non-manifold-safe** by construction: because it never
+inspects a face's loop cycle to choose a re-split, an edge with three or more
+incident faces (a non-manifold "book spine") is split exactly like a manifold
+one. Every radial face around the spine gains the shared midpoint as a flat
+corner, the radial cycle is preserved by the kernel split, and no per-face
+dispatch — which would have to make an arbitrary choice about *which* faces to
+connect across — is ever run. This is one place bisect-edges is strictly more
+robust than subdivide-edges's two-cut-edges fallback, which explicitly skips
+ambiguous shared-edge cases.
+
+---
+
+## 3. The algorithm — per-edge midpoint insertion, and nothing else
+
+The operator is a single forward pass over the `edges` input. For each named
+edge it performs the per-edge multi-cut split and tags the new geometry; it
+never looks at faces.
+
+### 3.1 The single-cut split (`cuts = 1`)
+
+Each input edge `e = {v_a, v_b}` is split once. A new vert `m` is inserted at
+the cut parameter — the geometric midpoint `0.5·(v_a.co + v_b.co)` by default,
+or the `edge_percents` override `(1 − t)·v_a.co + t·v_b.co` when one is supplied
+(§1). The original edge `e` is retained as one half; a new edge `e_new` is
+created for the other half. This is exactly the split-edge-make-vert Euler
+operator of [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.1 and §3.2 — including
+its radial-cycle preservation: every loop of every face incident to `e` is
+duplicated so the face's loop cycle now reads `... v_a → m → v_b ...` with `m` a
+new flat corner. The difference from subdivide-edges is purely what happens
+*next*: bisect-edges does nothing next.
+
+The new vert `m`, the retained half `e`, and the new half `e_new` are all tagged
+so the output buffer (§1) can collect them. (There is no separate "inner"
+tagging because no inner geometry is created.)
+
+### 3.2 Multi-cut (`cuts = N`)
+
+For `cuts = N`, an input edge is split into `N + 1` equal segments by inserting
+`N` evenly-spaced verts at `t_i = i/(N+1)` (`i = 1..N`), measured from the
+edge's first endpoint. Each new vert lands on the chord at
+`(1 − t_i)·v_a.co + t_i·v_b.co`. This is precisely the multi-cut per-edge split
+of [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3 (equivalently the multi-vert
+split-edge form `BM_edge_split_n`), invoked once per named edge. All `N`
+midpoints sit as flat corners on every incident face's rim; none is connected
+into any interior. As noted in §1, the `edge_percents` override is **ignored**
+when `N ≠ 1` — multi-cut always uses the even spacing.
+
+### 3.3 What is deliberately absent
+
+After the edge loop, the operator collects `geom_split.out` and returns. There
+is **no** second phase: no counting of cut edges per face, no rotation matching,
+no pattern dispatch, no fallback connect, no inner-vert insertion. Every step
+of [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §4–§7 is simply not present. An
+implementor porting subdivide-edges into bisect-edges deletes the entire
+per-face pass and keeps §3.
+
+---
+
+## 4. Postcondition and element deltas
+
+After bisecting a set of edges at `cuts = N`:
+
+- **Verts:** `+N` per cut edge — one new midpoint vert per cut. A cut edge
+  shared by several faces still contributes only its `N` verts once (§2).
+- **Edges:** `+N` per cut edge — each edge is split into `N + 1` segments, i.e.
+  the original edge plus `N` new halves. No interior edges are ever added.
+- **Faces:** **unchanged.** Every face keeps its identity and its per-face
+  customdata; it merely gains one flat rim corner per (cut edge, cut) incidence.
+  A face bordered by `k` of its edges being cut at `cuts = N` grows from an
+  `n`-gon to an `(n + kN)`-gon.
+
+For an isolated quad (4 V / 4 E / 1 F):
+
+| Cut set | `cuts` | ΔV | ΔE | ΔF | V / E / F |
+|---|---|---|---|---|---|
+| one edge | 1 | +1 | +1 | 0 | 5 / 5 / 1 (a pentagon) |
+| two adjacent edges | 1 | +2 | +2 | 0 | 6 / 6 / 1 (a hexagon) |
+| all four edges | 1 | +4 | +4 | 0 | 8 / 8 / 1 (an octagon) |
+| all four edges | 2 | +8 | +8 | 0 | 12 / 12 / 1 (a 12-gon) |
+
+For an isolated triangle (3 V / 3 E / 1 F): one edge → 4 V / 4 E / 1 F (a quad);
+all three → 6 V / 6 E / 1 F (a hexagon). In every row the **face count is
+unchanged** — that is the single invariant that distinguishes bisect-edges from
+subdivide-edges, whose every comparable row *increases* F (compare
+[`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §8: one-edge quad → 3 F, all-four quad
+→ 4 F, one-edge tri → 2 F, all-three tri → 4 F).
+
+These deltas are Euler-consistent with the kernel split's contribution alone:
+each split-edge-make-vert adds exactly one vert and one edge and preserves
+every face's existence (it lengthens loop cycles, it never splits them). With no
+split-face-make-edge calls, `ΔF = 0` always.
+
+---
+
+## 5. Degenerate and edge cases
+
+- **Empty edge set.** Nothing is cut; the mesh is returned unchanged and
+  `geom_split.out` is empty. (A null edge buffer with length 0 is the same.)
+- **A wire edge** (an edge with no incident faces). It is split exactly like a
+  faced edge — a midpoint is inserted and the wire becomes two collinear wire
+  segments. There is no face to leave un-split, so the result is unambiguous;
+  the wire-edge case is in fact the *purest* expression of the operator.
+- **A loose / boundary edge of a single face.** The face gains the midpoint as a
+  flat rim corner and is otherwise untouched — exactly the §2 picture.
+- **A non-manifold edge** (three or more incident faces). Split once; the shared
+  midpoint is seen by every radial face's loop cycle (§2). No per-face dispatch
+  runs, so there is no ambiguity about which faces to connect — the case that
+  forces subdivide-edges into its skip-the-ambiguous-pair fallback simply does
+  not arise here.
+- **A near-zero-length / collinear edge.** The kernel split still places a
+  midpoint at the parametric cut (a geometric average); the operator does not
+  reject degenerate edges. The midpoint may coincide with an endpoint to within
+  floating-point tolerance, but no topology is removed — bisect-edges is purely
+  additive (§4).
+- **`cuts = 0`.** No vert is inserted on any edge; the mesh is unchanged. (The
+  default is `cuts = 1`; `cuts = 0` is a no-op that still validates the input.)
+
+---
+
+## 6. Attribute interpolation
+
+Each new midpoint vert takes attributes by the same two-source-linear rule as
+[`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §7.2: its per-vert customdata is the
+linear blend of the edge's two endpoints at the cut parameter `t` (so
+`0.5·a + 0.5·b` for the default midpoint, or the `t`-weighted blend under an
+`edge_percents` override), and each loop that gains `m` as a corner takes
+per-loop customdata (UVs, vertex colours) linearly interpolated along that
+loop's edge at the same `t`. Because bisect-edges creates **no** inner vert and
+**no** new face, the §7.2 polygon-wide centroid blend never arises and no
+per-face customdata is ever copied or interpolated — every existing face keeps
+its attributes verbatim, and the only interpolated elements are the midpoint
+verts and their loops. A halved edge's per-edge customdata is copied from the
+edge it was split from, exactly as in subdivide-edges.
+
+As with subdivide-edges (§8 of that guide), an A/B test that decorates the
+fixture with a UV (or other CD) layer only pins the interpolation axis if
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)'s canonical form (i.e.
+`bmesh-compat-tests/src/canonical.rs`) actually compares that layer kind;
+otherwise the comparison pins topology only.
+
+---
+
+## 7. Relationship to subdivide-edges and to connect
+
+Bisect-edges sits one rung below subdivide-edges in the refinement family:
+
+- [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) = **bisect-edges + per-face
+  re-split**. Subdivide is bisect's §3 phase followed by the §4–§7 pattern
+  dispatch. An implementation can (and the loopmesh side is expected to) realise
+  bisect-edges by delegating to the same per-edge split machinery
+  subdivide-edges uses, with the per-face dispatch switched off — see the note
+  in [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §9.3 on the per-edge and
+  per-face passes being independent.
+- [`CONNECT_VERTS.md`](CONNECT_VERTS.md) is the natural *follow-on*: a caller
+  that wants its own face re-split runs bisect-edges to lay down the midpoints,
+  then connect-verts (or connect-vert-pair) to join chosen midpoints across the
+  faces — composing, by hand, the per-face pass bisect-edges omits. This is the
+  decomposition that makes bisect-edges useful: it separates "where the cuts go"
+  from "how the faces are re-split", which subdivide-edges fuses into one call.
+
+The midpoint placement, multi-cut spacing, shared-midpoint welding, and
+attribute interpolation are **identical** to subdivide-edges; only the per-face
+re-split is removed. Anywhere this guide would have repeated those mechanics, it
+cross-references [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) instead.
+
+---
+
+## 8. Equivalence and testing
+
+Two bisect-edges implementations are compatible if, for every `(edges, cuts)`
+tuple (and `edge_percents` map) and every input mesh, the post-bisect meshes are
+**isomorphic per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+
+- **Element-identity reshuffling.** Which half of a split edge keeps the
+  "original" edge's identity, and the iteration order of `geom_split.out`,
+  depend on split order; the canonical comparison is tolerant of edge/vert
+  identity reshuffling. What is pinned is the *set* of midpoint verts (their
+  positions) and the loop-cycle incidence of every face after the cuts.
+- **Floating-point determinism on midpoint positions.** Each midpoint is a
+  single chord lerp at its cut parameter; for the default `t = 0.5` (and any
+  fixed `edge_percents` value) the result is bit-stable up to the canonical
+  position quantum. There is no smoothing or fractal term to introduce trig or
+  RNG (those parameters do not exist here, §1).
+- **Face-corner-count growth, not face splitting.** The load-bearing assertion
+  for bisect-edges is the **opposite** of subdivide-edges's: the canonical form
+  must show every touched face's corner count *grown* by the cut incidences and
+  the **face count unchanged** (§4). A backend that accidentally re-split a face
+  (e.g. by leaving subdivide's two-edge fallback enabled) would show a higher
+  face count and fail.
+
+**Oracle requirement (FFI).** Because subdivide-edges runs an unconditional
+two-cut-edges-per-face connect even with its re-split gates off (see this
+chapter's introduction and §7), the
+existing `subdivide_edges` FFI cannot serve as a faithful bisect-edges oracle
+for any fixture whose touched faces carry two or more cut edges. The A/B oracle
+must call BMesh's dedicated `bisect_edges` BMOP directly (a `bms_bisect_edges`
+shim). They *do* coincide for the strict one-cut-edge-per-face configuration
+(neither the fallback nor any pattern fires), but the parity-meaningful cases —
+two/three/four cut edges on a face — diverge, so the dedicated oracle is
+required.
+
+Strong A/B cases to cover (building on the fixtures in
+`bmesh-compat-tests/src/fixtures.rs`), each pinning `ΔF = 0`:
+
+- **Quad, one edge bisected.** `quad` fixture, one perimeter edge. Pins the §3
+  single-cut split with the face left as a flat-cornered pentagon: V 5 / E 5 /
+  **F 1**. (This is the one case that also matches subdivide-edges-with-gates-off,
+  so it doubles as a cross-check that the dedicated oracle agrees with subdivide
+  where they should.)
+- **Quad, two adjacent edges bisected.** `quad` fixture, edges `{0,1}` and
+  `{1,2}`. The discriminating case: bisect leaves a hexagon (V 6 / E 6 / **F
+  1**), whereas subdivide-with-gates-off would connect the two midpoints and
+  split the face. This is the row that *requires* the dedicated oracle.
+- **Quad, all four edges bisected.** `quad` fixture, all four perimeter edges.
+  V 8 / E 8 / **F 1** (an octagon, four flat rim corners, no inner vert).
+- **Triangle, all three edges bisected.** `tri` fixture, all three edges. V 6 /
+  E 6 / **F 1** (a hexagon, no inner triangle — contrast subdivide's 1-to-4).
+- **Shared interior edge of two quads.** `two_quads_shared_edge` fixture, the
+  shared edge. Pins the §2 crack-free shared-midpoint contract with **both faces
+  left un-split**: one midpoint created once, both quads become pentagons: V 7 /
+  E 8 / **F 2**.
+- **Non-manifold edge.** `nonmanifold_book(3)` (a spine shared by 3 faces), the
+  spine edge. Pins §2 / §5: one shared midpoint, every radial face gains a flat
+  corner, no per-face dispatch: V 6 / E 8 / **F 3**.
+- **Wire edge.** `wire_edge_pair` (or any fixture with a wire edge), the wire
+  edge. Pins the §5 pure-split case: the wire becomes two collinear segments,
+  no face involved.
+- **Multi-cut.** `quad` fixture, all four edges at `cuts = 2`: V 12 / E 12 /
+  **F 1** (a 12-gon). Pins the §3.2 multi-cut spacing with the face still
+  un-split.
+
+---
+
+## 9. Complexity
+
+For an input of `E` cut edges at `cuts = N`:
+
+- **Per-edge split:** O(`E · N`) — one kernel edge-split per cut, each O(1)
+  amortised (radial-cycle-preserving local surgery).
+- **No per-face phase.** Bisect-edges has no per-face counting, dispatch, or
+  re-split, so it avoids the O(`P`) touched-face-perimeter term subdivide-edges
+  pays ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §10). Its total cost is
+  O(`E · N`) — linear in the number of cuts alone.
+
+No search, no heap, no fixed-point iteration: a single forward pass over the
+edge set. Persistent allocations are just the output buffer.
+
+---
+
+## 10. Inverse
+
+Bisect-edges' inverse is to **dissolve each inserted midpoint vert** (each is a
+2-valence edge-pair vert after the bisect, so dissolving it merges its two edge
+halves back into the original edge — see [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md)
+for the per-vert removal). Because bisect-edges never re-splits a face, its
+inverse is **always clean**: there are no fragment faces to recompose (contrast
+[`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §11, whose inverse must also dissolve
+inner verts and merge fragments, and is only clean for the regular-grid case).
+Dissolving every midpoint a bisect inserted restores the original mesh exactly,
+for any cut configuration.
