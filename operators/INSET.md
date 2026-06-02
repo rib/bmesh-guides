@@ -135,7 +135,15 @@ the bookkeeping of earlier ones.
 
 If `depth` is non-zero, a sixth pass (§8) recomputes the inward face normals
 on the tagged region's verts and lifts every tagged-region vertex (boundary
-*and* interior) along that normal by `depth`.
+*and* interior) along that normal by `depth`. This pass runs **after** the
+wall quads of phase five already exist, so the walls are part of the mesh
+when the depth pass measures its per-vertex shell factor (§8.2). The walls
+are *not* solved-around or excluded — they participate in the shell-factor
+face set, but each carries the **inset face's normal** it inherited at
+creation (§6.1), not a geometric wall-plane normal. §8.2.1.1 explains why
+that inherited normal is what keeps the depth lift in parity; getting the
+wall normal wrong here is a sub-thousandth-but-real depth error at curved
+seam corners.
 
 The rest of this document walks each phase in turn.
 
@@ -605,6 +613,16 @@ pathological setups where vertex-separate didn't split either endpoint
 because they had only one fan-instance each, which is hard to reach in
 practice).
 
+The wall face is created **using the tagged inset face as its attribute
+template** — it inherits the inset face's customdata, material, and *face
+normal*. The inherited face normal (a verbatim copy of the inset face's
+`f.no`, **not** a normal recomputed from the wall's own geometry) is
+load-bearing for the depth pass: if `depth != 0`, `shell_factor_at` (§8.2)
+later reads the wall's `f.no` while measuring the shell factor at the
+seam-corner verts the wall touches. See §8.2.1.1 for why this inherited
+normal — rather than a geometric wall normal — is the value that keeps the
+depth lift in parity.
+
 ### 6.2 Loop customdata on the wall
 
 The wall face has four loops (or three in the triangle case). It is helpful
@@ -978,11 +996,60 @@ The computation reads only quantities already established before step 5:
   unsigned angle in `[0, π]`.
 
   The iteration is over **all** faces incident to `v`, not only the tagged
-  ones. In the inset depth pass the only faces with any meaningful normal
-  relationship to `v.no` are the tagged ones (the untagged surround is
-  already detached from `v` after the seam separation of §4.4 and the
-  vertex separations of §5), so in practice the sum is dominated by the
-  tagged fan; the formula does not special-case this.
+  ones. In the inset depth pass the untagged surround is already detached
+  from `v` after the seam separation of §4.4 and the vertex separations of
+  §5, so the faces that remain incident to a seam-corner `v` are the tagged
+  region faces **and the wall quads built in phase five** (§6). The depth
+  pass runs *after* the walls exist (§3), so the walls are part of `v`'s
+  face set and are not special-cased out — but the normal each wall
+  contributes is *not* the geometric wall-plane normal an implementer would
+  naively compute. This matters, and §8.2.1.1 spells it out.
+
+#### 8.2.1.1 Wall-face normals are inherited from the inset face
+
+This is the subtle face-set rule that an implementer must get right, and it
+is *not* implied by "iterate all incident faces." When phase five builds a
+wall quad (§6), the new wall face is created **using the tagged inset face
+as its attribute template**: the wall inherits the inset face's customdata,
+its material, *and its face normal `f.no`* — the inset face's normal is
+**copied verbatim** onto the wall face. The wall's `f.no` is therefore
+**not** recomputed from the wall quad's own geometry; it is a copy of the
+adjacent tagged inset face's normal, pointing the same way the inset face
+points, *not* perpendicular to the wall plane.
+
+The depth pass never recomputes face normals before reading them in
+`shell_factor_at`. So when the shell factor iterates a seam-corner
+vertex's incident faces, each wall face contributes
+`per_face_shell(v.no, wall.no) = per_face_shell(v.no, inset_face.no)` — the
+**same per-face term the adjacent tagged inset face already contributes**,
+not a near-tangent term. Because `v.no` at a seam corner is the
+seam-averaged shell normal (§8 steps 1–3), which is close to the inset
+face's own normal, this term is near `1` on a flat region and grows with
+curvature exactly as the inset face's own term does.
+
+The consequence — and the parity trap — is in what *not* to do. An
+implementation that gives each wall quad a **geometric** normal (the true
+unit normal of the wall's own plane, which is roughly *perpendicular* to
+the inset face and hence roughly perpendicular to `v.no`) computes
+`|dot(v.no, wall.no)| ≈ 0` for every wall and clamps each wall's
+`per_face_shell` to `1` under the §8.2.3 near-tangent guard. A
+clamped-to-1 wall term is *smaller* than the inset-face term it should have
+mirrored, so the angle-weighted average comes out **too small**, the depth
+lift comes out **too short**, and the seam-corner verts settle below where
+the correct rule places them. The error is small but real (sub-thousandth
+on a gently curved region) and grows with curvature. The fix is to make the
+wall face carry a copy of its source inset face's normal — the same value
+the wall inherits along with the inset face's other attributes when it is
+created — rather than a freshly-computed geometric wall normal, so that the
+wall's per-face shell term equals the inset face's and the two reinforce
+instead of one being clamped away.
+
+A compact way to state the whole rule: *in the shell-factor face set, a
+wall quad stands in for the inset face it was spun from — it carries that
+face's normal and therefore that face's per-face shell term, so it neither
+dilutes nor sharpens the average.* The angle weighting (§8.2.2) still
+applies, so a wall contributes only in proportion to the corner angle it
+subtends at `v`.
 
 #### 8.2.2 The per-face factor and the angle-weighted average
 
