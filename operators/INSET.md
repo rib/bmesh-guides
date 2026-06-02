@@ -891,10 +891,12 @@ corner's integer onto the other and clobber it.
 
 The merge step (only run if `use_interpolate` and any loop layer is marked
 as having math) addresses this. It is driven by **two invocations per wall
-face**, one keyed on **each of the wall's two side edges** — the edges of
-the wall quad that run from a **rim (outer) vertex** down to a **moved inset
-boundary corner** `v` (i.e. the two edges of the wall that are *neither* the
-inset-side edge `e_new` *nor* the rim-side edge `e_old`). Each invocation
+face**, one keyed on **each of the wall's two side edges** — the side edge,
+call it `e_connect`, being one of the two edges of the wall quad that run
+from a **rim (outer) vertex** down to a **moved inset boundary corner** `v`
+(i.e. the two edges of the wall that are *neither* the inset-side edge
+`e_new` *nor* the rim-side edge `e_old`). (§6.3.1.1 uses the name
+`e_connect` when it resolves *which* side edge keys the hub invocation.) Each invocation
 fires only if that side edge is **manifold** (exactly two faces). Call the
 wall that owns the invocation **wall A** and the **face across the side
 edge** (the side edge's radial-other face) **face B**. The three things
@@ -904,11 +906,16 @@ invariants pin down:
 - Wall A and face B **share the side edge** and therefore share both its
   endpoints: the rim vertex and the moved corner `v`.
 - Face B may be a *neighbouring wall* (where two walls abut along a side
-  edge) or an adjacent *inset/region face* (as at the hub of a fan, where an
-  inset face is wedged against the wall's side edge) — the merge does not
-  care which, and an implementation must not assume one or the other. What
-  it relies on is only that face B exists (manifold side edge) and carries a
-  loop at each shared endpoint.
+  edge) or an adjacent *inset/region face* (where an inset face is wedged
+  against the wall's side edge) — the merge mechanics do not branch on
+  which. What it relies on is only that face B exists (manifold side edge)
+  and carries a loop at each shared endpoint. **But which one it is at a
+  moved fan hub is not arbitrary** — there, the hub invocation always keys on
+  the side edge to the *original (un-inset) centre*, so face B is the
+  neighbouring arc-end **wall**, and that is what makes the behind pair the
+  two symmetric arc-end inset faces. §6.3.1.1 derives this; an implementation
+  that keys the hub invocation on the inset edge instead (so face B comes out
+  as the adjacent inset face) computes the wrong behind pair.
 - Each invocation operates at the moved corner `v` at the foot of the side
   edge.
 
@@ -1076,19 +1083,26 @@ Then the algorithm, in execution order:
 > triangle fan:
 >
 > - The two **arc-end** inset faces' hub loops are the *behind pair* of the
->   two hub invocations and are midpointed; on a symmetric fan their two
->   pre-merge values are equal, so the midpoint leaves them **unchanged** at
->   their §7-rebaked value.
+>   two hub invocations and are midpointed. **What value they end at is an
+>   open, instrumentation-gated question** — see §6.3.1.1's "⚠ Open" note. An
+>   earlier draft asserted that on a symmetric fan the two arc-end pre-merge
+>   values are equal, so the midpoint leaves them unchanged; that holds only
+>   for a UV symmetric in the fan's mirror axis, and is **false** for the A/B
+>   fixture's antisymmetric `[x·y + x, …]` UV (the two arc ends rebake to
+>   mirror-image, *unequal* values there). The behind-pair value is not
+>   settled by this guide.
 > - The **interior** inset faces' hub loops are reconciled only insofar as
 >   the step-7 propagation walk's *tolerant* value-match reaches them; loops
 >   whose rebaked value lands outside the epsilon of either comparison value
 >   are **left at their own §7 value**.
 > - On a fan large enough that several distinct rebaked values survive, the
 >   hub therefore ends up carrying **several different UV values**, not one.
->   For the 5-of-8 arc, BMesh leaves *five distinct* hub-corner UVs (two
->   equal at the arc ends, three distinct in the interior); for the 6-of-8
->   arc it leaves the central pair equalised and the rest distinct. There is
->   no single "merged hub value."
+>   For the 5-of-8 arc, BMesh leaves **three distinct** hub-corner UVs
+>   (arc-ends + walls at one; the two mirror-symmetric inner faces at a
+>   second; the lone centre face at a third); for the 6-of-8 arc it leaves
+>   three distinct as well (arc-ends + walls at one, plus the four interior
+>   faces splitting into two symmetric pairs). There is no single "merged
+>   hub value."
 >
 > So the correct mental model is the **literal per-invocation algorithm**
 > (steps 1–8), applied once per manifold side edge, with the *tolerant*
@@ -1129,11 +1143,13 @@ flatten the whole fan.
 > own inset on the 4-, 5-, and 6-of-8 tagged arcs (continuous non-affine UV,
 > `use_interpolate` on) and reading the resulting hub-corner UVs shows the
 > hub does **not** collapse to one value. The arc-end inset faces' hub loops
-> are the *behind pair* of the two hub invocations; their midpoint (on a
-> symmetric fan, of two equal values) leaves them at their §7 value, and the
-> interior inset faces' hub loops are reconciled only where the tolerant
-> step-7 walk reaches them. The net result is several distinct surviving hub
-> UVs on the larger fans, not one. This directly contradicts the
+> are the *behind pair* of the two hub invocations; the interior inset faces'
+> hub loops are reconciled only where the tolerant step-7 walk reaches them.
+> The net result is several distinct surviving hub UVs on the larger fans, not
+> one. (What value the *arc-end* behind pair itself ends at is the open,
+> instrumentation-gated question of §6.3.1.1 — the "equal values → midpoint
+> unchanged" shortcut earlier asserted here is false on the antisymmetric A/B
+> fixture and has been removed.) This directly contradicts the
 > "all-hub-collapse / cascade" model that earlier drafts of this section and
 > the companion A/B test comments asserted; that model is removed here.
 > Implementations should reproduce steps 1–8 with the tolerant comparator
@@ -1251,20 +1267,170 @@ hub is the moved corner and propagation fires there.
 
 **What BMesh actually leaves at the hub (verified).** Reading BMesh's own
 output on `disk_fan(8)` with continuous non-affine UV and `use_interpolate`:
-the hub does **not** end up at one merged value. On the 4-of-8 arc the two
-arc-end inset faces keep their (equal) §7 value and the two interior inset
-faces are reconciled to a common midpoint — two distinct hub values, not
-one. On the 5-of-8 arc the hub carries **five distinct** UVs (the two
-arc-ends equal, three interior values all different); on the 6-of-8 arc the
-central interior pair is equalised and the rest stay distinct. So the
+the hub does **not** end up at one merged value. On the 4-of-8 arc the hub
+carries **two** distinct values: the two arc-end inset faces' hub loops sit
+at one value (which the *walls'* hub loops also carry), and the two interior
+inset faces' hub loops sit at a second value. (The interior pair coincides
+because the fan is symmetric — both interior faces rebake the shared corner
+to the same value — not because the merge averaged them; the merge's
+propagation leaves them untouched, see below.) On the 5-of-8 arc the hub
+carries **three** distinct values (arc-ends + walls at one; the two
+mirror-symmetric inner faces at a second; the lone centre face at a third);
+on the 6-of-8 arc the two arc-ends + walls share one value and the four
+interior faces split into two symmetric pairs. So the
 statement "BMesh forces all of the hub's tagged loops to one merged value"
 is **false** and has been removed throughout this section. The correct
 behaviour is the literal steps 1–8 with the tolerant comparator, run once
 per manifold side edge — which reproduces BMesh's interior-hub loops exactly.
-(The arc-end inset-face hub loops are the behind pair of the hub invocations
-and are midpointed; a separate parity hazard around exactly *which* inset
-loops a backend treats as the behind pair vs. the corner pair is the open
-follow-up tracked in BMESH_PARITY.md for this row.)
+The arc-end inset-face hub loops are the behind pair of the hub invocations
+and are midpointed; **§6.3.1.1 pins down exactly which two inset-face loops
+form that behind pair at a fan hub**, because getting that wrong is the one
+remaining way a backend diverges from BMesh on these fans.
+
+##### 6.3.1.1 The behind pair at a fan hub: which two inset faces
+
+The general loop-pair location (§6.3 steps 1–3) is correct everywhere, but
+it leaves one thing implicit that is **decisive** at a fan hub: *which* face
+is "face B," and therefore which two inset faces the behind pair lands on.
+Resolving that wrong is the single remaining divergence this section guards
+against, so it is worth deriving the answer for the fan hub explicitly.
+
+**The wall's two side edges are not interchangeable, and only one of them
+keys a hub invocation.** Recall a wall is a quad spanning four edges
+(§6.1): the inset edge `e_new` (between the two *inset* corners), the rim
+edge `e_old` (between the two *original* corners), and the two **side
+edges**, each running from an original corner to the matching inset corner.
+At a moved fan hub the wall's two corners-at-the-hub are the **moved inset
+hub** (the displaced fan centre) and the **original (un-inset) centre**
+(the fan centre vertex as it survives on the *untagged* side of the fan).
+So the wall has, incident to the moved hub:
+
+- its inset edge `e_new`, which runs from the moved hub to the wall's
+  *rim* inset corner and separates the wall from **its own arc-end inset
+  face**; and
+- one side edge, which runs from the moved hub to the **original centre**
+  and is shared with the **neighbouring wall** (the wall at the *other* end
+  of the tagged arc — the two arc-end walls abut along this single edge to
+  the original centre).
+
+The hub invocation keys on the **side edge** (the edge to the original
+centre), never on `e_new`. Its radial-other face — "face B" — is therefore
+the **neighbouring (other arc-end) wall**, *not* an inset face. This is the
+concrete resolution of the §6.3 remark that "face B may be a neighbouring
+wall or an adjacent inset face": at a fan hub it is specifically the
+neighbouring wall, and an implementation that instead keys the hub
+invocation on `e_new` (so that face B comes out as the *adjacent inset
+face*) computes the wrong behind pair.
+
+**Both arc-end walls produce the same hub invocation, A/B swapped.** Because
+the two arc-end walls share exactly one edge at the hub — the edge to the
+original centre — that single edge is the hub-side side edge of *both*
+walls. Each wall contributes one hub invocation keyed on it; the two
+invocations are mirror images (wall A and face B swapped), so they locate
+the **same** behind pair.
+
+**The behind pair is the two arc-end inset faces.** Starting from each
+wall's corner loop at the hub, the behind step crosses that wall's *other*
+edge at the hub — which for a wall is its inset edge `e_new` — landing one
+face inward on that wall's **arc-end inset face**. Doing this for wall A and
+for face B (the neighbouring wall) reaches the **first** and the **last**
+inset face of the tagged arc. So:
+
+```
+        first arc-end          last arc-end
+        inset face                inset face
+            \                        /
+   e_new(A)  \   wall A   wall B   /  e_new(B)
+              \    \       /      /
+               \    \     /      /
+   behind_wall  ●----●---●----●  behind_B      ● = the four hub loops
+                      \  |  /                    drawn here (behind_wall,
+                       \ | /                     wall A, wall B, behind_B)
+                  side edge to ORIGINAL centre
+                  (shared by wall A and wall B;
+                   this is e_connect — face B = wall B)
+
+   Note: the four ● are spread out for legibility only — they are the
+   *same* one moved hub vertex, so every one of these loops sits on it.
+   The ---- connectors are not edges; they just trace which face each
+   loop belongs to. (The full 4-of-8 hub carries six loops: these two
+   arc-end inset-face loops + the two wall loops shown, plus the two
+   interior inset faces' hub loops, omitted here.)
+```
+
+The topological navigation above — key the invocation on the inter-wall side
+edge `e_connect` to the original centre, then cross each arc-end wall's inset
+edge `e_new` — is the sound, source-faithful part of this subsection. Locate
+the behind pair this way:
+
+1. Find the hub's **side edge to the original centre** — the edge incident to
+   the moved hub whose other endpoint is the un-inset fan centre, shared by
+   the two arc-end walls. This is `e_connect`; face B is the wall across it.
+2. From wall A's corner loop at the hub, cross wall A's **inset edge** (its
+   edge at the hub that is *not* `e_connect`) → `behind_wall`, on the
+   first arc-end inset face.
+3. From face B's corner loop at the hub, cross face B's **inset edge** (its
+   edge at the hub that is *not* `e_connect`) → `behind_B`, on the last
+   arc-end inset face.
+
+> **⚠ Open, instrumentation-gated: what value the behind pair resolves to.**
+> An earlier draft of this subsection asserted a *value-corollary*: that on a
+> symmetric fan the first and last arc-end inset faces rebake the shared hub
+> corner to the **same** value, so the step-6 midpoint of the `{first, last}`
+> behind pair leaves the arc-end loops unchanged at their §7 value. **That
+> corollary is refuted by the actual A/B fixture and is removed.** It held
+> only on a continuous UV that happens to be *symmetric* in the mirror axis of
+> the fan; the A/B fixture's UV is **antisymmetric** in x, and on it the
+> corollary fails outright:
+>
+> - The `disk_fan(8)` 4-of-8 fixture seeds `[u, v] = [x·y + x, x² − y²]`
+>   (op_inset_region_axes.rs). The `x·y + x` term is **odd in x**, while the
+>   tagged arc is mirrored about the y-axis (the arc's mid-line). So the two
+>   arc-end inset faces, though geometric mirror images, rebake the shared hub
+>   corner to **mirror-image, unequal** values: empirically `(+0.14142, −0.2)`
+>   on one arc end and `(−0.14142, −0.2)` on the other. (The two interior
+>   faces rebake to `(~0, −0.2)`.)
+> - Midpointing that `{first, last}` cross-arc behind pair therefore yields
+>   `(0, −0.2)` — which is **not** the value BMesh leaves at the arc-end hub
+>   loops. BMesh's observed arc-end hub value on this fixture is the *single,
+>   nonzero* `(−0.14142, −0.2)`, carried by the arc-ends **and** the walls,
+>   with the interiors at a distinct `~0` (§6.3.1's verified two-value note).
+> - A `{first, last}` midpoint of `±0.14142` collapses to `0`, which would
+>   coincide with the interiors' value — leaving the hub with **one** distinct
+>   value where BMesh shows **two**. So the cross-arc midpoint cannot be what
+>   BMesh computes here.
+>
+> To land BMesh's `(−0.14142, −0.2)` the merge would have to resolve each hub
+> invocation's behind value to a **single arc-end face's** §7 value — e.g.
+> both behind loops of an invocation lying within *one* arc-end inset face, or
+> each invocation staying inside its own arc-end face — rather than averaging
+> across the two arc ends. The exact intermediate-loop navigation that
+> produces this **cannot be derived from source-shape reasoning or post-op
+> output alone with confidence**: the loop-pair identity at a fan hub is
+> exactly the ambiguity that the antisymmetric fixture exposes, and resolving
+> it requires reading BMesh's **intermediate merge loops at runtime** — the
+> four loops this guide tracks conceptually as `l_a_inner` / `l_b_inner` /
+> `l_a_inner_inset` / `l_b_inner_inset` — and their pre- and post-merge values
+> per hub invocation. The `bms_*` instrumentation hook that resolves this is
+> specified in `bmesh-parity/BMESH_PARITY.md` (the `use_interpolate` corner-merge row)
+> and is the next step before a backend can byte-match the arc-end hub loops.
+>
+> What stays settled: the **topological** behind-pair navigation (steps 1–3
+> above, `e_connect` / `e_new` wall-sharing) is confirmed in the live
+> implementation. What is open: which §7 value(s) the behind pair *carries*,
+> and therefore the step-6 result at the arc-end hub loops.
+
+**The parity trap, stated as a rule.** Mis-locating the behind pair is a real
+divergence source: keying the hub invocation on `e_new` instead of `e_connect`
+(so face B comes out as an *adjacent inset face*) lands the behind pair on the
+wrong loops entirely. But getting the *topology* of the pair right (steps 1–3)
+is necessary, not sufficient — the value the pair resolves to is the open
+question flagged above. A backend that midpoints two *unequal* arc-end §7
+values to `(0, −0.2)` diverges from BMesh's `(−0.14142, −0.2)` exactly on the
+arc-end hub loops while every interior and non-hub loop matches — and that is
+the signature seen against the current A/B fixture. Whether the fix is a
+different behind-loop identity, a single-face resolution, or a per-invocation
+scoping is the instrumentation-gated question, not a settled rule.
 
 #### 6.3.2 What UV pattern makes the merge testable
 
