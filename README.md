@@ -539,6 +539,29 @@ its Euler-operator core:
     [`CONNECT_VERTS_CONCAVE.md`](operators/CONNECT_VERTS_CONCAVE.md) for the
     other triangulate-then-merge-back operator.
 
+30. **[`SPLIT_EDGES.md`](operators/SPLIT_EDGES.md)** — the **split-edges**
+    (edge-separate) operator: peel a set of selected edges apart so faces
+    that shared a selected edge no longer do, opening one or more **open
+    seams** along the selection without copying or deleting any face.
+    Carefully distinguished from the *subdivide* edge-split Euler operator
+    (which inserts a midpoint vertex — a different primitive) and from
+    [`SPLIT.md`](operators/SPLIT.md) (which tears a whole selection into a
+    disjoint duplicate). Covers the two underlying separate primitives —
+    **edge-separate** (peel one face off a manifold edge onto a fresh
+    coincident edge, iterated to one edge per face for a radial-`k` edge)
+    and **vert-separate** (cut a vertex's disk into its connected fans,
+    giving each disconnected fan its own coincident duplicate vertex) — the
+    accidental-double-edge splice cleanup, the `use_verts` /
+    `verts`-restricted vertex-eligibility rule (the "rip half an edge at a
+    vertex" capability) with its both-endpoints-unflagged guard, the
+    element-count deltas, and the edge-case / A/B taxonomy (manifold seam,
+    boundary / wire no-ops, non-manifold radial-3 fan separation, crossing
+    seams, the `use_verts` fires-vs-rips-half contrast pair). Stands on the
+    edge-separate radial-cycle surgery
+    ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8); cross-links
+    [`SPLIT.md`](operators/SPLIT.md) for the region-tear contrast and
+    [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the re-stitch inverse.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
