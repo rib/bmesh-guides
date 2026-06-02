@@ -1568,8 +1568,166 @@ that configuration. What remains deferred here:
 
 ### 9.4 `use_sphere`
 
-Projects each new midpoint onto the unit sphere after placement, for
-constructing spherical primitives from a coarse cage. Deferred.
+`use_sphere` re-purposes the operator into the **dome / to-sphere** builder
+that the spherical primitive constructors lean on: rather than leave each
+newly-cut vert on its chord, it **projects that vert radially onto a
+sphere** centred at the mesh origin. Feed it a coarse polygonal cage whose
+corners already sit on (or near) that sphere, subdivide every edge, and the
+inserted verts bulge outward to the sphere surface — turning a coarse cage
+into a finer dome. It is the placement rule behind "subdivide a cube into a
+sphere" and the recursive UV-/ico-sphere refinements.
+
+Like §9.1's `smooth`, this is a **placement rule layered on top of §3** —
+it changes *only where the inserted verts land*, never the per-face
+dispatch. Every topology rule of §3–§7 (which edges are cut, which faces
+re-split, fragment counts, the §9.5 multi-cut lattices) is unchanged; a
+`use_sphere` subdivide produces the *same fragment set* as the chord-only
+core, with the inserted verts moved onto the sphere.
+
+#### 9.4.1 The projection
+
+The sphere is **centred at the mesh origin `(0, 0, 0)`** — there is no
+separate centre input; the operator does not compute a bounding-box or
+centroid centre. Its **radius is the `smooth` parameter value**. `smooth`
+is overloaded here: in the §9.1 path it is the off-chord offset gain, but
+under `use_sphere` the §9.1 path is *not run* (see §9.4.3) and `smooth`
+instead supplies the target radius.
+
+For each inserted vert at chord position `co_chord` (the §3 midpoint, or a
+§9.5 interior lattice node — whatever placement phase one/two already gave
+it), the projected position is
+
+```rust
+let radius = smooth;                 // the `smooth` parameter, reused as radius
+let co_sphere = normalize(co_chord) * radius;
+```
+
+i.e. keep the vert's **direction from the origin** and reset its **distance
+from the origin** to `radius`. The direction is read from the vert's
+*current* (chord) position, so a vert that already lies on the ray from the
+origin through its final sphere point lands exactly right; one that sits
+inside the sphere is pushed out along its own radial, and one outside is
+pulled in. This is a pure radial snap — no normal, no tangent, no arc.
+
+A degeneracy: a vert whose chord position is **at the origin** has no
+defined radial direction (`normalize` of the zero vector). The projection
+of such a vert is undefined / unstable, so A/B fixtures must avoid placing a
+cut vert exactly at the origin (keep the origin off every cut edge's chord
+and off every interior lattice node). Cages whose corners straddle the
+origin symmetrically (a cube centred on the origin) are fine in practice
+because no *edge midpoint* of such a cage lands on the centre.
+
+#### 9.4.2 Which verts move (and the radius=`smooth` overload)
+
+Only the verts the operator **creates** are projected — the same set §9.1's
+offset touches:
+
+- every **edge midpoint** inserted by §3 / §3.3 (single- and multi-cut), and
+- every **interior lattice / inner vert** introduced by a §5.4 / §9.5 fill.
+
+**Pre-existing corners are never moved.** So a cage whose corners are
+already on the sphere of radius `smooth` keeps those corners put and only
+the inserted verts snap outward — exactly the "refine the cage, keep the
+hull" behaviour the primitive constructors want. If the cage corners are
+*not* on that sphere, they stay off it (only the new verts are on it),
+which is why the constructors build the initial cage on the sphere first.
+
+The `smooth`-as-radius overload has a sharp consequence: `use_sphere` with
+`smooth = 0` collapses **every inserted vert onto the origin** (radius
+zero), which is almost never wanted. The meaningful invocation always
+passes a non-zero `smooth` equal to the intended sphere radius (`1.0` for a
+unit sphere). This contrasts the §9.1 path, where `smooth = 0` is the
+no-op core — under `use_sphere` there is no "off" value of `smooth` that
+recovers the chord; turning the *feature* off is done by clearing the
+`use_sphere` flag, not by zeroing `smooth`.
+
+#### 9.4.3 Interaction with `smooth` / `smooth_falloff` / `use_smooth_even`
+
+`use_sphere` and the §9.1 curved-offset path are **mutually exclusive**, and
+`use_sphere` wins: when the flag is set, the inserted vert is projected onto
+the sphere and the entire §9.1 machinery (the dual-blend arc of §9.1.2, the
+falloff assembly of §9.1.3, the even-offset shell factor) is **skipped**.
+So `smooth_falloff` and `use_smooth_even` have **no effect** under
+`use_sphere` — they only shape the §9.1 offset, which is not computed. The
+only role `smooth` plays under `use_sphere` is as the radius (§9.4.1).
+
+Concretely, the placement decision per inserted vert is a three-way branch
+taken in this order:
+
+1. **`use_sphere`** → radial snap onto the origin-centred sphere of radius
+   `smooth` (this section). The §9.1 offset is not applied.
+2. else **`smooth ≠ 0`** → the §9.1 curved off-chord offset.
+3. else → the plain §3 chord position (the core).
+
+The `fractal` displacement (§9.2), if enabled, is applied **after**
+whichever of the three placements above ran — including after the sphere
+projection — so `use_sphere` + `fractal` produces a roughened sphere (the
+radial snap first, then the noise displacement on top). `use_sphere` and
+`fractal` are therefore *not* mutually exclusive; only `use_sphere` and the
+§9.1 `smooth` offset are.
+
+#### 9.4.4 Single-cut vs multi-cut
+
+The projection is per-inserted-vert and shape-agnostic, so it composes with
+`cuts` exactly as the chord placement does:
+
+- **Single cut (`cuts = 1`).** The one midpoint per cut edge is snapped to
+  the sphere; the §5 / §6 re-split then connects it as usual. A fully-cut
+  quad's §5.4 inner vert is also snapped (its chord position is the quad
+  centroid, which it is projected outward from).
+- **Multi-cut (`cuts = N`).** Each of the `N` rim midpoints per edge
+  (§3.3) is snapped, and each §9.5 interior lattice node (the `N²`
+  bilinear quad-grid verts, the `(N−1)N/2` barycentric tri-lattice verts)
+  is snapped from its lattice chord position. The result is a denser dome:
+  cutting every edge of a cube cage at `cuts = N` with `use_sphere` and
+  `smooth = 1` gives an `(N+1)×(N+1)`-per-face spherical grid. The crack-
+  free shared-edge contract (§2 / §9.5.4) is preserved — a shared edge's
+  midpoints are created once and each is snapped once, so both incident
+  faces' domes meet exactly on the sphere.
+
+Because the inserted verts move onto the sphere while the original corners
+do not, the canonical comparison (§8) sees a `use_sphere` run as the
+*same topology* as the chord-only run with the inserted verts in *different
+position buckets* — exactly the position-axis signature §9.1 has, and
+caught the same way by the position-bucketing canonical form (no canonical-
+form extension needed; contrast the §7.2 UV row).
+
+#### 9.4.5 A/B-pinning notes
+
+The projection is a deterministic function of each inserted vert's chord
+position and the scalar radius — no RNG, no normals (contrast §9.1, whose
+bulge direction reads the endpoint vertex normals and so depends on the
+vertex-normal convention of §9.1.5). So a `use_sphere` subdivide is
+bit-stable up to the canonical position quantum, and two backends that
+share the "normalise-then-scale-by-`smooth`, origin-centred" rule land every
+inserted vert in the same bucket. There is **no** vertex-normal-convention
+subtlety to reconcile here, which makes `use_sphere` a *cleaner* position
+pin than `smooth`.
+
+The runnable self-test scaffolds in
+`bmesh-compat-tests/tests/op_subdivide_edges.rs` pin:
+
+- `subdivide_edges_quad_use_sphere_projects_midpoint` — the **projected
+  position**. On a cage quad whose corners sit on the sphere of radius
+  `smooth`, cut one edge with `use_sphere` and `smooth = R`; assert the
+  result is *not* equal to the `use_sphere = false` chord run (the midpoint
+  moved onto the sphere), and that the element counts are unchanged (the
+  §9.4 topology-invariance contract — a backend that mis-routed
+  `use_sphere` into the per-face dispatch would fail it). It is paired with
+  `subdivide_edges_quad_use_sphere_off_keeps_chord_midpoint`, the
+  `use_sphere = false` contrast that keeps the midpoint on the chord.
+- `subdivide_edges_quad_use_sphere_all_four_edges_dome` — the four-edge
+  case at the same radius, exercising the §5.4 inner vert's projection
+  alongside the four rim midpoints.
+
+Each scaffold's candidate side is a runnable STUB (the BMesh BMOP run a
+second time, standing in for the future
+`LoopMesh::subdivide_edges(.., use_sphere = true)` call) and becomes a real
+cross-backend position A/B test the moment the loopmesh `use_sphere` path
+lands. The FFI hook these scaffolds stand on is the `subdivide_edges` shim's
+trailing `use_sphere` bool. (`use_sphere` is orthogonal to the `smooth`
+offset, §9.1.4 — neither implies the other; the placement order is
+§9.4.3.)
 
 ### 9.5 Multi-cut (`cuts ≥ 2`)
 
