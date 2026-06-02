@@ -568,6 +568,29 @@ its Euler-operator core:
     [`SPLIT.md`](operators/SPLIT.md) for the region-tear contrast and
     [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the re-stitch inverse.
 
+31. **[`BRIDGE_LOOPS.md`](operators/BRIDGE_LOOPS.md)** — the **bridge-loops**
+    operator: stitch two (or more) selected edge loops together with a strip
+    of quads, sewing open chains or closed rings into one connected surface.
+    Covers the loop discovery flood and validation (≥ 2 loops, even count
+    under `use_pairs`, equal lengths under `use_merge`), the chain-vs-pairs
+    grouping and proximity ordering with `use_cyclic` chain-closure, and the
+    pairwise alignment heuristics that are the operator's heart — open-loop
+    direction reconciliation (with the loops-aligned-to-`between_loops_dir`
+    degenerate fallback), normal-aligned winding (including the no-depth concentric-rings
+    case), the build-mode boundary-edge winding vote, the closed-loop
+    lowest-distance rotation, the shorter-loop length padding, and the
+    `twist_offset`. Then the band construction (quad steps, triangle steps at
+    the padding points, the already-exists / duplicate-vertex guards, the
+    verbatim per-loop / per-face customdata copy, and the `edges.out` rung-set
+    computation), the mismatched-length triangulate + beautify-fill
+    refinement, and the `use_merge` weld path (the `merge_factor` position /
+    customdata blend that collapses the two loops into one). Adds **no Euler
+    operator** of its own; cross-links
+    [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the merge engine,
+    [`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) for the
+    refinement, and [`EXTRUDE.md`](operators/EXTRUDE.md) for the quad-band
+    contrast.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
