@@ -1,0 +1,695 @@
+# Join Triangles
+
+This document describes the **join-triangles** operation: the "take these
+triangles and glue adjacent pairs back together into quads" tool. It is the
+*inverse* of [`triangulate`](../BMESH_POLYGON_TRIANGULATION.md) — where
+triangulate cuts an n-gon down into a fan of triangles, join-triangles walks a
+set of triangles and merges manifold pairs back into four-sided faces.
+
+At the concept level it is "for every interior edge shared by two triangles,
+optionally remove that edge so the two triangles become one quad". But it is
+not a blind sweep: each candidate edge is gated by a set of **delimit**
+predicates (don't merge across a seam, a material boundary, a sharp edge, a
+UV-island boundary, a vertex-colour boundary, or a fold sharper than a
+threshold), and the surviving candidates are merged in a **greedy
+best-quad-first** order so that, when two candidate merges compete for the same
+triangle, the one that produces the better-shaped quad wins.
+
+The merge primitive itself is the **Join-Face-Kill-Edge (JFKE)** Euler
+operator ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) —
+the same primitive the dissolve family stands on
+([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4) — applied pairwise to the two
+triangles flanking the chosen edge. Removing the shared edge fuses the two
+triangles into one quad; the quad's four corners are the two triangles' four
+distinct corners.
+
+```
+   input: two triangles sharing interior edge {0, 2}      after the merge
+
+        3 ___________ 2                                 3 ___________ 2
+        |          ,'|                                  |             |
+        |   t0   ,'  |                                  |             |
+        |      ,'    |             -->                  |   quad      |
+        |    ,' e    |   (e = shared edge {0,2})        |             |
+        |  ,'    t1  |                                  |             |
+        |,'__________|                                  |_____________|
+        0            1                                  0             1
+
+   t0 = {0, 2, 3}     t1 = {0, 1, 2}                    quad = {0, 1, 2, 3}
+   e = {0, 2} (the shared diagonal)                     (the diagonal is gone)
+```
+
+The headline use is **retopology cleanup**: a mesh that was triangulated for
+export, import, or boolean work is run through join-triangles to recover a
+predominantly-quad surface, with the delimit gates protecting the seams,
+material borders, and hard edges the artist wants kept, and the greedy
+quality ordering producing well-shaped quads (squares and rectangles
+preferred over slivers and parallelograms).
+
+---
+
+## 1. Parameters
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `faces` | face set | (required) | The candidate faces. Only faces that are triangles (exactly three corners) participate; non-triangles in the set are ignored (§3.1). |
+| `cmp_seam` | bool | `false` | Delimit gate: when set, an edge flagged as a **seam** is never merged across (§4.1). |
+| `cmp_sharp` | bool | `false` | Delimit gate: when set, an edge that is **not smooth** (the sharp flag) is never merged across (§4.1). |
+| `cmp_materials` | bool | `false` | Delimit gate: when set, an edge whose two triangles carry **different material indices** is never merged across (§4.1). |
+| `cmp_uvs` | bool | `false` | Delimit gate: when set, an edge that is a **UV-island boundary** (per-loop UVs do not match across it) is never merged across (§4.2). |
+| `cmp_vcols` | bool | `false` | Delimit gate: when set, an edge that is a **vertex-colour boundary** (per-loop colours do not match across it) is never merged across (§4.2). |
+| `angle_face_threshold` | float (radians) | `π` (disabled) | Delimit gate: when below `π`, an edge whose two triangles' face normals diverge by more than this angle is never merged across — the **fold** gate (§4.3). At the default `π` the gate is disabled (no fold is too sharp). |
+| `angle_shape_threshold` | float (radians) | `π` (disabled) | Delimit gate: when below `π`, an edge whose resulting quad would have a corner deviating from a right angle by more than this amount — or whose quad would be **flipped** (self-overlapping) — is never merged across (§4.4). At the default `π` the gate is disabled (any quad shape is allowed). |
+| `topology_influence` | float (0–2) | `0` | When non-zero, lets already-good quads in the neighbourhood pull their neighbouring candidate edges toward the front of the merge order, so the result flows into existing grid topology (§6). At `0` (default) the merge order is pure quad-quality (§5). |
+| `deselect_joined` | bool | `false` | Output-selection control only: when set, the operator reports the **un-merged** input triangles in `faces.out` instead of the merged quads (§7). Has no effect on the resulting topology. |
+
+The operator emits one output buffer:
+
+- `faces.out` — by default, the set of **merged quads** produced by the
+  operator (one per successful JFKE merge). When `deselect_joined` is set,
+  this instead carries the input triangles that were **not** merged. The
+  buffer drives BMesh's selection-flush framework; for topology comparison it
+  is treated as a set ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) and the
+  canonical comparison ignores it, comparing the resulting mesh (§8).
+
+Note what is **absent** by contrast with the dissolve family
+([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md)):
+
+- **No region walk.** Join-triangles does not partition the input into
+  connected regions; it works edge-by-edge. The unit of merge is a single
+  manifold edge between two triangles, never a region of three or more faces.
+- **No `use_verts` post-pass.** The operator never collapses verts; every
+  merge is a JFKE that removes exactly one edge and keeps all four corner
+  verts of the resulting quad. A vert that ends up as an edge-pair after a
+  merge is left as-is.
+- **No `min_vertices` / n-gon target.** The output faces are always quads (the
+  merge of two triangles), never larger n-gons. The operator as documented here
+  only ever produces quads.
+
+---
+
+## 2. The structural picture
+
+The operator is a filter-then-greedy-merge pipeline over the *interior edges*
+of the input triangle set. Each successful merge is one JFKE:
+
+```
+   stage 0                 stage 1                stage 2
+   (input tris)            (candidate edges)      (greedy merges applied)
+
+    a strip of triangles    the subset of          a quad-dominant mesh;
+    (here, 6 in a row,      interior edges          each merged edge gone,
+     paired by diagonals)   that pass every         the unmergeable / gated
+                            delimit gate            edges still present
+
+    +___+___+___+          +___+___+___+          +___+___+___+
+    |\1 |\3 |\5 |          |\  |\  |\  |           |   |   |   |
+    | \ | \ | \ |    -->   | \ | \ | \ |    -->    |   |   |   |
+    |0 \|2 \|4 \|          |  \|  \|  \|           |   |   |   |
+    +___+___+___+          +___+___+___+           +___+___+___+
+    (tris 0..5: each cell   (the three diagonals    (each surviving
+     split by a diagonal     are the candidate       diagonal merged;
+     into a lower + upper    edges, one per cell)    cells are now quads)
+     triangle)
+```
+
+For one successful merge of a triangle pair sharing edge `e`:
+
+- **−1 edge** — the shared edge `e` is removed by the JFKE.
+- **−1 face** — the two triangles become one quad.
+- **0 verts** — every corner survives; the merge never kills a vert.
+
+For an input set in which `k` candidate edges are ultimately merged, the net
+delta is **−k edges, −k faces, 0 verts**. The number `k` is *not* simply the
+candidate-edge count: candidate edges compete for triangles, and once a
+triangle has been consumed by one merge it is no longer a triangle, so any
+*other* candidate edge that touched it is silently dropped when its turn comes
+(§5.3). The greedy order (§5) decides which competing candidate wins each
+contested triangle.
+
+A triangle with no qualifying interior edge — every edge non-manifold, on the
+boundary, gated out, or shared only with a non-triangle — is left untouched
+(zero delta). A face that is not a triangle is never touched.
+
+---
+
+## 3. Candidate-edge gathering
+
+Before any merge, the operator builds the set of **candidate edges**: edges
+that *could* be merged. The gathering has three filters, applied in order.
+
+### 3.1 Mark the input triangles
+
+The operator iterates the input `faces` and tags every face that is a triangle
+(`face_len == 3`) with an INPUT mark. Non-triangle faces in the input set are
+skipped here and never tagged. This INPUT tag is the membership test the
+edge filter uses next: a candidate edge must have an INPUT-tagged triangle on
+*both* sides.
+
+```rust
+for f in input_faces {
+    if face_len(mesh, f) == 3 {
+        mark_face_input(mesh, f);
+    }
+}
+```
+
+### 3.2 The mergeable-edge predicate
+
+The operator iterates **every edge of the mesh** (not just edges of the input
+faces — the per-edge index is also assigned in this pass, see §6). An edge `e`
+is a candidate iff **all** of:
+
+1. `e` is **manifold** — exactly two faces on its radial cycle
+   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §3). A boundary
+   edge (radial-1) or a non-manifold edge (radial ≥ 3) is never a candidate.
+2. **Both** of `e`'s two faces are INPUT-tagged triangles. (The face-pair query
+   already guarantees they are the only two faces on the radial; §3.1
+   guarantees the tag means "triangle in the input set".)
+3. `e` is **not a delimit edge** — it passes every enabled delimit gate (§4).
+
+Only edges passing all three become candidates. The candidate's **join quality**
+(§5.1) is computed at this point and the edge is inserted into the priority
+queue keyed by that quality.
+
+```rust
+for (i, e) in iter_all_edges(mesh).enumerate() {
+    set_edge_index(mesh, e, i); // used by §6 topology re-prioritisation
+    if let Some((f_a, f_b)) = edge_face_pair(mesh, e) {
+        if is_input_tri(mesh, f_a) && is_input_tri(mesh, f_b)
+            && !is_delimit_edge(mesh, e, &delimit)
+        {
+            let quad = quad_corners_across(mesh, e); // §3.3
+            let quality = quad_error(quad);          // §5.1 — lower is better
+            queue_insert(&mut queue, e, quality);
+        }
+    }
+}
+```
+
+### 3.3 The quad-corner reconstruction
+
+The four corners of the quad that *would* result from merging across a
+candidate edge `e` are read off the radial-edge structure directly, without
+performing the merge. `e` has two loops, one on each triangle; the quad's four
+corners are, in cycle order:
+
+- one endpoint of `e`,
+- the **apex** of the second triangle (the corner of `e`'s radial-opposite
+  loop's *previous* loop — i.e. the triangle's third vert, not on `e`),
+- the other endpoint of `e`,
+- the **apex** of the first triangle (the third vert of `e`'s own loop's
+  triangle, not on `e`).
+
+```rust
+// Two triangles share edge `e`. `l` is one of e's loops; `l_op` is the
+// loop on the radial-opposite triangle. The quad winds:
+//   e.start  ->  l_op-apex  ->  e.end  ->  l-apex
+fn quad_corners_across(mesh: &Mesh, e: EdgeRef) -> [VertRef; 4] {
+    let l = e.loop_a();
+    let l_op = l.radial_next();
+    [l.vert(), l_op.prev().vert(), l.next().vert(), l.prev().vert()]
+}
+```
+
+This reconstruction is used both for the join-quality measure (§5.1) and for
+the `angle_shape_threshold` gate (§4.4).
+
+---
+
+## 4. The delimit gates
+
+A candidate edge is rejected (becomes a *delimit edge*) if it fails any
+enabled gate. Each gate is independently switchable by its parameter; a gate
+whose parameter is off (the bool gates) or at `π` (the angle gates) is skipped
+entirely. The gates are checked in the order below and short-circuit on the
+first failure.
+
+### 4.1 Flag and material gates
+
+These three read per-element state directly and are the cheapest gates:
+
+- **`cmp_seam`** — reject if `e` carries the seam flag.
+- **`cmp_sharp`** — reject if `e` is **not** smooth (the smooth flag is
+  cleared, i.e. the edge is a hard / sharp edge). Note the polarity: the gate
+  fires on the *absence* of the smooth bit.
+- **`cmp_materials`** — reject if the two triangles' material indices differ.
+
+### 4.2 Customdata-island gates
+
+These reject an edge that is a boundary between two **customdata islands** —
+regions whose per-loop attribute values disagree across the edge:
+
+- **`cmp_uvs`** — reject if the edge is **not contiguous** in any UV (`Float2`)
+  loop layer. Contiguity means the per-loop UV values on the two faces' loops
+  at *both* shared endpoints match; a mismatch (a UV seam) rejects the edge.
+  Every UV layer is checked; one mismatched layer is enough to reject.
+- **`cmp_vcols`** — the same contiguity test against the vertex-colour loop
+  layers (both the byte-colour and float-colour layer kinds are consulted).
+
+The contiguity test is the per-loop customdata comparison documented for
+edge-island detection generally (cf. the UV-island reasoning in
+[`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §3, specifically the `UV` row of the
+§3 bitmask table): pair
+the two flanking loops by
+shared endpoint vertex, compare the layer value at each endpoint, and treat any
+disagreement as an island boundary. The comparison is a per-component
+equality of the stored values.
+
+### 4.3 The fold gate (`angle_face_threshold`)
+
+When `angle_face_threshold` is below `π`, the operator precomputes its cosine
+once. A candidate edge is rejected if the dot product of its two triangles'
+face normals is **less than** that cosine — i.e. the dihedral fold across the
+edge is sharper than the threshold:
+
+```rust
+// The fold gate is active only when angle_face_threshold < PI; at the
+// default PI it is skipped entirely (no fold is too sharp).
+if angle_face_threshold < PI && dot(f_a.normal, f_b.normal) < angle_face_cos {
+    return true; // delimit — the fold is too sharp to merge across
+}
+```
+
+This is the gate that keeps join-triangles from merging across the hard ridges
+of a mesh: a 90° fold between two triangles will be left split unless
+`angle_face_threshold` is at least 90°. Because the comparison is on the
+normals' dot product, it is independent of the triangles' winding direction.
+
+### 4.4 The shape gate (`angle_shape_threshold`)
+
+When `angle_shape_threshold` is below `π`, the operator examines the *shape* of
+the quad the merge would produce (reconstructed per §3.3). The gate rejects in
+two situations:
+
+1. **Flipped quad.** If the four corners, in quad order, form a
+   self-overlapping ("bow-tie") quadrilateral — the merge would produce a
+   non-simple face — the edge is rejected unconditionally. A flipped quad is
+   never an acceptable shape regardless of the threshold value.
+2. **Corner deviation.** Otherwise, the operator measures each of the quad's
+   four corner angles against a right angle (π/2) and rejects if **any** corner
+   deviates from π/2 by more than `angle_shape_threshold`. The deviation is
+   computed from the four edge-direction unit vectors around the quad
+   perimeter.
+
+The shape gate is what biases join-triangles toward rectangle-like quads when
+the artist sets it: a long thin sliver (two corners near 0° and two near 180°)
+deviates far from right angles at every corner and is rejected before it can be
+created.
+
+---
+
+## 5. The greedy merge order
+
+The candidate edges that survive every gate are merged **best-quad-first** via
+a priority queue keyed on the join-quality measure (§5.1). The operator pops
+the lowest-error (best) candidate, attempts the merge, and repeats until the
+queue is empty.
+
+### 5.1 The join-quality (quad-error) measure
+
+Each candidate edge is scored by the **error** of the quad it would produce —
+lower error is a better quad and is merged first. The error is the sum of three
+non-negative terms, each measuring one way the quad departs from an ideal flat
+rectangle. Let the quad corners be `v1, v2, v3, v4` in cycle order:
+
+1. **Non-planarity.** The quad is split along each of its two diagonals into
+   two triangles; the angle between the two triangles' normals is measured for
+   each diagonal split, the two angles summed, and the sum normalised by `2π`. A
+   perfectly flat quad contributes `0`. (Normals that compare equal within a
+   small epsilon contribute exactly `0` for that split, avoiding noise from a
+   near-flat quad.)
+
+2. **Non-rectangularity (co-linearity).** The four perimeter edge directions
+   are taken as unit vectors; at each corner the angle between successive
+   edge directions is compared to a right angle (π/2); the four absolute
+   deviations are summed and normalised by `2π`. A quad with four right-angle
+   corners contributes `0`; a maximally skinny quad approaches the term's
+   maximum.
+
+3. **Concavity (area imbalance).** The quad is triangulated both ways
+   (`{v1v2v3, v1v3v4}` and `{v2v3v4, v4v1v2}`); the total area of each pairing
+   is computed; the term is `1 − area_min / area_max` (or `1` if the larger
+   area is zero). A convex quad whose two diagonals split it into equal-area
+   halves contributes near `0`; a concave quad — where one diagonal lies
+   outside the quad and its two triangles' areas are lopsided — contributes
+   close to `1`.
+
+```rust
+fn quad_error(q: [Vec3; 4]) -> f32 {
+    planarity_term(q) + rectangularity_term(q) + concavity_term(q)
+}
+```
+
+The three terms together rank candidate merges so that **flat, rectangular,
+convex** quads are produced before skewed, folded, or concave ones. This is the
+operator's central quality contract: two implementations agree on the merge
+*outcome* only if they agree on this ranking (§8).
+
+### 5.2 The pop-and-merge loop
+
+```rust
+while let Some(e) = queue_pop_min(&mut queue) {
+    if let Some(quad) = try_join_pair(mesh, e) { // §5.3
+        mark_face_out(mesh, quad);               // §7 output selection
+        if topology_influence != 0.0 {
+            reprioritise_neighbours(&mut queue, quad); // §6
+        }
+    }
+    // a failed merge is simply skipped — no retry, no error.
+}
+```
+
+Each pop performs at most one JFKE. On success the new quad is recorded in the
+output slot and, when `topology_influence` is active, its neighbours are
+re-scored (§6). On failure the candidate is silently dropped.
+
+### 5.3 Stale candidates: a triangle already consumed
+
+The priority queue is built once, up front. As merges proceed, a candidate
+edge `e` popped later may find that one (or both) of its triangles has *already
+been merged* into a quad by an earlier, higher-quality merge. The merge
+primitive guards against this: before attempting the JFKE it re-checks that
+*both* faces flanking `e` are still triangles (`face_len == 3`). If either is
+now a quad, the candidate is **declined** — `try_join_pair` returns `None`, the
+pop is dropped, and the loop continues.
+
+This stale-skip is the mechanism by which competing candidates resolve: when
+two candidate edges share a triangle, whichever pops first (the better quad)
+consumes the shared triangle, and the other candidate is declined when its turn
+comes because its triangle is no longer a triangle. There is no pre-emptive
+removal of the loser from the queue — it is simply skipped on pop, which is
+cheaper than searching the queue to evict it.
+
+### 5.4 The merge primitive
+
+The merge itself is **JFKE** (`BM_faces_join_pair`,
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) applied to the
+two loops on either side of the candidate edge. It removes the shared edge and
+fuses the two triangles into a single quad. The same primitive the dissolve
+family uses pairwise ([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §3.1,
+[`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5) — join-triangles differs only in
+*which* edges it feeds the primitive (the gated, quality-ordered candidate set)
+and in restricting both inputs to triangles.
+
+Because both inputs are guaranteed manifold (§3.2 filter 1) and both are
+triangles, the merge produces a four-corner quad; the doubled-face outcome that
+`BM_faces_join` guards against ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2)
+does not arise in normal join-triangles inputs (it would require a third face
+already occupying the merged quad's footprint).
+
+---
+
+## 6. The `topology_influence` re-prioritisation
+
+By default (`topology_influence == 0`) the merge order is pure quad-quality
+(§5.1). When the parameter is non-zero, the operator lets **already-good quads
+in the neighbourhood** lower the error of their adjacent candidate edges, so the
+merge flows into existing grid-like topology even when a slightly worse-shaped
+quad would have to be built to do so.
+
+This is a heuristic refinement, not a change to the topology rules — every
+merge is still a gated, manifold tri-pair JFKE. The mechanism:
+
+### 6.1 Seeding from pre-existing quads
+
+After the candidate queue is built, if `topology_influence` is active the
+operator iterates the input faces a second time looking for faces that are
+already **quads** (`face_len == 4`). For each such quad it computes the quad's
+own error (§5.1, scaled to over-prioritise it — a good existing quad is
+treated as near-perfect so it influences strongly) and then re-scores every
+mergeable candidate edge of its neighbouring triangles toward that quad's
+quality (§6.3).
+
+### 6.2 Re-scoring after each merge
+
+After every successful merge (§5.2), the freshly-created quad likewise
+re-scores its neighbouring candidate edges. This is what lets a good merge
+propagate: building one clean quad makes the candidate edges around it more
+attractive, so the merge front tends to extend a grid rather than scatter.
+
+### 6.3 The influence formula
+
+For a neighbouring candidate edge whose current error is `err_e` and a
+good-quad neighbour with error `err_q < err_e`, the candidate's error is
+lowered toward `err_q` by an amount scaled by two factors:
+
+- **Alignment** — how well the candidate's would-be quad lines up with the
+  neighbour quad once both are rotated into a common plane about their shared
+  edge. A candidate that continues the neighbour's grid direction aligns near
+  `1`; a diagonal or mismatched candidate aligns near `0`. (Rotating into a
+  common plane means a sharp but natural fold over an edge is *not* penalised —
+  only genuine grid misalignment is.)
+- **`topology_influence`** — the parameter itself (0–2). Higher values let the
+  neighbour pull harder; values above `1` can over-pull to counteract the
+  alignment penalty.
+
+The combined multiplier is `topology_influence × alignment`, clamped so it
+never *raises* an error and never improves a candidate fully to the neighbour's
+error (a fixed cap below `1` keeps a sliver of the original error so the
+relative ordering among influenced candidates is preserved). The re-scored
+error is `err_e + (err_q − err_e) × multiplier` — since `err_q < err_e` the
+bracket is negative, so the candidate's error drops and it moves toward the
+front of the queue.
+
+A candidate that is not currently in the queue (already merged, gated out, or
+non-manifold) is not re-scored. A re-score that would *increase* error (the
+neighbour quad is actually worse than the candidate) is ignored.
+
+The whole re-prioritisation is an *order* heuristic — it changes which merges
+happen first, and therefore which candidates win contested triangles (§5.3),
+but it never enables a merge that a gate forbade or disables a merge a gate
+allowed. With `topology_influence == 0` none of §6 runs and the order is pure
+§5.1 quality.
+
+---
+
+## 7. Output selection
+
+The operator records faces into `faces.out` according to `deselect_joined`:
+
+- **`deselect_joined == false` (default).** Each successful merge flags its new
+  quad into `faces.out`. The slot ends up holding every merged quad.
+- **`deselect_joined == true`.** Instead of flagging merged quads, the operator
+  flags **every input triangle** into `faces.out` up front, and a triangle that
+  *is* merged is not removed from the slot (its quad simply isn't added). The
+  net effect, after the selection-flush framework prunes dead faces, is that the
+  slot reports the triangles that survived un-merged.
+
+This parameter affects only the reported selection, never the resulting
+topology — the same merges happen either way. For A/B topology comparison the
+slot is ignored (§8).
+
+---
+
+## 8. Equivalence and testing
+
+Two join-triangles implementations are compatible if, for every parameter tuple
+and input mesh, the post-operator meshes are **isomorphic per
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+
+- **`faces.out` enumeration order** — a set; the canonical comparison ignores
+  it and compares the resulting mesh topology.
+
+- **The exact merge set.** Because candidate edges compete for triangles
+  (§5.3), the set of edges actually merged depends on the **merge order**,
+  which is the join-quality ranking (§5.1) plus, when active, the
+  `topology_influence` re-prioritisation (§6). Two implementations agree on the
+  outcome only if they reproduce the same ordering. The join-quality measure is
+  a deterministic function of the quad geometry, so a faithful implementation of
+  §5.1 lands the same merges; this is the operator's central parity surface.
+  Ties in quality (two candidates with equal error) are resolved by the priority
+  queue's tiebreak, which tracks insertion order (the mesh edge-iteration order);
+  pinning a tie-sensitive case requires matching that order across
+  implementations.
+
+- **Sub-face customdata identity.** Each merged quad inherits per-face / per-loop
+  customdata from the two source triangles via the JFKE customdata convention
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) — the first
+  loop's face wins the per-face data, and each surviving perimeter loop keeps
+  its own per-loop data. Pinning this requires per-face / per-loop customdata on
+  the source triangles and matching the merge order.
+
+Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
+
+- **One manifold tri-pair → one quad.** The minimal case: two triangles sharing
+  one interior edge, default parameters. The shared edge is merged; the result
+  is a single quad. This is the simplest meaningful pin and reduces to a single
+  JFKE — the BMesh-side `BM_faces_join_pair` (exposed as the per-pair merge
+  primitive) is a faithful oracle for it without invoking the full operator.
+
+- **A tri-strip → a row of quads.** A run of triangles forming a strip, default
+  parameters: alternate interior edges merge into quads, and the competing
+  candidates resolve via the greedy order. Pins §5.3 (contested triangles) and
+  §5.1 (quality ordering).
+
+- **A mixed tri + quad set → only the tri-pairs merge.** An input set
+  containing both triangles and an already-quad face: the quad is ignored as
+  input (§3.1 only tags triangles), and only the manifold tri-pairs among the
+  triangles merge. Pins the triangle-only filter.
+
+- **A non-coplanar tri-pair, `angle_face_threshold` bracketing.** Two triangles
+  folded at a known dihedral: with `angle_face_threshold` above the fold the
+  pair merges; with it below the fold the gate blocks the merge and both
+  triangles survive. A "blocks" / "merges" contrast pair pins §4.3.
+
+- **A seam / sharp / material-flagged shared edge, delimit bracketing.** A
+  tri-pair whose shared edge carries a seam (or sharp, or material boundary):
+  with the matching `cmp_*` flag the edge is gated out and the pair survives;
+  with the flag off the pair merges. Each is a "blocks" / "contrast" pair
+  pinning the §4.1 gates.
+
+- **`topology_influence` reordering a contested merge.** A configuration where
+  the pure-quality order (§5.1) and the topology-influenced order (§6) merge a
+  *different* candidate for a contested triangle, producing a different final
+  quad layout. Pins §6.
+
+Because the merge set is geometry- and order-dependent, the A/B harness runs the
+BMesh operator as the oracle and pins the resulting mesh, rather than asserting
+hand-computed deltas for the multi-merge cases; the single tri-pair case admits
+fixed-count assertions (`−1 E, −1 F, 0 V`) as a sanity backstop.
+
+---
+
+## 9. Implementation pseudocode
+
+A whole-of-operator outline tying §3–§7 together:
+
+```rust
+fn join_triangles(mesh: &mut Mesh, params: JoinTrianglesParams) {
+    let delimit = build_delimit_data(mesh, &params); // §4 gate config
+
+    // §3.1 — tag input triangles.
+    for f in &params.faces {
+        if face_len(mesh, f) == 3 {
+            mark_face_input(mesh, f);
+            if params.deselect_joined {
+                mark_face_out(mesh, f); // §7 — pre-flag for the deselect mode
+            }
+        }
+    }
+
+    // §3.2 — gather candidate edges into the priority queue.
+    let mut queue = Queue::new();
+    for (i, e) in iter_all_edges(mesh).enumerate() {
+        set_edge_index(mesh, e, i); // §6 lookup
+        match edge_face_pair(mesh, e) {
+            Some((f_a, f_b))
+                if is_input_tri(mesh, f_a)
+                    && is_input_tri(mesh, f_b)
+                    && !is_delimit_edge(mesh, e, &delimit) =>
+            {
+                let quad = quad_corners_across(mesh, e); // §3.3
+                queue.insert(e, quad_error(quad));       // §5.1
+            }
+            _ => {}
+        }
+    }
+
+    // §6.1 — seed influence from pre-existing quads (only if active).
+    if params.topology_influence != 0.0 && !queue.is_empty() {
+        for f in &params.faces {
+            if face_len(mesh, f) == 4 {
+                reprioritise_neighbours_of_quad(&mut queue, f, params.topology_influence);
+            }
+        }
+    }
+
+    // §5.2 — greedy pop-and-merge.
+    while let Some(e) = queue.pop_min() {
+        // §5.3 — decline if either side is no longer a triangle.
+        if let Some(quad) = try_join_pair(mesh, e) {
+            if !params.deselect_joined {
+                mark_face_out(mesh, quad); // §7
+            }
+            if params.topology_influence != 0.0 {
+                reprioritise_neighbours_of_quad(&mut queue, quad, params.topology_influence);
+            }
+        }
+    }
+
+    // §7 — emit faces.out from the FACE_OUT-flagged set.
+    emit_faces_out(mesh);
+}
+```
+
+The single primitive this operator stands on:
+
+```rust
+// §5.4 — join the two triangles on either side of a manifold edge into one
+// quad (JFKE). Returns the new quad, or None when either side is no longer a
+// triangle (the §5.3 stale-candidate guard).
+fn try_join_pair(mesh: &mut Mesh, e: EdgeRef) -> Option<FaceRef> {
+    let (l_a, l_b) = (e.loop_a(), e.loop_a().radial_next());
+    if face_len_of(l_a) != 3 || face_len_of(l_b) != 3 {
+        return None;
+    }
+    Some(join_face_kill_edge_pair(mesh, l_a, l_b)) // §8.4
+}
+```
+
+The Euler-operator inventory:
+
+- **JFKE** (`BM_faces_join_pair`,
+  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) — the only
+  surgical primitive, applied once per successful merge.
+
+No SEMV, SFME, vertex-collapse, vertex-kill, or face-kill (beyond the one
+inside JFKE) is needed: join-triangles only ever *removes* edges by fusing
+faces, never splits or collapses.
+
+---
+
+## 10. Complexity
+
+For an input of `F` faces with `E` mesh edges and `C` candidate edges:
+
+- **Tagging** (§3.1): O(`F`).
+- **Candidate gathering** (§3.2): O(`E`) edge visits, each with O(1) delimit
+  checks and an O(1) quad-error computation, plus O(`C`) queue insertions at
+  O(log `C`) each → O(`E` + `C` log `C`).
+- **Greedy merges** (§5.2): O(`C`) pops at O(log `C`) each; each successful
+  merge is one O(1) JFKE. With `topology_influence` active, each merge also
+  re-scores up to a constant number (≤ 8) of neighbour candidates, each an
+  O(log `C`) heap-update → still O(`C` log `C`).
+
+Total: **O(`E` + `C` log `C`)**. The dominant cost on practical inputs is the
+per-candidate quad-error computation and the heap operations; the topological
+surgery is a fixed set of pointer reroutings per merge.
+
+The persistent allocations are the candidate priority queue (one node per
+candidate edge) and, when `topology_influence` is active, an edge-indexed array
+mapping each edge to its queue node (so a re-score can find and update the node
+in O(1) before the O(log `C`) heap fix-up).
+
+---
+
+## 11. Relationship to neighbouring operators
+
+- **`triangulate`** ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md))
+  is the inverse: it *adds* diagonals to cut faces into triangles;
+  join-triangles *removes* diagonals to fuse triangle pairs into quads. They are
+  not exact inverses on a round trip — triangulate then join-triangles need not
+  reproduce the original n-gons, because join-triangles only ever builds quads
+  and only merges where the gates and quality ordering lead it.
+
+- **The dissolve family** ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md),
+  [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md),
+  [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md)) shares the JFKE merge primitive
+  (§5.4). The difference is the *selection of edges to merge*: dissolve-edges
+  merges every selected edge's face pair unconditionally; dissolve-limit merges
+  every face pair whose dihedral is within an angle limit, in a greedy
+  smallest-angle-first order; join-triangles merges only **triangle** pairs,
+  gated by the delimit predicates, in a greedy best-quad-shape-first order. Of
+  the three, dissolve-limit is the closest cousin — both are greedy heap-driven
+  gated merges — but their cost functions differ (dissolve-limit ranks by
+  dihedral angle, join-triangles by quad shape) and join-triangles restricts to
+  triangles whereas dissolve-limit accepts any face pair.
+
+- **`connect_verts_concave`** ([`CONNECT_VERTS_CONCAVE.md`](CONNECT_VERTS_CONCAVE.md))
+  also pairs a triangulate over-cut with a JFKE merge-back, but its merge
+  condition is *convexity preservation*, not quad quality, and it triangulates
+  its own input first. Join-triangles takes an already-triangulated input and
+  merges by shape quality; connect-verts-concave triangulates then merges by
+  convexity. Both stand on the same JFKE primitive with different merge
+  criteria.

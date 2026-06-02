@@ -522,6 +522,23 @@ its Euler-operator core:
     beautify pass that rotates edges by a geometric heuristic rather than a
     selection.
 
+29. **[`JOIN_TRIANGLES.md`](operators/JOIN_TRIANGLES.md)** — the
+    **join-triangles** operator: the inverse of triangulate. Walk a set of
+    triangles, gather the manifold interior edges shared by two input
+    triangles that pass a set of **delimit** gates (seam, sharp, material, UV,
+    vertex-colour, fold-angle, quad-shape), and merge the surviving candidates
+    **best-quad-first** into quads via the JFKE primitive
+    ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.4). Adds the
+    per-candidate join-quality (quad-error) measure, the greedy priority sweep
+    with stale-candidate skipping, the optional `topology_influence`
+    grid-flow re-prioritisation, and the `faces.out` / `deselect_joined`
+    output-selection control. Cross-links
+    [`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) as the
+    inverse, [`DISSOLVE_LIMIT.md`](operators/DISSOLVE_LIMIT.md) as the closest
+    greedy-gated-merge cousin, and
+    [`CONNECT_VERTS_CONCAVE.md`](operators/CONNECT_VERTS_CONCAVE.md) for the
+    other triangulate-then-merge-back operator.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
