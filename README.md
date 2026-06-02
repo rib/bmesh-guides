@@ -647,6 +647,26 @@ its Euler-operator core:
     position-reflection primitive, and the `translate` / `rotate` / `scale`
     siblings as restricted-matrix wrappers of the same core.
 
+34. **[`TRANSLATE.md`](operators/TRANSLATE.md)** — the **translate** operation:
+    shift a named vertex set by a single offset vector. The thinnest member of
+    the mesh-wide transform family — [`TRANSFORM.md`](operators/TRANSFORM.md)
+    restricted to a **pure-translation matrix** (identity linear block, offset in
+    the translation column), so the guide is a one-section addendum that defers to
+    TRANSFORM.md for the matrix convention, `space`, what-is-touched, and the
+    equivalence contract. Covers the exact reduction to transform (§2 — and why
+    the rigid normals recompute lands on the previous values); the `space`
+    parameter's translate-specific subtlety (a pure-translation or sentinel
+    `space` commutes with the offset and is a **no-op** — `space` is observable
+    only through a frame with a non-trivial linear block, which re-aims the offset
+    vector, §3); the edge cases inherited from transform (empty input, zero
+    offset, no-closure partial selection — and the **absence** of any
+    negative-determinant / singular-*matrix* case, since the linear block is
+    always the identity, §4); and the equivalence / A/B contract — a position
+    comparison on a fixed mesh, with the faithful oracle being transform fed the
+    offset matrix (§5). Adds **no Euler operator**. Cross-links
+    [`TRANSFORM.md`](operators/TRANSFORM.md) as its general form and `scale` /
+    `rotate` as the sibling restricted-matrix wrappers.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
