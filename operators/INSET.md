@@ -919,72 +919,72 @@ the gate's loops are *not* at `v`. The exact anchoring:
 ```
                  rim vertex  (the outer/untagged vertex; gate loops live here)
                       ●
-            outer_a  /│\  outer_b          outer_a on wall A, outer_b on face B,
+          rim_wall   /│\  rim_B            rim_wall on wall A, rim_B on face B,
           (wall A) ▒▒/ │ \  (face B)       both anchored at the RIM vertex
-                  / s│i \                   side edge e_connect (the vertical
-                 /  d│d  \                  line rim↔v): manifold, shared by
+                  / s│i \                   side edge (the vertical line
+                 /  d│d  \                  rim↔v): manifold, shared by
                 /   e│e   \                 wall A and face B
                /     │     \
-              /      │      \               inner_a (wall A) and inner_b (face B)
-             /       │       \              are TWO LOOPS on ONE vertex v at the
-                     ●                      foot of the side edge — not two points,
-                     v   ◄── (same vertex v, two loops inner_a / inner_b)
+              /      │      \               corner_wall (wall A) and corner_B
+             /       │       \              (face B) are TWO LOOPS on ONE vertex
+                     ●                      v at the foot of the side edge —
+                     v   ◄── (same vertex v, two loops corner_wall / corner_B)
            ┌─────────┴─────────┐
-        e_a (wall A's          e_b (face B's        behind_a/behind_b reached by
-        other edge at v)       other edge at v)     crossing wall A's / face B's
+       wall A's other          face B's other       behind_wall/behind_B reached
+       edge at v               edge at v            by crossing wall A's / face B's
            │                       │                OTHER edge at v (the edge at v
-      behind_a                behind_b              that is not e_connect), landing
-           ▓▓▓ inset face(s) ▓▓▓                    on the loop one face inward
+      behind_wall            behind_B               that is not the side edge),
+           ▓▓▓ inset face(s) ▓▓▓                    landing on the loop one face in
 ```
 
 The three loop pairs, by anchor and host face:
 
-1. **Outer pair (the gate loops) — at the RIM vertex.** `outer_a` is wall
-   A's loop anchored at the rim (outer/untagged) vertex; `outer_b` is face
+1. **Rim pair (the gate loops) — at the RIM vertex.** `rim_wall` is wall
+   A's loop anchored at the rim (outer/untagged) vertex; `rim_B` is face
    B's loop at the *same* rim vertex. **They are not at `v`** — they are at
-   the opposite end of the side edge. `outer_a` carries the snapshot UV the
+   the opposite end of the side edge. `rim_wall` carries the snapshot UV the
    wall inherited from its inset face's original corner (§6.2). This is the
    most common place an implementation goes wrong: resolving the gate loops
    to the moved corner `v` (or to the wall↔inset loops at `v`) instead of to
    the rim vertex makes the gate compare the wrong values, and it then reads
    as permanently unequal (or permanently equal) on every fixture, so the
    merge silently never fires (or always fires). The defining relation is
-   that `outer_a` and `outer_b` are both anchored at the rim vertex, with
-   `outer_a` on the same face as `inner_a` (wall A) and `outer_b` on the same
-   face as `inner_b` (face B).
+   that `rim_wall` and `rim_B` are both anchored at the rim vertex, with
+   `rim_wall` on the same face as `corner_wall` (wall A) and `rim_B` on the
+   same face as `corner_B` (face B).
 
-2. **Inner pair — at the moved corner `v`.** `inner_a` is wall A's loop on
-   the side edge, anchored at `v`; `inner_b` is face B's loop on the *same*
-   side edge, anchored at `v`. Both inner loops are anchored at the moved
-   corner `v` — the merge corner. Each inner loop is on the same face as
-   its outer partner (`inner_a`/`outer_a` on wall A, `inner_b`/`outer_b` on
-   face B).
+2. **Corner pair — at the moved corner `v`.** `corner_wall` is wall A's loop
+   on the side edge, anchored at `v`; `corner_B` is face B's loop on the
+   *same* side edge, anchored at `v`. Both corner loops are anchored at the
+   moved corner `v` — the merge corner. Each corner loop is on the same face
+   as its rim partner (`corner_wall`/`rim_wall` on wall A,
+   `corner_B`/`rim_B` on face B).
 
 3. **Behind pair — at the moved corner `v`, one face further in.** From each
-   inner loop, cross that loop's face's **other** edge at `v` — the edge at
-   `v` that is *not* the side edge `e_connect` (`e_a` for wall A's side,
-   `e_b` for face B's side) — to the loop on the face across it, anchored at
-   the same `v`. Call these `behind_a` and `behind_b`. They share the corner
-   `v` by construction.
+   corner loop, cross that loop's face's **other** edge at `v` — the edge at
+   `v` that is *not* the side edge (wall A's other edge at `v` for the wall
+   side, face B's other edge at `v` for the B side) — to the loop on the
+   face across it, anchored at the same `v`. Call these `behind_wall` and
+   `behind_B`. They share the corner `v` by construction.
 
    > **The edge to cross is the face's *other* edge at `v`, not "the inset
-   > face's inner edge."** The behind step starts on the inner loop and takes
-   > **one radial step** across that face's non-side edge at `v` — for wall A
-   > this is the wall↔inset boundary edge, landing on the inset face. It does
-   > **not** start on an inset-face loop and walk deeper along an inset-face
-   > interior edge. Keying the behind step on the side edge (`e_connect`) —
-   > or on an inset-face interior edge — finds the wrong face (or no second
+   > face's inner edge."** The behind step starts on the corner loop and
+   > takes **one radial step** across that face's non-side edge at `v` — for
+   > wall A this is the wall↔inset boundary edge, landing on the inset face.
+   > It does **not** start on an inset-face loop and walk deeper along an
+   > inset-face interior edge. Keying the behind step on the side edge — or
+   > on an inset-face interior edge — finds the wrong face (or no second
    > face) and the merge degenerates to a no-op; on a high-valence fan that
    > mistake makes the behind lookup return nothing for *every* invocation,
    > which is exactly the failure mode of a hub-fan implementation that never
    > merges. The correct edge is uniquely each face's edge at `v` other than
-   > `e_connect`, and it always has a face across it, so the behind lookup
+   > the side edge, and it always has a face across it, so the behind lookup
    > resolves on a triangle fan and a low-valence corner alike.
 
 Then the algorithm, in execution order:
 
 4. **Same-behind-face early-out.** Before doing anything else, test whether
-   `behind_a` and `behind_b` lie on the **same inset face**. If they do, the
+   `behind_wall` and `behind_B` lie on the **same inset face**. If they do, the
    corner has no further divergence to reconcile and the whole invocation
    **returns immediately, before touching anything** (this is the common
    low-valence corner — a single inset face fills the wedge between the two
@@ -992,8 +992,8 @@ Then the algorithm, in execution order:
    short-circuits the gate, the midpoint, and the propagation walk all at
    once. Only invocations whose behind pair lands on two *distinct* inset
    faces proceed to step 5.
-5. **Gate.** Checks that the **outer pair had equal values** — i.e. that
-   wall A's and face B's *rim-vertex* loops agree. Because the wall's outer
+5. **Gate.** Checks that the **rim pair had equal values** — i.e. that
+   wall A's and face B's *rim-vertex* loops agree. Because the wall's rim
    loop carries the snapshot of its inset face's original seam-corner value,
    the two agree exactly when the original mesh carried a **continuous** UV
    across that rim corner, and differ when the user had placed a deliberate
@@ -1003,16 +1003,16 @@ Then the algorithm, in execution order:
    island-boundary UV at the rim exercises the merge-skips path — see
    §6.3.2.) The gate is reached only after the step-4 early-out has let the
    invocation through.
-6. **Midpoint the behind pair.** Computes the **midpoint** of `behind_a`'s
-   and `behind_b`'s values (the two loops one face inward from `v`) and
+6. **Midpoint the behind pair.** Computes the **midpoint** of `behind_wall`'s
+   and `behind_B`'s values (the two loops one face inward from `v`) and
    writes that midpoint back to *both* of them. It is the **behind** pair
-   that is averaged — not the inner pair. Then copies that merged value onto
-   the inner pair `inner_a` and `inner_b` as well, so the corner loops at `v`
-   agree with the reconciled behind corners.
+   that is averaged — not the corner pair. Then copies that merged value
+   onto the corner pair `corner_wall` and `corner_B` as well, so the corner
+   loops at `v` agree with the reconciled behind corners.
 7. **Propagates around the corner (the further-loops step).** Whether
    propagation runs is decided by a single topological test on the two
    behind-loops (the *behind* pair, the inset-face loops at `v` located in
-   step 3 — not the inner/wall pair). The two behind loops are already known
+   step 3 — not the corner/wall pair). The two behind loops are already known
    to be on **distinct** inset faces (else step 4 would have returned), so
    the remaining choice is:
 
@@ -1025,25 +1025,133 @@ Then the algorithm, in execution order:
      between them** in the fan of faces around `v` — the algorithm walks
      **every loop incident to `v`** and, for each loop that (a) belongs to a
      **tagged-region** face and (b) is **not** one of the four
-     already-handled loops (`inner_a`, `inner_b`, `behind_a`, `behind_b`),
-     overwrites its value with the merged midpoint **only if** its current
-     value equals one of the **two pre-merge inner values** (`inner_a`'s or
-     `inner_b`'s value as they stood before step 6). These two comparison
-     values are the **wall inner-pair** values at `v`, read while they still
-     hold their pre-merge (seeded) values: the merge writes the midpoint
-     onto the inner pair only *after* this walk completes, so reading the
-     inner-pair values during the walk naturally sees their original values.
-     An implementation that re-orders the writes — copying the midpoint onto
-     `inner_a`/`inner_b` *before* the walk — must instead cache the two
-     comparison values up front, or it will compare against the merged
-     midpoint and poison the value-match so it either matches nothing or
-     matches everything. The value-match guard is what stops the propagation
-     from clobbering an unrelated UV island that happens to share the corner
-     vertex.
+     already-handled loops (`corner_wall`, `corner_B`, `behind_wall`,
+     `behind_B`), overwrites its value with the merged midpoint **only if**
+     its current value equals one of the **two comparison values** carried
+     by this invocation — `corner_wall`'s or `corner_B`'s value as they
+     stand at the moment the walk begins. These two comparison values are
+     the **corner-pair** values at `v`, read while they still hold the value
+     they carried *into* this invocation: the merge writes the merged
+     midpoint onto the corner pair only *after* this walk completes (step 8
+     below), so reading the corner-pair values during the walk naturally
+     sees their incoming values. An implementation that re-orders the writes
+     — copying the midpoint onto `corner_wall`/`corner_B` *before* the walk —
+     must instead cache the two comparison values up front, or it will
+     compare against the merged midpoint and poison the value-match so it
+     either matches nothing or matches everything. The value-match guard is
+     what stops the propagation from clobbering an unrelated UV island that
+     happens to share the corner vertex.
+
+8. **Seed the corner pair.** As its final act the invocation copies the
+   behind-pair midpoint of step 6 onto **both** corner loops `corner_wall`
+   and `corner_B`. This is not bookkeeping: it is what turns a per-invocation
+   value-match into a **corner-wide collapse**, and §6.3.1's "BMesh forces
+   all hub loops to the merged value" is a statement about the *cascade*
+   this seeding produces across the several invocations that fire at one
+   moved corner — see "The cascade" below.
+
+#### Why step 7's guard is not a contradiction of "all hub loops collapse"
+
+Read in isolation, step 7's value-match guard looks like it would *leave
+behind* any interior hub loop whose §7 rebake landed on a third value
+matching neither comparison value — which is precisely the worry §6.3.1 and
+§6.3.2 appear to contradict when they say BMesh forces **all** hub-corner
+loops to one merged value. Both are true at once, because the merge does
+**not** run once at a moved corner: it runs **once per manifold side edge
+per wall**, and the corner of a tagged fan is ringed by several such side
+edges. The all-collapse is an emergent property of that **cascade**, not of
+any single invocation's guard.
+
+This already covers the smallest divergent fan — a contiguous arc of
+**four** tagged triangles around a moved hub (the `disk_fan(8)` 4-of-8
+case), where the captured residual is a *single* stranded interior loop.
+That hub is bounded by exactly two seam spokes, so exactly **two**
+invocations fire there: one per seam-spoke wall, each keyed on the
+hub-incident side edge of its wall quad. For both, the two arc-end behind
+faces are distinct and non-adjacent around the hub (see §6.3.1's corollary
+for why four triangles is already past the propagation floor — which is
+three, not the five an earlier draft claimed), so propagation **fires** in
+each. Between the two arc-end inset faces sits exactly one interior hub loop,
+and its §7 rebake leaves it on a third value matching neither fingerprint of
+the *first* invocation's corner pair — so the first invocation's walk passes
+it over. The first invocation nonetheless midpoints its behind pair and, by
+**step 8**, seeds the merged value onto its own corner pair at the hub. The
+**second** invocation then reads a hub neighbourhood the first has partly
+collapsed: its corner-pair fingerprints (or the partly-collapsed loops its
+walk visits) now line up so that its walk reaches the lone interior loop and
+overwrites it with the behind-pair midpoint — the captured `(0, -0.2)`. Drop
+step 8 and the first invocation never seeds, so the second invocation's guard
+still misses the interior loop and it stays stranded at its rebaked `(-0.141,
+-0.2)` — exactly the captured 4-of-8 residual. So even at the floor of the
+divergent range the collapse is a **two-invocation cascade**, not a single
+walk; larger fans simply chain more invocations the same way.
+
+Two source-grounded facts make the cascade work, and pin down which of the
+candidate rules is correct:
+
+- **Phase order: the collapse runs *after* the §7 rebake, not before.** The
+  face re-interpolation of §7 completes for *every* snapshotted inset face
+  before the first wall is built; the merge fires only while walls are being
+  built. So at collapse time the interior hub loops genuinely carry their
+  independently-rebaked third values — there is no phase trick that avoids
+  them (the "collapse happens before §7 so no third value exists" reading is
+  **wrong**). The cascade is what reconciles those third values, working on
+  them after the fact.
+
+- **Each invocation *seeds* the next (step 8).** Because step 8 writes the
+  merged midpoint onto both corner loops, and those corner loops are shared
+  loops at `v` that a *later* invocation will read — either directly as its
+  own `corner_wall`/`corner_B` comparison values, or as a tagged loop its
+  walk visits — the set of loops holding the merged value **grows** from one
+  invocation to the next. An interior hub loop that did **not** match the
+  first invocation's two comparison values is brought to the merged value as
+  soon as some invocation runs whose comparison values (post-seeding) it
+  *does* match, or whose walk reaches it after a neighbour has already been
+  seeded to that value.
+
+So the correct rule is **not** "unconditionally overwrite every hub loop"
+(there is a genuine value-match guard, which is what preserves a deliberate
+UV seam — §6.3.2's gate), and it is **not** a wider one-shot comparison set
+inside a single invocation (the comparison set really is just the two
+corner fingerprints of *that* invocation). It is the **iterated** rule: the
+per-invocation guard, applied repeatedly across the corner's invocations,
+with each invocation's step-8 seeding feeding the next invocation's guard.
+The "third value" a lone guard would strand is reached on a *later* pass,
+once a neighbouring loop carrying that same third value has been collapsed
+and re-seeded.
+
+> **The cascade, on the captured `disk_fan` divergences.** The four
+> empirically-captured residual divergences (a single hub loop on the 4-of-8
+> fan, four loops on the 5-of-8 fan, and so on) all have the same shape: the
+> diverging loops sit at the *interior* of the moved hub fan, and BMesh
+> brings them to the **behind-pair midpoint of step 6** while a guard that
+> fires once and never seeds leaves them at their §7-rebaked third value. On
+> the larger fans the tell is sharper: the captured pre-merge values are
+> **shared across several loops** — on the 5-of-8 fan, four loops diverge
+> from the *same* value. Independent §7 rebakes cannot produce one shared
+> value across four interior loops; that shared value is the footprint of an
+> **earlier** invocation that already collapsed those loops to a common
+> (intermediate) value, which a **later** invocation's guard then matches and
+> pulls to the final midpoint. Even the single 4-of-8 interior loop is the
+> same mechanism at its floor: two invocations fire at that hub, and the
+> second only reaches the loop because the first seeded the hub (step 8). An
+> implementation that runs the merge once per corner — or that runs it per
+> invocation but skips step 8's corner-pair seeding — reproduces exactly the
+> captured stranded values, because it severs the chain the next invocation
+> needs. The fix is to (a) run the merge for **every** manifold side edge of
+> **every** wall, in the order the walls are built, and (b) perform step 8 on
+> each invocation so the corner pair carries the merged value forward. With
+> both in place the guard, iterated, collapses the whole interior of the hub
+> fan to the merged value — matching BMesh on every captured loop.
 
 This is the corner-merge step. Skipping it produces visible UV breaks at
 every inset corner; skipping **step 7** in particular produces breaks only
-at *high-valence* moved corners (see §6.3.1).
+at moved corners ringed by a tagged fan large enough to trip propagation
+(see §6.3.1 — a contiguous arc of four or more triangles); skipping **step
+8** (or collapsing the per-corner invocations into one) leaves the
+*interior* hub loops stranded even when step 7 runs — already at the 4-of-8
+floor, where a single un-seeded invocation strands the lone interior loop —
+which is the precise divergence the cascade explanation above resolves.
 
 > **Step-numbering note (for older cross-references).** Earlier drafts of
 > this section, and some A/B test comments that cite it, used a five-item
@@ -1056,26 +1164,31 @@ at *high-valence* moved corners (see §6.3.1).
 > printed order matches runtime order. A reference to "§6.3 step 3 —
 > midpoint the behind loops" means step 6 here; "§6.3 step 4 — propagation"
 > means step 7 here. The substance (early-out, then gate, then midpoint the
-> *behind* pair, then propagate) is unchanged; only the location model in
-> steps 1–3 was corrected (the inner pair is on the wall/face-B faces, the
-> behind pair is one face further in, and the gate's outer pair is at the
-> rim vertex — see the diagram above).
+> *behind* pair, then propagate, then seed the corner pair) is unchanged; only
+> the location model in steps 1–3 was corrected (the corner pair is on the
+> wall/face-B faces, the behind pair is one face further in, and the gate's
+> rim pair is at the rim vertex — see the diagram above), and the
+> corner-pair seeding the older list folded into the tail of its propagation
+> step is now broken out as its own **step 8**, because that seeding is the
+> mechanism by which the per-invocation guard becomes the corner-wide
+> collapse §6.3.1/§6.3.2 describe.
 
 #### 6.3.1 When step 7 actually changes anything — the topological trigger
 
 Step 7's propagation branch (the second bullet above) does **not** key on
 any face count. It rests entirely on the two topological tests the merge
-performs on the two one-deeper inset-behind loops `behind_a` and
-`behind_b`:
+performs on the two one-deeper inset-behind loops `behind_wall` and
+`behind_B`:
 
-- **(a)** Do `behind_a` and `behind_b` lie on the **same inset face**? If so
+- **(a)** Do `behind_wall` and `behind_B` lie on the **same inset face**? If so
   the invocation early-returns (step 4) — there is nothing further to
   reconcile. (This same-inset-face test is the very first thing the merge
   does, *before* the gate and midpoint: it short-circuits the whole
   invocation.)
 - **(b)** If they are on distinct inset faces, do those two behind (inset)
   faces **share an edge through `v`**? If so the step-6 midpoint already
-  covers the whole corner (step 7's first bullet, the simple case).
+  covers the whole corner (step 7's first bullet, the simple case). (`v` is
+  the shared corner of `behind_wall` and `behind_B` by construction.)
 
 Propagation fires **exactly when** the two behind (inset) faces — the inset
 faces reached by crossing each wall's wall↔inset edge at `v` — are
@@ -1095,25 +1208,39 @@ with walls; without those two bounding seam edges `v` is not a moved
 boundary corner and the merge never runs there at all (§5.7). The two walls
 sit at the two ends of the tagged arc, and the manifold side edge each
 invocation keys on carries that wall and the inset triangle next to it; the
-behind step then crosses *into* the fan from each arc end. As the arc grows
-longer the two behind (inset) faces the two invocations reach sit farther
-apart around the hub, until they are no longer the same face and no longer
-share a hub edge — at which point propagation fires. Empirically (pinned by
-the `disk_fan(8)` A/B cases — see §6.3.2), the threshold is a fan of **five
-or more** consecutive tagged triangles: at four or fewer the two behind
-faces coincide or are edge-adjacent and propagation never runs, at five the
-behind faces are first distinct and non-adjacent. This is the only
-configuration in which an implementation **without** step 7 produces a
-different result from BMesh.
+behind step then crosses *into* the fan from each arc end, landing on the
+**arc-end inset triangle**. So the two behind faces of the pair of hub
+invocations are the *first* and *last* inset triangle of the arc, and the
+adjacency tests (a)/(b) reduce to how far apart those two arc-end inset
+triangles sit around the hub:
 
-Note what the corollary does *not* license: a clean "two faces coincide,
-three coincide, four edge-adjacent" early-out ladder keyed on the triangle
-count. The early-out and simple-case branches are reached or not according
-to the actual same-inset-face and shared-hub-edge tests above, evaluated on
-whatever fan the mesh presents; the triangle-count story is only an aid for
-picturing the *smallest fixture that trips propagation*, not a substitute
-for the tests. Code the adjacency tests on the behind (inset) faces, not a
-valence number.
+- **Arc of one** tagged triangle: both behind steps reach the same inset
+  face → they **coincide**, early-out (step 4); no propagation.
+- **Arc of two**: the two arc-end inset triangles are the only two, and they
+  **share the middle spoke** at the hub → **edge-adjacent**, simple case
+  (step 6's midpoint suffices); no propagation.
+- **Arc of three or more**: at least one further inset triangle sits
+  *between* the two arc-end inset triangles around the hub, so they are
+  **distinct and non-edge-adjacent** → propagation **fires**.
+
+The earlier "five or more consecutive triangles" reading of this threshold
+was **wrong** and is what the captured 4-of-8 case disproves: a contiguous
+arc of **four** tagged triangles already separates the two arc-end inset
+triangles by two inset triangles, so propagation fires there, and the
+`disk_fan(8)` 4-of-8 A/B case (§6.3.2) is precisely a *fired*-propagation
+fixture — its single stranded interior loop is the captured residual of an
+implementation that fires propagation but severs the step-8 cascade, not of
+one that never reaches the propagation branch. Four is the smallest fan the
+A/B suite pins; the geometric floor above is three. Whatever the exact floor,
+it is **not** five, and step 7 changes the result well below that.
+
+Note what the corollary does *not* license: a clean early-out ladder keyed on
+the triangle count. The early-out and simple-case branches are reached or not
+according to the actual same-inset-face and shared-hub-edge tests above,
+evaluated on whatever fan the mesh presents; the triangle-count story is only
+an aid for picturing the *smallest fixture that trips propagation*, not a
+substitute for the tests. Code the adjacency tests on the behind (inset)
+faces, not a valence number.
 
 The trap this creates for testing: a discontinuity placed at an *interior*
 region vertex (one that does not move during the in-plane offset, §5.7) is
@@ -1122,13 +1249,36 @@ region vertex (one that does not move during the in-plane offset, §5.7) is
 or any region whose high-valence vertex is interior, therefore cannot
 exhibit the step-7 divergence no matter how discontinuous its attributes
 are. To exercise step 7 the high-valence vertex must itself be the **moved
-boundary corner**: a tagged fan of ≥5 faces sharing one boundary vertex,
-with the fan bounded by two seam edges so the shared vertex is a two-seam
-corner (§5.1) that the offset solver moves and phase five rings with walls.
-A disk fan of eight triangles with five consecutive ones tagged is the
-canonical minimal fixture; its hub is the moved corner, and BMesh forces
-all five hub-corner loops to one merged value while a step-7-less
-implementation leaves them at five independently-rebaked values.
+boundary corner**: a tagged fan of four or more faces sharing one boundary
+vertex, with the fan bounded by two seam edges so the shared vertex is a
+two-seam corner (§5.1) that the offset solver moves and phase five rings
+with walls. A disk fan of eight triangles with **four** consecutive ones
+tagged is the smallest fixture the A/B suite pins (`disk_fan(8)` 4-of-8): its
+hub is the moved corner, propagation fires, and BMesh forces all of that
+hub's tagged loops to one merged value while a step-7-less (or step-8-less)
+implementation strands its single interior hub loop at a rebaked value. The
+**five**-tagged variant (`disk_fan(8)` 5-of-8) is the more *legible* fixture,
+because the larger arc strands several interior loops at once, making the
+cascade's footprint (one shared pre-merge value across several loops)
+unmistakable — but it is not the threshold; four already trips propagation.
+
+"Forces all of the hub's tagged loops to one merged value" is exact, but its
+*mechanism* is the cascade described under §6.3 step 8, not a single
+unconditional overwrite. Step 7's value-match guard, run once, only collapses
+the loops that match one of *that* invocation's two corner fingerprints; an
+interior hub loop of the fan carrying a §7-rebaked third value that matches
+neither is left by that one invocation. It reaches the merged value because
+the merge runs **once per manifold side edge of each wall** and each
+invocation seeds its corner pair (step 8), so a later invocation's guard
+matches a value an earlier invocation already wrote — already at the 4-of-8
+floor, where the two hub invocations chain through one step-8 seed to reach
+the lone interior loop. An implementation that runs the merge once per
+corner, or that omits the step-8 seeding, reproduces the captured `disk_fan`
+residual: topology and every wall-corner UV match BMesh, but the *interior*
+hub loops stay at their rebaked third values (the single stranded loop on the
+4-of-8 fan; four loops stranded at one shared value on the 5-of-8 fan,
+instead of pulled to the behind-pair midpoint). See §6.3 "The cascade" for
+the source-grounded walk-through.
 
 #### 6.3.2 What UV pattern makes the merge testable
 
@@ -1142,9 +1292,10 @@ of the step-5 gate:
 
 - **Continuous UV → gate passes, merge fires.** Seed every face from one
   continuous function of position (a single `uv(x, y)`). At each rim vertex
-  the two walls then carry equal outer-pair values, so the gate (step 5)
-  passes and the merge proceeds: it midpoints the behind pair and (on a ≥5
-  fan) propagates. The divergence a step-7-less implementation leaves is
+  the two walls then carry equal rim-pair values, so the gate (step 5)
+  passes and the merge proceeds: it midpoints the behind pair and (on a fan
+  of four or more tagged triangles) propagates. The divergence a
+  step-7-less implementation leaves is
   visible because each tagged face's §7 rebake of the moved hub lands a
   *distinct* per-corner value when the UV is **non-affine** — so a single
   continuous-but-curved UV (e.g. `u = x·y + x`, `v = x² − y²`) both passes
@@ -1152,7 +1303,7 @@ of the step-5 gate:
   This is the regime the `disk_fan(8)` fan cases use.
 
 - **Seam-discontinuous UV at the rim → gate fails, merge skips.** Seed the
-  faces so that at the shared rim vertex the two walls' outer-pair values
+  faces so that at the shared rim vertex the two walls' rim-pair values
   *differ* — e.g. a per-face-constant UV, or a UV whose island boundary runs
   through the rim corner. The gate then fails and the merge is skipped,
   preserving the user's seam: BMesh leaves the hub-corner loops at their
