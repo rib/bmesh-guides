@@ -431,7 +431,7 @@ combinations and geometric variants of these.
 ```rust
 fn BM_edge_other_vert(e: Edge, v: Vert) -> Vert;       // the endpoint that isn't `v`
 fn BM_loop_other_vert(l: Loop) -> Vert;                // the vertex at the loop's far end
-fn BM_edge_other_loop(e: Edge, l: Loop) -> Loop;       // the other radial loop (manifold)
+fn BM_edge_other_loop(e: Edge, l: Loop) -> Loop;       // radial-adjacent loop on `e`, re-anchored to l.v
 fn BM_face_other_edge_loop(f: Face, e: Edge, v: Vert) -> Loop; // step along a face
 fn BM_vert_step_fan_loop(l: Loop, current_edge: &mut Edge) -> Option<Loop>; // walk a vert fan
 fn BM_loop_other_edge_loop(l: Loop, v: Vert) -> Loop;  // the loop's neighbour at `v`
