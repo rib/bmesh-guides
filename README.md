@@ -689,8 +689,32 @@ its Euler-operator core:
     — a position comparison on a fixed mesh, with the faithful oracle being
     transform fed the recentred rotation matrix (§5). Adds **no Euler operator**.
     Cross-links [`TRANSFORM.md`](operators/TRANSFORM.md) as its general form and
-    [`TRANSLATE.md`](operators/TRANSLATE.md) / `scale` as the sibling
-    restricted-matrix wrappers.
+    [`TRANSLATE.md`](operators/TRANSLATE.md) / [`SCALE.md`](operators/SCALE.md) as
+    the sibling restricted-matrix wrappers.
+
+36. **[`SCALE.md`](operators/SCALE.md)** — the **scale** operation: stretch or
+    shrink a named vertex set by a per-axis factor. A member of the mesh-wide
+    transform family — [`TRANSFORM.md`](operators/TRANSFORM.md) restricted to a
+    **diagonal scale matrix** (`diag(vec.x, vec.y, vec.z)` in the linear block,
+    zero translation column), so the guide is a one-section addendum (sibling to
+    [`ROTATE.md`](operators/ROTATE.md)) that defers to TRANSFORM.md for the matrix
+    convention, `space`, what-is-touched, and the equivalence contract. Covers the
+    parameter surface (`vec` factor vector, `space`, `verts`, `use_shapekey` —
+    and, crucially, the **absence of a `cent` parameter**: scale has no pivot
+    recentre of its own, unlike rotate, §1); the reduction to transform — building
+    the diagonal matrix, which fixes the **world origin** by default (§2); how a
+    caller recentres the scale about a point **through `space`** rather than a
+    centre vector, with the conjugation-centre sign trap (a `+c` translation frame
+    scales about `−c`, §3); the rigid-vs-non-rigid normals recompute (a
+    non-uniform or negative scale genuinely changes shape, §2); and the three edge
+    cases that distinguish scale from its rigid siblings — **non-uniform** (the
+    general anisotropic case), **negative** factors (a reflection — negative
+    determinant, geometric normal flip, but **no** winding change, §4), and
+    **zero** factors (a singular-*matrix* collapse onto a plane/line/point, in
+    place, distinct from a singular-*`space`* collapse onto the origin, §4). Adds
+    **no Euler operator**. Cross-links [`TRANSFORM.md`](operators/TRANSFORM.md) as
+    its general form and [`TRANSLATE.md`](operators/TRANSLATE.md) /
+    [`ROTATE.md`](operators/ROTATE.md) as the sibling restricted-matrix wrappers.
 
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.

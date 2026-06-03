@@ -546,8 +546,9 @@ than expecting the up-to-sign normal capture to reveal the flip.
 
 - **translate / rotate / scale** are transform's specialised siblings. Each is
   the same per-vertex coordinate edit with a *restricted* matrix: `translate`
-  takes a vector (a pure-translation matrix), `scale` takes a 3×3 linear block
-  with a `space`/centre, `rotate` takes an axis + angle + centre. All reduce to
+  takes a vector (a pure-translation matrix), `scale` takes a per-axis factor
+  vector whose only centring mechanism is `space` (no separate centre argument),
+  `rotate` takes an axis + angle + centre. All reduce to
   transform's "apply an affine map to the named verts' positions" core — indeed
   in BMesh they delegate to the transform machinery. Transform is the general
   form and the natural one to land first; the others are thin wrappers that

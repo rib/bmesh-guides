@@ -287,13 +287,17 @@ oracle and stand in for the future `LoopMesh::rotate` the same way.
   matrix commutes with the frame, whereas rotate's `space` is generally
   observable because its matrix has a non-trivial linear block.
 
-- **scale** is the third sibling: transform with a *diagonal-scale* linear block,
-  recentred about a centre by the same `T(cent)·M·T(-cent)` pivot as rotate.
-  Scale and rotate share the pivot-recentre machinery; they differ only in
-  whether the linear block is a scale or a rotation (and scale, unlike rotate,
-  can have a negative or zero determinant — a reflection or collapse — so it
-  inherits transform's determinant-sign and singular-matrix subtleties that
-  rotate does not).
+- **scale** is the third sibling: transform with a *diagonal-scale* linear block.
+  Unlike rotate, scale carries **no `cent` parameter** and performs **no pivot
+  recentre** of its own — it builds the bare diagonal `diag(vec)` with a zero
+  translation column, fixed at the world origin, and expresses any non-origin
+  centre **only through a translation `space` frame** (the conjugation in
+  transform's `space` axis). So the two do *not* share pivot-recentre machinery:
+  rotate encodes its centre directly in the matrix's translation column, whereas
+  scale has no centre argument at all and leans entirely on `space`. They also
+  differ in that scale, unlike rotate, can have a negative or zero determinant —
+  a reflection or collapse — so it inherits transform's determinant-sign and
+  singular-matrix subtleties that rotate does not.
 
 - **mirror** ([`MIRROR.md`](MIRROR.md)) and **symmetrize**
   ([`SYMMETRIZE.md`](SYMMETRIZE.md)) are constructive (duplicate-reflect-weld)

@@ -215,8 +215,9 @@ BMesh-side oracle and stand in for the future `LoopMesh::translate` the same way
   Land transform first; translate is the vector-shaped wrapper.
 
 - **scale** and **rotate** are translate's sibling wrappers: each is transform
-  with a *different* restricted matrix (scale takes a per-axis factor vector and
-  a centre; rotate takes an axis + angle + centre). All three reduce to
+  with a *different* restricted matrix (scale takes a per-axis factor vector — its
+  centre comes only from `space`, it has no centre argument of its own; rotate
+  takes an axis + angle + centre). All three reduce to
   transform's "apply an affine map to the named verts' positions" core. Translate
   is the one whose restricted matrix has the identity linear block and a non-zero
   translation column; scale and rotate restrict the *linear* block and (via
