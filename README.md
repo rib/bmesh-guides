@@ -873,6 +873,42 @@ its Euler-operator core:
     twin, [`REVERSE_FACES.md`](operators/REVERSE_FACES.md) as the structural twin,
     and `rotate_colors` as the rotation sibling (§8).
 
+43. **[`ROTATE_COLORS.md`](operators/ROTATE_COLORS.md)** — the **rotate-colors**
+    operation: BMesh's "rotate the per-corner colours around each selected face"
+    tool, the **colour-layer counterpart of
+    [`rotate_uvs`](operators/ROTATE_UVS.md)** and the cyclic-shift sibling of
+    [`reverse_colors`](operators/REVERSE_COLORS.md). For each input face it cycles
+    a selected **colour** loop layer's per-loop values around the loop cycle by
+    **one corner**, with a `use_ccw` direction flag: `false` (forward) sets corner
+    `i ← i−1 mod n` (the tail wraps to the head), `true` (backward) sets corner
+    `i ← i+1 mod n` (the head wraps to the tail), and the two directions are exact
+    inverses (§2 / §5.1 / §5.2). Like `rotate_uvs` — and unlike `reverse_colors` —
+    **no** corner is held fixed for any `n > 1`. Because the cyclic-shift rule is
+    identical, the guide mirrors [`ROTATE_UVS.md`](operators/ROTATE_UVS.md); its
+    two **load-bearing deltas** (carried over from
+    [`REVERSE_COLORS.md`](operators/REVERSE_COLORS.md)) are (a) **layer selection
+    by `color_index`** — the `color_index`-th colour-type loop layer (default
+    `0`), rather than rotate-uvs's single active UV layer (§1 / §4) — and (b)
+    **absent-layer handling**: when the requested colour layer does not resolve,
+    rotate-colors **cancels** and leaves the mesh untouched, rather than
+    rotate-uvs's *silent* no-op (§4.1) — observably identical at the mesh level,
+    different in mechanism. Covers the `faces`, `use_ccw`, and `color_index` slots
+    (§1); the value-not-loop framing and the contrast with
+    [`reverse_colors`](operators/REVERSE_COLORS.md) /
+    [`reverse_faces`](operators/REVERSE_FACES.md) (§2 / §2.4); the colour-index
+    selection rule across the two colour-storage flavours (§4); worked
+    quad/triangle examples in both directions (§5.1); and the **testing**
+    consequence — rotate-colors is a **no-op under a topology-only canonical
+    form**, so A/B scaffolds must capture the selected **colour layer**
+    (`from_*_with_layers` with a `Loop`/`Color` spec) and seed **distinct** corner
+    colours, which also pins forward ≠ backward (the `use_ccw` axis, §6.1 / §6.2).
+    Edge-case taxonomy including the absent-layer **cancel** branch and the
+    double-direction inverse identity (§7). Adds **no Euler operator** of its own;
+    cross-links [`ROTATE_UVS.md`](operators/ROTATE_UVS.md) as the exact UV-domain
+    twin, [`REVERSE_COLORS.md`](operators/REVERSE_COLORS.md) as the reflection
+    sibling, and [`REVERSE_FACES.md`](operators/REVERSE_FACES.md) as the structural
+    twin to contrast against (§8).
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
