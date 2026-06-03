@@ -304,6 +304,14 @@ need. It answers *"which edges — and through them, which faces — meet at thi
 vertex?"* and underpins vertex dissolve, valence queries, and gathering the
 faces around a vertex (by combining the disk with each edge's radial cycle).
 
+"Not geometrically sorted" is not the same as "arbitrary". The order is
+*construction-determined*: it is fixed entirely by the sequence in which edges
+were inserted into the disk, with no dependence on geometry. The exact insertion
+rule — and the matching rule for the radial cycle — is what makes a loop-fan walk
+(the loops-of-vert traversal) reproduce a single, predictable **first loop** for
+a vertex; see §6.5, which an order-sensitive operator must align with to match
+this model bit-for-bit.
+
 ```text
  spatial view: edges meeting at V         disk cycle of V
 
@@ -358,6 +366,10 @@ loops are linked in a stable ring rather than sorted by angle around the edge.
 It answers *"which faces share this edge?"* and is central to edge collapse,
 edge dissolve, manifold/boundary classification, and extrude (which must wall
 off exactly the boundary edges of a selection).
+
+As with the disk, the radial ring's order is *construction-determined* rather
+than geometric, but it follows a **different** insertion rule from the disk — and
+the two rules' interaction is what fixes the first loop of a vertex fan (§6.5).
 
 ```text
  spatial view: edge e end-on (the dot),   radial cycle of e
@@ -611,6 +623,215 @@ fn face_loop_on_edge(mesh: &Mesh, f: FaceRef, e: EdgeRef) -> Option<LoopRef> {
     face_loops(mesh, f).find(|&l| mesh[l].edge == e)
 }
 ```
+
+### 6.5 Loops around a vertex, and the deterministic *first* loop of a fan
+
+The three cycles above each answer adjacency for a *single* base element. A
+fourth, derived traversal — the **loops-of-vert** walk, or *vertex loop fan* —
+enumerates every face *corner* incident to one vertex. It is not a stored cycle;
+it is *composed* from the disk and radial cycles. Each face touching a vertex
+`v` contributes exactly one corner at `v` (the loop of that face whose `vert` is
+`v`), and the fan is the set of all such corners.
+
+Most callers only care that the walk visits each incident corner once. But a
+family of customdata operators cares about *which corner comes first* — they
+park an accumulated value on, or broadcast a raw value from, the **first** loop
+the fan yields (see [`POINTMERGE_FACEDATA.md`](operators/POINTMERGE_FACEDATA.md)
+§6, whose phase-one accumulator and phase-two non-has-math broadcast both key off
+that first corner). For those operators the first loop is **observable**, so an
+implementation that wants to match this model must reproduce the same first loop.
+This section pins exactly how that first loop is determined, and establishes that
+it is **fully reproducible from construction order** — there is no residual
+nondeterminism.
+
+#### Composing the fan
+
+The walk threads the disk and radial cycles together:
+
+1. Start at `v`'s disk-entry edge (`v.disk_start`). Walk the disk until the first
+   edge that carries a loop (a non-wire edge); call it `e0`.
+2. On `e0`, find the loop whose `vert` is `v` — call it the fan's **first loop**.
+   Yield it, then walk that edge's radial cycle, yielding the `v`-corner of each
+   face on `e0`.
+3. When the radial cycle of the current edge is exhausted, advance to the next
+   disk edge of `v` that carries a face-corner at `v`, and repeat from its
+   radial cycle.
+
+So the fan is "for each incident edge in disk order, for each face on that edge
+in radial order, the corner at `v`." The two ordering questions that fix the
+*first* corner are therefore: **which edge does the disk walk reach first**, and
+**which loop does that edge's radial walk start from**.
+
+#### The disk's first edge — first-inserted wins
+
+The disk-entry pointer `v.disk_start` is set the **first** time any edge is
+attached to `v`, and edge *insertion* into a non-empty disk splices the new edge
+in just *before* the entry pointer without moving the entry. The consequences,
+which together make the disk order reproducible:
+
+- `v.disk_start` stays pinned to the **first edge ever attached** to `v` (until
+  that edge is removed — see below), regardless of how many later edges join.
+- Walking `next` from `v.disk_start` visits the incident edges in **insertion
+  order**: first-attached, second-attached, third-attached, and so on, wrapping
+  back to the first.
+
+The disk walk in step 1 therefore reaches edges in insertion order and stops at
+the first non-wire one. If `v`'s first-attached edge already carries a face (the
+common case — verts usually gain their first edge *as part of* the first face
+built on them), `e0` is simply that first edge.
+
+#### The radial's first loop — last-inserted wins (the asymmetry)
+
+The radial cycle uses the *opposite* convention from the disk. Each time a loop
+is appended to an edge's radial cycle, the edge's radial-entry pointer (`e.l`,
+the radial equivalent of `disk_start`) is **moved to the just-appended loop**.
+So:
+
+- `e.radial_start` points at the **most recently attached** face's loop on `e`.
+- For a boundary edge (one face) this is trivially that one face's loop.
+- For a manifold edge (two faces) it is the **second** face attached to the edge.
+
+This asymmetry — disk keeps the *first*, radial keeps the *last* — is the single
+most error-prone detail when aligning an implementation, because it is easy to
+assume both cycles share a convention. They do not.
+
+#### Picking the first loop off `e0`
+
+Given `e0` and its radial-entry loop `e0.radial_start`, the fan's first loop is:
+
+- `e0.radial_start` itself, if its `vert` is `v`; otherwise
+- `e0.radial_start.loop_links.next` — the *next* loop around `e0`'s face, which
+  by the core loop↔edge invariant (§5.1) sits at `e0`'s other endpoint, i.e. at
+  `v`.
+
+In words: take the radial-entry loop of `e0` and, if it is anchored at the wrong
+endpoint, step one corner forward along its face so it lands on `v`. (Because a
+face uses each of its edges with exactly one loop, exactly one of those two
+choices is the `v`-corner.)
+
+```rust
+/// Advance one step along `v`'s disk cycle from edge `e`, using the disk
+/// links keyed to the `v` endpoint of `e` (the same per-endpoint link
+/// selection §6.1's `disk_edges` performs inline).
+fn disk_next(mesh: &Mesh, e: EdgeRef, v: VertexRef) -> EdgeRef {
+    let slot = mesh[e].verts.iter().position(|&x| x == v).unwrap();
+    mesh[e].disk_links[slot].next
+}
+
+/// The first loop a loops-of-vert fan yields for `v` — deterministic given
+/// the mesh's construction history (disk + radial insertion order).
+fn fan_first_loop(mesh: &Mesh, v: VertexRef) -> Option<LoopRef> {
+    let start = mesh[v].disk_start?;            // first-attached edge
+    let mut e = start;
+    loop {
+        if let Some(l) = mesh[e].radial_start {  // last-attached face on e
+            // Land on the corner at `v`: the radial-entry loop, or one step
+            // forward along its face if that loop sits at the far endpoint.
+            return Some(if mesh[l].vert == v { l } else { mesh[l].loop_links.next });
+        }
+        // Skip wire edges; advance in disk insertion order.
+        e = disk_next(mesh, e, v);
+        if e == start { return None; }           // no incident face: empty fan
+    }
+}
+```
+
+#### Is it reproducible? Yes — fully, from construction order
+
+There is **no residual nondeterminism** in the first-loop choice. It is a pure
+function of three construction facts, none of which depend on geometry,
+floating-point values, element indices, or allocation addresses:
+
+1. **The order edges were attached to `v`** (fixes `v.disk_start` and the disk
+   walk order → which edge is `e0`).
+2. **The order faces were attached to `e0`** (fixes `e0.radial_start` → which
+   face's loop is the radial entry).
+3. **The winding of that face** (fixes whether the radial-entry loop sits at `v`
+   or one corner away — the `loop_links.next` step).
+
+All three are settled the moment the mesh is built, by the insertion rules above
+(disk: first-inserted is the entry; radial: last-inserted is the entry). An
+implementation that records the *same* attachment order — edges attached to each
+vertex in the same sequence, faces attached to each edge in the same sequence,
+with the same winding — and that uses the same two entry-pointer conventions
+will yield the **identical** first loop for every vertex. That is the rule an
+order-sensitive operator must align to.
+
+Two practical corollaries for matching a freshly built mesh, where faces are
+created one at a time in a known order (the usual case — a face create both
+mints any missing perimeter edges and appends its corners):
+
+- **A vertex's `disk_start` is the first edge minted at it**, which is the first
+  perimeter edge — in that face's vertex order — of the *first face* built that
+  touches the vertex. For a hub vertex shared by many triangles created in
+  order, that is the leading edge of the earliest-built triangle at the hub. Call
+  this the hub's **disk-entry spoke** `e0`.
+
+The first corner then depends entirely on **how many faces adopt `e0`** — and
+this is exactly where an open and a closed fan diverge. The radial entry of `e0`
+is its **last** adopter (the radial last-inserted rule, above), so:
+
+- **(a) Open fan / one face per hub edge** (boundary-like spokes, radial length
+  1). Each triangle contributes a *distinct* pair of hub edges, so no two
+  triangles share a hub edge. Then `e0` is adopted by exactly one face — the
+  earliest-built triangle at the hub — and its radial entry is that one face's
+  loop. The fan's first corner is the hub corner of the **earliest-built** face,
+  its construction-order-first corner.
+
+- **(b) Closed fan / shared spokes** (manifold spokes, radial length 2 — **this
+  is the `disk_fan(n)` fixture**). Here face `i = (0, 1+i, 1+(i+1)%n)` is built
+  for `i = 0..n`, so every spoke `0–(1+i)` is shared by two adjacent triangles,
+  and the **wrap** face `(0, n, 1)` is the *last* triangle built — it adopts the
+  disk-entry spoke `0–1` **after** face 0 already did. By the radial last-inserted
+  rule, `e0 = 0–1`'s radial entry is therefore the *wrap* face's loop, **not**
+  face 0's. So `fan_first_loop` on a closed fan yields the hub corner of the
+  **last face to adopt the disk-entry spoke** — the highest-index (wrap) triangle,
+  not the earliest-built one.
+
+  Worked through for `disk_fan(8)`: faces 0..7 are built in order; the hub
+  vertex's `disk_start` is the spoke `0–1` minted by face 0, so `e0 = 0–1`. Face
+  0 adopts `0–1` first, then the wrap face **7** = `(0, 8, 1)` adopts it last, so
+  `e0.radial_start` is face 7's loop. The fan's first corner is therefore **face
+  7's hub corner**. In the test encoding where a hub corner reads as `100 + face`,
+  that is the value **107** — *not* face 0's `100`. An order-sensitive operator
+  (such as `pointmerge_facedata`, whose phase-one accumulator and phase-two
+  broadcast both key off this first corner) must reproduce **face 7's** hub corner
+  for `disk_fan(8)`; reproducing face 0's would be the classic mistake of applying
+  the open-fan corollary (a) to a closed fan. This last-adopter-of-the-disk-entry-
+  spoke rule is the construction-order contract a loopmesh implementer must
+  reproduce for the closed-fan parity row.
+
+The trap to avoid: "a fan of triangles" does **not** by itself imply case (a).
+Whether the first corner is the earliest-built face (a) or the last adopter of
+the disk-entry spoke (b) is decided by whether the hub spokes are boundary-like
+or shared — and `disk_fan(n)` is firmly case (b).
+
+The one event that *changes* a fixed first loop after construction is removing
+the entry element itself: removing `v.disk_start` from the disk re-seats the
+entry on a surviving incident edge, and removing the radial-entry face from an
+edge re-seats `e.l` on a survivor. Both follow deterministic rules too, but an
+operator that mutates topology before reading the fan must account for the
+re-seat rather than assuming the original construction-order entry still holds.
+
+#### What an implementer must do to align
+
+To reproduce this model's first loop without copying its internals, align the
+three construction facts and the two entry-pointer conventions:
+
+- Attach edges to each vertex in the same order, and seat the vertex's
+  disk-entry on the **first** edge attached (not the last).
+- Attach faces to each edge in the same order, and seat the edge's radial-entry
+  on the **last** loop attached (not the first).
+- Resolve a vertex's first corner as "the radial entry of the first non-wire
+  disk edge, stepped to the corner at the vertex" exactly as above.
+
+Equivalently, if an implementation's own vertex-corner iterator yields a
+*different* first corner, it can match this model either by reordering its
+construction to match the attachment sequence, or by reproducing the two
+entry-pointer conventions and the disk-then-radial composition directly in its
+iterator. Either way the target is the same single, construction-determined
+corner — the determinism is total, so an exact match is achievable, not merely
+approachable.
 
 ---
 

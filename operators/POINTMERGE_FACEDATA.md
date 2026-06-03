@@ -377,6 +377,11 @@ change**. Load-bearing properties:
   per-loop layer, the broadcast value of that layer is order-dependent (it is the
   first corner's value). A parity implementation must walk the snap vertex's loop
   fan in the same order BMesh yields it to match the broadcast non-has-math value.
+  That first corner is **not** arbitrary: it is fixed entirely by the mesh's
+  construction history (disk + radial insertion order), and
+  [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5 documents the
+  exact, fully-reproducible rule that determines it — so aligning the loop-fan
+  first corner is a construction-order alignment, not a tolerance question.
 - **Idempotence (in the overlap case).** With `vert_snap ∈ verts`, running the
   operator twice equals running it once: after the first pass every snap-vertex
   corner (and every target corner) already carries `l_first`'s block, so the second
