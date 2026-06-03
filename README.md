@@ -909,6 +909,34 @@ its Euler-operator core:
     sibling, and [`REVERSE_FACES.md`](operators/REVERSE_FACES.md) as the structural
     twin to contrast against (§8).
 
+44. **[`COLLAPSE_UVS.md`](operators/COLLAPSE_UVS.md)** — the **collapse-uvs**
+    operation: BMesh's standalone "snap each connected UV island to its
+    bounding-box midpoint" tool. Takes an input *edge* set and, for **every**
+    per-loop customdata layer that carries an interpolation rule (the *has-math*
+    UV and colour layers of [`COLLAPSE.md`](operators/COLLAPSE.md) §6.1), finds
+    the **islands** of like-valued corners the input edges stitch together and
+    overwrites each island's corners with the **component-wise midpoint** of the
+    island's value range (its axis-aligned bounding-box centre). It changes **no**
+    topology — no vertex moves, no element is created or killed, no winding flips
+    — so the *entire* observable effect lives in the loop layers. It is the **pure
+    customdata** sibling of the `uvs = true` blend that
+    [`COLLAPSE.md`](operators/COLLAPSE.md) §6 runs as a *pre-merge sub-pass* of the
+    vertex-merging `collapse` operator: collapse-uvs is "that sub-pass, standalone,
+    with the weld removed" — the **identical** island flood (§6.2 there) and
+    min/max-midpoint snap (§6.3 there), minus the topology surgery. The chapter
+    covers the input-edges-as-conduction-graph model (§1.1), the seam-preserving
+    value-equality flood gate (§3), the **all-has-math-layers** iteration that
+    distinguishes it from the `faces`-driven single-active-layer permuting siblings
+    [`reverse_uvs`](operators/REVERSE_UVS.md) / [`rotate_uvs`](operators/ROTATE_UVS.md)
+    (§4), the no-participating-layer early-out (§4.1), idempotence and
+    topology-invariance (§5), and the **mandatory loop-layer capture** for
+    meaningful A/B testing — collapse-uvs is a no-op under a topology-only
+    canonical form (§6.2 / §7.1). Adds **no Euler operator**; cross-links
+    [`COLLAPSE.md`](operators/COLLAPSE.md) §6 as the canonical home for the shared
+    flood/snap primitive and
+    [`DISSOLVE_DEGENERATE.md`](operators/DISSOLVE_DEGENERATE.md) §5.2 as the
+    transitive consumer.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
