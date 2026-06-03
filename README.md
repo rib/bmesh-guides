@@ -937,6 +937,33 @@ its Euler-operator core:
     [`DISSOLVE_DEGENERATE.md`](operators/DISSOLVE_DEGENERATE.md) §5.2 as the
     transitive consumer.
 
+45. **[`AVERAGE_VERT_FACEDATA.md`](operators/AVERAGE_VERT_FACEDATA.md)** — the
+    **average-vert-facedata** operation: BMesh's standalone "flatten the
+    face-corner customdata around a set of vertices to one value" tool. Takes an
+    input *vert* set and, for **every** has-math per-loop layer (UVs + colours,
+    per [`COLLAPSE.md`](operators/COLLAPSE.md) §6.1), gathers **all** the loops
+    incident to any selected vert (the vert's gateless loop fan) and overwrites
+    every one of them with a **single** value per layer: the **component-wise
+    midpoint** of the gathered corners' value range, pooled over **all** selected
+    verts together. It changes **no** topology — so the *entire* observable
+    effect lives in the loop layers. It reuses the **identical** per-scalar
+    min/max-midpoint snap of [`COLLAPSE_UVS.md`](operators/COLLAPSE_UVS.md) §2 /
+    [`COLLAPSE.md`](operators/COLLAPSE.md) §6.3, but differs in the **gather**
+    (verts' loop fan, **no** value-equality gate) and the **pooling scope** (one
+    global bounding box over the whole input set, **not** per island and **not**
+    per vert), so unlike collapse-uvs it **flattens** a UV seam meeting at a
+    selected vert rather than preserving it. The chapter covers the
+    input-verts-as-pivots model (§1.1), the gateless per-vert loop-fan gather
+    (§3), the **global single-pool** scope and its per-vertex-pool contrast
+    (§4 / §4.1), seam flattening (§4.2), the all-has-math-layers iteration (§5),
+    the no-participating-layer early-out (§5.2), idempotence and
+    topology-invariance (§6), and the **mandatory loop-layer capture** for
+    meaningful A/B testing — the operator is a no-op under a topology-only
+    canonical form (§7.1 / §8.1). Adds **no Euler operator**; cross-links
+    [`COLLAPSE_UVS.md`](operators/COLLAPSE_UVS.md) as the edge-driven,
+    seam-preserving sibling and [`COLLAPSE.md`](operators/COLLAPSE.md) §6.3 as the
+    canonical home for the shared snap primitive.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
