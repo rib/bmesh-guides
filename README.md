@@ -766,6 +766,34 @@ its Euler-operator core:
     the unconditional sibling and [`BMESH.md`](BMESH.md) §11.1 for the per-face
     normal recompute.
 
+39. **[`CREATE_VERT.md`](operators/CREATE_VERT.md)** — the **create-vert**
+    operation: insert a single loose vertex at a caller-supplied coordinate
+    `co`. The smallest constructive operator — a **thin wrapper** over the
+    no-example vertex-create kernel primitive
+    ([`BMESH_API.md`](BMESH_API.md)): make one vertex at `co`, mark it with the
+    run's new-element tool-flag, and surface it in the `vert.out` slot. Covers
+    the single `co` input slot and `vert.out` output slot (§1); the new vertex's
+    fully-defined initial state — position set to `co`, every per-vertex
+    customdata layer **default-initialised** (never copied, because the BMOP
+    takes no example vertex), the cached normal zeroed, and the header flags
+    cleared then marked via the framework's transient output-flag convention
+    (the persistent **select** bit is set only by the editor wrapper that
+    flushes `vert.out`, not by the bare BMOP, §2); the no-Euler-operator
+    algorithm and `ΔV = +1, ΔE = ΔF = 0` count delta (§3); the deliberate
+    **no de-duplication / no snapping** literalness — two creates at the same
+    `co` make two coincident vertices, with merge-on-create left to a composed
+    [remove-doubles](operators/REMOVE_DOUBLES.md) / [weld](operators/WELD_VERTS.md)
+    pass (§4); the equivalence contract — topology already pins the headline
+    "one new loose vertex at `co`" while the customdata-default and
+    header-flag/select axes need explicit capture (§5); and the edge-case
+    taxonomy (empty mesh, coincident-with-existing, repeated `co`, customdata
+    defaults, ambient selection, no failure mode, §6). Adds **no Euler
+    operator** of its own; cross-links [`EXTRUDE.md`](operators/EXTRUDE.md) for
+    the per-vertex extrude that *does* add connectivity, and
+    [`REMOVE_DOUBLES.md`](operators/REMOVE_DOUBLES.md) /
+    [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the merge cleanup it composes
+    with.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
