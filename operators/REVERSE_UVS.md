@@ -368,9 +368,10 @@ Building on `bmesh-compat-tests/src/fixtures.rs`, decorating each with
   colour-layer fixture/capture infrastructure exists, reverse-colors reuses this
   document's permutation rule verbatim on the colour domain.
 
-- **rotate-uvs** is the *rotation* counterpart: instead of reversing the UV
-  sequence it **cycles** it forward by one corner (loop `i` takes loop `i−1`'s
-  UV), with a `use_ccw` flag choosing the cycle direction. Rotate is a single-step
+- **rotate-uvs** ([`ROTATE_UVS.md`](ROTATE_UVS.md)) is the *rotation* counterpart:
+  instead of reversing the UV sequence it **cycles** it by one corner (forward,
+  loop `i` takes loop `i−1`'s UV), with a `use_ccw` flag choosing the cycle
+  direction. Rotate is a single-step
   permutation; reverse is the full reflection. The two share the "permute the
   active UV layer's per-loop values, per face, in isolation" frame but differ in
   the permutation applied — and rotate, unlike reverse, has a direction to

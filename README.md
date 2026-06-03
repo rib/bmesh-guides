@@ -820,6 +820,28 @@ its Euler-operator core:
     as the structural twin to contrast against, and `reverse_colors` / `rotate_uvs`
     as the same-frame siblings (§8).
 
+41. **[`ROTATE_UVS.md`](operators/ROTATE_UVS.md)** — the **rotate-uvs**
+    operation: BMesh's "rotate the per-corner UVs around each selected face"
+    tool, the cyclic-shift member of the customdata-operator family. For each
+    input face it cycles the **active** UV layer's per-loop values around the
+    loop cycle by **one corner**, with a `use_ccw` direction flag: `false`
+    (forward) sets corner `i ← i−1 mod n` (the tail wraps to the head), `true`
+    (backward) sets corner `i ← i+1 mod n` (the head wraps to the tail), and the
+    two directions are exact inverses (§2 / §5.1 / §5.2). Unlike `reverse_uvs`,
+    **no** corner is held fixed for any `n > 1`. Topology, winding, normals, and
+    every non-active-UV layer are left untouched (§2.3 / §6). Covers the `faces`
+    and `use_ccw` slots (§1); the exact corner-to-corner mapping for each
+    direction with worked quad/triangle examples (§2 / §5.1); the
+    active-UV-layer-only selection rule and no-UV-layer no-op (§4); the per-face
+    in-place one-step permutation with no Euler operator (§3 / §5); and the
+    **testing** consequence — like reverse-uvs it is a **no-op under a
+    topology-only canonical form**, so A/B scaffolds capture the active UV layer
+    and seed **distinct** corner UVs, which also pins forward ≠ backward (the
+    `use_ccw` axis, §6.1 / §6.2). Cross-links
+    [`REVERSE_UVS.md`](operators/REVERSE_UVS.md) as the reflection sibling and
+    [`REVERSE_FACES.md`](operators/REVERSE_FACES.md) as the structural twin to
+    contrast against (§2.4 / §8).
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
