@@ -794,6 +794,32 @@ its Euler-operator core:
     [`WELD_VERTS.md`](operators/WELD_VERTS.md) for the merge cleanup it composes
     with.
 
+40. **[`REVERSE_UVS.md`](operators/REVERSE_UVS.md)** — the **reverse-uvs**
+    operation: BMesh's "reverse the per-corner UVs around each selected face"
+    tool, the first of the **customdata operators** (the `rotate_uvs` /
+    `reverse_uvs` / `rotate_colors` / `reverse_colors` family). For each input
+    face it reverses the order of the **active** UV layer's per-loop values
+    around the loop cycle — corner `i` ends up with the UV that sat at corner
+    `n − 1 − i` (a plain array reverse: no corner held fixed for even `n`, the
+    centre corner fixed for odd `n`, §2 / §5.1) — while leaving **all** topology,
+    winding, normals, and every non-active-UV layer untouched. Covers the single
+    `faces` slot and the absence of any direction/layer parameter (§1); the
+    value-not-loop framing and the explicit contrast with
+    [`reverse_faces`](operators/REVERSE_FACES.md) (which reverses the *loop
+    cycle*, carrying each loop's UV along unchanged — the mirror operation, §2.1);
+    the active-UV-layer-only selection rule (non-active UV layers and the
+    no-UV-layer no-op, §4); the per-face in-place permutation with no Euler
+    operator (§3 / §5); worked quad / triangle / pentagon examples (§5.1); and
+    the crucial **testing** consequence — reverse-uvs is a **no-op under a
+    topology-only canonical form**, so A/B scaffolds must capture the **active UV
+    layer** (`from_*_with_layers`) and seed **distinct, asymmetric** corner UVs,
+    but (unlike reverse-faces) the change *is* observable on a single isolated
+    face (§6.1). Edge-case taxonomy (single face, odd/even n-gon, no UV layer,
+    non-active layers, empty input, double-reverse identity, §7). Adds **no Euler
+    operator** of its own; cross-links [`REVERSE_FACES.md`](operators/REVERSE_FACES.md)
+    as the structural twin to contrast against, and `reverse_colors` / `rotate_uvs`
+    as the same-frame siblings (§8).
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
