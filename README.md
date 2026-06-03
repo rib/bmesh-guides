@@ -842,6 +842,37 @@ its Euler-operator core:
     [`REVERSE_FACES.md`](operators/REVERSE_FACES.md) as the structural twin to
     contrast against (§2.4 / §8).
 
+42. **[`REVERSE_COLORS.md`](operators/REVERSE_COLORS.md)** — the
+    **reverse-colors** operation: BMesh's "reverse the per-corner colours around
+    each selected face" tool, the **colour-layer counterpart of
+    [`reverse_uvs`](operators/REVERSE_UVS.md)**. For each input face it reverses
+    the order of a selected **colour** loop layer's per-loop values around the
+    loop cycle — corner `i` ends up with the colour that sat at corner `n − 1 − i`
+    (the *same* plain array reverse as reverse-uvs: no corner held fixed for even
+    `n`, the centre corner fixed for odd `n`, §2 / §5.1) — while leaving **all**
+    topology, winding, normals, and every non-selected layer untouched. Because
+    the permutation rule is identical, the guide is a deliberate mirror of
+    [`REVERSE_UVS.md`](operators/REVERSE_UVS.md); its two **load-bearing deltas**
+    are (a) **layer selection by `color_index`** — the `color_index`-th colour-type
+    loop layer (default `0`), rather than reverse-uvs's single active UV layer
+    (§1 / §4) — and (b) **absent-layer handling**: when the requested colour layer
+    does not resolve, reverse-colors **cancels** and leaves the mesh untouched,
+    rather than reverse-uvs's *silent* no-op (§4.1) — observably identical at the
+    mesh level, different in mechanism. Covers the `faces` and `color_index` slots
+    (§1); the value-not-loop framing and the contrast with
+    [`reverse_faces`](operators/REVERSE_FACES.md) (§2 / §2.1); the colour-index
+    selection rule across the two colour-storage flavours (§4); worked
+    quad/triangle/pentagon examples (§5.1); and the **testing** consequence —
+    reverse-colors is a **no-op under a topology-only canonical form**, so A/B
+    scaffolds must capture the selected **colour layer** (`from_*_with_layers` with
+    a `Loop`/`Color` spec) and seed **distinct, asymmetric** corner colours, but
+    (like reverse-uvs) the change *is* observable on a single isolated face (§6.1).
+    Edge-case taxonomy including the absent-layer **cancel** branch and
+    double-reverse identity (§7). Adds **no Euler operator** of its own;
+    cross-links [`REVERSE_UVS.md`](operators/REVERSE_UVS.md) as the exact UV-domain
+    twin, [`REVERSE_FACES.md`](operators/REVERSE_FACES.md) as the structural twin,
+    and `rotate_colors` as the rotation sibling (§8).
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
