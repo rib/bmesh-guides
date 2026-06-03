@@ -172,10 +172,7 @@ Selection is by **position among colour layers**, not by overall layer position:
 > **Implementation note.** "Colour layer `k`" means the `k`-th loop-domain layer
 > whose type is one of the colour types, counted in stored order. Reverse-colors
 > never changes which layers exist or their order; it only rewrites the selected
-> layer's values. An implementation that models a single "active colour layer"
-> reproduces BMesh exactly **only for `color_index = 0` on a single colour
-> layer** — the case the scaffolds here pin. The general multi-colour-layer index
-> axis is documented in §6.2 as a deferred row.
+> layer's values.
 
 ### 4.1 Absent layer — cancel, not silent no-op
 
@@ -196,6 +193,46 @@ layer (or an out-of-range index) the mesh is unchanged and no colour layer is
 created** (§7). A harness driving the operator through a wrapper that swallows
 the cancel sees a clean no-op; one that surfaces the cancel as an error sees the
 error — but in neither case is the mesh mutated.
+
+### 4.2 The colour-layer selection principle, self-contained
+
+This subsection states the selection rule on its own terms, so an implementor can
+reproduce it without cross-referencing the UV sibling. Reverse-colors picks
+**exactly one** loop layer to reverse, and the choice is fully determined by two
+things: the mesh's colour-type loop layers in **stored (registration) order**,
+and the `color_index` parameter.
+
+1. **Enumerate the colour-type loop layers in stored order.** Walk the loop
+   domain's layers in the order they were created. Keep only those whose type is
+   a colour type (float colour or byte colour, §4); skip UV layers, generic
+   float/int layers, and every non-loop domain. Call the survivors
+   `colour[0], colour[1], …` — `colour[0]` is the **first-created** colour layer.
+
+2. **Select `colour[color_index]`.** With the default `color_index = 0` the
+   operator reverses `colour[0]`, the first-created colour layer. With
+   `color_index = 1` it reverses `colour[1]`, the second-created colour layer,
+   and so on. The index counts **among colour layers only**, not among all loop
+   layers — interleaved UV or float layers do not shift the count. Selection is
+   purely positional by `color_index` over the colour layers in stored order;
+   there is no active-layer flag indirection (unlike reverse-uvs, which resolves
+   the mesh's *active* UV layer).
+
+3. **Every non-selected layer is left intact.** The other colour layers, all UV
+   layers, and all generic loop / vertex / edge / face layers keep every value.
+   Reversing `colour[color_index]` touches that layer and nothing else. An
+   implementation that reversed *all* colour layers, or resolved the wrong
+   index, diverges on the bystander layers.
+
+4. **Unresolved index cancels (§4.1).** If there is no colour layer, or
+   `color_index` is past the last colour layer, the selection fails and the whole
+   operator cancels with no change (§4.1).
+
+The **first-created-is-index-0** rule is the load-bearing fact for parity:
+register `col0` then `col1`, and `color_index = 0` is `col0`, `color_index = 1`
+is `col1`, on every conforming back-end. A back-end that models a single "active
+colour layer" reproduces BMesh exactly for `color_index = 0`; to match
+`color_index = 1` it must resolve the second-registered colour layer. Both
+selections are pinned cross-backend in §6.2.
 
 ---
 
@@ -318,8 +355,10 @@ below seeds **distinct, asymmetric** per-corner colours.
 ### 6.2 Strong A/B cases
 
 Building on `bmesh-compat-tests/src/fixtures.rs`, decorating each with
-`with_loop_color` (a single `CD_PROP_COLOR` loop layer of distinct, asymmetric
-corner colours, §6.1; `color_index = 0` resolves it, §4):
+`with_loop_color` (a `CD_PROP_COLOR` loop layer of distinct, asymmetric corner
+colours, §6.1). The single-layer cases resolve at `color_index = 0` (§4); the
+selection cases at the end use the two-layer `quad_two_color_layers` fixture to
+pin `color_index` (§4.2):
 
 - **Single quad, distinct corner colours (headline).** A lone `quad` with four
   distinct colours `A,B,C,D`. Reverse-colors must produce per-corner labelling
@@ -354,14 +393,36 @@ corner colours, §6.1; `color_index = 0` resolves it, §4):
   this is a topology-only no-op check — it documents the absent-layer **cancel**
   branch (the reverse-colors-specific delta from reverse-uvs's silent no-op).
 
-- **Non-`color_index`-0 / non-selected colour layer untouched (documented,
-  deferred).** With **two** colour layers, only the `color_index`-selected one
-  reverses (§4). Pinning this requires the fixture API to register a *second*
-  colour layer and the operator wrapper to pass a non-default `color_index`, and
-  the canonical form to capture both — the "colour-index selection" axis. Listed
-  for tracking; it becomes scaffoldable once a multi-colour-layer fixture and a
-  `color_index` parameter on the shim exist. Shared shape with the deferred
-  multi-UV row of [`REVERSE_UVS.md`](REVERSE_UVS.md) §6.2.
+The next two cases pin the colour-layer **selection** principle (§4.2) across
+both back-ends. They share the `quad_two_color_layers` fixture: a lone quad
+carrying two `CD_PROP_COLOR` loop layers, `col0` (registered first) then `col1`,
+each with four pairwise-distinct corner colours that are asymmetric under a
+corner reversal (§6.1), and with disjoint value ranges between the layers so a
+wrong-layer regression lands an unmatchable value. Both cases capture **both**
+colour layers in the canonical form, so each one simultaneously pins that the
+selected layer reversed identically on both sides *and* that the non-selected
+layer is untouched on both.
+
+- **`color_index = 0` — first colour layer reversed, second is the bystander.**
+  With two colour layers present, the default index selects `col0`: it reverses,
+  and `col1` is left intact (§4 / §4.1 / §4.2). The first-created colour layer is
+  index `0`, so this is the case a back-end modelling a single "active colour
+  layer" must already get right. The oracle runs reverse-colors at
+  `color_index = 0`; the candidate runs the default-index path. Discrimination
+  anchors confirm `col0` genuinely moved (not a no-op) and `col1` did not.
+
+- **`color_index = 1` — second colour layer reversed, first is the bystander.**
+  The explicit index selects `col1`: it reverses, and `col0` is left intact — the
+  mirror of the default-index case (§4.2). This is the case that distinguishes a
+  true multi-colour-layer selection from a single-active-layer model: a back-end
+  that ignored `color_index` and always reversed `col0` would diverge on both
+  layers. The oracle runs reverse-colors at `color_index = 1`; the candidate runs
+  the indexed path with index `1`. Anchors confirm `col1` moved and `col0` did
+  not.
+
+Together these two pins establish the **first-created-is-index-0** selection
+contract (§4.2) and that exactly the selected colour layer — no more, no fewer —
+is reversed.
 
 ---
 
