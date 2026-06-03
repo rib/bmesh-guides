@@ -165,6 +165,10 @@ fn effective_transform(matrix: Mat4, space: Mat4) -> Mat4 {
     if space.is_zero() {
         matrix // sentinel: "no space" — apply matrix in world space directly
     } else {
+        // For an invertible `space` this is the conjugation below. For a
+        // non-zero *singular* `space` the inverse is the zeroed 4x4 by
+        // convention (§4.1), so the product becomes the zero matrix and every
+        // named vert collapses to the origin — never NaN.
         space.inverse() * matrix * space
     }
 }
@@ -223,6 +227,80 @@ For a loopmesh consumer that always transforms in world space, `space` is the
 zero sentinel and the effective transform is just `matrix`; the `space` machinery
 is only consulted when the caller supplies a non-zero frame.
 
+### 4.1 A non-zero `space` that is singular — the zeroed-inverse convention
+
+There is a third class of `space` matrix beyond "all-zeros sentinel" and
+"invertible frame": a `space` that is **non-zero but singular** (determinant 0),
+for example `diag(1, 1, 0)` — a frame that flattens the `z` axis. This case is
+**not** the all-zeros sentinel (it has non-zero entries), so the sentinel check
+of §4 does **not** fire and the implementation falls into the conjugation branch
+`space⁻¹ · matrix · space`. The conjugation then has to invert a matrix that has
+no inverse. What should happen?
+
+**The convention is: a singular `space` produces a *zeroed* inverse, the
+effective transform therefore collapses to the zero matrix, and every named
+vert is mapped to the origin `(0, 0, 0)`.** This matches the behaviour of
+Blender's general 4×4 matrix-inverse routine, which does **not** propagate a
+NaN/inf result for a non-invertible input: it detects the zero (or
+near-zero) determinant and returns the all-zeros 4×4 as the "inverse". Feeding
+that zeroed inverse through the conjugation gives
+
+```text
+effective = (zeroed inverse) · matrix · space
+          = 0 · matrix · space
+          = 0          # the all-zeros 4×4
+```
+
+and applying the zero matrix to any homogeneous point sends it to the origin.
+So for `space = diag(1, 1, 0)` the operator leaves *every* named vert at
+`(0, 0, 0)`, regardless of the vert's input position or of `matrix`.
+
+```rust
+// Conceptual. Singular `space` is NOT the all-zeros sentinel, so it takes the
+// conjugation branch — but the inverse of a singular matrix is, by convention,
+// the zero matrix (matching Blender's invert routine), not a NaN-laden result.
+fn effective_transform(matrix: Mat4, space: Mat4) -> Mat4 {
+    if space.is_zero() {
+        matrix                        // §4 sentinel: skip the conjugation
+    } else {
+        let inv = invert_or_zero(space); // singular -> all-zeros 4x4
+        inv * matrix * space          // singular space -> 0 * matrix * space = 0
+    }
+}
+
+// The load-bearing helper: never let a singular inverse propagate NaN/inf.
+fn invert_or_zero(m: Mat4) -> Mat4 {
+    if m.determinant().abs() <= SINGULAR_EPSILON {
+        Mat4::ZERO            // singular: zeroed inverse, per the convention above
+    } else {
+        m.inverse()
+    }
+}
+```
+
+This is the sharp distinction the implementor must keep straight — there are
+**two** non-invertible `space` inputs and they behave **differently**:
+
+| `space` input | Is it the sentinel? | Conjugation taken? | Effective transform | Result on verts |
+|---|---|---|---|---|
+| all-zeros `0` | **yes** (sentinel) | **no** — skipped | `matrix` | verts mapped by `matrix` |
+| non-zero singular (e.g. `diag(1,1,0)`) | no | **yes**, with a *zeroed* inverse | `0` (zero matrix) | **all verts collapse to the origin** |
+| non-zero invertible | no | **yes** | `space⁻¹ · matrix · space` | conjugated map (§4) |
+
+The trap, and the explicit implementor requirement: a naive conjugation that
+calls a general matrix-inverse routine which returns NaN/inf for a singular
+input (many linear-algebra libraries do — for example a `Mat4::inverse()` that
+divides by a zero determinant without a guard) will write **NaN positions** to
+every named vert and diverge from the reference behaviour. A parity
+implementation **must detect a singular `space`** (zero, or near-zero,
+determinant) **and substitute a zeroed inverse** — i.e. clamp the
+non-invertible inverse to the all-zeros matrix rather than propagating
+NaN/inf. The observable contract is finite: every named vert lands at the
+origin, never at a NaN coordinate. (Note this is a *different* guard from the
+all-zeros sentinel check: the sentinel check prevents the zero matrix from ever
+reaching the inverse at all; the zeroed-inverse guard handles a non-zero matrix
+that nonetheless cannot be inverted. An implementation needs both.)
+
 ---
 
 ## 5. What transform touches — and what it doesn't
@@ -279,10 +357,15 @@ fn transform(mesh: &mut Mesh, params: TransformParams) {
     // 1. Compose the effective world-space transform from `matrix` and the
     //    `space` frame (§4). The all-zeros `space` sentinel means "world
     //    space" — apply `matrix` directly without inverting the zero matrix.
+    //    A non-zero but *singular* `space` is NOT the sentinel: it takes the
+    //    conjugation branch with a zeroed inverse (§4.1), so the effective
+    //    transform becomes the zero matrix and every named vert collapses to
+    //    the origin — `invert_or_zero` must clamp the singular inverse to zero
+    //    rather than propagating NaN/inf.
     let effective = if params.space.is_zero() {
         params.matrix
     } else {
-        params.space.inverse() * params.matrix * params.space
+        invert_or_zero(params.space) * params.matrix * params.space
     };
 
     // 2. Apply the effective affine map to each named vert's position (§3).
@@ -347,6 +430,20 @@ only state change beyond positions is the normals invalidation (§5.1).
 
 - **All-zeros `space`.** The sentinel "no space" — `matrix` is applied directly
   (§4). Must **not** be inverted or multiplied as a literal zero matrix.
+
+- **Non-zero singular `space` (zero determinant, e.g. `diag(1,1,0)`).** This is
+  *not* the all-zeros sentinel, so the conjugation branch is taken (§4.1). By
+  convention the inverse of a singular `space` is the **zeroed** 4×4, so the
+  effective transform collapses to the zero matrix and **every named vert is
+  mapped to the origin `(0, 0, 0)`**. A parity implementation must detect the
+  singular `space` and substitute a zeroed inverse — it must **not** propagate a
+  NaN/inf inverse, which would write NaN positions and diverge. This is a
+  distinct guard from the all-zeros sentinel check; both are required (§4.1).
+  Contrast a singular *`matrix`* (next-to-last bullet, applied as given to
+  produce a planar/linear/point collapse of the named verts) with a singular
+  *`space`* (collapses every named vert to the origin via the zeroed-inverse
+  conjugation) — the two singular inputs have different effects and different
+  failure modes.
 
 - **`space` that does not commute with `matrix`.** The conjugation genuinely
   changes the result (e.g. scale-about-a-point vs scale-about-the-origin, §4). A
