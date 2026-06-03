@@ -667,6 +667,31 @@ its Euler-operator core:
     [`TRANSFORM.md`](operators/TRANSFORM.md) as its general form and `scale` /
     `rotate` as the sibling restricted-matrix wrappers.
 
+35. **[`ROTATE.md`](operators/ROTATE.md)** — the **rotate** operation: spin a
+    named vertex set about an axis through a centre point. A member of the
+    mesh-wide transform family — [`TRANSFORM.md`](operators/TRANSFORM.md)
+    restricted to a **rotation matrix recentred about a caller-supplied `cent`**,
+    so the guide is a one-section addendum (sibling to
+    [`TRANSLATE.md`](operators/TRANSLATE.md)) that defers to TRANSFORM.md for the
+    matrix convention, `space`, what-is-touched, and the equivalence contract.
+    Covers the parameter surface (a *rotation matrix* plus a separate `cent`, not
+    an axis + angle pair, §1); the one thing rotate adds — the **pivot recentre**
+    `T(cent)·R·T(-cent)`, which sets the matrix's translation column to
+    `cent - R·cent` so a vert at `cent` stays fixed and every other vert maps to
+    `R·(p - cent) + cent` (§2); the rigid, orientation-preserving normals
+    recompute (normals rotate by `R`, winding untouched, §2); the `space`
+    parameter's rotate-specific subtlety (genuinely **observable** because
+    rotate's matrix has a non-trivial linear block — the mirror image of
+    translate's almost-always-no-op `space`, §3); the edge cases (empty input,
+    identity / zero-angle no-op, centre-not-origin, no-closure partial selection
+    — and the **absence** of any negative-determinant / singular-*matrix* case,
+    since a rotation has determinant +1, §4); and the equivalence / A/B contract
+    — a position comparison on a fixed mesh, with the faithful oracle being
+    transform fed the recentred rotation matrix (§5). Adds **no Euler operator**.
+    Cross-links [`TRANSFORM.md`](operators/TRANSFORM.md) as its general form and
+    [`TRANSLATE.md`](operators/TRANSLATE.md) / `scale` as the sibling
+    restricted-matrix wrappers.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
