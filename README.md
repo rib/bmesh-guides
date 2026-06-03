@@ -964,6 +964,33 @@ its Euler-operator core:
     seam-preserving sibling and [`COLLAPSE.md`](operators/COLLAPSE.md) §6.3 as the
     canonical home for the shared snap primitive.
 
+46. **[`POINTMERGE_FACEDATA.md`](operators/POINTMERGE_FACEDATA.md)** — the
+    **pointmerge-facedata** operation: BMesh's "average the face-corner customdata
+    around **one** snap vertex and stamp that averaged corner onto a set of verts"
+    tool, and the *more complex* of the two standalone facedata averagers
+    (sibling of [`AVERAGE_VERT_FACEDATA.md`](operators/AVERAGE_VERT_FACEDATA.md),
+    customdata-only cousin of [`POINTMERGE.md`](operators/POINTMERGE.md)). It takes
+    **two** input slots — a single `vert_snap` plus a `verts` target set — and runs
+    two phases: (1) compute the **arithmetic mean** (*not* the bbox midpoint its
+    sibling uses) of the snap vertex's incident corners, per has-math per-loop layer,
+    parking it on the snap vertex's first corner; (2) **broadcast** that corner's
+    **entire customdata block** (every per-loop layer, including non-has-math ones)
+    onto every loop incident to any target vert. It performs **no weld and no
+    topology change** — the *entire* observable effect lives in the loop layers. The
+    chapter leads with the §0 table that pins the four independent axes on which it
+    differs from average-vert-facedata (mean vs midpoint, single-pivot vs whole-pool,
+    broadcast-to-a-different-set vs snap-in-place, whole-block-copy vs has-math-only),
+    then covers the two-slot asymmetry (§1.1), the arithmetic-mean rule and divisor
+    guard (§2), phase-one averaging and the transient state of the snap vertex's other
+    corners (§3), phase-two whole-block broadcast (§4 / §4.1), the
+    `vert_snap ∈ verts` overlap convention (§5), the end-to-end algorithm and
+    idempotence (§6), edge cases (§7), and the **mandatory loop-layer capture** for
+    meaningful A/B testing — the operator is a no-op under a topology-only canonical
+    form (§7.1 / §8.1). Adds **no Euler operator**; cross-links
+    [`AVERAGE_VERT_FACEDATA.md`](operators/AVERAGE_VERT_FACEDATA.md) as the
+    confusable sibling and [`POINTMERGE.md`](operators/POINTMERGE.md) as the
+    topology cousin whose name it shares.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
