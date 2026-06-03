@@ -191,19 +191,22 @@ rather than by an active flag.
 
 Selection is by **position among colour layers**, not by overall layer position:
 
-- With **one** colour layer (the common case, and every A/B fixture here), it is
+- With **one** colour layer (the common case, and most A/B fixtures here), it is
   colour index `0` and is the one rotated.
 - With **several** colour layers, `color_index` picks exactly one; the other
   colour layers, and all UV/other layers, are **not** rotated. An implementation
   that rotated *all* colour layers, or resolved the wrong index, would diverge.
+  This multi-layer selection is pinned cross-backend over the
+  `quad_two_color_layers` fixture (§4.2 / §6.2).
 
 > **Implementation note.** "Colour layer `k`" means the `k`-th loop-domain layer
 > whose type is one of the colour types, counted in stored order. Rotate-colors
 > never changes which layers exist or their order; it only rewrites the selected
 > layer's values. An implementation that models a single "active colour layer"
 > reproduces BMesh exactly **only for `color_index = 0` on a single colour
-> layer** — the case the scaffolds here pin. The general multi-colour-layer index
-> axis is documented in §6.2 as a deferred row.
+> layer**. To match a non-default `color_index` it must resolve the
+> `color_index`-th colour layer in stored order (§4.2). The general
+> multi-colour-layer index axis is pinned cross-backend in §6.2.
 
 ### 4.1 Absent layer — cancel, not silent no-op
 
@@ -225,6 +228,50 @@ layer (or an out-of-range index) the mesh is unchanged and no colour layer is
 created** (§7). A harness driving the operator through a wrapper that swallows the
 cancel sees a clean no-op; one that surfaces the cancel as an error sees the
 error — but in neither case is the mesh mutated.
+
+### 4.2 The colour-layer selection principle, self-contained
+
+This subsection states the selection rule on its own terms, so an implementor can
+reproduce it without cross-referencing the reverse-colors or rotate-uvs siblings.
+Rotate-colors picks **exactly one** loop layer to rotate, and the choice is fully
+determined by two things: the mesh's colour-type loop layers in **stored
+(registration) order**, and the `color_index` parameter. It is identical to
+[`REVERSE_COLORS.md`](REVERSE_COLORS.md) §4.2 — only the permutation applied to
+the selected layer differs (a one-corner shift here, a reflection there).
+
+1. **Enumerate the colour-type loop layers in stored order.** Walk the loop
+   domain's layers in the order they were created. Keep only those whose type is
+   a colour type (float colour or byte colour, §4); skip UV layers, generic
+   float/int layers, and every non-loop domain. Call the survivors
+   `colour[0], colour[1], …` — `colour[0]` is the **first-created** colour layer.
+
+2. **Select `colour[color_index]`.** With the default `color_index = 0` the
+   operator rotates `colour[0]`, the first-created colour layer. With
+   `color_index = 1` it rotates `colour[1]`, the second-created colour layer, and
+   so on. The index counts **among colour layers only**, not among all loop
+   layers — interleaved UV or float layers do not shift the count. Selection is
+   purely positional by `color_index` over the colour layers in stored order;
+   there is no active-layer flag indirection (unlike rotate-uvs, which resolves
+   the mesh's *active* UV layer, §4).
+
+3. **Every non-selected layer is left intact.** The other colour layers, all UV
+   layers, and all generic loop / vertex / edge / face layers keep every value.
+   Rotating `colour[color_index]` touches that layer and nothing else. An
+   implementation that rotated *all* colour layers, or resolved the wrong index,
+   diverges on the bystander layers.
+
+4. **Unresolved index cancels (§4.1).** If there is no colour layer, or
+   `color_index` is past the last colour layer, the selection fails and the whole
+   operator cancels with no change (§4.1).
+
+The **first-created-is-index-0** rule is the load-bearing fact for parity:
+register `col0` then `col1`, and `color_index = 0` is `col0`, `color_index = 1`
+is `col1`, on every conforming back-end. A back-end that models a single "active
+colour layer" reproduces BMesh exactly for `color_index = 0`; to match
+`color_index = 1` it must resolve the second-registered colour layer. Both
+selections are pinned cross-backend in §6.2 by
+`rotate_colors_color_index_0_first_layer_bystander` and
+`rotate_colors_color_index_1_second_layer_selected`.
 
 ---
 
@@ -418,15 +465,33 @@ colours, §6.1; `color_index = 0` resolves it, §4):
   this is a topology-only no-op check — it documents the absent-layer **cancel**
   branch (the rotate-colors-specific delta from rotate-uvs's silent no-op).
 
-- **Non-`color_index`-0 / non-selected colour layer untouched (documented,
-  deferred).** With **two** colour layers, only the `color_index`-selected one
-  rotates (§4). Pinning this requires the fixture API to register a *second*
-  colour layer and the operator wrapper to pass a non-default `color_index`, and
-  the canonical form to capture both — the "colour-index selection" axis shared
-  across the whole customdata family. Listed for tracking; it becomes scaffoldable
-  once a multi-colour-layer fixture and a `color_index` parameter on the shim
-  exist. Same deferred gap as [`REVERSE_COLORS.md`](REVERSE_COLORS.md) §6.2 and
-  the multi-UV row of [`ROTATE_UVS.md`](ROTATE_UVS.md) §6.2.
+The next two cases pin the colour-layer **selection** principle (§4.2) across
+both back-ends. They share the `quad_two_color_layers` fixture: a lone quad
+carrying two distinct `CD_PROP_COLOR` loop layers, `col0` registered first and
+`col1` second, with disjoint, rotation-asymmetric value ranges so a wrong-layer
+or wrong-index regression diverges in the layer-aware capture.
+
+- **`color_index = 0` rotates the first layer, second is the bystander.** With
+  two colour layers present, the default `color_index = 0` rotates `col0` (the
+  first-created colour layer) and `col1` is left intact (§4 / §4.1 / §4.2). The
+  layer-aware canonical form captures **both** layers, so the cross-backend
+  equality simultaneously pins that `col0` rotated identically on both sides and
+  `col1` is untouched on both. Pinned by
+  `rotate_colors_color_index_0_first_layer_bystander`.
+
+- **`color_index = 1` rotates the second layer, first is the bystander.** The
+  mirror of the default-index case (§4.2): explicit `color_index = 1` rotates
+  `col1` (the second-created colour layer) and leaves `col0` intact. This is the
+  case that distinguishes a back-end honouring the index from one that always
+  rotates the first colour layer. Pinned by
+  `rotate_colors_color_index_1_second_layer_selected`, which drives the oracle via
+  `bms_rotate_colors(.., use_ccw, 1)` and the candidate via
+  `LoopMesh::rotate_colors_indexed(&faces, use_ccw, 1)`.
+
+Together these two cases pin the full **first-created-is-index-0** selection
+contract (§4.2) and that exactly the selected colour layer — no more, no fewer —
+is rotated. Same selection axis as [`REVERSE_COLORS.md`](REVERSE_COLORS.md) §6.2
+and the multi-UV row of [`ROTATE_UVS.md`](ROTATE_UVS.md) §6.2.
 
 ---
 
