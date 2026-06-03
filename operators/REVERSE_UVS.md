@@ -166,6 +166,45 @@ nothing to permute (§7). It does not error and does not create a layer.
 > tool would target by default. Reverse-uvs never changes which layer is active;
 > it only rewrites that layer's values.
 
+### 4.1 Which layer is active among several
+
+When a mesh carries more than one UV layer on the loop domain, reverse-uvs needs
+a single, well-defined answer to "which one do I reflect". The customdata system
+backing loop layers tracks, **per layer-type**, an *active index* — an offset
+into the run of layers of that type that names the currently-targeted one.
+Reverse-uvs resolves the active UV layer by asking the loop customdata for the
+active layer of the UV (2-component-float) type and reading its byte offset;
+every per-corner read and write of the reflection (§3) then uses that offset.
+
+The rule that fixes this active index by default is the one observable fact an
+implementation must match:
+
+- **The active layer of a type defaults to the *first-created* layer of that
+  type.** The active index is stored relative to the first layer of the type and
+  starts at zero, so the first UV layer added to a mesh is the active one.
+  Adding a *second* UV layer does **not** steal the active flag: a freshly added
+  layer inherits the active index of the same-type layer that precedes it, and
+  because that predecessor's active index is still zero (it points at the first
+  layer), the active layer stays the **first** one created. Registering `uv0`
+  then `uv1` therefore leaves `uv0` active and makes `uv1` a bystander that
+  reverse-uvs never touches.
+
+- **An explicit "make layer N active" call can override this**, moving the
+  active index to any layer of the type. Reverse-uvs itself never issues such a
+  call — it only *reads* the active layer — but if a mesh was built with the
+  active flag deliberately moved to a later UV layer, reverse-uvs follows it and
+  reflects that layer instead. The default-first rule above is simply what holds
+  when nothing has reassigned the flag.
+
+This is the same active-index rule the whole customdata family shares, so it
+governs [`rotate_uvs`](ROTATE_UVS.md) (§4.1 there) and the colour-permuting
+operators identically. **The loopmesh bridge:** a loop-mesh implementation that
+resolves "the first registered vec2 loop layer" coincides with BMesh's
+first-created / default-active UV layer on any mesh whose active flag is left at
+its default — the common case, and the one the multi-UV A/B fixture exercises
+(§6.2). No explicit active-layer marker is needed on either side for the two to
+agree on which layer reverse-uvs reflects.
+
 ---
 
 ## 5. Algorithm, end to end
@@ -320,12 +359,19 @@ Building on `bmesh-compat-tests/src/fixtures.rs`, decorating each with
   nothing to capture, so this is a topology-only no-op check — it documents the
   absent-layer branch rather than pinning a value permutation.
 
-- **Non-active UV layer untouched (documented, deferred).** With **two** UV
-  layers, only the active one reverses (§4). Pinning this requires the fixture
-  API to register a *second* UV layer and mark a specific one active, and the
-  canonical form to capture both — the "active-layer selection" axis. Listed for
-  tracking; it becomes scaffoldable once a multi-UV-layer fixture and an
-  active-layer marker exist.
+- **Non-active UV layer untouched (real A/B pin).** With **two** UV layers,
+  only the active one reverses (§4 / §4.1); a second UV layer riding alongside is
+  left intact. Pinned via the shared `quad_two_uv_layers` fixture, which
+  registers two distinct `Float2` loop layers `uv0` then `uv1`. No active-layer
+  marker is needed: both back-ends default the active UV layer to the
+  **first-created** one (§4.1), and BMesh's first-created layer (`uv0`) coincides
+  with loopmesh's first-registered vec2 loop layer (`uv0`), so the two sides
+  agree that `uv0` is active and `uv1` is the bystander without any explicit
+  selection step. The
+  layer-aware canonical compare captures **both** loop layers, so the
+  cross-backend equality simultaneously pins that (a) `uv0` reversed identically
+  on both sides and (b) `uv1` is unchanged on both sides — a regression that
+  reversed the wrong layer, or both, diverges the captured values.
 
 ---
 
