@@ -716,6 +716,33 @@ its Euler-operator core:
     its general form and [`TRANSLATE.md`](operators/TRANSLATE.md) /
     [`ROTATE.md`](operators/ROTATE.md) as the sibling restricted-matrix wrappers.
 
+37. **[`REVERSE_FACES.md`](operators/REVERSE_FACES.md)** — the **reverse-faces**
+    operation: flip the winding of a set of faces (and their implied normals) in
+    place. The smallest orientation-only operator — no topology change, no new or
+    killed elements, and (apart from the optional multires flip) no customdata
+    touched. A **thin wrapper** over the [`loop reverse`
+    Euler operator](RADIAL_EDGE_STRUCTURE.md#86-loop-reverse) (§8.6): iterate the
+    named faces, reverse each face's loop cycle (swap next/prev, reassign each
+    loop's edge to its predecessor's, relink radial cycles, §3.1), negate the
+    cached normal (§3.2), optionally re-orient each loop's multires grid under the
+    `flip_multires` flag (§3.3), and let the framework refresh vertex normals.
+    Covers the parameter surface (`faces`, `flip_multires`, §1); what "reverse"
+    means for winding and normal (§2); the per-face surgery and why ordinary
+    per-loop customdata (UVs etc.) is **not** flipped or interpolated, only its
+    traversal order reverses (§3.1); faces-sharing-edges behaviour for full vs
+    partial selections (§4); the order-independent, self-inverse algorithm (§5);
+    and the crucial **testing** consequence — reverse-faces is a **no-op under a
+    topology-only canonical form**, so the flip is observable only by comparing
+    **normals** on a **partially-reversed multi-face mesh** (reverse one of two
+    adjacent faces), exactly the up-to-sign argument symmetrize makes (§6.1).
+    Edge-case taxonomy (single face, n-gon, reverse-all, degenerate zero-area
+    face, empty input, `flip_multires` with no multires layer, double-reverse
+    identity, §7). Adds **no Euler operator** of its own; cross-links
+    [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.6 for the wrapped
+    Euler operator, [`SYMMETRIZE.md`](operators/SYMMETRIZE.md) §4 as the chief
+    consumer (the re-reverse step), and [`MIRROR.md`](operators/MIRROR.md) as the
+    contrast that omits the reverse pass.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
