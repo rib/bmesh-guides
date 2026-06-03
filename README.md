@@ -743,6 +743,29 @@ its Euler-operator core:
     consumer (the re-reverse step), and [`MIRROR.md`](operators/MIRROR.md) as the
     contrast that omits the reverse pass.
 
+38. **[`RECALC_FACE_NORMALS.md`](operators/RECALC_FACE_NORMALS.md)** — the
+    **recalculate-face-normals** operation: BMesh's "Recalculate Outside /
+    Inside" tool. Two phases — (a) recompute every input face's cached normal
+    from its corner positions (the
+    [`BMESH.md`](BMESH.md) §11.1 primitive), and (b) a per-connected-component
+    flood-fill that re-winds faces to a winding consistent across shared
+    **manifold** edges, seeded by a geometric **outermost-vertex outward test**
+    so each component points outward (the "outside" convention). Covers the
+    manifold-only component partition and the one-bit flip-parity propagation
+    rule across a shared edge (`neighbour_flip = parent_flip XOR (l.vert ==
+    l_other.vert)`, §4.1); the robust extreme-vertex seed test that fixes each
+    component's outward orientation even across spikes (§5.1); the input-set
+    flip restriction (§5.3); the `inside` variant as recalc-outside composed
+    with a [`reverse_faces`](operators/REVERSE_FACES.md) sweep (§1.1, §5.4); and
+    the edge-case taxonomy (non-manifold edges that stop the flood, boundary /
+    wire edges, isolated and degenerate faces, already-consistent no-ops, open
+    vs closed surfaces). Adds **no Euler operator** of its own — every flip is
+    the loop-reverse primitive [`REVERSE_FACES.md`](operators/REVERSE_FACES.md)
+    §3.1 wraps, driven by the global consistency walk rather than an explicit
+    input set. Cross-links [`REVERSE_FACES.md`](operators/REVERSE_FACES.md) as
+    the unconditional sibling and [`BMESH.md`](BMESH.md) §11.1 for the per-face
+    normal recompute.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
