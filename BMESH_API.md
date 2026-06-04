@@ -804,6 +804,16 @@ fn BM_data_interp_from_verts(mesh: &mut Mesh, src_a: Vert, src_b: Vert,
 fn BM_data_interp_from_edges(mesh: &mut Mesh, src_a: Edge, src_b: Edge,
                              dst: Edge, t: f32);
 fn BM_data_interp_face_vert_cd(mesh: &mut Mesh, /* loop blend on a face */ ...);
+
+/// Re-bake the per-face multiresolution displacement grids of `dst_face` by
+/// spatially sampling the grids of `src_face`. This is the whole-grid analogue
+/// of the scalar interpolation hooks above: it operates on the `CD_MDISPS`
+/// loop layer rather than ordinary corner attributes, and is what
+/// topology-changing operators call when they build a face that must carry
+/// over multires detail from a face whose corner count or winding it changed.
+/// Presence-gated: a no-op unless the mesh's loop domain actually carries a
+/// `CD_MDISPS` layer. See [`BMESH.md`](BMESH.md) §10.2.
+fn BM_face_interp_multires(mesh: &mut Mesh, dst_face: Face, src_face: Face);
 ```
 
 **Porting note.** To stay equivalent to BMesh (see

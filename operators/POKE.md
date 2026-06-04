@@ -553,7 +553,9 @@ particular places within `f`'s polygon needs the multires grid resampled
 at those new positions.
 
 The operator handles this through the same `BM_face_interp_multires` hook
-mid-level inset, extrude, and other face-splitting ops use. The hook is a
+(anchored in [`../BMESH_API.md`](../BMESH_API.md) §11; see also
+[`../BMESH.md`](../BMESH.md) §10.2) that mid-level inset, extrude, and other
+face-splitting ops use. The hook is a
 no-op when the CD_MDISPS layer doesn't exist; when it does, it runs once
 per spawned triangle and is the most expensive customdata step the
 operator performs.

@@ -627,6 +627,94 @@ including the `f64` half-tangent accumulation and the signed cross product, and
 corners moved by an inset will carry exactly BMesh's blended attributes at the
 new corners, and a face whose corners did not move will rebake to an exact copy.
 
+### 10.2 The multires displacement layer (`CD_MDISPS`) — an out-of-scope special case
+
+One loop-domain layer behaves unlike every layer described above, and a
+topological-kernel implementation deliberately does **not** model it: the
+*multiresolution displacement* layer, conventionally named `CD_MDISPS`.
+
+#### What it is
+
+`CD_MDISPS` is the storage for a **multiresolution subdivision-displacement
+grid**. It is not a per-corner scalar or vector value like a UV or a colour; it
+is, on each face-corner (loop), an entire square grid of 3D displacement vectors.
+The grid encodes how a smooth subdivided surface departs from the coarse base
+face — the fine sculpted detail of a multiresolution-modifier or sculpt-mode
+workflow. A single loop carries `(2^level + 1)²` displacement samples (the grid
+is sized by a subdivision *level*), and the grids of the loops around a face tile
+together to cover the face's subdivided interior. This is editor- and
+sculpt-workflow data: it exists to drive a multiresolution modifier's
+reconstruction of a high-detail surface from a low-detail editable cage. It is
+not part of the radial-edge topology, nor is it one of the attribute kinds that
+ordinary operators blend through the §10/§10.1 machinery.
+
+#### The per-face resample hook
+
+Because a multires grid is parameterised on the *shape and corner layout* of the
+face it rides on, any operator that changes a face's corner count or winding
+invalidates that face's grids. So topology-changing operators that touch
+multires-bearing faces invoke a dedicated **per-face multires resample hook**
+(`BM_face_interp_multires`, anchored in [`BMESH_API.md`](BMESH_API.md) §11) that
+re-bakes a destination face's grids by
+spatially sampling the source face's grids — the multires analogue of the §10.1
+interior resample, but operating on whole displacement grids rather than scalar
+corner attributes. A reversed-winding operation additionally *re-orients* each
+grid so the stored detail still lines up with the surface after the flip (the
+`flip_multires` control in [`operators/REVERSE_FACES.md`](operators/REVERSE_FACES.md)
+§3.3 governs exactly this). Operators that compose these hooks include poke
+([`operators/POKE.md`](operators/POKE.md) §6.4), inset region, extrude face
+region, triangulate, and the reverse/recalc-normals family.
+
+The hook is **uniformly guarded on the layer's presence**: every call site first
+asks whether the mesh's loop-domain layer set even contains a `CD_MDISPS` layer,
+and returns immediately when it does not. A mesh with no multires layer — the
+overwhelmingly common case, and the *only* case the parity harness can construct
+— never executes any resample work. The hook is, in effect, dead code on a mesh
+that was never put through a multiresolution sculpt workflow.
+
+#### Why it sits outside the topological-kernel parity scope
+
+Two properties together place `CD_MDISPS` resampling outside the kernel-parity
+goal and make it invisible to the A/B comparison:
+
+1. **It is editor/sculpt-modifier-specific data, not core mesh-kernel
+   semantics.** A multires grid is reconstruction state for a higher-level
+   subdivision feature, riding along on loops. The topological kernel — the
+   elements, the three cycles, the Euler operators, and the ordinary attribute
+   blends — is fully defined and fully testable without ever allocating one.
+   The project's scope rule places exactly this kind of "genuinely
+   editor-specific and not part of mesh-kernel semantics" feature in the
+   explicitly-excluded bucket.
+
+2. **It is invisible to the canonical A/B comparison.** Mesh equivalence is
+   judged by isomorphism over topology plus the *modelled* attribute kinds:
+   the isomorphism basis is [`MESH_COMPARISON.md`](MESH_COMPARISON.md), and the
+   captured attribute kinds — positions, normals up to sign (the
+   normal-up-to-sign canonicalisation is described in §11), and the
+   float/int/colour/2-3-vector custom-data layers — are the canonical-form
+   axes enumerated on the §9 side. The displacement-grid
+   layer is **not** one of the captured kinds — there is no displacement-grid axis in the canonical form,
+   and no fixture builder can even create such a layer. The resample hook,
+   moreover, only ever rewrites `CD_MDISPS` grid contents; it never changes
+   topology and never writes any of the canonically-compared attribute kinds.
+   Two meshes that differ *only* in their multires grids are canonically equal,
+   and a mesh with no multires layer is unaffected by the hook regardless of
+   whether the hook is implemented.
+
+The consequence for an implementor: skipping the `CD_MDISPS` resample is a
+**by-design exclusion, not a parity gap**. An operator that omits the hook
+produces a result that is canonically identical to BMesh's on every mesh the
+parity gate can build, and identical *in topology and all modelled attributes*
+even on a multires-bearing mesh. This mirrors the standing precedent in the
+parity dashboard: recalculate-face-normals is treated as at-parity while
+carrying exactly this caveat — its reverse-sweep would run the multires flip at
+default, but with no displacement-grid model there is nothing to flip and nothing
+the comparison can observe. The same reasoning generalises to every operator that
+composes the resample hook.
+
+A future loopmesh that grows a multiresolution feature would re-open this as a
+genuine work item; until then it is correctly tracked as triaged-excluded.
+
 ---
 
 ## 11. Derived and cached data: normals and tessellation
