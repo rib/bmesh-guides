@@ -420,13 +420,39 @@ a face-reverse, and `weld_verts`, plus the reflect pass.
 
 ## 7. Edge cases
 
-- **Mesh entirely on the kept side.** The bisect clears nothing and creates no
-  cut verts; the seam is empty (no vert lies on the plane). The clone reflects
-  to the discarded side and **welds nothing** — the result is the kept half plus
-  a fully disjoint reflected shell touching it only if some vert happened to be
-  on the plane. This is the one configuration where symmetrize *can* produce a
+- **Mesh entirely on the kept side, no vert on the plane.** With every vert
+  strictly on the kept side and **none on the plane**, the bisect clears nothing
+  and cuts nothing: no edge runs across the plane, so no edge straddles, and the
+  bisect reports an **empty seam**. The clone reflects to the discarded side and,
+  because the seam-weld map is built strictly from the bisect's reported seam set
+  (§5), **welds nothing** — the result is the kept half plus a fully **disjoint**
+  reflected shell. This is the one configuration where symmetrize *can* produce a
   disconnected copy, and it is the degenerate "nothing to weld" case (contrast
-  §5.1, where a *straddling* mesh always gets a constructed seam).
+  §5.1, where a *straddling* mesh always gets a constructed, reported seam that
+  welds).
+
+  The **boundary-on-plane exception.** The "empty seam, welds nothing" story
+  above holds only when *no* vert touches the plane. If a boundary vert lies
+  **exactly on** `axis = 0` while the body sits on the kept side, the analysis
+  changes — an edge *does* straddle and the bisect *does* cut. At `dist = 0` an
+  exactly-on-plane vert classifies **Negative** for cut purposes (the asymmetric
+  inclusive-negative band; [`BISECT_PLANE.md`](BISECT_PLANE.md) §3, Regime B),
+  while the body verts (strictly positive) classify Positive. The body edges
+  joining the on-plane column to the first interior column therefore run
+  **Negative↔Positive — they straddle**, so the bisect *cuts* them. The crossing
+  parameter is `t = 0` (the on-plane endpoint is already at the plane;
+  [`BISECT_PLANE.md`](BISECT_PLANE.md) §4), so each cut vert is inserted
+  **coincident** with its original on-plane vert: the bisect **duplicates** the
+  on-plane column and reports those fresh coincident cut verts as a **non-empty**
+  seam. The reflect-and-weld then welds the *clones of the reported cut verts*
+  onto those cut verts — but the **original** on-plane column and its coincident
+  cut copies remain **distinct** (the cut split the column in two), so the net
+  result is **two coincident-but-distinct on-plane columns**: the on-plane column
+  **duplicates** rather than welding to a single shared column. Symmetrize does
+  not fall back to mirror's post-reflect distance re-test that would fuse the
+  coincident columns (§5, §8). This boundary-on-plane case is the **exception**
+  to the empty-seam story: the seam here is non-empty and the bisect did cut —
+  the duplication comes from welding cut-copy clones, not from a missing seam.
 
 - **Mesh entirely on the discarded side.** The bisect clears **everything**;
   there is no surviving half to duplicate; the result is an empty mesh. (Choosing
@@ -536,17 +562,86 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
   Pins §4's reflect-and-rewind. Scaffold:
   `symmetrize_winding_pinned_by_normals_on_welded_strip`.
 
-- **On-plane-edge strip, `direction = X` (keep `x > 0`) — documented, not yet
-  scaffolded.** A strip whose left edge lies exactly on `x = 0` and whose body
-  is on `x > 0`, with `direction = X` (keep `x > 0`, the side the body is on).
-  The pre-existing on-plane edge is the seam; no straddling cut is needed. Pins
-  the "kept half has its boundary already on the plane" path — the closest
-  analogue to mirror's headline welded-strip case.
+- **Boundary-on-plane strip, body one-sided, `direction = X` (keep `x > 0`),
+  `dist = 0` — the on-plane column duplicates into two distinct columns.** A
+  strip whose left edge lies exactly on `x = 0` and whose body is entirely on
+  `x > 0`, run with `direction = X` (keep `x > 0`, the side the body is on) and
+  `dist = 0`. This is the §7 **boundary-on-plane exception** to the "mesh
+  entirely on the kept side" path, and its behaviour is the **complement** of —
+  not the same as — the straddle-driven snap-and-weld the core scaffold pins. Despite the body being
+  entirely on `x > 0`, the on-plane left column does *not* stay unwelded for the
+  reason "nothing crossed the plane." At `dist = 0` the on-plane left column
+  classifies **Negative** for cut purposes (the asymmetric inclusive-negative
+  band; [`BISECT_PLANE.md`](BISECT_PLANE.md) §3, Regime B) while the body
+  columns classify Positive, so the body edges from the left column to the first
+  interior column run **Negative↔Positive and straddle**. The bisect therefore
+  **does cut** them — at crossing parameter `t = 0`
+  ([`BISECT_PLANE.md`](BISECT_PLANE.md) §4), inserting cut verts **coincident**
+  with the original on-plane verts, splitting the adjacent faces, and inscribing
+  a degenerate zero-width seam between the two coincident columns. This is
+  exactly `bisect_plane`'s own Regime B "pre-existing on-plane column
+  **duplicates** at `dist = 0`" behaviour ([`BISECT_PLANE.md`](BISECT_PLANE.md)
+  §2.1 / §3). The bisect's **reported seam is therefore NON-empty** — it holds
+  the freshly created coincident cut verts.
+
+  Symmetrize then reflects and welds over that reported seam (§5): the weld map
+  keys the **clones of the reported cut verts** onto those cut verts. But the
+  **original** on-plane column and its coincident **cut copies** remain
+  **distinct** — the cut split the column into two coincident-but-separate
+  columns — so welding the cut copies' clones nets back to **two
+  coincident-but-distinct on-plane columns**, not a single shared one. The
+  on-plane column **duplicates**. For the three-column fixture the **twelve**
+  surviving verts are: the **two coincident-but-distinct on-plane (`x = 0`)
+  columns** — 4 verts, the 2 originals plus the 2 coincident cut copies — and
+  the **reflected body interior** — the surviving kept-half `x = 1` and
+  `x = 2` columns (4 verts) together with their reflected clones at `x = -1`
+  and `x = -2` (4 verts) — 8 verts. (The clones of the cut copies are welded
+  away onto those cut copies and so contribute no surviving verts.) This nets
+  out to two distinct on-plane columns plus the reflected body: 4 + 8 = 12.
+
+  This case is the **sharpest symmetrize-vs-mirror divergence**, but the premise
+  is *cut-and-duplicate*, not *no-cut*. Symmetrize welds only the **dupes of the
+  bisect-reported cut verts** (clone → cut vert), which for a coincident-
+  duplicated column nets back to two distinct columns (**12 V**). Mirror, by
+  contrast, decides its seam by a **post-reflect distance re-test** against
+  `merge_dist` ([`MIRROR.md`](MIRROR.md) §4): that re-test *would* measure the
+  reflected column as zero distance from its original and **fuse the coincident
+  columns into a single shared seam** (**10 V**). Symmetrize performs no such
+  re-test — it keys the weld off the bisect's reported cut set and nothing else
+  (§5), so the coincident columns stay distinct. A parity implementation that
+  "helpfully" falls back to a distance test here (welding the coincident columns
+  the way mirror does, 10 V) **diverges** from BMesh; the on-plane column must
+  duplicate to 12 V. Contrast this with the core straddling scaffold
+  `symmetrize_direction_neg_x_keeps_negative_half` (on `straddling_strip_x`,
+  columns `[-2, -1, 0, 1, 2]`), where a *body* face straddles the plane on both
+  sides: the bisect cuts it, reports the resulting on-plane verts as the seam,
+  and the snap-and-weld fuses the halves — there the two halves *share* the seam.
+  The boundary-on-plane case differs only in that the straddle is the degenerate
+  `t = 0` one, which duplicates the column instead of fusing it.
+
+  > **`dist > 0` is a different case and is not asserted here.** A `dist` large
+  > enough to capture the left column changes the **bisect's** classification:
+  > the column then falls inside the open on-plane band
+  > ([`BISECT_PLANE.md`](BISECT_PLANE.md) §3), so it classifies **OnPlane**, the
+  > spanning edges no longer straddle, and the bisect snaps the column onto the
+  > plane and keeps it **single** (no `t = 0` duplicate) — its clones then weld
+  > onto the snapped originals, fusing to a **single** shared column. That is the
+  > proper contrast to the corrected `dist = 0` cut-and-duplicate result: same
+  > fixture, but the open band swallows the column instead of the inclusive-
+  > negative tie-break splitting it. The verified twelve-vert behaviour above is
+  > the `dist = 0` result; the `dist > 0` single-column behaviour is governed by
+  > §3/§5.1's snap rule and is left for a separate row rather than asserted from
+  > this one.
 
 ### 8.1 Canonical-form coverage note
 
 The topology and symmetry cases are pinned by the standard topology-only
-canonical form. The **winding** axis (via normals) needs
+canonical form. This includes the **boundary-on-plane, `dist = 0`**
+case (§8): its divergence is a **vert-count / incidence** difference — the
+on-plane column duplicates (via the degenerate `t = 0` cut) rather than welding
+to a single shared column — which the topology-only form sees directly, so no
+normal capture is needed to pin it. The **winding** axis
+(via normals) needs
 `CanonicalMesh::from_*_with_normals` **on a welded, multi-face result** — the
 normal axis is reduced up to sign, so the flip is only distinguishable when the
 reflected half is welded to retained, un-rewound survivors (exactly the §4.1
