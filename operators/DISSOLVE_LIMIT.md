@@ -532,32 +532,62 @@ or **flipped corners**. The predicate runs three sub-checks:
 2. **Wire passthrough.** If either incident edge of `v` is wire,
    return `false` (allow the collapse — wire edges have no face
    geometry to invalidate).
-3. **Flat-collinear short-circuit.** If `|cos(corner_angle)| <
-   (1 − ε)` (i.e. the corner is *not* nearly perfectly straight),
-   then for each face incident at the *other* end of `v.e`'s
-   incident-loop (essentially: for every face that touches the
-   to-be-merged corner), if that face has more than 3 corners,
-   run `bm_loop_collapse_is_degenerate(l_pivot)` on the relevant
-   loop. This helper performs three checks:
-   - **Adjacent-corner non-flip.** Each of the two corners
-     adjacent to the collapsed corner must not flip sign — the
-     cross-product sign of `(adj_prev, e0_dir, e_new_dir)` must
-     match `(adj_prev, e0_dir, e1_dir)`. If they differ, the
-     collapse would invert the corner.
-   - **Point-in-triangle.** Compute the triangle formed by the
-     three corners (`prev`, `v`, `next`) projected into the face's
-     dominant 2D axis. For every other vert of the face, check
-     that it is *not* inside this triangle. If any is, the
-     collapse would create a self-intersection.
-   - Returns `true` (degenerate) on any failure.
-4. **Otherwise** (nearly-collinear corner, no 2D test needed):
-   return `false` (allow).
+3. **Flat-collinear short-circuit.** Let `subtended_angle` be the
+   *subtended* angle at `v` — the angle `angle(a − v, b − v)` between
+   the two incident-edge directions, **not** the supplement form
+   (`corner_angle`) the cost function uses. If
+   `|cos(subtended_angle)| ≥ (1 − ε)` the corner is nearly collinear
+   or nearly fully folded (a degenerate ear: subtended ≈ π gives a
+   straight pass-through, subtended ≈ 0 gives a fold/spike where the
+   two edges nearly overlap); the 2D test is skipped and the helper
+   returns `false` (allow) — a degenerate ear has no interior to
+   trap a vertex, so it cannot self-intersect. Otherwise (the common
+   case: subtended comfortably between 0 and π), for every face that
+   touches the to-be-merged corner with more than 3 corners, run
+   `bm_loop_collapse_is_degenerate(l_pivot)` on the loop pivoted at
+   `v`. This helper performs two checks against the **ear triangle**
+   `(prev, v, next)` — the triangle formed by `v` and its two
+   loop-neighbours, which is the area swept up by replacing the two
+   edges through `v` with the single weld edge `prev → next`:
+   - **Adjacent-corner non-flip.** For each of the two ear-adjacent
+     corners (`prev` and `next`) that is *not* itself an edge-pair
+     vert, check that the corner does not change orientation when the
+     weld edge replaces the old corner edge. Concretely, the
+     cross-product sign of the adjacent corner against the old edge
+     direction must match its sign against the new weld-edge
+     direction. A sign change means the collapse would fold that
+     neighbouring corner inside-out → degenerate.
+   - **Point-in-triangle.** Project the ear triangle into the face's
+     dominant 2D axis (relative to `v` for precision) and flip it to
+     a consistent clockwise winding if it came out concave. Then, for
+     every *other* perimeter vert of the face (all verts except `v`,
+     `prev`, and `next`), test whether it lies inside the ear
+     triangle. If any does, welding `prev → next` would trap that
+     vert inside the new triangle — a self-intersection → degenerate.
+   - Returns `true` (degenerate) on the first failure of either
+     check.
+4. **Otherwise** (nearly-collinear corner, or all faces tri / ears
+   clear): return `false` (allow).
+
+The geometric upshot of step 3: the guard fires precisely when the
+candidate vert sits at a corner whose **ear triangle swallows another
+vertex of the same face** (or whose collapse would flip an adjacent
+corner). This is achievable on a single n-gon (n ≥ 5) with one
+*wide-open* corner — small enough corner cost to pass the angle gate
+and be popped — that has a witness vertex sitting inside its ear. The
+witness can be a sharp dent that never passes the angle gate on its own
+(the plain guard-fires case), or — as the reopening case below needs —
+a *second* wide-open corner that is itself a clean candidate but
+happens to sit inside the first corner's ear. See the worked
+"degeneracy guard" cases in §8.
 
 The guard's purpose is to keep the operator's output topologically
 clean. A degenerate vert is *not removed from the heap*; instead its
 cost is set to `COST_INVALID`, and the §6.2 step 5 loop may
-reactivate it later if a neighbouring collapse changes the topology
-enough that the degeneracy is resolved.
+reactivate it later if a *separate* collapse — one for which the
+degenerate vert is a **non-endpoint** of the welded edge (endpoints are
+handled by step 4) — removes whatever was occupying its ear, resolving
+the degeneracy (§8 "degeneracy reopening").
 
 ---
 
@@ -714,6 +744,60 @@ Cases worth calling out:
   determines whether it gets popped — which is permissive,
   letting an "easy" collinear corner collapse even at a
   delimiter.
+
+- **Degeneracy guard fires (single concave n-gon).** Take a
+  single pentagon with one wide-open corner `v0` whose ear
+  triangle `(v_prev, v0, v_next)` contains another vertex `w` of
+  the same face. `v0`'s corner is open enough that its
+  unmodulated cost (it sits on a single face, so `v0.e` is a
+  boundary edge → non-manifold → cost is the §6.1 `corner_angle`,
+  which is small for an open corner) is well below `π/2` and the
+  heap pops it. But the corner is *not* nearly straight, so §6.3
+  step 3 runs the 2D test, finds `w` inside the ear, and returns
+  `true` (degenerate). The collapse is skipped, `v0`'s heap node
+  is set to `COST_INVALID`, and the mesh is unchanged. The
+  distinguishing observation: an otherwise-identical fixture with
+  `w` *lifted out* of the ear collapses `v0` normally — the only
+  difference is whether a vertex occupies the ear, isolating the
+  guard from the angle gate. This is illustrated on a pentagon for
+  brevity; the reopening case below uses an octagon for room.
+
+- **Degeneracy reopening (§6.2 step 5).** Extend the principle of
+  the previous case so the witness `w` can be evicted from `v0`'s
+  ear by a *separate* collapse — one that does **not** touch
+  `v0`'s incident edges. This is what distinguishes step 5 from
+  step 4. After any collapse, the **two endpoints** of the newly
+  welded edge are re-scored unconditionally by step 4 (which can
+  revive a `COST_INVALID` node), while step 5 re-scores only the
+  *other* perimeter verts — the non-endpoints — and only the ones
+  that were `COST_INVALID`. So to land in step 5, `v0` must be a
+  **non-endpoint** of the triggering collapse's weld edge, which
+  rules out collapsing `v0`'s loop-neighbour (that would weld an
+  edge with `v0` as an endpoint, reviving `v0` via step 4, not
+  step 5).
+
+  The clean construction makes the **witness itself** the
+  triggering candidate. Give `w` its own wide-open corner with an
+  empty ear, and position `w` geometrically inside `v0`'s ear but
+  **not adjacent to `v0`** (its loop-neighbours are two other
+  verts, neither of which is `v0`). Two candidate verts: `v0` (the
+  guard-blocked open corner, cheaper cost, pops first) and `w`
+  (the witness, also a clean candidate, more expensive but still
+  below `π/2`). Pop order: `v0` pops first → guard fires (because
+  `w` is in its ear) → demoted to `COST_INVALID`. Then `w` pops →
+  collapses cleanly → `w` vanishes from the polygon, so `v0`'s ear
+  — whose shape is *unchanged* because `v0`'s neighbours were never
+  touched — is now empty. The step-4 re-score touches only the two
+  endpoints of `w`'s weld edge (neither is `v0`); `v0` is reached
+  by the **step-5** loop, which walks the merged face's perimeter,
+  finds `v0` as a non-endpoint that was `COST_INVALID`, and
+  re-evaluates it. `v0` pops again, the guard re-runs against the
+  now-clear ear, and the collapse succeeds. Net: both verts
+  collapse. The contrast: feeding only `v0` (without `w` as a
+  candidate) removes nothing — nothing evicts the witness, so the
+  guard fires permanently. Because `w` is non-adjacent to `v0`,
+  `v0`'s revival cannot be step 4 (which only touches `w`'s
+  weld-edge endpoints) — it is unambiguously step 5.
 
 - **`use_dissolve_boundaries = true` with `angle_limit = 0`.**
   The edge pass still runs (and per the §4 analysis, dissolves
@@ -1099,6 +1183,28 @@ Strong A/B cases to cover (building on the fixtures in
   Without the bit, the cost is `+dot ≈ −1` (low, popped early);
   with the bit, the delimiter check fires and the edge survives.
   Pins the contiguous-check branch of the delimit predicate.
+
+- **Degeneracy guard fires vs clear ear.** A single concave
+  pentagon whose one wide-open corner has another vertex inside
+  its ear triangle: the candidate passes the angle gate but the
+  §6.3 point-in-triangle test rejects the collapse, so the mesh
+  is unchanged. Pair it with a contrast fixture (same corner,
+  witness lifted out of the ear) that collapses normally. The
+  guard's firing is observable through topology alone — no
+  diagnostic hook needed. Pins §6.3.
+
+- **Degeneracy reopening.** A single concave octagon with two
+  open candidate corners: the cheaper one (`A`) is initially
+  guard-blocked because a witness vert `W` sits in its ear, and
+  `W` is *itself* the second candidate (a clean wide-open corner,
+  non-adjacent to `A`). `A` pops first and is demoted; `W` pops
+  and collapses, removing the witness from `A`'s ear without
+  touching `A`'s incident edges; the §6.2 step-5 loop then reopens
+  `A` (a non-endpoint of `W`'s weld edge) and it collapses on its
+  second pop. Feeding both collapses two verts; feeding only the
+  blocked one collapses zero. The non-adjacency of `W` to `A` is
+  what makes the revival step 5 (not step 4 — step 4 only re-scores
+  the weld-edge endpoints). Pins §6.2 step 5.
 
 ---
 
