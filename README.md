@@ -991,6 +991,35 @@ its Euler-operator core:
     confusable sibling and [`POINTMERGE.md`](operators/POINTMERGE.md) as the
     topology cousin whose name it shares.
 
+47. **[`SMOOTH_VERT.md`](operators/SMOOTH_VERT.md)** — the **smooth-vert**
+    operation: BMesh's "Smooth Vertices" relaxation tool. Moves each input
+    vertex toward the **unweighted average of its connected neighbours** (the
+    other endpoint of every incident edge, including wire edges, §3.1), blended
+    from the vert's original position by a `factor` lerp (§3.3). A
+    **position-only** operator in the [`TRANSFORM.md`](operators/TRANSFORM.md)
+    family — `ΔV = ΔE = ΔF = 0`, no Euler operator, normals-recalc only — but,
+    unlike transform's connectivity-blind affine map, its per-vert target
+    *depends on neighbours*. Covers the neighbour-average definition and the
+    per-incident-edge (not per-distinct-neighbour) counting rule (§3.1 / §3.1.1);
+    the **double-buffered snapshot** evaluation that makes the single pass
+    order-independent — every target is computed against the input positions and
+    applied only afterwards (§4), the parity-critical determinism point; the
+    one-pass-per-call contract (§4.1); the per-axis `use_axis_*` write-back gate,
+    where the full 3-D average is always computed but only enabled-axis
+    coordinates are written (§5); the `mirror_clip_*` + `clip_dist`
+    snap-to-`axis=0`-plane guard, keyed on the **original** coordinate and gated
+    by the axis flag at write-back (§6); the no-neighbour stay-put branch keyed
+    on edge count not face count, so a wire-only vert is still smoothed (§3.2);
+    the edge-case taxonomy (isolated / boundary / wire-only verts, unclamped
+    `factor`, all-axes-clear no-op, empty input, §7); and the position-comparison
+    equivalence contract with its customdata-untouched and canonical-form
+    coverage caveats (§8 / §8.1). Cross-links
+    [`TRANSFORM.md`](operators/TRANSFORM.md) as the connectivity-blind
+    position-only sibling and
+    [`RECALC_FACE_NORMALS.md`](operators/RECALC_FACE_NORMALS.md) for the contrast
+    that its flood is manifold-edge-only whereas smooth-vert's neighbour walk
+    counts every incident edge.
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
