@@ -546,11 +546,15 @@ Because the new positions are geometry-dependent, the A/B harness runs the BMesh
 bevel as the oracle and pins the resulting mesh, rather than asserting
 hand-computed coordinates; the count deltas (§2.3) serve as a sanity backstop.
 
-> **No A/B scaffold exists yet.** The runnable self-test scaffold for these
-> cases is blocked on a `bms_bevel` FFI binding, which is not yet present in the
-> standalone FFI crate. The foundational matrix row is therefore at 📝 (guide
-> complete, scaffold pending) rather than 🔬. Landing the FFI shim and the
-> scaffold is the next step for this operator (see §9).
+> **Runnable self-test scaffold landed.** With the `bms_bevel` FFI binding now
+> in place (§9), the foundational case has a runnable self-test scaffold that
+> drives the BMesh bevel on both the oracle and the (stand-in) candidate side
+> and compares canonical forms. It covers the interior closed-fan corner (§6.1,
+> a cube corner → triangular cap) and the boundary open-fan corner (§6.2, a flat
+> grid corner → open chamfer, no cap). Both sides currently run `bms_bevel`;
+> the candidate side is marked with a `STUB` block to be swapped for a
+> `LoopMesh::bevel` call when it lands, promoting the scaffold to a real A/B
+> test. The foundational matrix row is therefore at 🔬.
 
 ---
 
