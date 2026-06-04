@@ -88,7 +88,7 @@ mesh, and the parity comparison ignores them (§8).
 | Parameter | Type | Meaning | Status |
 |---|---|---|---|
 | `offset` | float | How much material the bevel consumes, measured per `offset_type`. The operator is a no-op when `offset <= 0`. | foundational (§4) |
-| `offset_type` | enum | How `offset` is interpreted: `OFFSET` (distance slid back along each adjacent edge), `WIDTH` (the straight-line width of the chamfer face), `DEPTH` (perpendicular distance from the original crease to the new surface), `PERCENT` (a fraction of each adjacent edge's length), `ABSOLUTE` (a fixed distance along the adjacent edge regardless of angle). The foundational case documents `OFFSET` (§4); the other four are §7 stubs. | `OFFSET` foundational (§4); rest ⏸ |
+| `offset_type` | enum | How `offset` is interpreted: `OFFSET` (distance slid back along each adjacent edge), `WIDTH` (the straight-line width of the chamfer face), `DEPTH` (perpendicular distance from the original crease to the new surface), `PERCENT` (a fraction of each adjacent edge's length), `ABSOLUTE` (a fixed distance along the adjacent edge regardless of angle). `OFFSET` is the foundational slide (§4); all five — including how each non-`OFFSET` mode re-measures that slide for single-segment vertex bevel — are documented in §4.3. | foundational (§4 / §4.3) |
 | `segments` | int | Number of faces across the bevel's cross-section. `1` is the foundational single-chamfer case (§3–§6). `≥ 2` produces a rounded multi-face fillet and pulls in the profile-spacing and intersection-patch solver (§7). | `segments == 1` foundational; `≥ 2` ⏸ |
 | `profile` | float | Cross-section shape for `SUPERELLIPSE` profiles, `0..1`: `0.5` is a circular arc, `< 0.5` flattens toward a chamfer, `> 0.5` bulges. Only observable when `segments ≥ 2` (a single segment is a straight chamfer regardless of `profile`). | ⏸ (§7) |
 | `profile_type` | enum | `SUPERELLIPSE` (the analytic family controlled by `profile`) or `CUSTOM` (a user-supplied curve in `custom_profile`). | ⏸ (§7) |
@@ -255,13 +255,13 @@ fn ring_vert_position(v: Vec3, far: Vec3, offset: f32) -> Vec3 {
 
 So `OFFSET` measures the offset as a **distance slid along each adjacent edge**.
 Two adjacent edges that meet at `v` at a wide angle therefore produce a wide
-chamfer face; two that meet at a narrow angle produce a narrow one. (This is
+chamfer face; two that meet at a narrow angle produce a narrow one. This is
 exactly the dimension the other `offset_type` modes re-measure: `WIDTH` solves
 for the slide distance that makes the **chamfer width** equal `offset`, `DEPTH`
 the one that makes the perpendicular depth equal `offset`, `PERCENT` makes the
 slide a fraction of `|A_i − v|`, and `ABSOLUTE` makes it a fixed slide
-independent of angle. Those are §7 stubs; the foundational case is the plain
-slide above.)
+independent of angle. All four are derived from this same §4 slide in §4.3; the
+plain slide above is the `OFFSET` case.
 
 ### 4.1 The offset must be clamped to the edge length
 
@@ -281,6 +281,138 @@ corner: the chamfer is flat and there is no interior cap vertex. (When
 at the corner; when odd, the central segment straddles the corner without one.
 That parity handling is part of the multi-segment §7 stub and does not arise at
 `segments == 1`.)
+
+### 4.3 Measuring the slide from a non-`OFFSET` target (`offset_type`)
+
+§4 places each ring vertex by sliding **a distance `d_i`** along its edge `e_i`
+toward the far endpoint. For `offset_type == OFFSET` that distance is just the
+raw `offset` (`d_i = offset`). The other four `offset_type` modes change
+**nothing** about the surgery — same ring, same cap, same re-stitch — they only
+change *how `d_i` is computed* from the `offset` value and the local corner
+geometry. Each mode interprets `offset` as a different physical quantity and
+solves for the slide distance that realises it. This subsection gives the exact
+per-edge slide for each mode, for the single-segment vertex-bevel regime
+(`affect == VERTICES`, `segments == 1`).
+
+Two quantities of the local corner geometry are needed. For a beveled vertex
+`v` with incident edges `e_0 … e_(n-1)` and far endpoints `A_0 … A_(n-1)`:
+
+- **The inward edge directions** `u_i = normalize(v − A_i)` — each a unit vector
+  pointing from the neighbour back toward `v` along its edge.
+- **The corner axis** `axis = Σ_i u_i` — the (un-normalised) sum of all the
+  inward edge directions. It points roughly "out of the corner" along the
+  average of the incident edges, and it is the reference direction the angle of
+  each edge is measured against. (Its magnitude is irrelevant; only its
+  direction is used, via an angle.) This is deliberately **not** the vertex
+  normal — for a vertex bevel the averaged-edge axis is the geometrically
+  meaningful corner direction, and a stored vertex normal can point somewhere
+  the edges do not.
+
+Let `φ_i` be the angle between the corner axis and edge `e_i`'s inward
+direction:
+
+```rust
+// per incident edge e_i of the beveled vertex v
+let u_i   = (v - far_i).normalize();        // inward along the edge
+let axis  = incident_edges.map(|e| (v - far(e)).normalize()).sum(); // corner axis
+let phi_i = angle_between(axis, u_i);        // 0..π, the edge's half-corner angle
+```
+
+`φ_i` is the per-edge analogue of the corner's *half-angle*, but only loosely:
+it is the angle each edge makes with the **averaged-edge axis**, not with any
+single neighbouring edge. On a *planar* symmetric corner — a 2-edge corner, or
+a corner whose edges are all coplanar — every `φ_i` is equal and is exactly half
+the pairwise opening angle between two adjacent edges, because the axis lies in
+that plane and bisects the opening. That identity does **not** survive going to
+3D. On a non-planar symmetric corner the axis-relative `φ_i` is genuinely
+**larger** than half the pairwise opening, because the axis tilts out of every
+edge pair's plane. The canonical case is the cube corner: all three edges make
+`arccos(1/√3) ≈ 54.74°` with the axis `Σ uᵢ`, yet each pairwise edge opening is
+`90°`, whose half is `45° ≠ 54.74°` (see §8's `offset_type` re-measurement pin,
+which exploits exactly this discrepancy). So treat `φ_i` as the axis-relative
+edge angle the slide formulas below are actually built on — exact as a true
+half-opening only on the planar symmetric case, and merely a well-behaved
+approximation of it otherwise. The two angle-based modes (`WIDTH`, `DEPTH`) use
+`φ_i`; the two length-based modes (`PERCENT`, `ABSOLUTE`) do not.
+
+**`WIDTH` — chamfer-width target.** `offset` is the straight-line **width** of
+the chamfer measured across the corner. The chord between two ring verts that
+each sit a distance `d` from `v` subtends `2·d·sin(half-angle)`, so to make that
+chord equal `offset` the slide must be
+
+```text
+d_i = offset / |2 · sin(φ_i)|
+```
+
+A wide-open corner (`φ_i → π/2`, edges nearly straight through `v`) needs only
+`d_i ≈ offset/2`; a sharp corner (`φ_i → 0`) needs a large slide to span the
+same width, so `d_i` grows without bound as the corner closes. When the
+denominator underflows (a degenerate near-straight or near-zero corner) the
+slide is undefined; clamp to a tiny fraction of `offset` (a hundredth is the
+established fallback) rather than dividing by ~0.
+
+**`DEPTH` — perpendicular-depth target.** `offset` is the perpendicular distance
+from the original corner `v` to the flat chamfer surface. The foot of the
+perpendicular from `v` to the chord lies a distance `d·cos(half-angle)` away, so
+to make that depth equal `offset`,
+
+```text
+d_i = offset / |cos(φ_i)|
+```
+
+Here it is the *near-straight* corner (`φ_i → π/2`) that blows up — sliding back
+along an almost-straight edge barely changes the perpendicular depth — while a
+sharp corner needs only `d_i ≈ offset`. The same near-zero-denominator clamp
+applies.
+
+**`PERCENT` — fraction of incident edge length.** `offset` is a percentage and
+the slide is that fraction of **each incident edge's own length**, measured
+per-edge:
+
+```text
+d_i = |A_i − v| · offset / 100
+```
+
+There is no angle term: a `25`-percent `PERCENT` bevel slides every ring vert a
+quarter of the way along its edge regardless of corner shape, so unequal-length
+incident edges get unequal slides. This is the one mode whose slide is naturally
+**per-edge-length** rather than derived from a single corner target.
+
+**`ABSOLUTE` — fixed slide distance.** `offset` is taken directly as the slide
+distance along each incident edge, independent of both corner angle and edge
+length:
+
+```text
+d_i = offset
+```
+
+For the bare foundational corner this is numerically identical to `OFFSET`
+(`d_i = offset` either way). The two differ in how per-element **bevel-weight**
+scaling composes (the per-vertex/per-edge weight layers, an §7 stub): `OFFSET`
+and the angle modes scale the *target* before solving for the slide, whereas
+`ABSOLUTE` and `PERCENT` apply the weight to the already-resolved per-edge
+slide. At the foundational level (no weights) treat `ABSOLUTE` as "slide exactly
+`offset`, ignoring angle"; it is the mode that guarantees a uniform slide
+distance on every edge even at an irregular junction.
+
+**Per-edge vs per-corner.** `WIDTH` and `DEPTH` derive a per-**edge** slide
+`d_i` from a per-edge angle `φ_i`, but all those angles share the single corner
+axis, so on a symmetric corner they collapse to one common slide. `PERCENT` is
+intrinsically per-edge (it reads each edge's length). `ABSOLUTE` and `OFFSET`
+are the same on every edge by construction. In every mode the result is still
+"one slide distance per incident edge fed into §4", so the ring/cap/re-stitch
+surgery downstream is mode-agnostic.
+
+**Clamping interaction (§4.1).** Whatever `d_i` a mode produces is still subject
+to the §4.1 edge-length guard: a ring vert must not overshoot its far endpoint
+(`d_i < |A_i − v|`). The angle modes make overshoot *easier* to hit — a sharp
+corner under `WIDTH`, or a near-straight corner under `DEPTH`, can demand a
+`d_i` far larger than the edge it rides on — so the foundational contract is the
+same as for `OFFSET`: the placement above is the spec when `d_i` fits, and an
+implementation should guard the degenerate overshoot (the job `clamp_overlap`
+generalises, §7). `PERCENT` with `offset ≤ 100` can never overshoot by
+construction; `PERCENT` with `offset > 100` and any `ABSOLUTE`/angle slide can,
+and is clamped like `OFFSET`.
 
 ---
 
@@ -484,7 +616,10 @@ implementor reading the foundational case knows the boundary of what is pinned.
   (`vmesh_method`).
 - **Offset interpretation (`offset_type` ≠ `OFFSET`).** `WIDTH`, `DEPTH`,
   `PERCENT`, `ABSOLUTE` — each re-measures the slide distance per §4 from a
-  different target quantity.
+  different target quantity. **Documented for the single-segment vertex-bevel
+  regime in §4.3**; the edge-bevel and multi-segment interactions (where the
+  per-side `offset_l`/`offset_r` split and the profile spacing also consume the
+  re-measured slide) remain part of the edge / multi-segment stubs above.
 - **Profile (`profile`, `profile_type`, `custom_profile`).** The cross-section
   shape of a multi-segment bevel: the superellipse family controlled by
   `profile`, or a user-supplied `custom_profile` curve.
@@ -541,20 +676,51 @@ Strong A/B cases for the foundational case (building on
 - **`offset` magnitude.** The same fixture beveled at two offsets, checking the
   ring verts slide proportionally (a position pin, not a topology pin — the
   topology is identical, the positions scale).
+- **`offset_type` re-measurement (§4.3).** The same corner beveled at the same
+  `offset` value under each of the five `offset_type` modes. The topology is
+  identical across all five (same ring, same cap), so this is purely a
+  **position** pin: each mode places the ring verts at a different slide distance
+  per §4.3, and at a non-right-angled corner those distances genuinely differ
+  (`WIDTH`/`DEPTH` scale by the corner half-angle `φ_i`, `PERCENT`/`ABSOLUTE` by
+  edge length / unit slide), so a mode that silently fell back to `OFFSET` lands
+  the ring verts in a different position bucket. The cube corner (a symmetric
+  valence-3 fan) is a good driver: there each edge's axis-relative `φ_i` is
+  `arccos(1/√3) ≈ 54.74°` — the angle between an edge and the 3-way corner axis
+  `Σ uᵢ` of §4.3, **not** the `45°` half of the pairwise `90°` edge opening — so
+  `WIDTH` slides by `offset / (2·sin φ_i) ≈ 0.612·offset` and `DEPTH` by
+  `offset / cos φ_i ≈ 1.73·offset`, each a recognisable factor away from
+  `OFFSET`'s `offset`. `PERCENT` differs by the percent-of-edge-length
+  conversion (`d_i = |Aᵢ − v|·offset/100`): at the unit-edge cube corner the
+  edge length is `1.0` and contributes no scaling, so the divergence from
+  `OFFSET` is dominated by the `/100` factor (`OFFSET` `d = 0.3` vs `PERCENT`
+  `d = 0.003` for `offset = 0.3`). The four non-`OFFSET` modes thus each produce
+  a distinct, checkable ring-vert position. (As §4.3 hedges, `φ_i` is only an
+  approximation of the true edge half-opening, exact only on a symmetric planar
+  2-edge corner, so these factors are illustrative; the harness pins the numeric
+  divergence against the oracle, not against any hand-computed factor.)
 
 Because the new positions are geometry-dependent, the A/B harness runs the BMesh
 bevel as the oracle and pins the resulting mesh, rather than asserting
 hand-computed coordinates; the count deltas (§2.3) serve as a sanity backstop.
 
-> **Runnable self-test scaffold landed.** With the `bms_bevel` FFI binding now
-> in place (§9), the foundational case has a runnable self-test scaffold that
-> drives the BMesh bevel on both the oracle and the (stand-in) candidate side
-> and compares canonical forms. It covers the interior closed-fan corner (§6.1,
-> a cube corner → triangular cap) and the boundary open-fan corner (§6.2, a flat
-> grid corner → open chamfer, no cap). Both sides currently run `bms_bevel`;
-> the candidate side is marked with a `STUB` block to be swapped for a
-> `LoopMesh::bevel` call when it lands, promoting the scaffold to a real A/B
-> test. The foundational matrix row is therefore at 🔬.
+> **Foundational A/B tests landed (✅).** The foundational single-segment
+> vertex bevel (`offset_type == OFFSET`) is implemented in `LoopMesh::bevel` and
+> A/B-pinned against `bms_bevel`: the interior closed-fan corner (§6.1, cube
+> corner → triangular cap), the boundary open-fan corner (§6.2, flat grid corner
+> → open chamfer, no cap), and two non-adjacent interior corners in one call are
+> real, un-stubbed A/B tests comparing canonical topology + position.
+>
+> **`offset_type` ≠ `OFFSET` self-test scaffolds landed (🔬).** The four
+> non-`OFFSET` measurement modes of §4.3 have runnable self-test scaffolds that
+> drive `bms_bevel` on both the oracle and the (stand-in) candidate side at the
+> same cube corner, comparing canonical forms. Each mode's candidate side is
+> marked with a `STUB` block to be swapped for a `LoopMesh::bevel` call carrying
+> the chosen `offset_type` when the loopmesh side lands. A companion
+> *contrast* assertion pins that `WIDTH`, `DEPTH`, and `PERCENT` produce a
+> ring-vert geometry that genuinely **differs** from `OFFSET` at the same
+> `offset` (so a future regression that ignores `offset_type` is caught), while
+> `ABSOLUTE` is pinned to **coincide** with `OFFSET` at the foundational
+> (no-weights) level per §4.3.
 
 ---
 
