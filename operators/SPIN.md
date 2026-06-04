@@ -52,7 +52,7 @@ The operator emits a single output slot:
 
 | Output | Type | Contents |
 |---|---|---|
-| `geom_last.out` | mixed element set | The geometry produced by (or surviving from) the **final** step — the "leading edge" of the sweep. For an extrude sweep this is the last extruded ring (the rim a caller would select to continue sweeping or to cap). For a duplicate sweep it is the last duplicated copy. **Exception — the full-revolution merge:** when `use_merge` welds the closing ring back onto the seam, the slot is *not* re-written by the merge step and is left holding the **penultimate** extruded ring (one ring-worth of geometry, intact), not the welded seam and not an empty set (§5.5). |
+| `geom_last.out` | mixed element set | The geometry produced by (or surviving from) the **final** step — the "leading edge" of the sweep. For an extrude sweep this is the last extruded ring (the rim a caller would select to continue sweeping or to cap). For a duplicate sweep it is the last duplicated copy. The slot is **seeded with a copy of the input `geom`** before the loop and overwritten by each ordinary step, so its post-return contents depend on whether — and how — the loop ran. **Exception — the full-revolution merge:** when `use_merge` welds the closing ring back onto the seam, the slot is *not* re-written by the merge step and is left holding the **penultimate** extruded ring (one ring-worth of geometry, intact), not the welded seam and not an empty set (§5.5). **Exception — `steps = 0` / empty `geom`:** when the loop never overwrites the seed (zero steps, or an empty selection with nothing to emit), the slot is left holding the **seeded copy of the input `geom`** — the input set passed straight back, which is empty for an empty selection and the input profile itself for `steps = 0` (§7). |
 
 Note what is *not* in the output: spin does not return the whole swept
 surface, only its leading edge. A caller wanting every emitted element must
@@ -657,18 +657,47 @@ and winding/incidence compared exactly.
   with the original, so a positional weld would mis-pair; pinning a
   `dvec + use_merge` full revolution catches an identity-vs-position merge bug.
 
-- **`angle = 0` or `steps = 0`.** Degenerate sweep. With `steps = 0` the loop
-  never runs and the output is empty (the profile is untouched). With
-  `angle = 0` and `steps > 0`, every step rotates by zero, so an extrude sweep
-  stacks `steps` coincident rings (degenerate walls) and a duplicate sweep
-  makes `steps` coincident copies of the profile. Well-defined but rarely
-  useful; worth a small pin so the zero-angle arithmetic doesn't trip on a
-  divide or a normalise-zero.
+- **`steps = 0`.** Degenerate sweep with no steps. The per-step loop never
+  runs, so the mesh is left **exactly untouched** — no new geometry, the
+  profile unchanged. The returned `geom_last.out` is *not* empty, however: the
+  slot is seeded with a verbatim copy of the input `geom` **before** the loop
+  (§4.4 seeds `geom_last` with `p.geom.clone()`), and with zero steps nothing
+  ever overwrites that seed. So `geom_last.out` passes the **input profile
+  set straight back** — for a single-edge profile handed in as one `geom`
+  element the returned count is `1` (that input edge); for a face profile it
+  is the input face; and so on. The count is therefore the size of the input
+  `geom` *buffer as supplied*, not a swept ring and not zero. Worth a small
+  pin so the zero-step short-circuit returns the seeded pass-through rather
+  than clearing or re-deriving the slot.
+
+- **`angle = 0`, `steps > 0`.** Degenerate-angle sweep. Every step's rotation
+  is by `angle / steps = 0` — a well-defined identity rotation, so the
+  arithmetic must not trip on a divide-by-`steps` (guarded because
+  `steps > 0`) or a normalise-zero. An extrude sweep still runs the full
+  loop: it emits `steps` rings, but each is rotated by the zero delta and so
+  lands **coincident** with the profile and with every other ring. The result
+  is a connected extrude band folded flat onto the profile — `steps`
+  position-coincident rings joined by zero-length wall edges and zero-area
+  wall quads. A duplicate sweep likewise makes `steps` coincident copies of
+  the profile. Because the rings *are* still genuine rings, `geom_last.out`
+  holds the last (coincident) ring and its count is one profile-shaped ring's
+  `V + E + F` — for the headline edge profile that is `2 + 1 + 0 = 3`, the
+  same leading-edge count any ordinary step would report (the rings being
+  coincident does not shrink the slot). Pin the coincident-vert topology via
+  a canonical form that disambiguates stacked same-position verts by
+  incidence (the connectivity-colour tie-break of
+  [`MESH_COMPARISON.md`](../MESH_COMPARISON.md)), since position alone cannot
+  separate the stacked rings.
 
 - **Negative `angle`.** Sweeps the other way around the axis. Pins that the
   winding stays consistent (the surface is the mirror sweep, not an
-  inside-out one) — the sign flows through the per-step matrices, not through
-  the winding flags.
+  inside-out one) — the sign flows through the per-step matrices (§4.1),
+  **not** through the winding flags. A `-θ` sweep is the `+θ` sweep reflected
+  across the axis: same element counts, same one-ring `geom_last.out`, the
+  band traced on the opposite side with the *same* consistent facing. An A/B
+  pin should capture per-face normals (the normals-aware canonical form) so
+  the "consistent, not inside-out" half of the contract is observable, not
+  just the topology.
 
 - **Axis not through the profile's plane / oblique axis.** The profile need
   not lie in a plane containing the axis; an oblique sweep traces a more
@@ -676,8 +705,15 @@ and winding/incidence compared exactly.
   edge is parallel-offset from the axis). Pins that `cent`/`axis` are honoured
   as a general line, not assumed to lie in the profile.
 
-- **Empty `geom`.** No profile. The operator does nothing; `geom_last.out` is
-  empty.
+- **Empty `geom`.** No profile to sweep. The operator does nothing: the mesh
+  is left intact and `geom_last.out` is empty (count `0`). This falls out of
+  the same seed-then-pass-through path as `steps = 0` — the slot is seeded
+  with a copy of the (empty) input `geom`, and whether or not the loop runs,
+  there is no profile geometry to extrude or duplicate, so nothing is emitted
+  and the seeded-empty slot is returned unchanged. Pin that an empty selection
+  short-circuits cleanly (no spurious geometry, no panic on an empty step
+  loop) on a *non-empty* mesh, so the no-op leaving the rest of the mesh
+  untouched is also observable.
 
 ---
 
