@@ -52,7 +52,7 @@ The operator emits a single output slot:
 
 | Output | Type | Contents |
 |---|---|---|
-| `geom_last.out` | mixed element set | The geometry produced by (or surviving from) the **final** step — the "leading edge" of the sweep. For an extrude sweep this is the last extruded ring (the rim a caller would select to continue sweeping or to cap). For a duplicate sweep it is the last duplicated copy. After a 360° merge it is the merged-and-pruned final ring (§5.4). |
+| `geom_last.out` | mixed element set | The geometry produced by (or surviving from) the **final** step — the "leading edge" of the sweep. For an extrude sweep this is the last extruded ring (the rim a caller would select to continue sweeping or to cap). For a duplicate sweep it is the last duplicated copy. **Exception — the full-revolution merge:** when `use_merge` welds the closing ring back onto the seam, the slot is *not* re-written by the merge step and is left holding the **penultimate** extruded ring (one ring-worth of geometry, intact), not the welded seam and not an empty set (§5.5). |
 
 Note what is *not* in the output: spin does not return the whole swept
 surface, only its leading edge. A caller wanting every emitted element must
@@ -291,6 +291,10 @@ fn spin(mesh: &mut Mesh, p: SpinParams) -> Vec<ElemRef> {
 
     // The running "leading ring" — starts as the profile, advances each step.
     let mut leading: Vec<ElemRef> = p.geom.clone();
+    // The *returned* slot — seeded with the profile, then re-written by each
+    // NON-merge step only. The merge step deliberately leaves it untouched, so
+    // after a full-revolution merge it stays at the penultimate ring (§5.5).
+    let mut geom_last: Vec<ElemRef> = p.geom.clone();
 
     if do_merge {
         record_original_vert_identities(mesh);   // §5.3
@@ -302,6 +306,11 @@ fn spin(mesh: &mut Mesh, p: SpinParams) -> Vec<ElemRef> {
 
         let new_geom: Vec<ElemRef>;
         let step_matrix: Mat3;
+
+        // Whether this step re-writes the returned slot. Every step does,
+        // EXCEPT the final merge step, which welds its ring away and leaves
+        // geom_last frozen at the prior (penultimate) ring (§5.5).
+        let mut writes_geom_last = true;
 
         if p.use_duplicate {
             // §3.2 — clone the *original* profile, rotate by the TOTAL angle.
@@ -328,29 +337,41 @@ fn spin(mesh: &mut Mesh, p: SpinParams) -> Vec<ElemRef> {
                 rotate(mesh, &new_geom, p.cent, step_matrix, p.space);
             } else {
                 // §5 — the final ring is *not* rotated into the seam; it is
-                // welded back onto the originals instead.
+                // welded back onto the originals instead. The weld runs on the
+                // extrude's OWN output list (a scratch set), and the slot spin
+                // returns is deliberately not re-written here (§5.4, §5.5).
                 step_matrix = Mat3::IDENTITY;
                 weld_final_ring_onto_originals(mesh, &mut new_geom);  // §5.3-§5.4
+                writes_geom_last = false;
             }
         }
 
         if use_dvec {
-            // §4.3 — translate by dvec in the step's rotated frame.
+            // §4.3 — translate by dvec in the step's rotated frame. Note this
+            // acts on whatever geom_last currently names; on the merge step
+            // that is still the penultimate ring (the slot wasn't re-written).
             let effective = step_matrix * p.dvec;
-            translate(mesh, &new_geom, effective, p.space);
+            translate(mesh, &geom_last, effective, p.space);
         }
 
-        leading = new_geom;   // thread output into next step's input
+        if writes_geom_last {
+            geom_last = new_geom.clone();  // re-write the returned slot (non-merge only)
+        }
+        leading = new_geom;                // thread output into next step's input
     }
 
-    leading   // == geom_last.out (§1)
+    geom_last   // == geom_last.out (§1, §5.5)
 }
 ```
 
 The two branches (`use_duplicate`) share the angle bookkeeping and the `dvec`
 post-step but otherwise touch disjoint primitives — duplicate+rotate vs.
 extrude+rotate+(optional weld). The loop's invariant is that, on entry to step
-`k`, `leading` names the geometry sitting at `cumulative(k-1)`.
+`k`, `leading` names the geometry sitting at `cumulative(k-1)`. Note the two
+buffers `leading` and `geom_last`: `leading` always advances to the just-built
+ring (it feeds the next extrude), whereas `geom_last` — the returned slot — is
+skipped on the merge step so it lags one ring behind. They coincide on every
+step except the final merging one, which is the whole subtlety of §5.5.
 
 ---
 
@@ -416,34 +437,87 @@ one.
 
 ### 5.4 The three-stage weld
 
-The final stage processes the final ring's `geom.out` in three passes, by
+The final stage processes the final ring's geometry in three passes, by
 element kind, to fuse it onto the originals without leaving orphans or
-duplicate faces:
+duplicate faces. The passes work on a **local working set** — the final
+extrude step's own output list — not on the slot spin will ultimately
+return; that distinction is the crux of the leading-edge contract below
+and in §5.5.
 
 1. **Verts.** For each final-ring vert, splice it onto its identified original
-   vert (vert-splice: move every use of the final vert onto the original, then
-   kill the final vert). After this pass the final ring shares the originals'
-   verts. Remove the spliced verts from the working `geom.out` set.
+   vert (vert-splice via `BM_vert_splice`: move every use of the final vert
+   onto the original, then kill the final vert). After this pass the final
+   ring shares the originals' verts. Remove the spliced verts from the working
+   set.
 2. **Edges.** For each remaining final-ring edge, find a coincident original
    edge (an edge between the same two — now-shared — endpoints). If one exists,
-   splice the final edge onto it (edge-splice: merge radial cycles, kill the
-   duplicate edge) and drop it from the set. Edges with no coincident partner
-   stay.
+   splice the final edge onto it (edge-splice via `BM_edge_splice`: merge
+   radial cycles, kill the duplicate edge) and drop it from the working set.
+   Edges with no coincident partner stay.
 3. **Faces.** For each remaining final-ring face, check whether an identical
    face (same corner ring) already exists; if so, kill the now-duplicate
-   final face and drop it from the set. This culls the degenerate last-wall
-   duplicates that the vert/edge splices left behind.
+   final face and drop it from the working set. This culls the degenerate
+   last-wall duplicates that the vert/edge splices left behind.
 
-The surviving `geom.out` after these three passes — the elements that had no
-original to fuse onto — is what spin returns as `geom_last.out` (§1). For a
-clean full-revolution sweep with a profile that closes, this is typically
-empty or just the merged ring; the exact surviving set is mode- and
-profile-dependent and is the thing an A/B test compares.
+After these three passes the doubled seam is gone: the final ring's verts and
+edges have been fused onto the originals and its duplicate wall faces killed,
+so the local working set has shrunk to (in the clean case) the empty
+"nothing left to fuse" remainder. **That emptied working set is *not* what spin
+returns.** It is a scratch list belonging to the final extrude sub-operator,
+which the merge step mutates in place and then discards when that sub-operator
+is torn down. The leading edge spin actually returns is determined separately —
+see §5.5.
 
 This three-stage weld is structurally the same merge engine
 [`WELD_VERTS.md`](WELD_VERTS.md) and [`REMOVE_DOUBLES.md`](REMOVE_DOUBLES.md)
 describe (vert-splice, then duplicate-edge/face culling) — spin differs only
 in that it pairs by carried identity (§5.3) rather than by proximity.
+
+### 5.5 What `geom_last.out` holds after a full-revolution merge
+
+The returned leading-edge slot (§1) and the merge step's local working set
+(§5.4) are two different lists, and conflating them is the easy mistake. Tracing
+the slot bookkeeping makes the contract concrete.
+
+Spin maintains its returned `geom_last.out` slot by **overwriting it at the end
+of every *non-merge* step** with that step's freshly emitted ring (the loop in
+§4.4 copies the extrude's output into `geom_last.out` after each ordinary step).
+The final, merging step takes the *other* branch: it runs the weld on the
+extrude's local output list and never copies anything back into `geom_last.out`.
+So the returned slot is frozen at whatever the **previous** step wrote — the ring
+emitted at step `steps − 1`, the **penultimate** extruded ring.
+
+Concretely, for the headline edge profile (`V = 2`, `E = 1`) spun a full
+revolution with `steps ≥ 3` and `use_merge = true`:
+
+```
+   geom_last.out after the operator returns
+   ───────────────────────────────────────
+   the penultimate ring (the ring emitted at step steps-1):
+       2 verts  +  1 edge   =  3 elements
+```
+
+These three elements are genuine survivors: the weld at the last step only
+touches the *last* ring (splicing it onto the originals) and the original seam
+geometry — it never disturbs the penultimate ring, which remains a normal
+interior ring of the now-closed tube. So `geom_last.out` names a real, intact
+ring one step back from the seam, **not** the empty post-fuse remainder and
+**not** (despite the matching count) the merged-onto seam originals.
+
+The element *count* is the tell that distinguishes a faithful port from one that
+returns the emptied working set: a merged headline sweep must report **3**
+leading-edge elements (the penultimate ring's `V + E`), not `0`. More generally
+the returned count after a full-revolution merge is one penultimate ring's
+worth — `V` verts plus `E` edges plus `F` faces of the profile — exactly the
+ring-sized output any ordinary (non-final) step would have produced, because
+that is literally the list left in the slot from the step before the merge. The
+surviving set is therefore profile-shaped and predictable, and is the thing an
+A/B test compares (§6.2, §6.4).
+
+The duplicate-mode and partial-sweep (no-merge) paths do not hit this branch:
+their `geom_last.out` is overwritten on every step including the last (§4.4), so
+it holds the genuine final ring/copy as §1 describes. Only the full-revolution
+extrude-merge path leaves the slot pointing one ring back.
 
 ---
 
@@ -489,8 +563,11 @@ its `E` edges, and the last wall band's `B` duplicate faces are fused away. So
 relative to the no-merge count, the merge subtracts roughly one ring's worth of
 verts/edges and the last band's duplicate faces, closing the `steps` bands
 into a seamless cycle of `steps` bands with no doubled seam. The exact surviving
-counts are what §5.4's three passes produce and are the A/B comparison target —
-they are profile-dependent and best pinned by example rather than formula.
+*whole-mesh* counts are what §5.4's three passes produce and are the A/B
+comparison target — they are profile-dependent and best pinned by example
+rather than formula. (The separately-returned `geom_last.out` slot is *not* the
+weld remainder; after a full-revolution merge it holds the penultimate ring —
+§5.5, §6.4.)
 
 ### 6.3 Duplicate mode
 
@@ -503,11 +580,16 @@ angular positions of the profile in total.
 
 ### 6.4 The `geom_last.out` contract is the leading edge only
 
-In all modes the returned slot is just the final step's geometry (§1), *not*
-the whole swept surface. The count of `geom_last.out` is one ring's worth (the
-last duplicate/extrude) before merge, and the merge-survivor set after. A test
-that wants to compare the *whole* result compares the full canonical mesh, not
-the returned slot.
+In all modes the returned slot is one ring's worth of geometry (§1), *not* the
+whole swept surface. For a duplicate sweep, a partial sweep, and a no-merge full
+sweep it is the **last** ring/copy emitted. For a full-revolution merge it is
+the **penultimate** ring — the merge step welds the last ring away and never
+re-writes the slot, so it stays at the ring the prior step left there (§5.5).
+Either way the count is one profile-shaped ring (`V` verts + `E` edges + `F`
+faces of the profile); it is never the empty post-fuse remainder. A test that
+wants to compare the *whole* result compares the full canonical mesh, not the
+returned slot — but the returned *count* still pins this leading-edge contract
+and must read one ring's worth, not zero, after a merge.
 
 ---
 
@@ -531,7 +613,10 @@ and winding/incidence compared exactly.
   `use_merge = true`).** The closed tube. Pins the §5 merge: the final ring
   must fuse onto the original, the doubled seam must vanish, and the result is
   a clean eight-quad ring with no coincident verts/edges/faces. The
-  load-bearing merge test.
+  load-bearing merge test. Also pins the §5.5 leading-edge contract: the
+  returned `geom_last.out` must hold the **penultimate** ring (here `2` verts
+  + `1` edge = `3` elements), not the empty post-fuse remainder — a port that
+  returns the emptied weld working set reports `0` and fails this count.
 
 - **Edge profile, full revolution, merge off.** The doubled-seam contrast
   (§5.1): same input as above but `use_merge = false`, so the final ring is a
@@ -610,8 +695,9 @@ profile, the post-spin meshes are **isomorphic per
   are observable; the order in which the operator created the elements is not
   — canonicalise per [`MESH_COMPARISON.md`](../MESH_COMPARISON.md));
 - the exact contents of `geom_last.out`'s *ordering* (the set of surviving
-  leading-edge elements is part of the contract; their order in the slot is
-  not).
+  leading-edge elements is part of the contract — and after a full-revolution
+  merge that set is the penultimate ring, §5.5, not the weld remainder; their
+  order in the slot is not observable).
 
 What *is* part of the contract and must match exactly: the topology (incidence)
 of the whole swept surface, the consistent winding across all bands (§4.2),
