@@ -1054,7 +1054,32 @@ its Euler-operator core:
     [`REMOVE_DOUBLES.md`](operators/REMOVE_DOUBLES.md) (the merge engine the
     360° weld reuses).
 
-Further per-operator chapters (bevel, ...) will land here
+49. **[`BEVEL.md`](operators/BEVEL.md)** — the **bevel** operation: round off
+    a sharp edge or a pointed corner into a multi-faceted transition. The
+    largest, most geometry-heavy operator in the kernel — a topological surgery
+    (build a ring of offset verts and a cap/strip of new faces) wrapped around a
+    numeric placement solver. This chapter is a **bounded start**: it pins the
+    operator's purpose and the **complete** parameter / slot surface (§1, every
+    BMOP slot — `offset`/`offset_type`, `segments`, `profile`/`profile_type`/
+    `custom_profile`, `affect`, `clamp_overlap`, `material`, `loop_slide`,
+    `mark_seam`/`mark_sharp`, `harden_normals`, `face_strength_mode`,
+    `miter_inner`/`miter_outer`/`spread`, `vmesh_method`, and the
+    `verts.out`/`edges.out`/`faces.out` buffers), and documents the
+    **foundational single-segment vertex bevel** to implementable depth: ring
+    placement along incident edges (§4), ring + cap construction and cap winding
+    (§5), and the incident-face re-stitch for the interior closed-fan and
+    boundary open-fan cases (§6). Edge bevel, multi-segment fillets, the profile
+    curve, miters, overlap clamping, and flag/normal/material propagation are
+    listed as **documented-as-future stubs** (§7), each a parity row still at ⏸.
+    Records the count deltas + A/B taxonomy (§8) and the `bms_bevel` FFI shape a
+    future scaffold needs (§9, the binding is not yet present). Cross-links
+    [`INSET.md`](operators/INSET.md) (the closest corner-cut-and-ribbon cousin),
+    [`POKE.md`](operators/POKE.md) (the face-centre-fan dual), and
+    [`CREATE_VERT.md`](operators/CREATE_VERT.md) /
+    [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8 (the constructive
+    primitives it stands on — bevel adds no new Euler operator).
+
+Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
 ## License
