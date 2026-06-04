@@ -715,6 +715,100 @@ composes the resample hook.
 A future loopmesh that grows a multiresolution feature would re-open this as a
 genuine work item; until then it is correctly tracked as triaged-excluded.
 
+### 10.3 Shape-key coordinate layers — an out-of-scope special case
+
+A second family of vertex-domain layers sits outside the topological-kernel
+scope for the same reasons as the multires grids of §10.2: the **shape-key
+coordinate layers**.
+
+#### What they are
+
+A *shape key* (a "morph target" in the wider modelling vocabulary) is a stored
+alternate set of vertex positions for the whole mesh — a named snapshot of where
+the verts would sit if that key were fully active. A mesh can carry several shape
+keys at once, and the editor blends between them by a per-key weight to animate
+deformation (a smile, a clenched fist, a flexed muscle) without changing the
+underlying topology. Each shape key contributes **one coordinate per vertex**;
+with several keys present, every vertex carries a small fixed-length array of
+alternate coordinates riding alongside its base position.
+
+Inside the radial-edge mesh these alternate coordinates are stored as
+**vertex-domain coordinate layers** — one layer per key, each holding a 3D
+position per vertex, addressed through the ordinary custom-data offset mechanism
+(§9) rather than through any dedicated topology pointer. They are not part of the
+radial-edge topology, and they are not one of the scalar/vector corner-attribute
+kinds that operators blend through the §10/§10.1 interpolation machinery; they
+are a *parallel position layer set*, semantically "the base position, in some
+other pose."
+
+#### The `use_shapekey` operator flag
+
+The pose-affecting operators in the transform family — the matrix transform and
+its restrictions (translate, rotate, scale), and the reflection-based mirror and
+symmetrize — expose a boolean `use_shapekey` slot. The base behaviour of each of
+these operators is to rewrite **only** the base position of every input vertex
+(apply the matrix / offset / reflection to that vertex's stored coordinate). When
+`use_shapekey` is set,
+the operator additionally walks each input vertex's array of shape-key
+coordinates and applies the *same* transform to each one, so that the alternate
+poses move rigidly with the base pose instead of being left behind in the old
+frame.
+
+This is the operator's *entire* extra behaviour under the flag. Crucially:
+
+- It changes **no topology** — no element is created, destroyed, merged, or
+  re-wound by the flag.
+- It does **not** touch the base position layer any differently — the base
+  coordinate is written identically whether the flag is set or clear.
+- It writes **only** the shape-key coordinate layers, and only when the mesh
+  actually carries them. On a mesh with no shape keys — the overwhelmingly common
+  case, and the *only* case the parity harness can construct — the flag's extra
+  work iterates over an empty layer set and does nothing. It is, in effect, dead
+  code on a mesh that was never given shape keys.
+
+#### Why it sits outside the topological-kernel parity scope
+
+The same two properties that excluded the multires grids in §10.2 apply here, and
+make the flag invisible to the A/B comparison:
+
+1. **It is editor/animation-specific data, not core mesh-kernel semantics.**
+   Shape keys are deformation morph targets for a higher-level animation feature,
+   riding along on the vertex domain. The topological kernel — the elements, the
+   three cycles, the Euler operators, and the ordinary attribute blends — is
+   fully defined and fully testable without ever allocating a shape-key layer.
+   The project's scope rule places exactly this kind of "genuinely
+   editor-specific and not part of mesh-kernel semantics" feature in the
+   explicitly-excluded bucket, alongside the multires grids of §10.2.
+
+2. **It is invisible to the canonical A/B comparison.** Mesh equivalence is
+   judged by isomorphism over topology plus the *modelled* attribute kinds: the
+   isomorphism basis is [`MESH_COMPARISON.md`](MESH_COMPARISON.md), and the
+   captured attribute kinds — positions (the base position only), normals up to
+   sign (§11), and the float/int/colour/2-3-vector custom-data layers — are the
+   canonical-form axes enumerated on the §9 side. The shape-key coordinate
+   layers are **not** one of the captured kinds: there is no alternate-pose axis
+   in the canonical form, and no fixture builder can even create a shape-key
+   layer. Two meshes that differ *only* in their shape-key coordinates are
+   canonically equal, and a mesh with no shape keys is unaffected by the flag
+   regardless of whether the flag's extra pass is implemented.
+
+The consequence for an implementor: honouring or skipping `use_shapekey` is a
+**by-design exclusion, not a parity gap**. With the flag clear, the operators
+write only the base positions; with it set on a mesh that has no shape keys, the
+extra pass is a no-op. Either way the result is canonically identical to BMesh's
+on every mesh the parity gate can build — the base-mesh topology and every
+modelled attribute match with the flag set or clear, so no scaffold can or need
+gate the behaviour today. This mirrors the multires precedent in §10.2 and the
+recalculate-face-normals caveat the parity dashboard already carries: a feature
+whose only output is editor-specific data the comparison cannot observe is
+correctly tracked as triaged-excluded.
+
+A future loopmesh that grows a shape-key (morph-target) model would re-open this
+as a genuine work item — the transform-family operators would then forward the
+same matrix/offset/reflection to the alternate-pose layers, exactly as the flag
+describes — but until that model exists there is nothing for the flag to move and
+nothing the comparison can observe.
+
 ---
 
 ## 11. Derived and cached data: normals and tessellation
