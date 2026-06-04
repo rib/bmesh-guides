@@ -94,7 +94,7 @@ mesh, and the parity comparison ignores them (§8).
 | `profile_type` | enum | `SUPERELLIPSE` (the analytic family controlled by `profile`) or `CUSTOM` (a user-supplied curve in `custom_profile`). | ⏸ (§7) |
 | `custom_profile` | pointer | The user-defined profile curve, consulted when `profile_type == CUSTOM`. | ⏸ (§7) |
 | `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` ⏸ (§7) |
-| `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | ⏸ (§7) |
+| `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§7) |
 | `material` | int | Material index assigned to the new bevel faces; `-1` means "inherit from an adjacent original face". | ⏸ (§7) |
 | `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | ⏸ (§7) |
 | `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | ⏸ (§7) |
@@ -269,9 +269,11 @@ A ring vertex slid `offset` along `e_i` must not overshoot the far endpoint
 `A_i`; if `offset >= |A_i − v|` the ring vertex would land beyond the neighbour,
 inverting the edge. The foundational case assumes `offset` is small enough to
 fit on every incident edge (the caller's responsibility, or the job of the
-`clamp_overlap` parameter, §7). An implementation should still guard against
+`clamp_overlap` parameter, §4.4). An implementation should still guard against
 the degenerate overshoot, but the placement contract above is the spec when the
-offset fits.
+offset fits. The relationship between this per-edge guard and `clamp_overlap`'s
+global collision clamp is pinned down in §4.4.1: this guard is the single-ended,
+per-edge *subset* of what `clamp_overlap` guarantees.
 
 ### 4.2 The cap-vertex (segment count and parity)
 
@@ -410,9 +412,165 @@ corner under `WIDTH`, or a near-straight corner under `DEPTH`, can demand a
 `d_i` far larger than the edge it rides on — so the foundational contract is the
 same as for `OFFSET`: the placement above is the spec when `d_i` fits, and an
 implementation should guard the degenerate overshoot (the job `clamp_overlap`
-generalises, §7). `PERCENT` with `offset ≤ 100` can never overshoot by
+generalises, §4.4). `PERCENT` with `offset ≤ 100` can never overshoot by
 construction; `PERCENT` with `offset > 100` and any `ABSOLUTE`/angle slide can,
 and is clamped like `OFFSET`.
+
+### 4.4 `clamp_overlap` — limiting the offset so bevels never collide
+
+`clamp_overlap` is a **global pre-pass on the slide distances**, run once before
+any surgery, that reduces the *effective* offset just far enough that no ring
+vert ever slides past a collision point on its edge. It changes nothing about
+the ring/cap/re-stitch topology (§5–§6) and nothing about how each mode
+*measures* its slide (§4.3) — it only scales the resolved offset down. When
+`clamp_overlap == false` the offset is taken at face value and a too-large offset
+is left to the per-edge degeneracy guard (§4.1) to keep from inverting an edge;
+when `clamp_overlap == true` the offset is first reduced so that even the
+degenerate case never arises, the whole bevel shrinking uniformly to fit.
+
+#### 4.4.1 Relationship to the §4.1 overshoot guard
+
+§4.1 and `clamp_overlap` address overlapping failure modes but are **not** the
+same mechanism:
+
+- **§4.1 is a per-edge, single-ended floor on degeneracy.** It is the local
+  guard that keeps *one* ring vert from sliding past *its own* edge's far
+  endpoint (`d_i < |A_i − v|`). It fires per edge, clamps only that edge's slide,
+  and exists even when `clamp_overlap == false` — it is the minimum any
+  implementation must do to avoid producing an inverted edge. It says nothing
+  about a *second* bevel approaching from the far end of the same edge, nor about
+  two ring verts of the same face crossing each other.
+- **`clamp_overlap` is a global, two-ended, collision-aware reduction.** It
+  computes, for every beveled edge, the offset value at which a collision would
+  *first* occur — accounting for a second beveled vertex sliding in from the
+  **other** end of that edge — takes the **minimum across all beveled verts and
+  edges**, and if that minimum is smaller than the requested offset, scales
+  **every** beveled vertex's slide down by the same factor. The result is one
+  uniformly-smaller bevel, not a patchwork of per-edge clamps.
+
+So §4.1's guard is a **subset** of what `clamp_overlap` guarantees on a single
+isolated vertex (both prevent that vertex's own ring vert from overshooting its
+edge), but `clamp_overlap` is strictly stronger in two ways the §4.1 guard does
+not cover: it is **two-ended** (a bevel at the far endpoint of the edge eats into
+the same edge length, halving the room each end gets), and it is **global and
+uniform** (one shared reduction factor, so the whole beveled region stays
+proportional rather than each corner clamping independently and warping the
+shape). With `clamp_overlap == false`, §4.1 still runs as the last-resort
+degeneracy floor; with `clamp_overlap == true`, the offset has already been
+reduced enough that §4.1 typically has nothing left to clamp.
+
+#### 4.4.2 The vertex-bevel collision offset
+
+For single-segment vertex bevel the only collision that can occur is on a
+**beveled edge** — an edge incident to a beveled vertex — where a ring vert
+slides inward from each beveled endpoint. (Adjacent ring verts of the same
+incident face cannot cross independently of this: in the single-segment vertex
+case they ride two *different* edges of the corner, and each is bounded by its
+own edge's collision offset, so pinning the per-edge collision is sufficient.)
+
+Consider a beveled edge `A` between endpoints `a` and `b` of length
+`L = |b − a|`. As the requested offset `t` grows from 0, the ring vert that edge
+`A` contributes at the `a` end slides inward at a per-offset **rate** `k_a` — the
+slide distance per unit offset, which is exactly the `offset_type` factor of
+§4.3 (`k_a = 1` for `OFFSET`/`ABSOLUTE`; `k_a = 1/|2·sin φ|` for `WIDTH`;
+`k_a = 1/|cos φ|` for `DEPTH`; `k_a = L/100` for `PERCENT`). If `b` is **also** a
+beveled vertex, its ring vert on `A` slides inward from the `b` end at rate
+`k_b`; if `b` is not beveled, `k_b = 0`. The two ring verts collide when the sum
+of their slides equals the edge length:
+
+```rust
+// per beveled edge A = (a, b), length L:
+//   k_a = the offset_type slide rate at the a end (§4.3)
+//   k_b = the slide rate at the b end if b is beveled, else 0
+// the two ring verts have slid k_a*t and k_b*t toward each other;
+// they meet when k_a*t + k_b*t == L.
+fn edge_collision_offset(length: f32, k_a: f32, k_b: f32) -> f32 {
+    let k_sum = k_a + k_b;
+    if k_sum <= 0.0 {
+        f32::INFINITY // no slide on this edge -> no collision, never limits
+    } else {
+        length / k_sum
+    }
+}
+```
+
+`edge_collision_offset` is the largest offset this single edge can tolerate. The
+global clamp is then:
+
+```rust
+// gather the collision offset of every beveled edge of every beveled vertex,
+// take the smallest, and only reduce if it is below the requested offset.
+fn clamp_factor(requested_offset: f32, edges: &[(f32, f32, f32)]) -> f32 {
+    let min_collision = edges
+        .iter()
+        .map(|&(length, k_a, k_b)| edge_collision_offset(length, k_a, k_b))
+        .fold(f32::INFINITY, f32::min);
+    if min_collision < requested_offset {
+        min_collision / requested_offset // < 1: shrink everything by this
+    } else {
+        1.0 // requested offset already fits everywhere
+    }
+}
+```
+
+When `clamp_factor < 1`, **every** beveled vertex's resolved slide `d_i` is
+multiplied by it (a single uniform scale), and the effective offset becomes
+`requested_offset · clamp_factor = min_collision`. Because every `d_i` is itself
+`k_i · requested_offset`, scaling all of them by `min_collision /
+requested_offset` is identical to recomputing the whole bevel at the smaller
+offset `min_collision` — which is why the clamp can be applied as a flat
+post-multiply on the already-resolved slides rather than re-running §4.3.
+
+The decisive contrast with `clamp_overlap == false`: with the flag off, the slide
+on edge `A` is `k_a · requested_offset` regardless of what happens at the far
+end, so two bevels sliding in from both ends of a short shared edge **cross past
+each other** (each individually still satisfies §4.1's single-ended floor as long
+as it doesn't pass its *own* far endpoint, which it need not, since the far
+endpoint is being consumed by the other bevel). With the flag on, the shared
+edge's `edge_collision_offset = L / (k_a + k_b)` caps the offset so the two ring
+verts meet exactly, never overlapping.
+
+#### 4.4.3 Worked example: two adjacent cube corners on a shared edge
+
+Take the unit-ish cube fixture (each vertex at `±1`, so every edge has length
+`L = 2`) and bevel the **two endpoints of one edge** — say verts `0` and `1`,
+which share edge `{0,1}` — in a single call, `offset_type == OFFSET` (so every
+slide rate `k = 1`), `offset = 1.5`.
+
+- **The shared edge `{0,1}`** has both endpoints beveled, so `k_a = k_b = 1` and
+  `edge_collision_offset = L / (k_a + k_b) = 2 / 2 = 1.0`.
+- **Every other incident edge** of verts `0` and `1` (e.g. `{0,3}`, `{0,4}`,
+  `{1,2}`, `{1,5}`) has only its near endpoint beveled, so `k_b = 0` and
+  `edge_collision_offset = L / 1 = 2.0`.
+- The global minimum is `min(1.0, 2.0, …) = 1.0`.
+
+With `offset = 1.5 > 1.0`, the clamp engages: `clamp_factor = 1.0 / 1.5 ≈
+0.667`, so the **effective** offset is `1.5 · 0.667 = 1.0` on *every* beveled
+edge — not just the shared one. The two ring verts on edge `{0,1}` therefore each
+slide exactly `1.0` from their respective ends and meet precisely at the edge's
+midpoint `(0, −1, −1)`; the ring verts on the unshared edges also slide `1.0`
+(down from the `1.5` they would have taken unclamped), keeping the whole
+two-corner bevel proportional.
+
+With `clamp_overlap == false` and the same `offset = 1.5`, each ring vert on
+`{0,1}` slides `1.5` from its end. From `a = (1,−1,−1)` toward `b = (−1,−1,−1)`
+that lands the `a`-side ring vert at `(1 − 1.5, −1, −1) = (−0.5, −1, −1)`; the
+`b`-side ring vert lands at `(−1 + 1.5, −1, −1) = (0.5, −1, −1)`. The two have
+**crossed past each other** (the `a`-side vert is now *beyond* the midpoint on
+`b`'s side and vice-versa), producing a self-overlapping, inverted cap region on
+that edge. Neither vert has passed its *own* far endpoint, so §4.1's single-ended
+guard does not catch this — it is exactly the two-ended collision `clamp_overlap`
+exists to prevent.
+
+So at `offset = 1.5` on the shared-edge pair, `clamp_overlap == true` and
+`clamp_overlap == false` produce **observably different** geometry: a clean
+meet-at-the-midpoint bevel versus a crossed-over self-overlap. That difference is
+the contrast pinned by the A/B scaffold (§8). Note that at a *single* beveled
+vertex the same machinery reduces to "don't overshoot your own edge": with only
+one end beveled, `k_b = 0` and `edge_collision_offset = L`, so `clamp_overlap`
+only changes the result once `offset ≥ L`, exactly where §4.1's guard would have
+fired anyway — which is why the meaningful clamp contrast needs *two* bevels
+sharing an edge.
 
 ---
 
@@ -627,7 +785,11 @@ implementor reading the foundational case knows the boundary of what is pinned.
   where beveled edges meet at reflex / non-reflex angles: `SHARP` / `PATCH` /
   `ARC`, spread by `spread`.
 - **`clamp_overlap`.** Reduce the effective offset so adjacent bevels (or the two
-  ends of one bevel) never collide.
+  ends of one bevel) never collide. **Documented for the single-segment
+  vertex-bevel regime in §4.4** (the global collision-offset clamp and its
+  relationship to §4.1's per-edge overshoot guard); the edge-bevel collision
+  geometry (where the per-side `offset_l`/`offset_r` split and a face-spanning
+  collision also enter) remains part of the edge-bevel stub above.
 - **`loop_slide`.** Prefer sliding new verts along existing edge directions over
   enforcing even offsets at irregular junctions.
 - **`material`.** Material index for new bevel faces (`-1` = inherit from an
@@ -690,14 +852,27 @@ Strong A/B cases for the foundational case (building on
   `WIDTH` slides by `offset / (2·sin φ_i) ≈ 0.612·offset` and `DEPTH` by
   `offset / cos φ_i ≈ 1.73·offset`, each a recognisable factor away from
   `OFFSET`'s `offset`. `PERCENT` differs by the percent-of-edge-length
-  conversion (`d_i = |Aᵢ − v|·offset/100`): at the unit-edge cube corner the
-  edge length is `1.0` and contributes no scaling, so the divergence from
-  `OFFSET` is dominated by the `/100` factor (`OFFSET` `d = 0.3` vs `PERCENT`
-  `d = 0.003` for `offset = 0.3`). The four non-`OFFSET` modes thus each produce
+  conversion (`d_i = |Aᵢ − v|·offset/100`): at the cube corner the
+  edge length is `2.0` (§4.4.3), so the divergence from
+  `OFFSET` is the edge length times the `/100` factor (`OFFSET` `d = 0.3` vs
+  `PERCENT` `d = 2.0·0.3/100 = 0.006` for `offset = 0.3`). The four non-`OFFSET` modes thus each produce
   a distinct, checkable ring-vert position. (As §4.3 hedges, `φ_i` is only an
   approximation of the true edge half-opening, exact only on a symmetric planar
   2-edge corner, so these factors are illustrative; the harness pins the numeric
   divergence against the oracle, not against any hand-computed factor.)
+
+- **`clamp_overlap` collision reduction (§4.4).** Bevel the two endpoints of a
+  single shared edge in one call (e.g. cube verts `0` and `1` on edge `{0,1}`,
+  edge length `2`) at an offset large enough to overlap unclamped (`offset =
+  1.5`). With `clamp_overlap == true` the shared edge's collision offset `L /
+  (k_a + k_b) = 1.0` caps the effective offset so the two ring verts meet at the
+  midpoint; with `clamp_overlap == false` they slide the full `1.5` and cross
+  past each other. The two produce **different** canonical meshes (different
+  ring-vert positions, and a self-overlapping cap region when unclamped), so this
+  is a contrast pin: a regression that ignored `clamp_overlap` and always took
+  the raw offset would reproduce the unclamped geometry. (At a *single* beveled
+  vertex the clamp reduces to the §4.1 edge-length guard and only bites at
+  `offset ≥ L`, so the meaningful contrast needs the shared-edge pair, §4.4.3.)
 
 Because the new positions are geometry-dependent, the A/B harness runs the BMesh
 bevel as the oracle and pins the resulting mesh, rather than asserting
