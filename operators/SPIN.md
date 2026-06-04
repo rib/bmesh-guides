@@ -1,0 +1,663 @@
+# Spin
+
+This document describes the **spin** operation in detail: BMesh's
+rotate-extrude (lathe / screw) tool. Spin takes a selection of geometry and
+sweeps it around an axis, emitting a band of new geometry at each angular
+step, so that the swept selection traces out a surface of revolution. A
+profile edge spun a full turn becomes a tube; a profile spun a quarter turn
+becomes a quarter-pipe; a face spun with a per-step axial translation becomes
+a helical ramp.
+
+Spin is a **composite** operator: it owns no Euler-operator surgery of its
+own. Every step is built entirely out of operators documented elsewhere —
+[`EXTRUDE.md`](EXTRUDE.md) (region extrude), [`DUPLICATE.md`](DUPLICATE.md),
+[`ROTATE.md`](ROTATE.md) (the affine-rotation transform), and
+[`TRANSLATE.md`](TRANSLATE.md). Spin's contribution is the *loop*: it chains
+those primitives `steps` times, threading each step's output into the next
+step's input, and (optionally) welds the final ring back onto the first when
+the sweep closes a full revolution. The guide below therefore spends most of
+its length on the step loop, the seam between steps, the 360°-merge, and the
+winding/element-count bookkeeping — and defers the per-step surgery itself to
+the cross-referenced chapters.
+
+Spin sits in the same composite family as
+[`MIRROR.md`](MIRROR.md) and [`SYMMETRIZE.md`](SYMMETRIZE.md) — operators that
+orchestrate duplicate / transform / weld rather than performing kernel
+surgery. The distinguishing feature of spin is that the orchestration is
+*iterated*: where mirror clones once and reflects once, spin clones-or-extrudes
+`steps` times, each clone rotated a little further around the axis than the
+last.
+
+---
+
+## 1. Parameters and output slots
+
+Spin takes one mixed-geometry selection (the profile to sweep) and a bag of
+sweep parameters:
+
+| Parameter | Type | Meaning |
+|---|---|---|
+| `geom` | mixed element set | The profile: verts, edges, and/or faces to sweep around the axis. This is the input handed to the per-step extrude (or duplicate). A face profile sweeps into a solid band of quads; an edge profile sweeps into a one-quad-wide ribbon; a vert profile sweeps into a polyline of wire edges. |
+| `cent` | vec3 | The rotation centre — a point on the axis. Every step's rotation is about the line through `cent` along `axis`. |
+| `axis` | vec3 | The rotation axis direction. Normalised internally, so its magnitude is irrelevant; only its direction matters. |
+| `angle` | float (radians) | The **total** sweep angle, distributed evenly across the `steps`. `2π` is a full revolution; `π` a half; negative angles sweep the other way. |
+| `steps` | int | The number of angular steps. Each step advances the sweep by `angle / steps` radians and emits one band of new geometry. `steps` rings of geometry are produced for an extrude sweep (see §6). |
+| `dvec` | vec3 | A per-step **screw translation**: after each step's rotation, the newly-emitted geometry is additionally translated by `dvec` (itself rotated into the current step's frame — see §4.3). Zero `dvec` gives a flat lathe; non-zero gives a helix / screw. |
+| `space` | mat4 | A coordinate frame (typically an object matrix) in which `cent`, `axis`, the rotation, and the translation are all expressed. Passed straight through to the per-step `rotate` / `translate` sub-operators. A null / identity `space` means "world space". |
+| `use_duplicate` | bool | Choose the per-step primitive: **clear** (the default) extrudes the running ring (so consecutive rings are stitched by side walls into a continuous surface); **set** duplicates the *original* profile afresh each step (so the steps are disconnected copies, fanned around the axis with no walls between them). See §3. |
+| `use_merge` | bool | When the sweep is a full revolution, weld the last ring back onto the first so the surface closes seamlessly instead of leaving a doubled seam. Only meaningful for `use_duplicate = false` and `steps ≥ 3` (see §5). |
+| `use_normal_flip` | bool | Reverse the winding of the swept band's walls, flipping the surface of revolution inside-out. Threaded into the first step's extrude as its `use_normal_flip` (see §4.2). |
+
+The operator emits a single output slot:
+
+| Output | Type | Contents |
+|---|---|---|
+| `geom_last.out` | mixed element set | The geometry produced by (or surviving from) the **final** step — the "leading edge" of the sweep. For an extrude sweep this is the last extruded ring (the rim a caller would select to continue sweeping or to cap). For a duplicate sweep it is the last duplicated copy. After a 360° merge it is the merged-and-pruned final ring (§5.4). |
+
+Note what is *not* in the output: spin does not return the whole swept
+surface, only its leading edge. A caller wanting every emitted element must
+collect them itself (e.g. by flagging before/after, or by walking out from the
+profile). This mirrors the "last result" semantics of the underlying chained
+extrudes.
+
+---
+
+## 2. The structural picture
+
+Spin sweeps a profile around an axis. Take the simplest non-trivial profile —
+a single straight edge `a–b` lying in a plane that contains the axis — and
+spin it `steps = 4` times through `angle = 2π` (a full revolution) with
+`use_duplicate = false`, `use_merge = false`:
+
+```
+    axis (vertical)
+      │
+      │   a0          a1
+      │   ●───────────●          step 1: extrude a0–b0 to a1–b1,
+      │   │  wall 0   │                  rotate a1–b1 by 90°
+      │   ●───────────●
+      │   b0          b1
+      │
+   top view (looking down the axis), all four steps:
+
+                    a1
+                    ╎
+              ┌─────╎─────┐    each ● is a copy of profile vert a at a
+              │     ╎     │    successive 90° rotation. The dashed spokes
+        a2 ●╌╌┼╌╌╌╌╌●╌╌╌╌╌┼╌╌● a0,a4   ╎/╌ are the original profile edge
+              │   (axis)  │    (spoke a0) and its three rotated copies
+              └─────╎─────┘    (a1, a2, a3); the boxed regions ┌─┐ between
+                    ╎          consecutive spokes are the four wall quads.
+                    a3         After the full revolution a4 lands exactly on
+                               a0, so a0 and a4 are drawn coincident.
+```
+
+The profile edge `a–b` becomes a "spoke" of the wheel. Each step extrudes the
+current leading spoke into a new spoke 90° further round, leaving a wall quad
+bridging the two. After four steps the leading spoke has come back to the
+profile's original angular position. If `use_merge` is set the leading spoke
+is welded onto the original profile spoke and the wheel closes into a clean
+four-quad tube; if not, the leading spoke sits at the same position as the
+original but is a *distinct* set of verts/edges, leaving a doubled seam (two
+coincident spokes, a duplicated wall — see §5.1).
+
+The same picture generalises:
+
+- **Profile = face.** Each step extrudes the running face-ring; the band
+  between consecutive rings is a closed loop of wall quads, and the swept
+  surface is a solid tube of quad bands with the duplicated face caps at each
+  end (or merged away at 360°).
+- **Profile = vert.** Each step extrudes the running vert (per-vertex
+  extrude, [`EXTRUDE.md`](EXTRUDE.md) §11) into a new vert one step round,
+  joined by a wire edge — the sweep traces a polyline approximating the
+  circle.
+- **`use_duplicate = true`.** No walls. Each step *duplicates the original
+  profile* and rotates the copy to that step's angle. The output is a fan of
+  `steps` disconnected copies of the profile, like the spokes of a wheel with
+  no rim. Used for radial arrays (e.g. duplicating a bolt around a flange).
+
+The rest of this chapter walks the step loop (§3–§4), the 360°-merge (§5),
+the element-count deltas (§6), and the edge-case / A/B taxonomy (§7).
+
+---
+
+## 3. The two sweep modes
+
+The single most consequential parameter is `use_duplicate`, because it
+chooses the per-step primitive and thereby whether the sweep is a *connected
+surface* or a *disconnected array*.
+
+### 3.1 Extrude mode (`use_duplicate = false`, the default)
+
+Each step **extrudes the running leading ring**. The running ring starts as
+the original `geom` profile; after step `k` it is the `k`-th extruded ring.
+The per-step procedure is:
+
+1. Region-extrude the current leading ring
+   ([`EXTRUDE.md`](EXTRUDE.md) §2–§8), producing a duplicate leading ring
+   joined to the previous one by a band of side walls.
+2. Rotate the just-extruded ring about the axis by the step's *delta* angle
+   (the angle from the previous step's position to this step's position),
+   carrying it to its new angular position (§4.1).
+3. Apply the screw translation `dvec`, if non-zero (§4.3).
+4. Make the just-extruded-and-rotated ring the new leading ring for the next
+   step.
+
+The extrude is run with carefully chosen flags so the chain stays
+self-consistent (§4.2): the originals are *kept* (`use_keep_orig` is tied to
+`use_merge`), the input flip is *skipped*, and the winding cue after the first
+step is taken *from the adjacent (surround) face* rather than from the
+freshly-duplicated ring. Those flag choices are what let the wall bands wind
+consistently all the way around a multi-step sweep — without them the second
+step's walls would wind off the just-created duplicate, whose orientation is
+not yet anchored to anything (see [`EXTRUDE.md`](EXTRUDE.md) §4.2 / §5).
+
+The result of an extrude sweep is one continuous surface: the original
+profile, `steps` walls-bands, and the final leading ring, all stitched
+together.
+
+### 3.2 Duplicate mode (`use_duplicate = true`)
+
+Each step **duplicates the original profile** (not the running ring) and
+rotates the fresh copy to that step's *total* angle. The per-step procedure
+is:
+
+1. Duplicate the original `geom` profile ([`DUPLICATE.md`](DUPLICATE.md)),
+   producing an independent clone.
+2. Rotate the clone about the axis by the step's **total** angle — the full
+   accumulated angle from the profile's starting position, not a per-step
+   delta (§4.1). Each clone is rotated from the original, so there is no
+   step-to-step error accumulation in the angle, and no wall stitching.
+3. Apply the screw translation `dvec`, if non-zero.
+
+Because every clone is made from the same original and there are no walls, the
+output is `steps` disconnected copies fanned around the axis. `use_merge`,
+`use_normal_flip`, and the extrude-specific flags are all irrelevant in this
+mode — there is nothing to weld and no wall winding to flip.
+
+This mode is the "radial array" tool: it produces the same topology as calling
+[`DUPLICATE.md`](DUPLICATE.md) `steps` times and rotating each copy, with the
+convenience of the single operator and the shared sweep parameters.
+
+### 3.3 Why the running ring vs. the original matters
+
+The distinction between "extrude the *running* ring" and "duplicate the
+*original*" is the crux of the two modes:
+
+- Extrude mode threads each step's output into the next step's input, so the
+  geometry grows incrementally and each new ring is physically attached
+  (by walls) to the previous one. The per-step rotation is therefore a *delta*
+  (carry the new ring from where it was born — at the previous step's angle —
+  to this step's angle).
+- Duplicate mode always starts from the pristine original, so each clone is
+  rotated by its *total* angle from the origin. There is no attachment and no
+  incremental growth.
+
+The angle bookkeeping (delta vs. total) is the direct consequence of this and
+is detailed in §4.1.
+
+---
+
+## 4. The step loop
+
+This section pins the per-step arithmetic and flag-threading that an
+implementer must reproduce exactly for parity.
+
+### 4.1 Per-step rotation angle
+
+The total sweep `angle` is divided evenly across `steps`. Define the
+*cumulative* angle reached after `k` complete steps as:
+
+```
+cumulative(k) = angle * k / steps        for k in 0..=steps
+```
+
+so `cumulative(0) == 0` (the profile's start) and `cumulative(steps) == angle`
+(the full sweep). Computing each step's matrix from `cumulative(k)` directly
+— rather than by repeatedly composing a single per-step rotation — avoids
+floating-point drift accumulating around the sweep. This is the parity-critical
+arithmetic choice: an implementation that instead multiplies a fixed per-step
+matrix `steps` times will drift and fail a tight-tolerance A/B comparison on
+the later rings.
+
+The angle a given step *applies to its geometry* depends on the mode:
+
+- **Duplicate mode:** the clone is rotated by the **total** cumulative angle
+  `cumulative(k)` for step `k` (k = 1..=steps), because it is freshly cloned
+  from the un-rotated original.
+- **Extrude mode:** the new ring is rotated by the **delta**
+  `cumulative(k) - cumulative(k-1)`, because it was born (by the extrude
+  duplicating the previous leading ring) already sitting at the previous
+  step's angle `cumulative(k-1)`, and must be carried forward to
+  `cumulative(k)`.
+
+Both rotations are about the line through `cent` along the normalised `axis`,
+expressed in `space`, and delegate to the [`ROTATE.md`](ROTATE.md)
+affine-rotation transform on exactly the step's new geometry (the duplicate's
+`geom.out`, or the extrude's `geom.out`).
+
+### 4.2 Extrude flag threading
+
+In extrude mode each step's region-extrude is invoked with a specific flag
+set, and the values depend on the step index `k` (1-based) and the operator's
+own parameters:
+
+| Extrude flag | Value at step `k` | Why |
+|---|---|---|
+| `use_keep_orig` | `use_merge` | When merging a full revolution, the originals must be kept so the final-vs-first weld has both copies to fuse; when not merging, the running originals are kept implicitly by the surround-free / chained structure. See [`EXTRUDE.md`](EXTRUDE.md) §3.2.1 / §6.1. |
+| `use_normal_flip` | `use_normal_flip && (k == 1)` | The user's flip is applied **only at the first step**. After that, each step's winding is inferred from the previous step's walls (next row), so re-flipping per step would un-flip on alternate steps. |
+| `use_normal_from_adjacent` | `k != 1` | The **first** step winds its walls off the freshly-duplicated ring (there is no prior surround yet); **every subsequent** step takes its winding cue from the adjacent (previous-step) wall, keeping the whole sweep's walls consistently oriented. See [`EXTRUDE.md`](EXTRUDE.md) §4.2 (option 3) / §5. |
+| `skip_input_flip` | `true` (always) | Spin manages orientation across the chain itself and does not want extrude flipping the kept originals between steps (which would alternate the surface's facing). See [`EXTRUDE.md`](EXTRUDE.md) §6.1. |
+
+The first-step-only `use_normal_flip` and the after-first `use_normal_from_adjacent`
+together are the mechanism that makes a multi-step sweep wind consistently —
+the first step sets the orientation, and every later step inherits it from its
+neighbour rather than re-deriving it. An A/B test must pin a `steps ≥ 2` sweep
+to catch a winding regression that only shows up from the second step onward.
+
+### 4.3 The screw translation `dvec`
+
+When `dvec` is non-zero, after each step's rotation the step's new geometry is
+additionally translated. The translation vector is not a fixed world vector:
+it is `dvec` **rotated by the current step's rotation matrix** before being
+applied. Concretely, for the step whose rotation matrix is `R_k` (the matrix
+that carried this step's geometry into place):
+
+```
+effective_dvec_k = R_k * dvec
+translate(this_step_new_geom, effective_dvec_k, space)
+```
+
+So `dvec` is interpreted in the *swept* frame: a `dvec` pointing "up the axis"
+stays pointing up the axis at every step (giving a clean helix), and a `dvec`
+with an in-plane component spirals outward/inward consistently as the sweep
+rotates. This is what turns a flat lathe into a screw thread. The translate
+delegates to [`TRANSLATE.md`](TRANSLATE.md) on the step's new geometry.
+
+The `dvec` rotation re-uses the step's own rotation matrix (the per-step
+matrix in duplicate mode, the delta matrix in extrude mode), so the screw
+advance is locked to the angular advance — `steps` even slices of both the
+rotation and the translation.
+
+### 4.4 The loop, in pseudocode
+
+```rust
+fn spin(mesh: &mut Mesh, p: SpinParams) -> Vec<ElemRef> {
+    let axis = normalize(p.axis);
+    let use_dvec = p.dvec != Vec3::ZERO;
+    // The full-revolution merge is only attempted when asked AND the ring
+    // is fat enough to close cleanly (§5.2).
+    let do_merge = p.use_merge && p.steps >= 3;
+
+    // The running "leading ring" — starts as the profile, advances each step.
+    let mut leading: Vec<ElemRef> = p.geom.clone();
+
+    if do_merge {
+        record_original_vert_identities(mesh);   // §5.3
+    }
+
+    for k in 1..=p.steps {
+        // Cumulative angle bookkeeping (§4.1).
+        let total_k = p.angle * (k as f32) / (p.steps as f32);
+
+        let new_geom: Vec<ElemRef>;
+        let step_matrix: Mat3;
+
+        if p.use_duplicate {
+            // §3.2 — clone the *original* profile, rotate by the TOTAL angle.
+            new_geom = duplicate(mesh, &p.geom);
+            step_matrix = axis_angle_to_mat3(axis, total_k);
+            rotate(mesh, &new_geom, p.cent, step_matrix, p.space);
+        } else {
+            // §3.1 — extrude the *running* ring with the §4.2 flag threading.
+            let extruded = extrude_region(mesh, &leading, ExtrudeFlags {
+                use_keep_orig:            do_merge,
+                use_normal_flip:          p.use_normal_flip && (k == 1),
+                use_normal_from_adjacent: k != 1,
+                skip_input_flip:          true,
+                ..Default::default()
+            });
+            new_geom = extruded.geom_out;
+
+            let is_last_merge_step = do_merge && (k == p.steps);
+            if !is_last_merge_step {
+                // Rotate the extruded ring by the DELTA angle (§4.1).
+                let total_prev = p.angle * ((k - 1) as f32) / (p.steps as f32);
+                let delta = total_k - total_prev;
+                step_matrix = axis_angle_to_mat3(axis, delta);
+                rotate(mesh, &new_geom, p.cent, step_matrix, p.space);
+            } else {
+                // §5 — the final ring is *not* rotated into the seam; it is
+                // welded back onto the originals instead.
+                step_matrix = Mat3::IDENTITY;
+                weld_final_ring_onto_originals(mesh, &mut new_geom);  // §5.3-§5.4
+            }
+        }
+
+        if use_dvec {
+            // §4.3 — translate by dvec in the step's rotated frame.
+            let effective = step_matrix * p.dvec;
+            translate(mesh, &new_geom, effective, p.space);
+        }
+
+        leading = new_geom;   // thread output into next step's input
+    }
+
+    leading   // == geom_last.out (§1)
+}
+```
+
+The two branches (`use_duplicate`) share the angle bookkeeping and the `dvec`
+post-step but otherwise touch disjoint primitives — duplicate+rotate vs.
+extrude+rotate+(optional weld). The loop's invariant is that, on entry to step
+`k`, `leading` names the geometry sitting at `cumulative(k-1)`.
+
+---
+
+## 5. The 360° merge (`use_merge`)
+
+A full-revolution extrude sweep, if left alone, brings the final leading ring
+back to the *same position* as the original profile but as a distinct,
+doubled set of geometry. `use_merge` fuses that final ring back onto the
+original so the surface closes seamlessly. This is the most intricate part of
+the operator and the part most worth A/B-pinning.
+
+### 5.1 What "doubled seam" means
+
+After `steps` extrude steps through a full `2π`, the leading ring's verts sit
+exactly on top of the original profile's verts (modulo float error), its edges
+on top of the original edges, and the last wall band bridges them. Without a
+merge:
+
+- each original profile vert has a coincident final-ring vert (two verts at
+  one point);
+- each original profile edge has a coincident final-ring edge;
+- the last wall band is a genuine ribbon of quads bridging two coincident
+  rings — i.e. a band of zero-width (degenerate) quads.
+
+The merge removes that redundancy by welding the final ring's verts onto the
+originals, splicing the coincident edges, and culling the now-duplicate faces.
+
+### 5.2 The `steps >= 3` gate
+
+`use_merge` is honoured **only when `steps >= 3`**. With one or two steps a
+full-revolution sweep cannot form a closed ring of distinct walls worth
+merging (a 2-step `2π` sweep folds the profile back on itself through a
+half-turn each step — there is no clean ring to close), so the merge is
+suppressed and the sweep behaves as if `use_merge` were clear. An implementer
+must reproduce this gate: `use_merge` is effectively `use_merge && steps >= 3`
+everywhere it is consulted (including the `use_keep_orig` threading in §4.2).
+
+### 5.3 Identifying which final vert maps to which original
+
+The merge needs, for each final-ring vert, the original profile vert it should
+fuse onto. The correspondence is established **before** the loop runs, by
+recording each original vert's identity, and then recovered **after** the
+final step by reading that identity off the final-ring vert. The mechanism:
+
+- Before stepping, snapshot a stable identity (e.g. an index) for every
+  original vert and stash it somewhere that the duplicate/extrude chain
+  *carries forward* into the copies. BMesh stashes the index in the vert's
+  normal field (which is recomputed afterward anyway, since spin is flagged
+  to recalc normals), so each extruded copy inherits its source vert's
+  stashed index. Any carry-forward channel that survives the duplicate works;
+  the requirement is that the final-ring vert can name its originating
+  profile vert.
+- After the final step, walk the final ring's `geom.out`. For each final
+  vert, read the stashed identity to find the original profile vert it came
+  from, and weld the final vert *onto* that original (the original survives).
+
+The identity-carry is the load-bearing detail: a naive proximity merge
+(weld-by-position) would also work geometrically for a clean sweep but would
+mis-pair under a `dvec` screw (where the final ring is *not* coincident with
+the original) and is therefore not how the operator establishes the
+correspondence. Parity requires the identity-based pairing, not a positional
+one.
+
+### 5.4 The three-stage weld
+
+The final stage processes the final ring's `geom.out` in three passes, by
+element kind, to fuse it onto the originals without leaving orphans or
+duplicate faces:
+
+1. **Verts.** For each final-ring vert, splice it onto its identified original
+   vert (vert-splice: move every use of the final vert onto the original, then
+   kill the final vert). After this pass the final ring shares the originals'
+   verts. Remove the spliced verts from the working `geom.out` set.
+2. **Edges.** For each remaining final-ring edge, find a coincident original
+   edge (an edge between the same two — now-shared — endpoints). If one exists,
+   splice the final edge onto it (edge-splice: merge radial cycles, kill the
+   duplicate edge) and drop it from the set. Edges with no coincident partner
+   stay.
+3. **Faces.** For each remaining final-ring face, check whether an identical
+   face (same corner ring) already exists; if so, kill the now-duplicate
+   final face and drop it from the set. This culls the degenerate last-wall
+   duplicates that the vert/edge splices left behind.
+
+The surviving `geom.out` after these three passes — the elements that had no
+original to fuse onto — is what spin returns as `geom_last.out` (§1). For a
+clean full-revolution sweep with a profile that closes, this is typically
+empty or just the merged ring; the exact surviving set is mode- and
+profile-dependent and is the thing an A/B test compares.
+
+This three-stage weld is structurally the same merge engine
+[`WELD_VERTS.md`](WELD_VERTS.md) and [`REMOVE_DOUBLES.md`](REMOVE_DOUBLES.md)
+describe (vert-splice, then duplicate-edge/face culling) — spin differs only
+in that it pairs by carried identity (§5.3) rather than by proximity.
+
+---
+
+## 6. Element-count deltas
+
+For a clean sweep (no merge, no `dvec` coincidences), the element counts
+follow directly from the per-step primitive.
+
+Let the profile have `V` verts, `E` edges, `F` faces, with `B` of the edges on
+the profile's *open boundary* (the edges that get walls under extrude — for a
+single face profile `B = F`'s perimeter; for an edge profile `B = E`; for a
+vert profile `B = 0` and the per-vertex-extrude wire path applies). Let `Bv` be
+the number of *distinct verts* on that boundary. Each extrude step adds one
+vertical edge per boundary *vert*, not per boundary edge ([`EXTRUDE.md`](EXTRUDE.md)
+§6), so the two counts differ when the boundary is open: for an open chain of
+`B` boundary edges `Bv = B + 1`, while for a closed boundary loop `Bv = B`.
+
+### 6.1 Extrude mode, no merge
+
+Each step duplicates the profile (adding `V`, `E`, `F` of new ring geometry)
+and builds a wall band on the boundary (adding the vertical edges and wall
+faces of [`EXTRUDE.md`](EXTRUDE.md) §6). Across `steps` steps the swept surface
+grows linearly:
+
+- **+`steps · V`** verts (one new ring per step),
+- **+`steps · (E + Bv)`** edges (each step's duplicated edges plus the `Bv`
+  per-boundary-vert vertical edges of the wall band),
+- **+`steps · (F + B)`** faces (each step's duplicated faces plus the `B` wall
+  quads of the band).
+
+For the headline single-edge quarter-pipe the boundary is the open chain `a–b`,
+so `B = 1` but `Bv = 2`: each step adds two vertical edges (one at `a`, one at
+`b`), and the `E + Bv` term reads `1 + 2 = 3`. For a closed face-ring profile
+`Bv = B` and the vertical-edge term collapses back to `E + B`.
+
+The original profile is kept (it is the first ring); the final leading ring is
+the `steps`-th duplicate.
+
+### 6.2 Extrude mode, 360° merge
+
+The merge (§5) removes the final ring's redundancy: one ring of `V` verts,
+its `E` edges, and the last wall band's `B` duplicate faces are fused away. So
+relative to the no-merge count, the merge subtracts roughly one ring's worth of
+verts/edges and the last band's duplicate faces, closing the `steps` bands
+into a seamless cycle of `steps` bands with no doubled seam. The exact surviving
+counts are what §5.4's three passes produce and are the A/B comparison target —
+they are profile-dependent and best pinned by example rather than formula.
+
+### 6.3 Duplicate mode
+
+No walls, no merge. Each step clones the whole profile:
+
+- **+`steps · V`** verts, **+`steps · E`** edges, **+`steps · F`** faces.
+
+The output is `steps` disjoint copies plus the untouched original — `steps + 1`
+angular positions of the profile in total.
+
+### 6.4 The `geom_last.out` contract is the leading edge only
+
+In all modes the returned slot is just the final step's geometry (§1), *not*
+the whole swept surface. The count of `geom_last.out` is one ring's worth (the
+last duplicate/extrude) before merge, and the merge-survivor set after. A test
+that wants to compare the *whole* result compares the full canonical mesh, not
+the returned slot.
+
+---
+
+## 7. Edge cases and A/B taxonomy
+
+The following cases have well-defined behaviour and are the ones worth pinning
+against BMesh. Equivalence is by isomorphism per
+[`MESH_COMPARISON.md`](../MESH_COMPARISON.md), with vertex positions compared
+to a small float tolerance (the per-step rotation matrices and the `dvec`
+screw introduce trig that differs in arithmetic order across implementations)
+and winding/incidence compared exactly.
+
+- **Edge profile, partial sweep, no merge (`steps = 4`, `angle = π/2`,
+  `use_duplicate = false`, `use_merge = false`).** The headline lathe: a
+  straight edge in an axis-containing plane sweeps a quarter-pipe of four wall
+  quads. Pins the extrude step loop, the per-step delta rotation (§4.1), and
+  the after-first `use_normal_from_adjacent` winding (§4.2). The minimal sweep
+  that exercises multi-step winding inheritance.
+
+- **Edge profile, full revolution, merge on (`steps = 8`, `angle = 2π`,
+  `use_merge = true`).** The closed tube. Pins the §5 merge: the final ring
+  must fuse onto the original, the doubled seam must vanish, and the result is
+  a clean eight-quad ring with no coincident verts/edges/faces. The
+  load-bearing merge test.
+
+- **Edge profile, full revolution, merge off.** The doubled-seam contrast
+  (§5.1): same input as above but `use_merge = false`, so the final ring is a
+  *distinct* coincident copy and the last wall band is a degenerate ribbon.
+  Pins that the merge actually changed the topology — without this contrast a
+  regression that silently dropped the merge would pass the merge-on test by
+  producing the merged topology anyway only if the operator happened to dedupe.
+  Land this paired with the merge-on test.
+
+- **`steps = 2`, full revolution, merge requested.** The §5.2 gate contrast:
+  `use_merge = true` but `steps = 2`, so the merge is *suppressed* and the
+  sweep behaves as if merge were off. Pins the `steps >= 3` gate against a
+  regression that merges regardless of step count.
+
+- **Face profile, partial sweep, extrude mode.** A single quad swept a
+  quarter turn into a solid band of quad rings with face caps at each end.
+  Pins the face-region extrude path (walls all around the face perimeter) under
+  the sweep, vs. the edge profile's single-ribbon path.
+
+- **`use_normal_flip` on a multi-step sweep.** Same quarter-pipe as the
+  headline but with `use_normal_flip = true`. Pins the §4.2 first-step-only
+  flip: every wall's winding must be the consistent *reverse* of the un-flipped
+  sweep — not an alternating flip (which a per-step re-application of the flag
+  would produce). Pair with the `use_normal_flip = false` headline as the
+  contrast.
+
+- **Duplicate mode (`use_duplicate = true`).** A profile spun into `steps`
+  disconnected rotated copies, no walls. Pins the §3.2 duplicate path and the
+  *total*-angle (not delta) per-step rotation (§4.1). Contrast with the
+  extrude-mode headline on the same profile to pin that the two modes produce
+  different topology (connected band vs. disjoint fan).
+
+- **Screw translation (`dvec != 0`).** An edge profile swept a full or partial
+  turn with an axial `dvec`, tracing a helix / thread. Pins the §4.3
+  rotate-`dvec`-into-the-step-frame arithmetic — a regression that applies
+  `dvec` un-rotated produces a different helix. The screw case also disables
+  the position-based merge shortcut (§5.3): the final ring is *not* coincident
+  with the original, so a positional weld would mis-pair; pinning a
+  `dvec + use_merge` full revolution catches an identity-vs-position merge bug.
+
+- **`angle = 0` or `steps = 0`.** Degenerate sweep. With `steps = 0` the loop
+  never runs and the output is empty (the profile is untouched). With
+  `angle = 0` and `steps > 0`, every step rotates by zero, so an extrude sweep
+  stacks `steps` coincident rings (degenerate walls) and a duplicate sweep
+  makes `steps` coincident copies of the profile. Well-defined but rarely
+  useful; worth a small pin so the zero-angle arithmetic doesn't trip on a
+  divide or a normalise-zero.
+
+- **Negative `angle`.** Sweeps the other way around the axis. Pins that the
+  winding stays consistent (the surface is the mirror sweep, not an
+  inside-out one) — the sign flows through the per-step matrices, not through
+  the winding flags.
+
+- **Axis not through the profile's plane / oblique axis.** The profile need
+  not lie in a plane containing the axis; an oblique sweep traces a more
+  complex surface of revolution (e.g. a cone frustum band when the profile
+  edge is parallel-offset from the axis). Pins that `cent`/`axis` are honoured
+  as a general line, not assumed to lie in the profile.
+
+- **Empty `geom`.** No profile. The operator does nothing; `geom_last.out` is
+  empty.
+
+---
+
+## 8. Equivalence and testing
+
+Two spin implementations are compatible if, for every parameter tuple and
+profile, the post-spin meshes are **isomorphic per
+[`MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+
+- vertex positions to within a small float tolerance (the per-step rotation
+  trig and the `dvec` screw differ in arithmetic order across implementations;
+  the §4.1 cumulative-angle choice keeps this within tolerance, but exact
+  bit-equality is not part of the contract);
+- the internal ordering of the swept rings and bands (incidence and winding
+  are observable; the order in which the operator created the elements is not
+  — canonicalise per [`MESH_COMPARISON.md`](../MESH_COMPARISON.md));
+- the exact contents of `geom_last.out`'s *ordering* (the set of surviving
+  leading-edge elements is part of the contract; their order in the slot is
+  not).
+
+What *is* part of the contract and must match exactly: the topology (incidence)
+of the whole swept surface, the consistent winding across all bands (§4.2),
+whether the 360° seam was merged or doubled (§5), and the `steps >= 3` merge
+gate (§5.2). Because spin owns no surgery of its own, a faithful A/B oracle is
+BMesh's `spin` BMOP run end-to-end — the composite behaviour (the exact flag
+threading of §4.2, the identity-based merge of §5.3) is what must be
+reproduced, and reproducing it by re-composing extrude/rotate on the test side
+risks diverging from BMesh's precise composition. Pin against the whole-operator
+oracle.
+
+Strong A/B cases mirror the §7 taxonomy: the partial-sweep quarter-pipe (extrude
+step loop + winding inheritance), the full-revolution merge (and its merge-off
+and `steps = 2`-gate contrasts), the face-profile band, the `use_normal_flip`
+multi-step pin (with its un-flipped contrast), the duplicate-mode fan (with the
+extrude-mode contrast), and the `dvec` screw (with its identity-merge pin).
+
+---
+
+## 9. Complexity
+
+Spin is linear in `steps` times the per-step primitive cost:
+
+- Each extrude step is O(profile size + boundary size) — the region-extrude
+  cost of [`EXTRUDE.md`](EXTRUDE.md) §13 — plus an O(ring size) rotate and an
+  optional O(ring size) translate.
+- Each duplicate step is O(profile size) — the duplicate cost of
+  [`DUPLICATE.md`](DUPLICATE.md) — plus an O(profile size) rotate.
+- The 360° merge is O(final ring size) for the vert splices plus, for the
+  edge/face dedupe passes, the cost of the coincidence searches (a per-edge
+  and per-face coincident-partner search, each a small disk-cycle walk — see
+  [`REMOVE_DOUBLES.md`](REMOVE_DOUBLES.md) for the same primitives).
+
+Total: O(steps · (profile + boundary)) for the sweep, plus the merge. The
+operator allocates one running ring buffer (reused per step) and, for the
+merge, the original-vert identity table (§5.3).
+
+---
+
+## 10. Inverse
+
+Spin has no single-operator inverse. A clean full-revolution merged sweep can
+be approximately undone by selecting the swept band and dissolving it back to
+the profile ([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) /
+[`DISSOLVE_FACES.md`](DISSOLVE_FACES.md)), but the operator records no inverse
+map and the merge (§5) is not losslessly reversible (the doubled seam it
+removed cannot be reconstructed). Spin is a constructive operator in the
+[`EXTRUDE.md`](EXTRUDE.md) / [`DUPLICATE.md`](DUPLICATE.md) family, not a
+reversible Euler-operator composition.

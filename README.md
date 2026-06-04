@@ -1020,6 +1020,40 @@ its Euler-operator core:
     that its flood is manifold-edge-only whereas smooth-vert's neighbour walk
     counts every incident edge.
 
+48. **[`SPIN.md`](operators/SPIN.md)** — the **spin** operation: BMesh's
+    rotate-extrude (lathe / screw) tool. Sweeps a `geom` profile around an
+    axis (`cent` + `axis`) through a total `angle` in `steps` even slices,
+    emitting a band of new geometry per step so the profile traces a surface
+    of revolution. A **composite** operator owning no Euler surgery: each step
+    is built from region-extrude ([`EXTRUDE.md`](operators/EXTRUDE.md)),
+    [`DUPLICATE.md`](operators/DUPLICATE.md), the
+    [`ROTATE.md`](operators/ROTATE.md) affine transform, and
+    [`TRANSLATE.md`](operators/TRANSLATE.md); spin's contribution is the
+    *iterated* loop threading each step's output into the next. Covers the two
+    sweep modes (`use_duplicate` clear → extrude the running ring into a
+    connected band; set → duplicate the original profile into a disjoint fan,
+    §3); the per-step angle bookkeeping (cumulative-angle-from-zero to avoid
+    drift, **delta** rotation in extrude mode vs. **total** rotation in
+    duplicate mode, §4.1); the extrude flag-threading that makes a multi-step
+    sweep wind consistently (`use_normal_flip` only at step 1,
+    `use_normal_from_adjacent` after step 1, `skip_input_flip` always,
+    `use_keep_orig` tied to `use_merge`, §4.2); the `dvec` screw translation
+    rotated into the step's frame (§4.3); the 360°-merge (`use_merge`) with its
+    `steps >= 3` gate, identity-carried (not positional) final-to-original vert
+    pairing, and three-stage vert/edge/face weld (§5); the element-count deltas
+    per mode (§6); and the edge-case / A/B taxonomy (quarter-pipe, full-rev
+    merge with merge-off + `steps=2` contrasts, face band, flip pin, duplicate
+    fan, `dvec` helix, degenerate / negative-angle / empty cases, §7).
+    Cross-links [`EXTRUDE.md`](operators/EXTRUDE.md) (the per-step engine and
+    the winding flags it threads), [`DUPLICATE.md`](operators/DUPLICATE.md)
+    (the duplicate-mode clone), [`ROTATE.md`](operators/ROTATE.md) /
+    [`TRANSLATE.md`](operators/TRANSLATE.md) (the per-step transforms),
+    [`MIRROR.md`](operators/MIRROR.md) / [`SYMMETRIZE.md`](operators/SYMMETRIZE.md)
+    (the non-iterated composite siblings), and
+    [`WELD_VERTS.md`](operators/WELD_VERTS.md) /
+    [`REMOVE_DOUBLES.md`](operators/REMOVE_DOUBLES.md) (the merge engine the
+    360° weld reuses).
+
 Further per-operator chapters (bevel, ...) will land here
 as the parity work uncovers a need for them.
 
