@@ -42,7 +42,7 @@ sweep parameters:
 | `axis` | vec3 | The rotation axis direction. Normalised internally, so its magnitude is irrelevant; only its direction matters. |
 | `angle` | float (radians) | The **total** sweep angle, distributed evenly across the `steps`. `2π` is a full revolution; `π` a half; negative angles sweep the other way. |
 | `steps` | int | The number of angular steps. Each step advances the sweep by `angle / steps` radians and emits one band of new geometry. `steps` rings of geometry are produced for an extrude sweep (see §6). |
-| `dvec` | vec3 | A per-step **screw translation**: after each step's rotation, the newly-emitted geometry is additionally translated by `dvec` (itself rotated into the current step's frame — see §4.3). Zero `dvec` gives a flat lathe; non-zero gives a helix / screw. |
+| `dvec` | vec3 | A per-step **screw translation**: after each step's rotation, the newly-emitted geometry is additionally translated by a running vector that starts as `dvec` and is rotated cumulatively by each step's total-angle matrix (see §4.3). Zero `dvec` gives a flat lathe; non-zero gives a helix / screw. |
 | `space` | mat4 | A coordinate frame (typically an object matrix) in which `cent`, `axis`, the rotation, and the translation are all expressed. Passed straight through to the per-step `rotate` / `translate` sub-operators. A null / identity `space` means "world space". |
 | `use_duplicate` | bool | Choose the per-step primitive: **clear** (the default) extrudes the running ring (so consecutive rings are stitched by side walls into a continuous surface); **set** duplicates the *original* profile afresh each step (so the steps are disconnected copies, fanned around the axis with no walls between them). See §3. |
 | `use_merge` | bool | When the sweep is a full revolution, weld the last ring back onto the first so the surface closes seamlessly instead of leaving a doubled seam. Only meaningful for `use_duplicate = false` and `steps ≥ 3` (see §5). |
@@ -258,26 +258,85 @@ to catch a winding regression that only shows up from the second step onward.
 ### 4.3 The screw translation `dvec`
 
 When `dvec` is non-zero, after each step's rotation the step's new geometry is
-additionally translated. The translation vector is not a fixed world vector:
-it is `dvec` **rotated by the current step's rotation matrix** before being
-applied. Concretely, for the step whose rotation matrix is `R_k` (the matrix
-that carried this step's geometry into place):
+additionally translated. The translation vector is **not** a fixed world
+vector, and — crucially — it is **not** recomputed from scratch each step. It
+is a single running vector, seeded with the input `dvec`, that is **rotated in
+place** by the step's **total-angle** matrix at every step, accumulating the
+rotations of all prior steps.
+
+The matrix that advances `dvec` is the **total-angle** matrix for the step —
+the rotation by the *cumulative* angle `cumulative(k)` reached after `k` steps
+(§4.1), **not** the per-step delta matrix that extrude mode applies to the
+geometry. In duplicate mode this happens to be the same matrix the geometry is
+rotated by (duplicate mode rotates the clone by the total angle too); in
+extrude mode it is a *different* matrix from the delta that carries the
+extruded ring forward. Either way, the `dvec` advance is driven by the
+total-angle matrices, and it is **cumulative**: each step left-multiplies the
+*already-advanced* `dvec`, not the original.
+
+Maintain a running vector `d` (mutable, persisting across the loop), initialised
+to the input `dvec`. At step `k` (1-based), with `R_total(k)` the total-angle
+matrix for that step:
 
 ```
-effective_dvec_k = R_k * dvec
-translate(this_step_new_geom, effective_dvec_k, space)
+d  <-  R_total(k) * d          // mutate the running vector in place
+translate(this_step_new_geom, d, space)
 ```
 
-So `dvec` is interpreted in the *swept* frame: a `dvec` pointing "up the axis"
-stays pointing up the axis at every step (giving a clean helix), and a `dvec`
-with an in-plane component spirals outward/inward consistently as the sweep
-rotates. This is what turns a flat lathe into a screw thread. The translate
-delegates to [`TRANSLATE.md`](TRANSLATE.md) on the step's new geometry.
+The translate target `this_step_new_geom` must be the step's **actual new ring
+elements** — the same mesh vertices that get threaded forward as the next step's
+extrude input — and *not* a fresh duplicate buffer holding a private copy of
+those vertices. In the §4.4 loop this is why the translate runs on `geom_last`:
+on a non-merge step `geom_last` is a reference vector *aliasing* exactly those
+new ring vertices (the slot copy at line 400 clones the reference vector, not
+the geometry it names), so translating `geom_last` moves the very ring that
+becomes the next extrude's base. That reference-aliasing is what makes the
+through-chain accumulation hold: each step's translation lands on the ring fed
+into the next step, so the running sum below builds up across steps. Translate a
+detached duplicate instead and the accumulation argument collapses — the next
+step would extrude from an un-translated ring and step `k`'s `dvec` advance
+would be lost. (The merge step is the deliberate exception: there the slot copy
+is skipped, so `geom_last` lags one ring behind and the translation lands on the
+penultimate ring, §5.5.)
 
-The `dvec` rotation re-uses the step's own rotation matrix (the per-step
-matrix in duplicate mode, the delta matrix in extrude mode), so the screw
-advance is locked to the angular advance — `steps` even slices of both the
-rotation and the translation.
+Unrolling the recurrence, the translation actually applied at step `k` is the
+**cumulative product of all the total-angle matrices up to and including step
+`k`**, applied to the original `dvec`:
+
+```
+applied_k = ( R_total(k) * R_total(k-1) * ... * R_total(1) ) * dvec
+```
+
+This is the load-bearing detail, and it is *not* the same as either of the two
+tempting shortcuts:
+
+- It is **not** `R_total(k) * dvec` (the total matrix on a *fresh* `dvec`) —
+  that drops the accumulation from the earlier steps.
+- It is **not** `R_delta(k) * dvec` (the per-step *delta* matrix on a fresh
+  `dvec`) — that uses the wrong matrix *and* drops the accumulation.
+
+**Why the two shortcuts nonetheless pass an axial pin.** If `dvec` is parallel
+to the axis, every total-angle matrix fixes it (rotating an axial vector about
+the axis is the identity on that vector), so the running `d` never changes and
+every step translates by the constant axial `dvec`. In that case all three
+formulas — the true cumulative product, `R_total(k) * dvec`, and
+`R_delta(k) * dvec` — collapse to the same constant axial vector. A clean
+uniform helix has an axial `dvec`, so every axial screw pin passes regardless
+of which formula a port uses. The formulas only diverge for a **non-axial**
+`dvec` (one with an in-plane component, e.g. `[0.3, 0, 0.5]` about `+z`): there
+the running vector genuinely rotates, the cumulative product is a sequence of
+distinct in-plane directions, and a port using either shortcut traces a
+different curve. A non-axial `dvec` pin is therefore the only A/B case that
+distinguishes the true advance from the shortcuts.
+
+Geometrically the leading ring also accumulates the translations through the
+extrude chain: extrude mode threads each step's translated ring into the next
+step's extrude input, so after step `k` the leading ring sits at the running
+*sum* `applied_1 + applied_2 + ... + applied_k` above its pure-rotation
+position. For an axial `dvec` that sum is `k * dvec`, the clean per-step rise
+of a uniform screw; for a non-axial `dvec` it is a spiral whose offset turns
+with the sweep. The translate delegates to [`TRANSLATE.md`](TRANSLATE.md) on the
+step's new geometry.
 
 ### 4.4 The loop, in pseudocode
 
@@ -291,6 +350,10 @@ fn spin(mesh: &mut Mesh, p: SpinParams) -> Vec<ElemRef> {
 
     // The running "leading ring" — starts as the profile, advances each step.
     let mut leading: Vec<ElemRef> = p.geom.clone();
+    // The running screw-translation vector — seeded with the input dvec and
+    // rotated IN PLACE by each step's total-angle matrix (§4.3). It is NOT
+    // recomputed from p.dvec each step.
+    let mut dvec_running: Vec3 = p.dvec;
     // The *returned* slot — seeded with the profile, then re-written by each
     // NON-merge step only. The merge step deliberately leaves it untouched, so
     // after a full-revolution merge it stays at the penultimate ring (§5.5).
@@ -303,9 +366,13 @@ fn spin(mesh: &mut Mesh, p: SpinParams) -> Vec<ElemRef> {
     for k in 1..=p.steps {
         // Cumulative angle bookkeeping (§4.1).
         let total_k = p.angle * (k as f32) / (p.steps as f32);
+        // The TOTAL-angle matrix for this step. Drives both the duplicate-mode
+        // geometry rotation AND the dvec advance (§4.3) — note the latter holds
+        // even in extrude mode, where the GEOMETRY is instead carried by the
+        // delta matrix below.
+        let total_matrix: Mat3 = axis_angle_to_mat3(axis, total_k);
 
         let new_geom: Vec<ElemRef>;
-        let step_matrix: Mat3;
 
         // Whether this step re-writes the returned slot. Every step does,
         // EXCEPT the final merge step, which welds its ring away and leaves
@@ -315,8 +382,7 @@ fn spin(mesh: &mut Mesh, p: SpinParams) -> Vec<ElemRef> {
         if p.use_duplicate {
             // §3.2 — clone the *original* profile, rotate by the TOTAL angle.
             new_geom = duplicate(mesh, &p.geom);
-            step_matrix = axis_angle_to_mat3(axis, total_k);
-            rotate(mesh, &new_geom, p.cent, step_matrix, p.space);
+            rotate(mesh, &new_geom, p.cent, total_matrix, p.space);
         } else {
             // §3.1 — extrude the *running* ring with the §4.2 flag threading.
             let extruded = extrude_region(mesh, &leading, ExtrudeFlags {
@@ -330,33 +396,39 @@ fn spin(mesh: &mut Mesh, p: SpinParams) -> Vec<ElemRef> {
 
             let is_last_merge_step = do_merge && (k == p.steps);
             if !is_last_merge_step {
-                // Rotate the extruded ring by the DELTA angle (§4.1).
+                // Rotate the extruded ring by the DELTA angle (§4.1) — note
+                // this is the delta matrix, NOT the total_matrix used for dvec.
                 let total_prev = p.angle * ((k - 1) as f32) / (p.steps as f32);
                 let delta = total_k - total_prev;
-                step_matrix = axis_angle_to_mat3(axis, delta);
-                rotate(mesh, &new_geom, p.cent, step_matrix, p.space);
+                let delta_matrix = axis_angle_to_mat3(axis, delta);
+                rotate(mesh, &new_geom, p.cent, delta_matrix, p.space);
             } else {
                 // §5 — the final ring is *not* rotated into the seam; it is
                 // welded back onto the originals instead. The weld runs on the
                 // extrude's OWN output list (a scratch set), and the slot spin
                 // returns is deliberately not re-written here (§5.4, §5.5).
-                step_matrix = Mat3::IDENTITY;
                 weld_final_ring_onto_originals(mesh, &mut new_geom);  // §5.3-§5.4
                 writes_geom_last = false;
             }
         }
 
-        if use_dvec {
-            // §4.3 — translate by dvec in the step's rotated frame. Note this
-            // acts on whatever geom_last currently names; on the merge step
-            // that is still the penultimate ring (the slot wasn't re-written).
-            let effective = step_matrix * p.dvec;
-            translate(mesh, &geom_last, effective, p.space);
-        }
-
         if writes_geom_last {
             geom_last = new_geom.clone();  // re-write the returned slot (non-merge only)
         }
+
+        if use_dvec {
+            // §4.3 — advance the RUNNING dvec in place by this step's
+            // TOTAL-angle matrix (cumulative across steps), then translate
+            // geom_last. The slot copy above already ran, so on a non-merge
+            // step geom_last names this step's new ring; on the merge step it
+            // names the penultimate ring (the copy was skipped, §5.5), which is
+            // why the merge step's dvec lands on the prior ring.
+            // Note: the matrix is total_matrix even in extrude mode, and the
+            // mutation persists into the next iteration — it is NOT R * p.dvec.
+            dvec_running = total_matrix * dvec_running;
+            translate(mesh, &geom_last, dvec_running, p.space);
+        }
+
         leading = new_geom;                // thread output into next step's input
     }
 
@@ -650,12 +722,28 @@ and winding/incidence compared exactly.
   different topology (connected band vs. disjoint fan).
 
 - **Screw translation (`dvec != 0`).** An edge profile swept a full or partial
-  turn with an axial `dvec`, tracing a helix / thread. Pins the §4.3
-  rotate-`dvec`-into-the-step-frame arithmetic — a regression that applies
-  `dvec` un-rotated produces a different helix. The screw case also disables
-  the position-based merge shortcut (§5.3): the final ring is *not* coincident
-  with the original, so a positional weld would mis-pair; pinning a
-  `dvec + use_merge` full revolution catches an identity-vs-position merge bug.
+  turn with a `dvec`, tracing a helix / thread. Pins the §4.3 cumulative
+  total-angle `dvec` advance — the running translation vector is rotated in
+  place by each step's *total*-angle matrix and accumulates across steps. Two
+  sub-cases are needed:
+  - **Axial `dvec`** (parallel to the axis, e.g. `[0, 0, h]` about `+z`): the
+    clean uniform helix. Necessary but *not sufficient* — an axial `dvec` is
+    fixed by every rotation, so the cumulative advance, the non-cumulative
+    `R_total * dvec`, and even the wrong `R_delta * dvec` shortcut all collapse
+    to the same constant rise (§4.3). An axial pin therefore passes a port that
+    implements *any* of those formulas and cannot distinguish them.
+  - **Non-axial `dvec`** (an in-plane component, e.g. `[0.3, 0, 0.5]` about
+    `+z`): the *distinguishing* pin. Here the running vector genuinely rotates,
+    so the cumulative total-angle product traces a different curve from either
+    shortcut. This is the case that catches a port using the delta matrix, a
+    fresh (non-accumulated) `dvec`, or an un-rotated `dvec` — all of which agree
+    with the oracle on the axial case but diverge here. Land this paired with
+    the axial pin.
+
+  The screw case also disables the position-based merge shortcut (§5.3): the
+  final ring is *not* coincident with the original, so a positional weld would
+  mis-pair; pinning a `dvec + use_merge` full revolution catches an
+  identity-vs-position merge bug.
 
 - **`steps = 0`.** Degenerate sweep with no steps. The per-step loop never
   runs, so the mesh is left **exactly untouched** — no new geometry, the
