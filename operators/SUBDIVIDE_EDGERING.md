@@ -571,15 +571,60 @@ Both non-linear modes share the same two pieces of per-strip setup
 Before any vert is moved, the operator reduces each of the two rim rings to
 a **centre point** and a **unit normal**:
 
-- **Centre.** The average of the rim ring's vert positions —
-  `center_A = mean(rail A verts)`, `center_B = mean(rail B verts)`. These
-  are the endpoints of the strip's centre path: the path runs from
-  `center_A` to `center_B`, threading down the middle of the strip
-  *lengthwise* (rail-to-rail), not across a single rung.
-- **Normal.** A best-fit plane normal for each rim ring (the area-weighted
-  ring normal; for a degenerate/collinear ring, a fallback normal aligned
-  to the centre-to-centre direction is substituted). Call them `normal_A`,
-  `normal_B`.
+- **Centre.** An **edge-length-weighted** average of the rim ring's vert
+  positions, *not* a plain arithmetic mean: each vert is weighted by the
+  sum of the lengths of its two incident ring edges, and the weighted sum is
+  divided by the total weight —
+
+  ```
+     center = ( Σ_v  (len(prev_edge_at_v) + len(next_edge_at_v)) · v.co )
+              / Σ_v  (len(prev_edge_at_v) + len(next_edge_at_v))
+  ```
+
+  so longer spans pull the centre toward them and a ring with unevenly
+  spaced verts is not biased toward the densely-sampled side. Call them
+  `center_A`, `center_B`. For a ring of equal-length edges this reduces to
+  the plain mean, but it generally does **not** — re-derive worked examples
+  against the weighted form (§6.2.2). These are the endpoints of the strip's
+  centre path: the path runs from `center_A` to `center_B`, threading down
+  the middle of the strip *lengthwise* (rail-to-rail), not across a single
+  rung.
+- **Normal.** The **area-weighted (Newell-style) ring normal** of each rim
+  ring. This is *not* a best-fit / least-variance plane fit (a PCA
+  covariance-eigenvector axis); the two coincide only for a *planar* ring
+  and diverge — in both **direction and roll** — for a non-planar
+  (twisted/helical) rim, which is exactly the case PATH must get right.
+  Construct it by **Newell's method**: walk the ring's verts in loop order
+  as a *closed* polygon (the last vert wraps back to the first) and
+  accumulate, for each consecutive pair `(v_prev, v_curr)`, the Newell edge
+  term — the running sum whose components are
+
+  ```
+     no.x += (v_prev.y − v_curr.y) · (v_prev.z + v_curr.z)
+     no.y += (v_prev.z − v_curr.z) · (v_prev.x + v_curr.x)
+     no.z += (v_prev.x − v_curr.x) · (v_prev.y + v_curr.y)
+  ```
+
+  over every edge of the closed ring, then **normalise** the accumulated
+  vector. This is the 3D shoelace / signed-projected-area normal: each edge
+  contributes in proportion to the (signed) area it sweeps, so the result is
+  area-weighted and robust to a non-planar ring rather than snapping to the
+  least-variance axis a covariance fit would pick. Its **sign/orientation**
+  follows the ring's winding order (right-hand rule around the loop); the
+  reconciliation step below is what fixes the two rims' signs relative to
+  each other, so the only thing the raw construction must get right is the
+  winding-determined axis, not an absolute up/down. Call the results
+  `normal_A`, `normal_B`.
+
+  For a **degenerate/collinear** ring the accumulated Newell vector has
+  near-zero length (no swept area); in that case substitute a fallback
+  normal aligned to the centre-to-centre direction. The fallback is itself
+  area-weighted in the same Newell spirit — it accumulates, per ring edge,
+  the component of that edge's perpendicular that lies in the plane normal
+  to the supplied centre-to-centre axis (`(edge × axis) × edge`-style,
+  summed over the ring, then normalised) — so a *valid* ring and a
+  *fallback* ring are produced by the same kind of edge-summed accumulation,
+  never by a covariance eigen-decomposition.
 
 The two rim normals are then **reconciled to face each other along the
 centre path**. Let `between = center_A − center_B`. Flip `normal_A` if it
@@ -799,10 +844,14 @@ from the frame at the B end), because the rim normals `dir[0]`, `dir[resolu − 
 differ from the interior tangents `dir[i]`. So `v_A` is swung out of the A-end
 plane into the level-`i` plane, `v_B` is swung out of the B-end plane into the
 level-`i` plane, and the blend lands **off** the straight chord that LINEAR
-would use. The two pitfalls that send an implementation to the *wrong*
-off-chord point — e.g. landing at `[-0.143, -0.224, -0.222]` where the oracle
-lands at `[-0.109, -0.333, -0.502]` on the divergent vert of the standard
-twisted-strip case — are:
+would use. On the standard twisted-strip case — `Fixture::folded_strip(4, 0.6)`,
+subdividing the lower sub-strip with a single cut, `interp_mode = PATH`,
+`smooth = 0` — the oracle's first inserted (divergent) vert lands at
+**`[-0.143, -0.224, -0.222]`**. That is the value `bms_subdivide_edgering`
+actually produces, measured by the A/B harness on the real fixture; it is the
+ground-truth target an implementation must hit. The two pitfalls that send an
+implementation to a *different, wrong* off-chord point — one that no longer
+matches that oracle — are:
 
 1. **Wrong seed roll.** Framing `dir[0]` with a free shortest-arc rotation
    (`from_rotation_arc(reference, dir[0])`) instead of the axis = +Z / up = +Y
@@ -810,7 +859,14 @@ twisted-strip case — are:
    roll propagates through every level via the minimum-twist sweep, so every
    level's triangle is rolled by the same wrong amount and every inserted vert
    is rotated off the correct position. This is a *systematic* offset, not a
-   rounding slip — exactly the symptom seen.
+   rounding slip — every inserted vert misses the oracle in the same rotated
+   way, rather than a single vert drifting by a rounding-scale amount. (A
+   **PCA / best-fit-plane** rim normal in place of the §6.2.1 Newell normal is
+   a sibling of this pitfall: on the non-planar twisted rail the PCA axis and
+   the Newell normal differ in both direction and roll, so it likewise feeds
+   `dir[0]` / `dir[resolu − 1]` the wrong orientation and rolls every level off
+   the oracle. Use the area-weighted Newell construction of §6.2.1, not a
+   covariance-eigenvector fit.)
 2. **Transporting the wrong thing the wrong way.** Carrying the bare rung
    endpoint by a rigid `reframe(point, origin_frame, target_frame)` that the
    implementer constructs ad hoc (rather than via the triangle correspondence)
@@ -828,7 +884,8 @@ So: a correct implementation that (a) seeds the frame with the +Z-aligned,
 +Y, and (d) transports each rim vert via the barycentric-plus-scaled-normal
 triangle map from its **own** rim's triangle into the level triangle, then
 blends at `t_i`, reproduces the oracle's `smooth = 0` PATH geometry — including
-the `[-0.109, -0.333, -0.502]` divergent vert. The handle length `H` (§6.2.1)
+the `[-0.143, -0.224, -0.222]` divergent vert of the
+`Fixture::folded_strip(4, 0.6)` case above. The handle length `H` (§6.2.1)
 does **not** enter the `smooth = 0` PATH path at all: it is multiplied by
 `smooth` before it ever reaches a handle, so at `smooth = 0` the spline is the
 straight chord regardless of `H`. `H` is purely a `smooth > 0` concern.
@@ -1066,7 +1123,8 @@ Strong A/B cases to cover (building on the fixtures in
     (parallel normals — vacuous); a **twisted** strip (each rung rotated
     about the length axis, so the rims spiral into non-parallel planes)
     forces the divergence. The rims must also be non-collinear so each has a
-    real plane normal rather than the §6.2.1 centre-to-centre fallback.
+    non-degenerate Newell ring normal (§6.2.1) rather than the
+    centre-to-centre fallback.
   - **SURFACE** diverges *off the chord* only for `smooth > 0` (§6.2.3),
     and only when the rim verts have **off-chord surrounding-surface
     tangents** — i.e. faces *outside* the subdivided strip whose tangent
