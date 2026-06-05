@@ -653,6 +653,81 @@ The centre-path endpoints (`center_A`, `center_B`) and reconciled normals
 (`normal_A`, `normal_B`) are the only per-strip quantities PATH and SURFACE
 need beyond the inserted verts themselves.
 
+#### 6.2.1.1 The Bézier handle length `H`
+
+Both non-linear modes build cubic Béziers whose end tangents are scaled by a
+single shared **handle length** `H`. The same routine computes it for PATH
+(from the two rim **centres** and their reconciled **normals**) and for
+SURFACE (from the two rim **verts** of a cut ring and their **surface
+tangents**, §6.2.3). Write the routine with generic arguments — two anchor
+points `p0`, `p1` and two **unit** end directions `d0`, `d1` (each already
+pointing the way its handle will lean):
+
+```
+   fn handle_len(p0, d0, p1, d1) -> f32 {
+       let dot = d0 · d1;
+
+       // Base factor: 4/3 ≈ 1.333333, the classic cubic-Bézier handle
+       // length that best approximates a quarter-circle blend when the two
+       // handles are parallel. When the directions point *into* each other
+       // (dot < 0) the factor is eased down toward 3/4 so a tight fold does
+       // not overshoot:
+       let mut fac = 4.0 / 3.0;
+       if dot < 0.0 {
+           let t = 1.0 + dot;            // t = 1 at dot = 0, t = 0 at dot = -1
+           fac = fac * t + 0.75 * (1.0 - t);   // lerp 4/3 → 3/4 as dot: 0 → -1
+       }
+
+       // Length: the chord p0→p1, but measured only *in the plane spanned by
+       // the two directions* — the component of the chord along the axis
+       // perpendicular to both (the fold's hinge axis) is discarded. So a
+       // strip that is long in the hinge direction but shallow in the bend
+       // plane gets a small handle, matching the shallow bow it should make.
+       let axis = d0 × d1;
+       let len = if |axis|² > epsilon {
+           // perpendicular distance from p1 to the line through p0 along axis
+           dist_point_to_line(p1, line(p0, axis))
+       } else {
+           // d0 ∥ d1 (no bend plane): fall back to the full chord length
+           |p1 - p0|
+       };
+
+       (len * 0.5) * fac
+   }
+```
+
+Three load-bearing details, each verified against the oracle below:
+
+1. **The magic constants are `4/3` and `3/4`, blended by `t = 1 + dot`.**
+   `fac` is `4/3` for any `dot ≥ 0` (handles not opposed) and slides linearly
+   down to `3/4` as `dot → −1` (handles fully opposed). Reproduce the blend
+   exactly; an implementation that always uses `4/3`, or that clamps
+   differently, mis-scales every fold whose end tangents oppose.
+2. **The length is the *bend-plane projection* of the chord, not the raw
+   chord.** Removing the component along `d0 × d1` is what makes `H` track the
+   *bow* rather than the *span*. When the two directions are parallel
+   (`d0 × d1 ≈ 0`) there is no bend plane and the projection is undefined, so
+   the routine falls back to the full chord length `|p1 − p0|`.
+3. **`H` is then multiplied by `0.5` and by `fac`, and — at the call site —
+   by `smooth`.** The handle offset a mode finally applies is
+   `smooth · H · d`. So `H` is purely a length; `smooth` is what turns the
+   bow on. At `smooth = 0` the handle offset is zero regardless of `H`, which
+   is why `H` never affects the `smooth = 0` geometry of either mode (PATH's
+   straight-chord spline, SURFACE's chord-line samples).
+
+**Worked value (barrel fixture).** On the standard SURFACE fixture — a
+hexagonal barrel (`k = 6`) whose ring radii are `[1.0, 1.5, 1.7, 1.5, 1.0]`
+at `z = 0..4`, subdividing the interior band between ring 1 (`z = 1`,
+radius 1.5) and ring 2 (`z = 2`, radius 1.7) — take the rung at angle 0:
+`v_A = (1.5, 0, 1.0)`, `v_B = (1.7, 0, 2.0)`. Its surface tangents (§6.2.3)
+are `tan_A ≈ (0.3511, 0, 0.9363)` and `tan_B ≈ (0.1483, 0, −0.9889)`, so
+`dot ≈ −0.8739` (handles oppose) and `t = 1 + dot ≈ 0.1261`, giving
+`fac ≈ (4/3)(0.1261) + (3/4)(0.8739) ≈ 0.8236`. The bend-plane-projected
+chord length here equals the full chord `|v_B − v_A| = √(0.2² + 1²) ≈ 1.0198`
+(the chord already lies in the tangents' plane). So `H ≈ 1.0198 · 0.5 ·
+0.8236 ≈ 0.4199`, and at `smooth = 0.6` the handle offset magnitude is
+`smooth · H ≈ 0.2520` along each tangent.
+
 #### 6.2.2 PATH placement
 
 PATH builds a single **centre spline** for the whole strip, attaches a
@@ -687,10 +762,11 @@ points
    center_B,
 ```
 
-where `H` is a handle-length estimate derived from the two centres and
-their reconciled normals (a "how far apart, projected onto the normals'
-plane" length that approximates a circular blend; it scales the bow, not
-its direction). Sample this Bézier at the `resolu` evenly spaced parameters
+where `H = handle_len(center_A, normal_A, center_B, normal_B)` is the shared
+handle length of §6.2.1.1 — the bend-plane-projected centre-to-centre
+distance, halved and scaled by the opposed-handle factor `fac`. It scales the
+bow, not its direction. Sample this Bézier at the `resolu` evenly spaced
+parameters
 `0, 1/(resolu − 1), …, 1` to get a path-point per *level* (including the two
 ends): `path[0] = center_A`, `path[resolu − 1] = center_B`, and `path[i]` the
 sampled centre for interior level `i`.
@@ -885,7 +961,7 @@ So: a correct implementation that (a) seeds the frame with the +Z-aligned,
 triangle map from its **own** rim's triangle into the level triangle, then
 blends at `t_i`, reproduces the oracle's `smooth = 0` PATH geometry — including
 the `[-0.143, -0.224, -0.222]` divergent vert of the
-`Fixture::folded_strip(4, 0.6)` case above. The handle length `H` (§6.2.1)
+`Fixture::folded_strip(4, 0.6)` case above. The handle length `H` (§6.2.1.1)
 does **not** enter the `smooth = 0` PATH path at all: it is multiplied by
 `smooth` before it ever reaches a handle, so at `smooth = 0` the spline is the
 straight chord regardless of `H`. `H` is purely a `smooth > 0` concern.
@@ -904,12 +980,71 @@ ring (level family) running from rim vert `v_A` to rim vert `v_B`:
 
 **Step 1 — per-rim surface tangents.** Estimate a unit **surface tangent**
 at `v_A` and at `v_B` — the direction the surrounding surface leaves each
-rim vert, pointing across the strip toward the other rail. This is built
-from the faces *outside* the subdivided band that meet the rim vert: each
-such face contributes its edge-tangent at the rim edge, and these are
-averaged (boundary verts fall back to the inner faces). The result,
-`tan_A` at `v_A` and `tan_B` at `v_B`, is the local "off-the-rim, into the
-surface" direction — the analogue of the endpoint vertex normals the
+rim vert, pointing across the strip toward the other rail. It is built from a
+specific per-face primitive accumulated over the rim vert's **rail edges**
+(the edges running *along* the strip — §2's rails — that meet `v_A`; not the
+rungs being cut).
+
+*The per-face primitive.* For one rail edge and one face incident to it,
+compute the **in-face edge tangent**: the unit vector that lies in that
+face's plane, is perpendicular to the rail edge, and points *into* the face
+interior. Concretely it is `normalize(edge_vector × face_normal)`, with the
+edge vector taken in the face's loop-winding order so the sign consistently
+points inward:
+
+```
+   fn face_edge_tangent(rail_edge, face) -> Vec3 {
+       let e = winding_ordered(rail_edge, face);   // v_first → v_second along the loop
+       normalize( (e.v_first - e.v_second) × face.normal )
+   }
+```
+
+**This primitive reads the face's *stored* normal.** It is *not* recomputed
+on the fly here. So the surrounding faces' normals must already be current
+when the operator runs — in a half-normalised mesh (faces created but normals
+never updated) every `face.normal` is zero, `edge_vector × 0 = 0`, and *every
+surface tangent comes out zero*. A zero tangent collapses the handle to its
+anchor (Step 2), so the cubic degenerates to the straight chord and the
+off-chord bow vanishes entirely — SURFACE then differs from LINEAR only by
+the smoothstep re-spacing (the `smooth = 0` behaviour below), at *every*
+`smooth`. **This is a real, observable trap:** a parity implementation must
+ensure face normals are up to date before reading them, exactly as the BMesh
+side relies on the editor keeping them current. (A test harness that builds a
+mesh without a normals pass will see the degenerate, bow-free oracle and must
+trigger a normals update first to exercise the genuine `smooth > 0` bow.)
+
+*Accumulating across the rim vert's rail edges.* Sort each face incident to
+`v_A`'s rail edges into two buckets:
+
+- **inner** — faces that belong to the **subdivided band itself** (both their
+  relevant verts are rim verts of the two rails); and
+- **outer** — the **surrounding** faces, the ones *outside* the subdivided
+  band.
+
+Sum the in-face edge tangents within each bucket into `t_inner` and
+`t_outer`. The final tangent is chosen by which buckets are populated:
+
+- If there are **outer** faces (the usual interior-rim case), the tangent is
+  the **negated, normalised outer sum**: `tan = normalize(−t_outer)`. The
+  negation flips it from "pointing out of the strip into the surrounding
+  face" to "pointing across the strip toward the other rail", which is the
+  convention the handle needs. (When a rim vert sits *between two cut bands*
+  so its outer faces are themselves flagged for subdivision, the inner and
+  outer sums are each normalised and **blended**: `tan = normalize(
+  normalize(−t_outer) + normalize(t_inner) )` — a midway estimate so neither
+  neighbouring band dominates.)
+- If there are **no outer** faces (`v_A` is on the mesh **boundary**, so its
+  rail edges have only the inner band face), fall back to the **normalised
+  inner sum**: `tan = normalize(t_inner)`.
+
+The case split is total: both buckets can never be empty at once. A rim vert
+is, by definition, a vert of a rail edge bordering the subdivided band, so it
+always has at least that one inner band face — the inner bucket is therefore
+always populated, and the no-outer branch is the worst case rather than an
+unhandled fourth one.
+
+The result, `tan_A` at `v_A` and `tan_B` at `v_B`, is the local "off-the-rim,
+into the surface" direction — the analogue of the endpoint vertex normals the
 SUBDIVIDE_EDGES §9.1 arc reads, but computed from face tangents at the rim
 rather than stored vertex normals.
 
@@ -929,9 +1064,46 @@ tangents first.
    v_B,
 ```
 
-with `H` the same handle-length estimate as PATH (now from `v_A`, `v_B`,
-`tan_A`, `tan_B`). Sample it at the `N + 2` even parameters; the interior
-`N` samples are the inserted verts' positions for this ring.
+with `H = handle_len(v_A, tan_A, v_B, tan_B)` the shared handle length of
+§6.2.1.1 (here fed the cut ring's two rim verts and their surface tangents
+rather than PATH's centres and normals). Sample it at the `N + 2` even
+parameters via the same uniform forward-difference evaluator PATH uses; the
+interior `N` samples are the inserted verts' positions for this ring.
+
+**Worked value (barrel fixture, `smooth = 0.6`, `cuts = 2`).** On the
+§6.2.1.1 barrel — `k = 6`, radii `[1.0, 1.5, 1.7, 1.5, 1.0]`, subdividing the
+interior band between ring 1 and ring 2 — the rung at angle 0 has
+`v_A = (1.5, 0, 1.0)`, `v_B = (1.7, 0, 2.0)`. Its rims each carry one
+surrounding band (band 0 below rim A, band 2 above rim B). Accumulating the
+in-face edge tangents over each rim's two rail edges and negating gives
+`tan_A ≈ (0.3511, 0, 0.9363)` and `tan_B ≈ (0.1483, 0, −0.9889)`. With
+`H ≈ 0.4199` (§6.2.1.1) and `smooth = 0.6`, the handles are
+`handle_A ≈ (1.5885, 0, 1.2359)` and `handle_B ≈ (1.7374, 0, 1.7508)`, and
+the cubic sampled at the two interior parameters `t = 1/3, 2/3` lands the two
+inserted ring verts at:
+
+```
+   t = 1/3:   (1.59948, 0, 1.30874)
+   t = 2/3:   (1.68442, 0, 1.68242)
+```
+
+against the straight-chord LINEAR points `(1.56667, 0, 1.33333)` and
+`(1.63333, 0, 1.66667)`. The point-to-point gap from each bowed vert to its
+LINEAR counterpart is ≈ 0.041 (`t = 1/3`) and ≈ 0.053 (`t = 2/3`) — note the
+two differ, because that distance conflates the genuine off-chord bow with
+the in-line smoothstep re-spacing (the bowed and LINEAR samples sit at
+*different* parameters along the chord). The bow proper — the perpendicular
+distance from each bowed vert to the chord *line* `v_A → v_B` — is ≈ 0.037
+and ≈ 0.047 (peaking near ≈ 0.049 mid-ring); that is the figure to cross-check
+a SURFACE implementation's off-chord displacement against. **These are the
+oracle's coordinates** (measured with the surrounding-face normals made
+current first; without that normals pass the oracle degenerates to the
+on-chord smoothstep points `(1.55185, 0, 1.25926)` and `(1.64815, 0,
+1.74074)`, per the Step 1 trap — each ≈ 0.069 away from the bowed result,
+which measures the gap between the normals-current and stale-normals oracles,
+*not* a bow off LINEAR). An implementation reproducing the §6.2.1.1
+`H` and this tangent recipe — *and* keeping face normals current — hits the
+bowed coordinates exactly.
 
 **Step 3 — assign.** Each interior level-`j` vert of this cut ring takes
 the `j`-th interior Bézier sample directly. With `profile_shape_factor`
@@ -1010,6 +1182,14 @@ Degeneracy fallbacks (both modes):
 - **Degenerate rim ring** (collinear or zero-area). Its computed normal
   falls back to the centre-to-centre aligned direction (§6.2.1), so the
   spline still has a defined handle direction rather than a NaN.
+- **Stale surrounding-face normals (SURFACE only).** The surface tangents of
+  §6.2.3 step 1 read the *stored* normals of the surrounding faces. If those
+  normals are uncomputed (a mesh built without a normals pass), every tangent
+  is zero, the per-ring handles collapse, and SURFACE degenerates to the
+  on-chord smoothstep points at **every** `smooth` — the off-chord bow
+  disappears. This is not a property of the geometry but of the mesh's
+  bookkeeping state; an implementation (and any A/B harness) must refresh
+  face normals before the SURFACE pass to see the genuine `smooth > 0` bow.
 - **Single inserted ring (`cuts = 1`).** There is one interior level
   (`t = 1/2`); PATH and SURFACE place that one mid-ring by the rules above.
   All the machinery still applies — the only special case is that the
@@ -1138,9 +1318,25 @@ Strong A/B cases to cover (building on the fixtures in
     lean radially off the chord, bowing the per-ring cubic. Sample the bow
     **off-centre** (`cuts ≥ 2`): a lone `cuts = 1` mid-ring's `t = 1/2`
     sample can cancel back onto the chord (§6.2.4 single-ring caveat).
+    **Critically — refresh the surrounding faces' normals before running the
+    SURFACE oracle.** The tangent estimate of §6.2.3 step 1 reads stored face
+    normals; a fixture built without a normals pass leaves them zero, the bow
+    collapses, and the oracle degenerates to the on-chord smoothstep points
+    (§6.2.3 step 1 trap / §6.2.4 stale-normals degeneracy). A harness that
+    skips the refresh will pin a *bow-free* oracle whose only deviation from
+    LINEAR is the smoothstep re-spacing — and the non-vacuity guard below
+    still passes (smoothstep alone makes SURFACE ≠ LINEAR), so the trap is
+    silent. To pin the genuine `smooth > 0` bow, update face normals first;
+    the worked barrel coordinates in §6.2.3 step 2 are the *normals-current*
+    oracle.
   - Each case should carry a **non-vacuity guard**: run LINEAR on the same
     fixture and assert the non-linear result differs, so a too-flat fixture
-    cannot silently make the assertion meaningless.
+    cannot silently make the assertion meaningless. (Note the guard does
+    **not** distinguish a real off-chord bow from the on-chord smoothstep
+    re-spacing — both make SURFACE ≠ LINEAR. For SURFACE at `smooth > 0`,
+    pair it with the normals refresh above, or additionally assert the bow's
+    *off-chord* magnitude directly, to be sure the bow — not just the
+    re-spacing — is being exercised.)
 
 - **`cuts ≥ 2` open strip and closed band.** The §6.1 multi-ring band:
   `cuts = N` inserts `N` parallel rings, splitting the strip into `N + 1`
