@@ -181,8 +181,16 @@ incident edges are boundary edges, with `n−1` incident faces between them):
   back to the boundary rather than capped.
 
 In both cases the operation is purely **local** to each beveled vertex's
-neighbourhood: geometry outside the one-ring of `v` is untouched, so the deltas
-above compose additively when several non-adjacent verts are beveled in one call.
+neighbourhood. When several beveled verts are **non-adjacent** (no two share an
+incident edge, so their one-rings are disjoint), geometry outside each one-ring
+is untouched and the deltas above simply **add**. When two beveled verts **do**
+share an edge their one-rings overlap on that edge and the deltas no longer add
+naively — the shared edge contributes a ring vert at *each* end and the face(s)
+straddling it are re-stitched on *both* corners at once. That adjacent case is
+fully specified in §6.4; the per-vertex placement and re-stitch rules of §4–§6
+still apply unchanged to each corner, the only new requirement being that both
+corners measure from the **original** shared edge rather than from each other's
+already-built chamfer.
 
 ---
 
@@ -753,8 +761,188 @@ radial-edge guide does not yet document this primitive explicitly). The new ring
 verts, ring/chamfer edges, and cap face are
 the operator's new geometry, surfaced in `verts.out` / `edges.out` /
 `faces.out`. None of the original geometry outside `v`'s one-ring is touched, so
-the operation is local and composes when several non-adjacent verts are beveled
-in one call (overlapping one-rings are the domain of `clamp_overlap`, §7).
+the operation is local and composes by simple addition when several
+**non-adjacent** verts are beveled in one call. When two beveled verts share an
+edge their one-rings overlap on that edge; the surgery for that case is §6.4
+(and the offset-reduction that keeps the two rings from colliding when the offset
+is large is `clamp_overlap`, §4.4).
+
+### 6.4 Adjacent corners: two beveled verts sharing an edge
+
+§3–§6.3 specify the surgery for **one** beveled vertex in isolation, where every
+incident edge has exactly one beveled endpoint. This subsection lifts that to the
+case where **two** beveled verts `a` and `b` share an original edge
+`E = {a, b}`, so `E` has *both* endpoints beveled. This is the topology the
+`clamp_overlap` contrast pins (§4.4.3, cube verts `0`/`1` on edge `{0,1}`), and
+it is the first place the "purely local, deltas just add" framing of §2.3 breaks
+down — the two corners' one-rings overlap on `E`, and the face(s) straddling `E`
+belong to *both* corners at once.
+
+The governing principle is a **separation of placement from surgery, against the
+original mesh**. Both corners' ring verts are placed first, each read off the
+*original* edge geometry; only then is any face cut. This is what keeps the two
+corners independent despite sharing `E`: neither corner's surgery is allowed to
+run before the other corner has captured the geometric basis (the original
+direction and length of `E`) that its own placement depends on.
+
+#### 6.4.1 The shared edge yields two ring verts on the original edge
+
+Edge `E = {a, b}` is, from `a`'s point of view, just one of `a`'s incident edges
+— it gets a ring vert `r_a` slid back from `a` toward `b` by `a`'s slide distance
+`d_a` (§4). From `b`'s point of view `E` is likewise one of `b`'s incident edges,
+giving a ring vert `r_b` slid back from `b` toward `a` by `d_b`. So the single
+shared edge produces **two** ring verts, one owned by each corner:
+
+```
+   original edge E:        a *======================* b
+                             |<--- d_a -->|    |<-- d_b -->|
+   ring verts placed:       a *----------r_a    r_b-------* b
+                                         \________/
+                                       the surviving inner segment of E
+```
+
+The non-negotiable requirement: **both `r_a` and `r_b` are measured from the
+original edge `E`** — its original endpoints `a`, `b` and original direction
+`normalize(b − a)`. `r_a = a + normalize(b − a)·d_a` and
+`r_b = b + normalize(a − b)·d_b = b − normalize(b − a)·d_b`. An implementation
+that beveled `a` to completion *first* — cutting `a`'s corner, re-pointing `E`'s
+`a`-end onto `r_a`, and thereby replacing the edge `{a, b}` with a shorter edge
+`{r_a, b}` — would then place `r_b` by sliding along that *recreated, shortened*
+chamfer edge, measuring `d_b` from `r_a` instead of from the original `a`. That
+yields the wrong position for `r_b` (and a wrong inner-segment length). The fix
+is structural, not numeric: **place every ring vert of every beveled corner
+before performing any corner's face surgery.** Concretely, gather each beveled
+vertex's local frame (its disk-ordered incident edges, their far endpoints, and
+the resulting slide distances) up front while the mesh is still pristine, place
+all ring verts, and only then walk the faces (§6.1) and build the caps (§5). With
+that ordering, `E`'s original `a`→`b` direction and length `L = |b − a|` are
+still readable when `r_b` is placed, because nothing has yet re-pointed `E`.
+
+When `clamp_overlap` is off and `d_a + d_b > L`, the two ring verts **cross past
+each other** along `E` (`r_a` lands beyond `r_b`), producing a self-overlapping
+inner segment — the §4.4.3 unclamped case; at `offset = 1.5` on the cube this is
+`r_a = (−0.5, −1, −1)` past `r_b = (0.5, −1, −1)`. With `clamp_overlap` on, the
+effective offset is reduced so `d_a + d_b ≤ L` and the two verts never cross
+(§4.4.2).
+
+#### 6.4.2 The clamped degenerate: collapse to a coincident pair, not a merge
+
+The boundary case is `d_a + d_b == L` exactly — the offset clamped right to the
+collision point (§4.4.2's `edge_collision_offset`). Then `r_a` and `r_b` land at
+the **same point** on `E`. On the §4.4.3 cube example with the clamp engaged
+(`offset = 1.5`, effective offset `1.0`, `L = 2`, `d_a = d_b = 1.0`) both verts
+land at the shared-edge midpoint `(0, −1, −1)`.
+
+This is a *coincident pair of two distinct ring verts*, **not** a single merged
+vertex. The clamp reduces the slide distances so the two rings just touch; it
+does **not** add a topological merge step that would weld `r_a` and `r_b` into
+one. Each corner still owns its own ring vert at that point:
+
+- `r_a` remains a vertex of `a`'s ring and `a`'s cap;
+- `r_b` remains a vertex of `b`'s ring and `b`'s cap;
+- the surviving inner segment of `E` between them has length **zero** — a
+  degenerate (zero-length) edge connecting two coincident verts.
+
+So the clamped-collapse result has two coincident verts joined by a zero-length
+inner-segment edge, each participating in its own corner's surgery exactly as in
+the non-collapsed case. (BMesh's later mesh-cleanup passes may weld coincident
+verts, but that welding is *not* part of the bevel surgery itself and is outside
+the kernel-operator contract this guide pins — the operator's own output is the
+coincident pair.) Pinning whether the two are one shared vertex or two coincident
+verts is exactly the question the §4.4 A/B scaffold's canonical comparison
+answers against the oracle; the surgery rule is "two coincident verts, zero-length
+inner segment."
+
+#### 6.4.3 Re-stitching a face with two adjacent beveled corners
+
+A face `f` that has `E = {a, b}` on its boundary has **both** of `f`'s corners at
+`a` and `b` beveled. The §6.1 re-stitch rule still applies, *per corner,
+independently*: it is applied once at `a`'s corner and once at `b`'s corner,
+walking `f`'s boundary loop a single time and swapping each beveled corner vertex
+for the appropriate pair of that corner's ring verts.
+
+The subtlety is what happens to the loop edge `E` that sits **between** the two
+beveled corners. At `a`'s corner, the two incident edges of `f` are `E` and `f`'s
+*other* `a`-edge; `a`'s corner is replaced by `r_a` (the ring vert of `E`) and
+the ring vert of that other edge, with a new chamfer edge between them (§6.1). At
+`b`'s corner, symmetrically, `b` is replaced by `r_b` (the ring vert of `E` from
+`b`'s side) and the ring vert of `f`'s other `b`-edge, with `b`'s chamfer edge
+between *those*. The boundary edge `E` itself, which connected `a` to `b`, now
+connects **`r_a` to `r_b`** — it is the **surviving inner segment**. So `f`'s
+boundary, around the `E` side, goes:
+
+```
+   f before, around the E side:
+
+       ... prevA --- a ======= b --- nextB ...
+                     |    E    |
+                  (a's other  (b's other
+                   f-edge)     f-edge)
+
+   f after re-stitch (both corners cut):
+
+       ... prevA --- r_a' --- r_a ----- r_b --- r_b' --- nextB ...
+                       \_______/   \_____/   \_______/
+                     a's chamfer   surviving   b's chamfer
+                        edge       segment of    edge
+                                    E (r_a–r_b)
+
+   where r_a' = ring vert of a's other f-edge,
+         r_b' = ring vert of b's other f-edge.
+```
+
+So **`E` survives** as the segment `r_a`–`r_b`. It is *not* destroyed and rebuilt;
+it keeps the original edge's identity (and any per-edge attributes), simply
+re-pointed at both ends from `{a, b}` to `{r_a, r_b}`. Each corner's chamfer edge
+(`r_a'`–`r_a` and `r_b'`–`r_b`) is a fresh edge minted by that corner's §6.1
+re-stitch, exactly as in the isolated case; the surviving segment sits *between*
+the two chamfer edges and is the one piece of `f`'s `E`-side boundary that is
+shared geometry rather than newly minted.
+
+When `f` is the *only* face straddling `E` from the relevant side, this is the
+whole story. When `E` is an interior (manifold) edge with two incident faces,
+**both** incident faces are re-stitched this way; each keeps `E` (as `r_a`–`r_b`)
+on its boundary, so the surviving segment ends with radial count 2 — the two
+re-stitched faces — exactly the manifold condition (§5.1). In the clamped-collapse
+degenerate (§6.4.2) the surviving segment has zero length, but it is still a real
+edge on both faces' boundaries; the topology is unchanged, only the geometry
+degenerates.
+
+#### 6.4.4 Cap interaction across the shared edge
+
+§5.1 builds each corner's cap over that corner's ring, sharing each chamfer edge
+between the cap and the one incident face that re-stitch §6.1 cut. With two
+adjacent beveled corners the question is whether the two **caps** interact across
+`E` — and the answer is **no, the caps are independent**.
+
+`r_a` belongs to `a`'s ring and `r_b` to `b`'s ring; they are *different* ring
+verts on *different* caps. The surviving inner segment `r_a`–`r_b` is **not** a
+chamfer edge of either cap — it is the re-pointed original edge `E` (§6.4.3),
+which lives on the re-stitched **faces** that straddled `E`, not on either cap.
+Each cap's boundary is built only from *its own* corner's ring verts:
+
+- `a`'s cap is bounded by `a`'s ring verts, including `r_a` but **not** `r_b`;
+- `b`'s cap is bounded by `b`'s ring verts, including `r_b` but **not** `r_a`.
+
+Concretely, walking `a`'s cap around to `r_a`, the cap edge leaving `r_a` is one
+of `a`'s *own* chamfer edges (`r_a` to the next vert in `a`'s ring), shared with
+one of `a`'s re-stitched incident faces — never the `r_a`–`r_b` segment. So the
+two caps **do not share an edge** and there is **no connecting fill face** between
+them: they are two separate cap polygons that happen to have their nearest verts
+(`r_a` and `r_b`) joined by the surviving segment of `E`, which belongs to the
+re-stitched original faces. The chamfer-endpoint that §5.1 assumed "lies on
+exactly the incident face + the cap" still does — for each cap's *own* chamfer
+edges. The `r_a`–`r_b` segment is simply a different kind of edge (a re-pointed
+original edge on two original-face remnants), not a chamfer edge, so §5.1's
+two-faces-per-chamfer-edge invariant is untouched.
+
+Putting §6.4.1–§6.4.4 together, the adjacent-corner surgery is: **place both
+rings from the original mesh first (§6.4.1); re-stitch each straddling face on
+both corners, keeping `E` as the surviving `r_a`–`r_b` segment (§6.4.3); build
+each corner's cap over its own ring only (§6.4.4); and, if the offset clamped to
+the collision point, accept `r_a` and `r_b` as a coincident pair joined by a
+zero-length `E` (§6.4.2)** — no merge, no connecting face, no recomputation of
+either corner from the other's chamfer.
 
 ---
 
@@ -861,18 +1049,24 @@ Strong A/B cases for the foundational case (building on
   2-edge corner, so these factors are illustrative; the harness pins the numeric
   divergence against the oracle, not against any hand-computed factor.)
 
-- **`clamp_overlap` collision reduction (§4.4).** Bevel the two endpoints of a
-  single shared edge in one call (e.g. cube verts `0` and `1` on edge `{0,1}`,
-  edge length `2`) at an offset large enough to overlap unclamped (`offset =
-  1.5`). With `clamp_overlap == true` the shared edge's collision offset `L /
-  (k_a + k_b) = 1.0` caps the effective offset so the two ring verts meet at the
-  midpoint; with `clamp_overlap == false` they slide the full `1.5` and cross
-  past each other. The two produce **different** canonical meshes (different
-  ring-vert positions, and a self-overlapping cap region when unclamped), so this
-  is a contrast pin: a regression that ignored `clamp_overlap` and always took
-  the raw offset would reproduce the unclamped geometry. (At a *single* beveled
-  vertex the clamp reduces to the §4.1 edge-length guard and only bites at
-  `offset ≥ L`, so the meaningful contrast needs the shared-edge pair, §4.4.3.)
+- **`clamp_overlap` collision reduction (§4.4) on the adjacent-corner surgery
+  (§6.4).** Bevel the two endpoints of a single shared edge in one call (e.g. cube
+  verts `0` and `1` on edge `{0,1}`, edge length `2`) at an offset large enough to
+  overlap unclamped (`offset = 1.5`). This is the **adjacent-corner** topology of
+  §6.4: the shared edge yields two ring verts (`r_a`, `r_b`), each measured from
+  the *original* edge (§6.4.1), and the face(s) straddling it are re-stitched on
+  both corners with `{0,1}` surviving as the `r_a`–`r_b` inner segment (§6.4.3).
+  With `clamp_overlap == true` the shared edge's collision offset
+  `L / (k_a + k_b) = 1.0` caps the effective offset so the two ring verts meet at
+  the midpoint — the §6.4.2 clamped-collapse, a *coincident pair* joined by a
+  zero-length surviving segment, not a merged vertex; with `clamp_overlap ==
+  false` they slide the full `1.5` and cross past each other. The two produce
+  **different** canonical meshes (different ring-vert positions, and a
+  self-overlapping inner segment when unclamped), so this is a contrast pin: a
+  regression that ignored `clamp_overlap` and always took the raw offset would
+  reproduce the unclamped geometry. (At a *single* beveled vertex the clamp
+  reduces to the §4.1 edge-length guard and only bites at `offset ≥ L`, so the
+  meaningful contrast needs the shared-edge pair, §4.4.3.)
 
 Because the new positions are geometry-dependent, the A/B harness runs the BMesh
 bevel as the oracle and pins the resulting mesh, rather than asserting
