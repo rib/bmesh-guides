@@ -54,9 +54,9 @@ The operator's BMOP parameter surface:
 | `edges` | edge set | (required) | One or more **ring edges**. Each selected edge seeds a ring; the ring is traced from it across the quad strip (§3). |
 | `cuts` | int | `1` | Number of new parallel rings to insert between the strip's two rim rings. `cuts = 1` (the core) inserts a single midpoint ring; `cuts = N` inserts `N` evenly-spaced rings (§6.1). |
 | `interp_mode` | enum | `LINEAR` | How the new ring verts are positioned across the strip: `LINEAR` (straight chord), `PATH` (follow the strip's edge path), `SURFACE` (a smoothed surface estimate). The core uses `LINEAR`. Separate parity row (§6.2). |
-| `smooth` | float | `0.0` | Bulge factor applied to the inserted rings — pushes the new rings off the flat chord toward a rounded profile. At `0.0` (the core) the rings stay on the straight chord. Separate parity row (§6.3). |
-| `profile_shape` | enum | `SMOOTH` | The falloff curve shaping the `smooth` bulge across the cut span (§6.3). No effect when `smooth = 0`. |
-| `profile_shape_factor` | float | `0.0` | How much the intermediate new edges are shrunk or expanded (the profile's amplitude). No effect at `0.0`. Separate parity row (§6.3). |
+| `smooth` | float | `0.0` | Bulge factor applied to the inserted rings — pushes the new rings off the flat chord toward a rounded profile. At `0.0` (the core) the rings stay on the straight chord. Separate parity row (§6.2). |
+| `profile_shape` | enum | `SMOOTH` | The falloff curve shaping the per-level profile amplitude across the cut span (§6.3.2). Active whenever `profile_shape_factor ≠ 0` — independent of `smooth` (§6.3). |
+| `profile_shape_factor` | float | `0.0` | The profile's amplitude — how much the intermediate rings are pushed out (positive) or pinched in (negative) relative to the band's rims (§6.3). No effect at `0.0`. Separate parity row (§6.3). |
 
 The operator emits one output buffer:
 
@@ -978,6 +978,11 @@ SURFACE places each **inserted cut ring independently** on its own cubic
 Bézier — there is no shared centre spline and no frame sweep. For each cut
 ring (level family) running from rim vert `v_A` to rim vert `v_B`:
 
+(The "no shared centre spline" statement is about *placement*. When the
+profile cache is active the SURFACE path does build and sample a per-strip
+centre spline, but only as the *reference point* the profile blends against
+— §6.3.3 — not as the placement path itself.)
+
 **Step 1 — per-rim surface tangents.** Estimate a unit **surface tangent**
 at `v_A` and at `v_B` — the direction the surrounding surface leaves each
 rim vert, pointing across the strip toward the other rail. It is built from a
@@ -1223,19 +1228,248 @@ position-sensitive (the bucket-by-quantized-position canonical form of
 quantum). The Bézier sampling and frame sweep involve trig and so need the
 position tolerance rather than bit-exactness (§7).
 
-### 6.3 `smooth` / `profile_shape` / `profile_shape_factor` — the bulge
+### 6.3 `profile_shape` / `profile_shape_factor` — the profile amplitude
 
-`smooth` pushes the inserted rings off the flat chord toward a rounded
-cross-section (analogous to the off-chord offset of
-[`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §9.1, but applied across the
-strip rather than along a single edge). `profile_shape` selects the
-falloff curve of that bulge (the same falloff-curve family as the smooth
-falloff in `subdivide_edges`), and `profile_shape_factor` scales how much
-the intermediate rings are shrunk or expanded — the profile's amplitude.
-All three are no-ops at their defaults (`smooth = 0`,
-`profile_shape_factor = 0`), so the core stays on the chord. Deferred row;
-the profile math (which leans on per-vertex normals / tangents, like the
-`subdivide_edges` §9.1 arc) is not distilled.
+This row covers the **profile shaping** controlled by `profile_shape`
+(the falloff *curve*) and `profile_shape_factor` (its *amplitude*). It is
+**separate from, and composes on top of**, the `smooth` bulge already
+documented in §6.2:
+
+- The **off-chord bulge that scales with `smooth`** is the §6.2 story.
+  SURFACE's tangent-matched cubic (§6.2.3) and PATH's frame-carried
+  cross-section (§6.2.2) are *where* the inserted rings land for a given
+  `smooth`. That displacement is fully distilled in §6.2 and is **not**
+  re-derived here.
+- The **profile** of this section is a *second*, independent modulation:
+  a per-level scalar `shape_size` that is **1.0 at the default** and is
+  driven *off* 1.0 only when `profile_shape_factor ≠ 0`. It re-scales the
+  inserted rings — pushing the band's *middle* rings further out (or
+  pulling them in) than its *edge* rings — to round or sharpen the
+  cross-section's silhouette across the cut span. `profile_shape` picks
+  the falloff curve that shapes how that re-scaling tapers from the band's
+  centre to its rims; `profile_shape_factor` is its amplitude.
+
+The two are orthogonal: `smooth` sets *how far off the chord* a ring is
+placed; the profile sets *how that off-chord amount is modulated across
+the levels of the band*. With `smooth = 0` the rings sit on the chord line
+(§6.2.3) and the profile still re-scales their positions toward/away from
+the chord per the rules below — so `profile_shape_factor` has a visible
+effect even at `smooth = 0` (it is **not** gated on `smooth`). Conversely
+`smooth > 0` with `profile_shape_factor = 0` is the plain §6.2 bulge with
+no profile modulation. The single gate for *this* row is
+`profile_shape_factor ≠ 0`.
+
+#### 6.3.1 The per-level shape-size cache
+
+Before any vert is placed, the operator precomputes one scalar per level,
+`shape_size[i]` for `i = 0 .. resolu − 1` (recall `resolu = cuts + 2`,
+§6.2.2). When `profile_shape_factor = 0` the whole cache is skipped and
+every level behaves as `shape_size = 1.0`. Otherwise each level's scalar is
+the composition of three conceptual stages: a **symmetric tent** of the
+level's fraction across the band, the chosen **falloff curve** applied to
+that tent height, and an **amplitude blend** that drives the result off
+unity by the factor.
+
+- **Tent.** The level fraction `u = i / (resolu − 1)` runs `0 → 1` across
+  the band. Fold it about its midpoint into a symmetric tent that is `0`
+  at both rims and `1` at the band centre:
+
+  `tent = 1 − 2·|0.5 − u|`
+
+  On `u ∈ [0, 1]` this is already non-negative (it never dips below zero),
+  so no clamp is needed — this is the same tent the sibling
+  `subdivide_edges` magnitude uses
+  ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §9.1.3).
+- **Falloff curve.** Shape the tent height through the selected
+  `profile_shape` curve (§6.3.2): `shaped = falloff_curve(profile_shape, tent)`.
+- **Amplitude.** Blend the shaped height off unity by the factor:
+  `shape_size = 1 + shaped · profile_shape_factor`.
+
+As an illustrative one-level evaluation:
+
+```
+   fn shape_size_at(level_i, resolu, profile_shape, profile_shape_factor) -> f32 {
+       let u = level_i as f32 / (resolu - 1) as f32;   // level fraction, 0..1
+       let tent = 1.0 - 2.0 * (0.5 - u).abs();          // symmetric, 0 at rims, 1 at centre
+       let shaped = falloff_curve(profile_shape, tent); // §6.3.2 curve
+       1.0 + shaped * profile_shape_factor              // amplitude off unity
+   }
+```
+
+Two load-bearing details:
+
+1. **The tent makes the profile symmetric about the band centre.** `u` runs
+   `0 → 1` across the levels, but stage 2 folds it to a *tent* that is `0`
+   at both ends and `1` at the centre level. So the two end levels (the
+   rims, `i = 0` and `i = resolu − 1`) always get `tent = 0` → `shaped = 0`
+   → `shape_size = 1.0` (no scaling — and those rim verts are not moved
+   anyway), while the centre of the band gets the full `shaped` height. A
+   band of `cuts = 2` (so `resolu = 4`, levels `0,1,2,3`) gives the two
+   interior levels `i = 1, 2` the *same* tent height `2/3` — the profile is
+   mirror-symmetric, never lopsided toward one rim. (For odd `cuts` the
+   centre level lands exactly on `tent = 1`; for even `cuts` the two
+   centre-most interior levels straddle it symmetrically.)
+2. **The amplitude is `1.0 + shaped · factor`, an additive offset from
+   unity.** At `profile_shape_factor = 0` this is exactly `1.0` for every
+   level (the no-op default). A **positive** factor pushes the interior
+   levels' `shape_size` *above* 1.0 (rings bow further from the chord — a
+   rounder, more barrelled silhouette); a **negative** factor pulls them
+   *below* 1.0 (rings pinch toward the chord — a waisted silhouette). The
+   factor is unbounded in principle; the rim levels are pinned at `1.0`
+   regardless because their `shaped` is `0`.
+
+#### 6.3.2 The falloff curve family
+
+`profile_shape` selects which curve maps the tent height `tent ∈ [0, 1]`
+to the shaped height `shaped ∈ [0, 1]` (roughly — some curves can exceed
+the unit range slightly). This is the **same falloff-curve family** that
+shapes the off-chord magnitude in `subdivide_edges`
+([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §9.1.3); the curves are
+identical functions, only the quantity they shape differs (there, the arc
+magnitude; here, the per-level shape-size). Each is a pure scalar function
+`falloff_curve(shape, v) -> v'` of one input `v ∈ [0, 1]`:
+
+| `profile_shape` | Curve `v' = f(v)` | Character |
+|---|---|---|
+| `SMOOTH` (default) | `3v² − 2v³` | Smoothstep — gentle S, flat at both ends |
+| `SPHERE` | `√(2v − v²)` | Bulges hard early — the upper quarter-circle |
+| `ROOT` | `√v` | Rises fast then flattens |
+| `SHARP` | `v²` | Stays low then rises — a sharp peak |
+| `LINEAR` | `v` | Identity — the tent passes through unchanged |
+| `INVERSE_SQUARE` | `v·(2 − v)` | Eased rise, like a downward parabola arc |
+
+```
+   falloff_curve shapes (v on x-axis 0→1, f(v) on y-axis 0→1):
+
+   1 ┤            ROOT ╱▔▔▔   SPHERE ╱▔▔
+     │        ╱▔▔▔        ╱▔▔
+     │     SMOOTH╱     ╱  LINEAR (diagonal)
+     │      ╱        ╱   ╱
+     │    ╱       ╱    ╱    SHARP ╲
+     │  ╱     ╱      ╱        ╲▁▁╱
+   0 ┤▁╱▁▁╱▁▁▁▁▁▁▁▁╱▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
+     0                              1
+```
+
+`LINEAR` here is the **identity falloff** (the tent passes straight
+through) — distinct from `interp_mode = LINEAR`, which is about chord
+*placement*. The default `SMOOTH` is plain smoothstep `3v² − 2v³`. Note
+this falloff smoothstep is `3v² − 2v³`, the **same algebraic curve** as the
+SURFACE Bézier blend `B(t) = t²(3 − 2t)` of §6.2.3 — they are equal, but
+they act on different inputs (the falloff on the symmetric *tent height*,
+the Bézier on the *level parameter*) and serve different roles, so do not
+conflate them.
+
+A degenerate-input note: `SPHERE`'s `√(2v − v²)` and `ROOT`'s `√v` are real
+for all `v ∈ [0, 1]` (`2v − v² = v(2 − v) ≥ 0` on that range), so no clamp
+is needed for in-range tent heights.
+
+#### 6.3.3 How the shape-size is applied (per interp_mode)
+
+The `shape_size[i]` cache modulates the inserted verts differently in each
+of the three placement modes. In **all** three, the rim levels
+(`i = 0`, `i = resolu − 1`) are untouched (their `shape_size` is `1.0` and
+those verts are the original rim verts, never moved); only the interior
+levels `i = 1 .. cuts` are re-scaled.
+
+- **`LINEAR` and `SURFACE` — blend along the chord/placement direction.**
+  For these two modes the shape-size is applied as a **lerp of the already-
+  placed vert position toward (or past) a reference chord point**, using
+  `shape_size` as the lerp parameter. Let `placed_co` be the vert's
+  position from the mode's own placement (the §6.2.3 cubic sample for
+  SURFACE, or the straight chord point for LINEAR), and let `ref_co[i]` be
+  the **straight reference point** for level `i`:
+
+  - For **LINEAR**, `ref_co[i]` is the level's straight chord point
+    `(1 − t_i)·v_A + t_i·v_B` (the §6.1.4 even-spacing point).
+  - For **SURFACE**, `ref_co[i]` is the level's point on the **centre
+    spline** — the same per-strip cubic the §6.2.2 setup samples (built and
+    sampled whenever the profile cache is active, even under LINEAR/SURFACE,
+    because the profile needs a smooth reference to blend against).
+
+  The final position is
+
+  ```
+     final_co = lerp(ref_co[i], placed_co, shape_size[i])
+              = ref_co[i] + shape_size[i] · (placed_co − ref_co[i])
+  ```
+
+  So `shape_size = 1.0` leaves `placed_co` exactly (the no-op default);
+  `shape_size > 1.0` **extrapolates past** `placed_co`, away from the
+  reference point (pushing the ring further out); `shape_size < 1.0` pulls
+  it back toward the reference (note `shape_size` can go below 0 or above 2
+  for large `|factor|`, and the lerp follows linearly — there is no clamp).
+  The displacement direction is `placed_co − ref_co[i]`, i.e. *along the
+  vector from the reference toward the placed point*, scaled by
+  `shape_size`. Crucially this is why the profile is visible **even at
+  `smooth = 0`** under SURFACE: there `placed_co` is the smoothstep
+  placement point and `ref_co` is the **centre-spline point** of the same
+  level (the cubic sample described above), and at `smooth = 0` those two do
+  not coincide — the smoothstep placement and the centre-spline sample sit
+  apart — so a `shape_size ≠ 1` still slides the vert along the vector
+  between them, scaled up or down.
+
+- **`PATH` — scale the per-level reference triangle.** PATH does not lerp.
+  Instead `shape_size[i]` is the **leg length `s`** of level `i`'s
+  reference triangle (§6.2.2 step 3): the unit right-isosceles triangle's
+  two legs are scaled to length `s = shape_size[i]` before the triangle is
+  rotated and planted. With `s ≠ 1` the per-level triangles are **no longer
+  congruent** to the rim triangles, so the triangle-transport's
+  `√(area_dst / area_src)` term (§6.2.2 step 3) genuinely widens (`s > 1`)
+  or pinches (`s < 1`) the carried cross-section. This is the affine,
+  non-rigid regime the §6.2.2 transport was built to handle: at the default
+  `s = 1` every triangle is congruent and the transport is rigid; the
+  profile factor is exactly what makes the triangles differ in size and
+  engages the area-ratio scaling. The rim triangles (levels `0` and
+  `resolu − 1`) keep `s = 1` since their `shape_size` is `1.0`.
+
+#### 6.3.4 Worked shape-size values (`cuts = 2`)
+
+For `cuts = 2` (`resolu = 4`, levels `0..3`) the tent heights are
+`[0, 2/3, 2/3, 0]` (the two interior levels share `2/3` by symmetry,
+§6.3.1). Applying each falloff curve to `v = 2/3 ≈ 0.6667` gives the
+interior shaped height, then `shape_size = 1 + shaped · profile_shape_factor`:
+
+| `profile_shape` | `f(2/3)` | `shape_size` at `factor = 0.5` | at `factor = −0.5` |
+|---|---|---|---|
+| `SMOOTH` | `3·(4/9) − 2·(8/27) ≈ 0.7407` | `1.3704` | `0.6296` |
+| `SPHERE` | `√(4/3 − 4/9) ≈ 0.9428` | `1.4714` | `0.5286` |
+| `ROOT` | `√(2/3) ≈ 0.8165` | `1.4082` | `0.5918` |
+| `SHARP` | `(2/3)² ≈ 0.4444` | `1.2222` | `0.7778` |
+| `LINEAR` | `2/3 ≈ 0.6667` | `1.3333` | `0.6667` |
+| `INVERSE_SQUARE` | `(2/3)·(4/3) ≈ 0.8889` | `1.4444` | `0.5556` |
+
+The rim levels stay `shape_size = 1.0` for every curve. These are the
+per-level multipliers a parity implementation must reproduce before the
+§6.3.3 application step; the curve choice changes the interior amplitude
+but never the symmetric, rim-pinned shape of the cache.
+
+#### 6.3.5 Equivalence and testing notes
+
+The profile is **positions-only**, exactly like `interp_mode` (§6.2.4) and
+`smooth` — it never changes which rungs are split or how strip quads are
+sliced. So the element-count deltas are the §4.1 / §6.1.3 LINEAR deltas;
+only the inserted verts' coordinates differ, and the canonical comparison
+must be **position-sensitive** (the bucket-by-quantized-position form of
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md), within the position
+quantum). The shape-size involves the falloff curves' `√`/polynomial math
+and so needs the position tolerance rather than bit-exactness.
+
+A `profile_shape_factor`-driven test must guard against vacuity the same
+way the §6.2 interp tests do: run the same `(fixture, interp_mode, smooth,
+cuts)` with `profile_shape_factor = 0` (the contrast) and assert the
+non-zero-factor result **differs**, so a fixture/parameter choice that
+silently leaves `shape_size = 1` everywhere cannot pass meaninglessly. And
+the `profile_shape` *curve* axis is best pinned by holding `factor` fixed
+and varying only `profile_shape`, asserting two different curves
+(e.g. `SHARP` vs `SPHERE`) produce *different* placements — since they
+yield different `f(2/3)` (§6.3.4) and hence different interior `shape_size`.
+The simplest non-vacuous fixture is a flat-ish band under LINEAR with
+`cuts = 2`: the profile re-scales the two interior rings along the chord by
+the §6.3.4 multipliers, which is observable without any of the §6.2
+normal/tangent machinery. (Under SURFACE the stored-normals trap of §6.2.3
+still applies if the surface bow is also being exercised; under pure-LINEAR
+profile shaping it does not, since LINEAR reads no face normals.)
 
 ### 6.4 `faces.out` output slot
 
