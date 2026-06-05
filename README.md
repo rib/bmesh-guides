@@ -1068,11 +1068,15 @@ its Euler-operator core:
     **foundational single-segment vertex bevel** to implementable depth: ring
     placement along incident edges (§4), ring + cap construction and cap winding
     (§5), and the incident-face re-stitch for the interior closed-fan and
-    boundary open-fan cases (§6). Edge bevel, multi-segment fillets, the profile
+    boundary open-fan cases (§6). It also documents the **foundational
+    single-segment edge bevel** for one *isolated* manifold edge (§7): the
+    perpendicular strip-vert placement, the strip quad, and the valence-3
+    endpoint corner absorbed into the surviving third face. The multi-edge
+    junction solver (the Eigen meet-point), multi-segment fillets, the profile
     curve, miters, overlap clamping, and flag/normal/material propagation are
-    listed as **documented-as-future stubs** (§7), each a parity row still at ⏸.
-    Records the count deltas + A/B taxonomy (§8) and the `bms_bevel` FFI shape a
-    future scaffold needs (§9, the binding is not yet present). Cross-links
+    listed as **documented-as-future stubs** (§8), each a parity row still at ⏸.
+    Records the count deltas + A/B taxonomy (§9) and the `bms_bevel` FFI shape a
+    scaffold needs (§10). Cross-links
     [`INSET.md`](operators/INSET.md) (the closest corner-cut-and-ribbon cousin),
     [`POKE.md`](operators/POKE.md) (the face-centre-fan dual), and
     [`CREATE_VERT.md`](operators/CREATE_VERT.md) /

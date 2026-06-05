@@ -22,11 +22,16 @@ distil that full solver. It pins down:
 - the **foundational single-segment vertex bevel** in enough algorithmic
   detail to implement it from this guide alone (§3–§6).
 
-Everything beyond that foundation — edge bevel, multiple segments, the profile
-curve, miters, overlap clamping, normal/seam/material propagation — is described
-here only as a **forward stub** (§7): a sentence per parameter naming what it
-does and where its algorithm will eventually be documented, so an implementor
-knows the shape of the remaining work without mistaking a stub for a spec.
+It also lifts that foundation to the **single isolated edge** under
+`affect == EDGES` (§7), so the simplest edge bevel — one manifold edge, one
+segment — is implementable from this guide too.
+
+Everything beyond those two foundations — multi-edge junctions, multiple
+segments, the profile curve, miters, overlap clamping, normal/seam/material
+propagation — is described here only as a **forward stub** (§8): a sentence per
+parameter naming what it does and where its algorithm will eventually be
+documented, so an implementor knows the shape of the remaining work without
+mistaking a stub for a spec.
 
 The single primitive at the bottom of the simplest case is ordinary
 face-construction plus vertex-creation, the same kernel primitives the
@@ -75,13 +80,13 @@ the transition is set by `segments` and the profile (`profile` /
 | Slot | Direction | Kind | Meaning |
 |---|---|---|---|
 | `geom` | in | element buffer (verts, edges, faces) | The selection to bevel. In **edge** mode the beveled elements are the manifold edges in this buffer; in **vertex** mode they are the verts. A face in the buffer contributes its boundary. **Every beveled edge must be manifold** (exactly two incident faces) — a hard precondition (§2). |
-| `faces.out` | out | element buffer (faces) | The new faces the bevel created (the strip / cap faces and any fill). A set; the canonical comparison ignores enumeration order (§8). |
+| `faces.out` | out | element buffer (faces) | The new faces the bevel created (the strip / cap faces and any fill). A set; the canonical comparison ignores enumeration order (§9). |
 | `edges.out` | out | element buffer (edges) | The new edges the bevel created. |
 | `verts.out` | out | element buffer (verts) | The new verts the bevel created. |
 
 The three output buffers exist so the editor wrapper can flush the new geometry
 into the selection. They carry no information not recoverable from the resulting
-mesh, and the parity comparison ignores them (§8).
+mesh, and the parity comparison ignores them (§9).
 
 ### 1.2 Parameters
 
@@ -89,26 +94,26 @@ mesh, and the parity comparison ignores them (§8).
 |---|---|---|---|
 | `offset` | float | How much material the bevel consumes, measured per `offset_type`. The operator is a no-op when `offset <= 0`. | foundational (§4) |
 | `offset_type` | enum | How `offset` is interpreted: `OFFSET` (distance slid back along each adjacent edge), `WIDTH` (the straight-line width of the chamfer face), `DEPTH` (perpendicular distance from the original crease to the new surface), `PERCENT` (a fraction of each adjacent edge's length), `ABSOLUTE` (a fixed distance along the adjacent edge regardless of angle). `OFFSET` is the foundational slide (§4); all five — including how each non-`OFFSET` mode re-measures that slide for single-segment vertex bevel — are documented in §4.3. | foundational (§4 / §4.3) |
-| `segments` | int | Number of faces across the bevel's cross-section. `1` is the foundational single-chamfer case (§3–§6). `≥ 2` produces a rounded multi-face fillet and pulls in the profile-spacing and intersection-patch solver (§7). | `segments == 1` foundational; `≥ 2` ⏸ |
-| `profile` | float | Cross-section shape for `SUPERELLIPSE` profiles, `0..1`: `0.5` is a circular arc, `< 0.5` flattens toward a chamfer, `> 0.5` bulges. Only observable when `segments ≥ 2` (a single segment is a straight chamfer regardless of `profile`). | ⏸ (§7) |
-| `profile_type` | enum | `SUPERELLIPSE` (the analytic family controlled by `profile`) or `CUSTOM` (a user-supplied curve in `custom_profile`). | ⏸ (§7) |
-| `custom_profile` | pointer | The user-defined profile curve, consulted when `profile_type == CUSTOM`. | ⏸ (§7) |
-| `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` ⏸ (§7) |
-| `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§7) |
-| `material` | int | Material index assigned to the new bevel faces; `-1` means "inherit from an adjacent original face". | ⏸ (§7) |
-| `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | ⏸ (§7) |
-| `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | ⏸ (§7) |
-| `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | ⏸ (§7) |
-| `harden_normals` | bool | Adjust the custom split-normals of the loops around the bevel so the flat bevel faces read as a hard transition while the adjacent original faces keep their shading. A shading-only effect (no topology change). | ⏸ (§7) |
-| `face_strength_mode` | enum | Tag the new / affected / all faces with a "face strength" customdata value (`NONE` / `NEW` / `AFFECTED` / `ALL`), used downstream by the weighted-normal modifier. | ⏸ (§7) |
-| `miter_outer` | enum | At a junction where beveled edges meet at a **reflex** (convex outer) angle, how to shape the corner: `SHARP` (the default V-join), `PATCH` (a small flat fill), or `ARC` (a rounded fill). | ⏸ (§7) |
-| `miter_inner` | enum | The same choice at a **non-reflex** (inner) corner. | ⏸ (§7) |
-| `spread` | float | How far an `ARC` / `PATCH` miter is spread away from the junction. | ⏸ (§7) |
-| `vmesh_method` | enum | How the **vertex-mesh patch** at a multi-edge junction is filled when `segments ≥ 2`: `ADJ` (the adjacency-grid fill, the default) or `CUTOFF` (a flat cut across the junction). Only relevant for multi-segment edge bevel. | ⏸ (§7) |
+| `segments` | int | Number of faces across the bevel's cross-section. `1` is the foundational single-chamfer case (§3–§6). `≥ 2` produces a rounded multi-face fillet and pulls in the profile-spacing and intersection-patch solver (§8). | `segments == 1` foundational; `≥ 2` ⏸ |
+| `profile` | float | Cross-section shape for `SUPERELLIPSE` profiles, `0..1`: `0.5` is a circular arc, `< 0.5` flattens toward a chamfer, `> 0.5` bulges. Only observable when `segments ≥ 2` (a single segment is a straight chamfer regardless of `profile`). | ⏸ (§8) |
+| `profile_type` | enum | `SUPERELLIPSE` (the analytic family controlled by `profile`) or `CUSTOM` (a user-supplied curve in `custom_profile`). | ⏸ (§8) |
+| `custom_profile` | pointer | The user-defined profile curve, consulted when `profile_type == CUSTOM`. | ⏸ (§8) |
+| `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` isolated single edge foundational (§7), multi-edge junction ⏸ (§8) |
+| `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
+| `material` | int | Material index assigned to the new bevel faces; `-1` means "inherit from an adjacent original face". | ⏸ (§8) |
+| `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | ⏸ (§8) |
+| `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | ⏸ (§8) |
+| `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | ⏸ (§8) |
+| `harden_normals` | bool | Adjust the custom split-normals of the loops around the bevel so the flat bevel faces read as a hard transition while the adjacent original faces keep their shading. A shading-only effect (no topology change). | ⏸ (§8) |
+| `face_strength_mode` | enum | Tag the new / affected / all faces with a "face strength" customdata value (`NONE` / `NEW` / `AFFECTED` / `ALL`), used downstream by the weighted-normal modifier. | ⏸ (§8) |
+| `miter_outer` | enum | At a junction where beveled edges meet at a **reflex** (convex outer) angle, how to shape the corner: `SHARP` (the default V-join), `PATCH` (a small flat fill), or `ARC` (a rounded fill). | ⏸ (§8) |
+| `miter_inner` | enum | The same choice at a **non-reflex** (inner) corner. | ⏸ (§8) |
+| `spread` | float | How far an `ARC` / `PATCH` miter is spread away from the junction. | ⏸ (§8) |
+| `vmesh_method` | enum | How the **vertex-mesh patch** at a multi-edge junction is filled when `segments ≥ 2`: `ADJ` (the adjacency-grid fill, the default) or `CUTOFF` (a flat cut across the junction). Only relevant for multi-segment edge bevel. | ⏸ (§8) |
 
 The two per-element customdata weight layers (a per-vertex and a per-edge bevel
 weight) scale `offset` locally per element when present; they are an input the
-BMOP reads from the mesh rather than a slot. They are an §7 stub.
+BMOP reads from the mesh rather than a slot. They are an §8 stub.
 
 ---
 
@@ -139,7 +144,9 @@ machinery but differ in what they replace:
   ring. This is the foundational case this guide documents (§3–§6).
 - **Edge bevel** (`affect == EDGES`) replaces each selected **edge** with a
   strip of faces running along it, and stitches the strips of edges that share a
-  vertex together at that vertex with a junction patch. Edge bevel is a §7 stub.
+  vertex together at that vertex with a junction patch. The **isolated
+  single-edge** case (no two beveled edges share a vertex) is documented in §7;
+  the multi-edge junction is a §8 stub.
 
 Vertex bevel is the natural foundation because it isolates the "build a ring of
 offset verts around one original vert and cap it" step without the
@@ -289,7 +296,7 @@ With `segments == 1` the ring verts **are** the entire new vertex set for the
 corner: the chamfer is flat and there is no interior cap vertex. (When
 `segments` is even, multi-segment vertex bevel introduces a central cap vertex
 at the corner; when odd, the central segment straddles the corner without one.
-That parity handling is part of the multi-segment §7 stub and does not arise at
+That parity handling is part of the multi-segment §8 stub and does not arise at
 `segments == 1`.)
 
 ### 4.3 Measuring the slide from a non-`OFFSET` target (`offset_type`)
@@ -338,7 +345,7 @@ that plane and bisects the opening. That identity does **not** survive going to
 **larger** than half the pairwise opening, because the axis tilts out of every
 edge pair's plane. The canonical case is the cube corner: all three edges make
 `arccos(1/√3) ≈ 54.74°` with the axis `Σ uᵢ`, yet each pairwise edge opening is
-`90°`, whose half is `45° ≠ 54.74°` (see §8's `offset_type` re-measurement pin,
+`90°`, whose half is `45° ≠ 54.74°` (see §9's `offset_type` re-measurement pin,
 which exploits exactly this discrepancy). So treat `φ_i` as the axis-relative
 edge angle the slide formulas below are actually built on — exact as a true
 half-opening only on the planar symmetric case, and merely a well-behaved
@@ -398,7 +405,7 @@ d_i = offset
 
 For the bare foundational corner this is numerically identical to `OFFSET`
 (`d_i = offset` either way). The two differ in how per-element **bevel-weight**
-scaling composes (the per-vertex/per-edge weight layers, an §7 stub): `OFFSET`
+scaling composes (the per-vertex/per-edge weight layers, an §8 stub): `OFFSET`
 and the angle modes scale the *target* before solving for the slide, whereas
 `ABSOLUTE` and `PERCENT` apply the weight to the already-resolved per-edge
 slide. At the foundational level (no weights) treat `ABSOLUTE` as "slide exactly
@@ -573,7 +580,7 @@ exists to prevent.
 So at `offset = 1.5` on the shared-edge pair, `clamp_overlap == true` and
 `clamp_overlap == false` produce **observably different** geometry: a clean
 meet-at-the-midpoint bevel versus a crossed-over self-overlap. That difference is
-the contrast pinned by the A/B scaffold (§8). Note that at a *single* beveled
+the contrast pinned by the A/B scaffold (§9). Note that at a *single* beveled
 vertex the same machinery reduces to "don't overshoot your own edge": with only
 one end beveled, `k_b = 0` and `edge_collision_offset = L`, so `clamp_overlap`
 only changes the result once `offset ≥ L`, exactly where §4.1's guard would have
@@ -698,9 +705,9 @@ loop-customdata interpolation hooks the splitting Euler operators expose,
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10). Faithful
 per-loop / per-vertex customdata interpolation across a real bevel (UVs flowing
 smoothly across the chamfer, the `mark_seam` / `mark_sharp` propagation) is part
-of the §7 stub surface; the foundational topology case pins the **shape and
+of the §8 stub surface; the foundational topology case pins the **shape and
 incidence**, with customdata identity as the natural follow-up axis once the
-canonical comparison captures it (§8).
+canonical comparison captures it (§9).
 
 ---
 
@@ -946,16 +953,274 @@ either corner from the other's chamfer.
 
 ---
 
-## 7. Documented-as-future (stubs)
+## 7. The foundational edge bevel: one isolated single-segment edge
+
+This section lifts the foundational treatment from the **vertex** algorithm
+(§3–§6) to the **edge** algorithm — `affect == EDGES` — under the same narrow
+regime: `segments == 1`, `offset_type == OFFSET`, default profile, no miters, no
+flag propagation. It documents one shape only: a **single isolated manifold
+edge** beveled on its own, where neither endpoint is itself shared with a
+*second* beveled edge. That restriction is the exact analogue of the
+single-isolated-vertex scope of §3: it isolates "build a strip of new faces
+along one edge and close off each of its two ends" without the **multi-edge
+junction solver** that fires when two or more beveled edges meet at one vertex.
+That junction solver — the place the heavy geometry solver lives — is documented
+only at the level of a named forward stub (§7.6); it is the single largest
+remaining piece of bevel.
+
+Edge bevel adds no new Euler operator over vertex bevel. It is again
+vertex-creation plus face-construction
+([`CREATE_VERT.md`](CREATE_VERT.md),
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8), driven by a
+placement computation; the new ingredient versus §3–§6 is that an *edge* sheds a
+**two-sided** strip (one new vert on each adjacent face's side at each endpoint),
+where a vertex shed a one-per-edge ring.
+
+### 7.1 What the operation produces
+
+Beveling a single manifold edge `E = {a, b}` — incident to exactly two faces, a
+"left" face `fL` and a "right" face `fR` (the two members of `E`'s radial cycle,
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2) — replaces the
+sharp crease along `E` with:
+
+1. **Four new "strip" verts** — *two per endpoint*. At endpoint `a`, one vert
+   `aL` slid off `a` into `fL`'s side and one vert `aR` slid into `fR`'s side;
+   symmetrically `bL` and `bR` at endpoint `b`. Each is placed a perpendicular
+   offset distance away from the original edge line, inside the plane of its
+   face (§7.3). These are the corners of the new chamfer face.
+2. **A strip face** — a single quad `aL — bL — bR — aR` running the length of
+   `E`, the flat chamfer that replaces the crease. (For `segments ≥ 2` this one
+   quad becomes a run of `segments` quads across the profile; the §7.6 stub.)
+3. **The endpoint corners absorbed by the surviving face.** Because each endpoint
+   also carries *other, unbeveled* edges, the corner where `E` met them is cut
+   back. For the foundational **valence-3** endpoint (the cube-edge case, §7.4)
+   no *new* fill face is created at the corner: the one face at the endpoint that
+   is **not** `fL` or `fR` — the face spanning the two unbeveled edges — simply
+   **gains a corner**, its single endpoint vertex replaced by the endpoint's two
+   strip verts, turning that face from an `m`-gon into an `(m+1)`-gon. (On the
+   cube this is a quad → pentagon.) The general higher-valence endpoint close is
+   §7.5; only at valence ≥ 4 does a distinct endpoint fill face appear.
+4. **Re-stitched incident faces.** `fL` and `fR` each lose their `E` side and
+   gain the strip's near long edge instead (`aL–bL` for `fL`, `aR–bR` for `fR`),
+   so a quad stays a quad. The endpoints' *third* faces absorb the corner as in
+   item 3. After re-stitching, every original face survives.
+5. **The two original endpoints `a` and `b` are removed**, exactly as the
+   beveled vertex was in §6.3 — after re-stitching, neither has any incident loop
+   and both are freed by the loose-vertex primitive (§5.1.1).
+
+The defining contrast with vertex bevel (§3.1): a vertex shed **one** ring vert
+per incident edge and (interior) **one** cap face; an edge sheds **two** strip
+verts per endpoint and **one** strip face running between the endpoints. At a
+valence-3 endpoint the corner closes for free — absorbed into the surviving third
+face as an extra corner — so the *only* new face for a single isolated valence-3
+edge is the strip quad itself.
+
+### 7.2 Why "isolated" is the foundational restriction
+
+The single-edge scope requires that **each endpoint of `E` is the endpoint of no
+other beveled edge**. When that holds, each endpoint sees exactly one beveled
+edge (`E`) surrounded by unbeveled edges, and the corner there closes locally —
+for valence-3 simply by the surviving third face absorbing the two strip verts
+(§7.1 item 3), for higher valence by a small fill spanning the unbeveled-edge
+on-edge verts (§7.5). This is the "terminal edge" situation: `E` terminates at a
+vertex without continuing into another bevel.
+
+The moment a **second** beveled edge shares an endpoint with `E`, that endpoint
+becomes a **junction**: two strips arrive at it and must be stitched together
+around the vertex, their boundverts interleaved with any unbeveled edges, and —
+for `segments ≥ 2` — filled with a vertex-mesh patch. The placement at a junction
+is no longer "slide perpendicular in one face's plane"; it is a constrained
+meet-point problem across several incident faces, which is where the
+linear-algebra solver enters. That entire regime is deferred (§7.6). The
+foundational row pins only the terminal-edge endpoints.
+
+### 7.3 Placing the four strip verts (single segment, `OFFSET`)
+
+The two strip verts at an endpoint are placed by sliding **perpendicular to the
+beveled edge**, in the plane of each adjacent face, by the offset distance. For
+endpoint `a` with the edge direction `dir = normalize(b − a)`:
+
+```rust
+// One strip vert per (endpoint, adjacent-face-side).
+// `face_no` is the unit normal of the face on that side (fL or fR).
+// The slide direction is perpendicular to BOTH the edge and the face normal,
+// i.e. it lies in the face's plane and runs square to the edge, pointing INTO
+// the face. The sign (which way along that perpendicular) is chosen so the vert
+// moves into the face interior, away from the crease.
+fn strip_vert_position(endpoint: Vec3, dir: Vec3, face_no: Vec3, offset: f32) -> Vec3 {
+    let into_face = cross(dir, face_no).normalize(); // in-plane, square to edge
+    endpoint + into_face * offset
+}
+```
+
+So `aL = strip_vert(a, dir, fL_normal, offset)`, `aR` uses `fR`'s normal (and the
+opposite-sign perpendicular, since `fL` and `fR` lie on opposite sides of `E`),
+and `bL`, `bR` are the same at endpoint `b`. The four verts form a quad straddling
+`E`: `aL`/`bL` ride along `fL`'s side, `aR`/`bR` along `fR`'s side, each offset
+the same perpendicular distance from the original edge line.
+
+This is the edge-bevel analogue of §4's slide. Where vertex bevel slid **along**
+each incident edge (the chord direction), edge bevel slides **across** the
+beveled edge, in each adjacent face's plane. The `offset_type` re-measurement of
+§4.3 carries over in spirit — `WIDTH`/`DEPTH`/`PERCENT`/`ABSOLUTE` each rescale
+this perpendicular slide — but the edge-bevel `offset_l` / `offset_r`
+per-side split (an edge may carry a different offset on each face) is part of the
+§7.6 stub; the foundational case uses one symmetric `offset` on both sides.
+
+#### 7.3.1 The §4.1 / §4.4 guards still apply, per side
+
+A strip vert must not be slid so far that it overshoots the far side of its face
+or crosses the strip vert coming the other way; the per-side overshoot guard is
+the edge analogue of §4.1, and the two-ended collision clamp `clamp_overlap` is
+the edge analogue of §4.4 (here the collision is between the two strip verts of
+the *same* face converging from opposite endpoints of a short edge, plus — once
+junctions are in scope — between strips of adjacent beveled edges). The
+foundational isolated-edge case assumes `offset` is small enough that the strip
+fits within both incident faces; the full edge-bevel collision geometry is §7.6.
+
+### 7.4 Worked count delta: one cube edge
+
+Take the [cube fixture](../../bmesh-compat-tests/src/fixtures.rs) (8 V / 12 E /
+6 F) and bevel a single edge, say `E = {0, 1}` — incident to the front face
+`[0,1,2,3]` (`fL`) and the bottom face `[0,4,5,1]` (`fR`). Both endpoints are
+valence-3 (`a = 0` carries `{0,1}`, `{0,3}`, `{0,4}`; `b = 1` carries `{0,1}`,
+`{1,2}`, `{1,5}`), and no other edge is beveled, so each endpoint is a terminal
+valence-3 corner (§7.5).
+
+Looking straight onto the beveled edge (so `fL` is "above" and `fR` is "below"
+the crease line), the crease line `a═══b` is replaced by the strip quad, and the
+two original endpoints are each pulled apart into a left+right strip vert:
+
+```
+   before: the crease along E = {a,b}        after: the chamfer strip quad
+
+         fL  (above the crease)                    fL  (re-stitched, still 4-gon;
+   ......................                          .....................  E side
+   :                    :                          aL ---------------- bL   now
+   :          E         :                          |   strip quad      |   the
+   a ==================== b          -->           |  (aL,bL,bR,aR)     |   long
+   :                    :                          aR ---------------- bR   edge
+   :....................:                          .....................  aL-bL
+         fR  (below the crease)                    fR  (re-stitched, 4-gon; E side
+                                                       now the long edge aR-bR)
+
+   a,b removed; aL,aR,bL,bR new; the four-sided strip quad is the ONLY new face.
+```
+
+At a **valence-3** endpoint the corner closes for free: the one face at the
+endpoint that is neither `fL` nor `fR` — call it the *third* face — had the
+endpoint as a single corner, and now that corner is replaced by the endpoint's
+two strip verts, so the third face simply grows by one side (quad → pentagon). No
+separate triangle is minted:
+
+```
+   endpoint a, the third face (between the two unbeveled edges), before -> after
+
+      ...--- a ---...               ...--- aL                       (the corner
+             |             -->            /   \                      vertex a is
+       (a was one corner               aL     aR  ...--- aR          replaced by
+        of the third face)             the third face now runs       BOTH strip
+                                       ... aL aR ... — one more       verts; +1
+                                       corner than before            side)
+```
+
+**Count delta for this cube edge** (single isolated edge, both endpoints
+valence-3 terminal):
+
+- **Verts: +2.** `+4` strip verts (`aL`, `aR`, `bL`, `bR`), `−2` for the removed
+  endpoints `a`, `b`. Net `+2` → **10 V**.
+- **Faces: +1.** Only the strip quad is new. The two `E`-adjacent faces (`fL`,
+  `fR`) stay 4-gons (each swaps its `E` side for the strip's long edge); the two
+  *third* faces (one per endpoint) each gain a corner (quad → pentagon) but are
+  not new; the remaining faces are untouched. Net `+1` → **7 F**.
+- **Edges: +3.** Follows from the closed-surface Euler relation `V − E + F = 2`
+  on the genus-0 cube: `10 − E + 7 = 2 ⇒ E = 15`, i.e. `+3` → **15 E**. (The new
+  edges are the strip's two end edges `aL–aR`, `bL–bR` and the two long sides
+  `aL–bL` / `aR–bR`, net of the one removed original edge `E`; the Euler relation is the
+  reliable backstop and the scaffold (§9) asserts the exact totals against the
+  BMesh oracle.)
+
+Note this is the **same** `+2 V / +3 E / +1 F` delta as a single interior
+valence-3 *vertex* bevel (§2.3) — unsurprising, since both replace a valence-3
+corner with one new quad/triangle face and a handful of new verts. The shapes
+differ (a strip straddling an edge vs. a cap over a vertex), which the
+position-bucket canonical form (§9) distinguishes even though the counts match.
+These exact totals are the structural sanity backstop the §9 scaffold asserts
+against the oracle; the canonical-form equality is the real parity check.
+
+### 7.5 Closing a terminal endpoint (general valence)
+
+At a terminal endpoint of valence `n` (one beveled edge `E`, `n−1` unbeveled
+edges), the corner closes by walking the disk around the endpoint (the disk cycle
+of [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2):
+
+- The two strip verts of `E` (`aL` into `fL`, `aR` into `fR`) are the two ends of
+  the chamfer at this corner.
+- For `n = 3` (the cube case) the single non-`E` face between the two unbeveled
+  edges **absorbs** the corner: its endpoint vertex is replaced by `aL` and `aR`
+  directly, growing it by one side (§7.4). No new face, no on-edge vert.
+- For `n ≥ 4` there are two or more non-`E` faces and unbeveled legs between the
+  strip sides. Each **unbeveled** incident edge then receives an **on-edge** vert,
+  slid the offset distance along that edge away from the endpoint (the §4 slide,
+  reused), and a small fill face whose boundary runs `aL → (the on-edge verts in
+  disk order) → aR` closes the gap across the surviving unbeveled edges. This is
+  the case where a *distinct* endpoint fill face first appears.
+
+So the **valence-3** terminal close (the foundational pin) creates **no** new
+face and **no** on-edge vert — the corner is absorbed by the surviving third face
+growing one side (§7.4). A *distinct* endpoint fill face, with its on-edge verts,
+first appears only at valence ≥ 4; for `segments ≥ 2` that fill becomes the
+vertex-mesh patch. The general multi-leg (`n ≥ 4`) and multi-segment endpoint
+fills are part of the §7.6 stub; the foundational row pins the valence-3
+absorbed-corner terminal close.
+
+The placement-before-surgery discipline of §6.4.1 applies here too: gather every
+beveled edge's strip-vert frame from the **pristine** mesh, place all strip and
+on-edge verts, and only then cut faces. With a single isolated edge there is no
+adjacent-bevel interaction to protect against, but the discipline is what lets
+the foundational code extend cleanly to junctions later.
+
+### 7.6 Deferred: the multi-edge junction solver (forward stub)
+
+Everything beyond the isolated single edge is deferred and tracked as ⏸ rows
+(§8). The principal deferred piece is the **multi-edge vertex junction**: when
+two or more beveled edges meet at one vertex, their strips must be stitched
+together around that vertex. This brings in:
+
+- **Boundvert interleaving.** The strip verts of all the beveled edges at the
+  junction, plus on-edge verts of any unbeveled edges, are arranged into one
+  cyclic boundary around the vertex, in disk order.
+- **Meet-point placement.** Where two adjacent strips' sides meet is no longer a
+  single in-plane perpendicular slide; it is a constrained intersection of the
+  two offset lines across the incident faces. Degenerate and non-planar
+  configurations are resolved by a least-squares / linear-algebra step — the
+  Eigen-backed solver in bmesh-sys — which is **deliberately not distilled** in
+  this guide.
+- **The vertex-mesh patch.** For `segments ≥ 2` the junction interior is filled
+  with an adjacency grid (`vmesh_method == ADJ`) or a flat cut (`CUTOFF`),
+  blending the arriving strips. This is the multi-segment counterpart of the
+  single endpoint fill.
+- **Miters.** `miter_outer` / `miter_inner` / `spread` reshape the junction where
+  beveled edges meet at reflex / non-reflex angles.
+
+Until the junction solver is documented, edge bevel is pinned only for the
+isolated single edge whose endpoints are terminal (§7.1–§7.5). The junction is
+its own matrix row (§8), held at ⏸.
+
+---
+
+## 8. Documented-as-future (stubs)
 
 The following are real parts of bevel **not** specified by this guide. Each is a
 matrix row at ⏸ until its algorithm is documented. They are listed here so an
 implementor reading the foundational case knows the boundary of what is pinned.
 
-- **Edge bevel (`affect == EDGES`).** Replace each selected manifold edge with a
-  strip of faces along it, and stitch the strips of edges sharing a vertex into a
-  junction patch at that vertex. The single largest remaining piece; the
-  vertex-junction patch is where the multi-edge geometry solver lives.
+- **Edge bevel — multi-edge junction (`affect == EDGES`, two or more beveled
+  edges meeting at a vertex).** The **isolated single-edge** edge bevel is now
+  documented to implementable depth (§7); what remains deferred is the
+  **junction**: stitching the strips of two or more beveled edges that share a
+  vertex into one patch around that vertex. The single largest remaining piece;
+  the vertex-junction patch is where the multi-edge geometry solver lives (§7.6).
 - **Multiple segments (`segments ≥ 2`).** Replace the flat single chamfer with a
   rounded run of faces following the profile, including the even/odd central-cap
   parity (§4.2) and, for edge bevel at a junction, the vertex-mesh patch fill
@@ -991,7 +1256,7 @@ implementor reading the foundational case knows the boundary of what is pinned.
 
 ---
 
-## 8. Equivalence and testing
+## 9. Equivalence and testing
 
 Two bevel implementations are compatible for the foundational case if, for every
 input mesh and `offset`, the post-operator meshes are **isomorphic per
@@ -1068,9 +1333,30 @@ Strong A/B cases for the foundational case (building on
   reduces to the §4.1 edge-length guard and only bites at `offset ≥ L`, so the
   meaningful contrast needs the shared-edge pair, §4.4.3.)
 
+- **Foundational edge bevel: one isolated single-segment edge (§7).** Bevel a
+  single manifold cube edge (`affect = EDGES`, `segments = 1`, `offset_type =
+  OFFSET`, `offset` small) — e.g. `E = {0,1}`, incident to the front and bottom
+  faces, both endpoints valence-3 terminal corners (§7.2). The crease is replaced
+  by the four strip verts and the strip quad (§7.3); at each valence-3 endpoint
+  the corner is absorbed into the surviving third face (quad → pentagon, §7.4 /
+  §7.5), so the strip quad is the only new face. The discriminating axis is again
+  **topology + position**: a wrong perpendicular-slide direction or distance lands
+  the strip verts in the wrong position bucket, and a wrong endpoint close changes
+  the face vertex-counts. The count delta (§7.4) — `+2 V / +3 E / +1 F` over the
+  cube's `8 V / 12 E / 6 F` → `10 V / 15 E / 7 F` — is the structural backstop;
+  the canonical-form equality against the `bms_bevel` oracle (run with `affect =
+  EDGES`) is the real check. The driver fixture is the existing
+  [cube](../../bmesh-compat-tests/src/fixtures.rs); no new fixture is needed, and
+  the only operator-parameter change versus the foundational vertex scaffold is
+  `affect = EDGES` with the `geom` buffer carrying the **edge** `{0,1}` rather
+  than a vertex. A second scaffold re-runs the same pin on a differently-oriented
+  edge `{3,7}` to confirm the §7 placement is not specific to one edge's
+  orientation or incident-face pair.
+
 Because the new positions are geometry-dependent, the A/B harness runs the BMesh
 bevel as the oracle and pins the resulting mesh, rather than asserting
-hand-computed coordinates; the count deltas (§2.3) serve as a sanity backstop.
+hand-computed coordinates; the count deltas (§2.3 for vertex bevel, §7.4 for the
+foundational edge bevel) serve as a sanity backstop.
 
 > **Foundational A/B tests landed (✅).** The foundational single-segment
 > vertex bevel (`offset_type == OFFSET`) is implemented in `LoopMesh::bevel` and
@@ -1093,7 +1379,7 @@ hand-computed coordinates; the count deltas (§2.3) serve as a sanity backstop.
 
 ---
 
-## 9. The FFI shape a future scaffold needs
+## 10. The FFI shape a future scaffold needs
 
 A self-test scaffold for the foundational case would drive the bevel BMOP
 through its full slot list (§1). The BMOP has no convenience C wrapper in the
@@ -1132,7 +1418,7 @@ elements). Until that binding lands, the foundational row stays 📝.
 
 ---
 
-## 10. Relationship to neighbouring operators
+## 11. Relationship to neighbouring operators
 
 - **`inset_region` / `inset_individual`**
   ([`INSET.md`](INSET.md)) is the closest cousin: both cut a region's corner
@@ -1157,4 +1443,4 @@ where `v` sat. Collapsing the cap and ring back to a single vertex (e.g. by
 collapsing each ring edge) restores the *topology* of the corner but not its
 geometry: the recovered vertex lands at some average of the ring, not at the
 removed `v`. Bevel is in this sense a one-way, lossy operator, unlike the Euler
-split/join pairs it is built from (§8).
+split/join pairs it is built from ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8).
