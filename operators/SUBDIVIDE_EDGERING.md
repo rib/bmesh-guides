@@ -335,15 +335,179 @@ is distilled to implementable depth here.
 
 ### 6.1 `cuts ≥ 2` — multiple inserted rings
 
-For `cuts = N`, each rung is split into `N + 1` equal segments (phase one
-inserts `N` evenly-spaced verts per rung at `t = i/(N+1)`, directional,
-exactly as [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3 / §9.5). Phase
-two then stitches **`N` parallel cut rings** across the strip instead of
-one: the strip of `k` quads becomes `(N+1)·k` quads, organised as a band
-of `N + 1` quad rows running along the strip. The fill is the same
-straight cross-cut composed `N` times per quad. The `N`-row band is where
-the `smooth` / profile parameters do their most visible work (they bow the
-intermediate rings outward into a rounded profile). Deferred row.
+`cuts = N` generalises the core in one axis only: instead of a single
+midpoint ring running down the middle of the strip, the operator inserts
+**`N` parallel cut rings** evenly spaced across the strip, splitting the
+band into `N + 1` rows of quads. The §2 ring trace is unchanged (the
+rung set is the same); §3's per-rung split becomes the multi-cut split;
+and §4's single straight-cross fill becomes an `N`-fold ladder of
+straight crosses. The topology is fully determined by `N` and the rung
+set — nothing about `cuts ≥ 2` touches the placement-tolerant machinery
+of §6.2 / §6.3.
+
+#### 6.1.1 Phase one — multi-cut each rung
+
+Each rung `e_i = {a_i, b_i}` is split into `N + 1` equal segments by
+inserting `N` evenly-spaced verts, exactly the directional multi-cut
+[`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3 documents. The cut at
+index `j` (`j = 1 .. N`) lands at parameter `t_j = j / (N + 1)` measured
+from the rung's first endpoint:
+
+```
+   rung e_i, N = 2:   a_i ---- m_i^1 ---- m_i^2 ---- b_i    (3 segments)
+                            t=1/3       t=2/3
+
+   rung e_i, N = 3:   a_i --- m_i^1 - m_i^2 - m_i^3 --- b_i (4 segments)
+                           t=1/4   t=2/4  t=3/4
+```
+
+This reuses the split-edge-make-vert Euler operator `N` times per rung
+(or the multi-vert form in one call), and like §3 every radial cycle is
+preserved: both quads bordering an interior rung gain the same `N`
+midpoints as flat (180°) rim corners, so the band stays crack-free
+(each `m_i^j` is one shared vert, not duplicated per quad — the §2 / §3
+shared-midpoint argument applies unchanged).
+
+**The directional parameter is the load-bearing detail.** The `N`
+midpoints on rung `e_i` are produced *in order* along the rung, indexed
+`j = 1 .. N` from endpoint `a_i` toward `b_i`. The fill in §6.1.2
+connects each rung's `j`-th midpoint to the *next* rung's `j`-th
+midpoint, so the `j` index must line up across adjacent rungs. This is
+the same per-edge segment-order bookkeeping
+[`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3 calls out: record (or
+recover by sorting on `t_j`) each rung's midpoint run in `a_i → b_i`
+order. Provided every rung is read from its A-rail endpoint toward its
+B-rail endpoint, the index `j` is a consistent "fractional position
+across the strip", and `m_i^j` for fixed `j` is the `i`-th vertex of the
+`j`-th cut ring.
+
+The result of phase one is `N` aligned families of cut verts:
+
+```
+   after multi-cutting all rungs of the §2 strip, N = 2:
+
+   a0 ──── a1 ──── a2 ──── a3       (rail A)
+   │       │       │       │
+   m0^1 ·· m1^1 ·· m2^1 ·· m3^1     ← cut ring 1  (t = 1/3 along each rung)
+   │       │       │       │
+   m0^2 ·· m1^2 ·· m2^2 ·· m3^2     ← cut ring 2  (t = 2/3 along each rung)
+   │       │       │       │
+   b0 ──── b1 ──── b2 ──── b3       (rail B)
+```
+
+The dotted horizontals are not yet edges — phase two stitches them in.
+
+#### 6.1.2 Phase two — fill the band with `N` parallel rings
+
+Phase two processes each strip quad `Q` between consecutive rungs
+`e_i` and `e_{i+1}`. After the multi-cut, `Q` is a `(2N + 2)`-gon: it
+keeps its 4 original corners and picks up `N` midpoints on *each* of its
+two bounding rungs — both `e_i` and `e_{i+1}` are multi-cut, so the gon
+order tracks both rungs' cuts: `4 + 2N` corners. Its loop cycle reads
+down one rung (its `N` midpoints), across the far rail edge, back up the
+other rung (its `N` midpoints), and across the near rail edge —
+
+```
+   a_i ──────── a_{i+1}
+   │               │
+   m_i^1 ······· m_{i+1}^1     ← cross-cut at level 1
+   │               │
+   m_i^2 ······· m_{i+1}^2     ← cross-cut at level 2
+   │               │
+   b_i ──────── b_{i+1}
+```
+
+The fill is `N` straight cross-cuts, one per level, each connecting
+`m_i^j → m_{i+1}^j` — the **same** straight cut §4 makes for `cuts = 1`,
+composed `N` times. Because the two rungs of `Q` carry the same number
+of midpoints in the same order, level `j` on the left rung pairs
+one-for-one with level `j` on the right rung; the cut at level `j` is
+the split-face-make-edge Euler operator
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8)
+applied to the two corners `m_i^j` and `m_{i+1}^j`.
+
+Each cut peels one quad row off `Q`. Carving them in order from the
+A-rail toward the B-rail turns the `(2N + 2)`-gon into `N + 1` quads
+stacked across the strip:
+
+```
+   after the N = 2 fill of one strip quad:
+
+   a_i ──── a_{i+1}      ┐
+   │          │         │  row 0  (A-side quad)
+   m_i^1 ── m_{i+1}^1    ┘
+   │          │         ┐
+   │          │         │  row 1  (middle quad)
+   m_i^2 ── m_{i+1}^2    ┘
+   │          │         ┐
+   b_i ──── b_{i+1}      │  row N  (B-side quad)
+                        ┘
+```
+
+Applying this to every strip quad in ring order stitches the `N`
+midpoint families into `N` continuous cut rings (the connecting edges
+`m_i^j–m_{i+1}^j` are the `j`-th ring's edges) and splits each strip
+quad into `N + 1` quads. A strip of `k` quads becomes a band of
+`(N + 1)·k` quads — `N + 1` quad rows running along the strip,
+separated by the `N` new rings. (At `N = 1` this collapses to the §4
+single-cut fill: one ring, `2k` quads.) Each fill quad inherits its
+source strip quad's per-face customdata verbatim — the same
+one-source-per-fragment copy §4 uses — and each new connecting edge and
+its loops take copied/default attributes the way any split-face-make-edge
+new edge does.
+
+The order in which the `N` cross-cuts are carved within a quad, and
+which fill quad keeps the source quad's face identity, are construction
+artefacts the canonical comparison tolerates (§7); what is pinned is the
+*set* of `(N + 1)·k` fill quads and the `N` aligned cut rings.
+
+#### 6.1.3 Element-count deltas (`cuts = N`)
+
+Generalising §4.1. For an **open** strip of `k` quads (`k + 1` rungs):
+
+- **Verts:** `+N·(k + 1)` — `N` midpoints per rung.
+- **Edges:** `+N·(k + 1)` rung sub-edges *added* (each rung becomes
+  `N + 1` segments, i.e. `+N` edges) `+ N·k` connecting cuts (one per
+  level per strip quad) `= +N·(2k + 1)`.
+- **Faces:** `+N·k` — each strip quad becomes `N + 1` quads.
+
+So an open `1 × k` strip's `cuts = N` deltas are exactly `N` times the
+`cuts = 1` deltas of §4.1. For the §2 1×3 strip (`k = 3`: 8 V / 10 E /
+3 F): `N = 2` gives `+8 V / +14 E / +6 F` → 16 V / 24 E / 9 F; `N = 3`
+gives `+12 V / +21 E / +9 F` → 20 V / 31 E / 12 F.
+
+For a **closed** strip of `k` quads (`k` rungs, the ring a closed
+cycle):
+
+- **Verts:** `+N·k`.
+- **Edges:** `+N·k` rung sub-edges `+ N·k` connecting cuts `= +2N·k`
+  (the wrap-around connecting cut closes each of the `N` rings, exactly
+  as the single wrap closes the one ring in §4.1).
+- **Faces:** `+N·k`.
+
+Again `N` times the §4.1 closed deltas. For a closed `k = 4` band
+(8 V / 12 E / 4 F): `N = 2` gives `+8 V / +16 E / +8 F` →
+16 V / 28 E / 12 F; `N = 3` gives `+12 V / +24 E / +12 F` →
+20 V / 36 E / 16 F.
+
+#### 6.1.4 Placement (`interp_mode = LINEAR`)
+
+Generalising §5. For LINEAR placement each cut vert `m_i^j` lands at the
+straight chord point `(1 - t_j)·a_i.co + t_j·b_i.co` with
+`t_j = j / (N + 1)` — the `N` evenly-spaced interior points of rung
+`e_i`'s chord. So the `j`-th cut ring is the locus of the `t_j`-points
+across all rungs: a polyline (or closed loop) sitting `t_j` of the way
+across the strip, parallel to the two rails. The midpoint attributes
+(per-vert customdata and the per-loop customdata of every loop that
+gains `m_i^j` as a corner) are the two-source-linear blend of the rung's
+endpoints at `t_j`, the same rule §3 / §5 use at `t = 0.5`. Because each
+position is a single lerp at a rational `t_j`, the LINEAR `cuts = N`
+result is bit-stable up to the canonical position quantum, exactly as
+the core (§5) is; the `smooth` / profile bulge (§6.3) and the non-linear
+interp modes (§6.2) are what introduce the displacement that needs
+tolerances — and the `N`-row band is where that bulge does its most
+visible work, bowing the intermediate rings outward into a rounded
+cross-section.
 
 ### 6.2 `interp_mode` — LINEAR vs PATH vs SURFACE
 
@@ -419,5 +583,12 @@ Strong A/B cases to cover (building on the fixtures in
   n-gon. Pins the §2.1 non-quad termination (the ring stops at the
   non-quad's rung).
 
-- **`cuts ≥ 2` open strip.** The §6.1 multi-ring band — deferred until the
-  multi-cut row is distilled.
+- **`cuts ≥ 2` open strip and closed band.** The §6.1 multi-ring band:
+  `cuts = N` inserts `N` parallel rings, splitting the strip into `N + 1`
+  quad rows (`(N + 1)·k` quads). Pins the §6.1.1 multi-cut of each rung
+  into `N + 1` segments, the §6.1.2 level-aligned ladder fill (level `j`
+  on one rung pairs with level `j` on the next), and the §6.1.3
+  element-count deltas (open: `N` times the §4.1 open deltas; closed: `N`
+  times the §4.1 closed deltas, with the wrap-around cut closing each of
+  the `N` rings). An open `1 × 3` strip at `N = 2` lands 16 V / 24 E /
+  9 F; a closed `k = 4` band at `N = 3` lands 20 V / 36 E / 16 F.
