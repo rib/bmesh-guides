@@ -1083,6 +1083,31 @@ its Euler-operator core:
     [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8 (the constructive
     primitives it stands on — bevel adds no new Euler operator).
 
+50. **[`SUBDIVIDE_EDGERING.md`](operators/SUBDIVIDE_EDGERING.md)** — the
+    **subdivide-edge-ring** operation: BMesh's loop-cut-style refinement.
+    Takes one or more selected **edge rings** (families of edges parallel
+    across a strip of quads), inserts `cuts` new parallel rings between the
+    strip's rim rings, and stitches them across the strip. This chapter is a
+    **foundational start**: it pins the operator's purpose and the complete
+    BMOP parameter / slot surface (§1 — `edges`, `cuts`, `interp_mode`,
+    `smooth`, `profile_shape`, `profile_shape_factor`, `faces.out`), defines
+    what an edge ring is versus an edge loop (§2, with the radial-walk
+    across-quads trace and its boundary / non-quad / cycle-closure
+    terminations), and documents the **core uniform single-cut** form
+    (`cuts = 1`, `interp_mode = LINEAR`, `smooth = 0`) to implementable depth:
+    the per-rung midpoint split (§3, reusing the split-edge-make-vert Euler
+    operator), the straight-cross strip fill (§4, one face-split per strip
+    quad), the chord-midpoint ring geometry (§5), and the open/closed
+    element-count deltas (§4.1). The `cuts ≥ 2` multi-ring band,
+    `interp_mode` PATH/SURFACE, the `smooth` / `profile_*` bulge, and the
+    `faces.out` slot are surveyed as **deferred parity rows** (§6). Cross-links
+    [`SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) (the shared per-edge
+    cut + the §5.2-opposite straight cross-cut),
+    [`BRIDGE_LOOPS.md`](operators/BRIDGE_LOOPS.md) (the band-fill machinery,
+    applied inside a strip instead of between boundary loops), and
+    [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §4 / §8 (the
+    disk/radial walk and the split Euler operators it stands on).
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
