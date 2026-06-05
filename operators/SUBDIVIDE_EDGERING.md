@@ -1372,20 +1372,43 @@ of the three placement modes. In **all** three, the rim levels
 those verts are the original rim verts, never moved); only the interior
 levels `i = 1 .. cuts` are re-scaled.
 
-- **`LINEAR` and `SURFACE` — blend along the chord/placement direction.**
-  For these two modes the shape-size is applied as a **lerp of the already-
-  placed vert position toward (or past) a reference chord point**, using
-  `shape_size` as the lerp parameter. Let `placed_co` be the vert's
-  position from the mode's own placement (the §6.2.3 cubic sample for
-  SURFACE, or the straight chord point for LINEAR), and let `ref_co[i]` be
-  the **straight reference point** for level `i`:
+- **`LINEAR` and `SURFACE` — blend along the line from the strip's centre
+  axis toward the placed vert.** For these two modes the shape-size is
+  applied as a **lerp of the already-placed vert position toward (or past) a
+  per-level reference point on the strip's centre axis**, using `shape_size`
+  as the lerp parameter. The reference is *not* the vert's own rung chord
+  point — that is exactly `placed_co` under LINEAR, so referencing it would
+  make the lerp a no-op. The reference is a point on the **strip's
+  lengthwise centre axis**, which is generally a *different* point in space:
+  the displacement runs from that central axis outward to the placed vert,
+  so re-scaling it pushes the interior rings radially away from (or pulls
+  them toward) the centre of the band — the silhouette-rounding the profile
+  is for.
 
-  - For **LINEAR**, `ref_co[i]` is the level's straight chord point
-    `(1 − t_i)·v_A + t_i·v_B` (the §6.1.4 even-spacing point).
-  - For **SURFACE**, `ref_co[i]` is the level's point on the **centre
-    spline** — the same per-strip cubic the §6.2.2 setup samples (built and
-    sampled whenever the profile cache is active, even under LINEAR/SURFACE,
-    because the profile needs a smooth reference to blend against).
+  Let `placed_co` be the vert's position from the mode's own placement (the
+  §6.2.3 cubic sample for SURFACE, or the straight rung-chord point for
+  LINEAR), and let `ref_co[i]` be the level-`i` reference point on the
+  centre axis. **Both modes share the same reference construction:** the two
+  rim rings (rails — §2) are each reduced to a single **centre point**,
+  `center_A` and `center_B`, by the §6.2.1 edge-length-weighted mean. These
+  are the endpoints of the strip's lengthwise centre path (the same
+  `center_A`/`center_B` PATH and SURFACE build their splines between).
+  `ref_co[i]` is the level-`i` point along the path between them:
+
+  - For **LINEAR**, `ref_co[i]` is the **straight** centre-axis point —
+    the lerp of the two rim centres at the level fraction,
+    `(1 − t_i)·center_A + t_i·center_B` with `t_i = i / (resolu − 1)`. (This
+    is the rim-*centre* line, distinct from the level's rung-chord point
+    `(1 − t_i)·v_A + t_i·v_B` unless the rung happens to pass through the
+    axis.)
+  - For **SURFACE**, `ref_co[i]` is the level-`i` point on the **centre
+    spline** — the cubic Bézier through `center_A`/`center_B` with handles
+    `center_A + smooth·H·normal_A`, `center_B + smooth·H·normal_B` (the same
+    per-strip spline the §6.2.2 PATH setup samples). It is built and sampled
+    whenever the profile cache is active, even under SURFACE, because the
+    profile needs a smooth centre reference to blend against. At
+    `smooth = 0` the handles collapse and this spline degenerates to the
+    same straight centre-axis line LINEAR uses.
 
   The final position is
 
@@ -1396,18 +1419,24 @@ levels `i = 1 .. cuts` are re-scaled.
 
   So `shape_size = 1.0` leaves `placed_co` exactly (the no-op default);
   `shape_size > 1.0` **extrapolates past** `placed_co`, away from the
-  reference point (pushing the ring further out); `shape_size < 1.0` pulls
-  it back toward the reference (note `shape_size` can go below 0 or above 2
-  for large `|factor|`, and the lerp follows linearly — there is no clamp).
-  The displacement direction is `placed_co − ref_co[i]`, i.e. *along the
-  vector from the reference toward the placed point*, scaled by
-  `shape_size`. Crucially this is why the profile is visible **even at
-  `smooth = 0`** under SURFACE: there `placed_co` is the smoothstep
-  placement point and `ref_co` is the **centre-spline point** of the same
-  level (the cubic sample described above), and at `smooth = 0` those two do
-  not coincide — the smoothstep placement and the centre-spline sample sit
-  apart — so a `shape_size ≠ 1` still slides the vert along the vector
-  between them, scaled up or down.
+  centre axis (pushing the ring further out — a rounder silhouette);
+  `shape_size < 1.0` pulls it back toward the axis (a waisted silhouette;
+  note `shape_size` can go below 0 or above 2 for large `|factor|`, and the
+  lerp follows linearly — there is no clamp). The displacement direction is
+  `placed_co − ref_co[i]`, i.e. *the radial vector from the strip's centre
+  axis out to the placed vert*, scaled by `shape_size`.
+
+  This is why the profile is visible **even at `smooth = 0`** under *both*
+  LINEAR and SURFACE: `placed_co` (the rung chord/smoothstep point, off the
+  axis) and `ref_co[i]` (on the axis) are distinct points, so a
+  `shape_size ≠ 1` slides the vert along the radial vector between them. The
+  earlier no-op concern — "LINEAR's reference equals its placed point, so
+  the lerp does nothing" — only arises if `ref_co[i]` is mistakenly taken as
+  the rung's own chord point; taking it from the **rim-centre line** removes
+  it. (Under SURFACE the `placed_co`-vs-`ref_co` gap has a *second*
+  contribution at `smooth = 0`: even on a strip whose rungs all pass through
+  the axis, the smoothstep placement and the straight centre-axis sample sit
+  apart in *parameterization* — §6.2.3 — so the lerp still bites.)
 
 - **`PATH` — scale the per-level reference triangle.** PATH does not lerp.
   Instead `shape_size[i]` is the **leg length `s`** of level `i`'s
@@ -1444,6 +1473,38 @@ per-level multipliers a parity implementation must reproduce before the
 §6.3.3 application step; the curve choice changes the interior amplitude
 but never the symmetric, rim-pinned shape of the cache.
 
+**Worked positions — flat closed band under LINEAR.** To see these
+multipliers produce a *visible* displacement under LINEAR (and confirm the
+§6.3.3 reference is the centre axis, not the rung chord), take a flat closed
+band whose two rim rings are the unit `k`-gons at `z = 0` and `z = h` (the
+`quad_band_closed`-style cylinder of §4). The two rim centres are
+`center_A = (0, 0, 0)` and `center_B = (0, 0, h)`, so the strip's centre
+axis is the `z`-axis segment between them. For `cuts = 2` the LINEAR
+reference points are `ref_co[1] = (0, 0, h/3)` and `ref_co[2] = (0, 0, 2h/3)`
+(the `t_i = 1/3, 2/3` lerps of the two centres).
+
+Take the rung at angle 0, `v_A = (1, 0, 0)`, `v_B = (1, 0, h)`. Its phase-one
+even-spacing (placed) interior verts are `placed[1] = (1, 0, h/3)` and
+`placed[2] = (1, 0, 2h/3)`. The displacement vector at each level is
+`placed − ref_co = (1, 0, 0)` — purely radial (the `z` components cancel),
+pointing straight out from the centre axis. Applying
+`final = ref_co + shape_size · (placed − ref_co)` with the `SMOOTH`
+`shape_size = 1.3704` (`factor = 0.5`, table above):
+
+```
+   level 1:  (0,0,h/3)  + 1.3704·(1,0,0) = (1.3704, 0, h/3)
+   level 2:  (0,0,2h/3) + 1.3704·(1,0,0) = (1.3704, 0, 2h/3)
+```
+
+At `factor = 0` the same rung's verts stay at `placed` — radius `1.0`. So the
+profile pushes both interior rings from radius `1.0` out to radius `1.3704`,
+a plainly visible (and `factor`-dependent) change with no off-chord
+`smooth`/normal/tangent machinery in play. A negative `factor` (e.g.
+`shape_size = 0.6296`) pulls them *in* to radius `0.6296`. This is the
+displacement the flat-band non-vacuity guard observes; the `z` coordinate is
+untouched because the rung chord and the centre axis are parallel here, so
+the entire effect is the radial re-scale.
+
 #### 6.3.5 Equivalence and testing notes
 
 The profile is **positions-only**, exactly like `interp_mode` (§6.2.4) and
@@ -1465,9 +1526,12 @@ and varying only `profile_shape`, asserting two different curves
 (e.g. `SHARP` vs `SPHERE`) produce *different* placements — since they
 yield different `f(2/3)` (§6.3.4) and hence different interior `shape_size`.
 The simplest non-vacuous fixture is a flat-ish band under LINEAR with
-`cuts = 2`: the profile re-scales the two interior rings along the chord by
-the §6.3.4 multipliers, which is observable without any of the §6.2
-normal/tangent machinery. (Under SURFACE the stored-normals trap of §6.2.3
+`cuts = 2`: the profile re-scales the two interior rings **radially from the
+strip's centre axis** by the §6.3.4 multipliers (the §6.3.3 worked-positions
+example shows radius `1.0 → 1.3704` for `SMOOTH`/`factor = 0.5`), which is
+observable without any of the §6.2 normal/tangent machinery. (Note the
+reference point under LINEAR is the rim-*centre* line, **not** the rung's own
+chord — taking the rung chord would make the lerp a no-op; §6.3.3.) (Under SURFACE the stored-normals trap of §6.2.3
 still applies if the surface bow is also being exercised; under pure-LINEAR
 profile shaping it does not, since LINEAR reads no face normals.)
 
