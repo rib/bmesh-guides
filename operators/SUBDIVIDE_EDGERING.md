@@ -313,11 +313,18 @@ For the core, each cut vert `m_i` lands at the **chord midpoint** of its
 rung `e_i` — the straight `0.5·(a_i.co + b_i.co)`. So the new ring is the
 locus of rung midpoints, a polyline (or closed loop) sitting exactly
 halfway across the strip. This is the `interp_mode = LINEAR` placement;
-`PATH` and `SURFACE` (§6.2) instead route the ring along the strip's edge
-path or a smoothed surface estimate, and `smooth` / the profile parameters
-(§6.3) bulge it off the chord. All of those reduce to the chord midpoint
-when their controlling parameter is at its no-op default, so the core's
-LINEAR placement is the common baseline.
+`PATH` and `SURFACE` (§6.2) instead route the ring along the strip's bent
+centre path or a tangent-matched per-ring cubic, and `smooth` / the profile
+parameters (§6.3) bulge it off the chord. At this core's `cuts = 1`, SURFACE
+and `smooth` reduce to the chord midpoint when their controlling parameter is
+at its no-op default — SURFACE because its cubic's smoothstep
+parameterization fixes the lone `t = 1/2` sample on the chord midpoint
+(`B(1/2) = 1/2`, §6.2.3). (At `cuts ≥ 2`, SURFACE at `smooth = 0` stays on
+the chord *line* but re-spaces its interior verts by smoothstep — *near*
+LINEAR, not exact; §6.2.3.) **PATH is the exception** — it deviates from
+LINEAR on any strip that bends along its length even at `smooth = 0`
+(§6.2.2). So on a non-bending strip the LINEAR placement is the common
+baseline all modes share at `cuts = 1`.
 
 Because the placement is a single lerp at `t = 0.5`, the core result is
 bit-stable up to the canonical position quantum (per
@@ -511,14 +518,330 @@ cross-section.
 
 ### 6.2 `interp_mode` — LINEAR vs PATH vs SURFACE
 
-`LINEAR` (the core) places each cut vert on the straight chord of its
-rung. `PATH` instead routes the new ring along the strip's **edge path** —
-following the polyline of the rails so the cut rings hug a bent strip
-rather than chording across it. `SURFACE` estimates a smooth surface
-through the strip and places the cut rings on it (a tangent/Bezier
-interpolation), giving a rounded result even at `smooth = 0`. Both
-non-linear modes change only the *positions* of the inserted verts, never
-the topology of §3–§4. Deferred row; the placement math is not distilled.
+`interp_mode` chooses **how the inserted ring verts are positioned across
+the strip**. It is a *positions-only* parameter: it never changes the
+topology of §3–§4 (which rungs are split, how each strip quad is sliced
+into rows). All three modes act on the *same* inserted verts the §6.1
+ladder fill produces; they differ only in where each inserted vert lands
+in space.
+
+The frame of reference for all three is the strip's **two rim rings** (the
+two rails — the boundary edge-loops running *along* the strip on either
+side; §2). Call them rail A and rail B. The cut verts inserted at level
+`j` form a ring running between the two rails, and the placement question
+is: given level parameter `t_j = j / (N + 1)` (the §6.1.4 fraction across
+the strip, `j = 1 .. N`), where does each level-`j` vert go?
+
+- **`LINEAR`** (the core, §5 / §6.1.4) places each level-`j` vert on the
+  **straight chord of its own rung**, at `(1 − t_j)·a_i + t_j·b_i`. The
+  inserted rings are flat slices across the strip. This is the baseline
+  the other two modes deviate from; on a strip that does not bend along
+  its length, all three modes lie on the same chord *line* (PATH and
+  SURFACE both coincide with LINEAR exactly at `cuts = 1`; SURFACE re-spaces
+  its interior verts along that line by smoothstep at `cuts ≥ 2`, §6.2.3).
+- **`PATH`** routes the inserted rings along the strip's **bent centre
+  path**, rotating each ring's cross-section to follow the path's turning
+  so the rings stay square to a folded strip rather than chording across
+  the fold. PATH diverges from LINEAR **as soon as the strip bends along
+  its length**, *even at `smooth = 0`* — the divergence comes from the
+  rim-ring orientations, not from a bulge amount (§6.2.2).
+- **`SURFACE`** pulls each inserted ring onto a **smooth cubic that meets
+  the two rim rings tangentially**, giving a rounded cross-section. At
+  `smooth = 0` the cubic collapses onto the chord *line* (no off-chord
+  bulge), but it is only *exactly* LINEAR for `cuts = 1`: the cubic's
+  smoothstep parameterization re-spaces interior samples, so for `cuts ≥ 2`
+  the verts stay on the chord line but bunch toward the centre — *near*, not
+  exactly, LINEAR. The off-chord bulge proper scales with `smooth` and is a
+  no-op at the default (§6.2.3).
+
+This distinction — **PATH bows the ring *off* the chord at `smooth = 0`,
+SURFACE does not** — is the single most load-bearing fact for an
+implementation and for testing: a PATH/LINEAR divergence is observable on a
+folded strip with no smoothing at all, whereas SURFACE's only `smooth = 0`
+deviation is an *in-line* re-spacing of interior verts along the chord
+(smoothstep parameterization, present for `cuts ≥ 2` but vanishing at the
+`cuts = 1` midpoint), and its *off-chord* bow needs `smooth > 0` (§6.2.3).
+
+Both non-linear modes share the same two pieces of per-strip setup
+(§6.2.1) before they place anything. Throughout, "rim ring" means a rail
+(§2); the inserted level-`j` "cut ring" runs between the rails.
+
+#### 6.2.1 Shared setup — rim-ring centres, normals, and reconciliation
+
+Before any vert is moved, the operator reduces each of the two rim rings to
+a **centre point** and a **unit normal**:
+
+- **Centre.** The average of the rim ring's vert positions —
+  `center_A = mean(rail A verts)`, `center_B = mean(rail B verts)`. These
+  are the endpoints of the strip's centre path: the path runs from
+  `center_A` to `center_B`, threading down the middle of the strip
+  *lengthwise* (rail-to-rail), not across a single rung.
+- **Normal.** A best-fit plane normal for each rim ring (the area-weighted
+  ring normal; for a degenerate/collinear ring, a fallback normal aligned
+  to the centre-to-centre direction is substituted). Call them `normal_A`,
+  `normal_B`.
+
+The two rim normals are then **reconciled to face each other along the
+centre path**. Let `between = center_A − center_B`. Flip `normal_A` if it
+points the same way as `between` (so it points *back* toward B), and flip
+`normal_B` if it points opposite to `between` (so it points *toward* A).
+After this step the two normals are oriented as a Bézier curve's end
+tangents would be: each leans out of its rim ring toward the other end of
+the strip. This reconciliation matters because the normals are reused as
+**spline handle directions** below, and a mis-oriented handle would bend
+the path the wrong way.
+
+```
+   strip seen edge-on, bending along its length:
+
+        rail A                         normal_A (reconciled: points toward B)
+       (rim ring) ●··center_A          ↘
+                   \                      ↘
+                    \   centre path        ●··· inserted rings ride here
+                     \    (curves)        ↗       (PATH / SURFACE)
+                      \                 ↗
+        rail B    ●··center_B   normal_B (reconciled: points toward A)
+       (rim ring)
+```
+
+The centre-path endpoints (`center_A`, `center_B`) and reconciled normals
+(`normal_A`, `normal_B`) are the only per-strip quantities PATH and SURFACE
+need beyond the inserted verts themselves.
+
+#### 6.2.2 PATH placement
+
+PATH builds a single **centre spline** for the whole strip, frames it with
+a minimum-twist sequence of orientations, and then transforms every
+inserted vert into the frame at its level. The cross-section is carried
+along the path and rotated to follow the path's turning.
+
+**Step 1 — the centre spline.** Form a cubic Bézier from the four control
+points
+
+```
+   center_A,
+   handle_A = center_A + smooth · H · normal_A,
+   handle_B = center_B + smooth · H · normal_B,
+   center_B,
+```
+
+where `H` is a handle-length estimate derived from the two centres and
+their reconciled normals (a "how far apart, projected onto the normals'
+plane" length that approximates a circular blend; it scales the bow, not
+its direction). Sample this Bézier at the `N + 2` evenly spaced parameters
+`0, 1/(N+1), …, 1` to get a path-point per *level* (including the two
+ends): `path[0] = center_A`, `path[N+1] = center_B`, and `path[j]` the
+sampled centre for level `j`.
+
+Note `smooth` only scales the handle offsets. At `smooth = 0` the handles
+collapse onto the centres, so the Bézier degenerates to the **straight
+segment** `center_A → center_B` and `path[j]` is the straight lerp. The
+path being straight does **not** make PATH equal to LINEAR, because the
+divergence comes from the frames in step 2.
+
+**Step 2 — minimum-twist frames.** Assign each level a unit **direction**:
+
+```
+   dir[0]   = normal_A          (reconciled end tangent at A)
+   dir[N+1] = −normal_B         (reconciled end tangent at B, pointing onward)
+   dir[j]   = bisector(path[j−1], path[j], path[j+1])   for interior j
+```
+
+The interior directions are the path's local tangents (the angle bisector
+at each sampled point). Now propagate an orientation frame along the path
+with **minimum twist**: start with a quaternion that rotates a fixed
+reference axis onto `dir[0]`, and for each subsequent level rotate the
+previous frame by the smallest rotation that carries `dir[j−1]` onto
+`dir[j]` (the rotation about their cross product through the angle between
+them). This yields one orientation quaternion `frame[j]` per level, with no
+accumulated spurious roll — the standard "rotation-minimizing frame" sweep
+along a curve.
+
+The key consequence: **on a bent strip the end frames differ from the
+interior frames even when the path is straight.** `dir[0]` and `dir[N+1]`
+are the *rim-ring normals*, which on a folded strip point in genuinely
+different directions, whereas the interior `dir[j]` track the (possibly
+straight) path tangent. So the cross-section is rotated as it sweeps from
+rim A's orientation to rim B's. This is exactly why PATH ≠ LINEAR at
+`smooth = 0` on a fold, and why it *does* equal LINEAR on a strip that does
+not bend (there `normal_A`, `normal_B`, and the path tangent all agree, so
+every frame is identical and no rotation happens).
+
+**Step 3 — place each inserted vert.** Each inserted cut ring shares its
+two endpoints with the rim rings: ring level `j` runs from a vert `v_A` on
+rail A to a vert `v_B` on rail B (these are the rung's two original
+endpoints, untouched). For an interior level `j`, the inserted vert is
+placed by carrying `v_A` and `v_B` through the per-level frame change and
+blending:
+
+```
+   co_from_A = reframe(v_A, frame[0]   at path[0],   frame[j] at path[j])
+   co_from_B = reframe(v_B, frame[N+1] at path[N+1], frame[j] at path[j])
+   inserted_co = lerp(co_from_A, co_from_B, t_j)
+```
+
+`reframe(p, origin_frame@origin_level, target_frame@target_level)` rigidly
+maps `p` from the origin level's oriented frame into the target level's: it
+expresses `p` relative to the origin point and orientation, then re-plants
+it at the target point and orientation — a rigid-body carry of the
+point from the strip end's frame into level `j`'s frame. The final lerp at
+`t_j` blends the "carried from the A end" and
+"carried from the B end" estimates so neither rim dominates — the same
+two-sided blend the SUBDIVIDE_EDGES §9.1 arc uses to cancel a midline kink,
+here applied to the whole cross-section rather than a single off-chord
+offset.
+
+`profile_shape_factor` (§6.3), if set, scales the carried cross-section per
+level by a falloff amount before the blend (a per-level `shape_size`),
+widening or pinching the rings; at its default the cross-section is carried
+at unit scale.
+
+#### 6.2.3 SURFACE placement
+
+SURFACE places each **inserted cut ring independently** on its own cubic
+Bézier — there is no shared centre spline and no frame sweep. For each cut
+ring (level family) running from rim vert `v_A` to rim vert `v_B`:
+
+**Step 1 — per-rim surface tangents.** Estimate a unit **surface tangent**
+at `v_A` and at `v_B` — the direction the surrounding surface leaves each
+rim vert, pointing across the strip toward the other rail. This is built
+from the faces *outside* the subdivided band that meet the rim vert: each
+such face contributes its edge-tangent at the rim edge, and these are
+averaged (boundary verts fall back to the inner faces). The result,
+`tan_A` at `v_A` and `tan_B` at `v_B`, is the local "off-the-rim, into the
+surface" direction — the analogue of the endpoint vertex normals the
+SUBDIVIDE_EDGES §9.1 arc reads, but computed from face tangents at the rim
+rather than stored vertex normals.
+
+These tangents are computed **once, up front, for every rim vert**, before
+any geometry is modified — the placement reads them back from a cache. The
+reason is the same feedback hazard SUBDIVIDE_EDGES §9.1.1 calls out: once
+the band starts splitting, the faces around a rim vert change, so a tangent
+estimated mid-operation would read the half-built mesh. Snapshot the rim
+tangents first.
+
+**Step 2 — the per-ring cubic.** Build a cubic Bézier from
+
+```
+   v_A,
+   handle_A = v_A + smooth · H · tan_A,
+   handle_B = v_B + smooth · H · tan_B,
+   v_B,
+```
+
+with `H` the same handle-length estimate as PATH (now from `v_A`, `v_B`,
+`tan_A`, `tan_B`). Sample it at the `N + 2` even parameters; the interior
+`N` samples are the inserted verts' positions for this ring.
+
+**Step 3 — assign.** Each interior level-`j` vert of this cut ring takes
+the `j`-th interior Bézier sample directly. With `profile_shape_factor`
+set, the sample is then blended toward the straight-path point by the
+per-level falloff (the §6.3 amplitude); at its default the Bézier sample
+stands.
+
+**SURFACE at `smooth = 0`: on the chord line, but with smoothstep
+spacing.** The handles are scaled by `smooth`. At `smooth = 0`,
+`handle_A = v_A` and `handle_B = v_B`, so the control polygon is
+`(v_A, v_A, v_B, v_B)` and the cubic collapses *geometrically* onto the
+straight segment `v_A → v_B` — every sample lies on the chord *line*. But
+the equivalence to LINEAR is only **partial**, and the reason is the cubic's
+**parameterization**, not its image. There is no `smooth == 0`
+short-circuit: the forward-difference Bézier is always evaluated, so the
+sample at parameter `t` is the cubic blend `B(t) = t²·(3 − 2t)` (the
+smoothstep curve) of the two endpoints, *not* the uniform lerp `t` that
+LINEAR uses. Smoothstep is non-uniform in the interior: `B(1/3) ≈ 0.259`
+and `B(2/3) ≈ 0.741`, against LINEAR's `1/3 ≈ 0.333` and `2/3 ≈ 0.667`. So
+the interior samples are bunched toward the centre of the chord rather than
+evenly spaced. Two cases follow:
+
+- **`cuts = 1` (the lone `t = 1/2` sample): SURFACE == LINEAR exactly.**
+  Smoothstep has a fixed point at the midpoint — `B(1/2) = 1/2` — so the
+  single mid-ring sample lands on the chord midpoint, coinciding with
+  LINEAR's `t = 1/2` lerp point. (This `B(1/2) = 1/2` fixed point is the
+  same fact the §6.2.4 single-ring caveat leans on.)
+- **`cuts ≥ 2` at `smooth = 0`: SURFACE is *near* LINEAR, not exact.** The
+  ring still lies on the chord *line*, but its interior verts sit at the
+  smoothstep positions `B(t_j)`, bunched toward the centre, where LINEAR
+  places them at the even `t_j`. The two agree only at any sample that
+  happens to be the `t = 1/2` fixed point.
+
+For `smooth > 0` SURFACE additionally displaces the rings *off* the chord
+line, by a bow whose magnitude scales linearly in `smooth`, bowing each ring
+out toward the estimated surface. Unlike PATH, there is no orientation sweep
+that could move a vert off the chord *line* at `smooth = 0` — the only
+`smooth = 0` deviation from LINEAR is the in-line smoothstep re-spacing
+above.
+
+#### 6.2.4 Summary and degeneracies
+
+| Mode | Inserted vert lands on | Diverges from LINEAR when |
+|---|---|---|
+| `LINEAR` | straight chord of its rung at `t_j` | — (baseline) |
+| `PATH` | cross-section carried along centre spline, rotated by minimum-twist frames | strip **bends along its length** (rim normals differ), *including* `smooth = 0` |
+| `SURFACE` | per-ring cubic meeting both rims tangentially | `smooth > 0` (off-chord bulge scales with `smooth`); *and* at any `smooth` for `cuts ≥ 2`, the interior verts re-space along the chord by smoothstep `B(t)=t²(3−2t)` — `cuts = 1` is the only case exact to LINEAR at `smooth = 0` (smoothstep fixes `t = 1/2`) |
+
+Degeneracy fallbacks (both modes):
+
+- **Flat / non-bending strip.** Both modes reproduce LINEAR, but for
+  *different* reasons, matching the table above:
+  - **PATH** coincides with LINEAR because the strip does not bend along its
+    length: the two rim normals are equal and the path tangent agrees with
+    them, so every minimum-twist frame is identical and no cross-section
+    rotation happens. (PATH still diverges from LINEAR the moment the strip
+    *does* bend, even at `smooth = 0`; a flat strip is the one case where it
+    coincides.)
+  - **SURFACE** stays on the chord *line* here at every `smooth`: its rim
+    surface tangents point *along the chord*, across the strip toward the
+    other rail (§6.2.3 step 1), so even at `smooth > 0` the handles extend
+    the control polygon *along* the chord line and the cubic never leaves
+    that line. But "on the chord line" is not the same as "== LINEAR": the
+    cubic's parameterization is smoothstep `B(t) = t²(3 − 2t)`, not the
+    uniform lerp (§6.2.3). So on a flat strip:
+    - **`cuts = 1`** is exactly LINEAR at every `smooth` — the lone sample
+      sits at the `t = 1/2` smoothstep fixed point, `B(1/2) = 1/2`, on the
+      chord midpoint.
+    - **`cuts ≥ 2`** stays *on the chord line* at every `smooth` but with the
+      interior verts re-spaced by smoothstep (bunched toward centre) — *near*
+      LINEAR, not exact. (On a *folded* strip SURFACE additionally bows
+      *off* the chord line, but only once `smooth > 0`.)
+
+  (This is why a flat fixture makes a PATH/SURFACE test vacuous — pick a
+  folded strip; §7.)
+- **Degenerate rim ring** (collinear or zero-area). Its computed normal
+  falls back to the centre-to-centre aligned direction (§6.2.1), so the
+  spline still has a defined handle direction rather than a NaN.
+- **Single inserted ring (`cuts = 1`).** There is one interior level
+  (`t = 1/2`); PATH and SURFACE place that one mid-ring by the rules above.
+  All the machinery still applies — the only special case is that the
+  inserted-ring loop over levels has length one. **A testing caveat:** for
+  SURFACE the lone sample sits at the chord *midpoint*, and two effects both
+  land it back on the LINEAR midpoint:
+  - **Smoothstep fixes `t = 1/2`.** The cubic's parameterization is
+    smoothstep `B(t) = t²(3 − 2t)`, and `B(1/2) = 1/2` (§6.2.3). So even when
+    the cubic is a straight chord (`smooth = 0`), the lone mid-ring sample
+    lands on the chord midpoint regardless of tangents — the same fixed point
+    that makes `cuts = 1` SURFACE exactly LINEAR at `smooth = 0`.
+  - **Handle-symmetry bow cancellation.** With `smooth > 0`, a cubic whose
+    two rim handles are near-symmetric about the chord can bow out and back
+    to a point that lands *on* the chord at `t = 1/2`, so even a genuinely
+    bowing cubic can be indistinguishable from LINEAR at the midpoint.
+
+  Either way, a `cuts = 1` SURFACE cut can read as identical to LINEAR even
+  when the cubic genuinely differs off-centre. To exercise an unambiguous
+  SURFACE divergence, sample off-centre with `cuts ≥ 2` (interior levels at
+  `t = 1/3, 2/3, …`): these escape *both* effects — they avoid the
+  smoothstep fixed point (so `smooth = 0` already re-spaces them along the
+  chord) and they sit where a bowed cubic is off the chord. PATH has no such
+  cancellation: its divergence is the frame rotation, which moves the
+  `t = 1/2` vert too.
+
+These two non-linear modes change only positions, so the element-count
+deltas are exactly the §4.1 / §6.1.3 LINEAR deltas; only the inserted
+verts' coordinates differ, and the canonical comparison must therefore be
+position-sensitive (the bucket-by-quantized-position canonical form of
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md) is, within the position
+quantum). The Bézier sampling and frame sweep involve trig and so need the
+position tolerance rather than bit-exactness (§7).
 
 ### 6.3 `smooth` / `profile_shape` / `profile_shape_factor` — the bulge
 
@@ -582,6 +905,41 @@ Strong A/B cases to cover (building on the fixtures in
 - **Strip ending at a non-quad.** A quad strip capped by a triangle or
   n-gon. Pins the §2.1 non-quad termination (the ring stops at the
   non-quad's rung).
+
+- **`interp_mode = PATH` / `SURFACE` on a non-planar strip.** Both modes
+  are positions-only and must be pinned *position-sensitively* against the
+  BMesh oracle. Crucially, the two modes diverge from LINEAR under
+  *different* geometric conditions, so they need *different* fixtures — a
+  single "folded strip" does not suffice for both, and the foundational
+  flat `coplanar_strip` is the wrong input for either *off-chord* divergence
+  (every mode coincides off-chord on a flat strip). Note one subtlety for
+  SURFACE: at `cuts ≥ 2` it re-spaces its interior verts along the chord by
+  smoothstep even at `smooth = 0` (§6.2.3), so SURFACE is *near* LINEAR, not
+  exactly LINEAR, on a flat `cuts ≥ 2` strip — the *off-chord* divergence
+  below is the separate, `smooth > 0` effect:
+  - **PATH** diverges when the two rim rings sit in **non-parallel planes**
+    (§6.2.1 / §6.2.2 rim-frame rotation), *even at `smooth = 0`*. A strip
+    merely curved along its length keeps its rims congruent and coplanar
+    (parallel normals — vacuous); a **twisted** strip (each rung rotated
+    about the length axis, so the rims spiral into non-parallel planes)
+    forces the divergence. The rims must also be non-collinear so each has a
+    real plane normal rather than the §6.2.1 centre-to-centre fallback.
+  - **SURFACE** diverges *off the chord* only for `smooth > 0` (§6.2.3),
+    and only when the rim verts have **off-chord surrounding-surface
+    tangents** — i.e. faces *outside* the subdivided strip whose tangent
+    leans off the rung chord. (Its `smooth = 0` `cuts ≥ 2` smoothstep
+    re-spacing stays *on* the chord line and is the separate, in-line
+    deviation noted above.)
+    Subdividing a band with no neighbouring faces (e.g. a lone strip, or a
+    closed band whose every vert is a rim vert) leaves the tangents
+    chord-aligned and is vacuous; subdividing an **interior band of a
+    curved (bulging) tube** gives the rims neighbouring bands whose tangents
+    lean radially off the chord, bowing the per-ring cubic. Sample the bow
+    **off-centre** (`cuts ≥ 2`): a lone `cuts = 1` mid-ring's `t = 1/2`
+    sample can cancel back onto the chord (§6.2.4 single-ring caveat).
+  - Each case should carry a **non-vacuity guard**: run LINEAR on the same
+    fixture and assert the non-linear result differs, so a too-flat fixture
+    cannot silently make the assertion meaningless.
 
 - **`cuts ≥ 2` open strip and closed band.** The §6.1 multi-ring band:
   `cuts = N` inserts `N` parallel rings, splitting the strip into `N + 1`
