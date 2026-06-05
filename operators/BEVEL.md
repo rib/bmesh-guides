@@ -98,7 +98,7 @@ mesh, and the parity comparison ignores them (§9).
 | `profile` | float | Cross-section shape for `SUPERELLIPSE` profiles, `0..1`: `0.5` is a circular arc, `< 0.5` flattens toward a chamfer, `> 0.5` bulges. Only observable when `segments ≥ 2` (a single segment is a straight chamfer regardless of `profile`). | ⏸ (§8) |
 | `profile_type` | enum | `SUPERELLIPSE` (the analytic family controlled by `profile`) or `CUSTOM` (a user-supplied curve in `custom_profile`). | ⏸ (§8) |
 | `custom_profile` | pointer | The user-defined profile curve, consulted when `profile_type == CUSTOM`. | ⏸ (§8) |
-| `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` isolated single edge foundational (§7), multi-edge junction ⏸ (§8) |
+| `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` isolated single edge foundational (§7) and **single-segment multi-edge junction documented** (§7.6); multi-segment junction / miters ⏸ (§8) |
 | `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
 | `material` | int | Material index assigned to the new bevel faces; `-1` means "inherit from an adjacent original face". | ⏸ (§8) |
 | `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | ⏸ (§8) |
@@ -1180,32 +1180,325 @@ on-edge verts, and only then cut faces. With a single isolated edge there is no
 adjacent-bevel interaction to protect against, but the discipline is what lets
 the foundational code extend cleanly to junctions later.
 
-### 7.6 Deferred: the multi-edge junction solver (forward stub)
+### 7.6 The single-segment multi-edge junction
 
-Everything beyond the isolated single edge is deferred and tracked as ⏸ rows
-(§8). The principal deferred piece is the **multi-edge vertex junction**: when
-two or more beveled edges meet at one vertex, their strips must be stitched
-together around that vertex. This brings in:
+A **junction** is a vertex `v` where **two or more beveled edges meet**. Each
+arriving beveled edge sheds a strip (§7.1), and at `v` those strips must be
+stitched into one coherent patch instead of each closing off independently as a
+terminal corner (§7.5). This subsection documents the junction for the
+**single-segment** regime only: `segments == 1`, `offset_type == OFFSET`,
+default profile, no miters. That regime keeps the junction patch a **single flat
+n-gon** and is fully implementable from this section. The pieces that only
+appear once `segments ≥ 2` — the vertex-mesh patch fill (`vmesh_method`), the
+profile geometry — and the miter reshaping (`miter_outer` / `miter_inner` /
+`spread`) are still deferred; they are listed as explicit out-of-scope stubs at
+the end of this subsection and remain §8 rows.
 
-- **Boundvert interleaving.** The strip verts of all the beveled edges at the
-  junction, plus on-edge verts of any unbeveled edges, are arranged into one
-  cyclic boundary around the vertex, in disk order.
-- **Meet-point placement.** Where two adjacent strips' sides meet is no longer a
-  single in-plane perpendicular slide; it is a constrained intersection of the
-  two offset lines across the incident faces. Degenerate and non-planar
-  configurations are resolved by a least-squares / linear-algebra step — the
-  Eigen-backed solver in bmesh-sys — which is **deliberately not distilled** in
-  this guide.
-- **The vertex-mesh patch.** For `segments ≥ 2` the junction interior is filled
-  with an adjacency grid (`vmesh_method == ADJ`) or a flat cut (`CUTOFF`),
-  blending the arriving strips. This is the multi-segment counterpart of the
-  single endpoint fill.
-- **Miters.** `miter_outer` / `miter_inner` / `spread` reshape the junction where
-  beveled edges meet at reflex / non-reflex angles.
+The junction is the analogue, for *edges*, of the vertex-bevel cap (§5): just as
+a beveled vertex grows a ring of boundary verts capped by one face, a junction
+grows a ring of **boundverts** capped by one patch face. The differences are
+that the boundverts come in pairs contributed by the arriving strips (not one per
+edge), and that their positions are a *constrained meet* of the incident faces'
+offsets rather than a plain slide.
 
-Until the junction solver is documented, edge bevel is pinned only for the
-isolated single edge whose endpoints are terminal (§7.1–§7.5). The junction is
-its own matrix row (§8), held at ⏸.
+#### 7.6.1 Boundverts and their interleaving in disk order
+
+Walk the disk of `v` (the disk cycle of
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2). The disk
+alternates incident edges and the faces between them. Classify each incident
+edge as **beveled** (in the bevel selection, manifold, §2.1) or **unbeveled**.
+
+The junction produces one **boundvert** per *gap between consecutive beveled
+edges in disk order* — i.e. one boundvert sits in each angular sector bounded on
+one side by a beveled edge and on the other by the next beveled edge going around
+the disk. Concretely, walking the disk and visiting the beveled edges in order
+`g_0, g_1, …, g_(s-1)` (where `s` is the number of beveled edges meeting at
+`v`), there is exactly one boundvert `B_k` in the sector that runs from `g_k`
+forward (in disk order) to `g_(k+1)` (indices mod `s`). So a junction of `s`
+beveled edges has **`s` boundverts**, arranged in a cycle `B_0, B_1, …,
+B_(s-1)` matching the cyclic order of the sectors around the disk.
+
+```
+   disk around v, s = 3 beveled edges (g0, g1, g2),
+   one unbeveled edge u between g1 and g2:
+
+            g0
+           /            B0 sits in the sector (g0 -> g1)
+     B2 . /  . B0       B1 sits in the sector (g1 -> g2), which CONTAINS u
+        \|  /           B2 sits in the sector (g2 -> g0)
+   g2 ---*--- g1
+         |\
+        u . B1          each beveled edge gi has a boundvert on EACH side:
+                        gi's "right" side is B(i)'s and its "left" side
+                        is B(i-1)'s, so gi connects B(i-1) to B(i).
+```
+
+Each beveled edge `g_k` therefore has a boundvert on each of its two disk-sides:
+its **right** side (in the walk direction) is `B_k`, its **left** side is
+`B_(k-1)`. These two boundverts are exactly the **two strip verts** the edge
+`g_k` sheds *at this endpoint* (§7.1 item 1) — the strip vert into the face on
+`g_k`'s right is `B_k`, the one into the face on `g_k`'s left is `B_(k-1)`. So
+"the strip of `g_k` arrives at `v`" and "boundverts `B_(k-1)` and `B_k` are the
+near corners of that strip" are the same statement. Where a single isolated edge
+closed both its endpoint strip verts into a terminal fill (§7.5), at a junction
+each strip vert is *shared* with the neighbouring strip's near corner through the
+boundvert it lands on.
+
+**Unbeveled edges in a sector** do not get their own boundvert. They sit
+*inside* one sector (between two consecutive beveled edges) and are absorbed:
+the single boundvert of that sector is the meet point that the unbeveled edge(s)
+slide toward, and the unbeveled edge's face(s) join the patch at that boundvert.
+(This is the disk-order "join to the appropriate juncture point" rule: an
+unbeveled leg contributes no new ring vert, only a face that terminates on the
+sector's boundvert.) If `loop_slide` is set and a sector contains exactly one
+"silhouette" unbeveled edge, the boundvert is instead slid *onto* that edge —
+that placement variant is part of the `loop_slide` §8 stub; the foundational
+junction places every boundvert by the meet solve of §7.6.2.
+
+#### 7.6.2 Constrained meet-point placement
+
+Each boundvert `B_k` sits in the sector between beveled edges `g_k` and
+`g_(k+1)`. Its position is where the **offset line of `g_k`'s right side** meets
+the **offset line of `g_(k+1)`'s left side**. An *offset line* is the line, in
+the plane of the face between the two edges, that runs parallel to the edge at
+the perpendicular `offset` distance — the locus of all points at that
+perpendicular offset, of which the isolated-edge case (§7.3) picks the single
+point where its strip vert slides. The boundvert is the intersection of the two adjacent
+strips' inner edges, so the two strips meet flush there instead of each ending in
+its own corner.
+
+**The square (exact-intersection) case.** When the two offset lines are coplanar
+and not parallel — the common case, where `g_k` and `g_(k+1)` are separated by a
+single shared face — the meet point is just their 2-line intersection. With the
+edges meeting at `v` at opening angle `θ` and equal offset `t` on both sides, the
+intersection lies along the angle bisector at distance
+
+```text
+   |B_k − v| = t / sin(θ/2)
+```
+
+from `v` (the standard "offset both sides of a corner by `t`, the meet is
+`t/sin(half-angle)` out along the bisector" identity). When the two offsets
+differ — which they can even at single segment, because the width-adjust pass of
+§7.6.4 may have pulled the two sides to different offsets — the meet is the
+intersection of the two distinct offset lines, no longer on the bisector but
+still the unique crossing of two lines in the shared face's plane.
+
+**The over-constrained (least-squares) case.** When `g_k` and `g_(k+1)` are
+*not* separated by a single planar face — there are unbeveled edges between them
+whose faces are non-coplanar, or the local geometry is non-planar — the two
+offset lines need not be coplanar and so need not cross at all. The meet point is
+then the point that best satisfies *all* the incident offset constraints at once:
+each face that lies in the sector contributes a constraint "stay at perpendicular
+`offset` from my bounding edge, in my plane." With three or more *non-coplanar*
+faces these offset constraints alone already give three or more rows for the
+three unknowns of a 3-D point, and they cannot all be satisfied exactly, so the
+system is **over-constrained**. The boundvert is placed at the **least-squares**
+solution — the point minimizing the sum of squared violations of those
+constraints. (The planar single-face sector above is the boundary case: two
+offset rows plus one in-plane row make it exactly square, not over-constrained —
+see the row count below.)
+
+Cast as standard linear algebra, the constraints are rows of a linear system
+
+```text
+   A · x = c          (x is the 3-vector B_k)
+```
+
+Two *kinds* of row enter, and counting them carefully is what makes the planar
+case come out square:
+
+1. **Offset rows — one per incident face.** Each face in the sector contributes
+   the scalar plane constraint "the component of `x` along this face's inward
+   perpendicular equals `v`'s component along that perpendicular plus `offset`."
+   This is a single equation in the three coordinates of `x` (a 1×3 row): it
+   pins `x` to a plane parallel to the face at perpendicular distance `offset`,
+   but leaves it free to slide *within* that plane.
+2. **An in-plane (embedding) row, when the sector is planar.** Two coplanar
+   offset rows alone give a 2×3 `A`; `AᵀA` is then 3×3 of rank 2 — singular —
+   and the offset rows describe two planes whose intersection is a whole *line*,
+   not a point. To pin the unique 2-line intersection you need a third,
+   independent scalar constraint: membership in the shared face's own plane
+   ("the component of `x` along that face's *normal* equals `v`'s component plus
+   the strip's out-of-plane rise, which is zero for a flat chamfer"). With this
+   embedding row added, the planar sector has **three** independent rows, `A` is
+   3×3, and the system is square and full-rank.
+
+So in the planar (single shared face) sector the count is two offset rows plus
+one embedding row = a square `3 × 3` system whose unique solution is exactly the
+2-line intersection. In a non-planar sector the offset rows already number three
+or more (one per non-coplanar face), `A` is `m × 3` with `m ≥ 3`, and the system
+is **over-constrained** — no `x` satisfies every offset plane exactly, so we take
+the least-squares point.
+
+The least-squares solution minimizes `‖A·x − c‖²` and comes from the **normal
+equations**
+
+```text
+   Aᵀ A · x = Aᵀ c          ⇒          x = (Aᵀ A)⁻¹ Aᵀ c
+```
+
+The `3 × 3` matrix `AᵀA` is symmetric positive (semi-)definite, so the solve is
+a small symmetric system — a Cholesky/`LDLᵀ` factorization in practice. The two
+regimes unify under one solve: in the square planar case `A` is full-rank 3×3,
+the residual `‖A·x − c‖²` reaches zero, and the normal-equations solution *is*
+the exact intersection, so this formulation **subsumes** the exact-intersection
+case rather than contradicting it. An implementation can always run the
+normal-equations solve and recover the planar intersection automatically. (The
+actual numbers come out of a small dense linear-least-squares solver; an
+implementor should reproduce the normal-equations math above rather than match
+any particular library call.)
+
+**Genuine degeneracy and the pseudo-inverse fallback.** `AᵀA` is rank-deficient
+(singular) only when the offset rows fail to span all three directions even
+after the embedding row — for example a sector whose faces are mutually parallel
+(their inward perpendiculars collinear) so that the offset planes never fix the
+along-edge coordinate, or a planar sector whose two beveled edges are themselves
+parallel so the two offset lines never cross. (Note this is *not* the benign
+planar case above, which is full-rank by construction.) In that rank-deficient
+case the constraints admit a whole line (or plane) of equally-good solutions, and
+the **pseudo-inverse** returns the **minimum-norm** point on that solution set —
+equivalently, the closest point on the solution locus to the origin of the
+coordinate frame; anchoring that frame at `v` makes it the solution point nearest
+`v`, which is the geometrically sensible choice for a meet that has no unique
+crossing.
+
+After the solve, if a boundvert would land *outside* the faces it is supposed to
+sit on (the offsets crossing past an edge, or a reflex sector folding the meet
+behind `v`), it is **dropped onto the nearest in-sector face plane** — projected
+to the closest point on a face that actually lies between the two edges — so the
+patch stays on the existing surface rather than floating off it. This projection
+is the junction analogue of the §4.1 / §7.3.1 overshoot guard.
+
+#### 7.6.3 The patch face and the count delta
+
+With every boundvert placed, the junction is closed by **one flat n-gon** — the
+**patch face** — whose boundary is the cycle of boundverts `B_0, B_1, …,
+B_(s-1)` in disk order (plus, where a sector held unbeveled legs, the on-sector
+boundvert still appears exactly once; unbeveled legs add no extra patch corner at
+single segment). For `s == 2` (exactly two beveled edges meeting, a "through"
+junction with no third beveled direction) there are only two boundverts and *no*
+patch face is created — the two strips simply run into each other and the
+junction degenerates to a shared seam, the two-boundvert (`s = 2`) degenerate
+that produces no patch. The patch face appears once `s ≥ 3`.
+
+This patch is wound, like the vertex-bevel cap (§5.1), opposite to the way the
+arriving strip faces traverse the boundverts, so each boundvert-to-boundvert
+patch edge ends with radial count 2 (the patch on one side, the arriving strip
+face on the other) — the manifold condition. The patch edges are the **same**
+edges the arriving strips' near corners already created (each `B_(k-1)`–`B_k`
+segment is a strip edge of `g_k`), so the patch *adopts* them rather than minting
+duplicates, exactly the share-don't-duplicate discipline of §5.1.
+
+**Count delta versus the isolated-edge case.** The isolated single edge (§7.4)
+created *no* fill face at either valence-3 terminal endpoint — the corner was
+absorbed by the surviving third face. A junction is the opposite: it **adds one
+patch face** per junction vertex with `s ≥ 3` beveled edges, on top of the
+per-edge strip quads. So beveling `s` edges that all meet at one interior
+junction (and whose far endpoints are isolated valence-3 terminals) gives `s`
+strip quads (one per edge) plus `1` junction patch, against the `s` separate
+strips' worth a naive "sum of isolated edges" count would predict — the junction
+*replaces* the `s` would-be terminal closes at the shared vertex with a single
+shared patch. The exact totals for any concrete fixture are best taken from the
+`bms_bevel` oracle (§9); the structural rule is "`+1` patch face per `s ≥ 3`
+junction, `0` per `s == 2` junction, and the per-edge strip quads as in §7.1."
+
+A two-edge junction (`s == 2`) deserves a special note: it adds no patch face,
+but it is still a junction in the sense that its two boundverts are the **shared
+meet** of two strips (placed by §7.6.2), not two independent terminal closes. The
+two arriving strips meet flush along the boundvert pair, so the result is a
+single chamfer that bends around the vertex — distinct from beveling the two
+edges in isolation, which would close each end separately. This is the smallest
+junction and the natural first scaffold (§9).
+
+#### 7.6.4 Width reconciliation around the junction
+
+Before the boundverts are placed, the per-edge offsets are **reconciled** so that
+the two strips meeting at each boundvert agree on a width. Each beveled edge
+carries a left and a right offset (one per adjacent face / per disk-side); at a
+boundvert the right offset of one edge and the left offset of the next must be
+compatible for the strips to meet cleanly. In the simple symmetric foundational
+case (one global `offset`, planar junction) they already agree and this pass is a
+no-op. In general — non-planar junctions, or chains/cycles of beveled edges where
+adjusting one boundvert's offsets ripples to its neighbours — the offsets cannot
+all simultaneously equal the user spec *and* meet cleanly, so they are solved by a
+**linear least-squares reconciliation over the chain or cycle of beveled edges**:
+
+- the unknowns are the per-edge offsets around the chain/cycle;
+- one set of residuals drives the **width difference** at each boundvert toward
+  zero (the two strips meeting there should have equal width), with the two
+  sides related by a `sin`-ratio that comes from the local opening angle;
+- a second set of residuals, given a smaller weight, pulls each offset toward its
+  **user-specified value**, so the solution stays as close as possible to the
+  requested offset while still meeting cleanly.
+
+This is again a normal-equations least-squares solve (a chain gives a banded
+system; a cycle wraps the band into a cyclic one), conceptually identical to the
+meet-point least-squares of §7.6.2 but solving for *offsets* rather than a
+*point*. On a fully symmetric single-`offset` junction the spec-match residuals
+are already satisfied and the width residuals are already zero, so the solve
+returns the input unchanged — which is why the foundational symmetric junction
+can skip it entirely and still match the oracle. An implementor targeting only
+the symmetric single-`offset` junction may omit this pass initially and add it
+when broadening to per-side offsets or non-planar junctions; the §9 scaffold
+drives the symmetric case where the pass is a no-op.
+
+#### 7.6.5 Endpoint valence interaction
+
+The junction at `v` differs from the §7.4 / §7.5 **terminal close** precisely in
+how many beveled edges arrive:
+
+- **`s == 1` (terminal edge).** Exactly one beveled edge reaches `v`; the corner
+  is closed by the terminal-edge rule (§7.5) — for a valence-3 endpoint the
+  surviving third face absorbs the two strip verts (no fill), for valence ≥ 4 a
+  fill spans the unbeveled legs. *No* meet-point solve and *no* patch face: there
+  is no second strip to meet.
+- **`s == 2` (through junction).** Two beveled edges reach `v`. Their two strips
+  **meet** at the two shared boundverts (the §7.6.2 solve), but no patch face is
+  created (§7.6.3). This is the first case where the meet-point solve fires.
+- **`s ≥ 3` (true junction).** Three or more strips meet; the boundverts form a
+  ring closed by the single patch face (§7.6.3). The cube corner with all three
+  incident edges beveled is the canonical `s == 3` case.
+
+Independently of `s`, the **valence** of `v` (its total incident-edge count,
+beveled or not) controls how many unbeveled legs fall *inside* the sectors. A
+valence-3 vertex with `s == 2` beveled edges has exactly **one** unbeveled leg,
+which sits in one of the two sectors and is absorbed into that sector's boundvert
+(§7.6.1). A valence-3 vertex with `s == 3` has **no** unbeveled legs — every
+sector is bounded by two beveled edges directly, the cleanest junction. At
+**valence ≥ 4** a sector can contain *two or more* unbeveled legs; they are all
+absorbed into the one boundvert of that sector at single segment (their faces
+join the patch at that boundvert), so higher valence adds incident faces to
+re-stitch but **not** extra boundverts or patch corners in the single-segment
+regime. (At `segments ≥ 2` those extra legs drive the vertex-mesh patch
+subdivisions — the deferred `vmesh_method` fill.)
+
+So the single-segment junction's structure is governed by `s` (boundvert count =
+`s`, patch face iff `s ≥ 3`); the endpoint **valence** only adds unbeveled legs
+that get absorbed, never new patch corners.
+
+#### 7.6.6 Out-of-scope this subsection (deferred stubs)
+
+The following remain deferred and are tracked as ⏸ / 📝 rows (§8); they are *not*
+required to implement the single-segment junction above:
+
+- **The vertex-mesh patch (`segments ≥ 2`).** For multiple segments the flat
+  patch face becomes a subdivided vertex-mesh: an adjacency grid
+  (`vmesh_method == ADJ`) or a flat cut (`CUTOFF`) blending the arriving rounded
+  strips. The single-segment patch (§7.6.3) is the `seg == 1` degenerate of this.
+- **Profile geometry (`segments ≥ 2`).** The superellipse / custom profile
+  spacing of the strip cross-section; invisible at one segment (a single chamfer
+  is straight regardless of profile).
+- **Miters (`miter_outer` / `miter_inner` / `spread`).** Reshaping the junction
+  where beveled edges meet at reflex / non-reflex angles (`SHARP` / `PATCH` /
+  `ARC`). The foundational junction uses the default sharp join.
+- **Per-side offsets / `loop_slide` at the junction.** Distinct `offset_l` /
+  `offset_r` per beveled edge and the silhouette-edge slide of `loop_slide`; the
+  foundational junction uses one symmetric `offset` and the meet-point solve.
+
+Until those land, edge bevel is pinned for the isolated single edge (§7.1–§7.5)
+and the **single-segment** multi-edge junction (§7.6.1–§7.6.5); the multi-segment
+junction, profiles, and miters stay ⏸ (§8).
 
 ---
 
@@ -1216,11 +1509,15 @@ matrix row at ⏸ until its algorithm is documented. They are listed here so an
 implementor reading the foundational case knows the boundary of what is pinned.
 
 - **Edge bevel — multi-edge junction (`affect == EDGES`, two or more beveled
-  edges meeting at a vertex).** The **isolated single-edge** edge bevel is now
-  documented to implementable depth (§7); what remains deferred is the
-  **junction**: stitching the strips of two or more beveled edges that share a
-  vertex into one patch around that vertex. The single largest remaining piece;
-  the vertex-junction patch is where the multi-edge geometry solver lives (§7.6).
+  edges meeting at a vertex).** The **isolated single-edge** edge bevel (§7) and
+  the **single-segment** multi-edge junction (§7.6) are now documented to
+  implementable depth: boundvert interleaving in disk order (§7.6.1), the
+  constrained least-squares meet-point (§7.6.2), the single flat patch face and
+  its count delta (§7.6.3), the width-reconciliation least-squares (§7.6.4), and
+  the endpoint-valence interaction (§7.6.5). What remains deferred is the
+  **multi-segment** junction: the vertex-mesh patch (`vmesh_method`), profile
+  geometry, miters, and per-side / `loop_slide` offsets (§7.6.6) — the pieces
+  that only appear once `segments ≥ 2` or a non-sharp miter is requested.
 - **Multiple segments (`segments ≥ 2`).** Replace the flat single chamfer with a
   rounded run of faces following the profile, including the even/odd central-cap
   parity (§4.2) and, for edge bevel at a junction, the vertex-mesh patch fill
