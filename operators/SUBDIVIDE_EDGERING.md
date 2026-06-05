@@ -610,10 +610,27 @@ need beyond the inserted verts themselves.
 
 #### 6.2.2 PATH placement
 
-PATH builds a single **centre spline** for the whole strip, frames it with
-a minimum-twist sequence of orientations, and then transforms every
-inserted vert into the frame at its level. The cross-section is carried
-along the path and rotated to follow the path's turning.
+PATH builds a single **centre spline** for the whole strip, attaches a
+**minimum-twist orientation frame** to each level of the spline, materialises
+each frame as a small **reference triangle** planted at that level's centre,
+and then transports each inserted vert into its level's triangle by a
+**triangle-to-triangle affine map**. The cross-section is carried along the
+path and rotated to follow the path's turning.
+
+The single most important correction to make over a naïve reading: the
+transport in step 3 is **not** a hand-rolled "rigid reframe of the bare rung
+endpoint" — it is the specific triangle-correspondence map of step 3 below,
+fed by a frame whose **roll** is fixed by a particular axis/up convention in
+step 2. Both the roll convention and the triangle map are load-bearing: get
+either wrong and the inserted ring verts land off the oracle even though the
+topology, the spline, and the rim verts all still match. (An implementation
+that framed the path with an arbitrary shortest-arc rotation onto `dir[0]`
+and then rigidly re-planted each endpoint will diverge precisely here — see
+the "two pitfalls" note at the end of this section.)
+
+Throughout, write `resolu = N + 2` for the number of levels including the two
+ends, so levels run `i = 0 .. resolu − 1`, with `i = 0` the A end, `i = resolu − 1`
+the B end, and `i = 1 .. N` the inserted (interior) levels.
 
 **Step 1 — the centre spline.** Form a cubic Bézier from the four control
 points
@@ -628,73 +645,199 @@ points
 where `H` is a handle-length estimate derived from the two centres and
 their reconciled normals (a "how far apart, projected onto the normals'
 plane" length that approximates a circular blend; it scales the bow, not
-its direction). Sample this Bézier at the `N + 2` evenly spaced parameters
-`0, 1/(N+1), …, 1` to get a path-point per *level* (including the two
-ends): `path[0] = center_A`, `path[N+1] = center_B`, and `path[j]` the
-sampled centre for level `j`.
+its direction). Sample this Bézier at the `resolu` evenly spaced parameters
+`0, 1/(resolu − 1), …, 1` to get a path-point per *level* (including the two
+ends): `path[0] = center_A`, `path[resolu − 1] = center_B`, and `path[i]` the
+sampled centre for interior level `i`.
 
 Note `smooth` only scales the handle offsets. At `smooth = 0` the handles
 collapse onto the centres, so the Bézier degenerates to the **straight
-segment** `center_A → center_B` and `path[j]` is the straight lerp. The
+segment** `center_A → center_B` and `path[i]` is the straight lerp. The
 path being straight does **not** make PATH equal to LINEAR, because the
-divergence comes from the frames in step 2.
+divergence comes from the frames in step 2 and the transport in step 3.
 
 **Step 2 — minimum-twist frames.** Assign each level a unit **direction**:
 
 ```
-   dir[0]   = normal_A          (reconciled end tangent at A)
-   dir[N+1] = −normal_B         (reconciled end tangent at B, pointing onward)
-   dir[j]   = bisector(path[j−1], path[j], path[j+1])   for interior j
+   dir[0]          = normal_A      (reconciled end tangent at A)
+   dir[resolu − 1] = −normal_B     (reconciled end tangent at B, pointing onward)
+   dir[i]          = bisector(path[i−1], path[i], path[i+1])   for interior i
 ```
 
-The interior directions are the path's local tangents (the angle bisector
-at each sampled point). Now propagate an orientation frame along the path
-with **minimum twist**: start with a quaternion that rotates a fixed
-reference axis onto `dir[0]`, and for each subsequent level rotate the
-previous frame by the smallest rotation that carries `dir[j−1]` onto
-`dir[j]` (the rotation about their cross product through the angle between
-them). This yields one orientation quaternion `frame[j]` per level, with no
-accumulated spurious roll — the standard "rotation-minimizing frame" sweep
-along a curve.
+The interior directions are the path's local tangents (the unit angle
+bisector of the two incident path segments at each sampled point; for a
+straight path every interior `dir[i]` equals the path direction
+`center_B − center_A` normalised). Now propagate an orientation frame along
+the path with **minimum twist**:
+
+- **Seed.** `frame[0]` is the orientation that sends a fixed reference frame
+  onto `dir[0]` under a **specific axis/up convention**: the frame's local
+  **+Z axis is aligned to `dir[0]`**, and the local **+Y axis is the chosen
+  "up" reference**. This is the same convention a curve-tangent-to-orientation
+  routine uses (align one principal axis to the tangent, pick a second
+  principal axis as up, and let the resulting roll fall out
+  deterministically). It is **not** a free shortest-arc rotation: the up
+  choice pins the roll about `dir[0]`, and that roll is carried through every
+  subsequent level, so it directly affects where the cross-section lands. An
+  implementation must reproduce this exact axis = +Z, up = +Y seeding (or an
+  equivalent that yields the identical roll), not an arbitrary
+  `from_rotation_arc(reference, dir[0])`.
+- **Propagate.** For each subsequent level `i`, let `θ` be the angle between
+  `dir[i−1]` and `dir[i]`. If `θ = 0`, copy `frame[i−1]` unchanged. Otherwise
+  rotate `frame[i−1]` by the axis-angle rotation about `cross(dir[i−1], dir[i])`
+  through `θ`, **pre-multiplied** onto the previous frame
+  (`frame[i] = Δ · frame[i−1]`), and renormalise. This is the standard
+  rotation-minimising-frame sweep: each step applies the smallest rotation
+  that carries the previous direction onto the current one, accumulating no
+  spurious roll beyond what the seed established.
 
 The key consequence: **on a bent strip the end frames differ from the
-interior frames even when the path is straight.** `dir[0]` and `dir[N+1]`
-are the *rim-ring normals*, which on a folded strip point in genuinely
-different directions, whereas the interior `dir[j]` track the (possibly
-straight) path tangent. So the cross-section is rotated as it sweeps from
-rim A's orientation to rim B's. This is exactly why PATH ≠ LINEAR at
-`smooth = 0` on a fold, and why it *does* equal LINEAR on a strip that does
-not bend (there `normal_A`, `normal_B`, and the path tangent all agree, so
-every frame is identical and no rotation happens).
+interior frames even when the path is straight.** `dir[0]` and `dir[resolu − 1]`
+are the *rim-ring normals*, which on a folded/twisted strip point in
+genuinely different directions, whereas the interior `dir[i]` track the
+(possibly straight) path tangent. So the frame rotates as it sweeps from rim
+A's orientation to rim B's. This is exactly why PATH ≠ LINEAR at `smooth = 0`
+on a fold, and why it *does* equal LINEAR on a strip that does not bend
+(there `normal_A`, `normal_B`, and the path tangent all agree, so every
+minimum-twist frame is identical and no rotation happens).
 
-**Step 3 — place each inserted vert.** Each inserted cut ring shares its
-two endpoints with the rim rings: ring level `j` runs from a vert `v_A` on
-rail A to a vert `v_B` on rail B (these are the rung's two original
-endpoints, untouched). For an interior level `j`, the inserted vert is
-placed by carrying `v_A` and `v_B` through the per-level frame change and
-blending:
+**Step 3 — reference triangles and triangle transport.** This is where the
+prior "rigid reframe" description was wrong. The transport is defined by a
+**reference triangle per level**, and the map is a **triangle-to-triangle
+affine transform**, not a rigid-body motion.
+
+*Build one reference triangle per level.* For each level `i`, take three
+local points — the origin and the tips of two unit legs along the frame's
+local X and Y axes — rotate them by `frame[i]`, and translate them to
+`path[i]`:
 
 ```
-   co_from_A = reframe(v_A, frame[0]   at path[0],   frame[j] at path[j])
-   co_from_B = reframe(v_B, frame[N+1] at path[N+1], frame[j] at path[j])
-   inserted_co = lerp(co_from_A, co_from_B, t_j)
+   p0_local = (0, 0, 0)
+   p1_local = (s, 0, 0)        ← leg along local +X, length s
+   p2_local = (0, s, 0)        ← leg along local +Y, length s
+
+   tri[i][k] = frame[i] · pk_local + path[i]      for k = 0,1,2
 ```
 
-`reframe(p, origin_frame@origin_level, target_frame@target_level)` rigidly
-maps `p` from the origin level's oriented frame into the target level's: it
-expresses `p` relative to the origin point and orientation, then re-plants
-it at the target point and orientation — a rigid-body carry of the
-point from the strip end's frame into level `j`'s frame. The final lerp at
-`t_j` blends the "carried from the A end" and
-"carried from the B end" estimates so neither rim dominates — the same
-two-sided blend the SUBDIVIDE_EDGES §9.1 arc uses to cancel a midline kink,
-here applied to the whole cross-section rather than a single off-chord
-offset.
+Here `s` is the per-level **shape size**: `s = 1` at the default, scaled by the
+§6.3 `profile_shape_factor` falloff amplitude for level `i` when that parameter
+is set (so the default `profile_shape_factor = 0.0` leaves `s = 1` unchanged);
+the exact scaling mapping is the undistilled §6.3 row and is out of scope here.
+At `smooth = 0` with the profile parameters at their defaults,
+`s = 1` for every level, so every reference triangle is a **unit right
+isosceles triangle** (legs of length 1 along the frame's X and Y), oriented
+by `frame[i]` and anchored at `path[i]`. The triangle is purely a carrier for
+the frame's position and orientation — it encodes `path[i]` (its first
+vertex) plus two orthonormal in-plane axes (its two legs) plus, implicitly,
+the frame's third axis (its normal, which equals `dir[i]` up to sign by the
+construction in step 2).
 
-`profile_shape_factor` (§6.3), if set, scales the carried cross-section per
-level by a falloff amount before the blend (a per-level `shape_size`),
-widening or pinching the rings; at its default the cross-section is carried
-at unit scale.
+*Transport each rung endpoint through the triangle correspondence.* Inserted
+ring level `i` runs from a vert `v_A` on rail A to a vert `v_B` on rail B
+(the rung's two original endpoints, left in place). For each interior level
+`i`, map **`v_A.co` from the A-end triangle into level `i`'s triangle**, and
+**`v_B.co` from the B-end triangle into level `i`'s triangle**, then lerp:
+
+```
+   co_a = tri_transform(v_A.co, src = tri[0],          dst = tri[i])
+   co_b = tri_transform(v_B.co, src = tri[resolu − 1], dst = tri[i])
+   inserted_co = lerp(co_a, co_b, i / (resolu − 1))
+```
+
+Note the **asymmetry of source triangles**: `v_A` is expressed relative to
+the *A end's* frame (level 0) and replanted at level `i`; `v_B` is expressed
+relative to the *B end's* frame (level `resolu − 1`) and replanted at level `i`.
+Each rim vert is read in its own rim's orientation, carried into the current
+level's orientation, and the two carried estimates are blended at the level
+parameter — a two-sided blend so neither rim dominates the interior (the same
+kink-cancelling idea SUBDIVIDE_EDGES §9.1 uses, here applied to the whole
+cross-section rather than a single off-chord offset).
+
+*The triangle transport `tri_transform(p, src, dst)`* maps a point `p` from
+the plane/orientation of triangle `src` into that of triangle `dst`. It is
+**affine, not rigid**, and is defined entirely by the source/target triangle
+correspondence:
+
+1. Compute the in-plane **barycentric coordinates** of `p` with respect to
+   `src` — i.e. project `p` into `src`'s plane and express that projection as
+   a weighted combination `w0·src0 + w1·src1 + w2·src2` of `src`'s three
+   vertices.
+2. Apply those same weights to `dst`'s three vertices to get the in-plane
+   image: `w0·dst0 + w1·dst1 + w2·dst2`.
+3. Add back the **out-of-plane offset**. Let `z` be the signed distance of
+   `p` from `src`'s plane (its height above `src` along `src`'s normal). The
+   image is offset along `dst`'s normal by `z` scaled by the ratio of the
+   triangles' linear sizes — concretely by `(z / sqrt(area_src)) · sqrt(area_dst)`,
+   where `area_src` and `area_dst` are the two triangles' areas. So the
+   out-of-plane component is scaled by `sqrt(area_dst / area_src)`, not copied
+   verbatim.
+
+When `src` and `dst` are **congruent** (same leg lengths — which is exactly
+the case at `s = 1` for all levels, since every reference triangle is the
+same unit right isosceles triangle merely rotated and translated), the area
+ratio is 1 and the in-plane part is an isometry, so `tri_transform` reduces to
+the **rigid** motion that carries `src`'s frame onto `dst`'s frame. This is
+the regime the `smooth = 0`, default-profile PATH path runs in: the transport
+*is* rigid there, but only because the triangles are congruent — the rigidity
+is a consequence of `s = 1`, not the definition. (With `profile_shape_factor`
+set, the per-level `s` differs between levels, the triangles stop being
+congruent, and the `sqrt(area)` scaling genuinely widens or pinches the carried
+cross-section; that is the §6.3 shaping, a smooth>0/profile concern outside
+this section's scope.)
+
+**Why this reproduces the oracle at `smooth = 0`, and why a "rigid reframe of
+the bare endpoint" does not.** At `smooth = 0` the path is the straight chord
+of centres and the triangles are congruent, so each `tri_transform` is a rigid
+motion `M_i` that maps the A-end (resp. B-end) frame onto level `i`'s frame.
+The inserted vert is `lerp(M_i^A(v_A), M_i^B(v_B), t_i)`, where the lerp weight
+`t_i ≡ i/(resolu − 1) = t_j` is the §6.1.4 level fraction (since
+`resolu − 1 = N + 1` and level `i` is the same index as `j`, this is the
+document's standard `t_j = j/(N + 1)`). The non-trivial part
+— the reason PATH ≠ LINEAR — is that `M_i^A` and `M_i^B` carry a **rotation**:
+the frame at level `i` differs in orientation from the frame at the A end (and
+from the frame at the B end), because the rim normals `dir[0]`, `dir[resolu − 1]`
+differ from the interior tangents `dir[i]`. So `v_A` is swung out of the A-end
+plane into the level-`i` plane, `v_B` is swung out of the B-end plane into the
+level-`i` plane, and the blend lands **off** the straight chord that LINEAR
+would use. The two pitfalls that send an implementation to the *wrong*
+off-chord point — e.g. landing at `[-0.143, -0.224, -0.222]` where the oracle
+lands at `[-0.109, -0.333, -0.502]` on the divergent vert of the standard
+twisted-strip case — are:
+
+1. **Wrong seed roll.** Framing `dir[0]` with a free shortest-arc rotation
+   (`from_rotation_arc(reference, dir[0])`) instead of the axis = +Z / up = +Y
+   convention of step 2 gives `frame[0]` a different roll about `dir[0]`. That
+   roll propagates through every level via the minimum-twist sweep, so every
+   level's triangle is rolled by the same wrong amount and every inserted vert
+   is rotated off the correct position. This is a *systematic* offset, not a
+   rounding slip — exactly the symptom seen.
+2. **Transporting the wrong thing the wrong way.** Carrying the bare rung
+   endpoint by a rigid `reframe(point, origin_frame, target_frame)` that the
+   implementer constructs ad hoc (rather than via the triangle correspondence)
+   risks a different handedness, a different leg/axis pairing (local X vs local
+   Y as the "first leg"), or a different origin, any of which changes the
+   carried position even when the rotation magnitude is right. Defining the
+   carry *only* through the reference triangles — exactly the unit right
+   isosceles triangle with the first leg along local +X, the second along
+   local +Y, origin at `path[i]` — removes that ambiguity: it pins the
+   handedness and the axis pairing to the triangle's vertex order.
+
+So: a correct implementation that (a) seeds the frame with the +Z-aligned,
++Y-up convention, (b) sweeps it with the pre-multiplied minimum-twist rotation,
+(c) builds the unit reference triangle per level with legs along local +X then
++Y, and (d) transports each rim vert via the barycentric-plus-scaled-normal
+triangle map from its **own** rim's triangle into the level triangle, then
+blends at `t_i`, reproduces the oracle's `smooth = 0` PATH geometry — including
+the `[-0.109, -0.333, -0.502]` divergent vert. The handle length `H` (§6.2.1)
+does **not** enter the `smooth = 0` PATH path at all: it is multiplied by
+`smooth` before it ever reaches a handle, so at `smooth = 0` the spline is the
+straight chord regardless of `H`. `H` is purely a `smooth > 0` concern.
+
+`profile_shape_factor` (§6.3), if set, sets the per-level shape size `s` that
+scales each reference triangle's legs (a per-level `shape_size`), widening or
+pinching the rings and engaging the `sqrt(area)` term of `tri_transform`; at
+its default `s = 1` and the cross-section is carried at unit scale by a rigid
+(congruent-triangle) map.
 
 #### 6.2.3 SURFACE placement
 
@@ -777,7 +920,7 @@ above.
 | Mode | Inserted vert lands on | Diverges from LINEAR when |
 |---|---|---|
 | `LINEAR` | straight chord of its rung at `t_j` | — (baseline) |
-| `PATH` | cross-section carried along centre spline, rotated by minimum-twist frames | strip **bends along its length** (rim normals differ), *including* `smooth = 0` |
+| `PATH` | rim verts transported into each level's minimum-twist frame via the per-level reference-triangle map (§6.2.2 step 3), then blended | strip **bends along its length** (rim normals differ), *including* `smooth = 0` |
 | `SURFACE` | per-ring cubic meeting both rims tangentially | `smooth > 0` (off-chord bulge scales with `smooth`); *and* at any `smooth` for `cuts ≥ 2`, the interior verts re-space along the chord by smoothstep `B(t)=t²(3−2t)` — `cuts = 1` is the only case exact to LINEAR at `smooth = 0` (smoothstep fixes `t = 1/2`) |
 
 Degeneracy fallbacks (both modes):
