@@ -46,10 +46,14 @@ that classifies the topology around a vertex, see
 
 This guide develops the **foundational core**: a single `iterations`
 step over a regular quad grid, with the every-other selection and the
-four-spoke / boundary-spoke fan dissolves. The deferred sub-features
-(multi-step `iterations` convergence detail, partial-selection corner
-cases beyond the core, sculpt/editor-specific behaviour) are surveyed in
-§7 for completeness and tracked as separate parity rows.
+four-spoke / boundary-spoke fan dissolves. The **irregular / non-grid**
+behaviour — what the operator produces on triangulated fans, mixed n-gon
+regions, and (surveyed) non-manifold neighbourhoods — is catalogued to
+implementable depth, with oracle-measured counts, in §7. The remaining
+deferred sub-features (multi-step `iterations` convergence detail on
+irregular regions, partial-selection border corner cases, sculpt/
+editor-specific behaviour) are surveyed in §7b and tracked as separate
+parity rows.
 
 ---
 
@@ -127,7 +131,7 @@ the `c` cell-centre verts of a subdivided grid are **adjacent and both
 eligible**, so any one two-colouring places them in *different* classes
 and removes only one of the two. Removing both would require the removed
 set to contain two adjacent verts, which the flood fill forbids. Reaching
-a fully coarsened grid therefore takes **more than one step** (§5.3, §7):
+a fully coarsened grid therefore takes **more than one step** (§5.3, §7b):
 each step removes a fresh independent class over the *current* topology,
 and the operator converges after a small number of steps (for this `4 × 4`
 grid, the result stabilises at `14 V / 25 E / 12 F` after the second
@@ -176,6 +180,12 @@ rim `o` between two `x` midpoints has 3 edges but the wrong radial mix).
 So eligibility already isolates the inserted-detail class — the flood
 fill of §4 then chooses which *eligible* verts actually get removed so
 that no two removed verts are adjacent.
+
+(The `x`/`c`/`o` labels here are a *detail-class* naming — edge-midpoint,
+cell-centre, corner — orthogonal to §2's `a`/`b` **bipartition-parity**
+labels. A given `x` or `c` vert belongs to one parity class or the other;
+the two labellings classify the same verts along independent axes and are
+not meant to line up.)
 
 > **Why not just dissolve every eligible vert?** Because adjacent
 > eligible verts would over-dissolve. On the fine grid above, an `x`
@@ -413,36 +423,228 @@ end up as whatever the fan-merge leaves — typically a larger cell abutting
 the unchanged fine cells, with the rim midpoint verts on the selection
 border kept (their tee-shape spoke into the unselected region is not
 radial-2 on both sides, so they fail eligibility or are walled off). The
-precise border shape is a deferred row (§7): the core this guide pins is
+precise border shape is a deferred row (§7b): the core this guide pins is
 the *whole-mesh* coarsening of a fully-tagged regular grid, whose
 measured one-step output is the irregular triangle/quad mesh of §5.2 —
 not a clean coarse grid.
 
 ---
 
-## 7. Deferred sub-features (survey)
+## 7. Irregular / non-grid region behaviour
 
-The items below are surveyed for completeness and tracked as separate
-parity rows. The core (§2–§6) is the skeleton they extend; none is
-distilled to implementable depth here.
+Unsubdivide is not grid-aware. It runs the same eligibility test (§3),
+two-colour fill (§4) and per-vert dissolve (§5) on *any* topology, doing
+the best regular coarsening the local shapes admit and leaving the rest
+untouched. The §3 table already decides accept/reject per vertex; this
+section catalogues what the operator *produces* once eligible verts are
+dissolved on non-grid neighbourhoods. The shapes below are described
+conceptually and pinned with **oracle-measured** element counts and
+face-arity histograms — the produced face mix on an irregular region is
+not something to guess, because the n-gon pre-pass (§5.1) interacts with
+the local fan in ways that depend on the surrounding arities.
+
+The headline insight: on an irregular region the count delta is **not**
+the grid's "remove one bipartition class" rule. Eligibility thins the
+candidate set sharply (a triangulated grid's interior verts mostly fail
+§3), and where a vert *is* removed the fan-merge can either weld a clean
+coarse cell or leave a triangulated remnant, depending on the arities of
+the faces around it.
+
+### 7.1 Triangulated fans and triangulated grids
+
+A **triangulated fan** is a central vertex ringed by triangles (the
+center bounds `s` triangles meeting at `s` spokes), with the rim verts
+joined edge-to-edge into a closed ring. Two facts govern its behaviour,
+and the second is the one that actually drives the measured counts:
+
+- The center is the only *interior* candidate: it has `s` radial-2 spokes,
+  matching the interior tri-fan shape (§3) at `s = 3`, the interior cross
+  at `s = 4`, and (for `s ≥ 5`) exceeding the four-edge cap so it fails
+  eligibility on edge count. Each rim vert *looks like* a **boundary tee**
+  (§3) — two radial-1 rim edges from the closed ring **plus** one radial-2
+  spoke into the center, the dissolvable boundary-tee radial mix, not a
+  rejected two-boundary-edge corner — but the boundary-tee radial mix is
+  only the *first* §3 hurdle. A rim vert is eligible only if it also clears
+  the already-bounds-a-face test (§3), and on a small fan it does not: for
+  `s = 3` a rim vert's neighbour-ring already bounds the opposite fan
+  triangle, so all three rim verts are **ineligible** (see the `s = 3`
+  bullet below). For `s ≥ 4` the rim verts do clear it, so the eligible
+  subgraph of a bare fan is the rim ring plus (for `s = 4`) the center —
+  one connected component — and the two-colour fill (§4) selects an
+  independent subset of it to remove.
+
+- The vert that actually gets removed on a fan is a **rim** vert, not the
+  center — but the center survives for *three different reasons* depending
+  on how the fan is tagged, and none of them is the already-bounds-a-face
+  guard. On a bare fan the center's neighbour-ring is the whole rim ring,
+  which does **not** already bound a face, so the overlap test does **not**
+  reject the center; for small `s` the center is in fact *eligible* (§3),
+  and what keeps it is the colouring, not eligibility:
+    - **Center-only tagging.** With only the center tagged, the eligible
+      subgraph is a single lone vert — its rim neighbours are untagged and
+      so never visited (§4.1). By §4.3's lone-component rule the seed is
+      coloured *kept* and finds no unvisited neighbours, so nothing is
+      removed: a no-op. (Confirmed against the oracle: center-only tagging
+      passes through unchanged for every `s` measured, `s = 3..6`.)
+    - **Whole-mesh tagging (`s = 4`).** With center and rim both tagged and
+      all of them eligible, the eligible subgraph is the full `s + 1`-vert
+      fan, and the center survives by the **two-colour flood-fill parity**
+      of §4 — it simply lands in the *kept* colour class while an
+      independent rim subset lands in *removed*. (Tagging **only** the rim
+      reproduces the full whole-mesh result below, confirming the rim verts
+      are the ones dissolved.)
+    - **High-valence fans.** Once `s ≥ 5` exceeds the four-spoke interior
+      cross, the center carries more than four incident edges and is
+      **excluded at eligibility** by the §3 edge-count cap — not by the
+      overlap guard.
+  In all three cases the fan coarsens by removing an independent subset of
+  the rim, and the center survives as the hub of the coarser fan.
+
+- The `s = 3` fan is a **complete no-op**, and the §3 already-bounds-a-face
+  test is what produces it — but the test fires at the **eligibility
+  stage**, on the *rim* verts, before any colouring. Consider a rim vert
+  of a 3-triangle fan: its neighbour-ring is the center plus the two
+  adjacent rim verts, and on a 3-fan *that ring already bounds the
+  opposite fan triangle*. So dissolving it would duplicate an existing
+  face — and by §3 the operator rejects that shape outright, keeping the
+  vert. All three rim verts fail eligibility for the same reason, so the
+  eligible subgraph of a 3-fan is **just the center**: a single lone
+  component. §4.3's lone-vertex rule then applies in its proper role — the
+  center seeds *kept*, finds no eligible neighbours, and contributes
+  nothing to the removed set. Nothing is removed and the fan passes
+  through untouched. (Verified against the `bms_unsubdivide` oracle:
+  `triangulated_fan(3)` measures `4 V / 6 E / 3 F → 4 V / 6 E / 3 F`,
+  unchanged, under whole-mesh, rim-only, and center-only tagging alike.)
+  For `s ≥ 4` a rim vert's neighbour-ring no longer bounds an existing
+  face, so the rim verts become eligible, the fill colours them, and the
+  fan coarsens.
+
+Measured, whole-mesh, `iterations = 1`, on the closed fan
+`triangulated_fan(s)` (`s + 1` V / `2s` E / `s` F, all triangles):
+
+```
+   s = 3 :  4 V /  6 E / 3 F  -->  4 V /  6 E / 3 F   (no-op, rim blocked)
+   s = 4 :  5 V /  8 E / 4 F  -->  3 V /  3 E / 1 F   (single triangle)
+   s = 5 :  6 V / 10 E / 5 F  -->  4 V /  6 E / 3 F   (3 triangles)
+   s = 6 :  7 V / 12 E / 6 F  -->  4 V /  6 E / 3 F   (3 triangles)
+   s = 8 :  9 V / 16 E / 8 F  -->  5 V /  8 E / 4 F   (4 triangles)
+```
+
+Two things to read off this. First, the output is **always all
+triangles** — there is no quad pre-pass to leave behind on a fan made of
+triangles, so the welded faces stay triangular. Second, the delta is not
+"remove one class", and — confirmed against the oracle's survivor
+positions — the **center is never the removed vert**; it survives as the
+hub. For `s = 4` the fill removes **two non-adjacent rim verts** (5 → 3,
+the center plus two opposite rim verts surviving), collapsing the fan to
+one triangle; for larger `s` an independent checkerboard subset of the
+rim goes while the center stays, leaving a coarser triangle fan. The
+implementable rule is the same §3–§5 composition — the *counts* differ
+from the grid only because eligibility (for `s ≥ 4` the rim verts are
+dissolvable boundary tees, while the center is held by flood-fill parity
+for `s = 4` and excluded on edge count for `s ≥ 5`) and the rim ring's
+parity shape which verts the fill removes.
+
+A **uniformly triangulated grid** (every quad cell cut along one
+diagonal) is the instructive opposite extreme. Its interior verts are
+either valence-6 (the verts the diagonals pass through) or valence-4
+(the others), and **none** of them matches a dissolvable §3 shape on this
+diagonalisation: the valence-6 verts have too many spokes, and dissolving
+a valence-4 vert here would re-create a face that already exists (the §3
+already-bounds-a-face rejection). The measured result is a **complete
+no-op** at every `iterations` count:
+
+```
+   triangulated_grid(2) :   9 V / 16 E /  8 F  -->  unchanged  (all iterations)
+   triangulated_grid(4) :  25 V / 56 E / 32 F  -->  unchanged  (all iterations)
+```
+
+This is the honest catalogue answer for a fully-triangulated region:
+unsubdivide does nothing, because its eligibility test is tuned to the
+grid-vertex shapes (§3) and a clean triangulation presents none of them.
+An implementor should expect a triangulated patch to pass through
+untouched, not to be "coarsened anyway."
+
+### 7.2 Mixed n-gon regions
+
+A **mixed n-gon region** mixes triangles, quads and larger n-gons around
+shared interior verts, so no global bipartite two-colouring exists (the
+grid's clean `a`/`b` parity of §2 has no analogue). The operator still
+runs the §3–§5 composition vertex-by-vertex: each tagged vert is tested
+on its own local radial mix (§3), the eligible subgraph is two-coloured
+(§4), and each removed vert's fan is welded with the n-gon pre-pass
+(§5.1). What comes out is again **measured**, not derived from a pattern.
+
+On the `mixed_ngon_patch` fixture (9 V / 13 E / 5 F — two triangles, two
+quads, one pentagon, sharing interior verts), whole mesh tagged:
+
+```
+   iterations = 1 :  9 V / 13 E / 5 F  -->  6 V / 10 E / 5 F   (5 triangles)
+   iterations = 2 :  6 V / 10 E / 5 F  -->  4 V /  4 E / 1 F   (single quad)
+   iterations ≥ 3 :  4 V /  4 E / 1 F  -->  unchanged          (converged)
+```
+
+The first step removes three verts and, crucially, **re-triangulates** the
+welded neighbourhood: the pentagon and quads are absorbed into a fan of
+five triangles by the §5.1 pre-pass cuts, so the histogram flips from
+`{tri:2, quad:2, pent:1}` to `{tri:5}` even though the face *count* is
+unchanged at 5. The second step then coarsens that triangle fan down to a
+single quad and the operator converges. Tagging only a sub-region (e.g.
+the two interior verts `4`,`5`) restricts the coarsening to that
+neighbourhood — measured 9/13/5 → 8/11/4 (`{tri:1, quad:3}`), one vert
+removed — exactly the §6 partial-scope rule applied to an irregular patch.
+
+The implementable takeaway for a mixed region: there is **no shortcut
+formula** for the produced face mix. The correct implementation is the
+literal §3–§5 composition; the A/B gate (§8) pins it to the oracle's
+measured topology, and an implementation that matches §3 eligibility, §4
+colouring and §5 fan-merge reproduces these counts without any
+grid-specific special-casing.
+
+### 7.3 Non-manifold neighbourhoods (survey)
+
+Beyond manifold fans and patches, a tagged vert may sit on a
+**non-manifold** neighbourhood: an edge of radial length ≥ 3 (three or
+more faces sharing one edge — a "spine"), a wire spur hanging off a
+face-bounded vert, or a bowtie vert where two face fans meet at a single
+point. The §3 eligibility table already **rejects** the obvious
+non-manifold shapes: a vert on a radial-≥3 spine fails the radial-mix
+test (its spine edge is neither radial-1 nor radial-2), and a mixed
+wire-plus-face vert matches none of the four accepted shapes. So the
+*first-order* behaviour is conservative — non-manifold verts are kept,
+and unsubdivide coarsens only the manifold grid-like parts around them,
+stitching the coarsened region to the untouched non-manifold core.
+
+What is **not** distilled to implementable depth here (and is honestly
+deferred): the precise produced shapes when a tagged manifold region
+*abuts* a non-manifold seam — e.g. whether a fan-merge that would weld
+across a spine edge is suppressed, and what the border faces look like
+where a coarsened patch meets a retained non-manifold vert. The wire-pair
+collapse (§3, §5.1) is the one non-manifold-adjacent case the core *does*
+pin (a midpoint on a pure wire polyline collapses cleanly). The
+spine/bowtie border catalogue is left as a survey item; an implementor
+should treat non-manifold verts as rejected-and-retained (the safe §3
+default) until that border behaviour is pinned against the oracle.
+
+---
+
+## 7b. Other deferred sub-features (survey)
+
+The items below remain surveyed for completeness and tracked as separate
+parity rows; none is distilled to implementable depth here.
 
 - **Multi-step convergence detail (`iterations ≥ 2`).** The core (§5.3)
   pins the loop structure and early-out. The exact per-step eligibility
   re-evaluation on a *partially* coarsened irregular region — which
   surviving verts become eligible at step `k` and in what order they
   colour — is the deferred detail; the clean-grid case is fully
-  determined by §5.2 applied per step.
+  determined by §5.2 applied per step, and the irregular fixed points are
+  pinned by §7.1–§7.2.
 
 - **Partial-selection border shapes.** §6 pins the scoping rule (untagged
   verts wall the fill) and the clean-interior result. The precise face
   shapes left along an *irregular* selection border (mixed coarse/fine
   cells, ragged rim) are configuration-dependent and deferred.
-
-- **Non-grid / irregular-region behaviour.** Unsubdivide runs on any
-  topology, doing the best regular coarsening the local shapes admit and
-  leaving the rest. The catalogue of what it produces on triangulated
-  fans, mixed n-gon regions, and non-manifold neighbourhoods (beyond the
-  §3 eligibility table's accept/reject decision) is deferred.
 
 - **Sculpt / multires-oriented behaviour.** The wider decimation tool the
   operator belongs to carries displacement-data resampling and a
@@ -513,3 +715,19 @@ Strong A/B cases to cover (building on the fixtures in
   midpoint verts (the boundary-tee shape, §3). Pins that the boundary-fan
   join + edge-collapse removes a rim midpoint cleanly, leaving the coarse
   rim edge whole.
+
+- **Triangulated fan (irregular, §7.1).** The `triangulated_fan(6)`
+  fixture (7 V / 12 E / 6 F, all triangles), whole mesh tagged,
+  `iterations = 1`. Pins the measured §7.1 result **4 V / 6 E / 3 F**
+  (three triangles): the all-triangle output confirms there is no quad
+  pre-pass remnant to leave behind, and the count delta is the
+  eligibility-thinned fan coarsening, not the grid's "one class" rule.
+  Landed as `unsubdivide_tri_fan6_whole_mesh_one_step`.
+
+- **Mixed n-gon region (irregular, §7.2).** The `mixed_ngon_patch`
+  fixture (9 V / 13 E / 5 F — 2 tris + 2 quads + 1 pentagon), whole mesh
+  tagged, `iterations = 1`. Pins the measured §7.2 result
+  **6 V / 10 E / 5 F** (five triangles): the histogram flips
+  `{tri:2, quad:2, pent:1}` → `{tri:5}` at unchanged face count as the
+  pre-pass re-triangulates the welded neighbourhood. Landed as
+  `unsubdivide_mixed_ngon_whole_mesh_one_step`.
