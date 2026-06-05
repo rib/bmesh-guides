@@ -296,6 +296,66 @@ whose neighbours are ineligible — colours its seed *kept* and finds no
 unvisited neighbours, so it contributes nothing to the removed set and is
 left in place. That is the correct no-op for a lone candidate.
 
+### 4.4 Odd cycles: the colouring over-marks, the dissolve pass prunes
+
+The independent-set guarantee of §4.3 holds only when the eligible
+subgraph is **bipartite**. On a grid it always is — that is the whole
+point of §2's clean `a`/`b` parity. But the operator is not grid-aware
+(§7), and on an irregular region the eligible subgraph can contain an
+**odd cycle**: a closed walk of odd length, which no two-colouring can
+make consistent. The smallest example is a single triangle of three
+mutually-eligible verts; the most common is the wheel-shaped eligible
+subgraph of a small triangulated fan (§7.1), where the centre and each
+adjacent pair of rim verts close a 3-cycle.
+
+On an odd cycle the breadth-first front of §4.2 still runs unchanged —
+it colours each vert the first time a wave reaches it and never recolours
+— but the result is **not** a valid two-colouring: at least one edge of
+the cycle ends up joining two *removed* verts (or two *kept* verts). The
+front simply cannot alternate cleanly all the way around an odd loop;
+somewhere the colours must clash. So the *removed* set the fill produces
+on a non-bipartite component is **over-marked**: it can contain two verts
+that share an edge, which §4.3 forbids on a bipartite component but
+cannot prevent here.
+
+The operator does **not** try to repair the colouring. Instead it leans
+on a second line of defence in the dissolve pass (§5): **every marked
+vert is re-validated against the live topology at the moment it is about
+to be dissolved, and silently skipped if its fan no longer matches a
+dissolvable shape (§3).** This is the load-bearing rule for odd cycles.
+The colouring is a *cheap over-approximation* of what to remove; the
+dissolve pass is where the removals actually become independent, because
+once one vert of an adjacent marked pair is dissolved, its neighbour's
+local fan is altered (a spoke disappears, two faces merge) and the
+neighbour no longer presents one of the §3 shapes — so the live re-test
+rejects it and it survives after all.
+
+The net effect is that on an odd cycle the achievable removed set is
+whatever an in-order sweep of the marked verts can dissolve before the
+fan degrades — a *maximal* set of non-interfering removals drawn from the
+over-marked set, not a graph-theoretic maximum independent set. Concretely
+(this is exactly the §7.1 `s = 4` fan, verified against the oracle): the
+fill seeds the centre *kept* and marks **all four** rim verts *removed*
+(every rim vert is an eligible neighbour of the kept centre, so the first
+collapse wave claims the whole rim at once). The dissolve pass then walks
+the four marked rim verts in mesh order. The first two it reaches dissolve
+cleanly; by the time it reaches the remaining two, the fan around the
+centre has collapsed to a single triangle and those two no longer match a
+boundary-tee, so the live re-test rejects them and they are kept. Two
+*adjacent* rim verts are removed and two adjacent rim verts survive — a
+removed set that is **not** edge-independent, which is only possible
+because the cycle was odd. The centre is never removed: it was coloured
+*kept* as the seed.
+
+This is why an implementation must **re-confirm the §3 shape immediately
+before each dissolve**, operating on the current (already-partly-dissolved)
+topology, rather than trusting the colouring's removed set wholesale. On a
+bipartite component the re-test never rejects anything (the removed set is
+genuinely independent, so no removal disturbs another's fan), so this rule
+costs nothing on the grid; on an odd-cycle component it is the only thing
+that lands the operator on the oracle's removed set. See §5.1 for where
+the re-validation sits in the per-vert surgery.
+
 ---
 
 ## 5. The dissolve pass — removing the *removed* class
@@ -307,7 +367,15 @@ pre-pass.
 
 ### 5.1 The per-vert surgery
 
-For one *removed* vert `v`, re-confirm its shape (§3) and then:
+For one *removed* vert `v`, **re-confirm its shape (§3) against the live
+topology and skip `v` entirely if it no longer matches** — this is the
+odd-cycle pruning gate of §4.4, and it must run on the mesh as it stands
+*after* the preceding removals in this pass, not on the topology the
+colouring saw. A vert whose fan has been altered by an earlier dissolve
+(a neighbour removed, two of its faces merged) is silently left in place.
+On a bipartite component this gate never fires; on an odd-cycle component
+it is what makes the achieved removed set independent (§4.4). When `v`
+still matches, dissolve it:
 
 - **Interior cross / interior tri-fan / boundary tee** (`v` bounds 4, 3,
   or 2 faces). For each surrounding face that is **larger than a
@@ -488,11 +556,22 @@ and the second is the one that actually drives the measured counts:
       passes through unchanged for every `s` measured, `s = 3..6`.)
     - **Whole-mesh tagging (`s = 4`).** With center and rim both tagged and
       all of them eligible, the eligible subgraph is the full `s + 1`-vert
-      fan, and the center survives by the **two-colour flood-fill parity**
-      of §4 — it simply lands in the *kept* colour class while an
-      independent rim subset lands in *removed*. (Tagging **only** the rim
-      reproduces the full whole-mesh result below, confirming the rim verts
-      are the ones dissolved.)
+      wheel `W₄` — a **non-bipartite** graph (every `center–rim[i]–rim[i+1]`
+      triangle is an odd 3-cycle), so §4.4 governs, not §4.3. The fill seeds
+      the **center** *kept* (it is the first eligible vert reached), and the
+      first collapse wave marks **all four** rim verts *removed* at once,
+      because every rim vert is an eligible neighbour of the kept center.
+      That marked set is **not** independent — adjacent rim verts are both
+      marked — so the dissolve pass's live re-validation (§4.4, §5.1) is what
+      resolves it: walking the four marked rim verts in order, the first two
+      dissolve and the remaining two no longer match a boundary-tee against
+      the now-collapsed fan, so they are skipped and survive. The center is
+      *kept* throughout because it was the seed, never a marked rim vert.
+      The achieved removed set is therefore **two adjacent rim verts**, and
+      the two surviving rim verts are also adjacent — the odd-cycle outcome
+      §4.4 describes. (Tagging **only** the rim reproduces the same result,
+      confirming the rim verts are the ones dissolved and the center is held
+      as the hub.)
     - **High-valence fans.** Once `s ≥ 5` exceeds the four-spoke interior
       cross, the center carries more than four incident edges and is
       **excluded at eligibility** by the §3 edge-count cap — not by the
@@ -535,15 +614,23 @@ triangles** — there is no quad pre-pass to leave behind on a fan made of
 triangles, so the welded faces stay triangular. Second, the delta is not
 "remove one class", and — confirmed against the oracle's survivor
 positions — the **center is never the removed vert**; it survives as the
-hub. For `s = 4` the fill removes **two non-adjacent rim verts** (5 → 3,
-the center plus two opposite rim verts surviving), collapsing the fan to
-one triangle; for larger `s` an independent checkerboard subset of the
-rim goes while the center stays, leaving a coarser triangle fan. The
-implementable rule is the same §3–§5 composition — the *counts* differ
-from the grid only because eligibility (for `s ≥ 4` the rim verts are
-dissolvable boundary tees, while the center is held by flood-fill parity
-for `s = 4` and excluded on edge count for `s ≥ 5`) and the rim ring's
-parity shape which verts the fill removes.
+hub. For `s = 4` the fill removes **two *adjacent* rim verts** (5 → 3),
+collapsing the fan to one triangle. This is *not* an independent removed
+set: the `s = 4` eligible subgraph is the non-bipartite wheel `W₄`, so by
+§4.4 the colouring over-marks the whole rim and the dissolve pass's live
+re-validation prunes it down to the two consecutive rim verts that can be
+removed before the fan degrades (the surviving two rim verts are likewise
+adjacent). The center is held *kept* because it is the seed, not because
+of any clean parity. For larger `s` the center is **ineligible** (its
+spoke count exceeds the four-edge cap, §3), so it never enters the fill at
+all; the rim ring alone is two-coloured (and, for odd `s`, pruned at
+dissolve time per §4.4), leaving a coarser triangle fan around the kept
+center. The implementable rule is the same §3–§5 composition with the
+§5.1 live-revalidation gate — the *counts* differ from the grid only
+because eligibility thins the candidate set (for `s ≥ 4` the rim verts are
+dissolvable boundary tees; the center is the seed for `s = 4` and
+edge-count-excluded for `s ≥ 5`) and because the odd-cycle pruning of §4.4
+decides which marked rim verts actually go.
 
 A **uniformly triangulated grid** (every quad cell cut along one
 diagonal) is the instructive opposite extreme. Its interior verts are
@@ -575,8 +662,99 @@ on its own local radial mix (§3), the eligible subgraph is two-coloured
 (§4), and each removed vert's fan is welded with the n-gon pre-pass
 (§5.1). What comes out is again **measured**, not derived from a pattern.
 
-On the `mixed_ngon_patch` fixture (9 V / 13 E / 5 F — two triangles, two
-quads, one pentagon, sharing interior verts), whole mesh tagged:
+#### The canonical mixed_ngon_patch (exact construction)
+
+The face *mix* a mixed region produces has no shortcut formula, so it is
+pinned by measurement — but the **input mesh itself must be specified
+exactly**, or two implementers will build two different "mixed patches"
+that merely share an arity histogram and then disagree on the produced
+result (this guide previously pinned only the `{tri:2, quad:2, pent:1}`
+histogram, which was too loose: distinct adjacencies with that histogram
+coarsen to different face mixes). The canonical `mixed_ngon_patch` is the
+following 9-vertex / 13-edge / 5-face mesh, all coplanar in `z = 0` and
+wound CCW (normal `+z`). Build it vertex-for-vertex and face-for-face as
+given:
+
+```
+   connectivity schematic (NOT to scale): the patch boundary is the
+   heptagon v0-v1-v2-v8-v7-v6-v3; v4 and v5 are the two interior verts.
+   v5 is bowed inward (drawn left of the v2/v8 column) so the four faces
+   meeting at it — triR, triT, qB, pent — each enclose visible area. At
+   the true pinned coords v2(2,0)/v5(2,1)/v8(2,2) are collinear at x=2,
+   which makes triR=[2,8,5] a zero-area sliver and the v2-v8 edge hug
+   that column; the layout below distorts position to show adjacency
+   only, never geometry.
+
+     v6 -------------------- v7
+      |                     .  \
+      |                  .´     \
+      |   pent     v5 -´  \      \ triT
+      |           / | \    \      \
+     v3 --- v4 --´  |  \    \      \
+      |      |  qB  |   \triR \      \
+      | qA   |      |    \     \      \
+     v0 --- v1 ---- v2 -- `----`----- v8
+
+   v4's only spokes go to v3, v1, v5 (never to v2 or v8); v5's spokes
+   go to v4, v2, v8, v7. Reading the segments:
+     boundary edges: v0-v1 v1-v2 v2-v8 v8-v7 v7-v6 v6-v3 v3-v0
+     interior edges: v3-v4 v1-v4 v4-v5 v5-v2 v5-v8 v5-v7
+```
+
+The picture above is only a routing sketch; the authoritative statement
+is the **edge inventory** — exactly the 13-edge union of the five cycles,
+each edge once, nothing outside the union:
+
+```
+   qA   : v0-v1  v1-v4  v4-v3  v3-v0
+   qB   : v1-v2  v2-v5  v5-v4  (v4-v1 shared with qA)
+   triR : v2-v8  v8-v5  (v5-v2 shared with qB)
+   triT : v5-v8  v8-v7  v7-v5   (v5-v8 shared with triR)
+   pent : v3-v4  v4-v5  v5-v7  v7-v6  v6-v3
+```
+
+There is **no** `v4-v7` edge (the pentagon walks `v4-v5-v7`, so `v4` and
+`v7` are not adjacent), and the closing `v2-v8` diagonal of `triR` **is**
+present. Because `v2`, `v5`, `v8` are collinear at the true coords,
+`triR` is a degenerate (zero-area) triangle in the actual mesh even
+though it is a valid face cycle; the schematic spreads it out only so the
+adjacency is legible.
+
+| Vertex | Position | Role |
+|---|---|---|
+| `v0` | `(0, 0)` | corner |
+| `v1` | `(1, 0)` | bottom-edge midpoint |
+| `v2` | `(2, 0)` | corner |
+| `v3` | `(0, 1)` | left-edge midpoint |
+| `v4` | `(1, 1)` | **interior hub** (borders qA, qB, pent) |
+| `v5` | `(2, 1)` | **interior** (borders qB, triR, triT, pent) |
+| `v6` | `(0, 2)` | corner |
+| `v7` | `(1, 2)` | top-edge midpoint |
+| `v8` | `(2, 2)` | corner |
+
+The five faces, each given as a CCW vertex cycle (these exact cycles are
+load-bearing — the produced mix depends on them, not just on the arities):
+
+| Face | Vertex cycle | Arity |
+|---|---|---|
+| `qA`   | `[0, 1, 4, 3]`     | quad |
+| `qB`   | `[1, 2, 5, 4]`     | quad |
+| `triR` | `[2, 8, 5]`        | triangle |
+| `triT` | `[5, 8, 7]`        | triangle |
+| `pent` | `[3, 4, 5, 7, 6]`  | pentagon |
+
+Note the adjacency this pins beyond the histogram: `v4` is the hub of
+**three** faces (`qA`, `qB`, `pent`), `v5` is shared by **four**
+(`qB`, `triR`, `triT`, `pent`), and `v8` is shared by the two triangles
+and is a corner of the patch. An implementer who reproduces this exact
+vertex set and these exact face cycles builds the same mesh the A/B
+fixture builds, and reproduces the measured coarsening below; a patch with
+the same histogram but a different hub valence or a different pentagon
+cycle will **not** reproduce it.
+
+#### Measured coarsening
+
+Whole mesh tagged:
 
 ```
    iterations = 1 :  9 V / 13 E / 5 F  -->  6 V / 10 E / 5 F   (5 triangles)
@@ -584,22 +762,28 @@ quads, one pentagon, sharing interior verts), whole mesh tagged:
    iterations ≥ 3 :  4 V /  4 E / 1 F  -->  unchanged          (converged)
 ```
 
-The first step removes three verts and, crucially, **re-triangulates** the
-welded neighbourhood: the pentagon and quads are absorbed into a fan of
+At `iterations = 1` the operator removes **exactly three verts** —
+oracle-verified, these are `v2`, the hub `v4`, and `v7` — and the six
+survivors are `v0, v1, v3, v5, v6, v8`. The welded neighbourhood is
+**re-triangulated**: the pentagon and quads are absorbed into a fan of
 five triangles by the §5.1 pre-pass cuts, so the histogram flips from
 `{tri:2, quad:2, pent:1}` to `{tri:5}` even though the face *count* is
-unchanged at 5. The second step then coarsens that triangle fan down to a
-single quad and the operator converges. Tagging only a sub-region (e.g.
-the two interior verts `4`,`5`) restricts the coarsening to that
-neighbourhood — measured 9/13/5 → 8/11/4 (`{tri:1, quad:3}`), one vert
-removed — exactly the §6 partial-scope rule applied to an irregular patch.
+unchanged at 5. (The eligible subgraph here is again non-bipartite, so the
+§4.4 over-mark-then-prune behaviour applies; the three removals are the
+maximal set the dissolve pass achieves over this adjacency.) The second
+step then coarsens that triangle fan down to a single quad and the
+operator converges. Tagging only a sub-region (e.g. the two interior verts
+`v4`,`v5`) restricts the coarsening to that neighbourhood — measured
+9/13/5 → 8/11/4 (`{tri:1, quad:3}`), one vert removed — exactly the §6
+partial-scope rule applied to an irregular patch.
 
 The implementable takeaway for a mixed region: there is **no shortcut
-formula** for the produced face mix. The correct implementation is the
-literal §3–§5 composition; the A/B gate (§8) pins it to the oracle's
-measured topology, and an implementation that matches §3 eligibility, §4
-colouring and §5 fan-merge reproduces these counts without any
-grid-specific special-casing.
+formula** for the produced face mix, but the input adjacency above is
+exact. The correct implementation is the literal §3–§5 composition (with
+the §5.1 live-revalidation gate); the A/B gate (§8) pins it to the
+oracle's measured topology, and an implementation that matches §3
+eligibility, §4 colouring and §5 fan-merge — built on **this** patch —
+reproduces these counts without any grid-specific special-casing.
 
 ### 7.3 Non-manifold neighbourhoods (survey)
 
