@@ -435,6 +435,13 @@ fn BM_edge_other_loop(e: Edge, l: Loop) -> Loop;       // radial-adjacent loop o
 fn BM_face_other_edge_loop(f: Face, e: Edge, v: Vert) -> Loop; // step along a face
 fn BM_vert_step_fan_loop(l: Loop, current_edge: &mut Edge) -> Option<Loop>; // walk a vert fan
 fn BM_loop_other_edge_loop(l: Loop, v: Vert) -> Loop;  // the loop's neighbour at `v`
+
+/// The two radial loops of a manifold (radial-length-2) edge. Returns false
+/// — and leaves the out-loops untouched — for any edge that is *not* a clean
+/// two-loop radial (boundary, wire, or shared by three or more faces). The
+/// "clean two-loop pair exists" predicate fan-join algorithms gate on before
+/// fusing the two faces across `e`.
+fn BM_edge_loop_pair(e: Edge, r_la: &mut Loop, r_lb: &mut Loop) -> bool;
 ```
 
 **Membership / existence:**
@@ -467,6 +474,7 @@ fn BM_edge_is_wire(e: Edge) -> bool;       // radial length == 0
 fn BM_edge_is_contiguous(e: Edge) -> bool; // its two faces wind consistently
 fn BM_vert_is_manifold(v: Vert) -> bool;
 fn BM_vert_is_boundary(v: Vert) -> bool;
+fn BM_vert_is_edge_pair(v: Vert) -> bool;  // exactly two incident edges (disk length 2)
 ```
 
 `BM_vert_is_manifold` is the vertex-level companion to `BM_edge_is_manifold`,

@@ -694,6 +694,25 @@ dissolve-degenerate whenever a 2-valence vert needs to be removed.
 The reaping behaviour is therefore a property of the *primitive*, not a
 quirk of dissolve-verts.
 
+**The kill-degenerate / kill-duplicate reaping contract documented in
+this section is shared by *both* of BMesh's vert-collapse primitives —
+`BM_vert_collapse_edge` (phase 4 here) and `BM_vert_collapse_faces`
+(see [`../BMESH_API.md`](../BMESH_API.md)).** Both expose the same pair
+of reaping flags (`kill_degenerate_faces` / `kill_duplicate_faces`),
+and both enact the identical 2-gon-reap-and-duplicate-splice behaviour
+described below when those flags are set. The two functions differ only
+in *what else* they do around the collapse (`BM_vert_collapse_faces`
+interpolates along a parameter `t` and runs a join-then-split so it can
+weld coincident faces); the degenerate-reaping endgame is the same.
+This is why a caller that composes on `BM_vert_collapse_faces` — for
+example the single-vert dissolve helper that the
+[`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) operator builds on (its §5.1.1) —
+gets the same "triangle corner reaps to nothing" result described here,
+even though it never touches `BM_vert_collapse_edge`. When a guide
+section or note points at §6.6 as "the reaping contract," read the
+contract as belonging to the shared reaping flags, not to either named
+primitive in particular.
+
 #### What the primitive does
 
 Given a 2-valence vert `v` whose two incident edges are `e_kill`
@@ -944,6 +963,35 @@ Cases worth calling out because they're easy to get wrong:
   merged-face count is one *less* than the per-class table predicts.
   This is a corner case the canonical comparison tolerates as long as
   both A/B implementations behave the same way.
+
+  > **This "doubled face kept" behaviour is specific to *this*
+  > operator's set-input path, and does not generalise to every caller
+  > that dissolves a vert.** It is a property of the BMOP's flag-based
+  > cleanup: phase 3 joins fan faces pairwise via
+  > `BM_faces_join_pair`, and when a join would coincide with an
+  > existing face the duplicate is *retained* rather than reaped. Other
+  > dissolve-family entry points reach a *different* endgame on the same
+  > degeneracy. In particular, the **single-vert helper**
+  > `BM_vert_dissolve` → `BM_disk_dissolve` (which the *unsubdivide*
+  > operator composes on, not this BMOP) finishes a degenerating fan
+  > through `BM_vert_collapse_faces` with **degenerate-face reaping and
+  > duplicate-edge splicing enabled** — so a triangle corner it collapses
+  > is **reaped to nothing** (§6.6 — its reaping contract is a property
+  > of the shared `kill_degenerate_faces` / `kill_duplicate_faces` flags
+  > exposed by *both* collapse primitives, so it governs
+  > `BM_vert_collapse_faces` here exactly as it governs the phase-4
+  > `BM_vert_collapse_edge` named in §6.6), and the fan closes onto a
+  > single clean face with *no* surviving doubled face. So the rule above is
+  > **distinguished, not contradicted, by the reaping contract of §6.6**:
+  > the "keep the doubled face" outcome is the set-input BMOP's
+  > flag-cleanup behaviour, while "reap the degenerate corner" is the
+  > collapse primitive's behaviour that every `BM_vert_collapse_faces`
+  > caller (including the single-vert helper and the cascade collapses of
+  > §12) gets. They differ because they run *different surgery code on a
+  > degenerating fan*, not because the §6.6 contract is wrong. When you
+  > need the "single clean face" endgame (e.g. matching the unsubdivide
+  > oracle's converged counts), route the removal through the
+  > reaping-enabled collapse, not the BMOP's keep-the-duplicate join.
 
 - **Input vert whose customdata is non-trivial.** The vert's customdata
   is not interpolated onto any survivor — `v` is killed and its
