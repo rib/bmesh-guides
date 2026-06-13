@@ -835,7 +835,13 @@ as index tables (§5):
 The principle is the same as §5: compute on demand, cache, invalidate via a
 dirty bit. A compatible implementation should treat normals and tessellation as derived
 caches with explicit ensure/invalidate, not as primary state that every edit
-must maintain.
+must maintain. One nuance matters for parity, though: for the *stored
+per-element* face and vertex normals, the editing structure itself keeps **no
+dirty bit** — the recompute entry points are unconditional sweeps, and the
+ensure/invalidate discipline lives in the *caller* (the host application's
+edit loop). §11.2.4 spells out that contract and the partial-update fast path
+callers use instead of a kernel-side dirty flag. (Loop-normal spaces and
+tessellation *do* carry kernel-side dirty state; vert/face normals do not.)
 
 ### 11.1 Computing a face's geometric normal (and the zero-area fallback)
 
@@ -971,6 +977,261 @@ apply the fallback. This is exactly the divergence the welded-strip winding
 scaffold in [`operators/SYMMETRIZE.md`](operators/SYMMETRIZE.md) §4.1 surfaces:
 the on-plane seam slivers it produces are zero-area quads, identical on both
 backends, whose normals must both be `(0, 0, 0)`.
+
+### 11.2 The whole-mesh normals update: sweep structure, cost model, and partial updates
+
+§11.1 pinned *what* a face normal is. This section pins how the **whole-mesh
+refresh** is organised — the entry point that freshens every stored face
+normal and every stored vertex normal in one call (anchored as
+`BM_mesh_normals_update` in [`BMESH_API.md`](BMESH_API.md) §6). Both halves of
+its contract are parity-relevant: the *values* it stores (§11.2.1) and the
+*performance class* it achieves (§11.2.2). An implementation that produces the
+right normals via a per-corner `acos` from a math library, or via a
+scatter-with-zero-init accumulation, lands an order of magnitude outside
+BMesh's cost envelope on the vertex pass.
+
+#### 11.2.1 Two passes: per-face compute, then per-vertex gather
+
+The update is two independent full sweeps, in order:
+
+1. **Face pass.** For every face, recompute the stored face normal from its
+   corner positions using the arity-specialised recipe of §11.1 (including
+   the zero-area `(0, 0, 0)` fallback of §11.1.4).
+
+2. **Vertex pass.** For every vertex, rebuild the stored vertex normal as the
+   **angle-weighted** sum of the incident faces' *stored* normals — the
+   Thürmer–Wüthrich scheme already cited in the §11 intro and pinned
+   numerically in [`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md)
+   §9.1.5. The pass reads the face normals pass 1 just wrote; it never
+   recomputes a face normal itself.
+
+The vertex pass is a per-vertex **gather**, not a per-face/per-loop scatter.
+Each vertex walks its own disk cycle of edges; each edge with a radial cycle
+contributes the corners (loops) that sit *at this vertex*; each such corner
+adds `corner_angle * face_normal` to a local accumulator; the accumulator is
+normalised once at the end and stored. Nothing outside the current vertex is
+ever written:
+
+```rust
+// Vertex pass, one vertex. Face normals are already current (pass 1).
+fn vert_normal_recompute(v: Vert) {
+    let mut acc = Vec3::ZERO;
+    for edge in disk_cycle(v) {
+        // Unit vector of `edge`, computed ONCE per disk edge and shared by
+        // every corner this edge contributes at `v` (see §11.2.2). Taken in
+        // the edge's own canonical endpoint order, not the loop's direction.
+        let edge_dir = normalize_or_zero(edge.end_a.pos - edge.end_b.pos);
+        for corner in radial_cycle(edge) {
+            if corner.vert != v { continue; }
+            // The face edge *entering* this corner (the loop-cycle
+            // predecessor's edge), also in canonical endpoint order.
+            let prev = corner.prev_in_face.edge;
+            let prev_dir = normalize_or_zero(prev.end_a.pos - prev.end_b.pos);
+
+            // Interior corner angle. Because both vectors are in canonical
+            // edge order rather than loop order, the dot product's sign must
+            // be fixed when exactly ONE of the two edges is traversed
+            // against its canonical direction by the face's loop cycle:
+            let mut dot = prev_dir.dot(edge_dir);
+            if corner_runs_against_edge(corner.prev_in_face)
+                != corner_runs_against_edge(corner) {
+                dot = -dot;
+            }
+            let weight = acos_approx(-dot);          // ∈ [0, π], see §11.2.2
+            acc += weight * corner.face.normal;       // stored normal, pass 1
+        }
+    }
+    v.normal = match try_normalize(acc) {
+        Some(unit) => unit,
+        // Fallback: wire/isolated vertex, or contributions cancelled, or
+        // every incident face was degenerate with normal (0,0,0).
+        None => normalize_or_zero(v.pos),   // position as direction-from-origin
+    };
+}
+```
+
+The exact rules an implementor must reproduce:
+
+- **Weight = interior corner angle, per corner.** Every corner contributes
+  separately. A vertex with corners in many faces around a non-manifold radial
+  fan gets one contribution per corner, and two corners of the *same* face at
+  the same vertex (legal in BMesh) contribute twice. There is **no
+  deduplication by face**, and the weight is **never face area** — area
+  weighting is a different (and divergent) scheme.
+- **The angle.** With `in_dir` the unit vector *entering* the corner along the
+  loop cycle and `out_dir` the unit vector *leaving* it, the weight is
+  `acos(-dot(in_dir, out_dir))` — equivalently the angle between the two face
+  edges as seen *from* the corner, in `[0, π]`. The canonical-edge-order +
+  sign-fix formulation above computes the same value while letting the
+  outgoing edge's vector be shared (§11.2.2).
+- **Degenerate corner.** A zero-length edge normalises to the zero vector
+  (same guard as §11.1.4), making the dot product `0` and the weight exactly
+  `π/2`. No corner ever produces `NaN`; a corner of a zero-area face
+  contributes `π/2 * (0,0,0)` — i.e. nothing.
+- **The fallback is the position, not an axis.** When the accumulated vector
+  normalises to zero, the stored vertex normal is the vertex's own
+  **position normalised** — the coordinate treated as a direction from the
+  origin (and `(0, 0, 0)` if the vertex sits at the origin). It is *not*
+  `+Z`, not the zero vector unconditionally, and not the unnormalised
+  accumulator. This fires for wire and isolated vertices too: the whole-mesh
+  sweep visits *every* vertex, including ones with no faces.
+
+#### 11.2.2 Why the per-corner cost is low (the cost model)
+
+Measured per-corner cost of the vertex pass is on the order of ~10 ns — far
+below what a naive transliteration achieves. Three deliberate choices produce
+that class; all three are load-bearing for performance parity:
+
+- **Approximate arccos, not the math library's.** The corner angle is
+  computed by a *polynomial approximation* of `acos`: clamp the operand to
+  `[-1, 1]`, then one `sqrt` plus a cubic polynomial, with symmetry handling
+  for the negative half. Maximum absolute error is ≈ `4.5e-5` radians
+  (≈ 0.0026°) — far below the canonical-comparison epsilon, but **not**
+  bit-identical to `acos`, so a parity implementation must use the *same
+  approximation* if it wants float-exact vertex normals, and at minimum must
+  not pay the ~5–10× cost of a libm `acos` per corner. The operand is
+  clamped, so the approximation never sees out-of-domain values and never
+  returns `NaN`.
+
+- **One edge-vector per disk edge, no global cache.** Within one vertex's
+  gather, the *outgoing* edge's unit vector is computed once per disk edge
+  and reused across all radial corners that edge contributes (the loop-cycle
+  *predecessor* edge's vector is computed per corner). That amortises to
+  roughly **two normalisations (two `sqrt`s) per corner**. Notably, BMesh
+  deliberately does **not** cache unit edge-vectors globally or per-face,
+  even though each edge's vector ends up recomputed ~4× on grid meshes: the
+  store/lookup traffic of a cache was measured *slower* than recomputing,
+  and a per-vertex local cache needs spill handling for high-valence
+  vertices. An implementation should resist the "obvious" precompute-all-
+  edge-vectors optimisation — it is a deoptimisation here.
+
+- **Gather, not scatter.** Because each vertex computes its own normal from
+  scratch, there is no zero-the-whole-array pre-pass, no read-modify-write of
+  other elements' accumulators, no atomics, and no per-thread partial
+  buffers to merge. The accumulator lives in registers until the single
+  final normalise-and-store. This is also what makes the pass trivially
+  parallel (§11.2.3).
+
+The resulting per-corner budget is approximately: two vector subtractions,
+two normalisations, one dot product, one approximate arccos, one
+multiply-accumulate. Per-corner costs above that ballpark usually mean one of:
+a libm `acos`, a hash/keyed lookup per element access instead of direct
+indexing, per-corner face-area computation (the area-weighted trap), or a
+scatter-style accumulation.
+
+#### 11.2.3 Threading
+
+Both sweeps parallelise over the element storage pools with a
+parallel-for-each, but only past a size gate: threading turns on when the
+relevant element count reaches **10 000** (the face pass gates on the *edge*
+count, the vertex pass on the *vertex* count; the same constant gates other
+mesh-wide sweeps). Below the gate each pass is a plain serial loop.
+
+Two properties make this safe and parity-trivial:
+
+- Each output element (a face's normal, a vertex's normal) is computed
+  entirely from *read-only* inputs (positions, and in the vertex pass the
+  already-finished face normals) and written exactly once by exactly one
+  task. There is no reduction across tasks, so there is **no
+  floating-point-ordering nondeterminism**: serial and parallel runs are
+  bit-identical.
+- The two passes are separated by a full barrier (pass 2 starts only after
+  pass 1 finishes), so the vertex pass always sees finished face normals.
+
+A compatible implementation should therefore treat the serial loop as the
+*semantic* and threading as an optional wrapper. In an embedded/serial build
+(such as this project's oracle build, which compiles without a task
+scheduler) the same algorithm runs serially and scales linearly in corner
+count, which matches observation; equivalence testing never needs to model
+threads.
+
+#### 11.2.4 No skip-if-clean: the caller-side ensure contract and the partial-update fast path
+
+The whole-mesh update is **unconditional**. It consults no dirty bit, takes
+no "already clean" early-out, and repeat calls cost the same as first calls
+(observable, and confirmed by the entry point's structure: it is exactly the
+two sweeps of §11.2.1, nothing else). The editing structure keeps **no
+normals-dirty flag for vert/face normals at all** — its kernel-side dirty
+state covers index tables (§5) and loop-normal spaces, not the stored
+per-element normals. So the §11-intro "ensure/invalidate" discipline is
+implemented by *callers*, and a compatible implementation must mirror that
+contract: the kernel recomputes everything every call; avoiding work is the
+caller's job. The two caller patterns worth knowing:
+
+- **Edit-loop pattern.** After a topology- or geometry-changing edit, the
+  host application calls the full update once (typically bundled with
+  retessellation) before the data is read again. Idempotent re-calls are
+  wasted work but harmless and semantics-free.
+
+- **Interactive-transform pattern — the real fast path.** During a drag, the
+  geometry changes every frame but the *affected region* is fixed, so the
+  host builds an **affected set** once and re-runs a **partial update**
+  against it every frame (anchored as `BM_mesh_normals_update_with_partial`
+  / `BM_mesh_partial_create_from_verts` in [`BMESH_API.md`](BMESH_API.md)
+  §6). The construction rule, from a caller-supplied vertex mask:
+
+  1. *Faces:* every face with at least one masked vertex (found by walking
+     each masked vertex's disk and radial cycles).
+  2. *Vertices:* every vertex of every face collected in step 1 — a
+     **superset of the mask**, because a recomputed face normal perturbs the
+     vertex normals of *all* that face's corners, masked or not.
+
+  The partial entry then runs the *same* per-face and per-vertex routines of
+  §11.2.1, restricted to those two lists (chunked parallel-for over the
+  lists, so partial updates thread even when the lists are small fractions
+  of a huge mesh). Because the per-element routines are identical, a partial
+  update over the affected set produces bit-identical normals to a full
+  sweep — the affected-set rule above is exactly the dependency closure of
+  the masked vertices.
+
+  Two refinements exist for rigid motions, where faces whose vertices *all*
+  move identically keep their normals: a **single-group** variant collects
+  only faces with both masked and unmasked vertices (the boundary band of a
+  translated region), and a **multi-group** variant generalises to several
+  rigid groups moving differently (e.g. axis-mirrored transforms), collecting
+  faces that straddle group boundaries. Both shrink the face list — and with
+  it the vertex list — to the band where normals can actually change.
+
+  The affected set is built once per drag (not per frame) and reused; its
+  construction walks the mesh once, so building it for a single update is a
+  net loss. It holds element references, so it is invalidated by any
+  topology change.
+
+- **External-buffer variant.** A third entry computes vertex normals into a
+  caller-supplied array from caller-supplied coordinates and face normals
+  (anchored as `BM_verts_calc_normal_vcos` in [`BMESH_API.md`](BMESH_API.md)
+  §6) using the same accumulation rule, leaving the stored normals
+  untouched — used to evaluate alternate coordinate sets (shape keys, §10.3)
+  without dirtying the mesh.
+
+#### 11.2.5 Single-element refreshers and their divergent fallbacks
+
+Besides the mesh-wide sweeps, three local refreshers exist for operators that
+fix up normals around a small edit (anchors in [`BMESH_API.md`](BMESH_API.md)
+§6):
+
+- **Single face** (`BM_face_normal_update`): recompute one face's stored
+  normal per §11.1.
+- **Single vertex** (`BM_vert_normal_update`): recompute one vertex's stored
+  normal from the *current* stored face normals, with the same per-corner
+  angle weighting as §11.2.1 — here the corner's two edge vectors are taken
+  directly in loop order (entering / leaving the corner), no canonical-order
+  sign fix needed. The `_all` variant (`BM_vert_normal_update_all`)
+  additionally refreshes each incident face's normal first — note it does so
+  *per corner encountered*, so a face shows up once per corner it
+  contributes; correct but redundant, and **not** the whole-mesh sweep's
+  cost model.
+- **Single edge** (`BM_edge_normals_update`): refresh the radial cycle's face
+  normals, then both endpoint vertex normals.
+
+One genuine behavioural divergence to mirror carefully: the **fallback for an
+empty/cancelled accumulation differs by entry point**. The whole-mesh and
+partial vertex passes fall back to the *normalised position* (§11.2.1); the
+single-vertex refreshers instead leave the **zero vector** (they zero the
+accumulator and simply never normalise when no corner contributed). A wire
+vertex therefore ends up with `normalize(position)` after a whole-mesh update
+but `(0, 0, 0)` after a single-vertex refresh. Parity tests must compare
+like-for-like entry points.
 
 ---
 

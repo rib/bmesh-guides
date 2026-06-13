@@ -532,6 +532,35 @@ Other geometry/angle entry points operators use: `BM_edge_calc_face_angle`
 `BM_face_calc_center_bounds`, `BM_vert_calc_normal`,
 `BM_loop_calc_face_normal`.
 
+**Stored-normal maintenance** (writes the cached per-element normals; the
+algorithms, weighting, cost model, and fallbacks are pinned in
+[`BMESH.md`](BMESH.md) §11.1–§11.2):
+
+```rust
+// Local refreshers (BMESH.md §11.2.5).
+fn BM_face_normal_update(f: Face);        // recompute f's stored normal (§11.1)
+fn BM_vert_normal_update(v: Vert);        // angle-weighted, from current stored
+                                          // face normals; zero-vector fallback
+fn BM_vert_normal_update_all(v: Vert);    // as above, refreshing each incident
+                                          // face normal first (once per corner)
+fn BM_edge_normals_update(e: Edge);       // e's radial faces + both endpoints
+
+// Whole-mesh two-pass sweep (BMESH.md §11.2.1): unconditional — no dirty-bit
+// early-out; vertex fallback is the normalised position.
+fn BM_mesh_normals_update(m: &mut Mesh);
+
+// Partial-update fast path (BMESH.md §11.2.4): the same per-element routines,
+// restricted to a reusable affected set built from a vertex mask.
+fn BM_mesh_partial_create_from_verts(m: &Mesh, verts_mask: &BitSpan) -> PartialUpdate;
+// `..._group_single` / `..._group_multi` variants shrink the set to faces
+// straddling moved/unmoved (or differently-moving) vertex groups.
+fn BM_mesh_normals_update_with_partial(m: &mut Mesh, affected: &PartialUpdate);
+
+// External-buffer variant: same accumulation, caller-supplied coordinates /
+// face normals / output array; stored normals untouched.
+fn BM_verts_calc_normal_vcos(m: &Mesh, fnos: &[Vec3], vcos: &[Vec3], out_vnos: &mut [Vec3]);
+```
+
 ---
 
 ## 7. Iteration
