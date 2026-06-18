@@ -347,9 +347,19 @@ cannot dig past the fill region into the surrounding mesh.
   badly non-planar loop can self-overlap in projection and produce a poor (but
   still valid-topology) fill — supplying an explicit `normal` is the escape
   hatch.
-- **Collinear / degenerate input.** If the normal cannot be derived and the
-  fallback +Z projection collapses the geometry to a line, the sweep produces no
-  triangles; the operator creates nothing.
+- **Collinear / degenerate input.** Collinearity by itself does *not* make the
+  fill a no-op. A **closed** loop whose vertices are collinear still bounds a
+  region topologically: the normal cannot be derived, so the +Z fallback (§3)
+  takes over and projects the loop onto a line, but the sweep still emits the
+  usual n−2 triangles for an n-vertex loop. Those triangles are *zero-area
+  slivers* — degenerate in 3D, yet a topologically valid fan (correct vertex
+  set, edge count, boundary preservation, and face-corner histogram). A
+  5-vertex closed collinear loop, for instance, fills as 3 sliver triangles, not
+  nothing. The "creates nothing" outcome belongs to input that bounds **no
+  closed region at all** — fewer than three edges (see *Empty / single-edge
+  input*) or an open chain that never closes (see *Open (non-closed) edge net*) —
+  and is a consequence of there being no region to sweep, not of the geometry
+  being collinear.
 - **Loop is the rim of an existing hole.** The winding vote (§4) fires (some
   input edge is a boundary edge) and the fill is oriented to match the existing
   surface, patching the hole with coherent normals.
