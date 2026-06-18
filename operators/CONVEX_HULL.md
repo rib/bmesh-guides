@@ -1,0 +1,514 @@
+# Convex hull
+
+This document describes the **convex hull** operator: the "wrap a point cloud
+in its smallest enclosing polytope" tool. The operator takes a set of input
+vertices (and, optionally, the edges and faces those verts already belong to),
+computes the 3D convex hull of the vertex *positions*, and materialises that
+hull as faces in the mesh — reusing existing geometry where it lands on the
+hull and reporting, through a family of output slots, which input elements
+ended up *inside* the hull rather than on it.
+
+It is important to separate two concerns up front, because the firewall between
+them is exactly what makes this operator tractable:
+
+- **The hull *geometry*** — "given these points, which subset is extremal, and
+  how do the extremal points connect into outward-wound faces?" — is a pure
+  computational-geometry question with no mesh involved. It is specified
+  entirely by the [Convex hull (3D) prerequisite](../../bmesh-parity/prerequisites/convex_hull.md),
+  which this document does **not** re-derive. The prerequisite hands back a
+  neutral, index-based `HullTopology`: a set of on-hull input-vertex indices
+  plus a set of outward-wound n-gon faces over those indices.
+- **The hull *surgery*** — "given that topology, what edges and faces do we
+  create or reuse in the mesh, which input elements do we mark interior or
+  unused, and how do we route everything into the output slots?" — is this
+  operator's job, and it is what the rest of this document develops.
+
+The operator is, in the radial-edge taxonomy, an *additive* operator with a
+classification pass: it never splits or merges existing faces, it only **adds**
+hull faces (and the edges they need) on top of the existing mesh, then
+**classifies** every input element as on-hull, interior, unused, or a hole. It
+deletes nothing itself — deletion of the elements it tags as unused is left to
+the caller (see §1.3 and §7).
+
+For the customdata machinery the face-creation step leans on — a verbatim
+per-element attribute copy from a neighbouring "example" face, *not* an
+interpolation — see [`../BMESH.md`](../BMESH.md) §10 and the
+`BM_elem_attrs_copy` anchor in [`../BMESH_API.md`](../BMESH_API.md) §11 (the
+verbatim per-element copy hook; contrast the interpolation hooks
+`BM_loop_interp_from_face` / `BM_vert_interp_from_face` in the same section,
+which the hull does *not* use). The face-creation call itself is the
+`BM_face_create_verts` anchor in [`../BMESH_API.md`](../BMESH_API.md) §3
+(Creation and deletion). For the "create this edge only if it doesn't already
+exist" deduplication the surgery relies on throughout, see the
+`BM_edge_create` no-double anchor in §3 and the `BM_edge_exists` / `BM_face_exists`
+query anchors in §6.
+
+---
+
+## 1. Parameters
+
+At the operator (BMOP) level the convex hull takes a single mixed-type input
+buffer and exactly one knob:
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `input` | mixed element set (verts ∪ edges ∪ faces) | (required) | The seed selection. Only the **vertices** drive the hull computation — every vertex in the buffer contributes its position to the point cloud. Edges and faces in the buffer are *not* a source of points (their endpoints are points only if those endpoints are themselves in the buffer); they are present so the classification pass (§4) can decide whether an input edge/face ended up on the hull, interior, or a hole. |
+| `use_existing_faces` | bool | `false` | When set, a hull triangle that is entirely covered by a pre-existing input face (the face's loop spans the same three verts and all of that face's edges lie on the hull) is **not** materialised as a new face; the existing face is reused in place and additionally classified as a *hole* (see §5). When clear, every hull triangle is materialised regardless of whether an existing face already occupies that footprint. |
+
+The operator emits **four** output buffers, all mixed-type element sets:
+
+| Output | Type | Contents |
+|---|---|---|
+| `geom.out` | mixed element set | Every vert, edge, and face that lies **on the hull** — the new hull faces and their edges, plus any reused existing faces/edges, plus all on-hull vertices. This is the headline output: "the hull". |
+| `geom_interior.out` | mixed element set | Input elements that ended up strictly **inside** the hull: every input vertex not extremal, every input edge not on the hull, and all input faces minus those reused as holes (§4.2, §5). |
+| `geom_unused.out` | mixed element set | The subset of the interior elements that are **unused by anything outside the input set** — an interior vertex all of whose incident edges and faces are themselves input, an interior edge all of whose faces are input, every interior face. These are the elements a caller can safely delete without disturbing geometry it didn't select. |
+| `geom_holes.out` | mixed element set | When `use_existing_faces` is set: the reused existing faces (and edges all of whose faces are reused) that the hull "punched through" — faces that lie on the hull surface but were already there. A caller building a watertight result around a pre-existing patch uses this slot to find the seam. Empty when `use_existing_faces` is clear. |
+
+There is no `delete_unused`, `make_holes`, or `make_ngons` parameter on the
+BMOP itself. Those are **editor-tool** decisions layered *on top* of the
+operator: the interactive convex-hull tool runs this BMOP and then, per its own
+UI toggles, deletes the elements named in `geom_unused.out` and/or applies a
+limited-dissolve to the faces named in `geom_holes.out` to merge coplanar hull
+triangles into n-gons. The BMOP's contract is to *classify and report*; the
+*acting on* that classification belongs to the caller. A loopmesh consumer that
+wants the editor's "delete unused" behaviour composes this operator with
+[`DELETE.md`](DELETE.md) over the `geom_unused.out` set; one that wants n-gon
+merging composes it with [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) over
+`geom_holes.out` ∪ `geom.out`.
+
+### 1.1 Why only verts drive the cloud
+
+The hull is a property of *positions*. An edge or face in the input contributes
+nothing geometrically that its endpoints don't already contribute. The reason
+edges and faces are accepted in the input buffer at all is the classification
+pass: the operator wants to tell the caller "this edge you gave me is now an
+interior chord", "this face you gave me is buried inside the hull and is safe to
+delete", or "this face happens to coincide with a hull facet, so I reused it as
+a hole". Without the edges/faces in the input, the operator could still build
+the same hull, but it could not report that finer-grained classification.
+
+### 1.2 The minimum-input guard
+
+The operator requires **at least three input vertices**. Fewer than three
+points cannot bound a 2D facet, let alone a 3D polytope, so the operator
+cancels with an error and makes no changes. (Three collinear points, or any
+number of coplanar/collinear points, *do* pass this count guard and are then
+handled by the prerequisite's degenerate-hull paths — see §8. The guard is a
+count, not a non-degeneracy test.)
+
+### 1.3 The operator deletes nothing
+
+This is worth stating as its own contract because it is the most common
+surprise: the convex hull operator **never removes an element**. Interior and
+unused input elements are *tagged and reported*, not killed. After the operator
+returns, every input element is still in the mesh; the new hull faces sit *on
+top of* the old geometry. The caller decides what to remove. This keeps the
+operator non-destructive and composable, and it means an A/B comparison of the
+operator's own output must account for the surviving interior geometry, not just
+the hull surface (see §9).
+
+---
+
+## 2. The structural picture
+
+For an input of eight cube-corner vertices (no edges, no faces — a loose point
+cloud), the hull is the cube's surface:
+
+```
+   input: 8 loose verts            after: 8 verts + 12 hull edges
+   (cube corners)                  + 12 hull triangles
+
+        4───────5
+       /│      /│              The hull is the cube's surface. Each of
+      / │     / │              the 6 square facets is fanned into 2
+     7───────6  │     ====>    triangles along one diagonal, giving
+     │  0────│──1              6 × 2 = 12 hull triangles.
+     │ /     │ /
+     │/      │/                Per facet, with one diagonal each (the
+     3───────2                 specific diagonal is back-end choice, §3.1):
+
+   the six facets, each split along a diagonal:
+
+     0─1        1─5        4─5        0─4        3─2        7─6
+     │╲│   →    │╲│        │╲│        │╲│        │╲│        │╲│
+     3─2        2─6        7─6        7─3        0─1        4─5
+    (front)   (right)    (back)    (left)    (bottom)    (top)
+```
+
+The headline structural facts:
+
+- **No vertex is created.** Every hull vertex is an *existing* input vertex —
+  the operator never invents a point, it only selects extremal ones. (This is
+  the property that makes the on-hull vertex positions exactly equal across any
+  two correct implementations: there is no positional drift, because hull verts
+  are input verts.)
+- **Edges are created on demand, deduplicated.** Each hull facet's boundary
+  edges are created with a "no-double" discipline: if the edge already exists in
+  the mesh (because the two endpoints were already connected), it is reused
+  rather than duplicated. So a hull built over a point cloud that already has
+  some of its hull edges wired up will reuse those edges.
+- **Faces are created (or reused) per hull facet.** Each facet of the computed
+  hull becomes one or more faces in the mesh. Whether a facet maps to a single
+  n-gon face or several triangles depends on the hull-math output and the
+  triangulation the operator applies to it (see §3.1).
+- **Input geometry survives, reclassified.** Input verts that aren't extremal,
+  input edges that aren't hull edges, and (almost) all input faces remain in the
+  mesh and are reported in the interior/unused/holes slots.
+
+The radial-cycle consequence is purely additive: every newly-created hull edge
+starts with a radial cycle of the hull faces incident on it (two, on a closed
+manifold hull). Every reused existing edge gains the new hull face(s) in its
+radial cycle on top of whatever was already there — which is how a hull built
+over a partially-faced input can produce a non-manifold edge (an existing
+interior face plus two hull faces all sharing one edge). The operator does not
+prevent that; it is the caller's job to delete the interior face (via
+`geom_unused.out`) if a manifold result is wanted.
+
+---
+
+## 3. How the operator consumes hull topology
+
+The geometry half produces, for the input vertex positions, a hull as a set of
+outward-wound facets. This operator's first job is to turn those facets into a
+flat list of **outward-wound triangles** keyed by the original input vertices,
+because the face-creation and edge-deduplication surgery is phrased per
+triangle.
+
+### 3.1 Facet → triangle fan
+
+A hull facet of `k` vertices `(h0, h1, …, h_{k-1})` in CCW order is fanned into
+`k − 2` triangles all sharing the facet's first vertex:
+
+```
+   facet (a quad on the cube):        fanned:
+
+   h0 ─────────── h1                  h0 ─────────── h1
+   │               │                  │ ╲             │
+   │               │       ====>      │   ╲    t0      │
+   │               │                  │  t1  ╲         │
+   h3 ─────────── h2                  h3 ──────╲───── h2
+
+   t0 = (h0, h1, h2)
+   t1 = (h0, h2, h3)
+```
+
+Each triangle inherits the facet's outward winding (the fan preserves CCW
+order), so every spawned triangle's outward normal points the same way as the
+facet's. The vertex indices in each triangle are **input-cloud indices**, which
+the operator maps straight back to the mesh's vertex handles — no remapping,
+no new verts.
+
+Two things follow from triangulating at this stage:
+
+- **The materialised hull is a triangle mesh by default.** A cube hull comes out
+  as 12 triangles (6 quad facets × 2), not 6 quads, *unless* a downstream
+  limited-dissolve over `geom_holes.out` merges the coplanar pairs back into
+  quads (§1). This is the BMesh operator's actual behaviour: its hull-math
+  back-end may emit n-gon facets, but the operator triangulates them before
+  building faces, and the n-gon merge is an editor-level post-pass, not part of
+  the BMOP.
+- **The triangulation choice is not part of the contract.** Which diagonal a
+  quad facet is split along, and the fan-apex vertex chosen for a larger facet,
+  are implementation details of the hull-math back-end. Two correct
+  implementations can legitimately produce *different* triangulations of the
+  same facet — same vertices, same facet, different diagonals — and both are
+  valid. This is the central reason the operator's surgery is **not**
+  isomorphism-comparable across back-ends (see §9 and the prerequisite's
+  "Testing modes").
+
+> Note on the loopmesh hull-math back-end: the in-tree quickhull
+> ([prerequisite](../../bmesh-parity/prerequisites/convex_hull.md)) already
+> merges coplanar facets into single n-gons before returning. The operator can
+> therefore *either* fan each n-gon into triangles to mirror BMesh's
+> triangulated output, *or* build the n-gon facet directly as a single face.
+> The two differ only in the facet's interior triangulation, never in the hull
+> surface or the on-hull vertex set; which one the operator picks is governed by
+> whether the consumer wants triangulated or n-gon output, and is the natural
+> follow-up axis to pin once a comparison strategy exists (§9).
+
+### 3.2 Outward winding is load-bearing
+
+The hull-math output guarantees every facet is wound CCW as seen from *outside*
+the hull (outward normal by the right-hand rule). The operator relies on this:
+it creates each face with the vertex order the facet gives, so the resulting
+mesh face's stored normal points outward. A downstream operator asking "what is
+this hull face's normal?" gets a consistent outward answer, and the whole hull
+surface has coherent winding. The operator runs under the normals-recalc flag,
+so face normals are brought up to date as part of its commit pass regardless.
+
+---
+
+## 4. Classifying input elements
+
+Before (and after) building faces, the operator walks the input and assigns each
+element to one of the classification buckets that feed the output slots. The
+classification is flag-based: each input element accumulates marker flags
+(*input*, *interior*, *on-hull*, *unused*, *hole*) as the passes run, and the
+output slots are filled at the end from those flags.
+
+### 4.1 Initial tagging
+
+Every input element is tagged *input*. Every input **vertex** is *additionally*
+tagged *interior* up front — the operator optimistically assumes every input
+vertex is buried, then *clears* the interior flag on any vertex that turns out
+to be a corner of a materialised hull triangle (§6). Input **edges** and
+**faces** are not pre-tagged interior; their interior status is decided in §4.2.
+
+### 4.2 Interior edges and faces
+
+After the hull triangles are known, the operator builds a lookup of every
+**hull edge** — every undirected vertex pair that bounds some hull triangle.
+Then:
+
+- An input **edge** whose endpoint pair is *not* a hull edge is tagged
+  *interior* — it is a chord buried inside the polytope.
+- Every input **face** is tagged *interior*. A hull facet is never an input face
+  *qua* input face: it is either freshly built or (under `use_existing_faces`)
+  reused-and-reclassified. So all input faces start interior, and only the
+  `use_existing_faces` path (§5) pulls some back out.
+
+### 4.3 On-hull marking happens during face output
+
+The *on-hull* flag (which feeds `geom.out`) is set as the faces are
+materialised, not in a separate pass — see §6. Every vertex, edge, and face that
+ends up on the built/reused hull surface is flagged on-hull at the moment it is
+created or reused.
+
+---
+
+## 5. The `use_existing_faces` path
+
+When `use_existing_faces` is set, the operator tries to *reuse* an existing
+input face instead of building a new hull triangle on the same footprint. This
+matters for workflows that hull a point cloud which already carries some faces
+(e.g. bridging an existing patch into a hull): the existing faces shouldn't be
+shadowed by a duplicate hull triangle stacked on the same three verts.
+
+The reuse test, applied per hull triangle, is:
+
+1. Find an existing face incident on the triangle's first vertex that contains
+   all three triangle vertices in its loop (i.e. an existing face occupying the
+   triangle's footprint).
+2. Check that *every edge of that existing face* lies on the hull (is a hull
+   edge per §4.2). A face is only reusable if it is entirely a hull face — a
+   face with even one interior chord edge is not a clean hull facet and is not
+   reused.
+
+If both hold, the hull triangle is **skipped** (no new face built for it), the
+existing face is *un-marked* interior, and it is tagged a **hole**. "Hole" here
+means "a face that was already in the mesh and now coincides with the hull
+surface" — the term comes from the watertight-fill use case, where these reused
+faces are the patches the hull was built *around* and which the caller may want
+to bridge into or punch out.
+
+After the reuse pass, a hole-cleanup pass runs:
+
+- A hole face that touches a **boundary edge** (an edge with fewer than two
+  faces) is *un-marked* as a hole — it is on the border of the patch, not a true
+  interior hole, so it isn't reported in `geom_holes.out`.
+- An input edge **all of whose faces are holes** (and which has at least one
+  face) is itself tagged a hole, so the holes slot reports the edges of the
+  reused patch too, not just its faces.
+
+When `use_existing_faces` is clear, none of this runs: every hull triangle is
+materialised as a fresh face even if an identical face already exists, and the
+`geom_holes.out` slot comes back empty.
+
+---
+
+## 6. Building the hull faces (the surgery)
+
+This is the core radial-edge surgery. The operator walks the triangle list and,
+for each triangle that was **not** skipped by the reuse pass (§5):
+
+1. **Create (or reuse) the three boundary edges.** For each of the triangle's
+   three vertex pairs, create the edge with a no-double discipline: if an edge
+   already connects those two verts, reuse it; otherwise create a fresh edge.
+   This is what lets a hull built over a partially-wired cloud reuse existing
+   connectivity. See the `BM_edge_create` no-double anchor in
+   [`../BMESH_API.md`](../BMESH_API.md) §3, and the `BM_edge_exists` query in §6.
+2. **Find or create the face.** First check whether a face already spans exactly
+   these three verts (the `BM_face_exists` query, [`../BMESH_API.md`](../BMESH_API.md)
+   §6). If one does, reuse it (and clear any stale interior/hole flags on it — it
+   is now a live hull face). If none does, create a fresh triangular face from
+   the three verts, in the facet's outward winding (§3.2), passing a neighbouring
+   **example face** so the new face inherits sensible per-face and per-loop
+   customdata (the `BM_face_create_verts` anchor, [`../BMESH_API.md`](../BMESH_API.md)
+   §3).
+3. **Copy customdata from a neighbour.** The new face's loop/face customdata is
+   seeded by a verbatim per-element copy from the example face — a *copy*, not an
+   interpolation (the `BM_elem_attrs_copy` anchor, [`../BMESH_API.md`](../BMESH_API.md)
+   §11). The example face here is the non-input, non-hull-output neighbour
+   selected in §6.1: a hull face that borders such a pre-existing neighbour
+   inherits that neighbour's per-corner attributes so the hull surface blends
+   into the existing mesh rather than carrying default/zero customdata. When no
+   such neighbour exists (a hull over a pure loose-vert cloud), the new face gets
+   default customdata.
+4. **Flag the face, its edges, and its verts on-hull**, so they land in
+   `geom.out`. Each triangle corner vertex additionally has its *interior* flag
+   cleared (§4.1) — being a corner of a built hull face proves it is extremal.
+
+### 6.1 Choosing the example face
+
+The example face for a freshly-built hull triangle is found by scanning the
+triangle's three edges for an *adjacent* face that is **not** itself a hull
+output face and **not** an input face — i.e. a pre-existing, non-input neighbour
+across one of the new edges. This is a best-effort "blend into the surrounding
+mesh" heuristic: if the hull triangle abuts existing non-input geometry, it
+copies that geometry's look; otherwise it falls back to default customdata. The
+choice of example face is therefore *position-dependent* and not part of the
+strict topological contract — it affects customdata values, not incidence.
+
+### 6.2 The skipped triangles
+
+For triangles that *were* skipped by the reuse pass (§5), no face is built, but
+the operator still walks their three input edges and flags any that are input
+hull edges (and not already holes) as on-hull, so the reused patch's edges show
+up in `geom.out`. The triangle's three verts are flagged on-hull as well. This
+keeps the `geom.out` slot complete — it contains the whole hull surface, built
+and reused alike.
+
+---
+
+## 7. Tagging unused elements
+
+After the faces are built, the operator decides which interior elements are
+*unused* — safe to delete because nothing outside the input set depends on them.
+The rule, per element kind:
+
+- An interior **vertex** is unused iff *every* edge incident on it is an input
+  edge **and** every face incident on it is an input face. If the vertex is
+  touched by any non-input edge or face, it is load-bearing for geometry the
+  caller didn't select, so it is left alone.
+- An interior **edge** is unused iff *every* face incident on it is an input
+  face. (An interior edge with no faces is trivially unused — there's nothing
+  outside the input holding it.)
+- Every interior **face** is unused. (A face is a top-level element; if it's
+  interior, nothing depends on it being kept.)
+
+Elements that pass these tests are tagged for the `geom_unused.out` slot. This
+is the slot a caller drives a delete from when it wants the editor's "build the
+hull and throw away the buried geometry" behaviour: delete `geom_unused.out`,
+keep `geom.out`. Because the unused test guards against non-input incidence, the
+delete is safe — it removes only geometry wholly contained in the input
+selection and buried by the hull.
+
+---
+
+## 8. Edge cases
+
+- **Fewer than three input verts.** The operator cancels (the count guard, §1.2)
+  and makes no changes; all output slots are empty.
+- **Exactly three input verts (a triangle).** The hull is a single (degenerate,
+  zero-volume) facet — two coincident triangles back-to-back, or a single
+  triangle, depending on the hull-math degenerate path. The operator builds the
+  hull facet(s) and reports the result. Three collinear verts produce a
+  degenerate (segment) hull with no facet; the operator builds no faces.
+- **All-coplanar input (e.g. a flat grid of points).** The hull is a flat
+  polygon. The hull-math back-end returns a single planar facet over the 2D
+  boundary, interior points culled. The operator materialises that facet
+  (triangulated, or as one n-gon — §3.1) and tags every culled interior point
+  interior/unused. This is the *commonest* mesh-input case (any planar selection)
+  and must be handled correctly, not as an error.
+- **Collinear input.** The hull is a 1D segment (two extreme endpoints, no
+  facet). The operator builds no faces; the two endpoints are on-hull (reported
+  in `geom.out` as verts), every other input vert is interior/unused.
+- **Coincident (duplicate) input verts.** The hull-math back-end deduplicates
+  coincident positions before computing the hull, so duplicates never appear as
+  distinct hull verts. A duplicate that isn't chosen as the hull representative
+  is an interior vertex (it sits *on* the hull surface but isn't a hull corner);
+  the operator's interior/unused tagging handles it like any other buried vert.
+- **Input already fully faced (hull over a closed mesh).** With
+  `use_existing_faces` clear, the operator stacks fresh hull triangles on top of
+  the existing faces, producing non-manifold edges (existing face + hull face on
+  the same edge). With `use_existing_faces` set, the existing hull-coincident
+  faces are reused as holes and no duplicate is built. The interior faces (those
+  buried inside the hull) are tagged interior/unused either way.
+- **Input verts plus some interior chord edges.** The chord edges (not on the
+  hull) are tagged interior; if all their faces are input (or they have no
+  faces), they are also unused. The hull is built over the verts regardless of
+  the chords.
+- **Non-input neighbour geometry present.** A hull face built adjacent to a
+  pre-existing non-input face copies that neighbour's customdata (§6.1), and the
+  interior/unused tagging refuses to mark any input element unused if a non-input
+  element leans on it (§7). This is what keeps the operator safe to run on a
+  selection embedded in a larger mesh.
+- **Hull facet larger than a triangle (≥ 4 coplanar extreme verts).** The facet
+  is fanned into triangles (§3.1) before face creation, so the materialised
+  output is triangles by default; the coplanar-merge back into an n-gon is a
+  downstream limited-dissolve, not part of this operator.
+
+---
+
+## 9. Equivalence and testing
+
+The convex hull operator is **not naively isomorphism-comparable** against
+BMesh, and this is a structural fact, not a tolerance problem. The reason:
+
+- The on-hull **vertex set** *is* exactly comparable — hull verts are copies of
+  input verts, so there is no positional drift and the on-hull vertex *positions*
+  agree exactly across any two correct implementations. (The prerequisite calls
+  this out: the isomorphism blocker is topological non-uniqueness, not float
+  drift.)
+- The hull **facet decomposition into triangles** is *not* comparable — BMesh
+  builds on Bullet's hull, loopmesh builds on the in-tree quickhull, and the two
+  legitimately triangulate a coplanar facet along different diagonals (§3.1).
+  Same hull surface, different interior diagonals — both valid, non-isomorphic.
+
+So the canonical, whole-mesh isomorphism check that pins most operators
+([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) does **not** apply directly to
+this operator's default output. There are three comparison strategies, in
+increasing order of what they need (these mirror the prerequisite's "Testing
+modes" — see [`../../bmesh-parity/prerequisites/convex_hull.md`](../../bmesh-parity/prerequisites/convex_hull.md)):
+
+1. **Injected isomorphism (strict, operator-logic).** If the same hull-math
+   back-end feeds *both* sides — i.e. both the BMesh and loopmesh operators build
+   their faces from the *identical* hull triangulation — then the surgery output
+   *is* isomorphism-comparable, because the only legitimate divergence (the
+   triangulation) has been collapsed. On the loopmesh side this is exactly what
+   the `ConvexHullProvider` trait enables: inject a back-end that returns the
+   same triangle list BMesh used. On the BMesh side this needs a
+   **standalone-callable hull shim** (`bms_convex_hull`) so the test can run
+   BMesh's hull, capture its triangle list, and feed it to both operators. That
+   FFI does **not** exist yet, so this strategy is not landable today.
+2. **Full-stack invariants (always available).** Run loopmesh's own operator and
+   assert hull *invariants* on the result rather than isomorphism: the output is
+   globally convex, contains every input point, every hull face is planar /
+   convex / outward-wound, coplanar facets merge as expected, and the on-hull
+   vertex set equals the extremal subset of the input positions (an exact,
+   free check — hull verts are input copies). This needs the invariant /
+   property mesh-comparison layer described in `bmesh-parity/FOLLOWUPS.md`, which
+   is **not yet built**.
+3. **Prerequisite-level property tests (already ✅).** The hull *math* itself is
+   property-tested at the prerequisite level (random clouds plus degenerate
+   fixtures). These do not exercise the operator's surgery, but they pin the
+   geometry half that the surgery consumes.
+
+Because neither strategy (1) nor (2) is landable today (strategy 1 is blocked on
+the `bms_convex_hull` FFI shim; strategy 2 on the unbuilt invariant layer), a
+runnable A/B scaffold for this operator is **deferred**. The operator's
+surgery is fully specified here for implementation; the comparison harness is
+the gating follow-up. When the `bms_convex_hull` shim lands, strategy 1 becomes
+the strict A/B gate and the natural first scaffold to write.
+
+Strong cases to cover once a comparison strategy exists (built on fixtures from
+`bmesh-compat-tests/src/fixtures.rs`, adding new ones as needed):
+
+- **Eight loose cube-corner verts, `use_existing_faces = false`.** The canonical
+  hull-of-a-point-cloud case; pins the basic surgery and the triangulated cube
+  output.
+- **Cube verts already faced, `use_existing_faces = true` vs `false`.** The
+  contrast pair for the reuse path: `true` reuses the existing faces as holes
+  and builds no duplicates (`geom_holes.out` populated); `false` stacks fresh
+  hull triangles (non-manifold edges, `geom_holes.out` empty).
+- **Point cloud with interior points.** Pins the interior/unused classification
+  — the buried points must land in `geom_interior.out` and `geom_unused.out`.
+- **Coplanar grid of verts.** Pins the flat-hull degenerate path (single planar
+  facet, interior points culled).
+- **Collinear verts.** Pins the 1D degenerate path (two endpoints on-hull, no
+  faces built).
+- **Mixed selection embedded in a larger mesh.** Pins the non-input-neighbour
+  safety: interior input elements leaned on by non-input geometry must *not* be
+  tagged unused.
+</content>
+</invoke>

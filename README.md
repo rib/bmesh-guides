@@ -1131,6 +1131,27 @@ its Euler-operator core:
     plus the split Euler operators of
     [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.
 
+52. **[`CONVEX_HULL.md`](operators/CONVEX_HULL.md)** — the **convex hull**
+    operation: take an input vertex set, compute the 3D convex hull of the
+    vertex *positions*, and materialise it as faces in the mesh. The chapter
+    is firewalled from the hull *math* (which lives in the now-✅
+    [Convex hull (3D) prerequisite](../bmesh-parity/prerequisites/convex_hull.md))
+    and develops only the **surgery + classification**: the §1 parameter set
+    (`input` verts drive the cloud; the single `use_existing_faces` knob — no
+    `delete_unused` / `make_holes` BMOP params, those are editor-tool
+    post-passes), the §3 facet→triangle-fan consumption of the neutral
+    `HullTopology`, the §6 per-triangle edge-reuse / face find-or-create
+    surgery with §6.1 example-face customdata seeding, the §5
+    `use_existing_faces` reuse-as-hole path, the §4/§7 interior/unused
+    classification feeding the four output slots, and the §8 degenerate
+    (coplanar / collinear / coincident) cases. §9 explains why the operator is
+    **not** naively isomorphism-comparable (legitimate triangulation
+    divergence vs Bullet) and the three comparison strategies, the strict one
+    blocked on a `bms_convex_hull` FFI shim. Cross-links the prerequisite for
+    the math and [`DELETE.md`](operators/DELETE.md) /
+    [`DISSOLVE_LIMIT.md`](operators/DISSOLVE_LIMIT.md) for the editor-level
+    delete-unused / n-gon-merge compositions.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
