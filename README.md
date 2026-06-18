@@ -1152,6 +1152,26 @@ its Euler-operator core:
     [`DISSOLVE_LIMIT.md`](operators/DISSOLVE_LIMIT.md) for the editor-level
     delete-unused / n-gon-merge compositions.
 
+53. **[`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md)** — the **triangle
+    fill** operation: take a *set of boundary edges*, discover the closed
+    regions they enclose, and span those regions with triangles. The §1.1
+    load-bearing fact is the fill engine is a **scanline sweep**, *not* a
+    constrained-Delaunay triangulation — it does **not** consume the
+    [CDT prerequisite](../bmesh-parity/prerequisites/constrained_delaunay.md);
+    Delaunay-ness only enters via the optional `use_beauty` post-pass. The
+    chapter develops the §1 parameter set (`edges`, `normal`, `use_beauty`,
+    `use_dissolve`), the §3 robust fill-normal derivation, the §4
+    winding-from-boundary vote (rim-of-a-hole case), the §5 per-triangle
+    no-double face surgery, the §6 beautify edge-rotation post-pass, the §7
+    `use_dissolve` JFKE-join-to-n-gon post-pass, the §8 edge cases (open net,
+    multi-loop annulus, non-planar, degenerate), and the §9 equivalence
+    analysis — why the default fill is **not** naively isomorphism-comparable
+    (non-unique interior triangulation) and the three comparison strategies,
+    the cleanest being `use_dissolve = true` whole-mesh isomorphism. Cross-links
+    [`CONVEX_HULL.md`](operators/CONVEX_HULL.md) for the parallel
+    non-uniqueness argument and [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)
+    §8.4 for the JFKE dissolve primitive.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
