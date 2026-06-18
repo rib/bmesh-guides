@@ -89,9 +89,10 @@ elsewhere. That engine:
 
 - handles **multiple disjoint regions** and **holes** in a single call (a region
   enclosing another region's loop is filled as an annulus, the inner loop left
-  empty);
+  empty) — the region-discovery and hole-handling mechanism is detailed in
+  §1.2;
 - tolerates **loose edges** (edges in the input that don't bound any region)
-  without crashing;
+  without crashing (the leaf-trim of §1.2.2);
 - produces a triangulation that is *some* valid triangulation of each region —
   it is **not** Delaunay-optimal and makes **no** circumcircle guarantee.
 
@@ -113,6 +114,292 @@ remains the right tool for the operators whose contract is explicitly "Delaunay
 triangulation of a constrained region"; triangle-fill's contract is "any valid
 triangulation of the bounded regions, optionally beautified," which the sweep
 engine satisfies directly.
+
+### 1.2 Region discovery and hole association
+
+§1.1 describes *what* the sweep engine does (multiple regions, holes, loose
+edges) by its outcomes. This section describes *how*, in enough detail to
+implement the region-discovery + with-holes fill from this guide alone. It runs
+as four phases, in order, on the projected 2D edge net:
+
+1. **Decompose the net into connected components** (§1.2.1).
+2. **Drop loose edges and dangling chains** (§1.2.2).
+3. **Coalesce overlapping components into fill regions** (§1.2.3), then
+4. **Sweep-fill each region, with the sweep itself handling holes** (§1.2.4).
+
+(Phases 3 and 4 together are the single "fill, holes and all" step; they are
+split into two sub-sections only because the coalescing rule and the sweep are
+independent ideas.)
+
+The single most important structural fact — and the one that makes this far
+simpler than it first appears — is in §1.2.3 (and §1.2.4 explains why it
+works): **there is no separate point-in-polygon nesting test, and no explicit
+hole→outer-loop pairing step.** The engine never computes "loop B is inside
+loop A." Instead, two loops whose 2D bounding boxes overlap are thrown into the
+*same* fill region, and the sweep-fill's own triangle-validity test (a
+point-in-triangle check it must run anyway) naturally refuses to emit any
+triangle that would cover the hole. The annulus "falls out" of the sweep; it is
+never reasoned about directly.
+
+#### 1.2.1 Net → connected components
+
+The input is an undirected edge net over a shared vertex set. The first step
+labels each vertex and edge with a **component number** so that two elements
+share a number exactly when they're reachable from each other through the net.
+
+This is plain connected-component labelling, with one wrinkle worth matching
+for determinism. Walk the vertices in input order; for the first vertex still
+unlabelled, assign it a fresh component number and then **flood the label
+outward** across incident edges until no more elements can be reached:
+
+```rust
+let mut next_component = 0;
+for v in verts {                       // input order
+    if v.component.is_some() { continue; }
+    let c = next_component; next_component += 1;
+    v.component = Some(c);
+    // flood: repeatedly sweep the *edge* list, pulling unlabelled
+    // endpoints into component c, until a full sweep makes no progress.
+    loop {
+        let mut progressed = false;
+        for e in edges {               // one full sweep of the edge list
+            if e.a.component == None && e.b.component == Some(c) {
+                e.a.component = Some(c); e.component = Some(c); progressed = true;
+            } else if e.b.component == None && e.a.component == Some(c) {
+                e.b.component = Some(c); e.component = Some(c); progressed = true;
+            } else if e.component == None
+                   && e.a.component == Some(c) && e.b.component == Some(c) {
+                e.component = Some(c); progressed = true;   // diagonal within c
+            }
+        }
+        if !progressed { break; }
+    }
+}
+```
+
+The flood is a fixed-point loop over the whole edge list rather than a
+neighbour-following traversal — this is what lets it pick up an interior
+*diagonal* edge (both endpoints already in the component, but the edge itself
+not yet labelled), which a strict boundary walk would miss. The sweep direction
+through the edge list does not affect the final labelling — only how many passes
+the fixed point takes to settle — so an implementation may sweep in any fixed
+direction.
+
+After this step every vertex and edge carries a component number, and the net
+is partitioned into `next_component` disjoint components. A simple closed loop
+is one component; two disjoint loops are two components; the rim of an annulus
+(outer loop + inner loop, not touching) is **two** components at this stage —
+they have not yet been associated.
+
+Call this the **region-find pass**: it isolates the distinct connected
+sub-nets ("regions") of the input.
+
+#### 1.2.2 Dropping loose edges and dangling chains
+
+A region is bounded only by edges that participate in a closed cycle. Edges
+that dangle — a vertex of valence 1, or a whole chain of edges leading to a
+dead end — bound no region and must be pruned before filling, or the sweep
+would try to fill across them.
+
+The rule is an **iterative leaf-trim**: count edges per vertex, then repeatedly
+remove every edge incident to a valence-1 vertex (decrementing the other
+endpoint's count), until no valence-1 vertex remains.
+
+```rust
+// edge_count[v] already tallied from the net
+let mut changed = true;
+while changed {
+    changed = false;
+    for e in edges.iter_surviving() {
+        // a leaf edge has at least one valence-1 endpoint; removing it
+        // frees the *other* endpoint, so decrement that one's count.
+        let other = if edge_count[e.a] == 1 {
+            Some(e.b)
+        } else if edge_count[e.b] == 1 {
+            Some(e.a)
+        } else {
+            None
+        };
+        if let Some(other) = other {
+            edge_count[other] -= 1;
+            drop_edge(e);              // also retires the now-isolated leaf vertex
+            changed = true;
+        }
+    }
+}
+```
+
+A single dangling edge vanishes in one pass; a chain of `k` dangling edges
+peels off one edge per pass from the free end inward. A vertex that is the
+junction of three edges where one branch is a dead-end chain keeps its two
+cycle edges and loses the chain. If trimming removes *every* edge (the net was
+entirely open, no cycle anywhere), the fill produces nothing — this is the
+"open chain that never closes" edge case in §8.
+
+Call this the **loose-edge trim pass**. It is skippable when the caller
+guarantees a clean simple loop (no dangling edges); triangle-fill always enables
+it because its input is an arbitrary user edge selection.
+
+> **One subtlety worth reproducing:** before the leaf-trim, the engine snaps a
+> valence-1 vertex that lies *on* (within an epsilon of) another component's
+> edge into that edge — splitting the edge at that point and welding the chain
+> in. This rescues a "T-junction" where the user's selection touches a loop at
+> a vertex that isn't one of the loop's own vertices. It is an epsilon-geometry
+> nicety, not core to region discovery; a first implementation may omit it and
+> simply trim such a vertex as a leaf. Note it as a known minor divergence.
+
+#### 1.2.3 Hole association by bounding-box coalescing
+
+After §1.2.1 the annulus is two components: an outer loop and an inner loop.
+The sweep-fill in §1.2.4 has good *automatic* hole handling, but it fills one
+component at a time — so the two loops of an annulus must first be **merged
+into a single fill region** before the sweep runs, or the inner loop would be
+filled as its own separate disk (exactly the wrong outcome).
+
+The merge rule is deliberately crude and purely combinatorial — **no
+point-in-polygon test, no signed-area test, no winding parity**:
+
+- Compute each component's 2D axis-aligned bounding box (min/max of its
+  projected vertex coordinates).
+- Two components are *coalesced into one region* whenever their bounding boxes
+  **overlap** (a cheap rectangle-intersection test). Coalescing is transitive
+  and is computed as a union-find / target-map over the components: if A's box
+  overlaps B's, B is retargeted to A; then anything overlapping B is also
+  pulled under A, recursively.
+- Coalescing relabels the merged component's vertices and edges to the target
+  component number and unions the two bounding boxes.
+
+```rust
+// target[c] starts as c (each component is its own region)
+for a in 0..num_components {
+    if target[a] != a { continue; }       // already absorbed
+    coalesce_overlapping_into(a, &boxes, &mut target);  // recursive, transitive
+}
+// then relabel: every component c with target[c] != c is merged into target[c]
+```
+
+Because the test is bounding-box overlap, an inner hole-loop (whose box is
+strictly contained in the outer loop's box, hence overlapping it) is always
+coalesced into its enclosing region — which is the goal. The crudeness is
+intentional and is the reason the comment in
+[`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) (§1,
+out-of-scope note) defers hole handling "to a higher level": the higher level
+does **not** do precise nesting; it does box-overlap coalescing and leans on
+the sweep. Two genuinely-disjoint regions whose boxes happen to overlap
+(e.g. two side-by-side loops with interleaving bounding boxes but no actual
+nesting) are *also* coalesced and filled as one region — this is accepted; the
+sweep still produces a valid triangulation of the combined vertex set, and the
+box test is only an optimisation that decides which components to fill in one
+sweep versus separately. The correctness of the final triangulation does not
+depend on the box test being a true nesting test (§1.2.4 explains why).
+
+Call this the **hole-coalesce pass**. It runs only when hole handling is
+requested and there is more than one component. With a single component (a plain
+simple loop) it is skipped entirely — which is the common case the existing
+single-loop machinery (§5) already covers.
+
+#### 1.2.4 The sweep fill, and why holes come out empty
+
+Each surviving region (one component, or a coalesced set of components) is
+triangulated by a **monotone-style sweep** over the projected 2D vertices. This
+is the engine that replaces the ear-clip kernel for the with-holes case; it is
+*not* the ear-clipping triangulator documented in
+[`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §7 (that
+one accepts only a single boundary in cycle order and has no hole support).
+
+The idea is a **monotone sweep with an interior-vertex rejection test and a
+hole-bridging splice**. Conceptually:
+
+- Impose a total order on the region's vertices — top to bottom by projected
+  height, breaking ties by horizontal position. This order is what makes the
+  sweep monotone: the fill always advances "downward," never revisiting a vertex
+  above the front.
+- At each vertex keep its incident region edges in angular order (by the
+  direction each edge departs the vertex), so that two angularly-adjacent edges
+  bound a small open *wedge* with the vertex as its apex.
+
+The sweep walks the vertices in that order and, at each apex, looks at a pair of
+angularly-adjacent edges. The two far endpoints of those edges plus the apex
+form a **candidate triangle** that the wedge is offering to fill. Each candidate
+is resolved by one test:
+
+1. **Candidate.** The wedge at an apex, together with the two endpoints its two
+   bounding edges reach, proposes a triangle to emit.
+2. **Interior-vertex test — the hole guard.** Check whether any *other*
+   still-unconsumed region vertex lying below the apex falls strictly inside the
+   candidate triangle. The inclusion check is the same closed three-edge
+   side-test used by the ear-clip inclusion test
+   ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md)
+   §7.3) — a point is inside when it lies on the interior side of all three
+   directed edges. Here, though, that test is not a performance refinement: it
+   is *the* mechanism that makes holes work.
+3. **Splice toward the sharpest interior vertex (on rejection).** If some vertex
+   lies inside the candidate triangle, the triangle is rejected. Instead the
+   sweep adds a fresh interior diagonal from the apex to the interior vertex
+   that opens the **sharpest** corner at the apex — the one whose direction is
+   closest to one of the wedge's bounding edges — then re-examines the now-split
+   wedge. When that interior vertex belongs to a hole's loop, the new diagonal
+   is a **bridge**: it stitches the hole's boundary into the region's boundary,
+   after which the merged boundary is a single chain the sweep keeps consuming.
+4. **Emit (on acceptance).** If no vertex lies inside, emit the candidate as a
+   fill triangle, retire the wedge, and record the closing diagonal between the
+   triangle's two lower corners (reusing it if it already exists) so the front
+   advances past the gap the triangle just filled.
+
+Repeat until every wedge has been resolved. The triangles emitted are *some*
+valid triangulation of the region-with-holes — the same "any valid
+triangulation" contract as §1.1 — with the **inner loop left empty**: any
+candidate that would span the hole's interior necessarily encloses a hole-loop
+vertex, so step 2 always rejects it and forces a bridging splice (step 3)
+instead of an emit.
+
+This is why §1.2.3's bounding-box coalescing does not need to be a true nesting
+test: whether or not two coalesced loops are actually nested, the sweep's
+per-candidate interior test independently refuses to fill across any loop that
+sits inside a candidate triangle. Coalescing only decides *which vertices share
+a sweep*; the sweep's geometry decides *what gets filled*. A parity-faithful
+implementation must reproduce both the sharpest-corner splice choice (step 3)
+and the inside/outside sense of the inclusion test (step 2), because together
+they determine which valid triangulation is produced and where the bridge
+diagonals land.
+
+```
+   annulus input: outer square loop + inner square loop (a hole)
+   two components after §1.2.1; coalesced to one region by box overlap (§1.2.3)
+
+        A───────────────B
+        │               │     two square loops, the inner one a hole;
+        │   a───────b   │     after coalescing (§1.2.3) their vertices share
+        │   │ HOLE  │   │     one sweep region, but no triangle exists yet —
+        │   │       │   │     the band between the loops is still empty.
+        │   d───────c   │
+        │               │
+        D───────────────C
+
+   After fill, the annular band is tiled by 8 triangles and the hole is empty.
+   The single bridge diagonal A-a (step 3) splices the inner loop into the
+   outer boundary, turning the annulus into one chain the sweep can walk; each
+   of the band's four corner quads then splits into two triangles by one
+   diagonal. Below, every visible diagonal stroke is one named band edge:
+
+        A───────────────B       bridge   : A-a (closes the annulus)
+        │ ╲     ╱       │       top quad   A-B-b-a -> (A,B,b)(A,b,a)   [diag A-b]
+        │  a───────b    │       right quad B-C-c-b -> (B,C,c)(B,c,b)   [diag B-c]
+        │  │ empty │ ╱  │       bottom q.  C-D-d-c -> (C,D,d)(C,d,c)   [diag C-d]
+        │  │ hole  │    │       left quad  D-A-a-d -> (D,A,a)(D,a,d)   [diag D-a]
+        │  d───────c    │
+        │ ╲       ╱     │       Five fill diagonals total: bridge A-a plus
+        D───────────────C       A-b, B-c, C-d, D-a; eight triangles, no edge
+                               crosses the hole.
+
+   The four interior hole edges a-b, b-c, c-d, d-a survive un-filled, bounding
+   the empty hole; no candidate triangle ever covers the hole's interior
+   because step 2's interior-vertex test always finds a hole vertex inside it.
+```
+
+When the fill faces are materialised back in the mesh (§5), the inner loop's
+four edges remain as a hole rim with the fill's triangles on their *outer*
+side only — exactly the annulus outcome §8 asserts.
 
 ---
 
@@ -333,13 +620,22 @@ cannot dig past the fill region into the surrounding mesh.
 - **Open (non-closed) edge net.** The sweep fills only the *closed* regions; a
   dangling chain of edges that doesn't close bounds no region and is ignored.
   No error — the operator fills what it can.
-- **Multiple disjoint loops.** Each closed loop is filled independently in the
-  one call; the output is the union of all fills. This is why the input is an
-  edge *set*, not a single ordered loop.
+- **Multiple disjoint loops.** Each closed loop is a separate connected
+  component (§1.2.1) and is filled independently in the one call; the output is
+  the union of all fills. This is why the input is an edge *set*, not a single
+  ordered loop. (Disjoint loops whose 2D bounding boxes happen to overlap are
+  coalesced into one sweep per §1.2.3, but still produce a valid triangulation
+  of the combined vertex set.)
 - **A loop enclosing a hole (annulus).** When one input loop sits inside
   another, the sweep fills the *annular* region between them and leaves the
-  inner loop empty — the inner loop is treated as a hole, not filled. This is
-  the multi-loop / holes capability of the sweep engine (§1.1).
+  inner loop empty — the inner loop is treated as a hole, not filled. The
+  mechanism (§1.2.3 / §1.2.4): the two loops are coalesced into one fill region
+  by bounding-box overlap (no explicit nesting test), then the sweep's
+  per-triangle interior-vertex test refuses to emit any triangle that would
+  cover the inner loop, splicing bridge diagonals from the outer boundary to the
+  inner loop instead. The hole "falls out" of the sweep; it is never reasoned
+  about directly. This is the multi-loop / holes capability of the sweep engine
+  (§1.1).
 - **Non-planar input loop.** The fill is computed in the projection plane (§3),
   so a strongly non-planar loop is filled "as seen from" the derived normal. The
   triangulation is valid in projection; the 3D triangles inherit the input
