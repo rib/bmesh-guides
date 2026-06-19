@@ -1741,9 +1741,10 @@ well-separated offsets:
 ```rust
 fn new_hashed(seed: u32) -> u64 {
     // PERM_BASE is the 256-byte base permutation (values 0..=255) that
-    // underlies BMesh's noise system. The RNG whitening only ever indexes
-    // it at `& 0xFF`, so it touches only these first 256 entries; an
-    // implementation must use the *same* 256 bytes to match bit-for-bit.
+    // underlies BMesh's noise system (§9.2.2.1). The RNG whitening only
+    // ever indexes it at `& 0xFF`, so it touches only these first 256
+    // entries; an implementation must use the *same* 256 bytes to match
+    // bit-for-bit.
     let mut x = seed_plain(seed.wrapping_add(PERM_BASE[(seed & 0xFF) as usize] as u32));
     let s1 = next_u32(&mut x);
     x = seed_plain(s1.wrapping_add(PERM_BASE[(s1 & 0xFF) as usize] as u32));
@@ -1754,19 +1755,81 @@ fn new_hashed(seed: u32) -> u64 {
 ```
 
 `PERM_BASE` is the 256-byte base permutation that underlies BMesh's
-Perlin-noise system. **The RNG whitening here uses only these first 256
-entries** (it always masks the index with `& 0xFF`), so for reproducing
-`fractal_offset` alone, shipping the 256-byte base is sufficient. The
-turbulence noise of §9.2.3 is a *different* consumer of the same base and
-needs more of it — see the note there on the doubled (512-entry)
-permutation. Either way the table is data, not code, and is reproduced as
-a constant array rather than copied from any source file. (An
+Perlin-noise system, given in full in §9.2.2.1. **The RNG whitening here
+uses only these first 256 entries** (it always masks the index with
+`& 0xFF`), so for reproducing `fractal_offset` alone, shipping the
+256-byte base is sufficient. The turbulence noise of §9.2.3 is a
+*different* consumer of the same base and needs the **doubled (512-entry)**
+form of it — see §9.2.2.1 for how the base is doubled and §9.2.3 for how
+the turbulence indexes the doubled array. Either way the table is reference
+data — a fixed constant array, the same kind of magic-number table a hash
+or CRC ships — not an algorithm: it is reproduced verbatim as a constant
+below, not transcribed from any source file's surrounding code. (An
 implementation that only needs *statistical* parity, not bit parity, can
 substitute any decent hash here — but then it can no longer be A/B-pinned
 position-for-position against BMesh; see §9.2.5.)
 
 After `new_hashed` settles the state, the three `next_float()` draws of
 §9.2.1 produce `fractal_offset`. No further RNG draws occur.
+
+##### 9.2.2.1 The base permutation table (`PERM_BASE`) and its doubling
+
+`PERM_BASE` is a fixed permutation of the 256 byte values `0..=255` — each
+of the values `0` through `255` appears exactly once, in the
+implementation-defined scramble order below. It is the single table both
+consumers share: the §9.2.2 RNG whitening (indexing the first 256 entries
+at `& 0xFF`) and the §9.2.3 improved-Perlin gradient lookup (indexing a
+*doubled* 512-entry form). It is pure reference data; reproduce these 256
+bytes exactly.
+
+```rust
+const PERM_BASE: [u8; 256] = [
+    162, 160,  25,  59, 248, 235, 170, 238, 243,  28, 103,  40,  29, 237,   0, 222,
+    149,  46, 220,  63,  58, 130,  53,  77, 108, 186,  54, 208, 246,  12, 121,  50,
+    209,  89, 244,   8, 139,  99, 137,  47, 184, 180, 151, 131, 242, 143,  24, 199,
+     81,  20, 101, 135,  72,  32,  66, 168, 128, 181,  64,  19, 178,  34, 126,  87,
+    188, 127, 107, 157, 134,  76, 200, 219, 124, 213,  37,  78,  90,  85, 116,  80,
+    205, 179, 122, 187, 195, 203, 182, 226, 228, 236, 253, 152,  11, 150, 211, 158,
+     92, 161, 100, 241, 129,  97, 225, 196,  36, 114,  73, 140, 144,  75, 132,  52,
+     56, 171, 120, 202,  31,   1, 215, 147,  17, 193,  88, 169,  49, 249,  68, 109,
+    191,  51, 156,  95,   9, 148, 163, 133,   6, 198, 154,  30, 123,  70,  21,  48,
+     39,  43,  27, 113,  60,  91, 214, 111,  98, 172,  79, 194, 192,  14, 177,  35,
+    167, 223,  71, 176, 119, 105,   5, 233, 230, 231, 118, 115,  15, 254, 110, 155,
+     86, 239,  18, 165,  55, 252, 174, 217,   3, 142, 221,  16, 185, 206, 201, 141,
+    218,  42, 189, 104,  23, 159, 190, 212,  10, 204, 210, 232,  67,  61, 112, 183,
+      2, 125, 153, 216,  13,  96, 138,   4,  44,  62, 146, 229, 175,  83,   7, 224,
+     41, 166, 197, 227, 245, 247,  74,  65,  38, 106,  22,  94,  82,  45,  33, 173,
+    240, 145, 255, 234,  84, 250, 102,  26,  69,  57, 207, 117, 164, 136, 251,  93,
+];
+```
+
+**The doubled (512-entry) permutation.** The improved-Perlin noise of
+§9.2.3 folds two table lookups additively before indexing again, so an
+effective index can land anywhere in `0..=511`. To avoid a runtime `& 255`
+on every gather, the standard construction is to **mirror the base into a
+512-entry array** — the first 256 entries are `PERM_BASE`, and entries
+`256..512` repeat it:
+
+```rust
+const PERM: [u8; 512] = {
+    let mut p = [0u8; 512];
+    let mut i = 0;
+    while i < 512 {
+        p[i] = PERM_BASE[i & 255];   // first 256 = base, next 256 = same base again
+        i += 1;
+    }
+    p
+};
+```
+
+Equivalently `PERM[i] = PERM_BASE[i & 255]` for every `i in 0..512`. The
+§9.2.3 noise indexes **`PERM`** (the doubled array), never `PERM_BASE`
+directly: its additive index fold can exceed 255, and the doubling is
+exactly what lets `PERM[base_value + small_offset]` read without a wrap.
+Shipping only the 256-byte base (sufficient for §9.2.2's `fractal_offset`)
+under-runs the table inside the turbulence and diverges. Reproducing
+`fractal_offset` needs only the first 256; reproducing the per-vert
+displacement needs the doubled 512.
 
 #### 9.2.3 The per-vert displacement
 
@@ -1813,24 +1876,210 @@ The three calls feed the *same* turbulence function the **same three
 coordinates in three different orders** — `(x, y, z)`, `(y, x, z)`,
 `(y, z, x)` — so the three components are decorrelated samples of one noise
 field rather than three independent fields, and the exact argument order is
-load-bearing for bit parity. `turbulence` here is
-a fixed multi-octave (fractal-sum) Perlin-style noise: an octave count of
-15, the "improved Perlin" basis, the soft (non-`hard`) absolute-value
-convention, and unit noise size. Reproducing BMesh's *exact* float output
-requires reproducing that noise basis and its octave-summation bit-for-bit.
-The improved-Perlin gradient permutation is built from the **same 256-byte
-base** the RNG whitening uses (`PERM_BASE`, §9.2.2), but the turbulence
-indexes it differently: it folds two table lookups *additively* before
-indexing again (the classic hash-of-`(a + hash-of-b)` step), so an
-effective index can reach as high as **511**. It therefore requires the
-standard **doubled (512-entry) permutation** — the 256-byte base mirrored
-into a 512-entry array, `perm[i] = PERM_BASE[i & 255]` for `i` in
-`0..512` — and indexing the doubled array, never the 256-byte base
-directly. Shipping only the 256-byte base (which is enough for §9.2.2's
-`fractal_offset`) under-runs the table here and diverges inside the
-turbulence. This is the heaviest part of a bit-exact port, and an
-implementation that wants only statistical parity may substitute any smooth
-gradient noise with the same 0-mean, comparable-variance profile.
+load-bearing for bit parity. `turbulence` here is a fixed multi-octave
+(fractal-sum) Perlin-style noise: 16 octaves (`oct = 0..=15`), the "improved
+Perlin" basis, the soft (non-`hard`) absolute-value convention, and unit
+noise size. It is given to the bit in §9.2.3.1 (the single-octave improved
+Perlin) and §9.2.3.2 (the octave summation). Reproducing BMesh's *exact*
+float output requires reproducing both bit-for-bit. The improved-Perlin
+gradient permutation is the **doubled (512-entry)** form of the same base
+table the RNG whitening uses (`PERM`, §9.2.2.1) — and an implementation
+indexes the doubled array, never the 256-byte base directly, because the
+noise's additive index fold can exceed 255 (§9.2.3.1). This is the heaviest
+part of a bit-exact port, and an implementation that wants only statistical
+parity may substitute any smooth gradient noise with the same 0-mean,
+comparable-variance profile (and forgoes position-pinning, §9.2.5).
+
+##### 9.2.3.1 The single-octave improved-Perlin noise
+
+The basis is Ken Perlin's *improved* noise (the 2002 revision): a 3-D
+gradient noise on the integer lattice, with the quintic fade curve and the
+12-direction gradient set. It is a published algorithm; the description
+below is in this guide's own notation. Two scalar variants matter:
+
+- **Signed** `perlin_signed(x, y, z)` — the raw improved noise. Its output
+  is bounded in roughly `[-1, 1]` (the exact theoretical bound is
+  `±sqrt(3)/2 ≈ ±0.866` for this gradient set, never quite reached).
+- **Unsigned** `perlin_unsigned(x, y, z) = 0.5 + 0.5 · perlin_signed(x, y, z)`
+  — the signed noise remapped into roughly `[0, 1]` (centred on `0.5`).
+  **The turbulence of §9.2.3.2 sums the *unsigned* variant.** This is why
+  §9.2.3 step 3 subtracts `0.5`: the turbulence output is centred near
+  `0.5`, and the `- 0.5` recentres each component onto `0` so the
+  displacement is symmetric about the unjittered position.
+
+The signed noise:
+
+```rust
+fn perlin_signed(mut x: f32, mut y: f32, mut z: f32) -> f32 {
+    // 1. Unit cube containing the point, and the in-cube fractional coords.
+    let fx = x.floor();
+    let fy = y.floor();
+    let fz = z.floor();
+    let x_cell = (fx as i32) & 255;   // wrap the lattice cell into 0..=255
+    let y_cell = (fy as i32) & 255;
+    let z_cell = (fz as i32) & 255;
+    x -= fx;                          // fractional position within the cell
+    y -= fy;
+    z -= fz;
+
+    // 2. Quintic fade (ease) curve applied to each fractional coordinate.
+    let u = fade(x);
+    let v = fade(y);
+    let w = fade(z);
+
+    // 3. Hash the 8 cube-corner coordinates by the additive-fold chain.
+    //    PERM is the DOUBLED 512-entry table (§9.2.2.1); every index here
+    //    is read from PERM, and the additive folds below can push an index
+    //    above 255, which is exactly why the doubled array is required.
+    let a  = (PERM[x_cell as usize] as i32) + y_cell;
+    let aa = (PERM[a as usize] as i32) + z_cell;
+    let ab = (PERM[(a + 1) as usize] as i32) + z_cell;
+    let b  = (PERM[(x_cell + 1) as usize] as i32) + y_cell;
+    let ba = (PERM[b as usize] as i32) + z_cell;
+    let bb = (PERM[(b + 1) as usize] as i32) + z_cell;
+
+    // 4. Trilinear blend of the 8 corner gradient dot-products.
+    lerp(w,
+        lerp(v,
+            lerp(u, grad(PERM[aa as usize],       x,       y,       z),
+                    grad(PERM[ba as usize],       x - 1.0, y,       z)),
+            lerp(u, grad(PERM[ab as usize],       x,       y - 1.0, z),
+                    grad(PERM[bb as usize],       x - 1.0, y - 1.0, z))),
+        lerp(v,
+            lerp(u, grad(PERM[(aa + 1) as usize], x,       y,       z - 1.0),
+                    grad(PERM[(ba + 1) as usize], x - 1.0, y,       z - 1.0)),
+            lerp(u, grad(PERM[(ab + 1) as usize], x,       y - 1.0, z - 1.0),
+                    grad(PERM[(bb + 1) as usize], x - 1.0, y - 1.0, z - 1.0))))
+}
+
+fn perlin_unsigned(x: f32, y: f32, z: f32) -> f32 {
+    0.5 + 0.5 * perlin_signed(x, y, z)
+}
+```
+
+with the three primitives:
+
+```rust
+// Linear interpolation, t-first form: a at t=0, b at t=1.
+fn lerp(t: f32, a: f32, b: f32) -> f32 { a + t * (b - a) }
+
+// Quintic ease curve 6t^5 - 15t^4 + 10t^3 (improved-Perlin fade), written
+// in the standard nested (Horner) form.
+fn fade(t: f32) -> f32 { t * t * t * (t * (t * 6.0 - 15.0) + 10.0) }
+```
+
+The **gradient function** maps the low 4 bits of a hashed corner value to
+one of 12 gradient directions (the edge-midpoints of a cube) and returns
+the dot product of that gradient with the corner offset `(x, y, z)`. The
+12 directions are encoded implicitly by which two of the three offset
+components are summed and with which signs — there is no separate gradient
+vector table:
+
+```rust
+fn grad(hash_value: u8, x: f32, y: f32, z: f32) -> f32 {
+    let h = (hash_value & 15) as u32;          // low 4 bits -> 16 cases (12 distinct dirs)
+    // First addend `u`: x for the low half of the cases, else y.
+    let u = if h < 8 { x } else { y };
+    // Second addend `v`: y for h < 4; x for the two cases h == 12 or h == 14;
+    // else z. (This split is what folds 16 codes onto 12 directions: h=12,14
+    // reuse the x-branch directions and h=13,15 reuse the z-branch ones.)
+    let v = if h < 4 { y } else if h == 12 || h == 14 { x } else { z };
+    // Sign each addend by the low two bits of h, then sum.
+    (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
+}
+```
+
+Three details are load-bearing for bit parity:
+
+- **The fade curve is exactly `6t⁵ − 15t⁴ + 10t³`** (the improved-Perlin
+  quintic), evaluated in the nested form shown — *not* the older cubic
+  smoothstep `3t² − 2t³`. The two differ at every interior `t`, so a cubic
+  fade diverges from BMesh immediately.
+- **`lerp` takes `t` first** (`a + t·(b − a)`), and the nesting order is
+  the standard improved-Perlin trilinear: interpolate the four `u`-pairs by
+  `u`, those two results by `v`, and the two `v`-results by `w`. Reordering
+  the nesting changes the float rounding.
+- **Every table read is from the doubled `PERM`.** `x_cell + 1`, `a + 1`,
+  `b + 1`, and the `+ 1` corners can reach index 256+, and the additive
+  folds (`PERM[x] + y_cell`, then `PERM[that] + z_cell`) push intermediate
+  indices toward 511. The doubling (§9.2.2.1) is precisely what makes those
+  reads valid without an explicit wrap.
+
+**Output range.** `perlin_signed` is centred on `0` and bounded by
+`±0.866`; `perlin_unsigned` is therefore centred on `0.5` and bounded in
+roughly `[0.067, 0.933]` — it never reaches the full `[0, 1]`. This matters
+for §9.2.3.2: the turbulence is a convex average of `perlin_unsigned`
+samples, so it inherits the same `≈0.5`-centred, sub-unit range, and the
+`- 0.5` recenter of §9.2.3 step 3 yields a value bounded by roughly
+`±0.43`, not the full `±0.5`.
+
+##### 9.2.3.2 The 16-octave turbulence summation
+
+The turbulence stacks 16 octaves (`oct = 0..=15`) of `perlin_unsigned`, each
+at double the frequency and half the amplitude of the previous, then
+normalises the sum back toward `[0, 1]`:
+
+```rust
+// noise_size, hard, basis are fixed by the call site (§9.2.3): the
+// subdivide operator always passes noise_size = 1.0, hard = false, and the
+// improved-Perlin basis (perlin_unsigned). They are shown for completeness.
+fn turbulence(mut x: f32, mut y: f32, mut z: f32) -> f32 {
+    const OCT: i32 = 15;                 // highest octave index; loop runs oct = 0..=OCT (16 octaves)
+
+    // noise_size = 1.0  =>  inverse is 1.0, so the inputs are unscaled.
+    // (For noise_size != 0, the inputs would be divided by noise_size first;
+    // with 1.0 this is the identity and can be elided.)
+
+    let mut sum = 0.0f32;
+    let mut amp = 1.0f32;                 // amplitude: starts at 1, halves each octave
+    let mut freq_scale = 1.0f32;          // frequency: starts at 1, doubles each octave
+    for _ in 0..=OCT {                    // i = 0 ..= 15  (16 iterations)
+        // soft path (hard = false): take the unsigned noise directly.
+        // The hard path would instead use |2t - 1|; the subdivide operator
+        // never selects it, so it is NOT applied here.
+        let t = perlin_unsigned(freq_scale * x, freq_scale * y, freq_scale * z);
+        sum += t * amp;
+        amp *= 0.5;
+        freq_scale *= 2.0;
+    }
+
+    // Normalise: divide by the sum of the amplitudes used. With OCT = 15
+    // (16 octaves) that sum is 2^(OCT+1) - 1 = 65535, and the normaliser
+    // 2^OCT / (2^(OCT+1) - 1) = 32768 / 65535.
+    sum *= (1i32 << OCT) as f32 / ((1i32 << (OCT + 1)) - 1) as f32;
+    sum
+}
+```
+
+The exact conventions, each load-bearing:
+
+- **Octave loop bound is inclusive: `0 ..= 15`, i.e. 16 octaves.** A
+  half-open `0 .. 15` (15 octaves) drops the highest-frequency,
+  smallest-amplitude term and diverges. The amplitude sequence is therefore
+  `1, ½, ¼, …, 2⁻¹⁵` and the frequency-scale sequence is `1, 2, 4, …, 2¹⁵`.
+- **Soft `fabs` convention = no `fabs` at all.** "Soft" (the `hard = false`
+  path the subdivide operator always selects) means each octave contributes
+  `perlin_unsigned(...)` *unmodified*. The `hard = true` path — which folds
+  each octave through `|2t − 1|` to make sharp ridges — is **never** used
+  here; an implementation must take the plain unsigned sample. This is the
+  one place "soft fabs convention" is easy to misread as "apply a softened
+  abs"; it means the opposite (skip the abs).
+- **Normalisation is `sum · 2^OCT / (2^(OCT+1) − 1)`**, evaluated with the
+  integer shifts shown: `(1 << 15) / ((1 << 16) − 1) = 32768 / 65535 ≈
+  0.50000763`. The denominator `2^(OCT+1) − 1 = Σ amp = 1 + ½ + … + 2⁻¹⁵`
+  is the total amplitude, so the factor renormalises the weighted sum back
+  to the `perlin_unsigned` range (roughly `[0, 1]`, centred near `0.5`).
+  Because each octave's `perlin_unsigned` is itself centred on `0.5`, the
+  normalised turbulence is also centred near `0.5` — which is exactly the
+  `0.5` that §9.2.3 step 3 subtracts. The output never spans the full
+  `[0, 1]`: it inherits the `perlin_unsigned` sub-unit bound, so each
+  recentred component `turbulence(...) − 0.5` lands in roughly `±0.43`.
+
+With §9.2.2.1's table, §9.2.3.1's single-octave noise, and this octave
+summation, the three `tvec` components of §9.2.3 step 3 are pure
+deterministic float arithmetic — no remaining unspecified pieces — and a
+backend that reproduces them lands every inserted vert in the same `1e-5`
+position bucket as BMesh (the bit-exact tier of §9.2.5).
 
 **4. Displacement basis.** The three components are applied along an
 orthogonal frame derived from the **average of the two endpoint vertex
@@ -1898,11 +2147,12 @@ assertion is meaningful even though the displacement is "random".
 Cross-backend parity has two tiers:
 
 - **Bit-exact position parity** requires reproducing *both* the §9.2.2 RNG
-  (including the 256-byte base permutation, indexed only at `& 0xFF` for the
-  whitening, and the three whitening rounds) *and* the §9.2.3 turbulence
-  noise basis (15-octave improved-Perlin, whose gradient permutation needs
-  the *doubled* 512-entry form of that same base — see §9.2.3) to the
-  float. This is achievable — it is pure
+  (including the 256-byte base permutation of §9.2.2.1, indexed only at
+  `& 0xFF` for the whitening, and the three whitening rounds) *and* the
+  §9.2.3 turbulence noise basis (16-octave improved-Perlin — the
+  single-octave noise of §9.2.3.1 plus the octave summation of §9.2.3.2 —
+  whose gradient permutation needs the *doubled* 512-entry form of that
+  same base, §9.2.2.1) to the float. This is achievable — it is pure
   integer/float arithmetic with no platform dependence beyond IEEE-754 —
   but it is the heaviest port in the operator. Only with bit-exact parity
   can a loopmesh-vs-BMesh A/B test compare positions directly (the
