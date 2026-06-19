@@ -1631,13 +1631,340 @@ shim invoked before the BMOP.
 
 ### 9.2 `fractal` / `along_normal` / `seed`
 
-A seeded RNG displaces each midpoint by a random vector scaled by
-`fractal`; `along_normal` constrains a fraction of that displacement to
-the surface normal. Used for terrain-style roughening. At `fractal = 0`
-(the core) no displacement. Deferred — and inherently hard to A/B-pin
-exactly because it depends on matching the RNG sequence; a parity test
-would compare against a fixed seed with BMesh's exact RNG, or compare
-statistical properties only.
+`fractal` roughens the subdivision: each inserted vert is pushed by a
+pseudo-random displacement whose magnitude scales with `fractal`, turning
+a smooth subdivide into a terrain-style jitter. `along_normal` biases that
+push toward the surface normal, and `seed` makes the whole jitter
+reproducible. At `fractal = 0` (the core) there is no displacement and
+this section is inert.
+
+Like §9.1's `smooth` and §9.4's `use_sphere`, this is a **placement rule
+layered on top of §3** — it changes *only where the inserted verts land*,
+never the per-face dispatch. Every topology rule of §3–§7 and the §9.5
+lattices is unchanged; a `fractal` subdivide produces the *same fragment
+set* as the chord-only core, with the inserted verts displaced. So like
+those rows it is observable as a **position-axis** difference, caught by
+the position-bucketing canonical form (`MESH_COMPARISON.md`) with no
+canonical-form extension needed.
+
+The defining property — and what makes this row A/B-pinnable despite the
+randomness — is that the displacement is a **deterministic function of
+`seed` and each vert's position**, *not* a running RNG stream consumed one
+draw per vert. The `seed` feeds the RNG exactly **once**, to derive a
+single fixed 3-vector offset; every per-vert displacement is then a
+deterministic noise sample at the vert's (offset) position. So two runs
+with the same `seed` produce bit-identical displacements regardless of how
+many verts are inserted or the order they are visited. This is the whole
+reason a fixed-seed run can be A/B-pinned (§9.2.5).
+
+#### 9.2.1 Seeding: the RNG is consumed exactly three times
+
+When `fractal ≠ 0`, the operator seeds one RNG from the integer `seed`,
+draws **three** floats from it, scales each by `200.0`, and stores the
+result as a fixed per-operator offset vector `fractal_offset`:
+
+```rust
+let mut rng = SeededRng::new_hashed(seed);   // §9.2.2
+let fractal_offset = [
+    rng.next_float() * 200.0,
+    rng.next_float() * 200.0,
+    rng.next_float() * 200.0,
+];
+// rng is dropped here — never touched again.
+```
+
+That is the **only** use of the RNG in the entire operator. `fractal_offset`
+is a constant for the whole subdivide pass; it shifts the domain at which
+the noise function (§9.2.3) is sampled, so different seeds sample a
+different region of the same fixed noise field and produce a different —
+but, for a given seed, perfectly repeatable — jitter pattern. The
+per-vert displacement reads `fractal_offset` but never advances the RNG.
+
+#### 9.2.2 The RNG (reproducing the seed → offset mapping bit-for-bit)
+
+To land `fractal_offset` on the same three floats BMesh computes, an
+implementation must reproduce BMesh's RNG exactly. It is a 48-bit linear
+congruential generator (the classic `java.util.Random` constants), seeded
+through a small hash pre-pass. All arithmetic below is on unsigned 64-bit
+integers.
+
+**State and step.** The generator holds a 48-bit state `x`. One step is
+
+```rust
+const MULTIPLIER: u64 = 0x5DEECE66D;
+const ADDEND: u64     = 0xB;
+const MASK_48: u64    = 0x0000_FFFF_FFFF_FFFF;
+
+fn step(x: &mut u64) {
+    *x = (MULTIPLIER.wrapping_mul(*x).wrapping_add(ADDEND)) & MASK_48;
+}
+```
+
+**A 32-bit draw** steps once and takes the top 31 bits of the 48-bit
+state (a right shift by 17):
+
+```rust
+fn next_u32(x: &mut u64) -> u32 {
+    step(x);
+    (*x >> 17) as u32
+}
+```
+
+**A float draw** reinterprets that draw as a signed 32-bit integer and
+divides by `2^31`, giving a value in `[0, 1)` (BMesh's "int over
+`0x80000000`" convention — the top bit of the 31-bit result is always
+zero, so the signed reinterpretation is non-negative here):
+
+```rust
+fn next_float(x: &mut u64) -> f32 {
+    let i = next_u32(x) as i32;        // top bit clear ⇒ non-negative
+    (i as f32) / 2147483648.0_f32      // 0x8000_0000 as f32
+}
+```
+
+**The plain seed → state map** packs the 32-bit seed into the high bits of
+the state with a fixed low constant:
+
+```rust
+fn seed_plain(seed: u32) -> u64 {
+    const LOW: u64 = 0x330E;
+    ((seed as u64) << 16) | LOW
+}
+```
+
+**The hashed seeding** (the variant the subdivide operator uses, the
+`new_hashed` above) is a three-round whitening that mixes the raw seed
+through a fixed 256-entry byte table before settling the state. It exists
+so that small, similar integer seeds (0, 1, 2, …) still produce
+well-separated offsets:
+
+```rust
+fn new_hashed(seed: u32) -> u64 {
+    // PERM_BASE is the 256-byte base permutation (values 0..=255) that
+    // underlies BMesh's noise system. The RNG whitening only ever indexes
+    // it at `& 0xFF`, so it touches only these first 256 entries; an
+    // implementation must use the *same* 256 bytes to match bit-for-bit.
+    let mut x = seed_plain(seed.wrapping_add(PERM_BASE[(seed & 0xFF) as usize] as u32));
+    let s1 = next_u32(&mut x);
+    x = seed_plain(s1.wrapping_add(PERM_BASE[(s1 & 0xFF) as usize] as u32));
+    let s2 = next_u32(&mut x);
+    x = seed_plain(s2.wrapping_add(PERM_BASE[(s2 & 0xFF) as usize] as u32));
+    x   // final 48-bit state; next_float() draws begin here
+}
+```
+
+`PERM_BASE` is the 256-byte base permutation that underlies BMesh's
+Perlin-noise system. **The RNG whitening here uses only these first 256
+entries** (it always masks the index with `& 0xFF`), so for reproducing
+`fractal_offset` alone, shipping the 256-byte base is sufficient. The
+turbulence noise of §9.2.3 is a *different* consumer of the same base and
+needs more of it — see the note there on the doubled (512-entry)
+permutation. Either way the table is data, not code, and is reproduced as
+a constant array rather than copied from any source file. (An
+implementation that only needs *statistical* parity, not bit parity, can
+substitute any decent hash here — but then it can no longer be A/B-pinned
+position-for-position against BMesh; see §9.2.5.)
+
+After `new_hashed` settles the state, the three `next_float()` draws of
+§9.2.1 produce `fractal_offset`. No further RNG draws occur.
+
+#### 9.2.3 The per-vert displacement
+
+For each inserted vert `v` — after §9.1/§9.4 placement has already set its
+position `co` (the chord midpoint, the smoothed point, or the sphere point;
+see §9.2.6 for the ordering) — the displacement is built from a
+**turbulence noise** sample evaluated at the vert's offset, scaled
+position. Let the cut edge be `{v_a, v_b}` with current positions
+`co_a`, `co_b` and vertex normals `no_a`, `no_b`.
+
+**1. Magnitude scale.** The displacement scales with the cut edge's
+*length*, so the jitter is proportional to local feature size (a short
+edge jitters less than a long one):
+
+```rust
+let edge_len = length(co_a - co_b);
+let fac = fractal * edge_len;
+```
+
+**2. Sample point.** Shift the vert's position by the per-operator
+`fractal_offset` and scale the whole thing by `10.0` (a fixed frequency
+constant — larger means higher-frequency noise):
+
+```rust
+let sample = (co + fractal_offset) * 10.0;   // co is the vert's current position
+```
+
+Because `fractal_offset` is a per-operator constant (§9.2.1), `sample` is
+a pure function of the vert position — so every inserted vert at the same
+position gets the same displacement, and the same seed always samples the
+same noise field.
+
+**3. Three noise components.** Draw three scalar noise values from a
+**turbulence** function at three coordinate permutations of `sample`,
+recentre each to `[-0.5, 0.5)`, and scale by `fac`:
+
+```rust
+tvec[0] = fac * (turbulence(sample.x, sample.y, sample.z) - 0.5);
+tvec[1] = fac * (turbulence(sample.y, sample.x, sample.z) - 0.5);
+tvec[2] = fac * (turbulence(sample.y, sample.z, sample.x) - 0.5);
+```
+
+The three calls feed the *same* turbulence function the **same three
+coordinates in three different orders** — `(x, y, z)`, `(y, x, z)`,
+`(y, z, x)` — so the three components are decorrelated samples of one noise
+field rather than three independent fields, and the exact argument order is
+load-bearing for bit parity. `turbulence` here is
+a fixed multi-octave (fractal-sum) Perlin-style noise: an octave count of
+15, the "improved Perlin" basis, the soft (non-`hard`) absolute-value
+convention, and unit noise size. Reproducing BMesh's *exact* float output
+requires reproducing that noise basis and its octave-summation bit-for-bit.
+The improved-Perlin gradient permutation is built from the **same 256-byte
+base** the RNG whitening uses (`PERM_BASE`, §9.2.2), but the turbulence
+indexes it differently: it folds two table lookups *additively* before
+indexing again (the classic hash-of-`(a + hash-of-b)` step), so an
+effective index can reach as high as **511**. It therefore requires the
+standard **doubled (512-entry) permutation** — the 256-byte base mirrored
+into a 512-entry array, `perm[i] = PERM_BASE[i & 255]` for `i` in
+`0..512` — and indexing the doubled array, never the 256-byte base
+directly. Shipping only the 256-byte base (which is enough for §9.2.2's
+`fractal_offset`) under-runs the table here and diverges inside the
+turbulence. This is the heaviest part of a bit-exact port, and an
+implementation that wants only statistical parity may substitute any smooth
+gradient noise with the same 0-mean, comparable-variance profile.
+
+**4. Displacement basis.** The three components are applied along an
+orthogonal frame derived from the **average of the two endpoint vertex
+normals**:
+
+```rust
+let normal = 0.5 * (no_a + no_b);            // NOT renormalised — see note
+let (base1, base2) = ortho_basis(normal);    // two UNIT vectors ⊥ normal
+
+co += normal * tvec[0];
+co += base1  * tvec[1] * (1.0 - along_normal);
+co += base2  * tvec[2] * (1.0 - along_normal);
+```
+
+Two parity-critical subtleties in the basis:
+
+- **`normal` is the plain average of the two endpoint normals and is
+  *not* renormalised.** Its length therefore feeds into the
+  along-normal component's magnitude (`normal * tvec[0]`): where the two
+  endpoint normals diverge, the average is shorter, so the normal-direction
+  jitter shrinks; where they agree, `|normal| = 1`. The two tangential
+  basis vectors `base1`, `base2`, by contrast, **are** unit vectors
+  (the `ortho_basis` construction normalises them regardless of
+  `normal`'s length). A backend that renormalises `normal` before
+  building the frame will diverge on the normal-direction component on any
+  non-flat edge. On a flat edge (`no_a == no_b`, both unit) `normal` is
+  already unit and the subtlety vanishes.
+- **The two tangential components carry the `(1 - along_normal)` factor;
+  the normal component does not.** This is what `along_normal` controls
+  (§9.2.4).
+
+#### 9.2.4 `along_normal`: biasing the jitter onto the normal
+
+`along_normal ∈ [0, 1]` scales **only the two tangential components**
+(`base1`, `base2`) by `(1 - along_normal)`, while the normal-direction
+component (`normal * tvec[0]`) is untouched:
+
+- `along_normal = 0` (default): all three components apply at full weight —
+  the jitter is a free 3-D displacement (terrain-like roughening in every
+  direction).
+- `along_normal = 1`: the two tangential components are zeroed — the vert
+  moves **only along the averaged normal** (`normal * tvec[0]`). This
+  produces displacement-mapping-style roughening that pushes the surface in
+  and out without sliding verts sideways, preserving the in-surface layout.
+- `along_normal = 0.5`: tangential components at half weight; a blend.
+
+`along_normal` does *not* renormalise or redistribute the removed
+tangential magnitude into the normal direction — it simply attenuates the
+tangential push. So increasing `along_normal` reduces the total
+displacement magnitude (unless `tvec[1] == tvec[2] == 0`). It has no effect
+when `fractal = 0` (no displacement at all).
+
+#### 9.2.5 A/B-pinning notes
+
+The displacement is, for a fixed `seed`, a **deterministic** function of
+each inserted vert's position, the edge length, the endpoint normals, and
+the three knobs — the RNG is consumed once up front (§9.2.1), never per
+vert. So a fixed-`seed` `fractal` subdivide is **reproducible**: two runs
+of the *same* backend with the same `seed`, `fractal`, and `along_normal`
+land every inserted vert in the same position bucket. This is exactly what
+makes a self-test scaffold possible — running BMesh twice with a fixed seed
+yields two bucket-for-bucket-identical meshes, so the oracle-vs-stand-in
+assertion is meaningful even though the displacement is "random".
+
+Cross-backend parity has two tiers:
+
+- **Bit-exact position parity** requires reproducing *both* the §9.2.2 RNG
+  (including the 256-byte base permutation, indexed only at `& 0xFF` for the
+  whitening, and the three whitening rounds) *and* the §9.2.3 turbulence
+  noise basis (15-octave improved-Perlin, whose gradient permutation needs
+  the *doubled* 512-entry form of that same base — see §9.2.3) to the
+  float. This is achievable — it is pure
+  integer/float arithmetic with no platform dependence beyond IEEE-754 —
+  but it is the heaviest port in the operator. Only with bit-exact parity
+  can a loopmesh-vs-BMesh A/B test compare positions directly (the
+  position-bucketing canonical form at the `1e-5` quantum).
+- **Statistical parity** (substituting any decent hash + gradient noise)
+  cannot be position-pinned against BMesh; such a backend would be A/B
+  tested by comparing *invariants* (topology unchanged per §9.2 above, the
+  displaced run differs from the `fractal = 0` core, `along_normal = 1`
+  constrains the displacement to the normal direction) rather than exact
+  positions.
+
+The runnable self-test scaffolds in
+`bmesh-compat-tests/tests/op_subdivide_edges.rs` pin, on the flat
+`Fixture::quad` (the jitter is observable on flat geometry — the noise
+displaces midpoints regardless of normals; only the normal-direction
+*magnitude* depends on the normals):
+
+- `subdivide_edges_quad_fractal_displaces_midpoint` — the **displaced
+  position**. Cuts an edge with `fractal = 1.0`, `seed = 1`; asserts the
+  result is *not* equal to the `fractal = 0` core (the midpoint moved off
+  the chord) and that element counts are unchanged (the §9.2
+  topology-invariance contract). Paired with
+  `subdivide_edges_quad_fractal_zero_keeps_chord_midpoint`, the
+  `fractal = 0` contrast.
+- `subdivide_edges_quad_fractal_seed_determinism` — the **reproducibility**
+  pin (§9.2.1): two runs with the *same* `seed = 1` land the midpoint in
+  the same bucket. This is the property that licenses the fixed-seed A/B.
+- `subdivide_edges_quad_fractal_along_normal_constrains_displacement` —
+  the `along_normal` axis (§9.2.4): a run with `along_normal = 1.0` (normal
+  only) differs from a run with `along_normal = 0.0` (free 3-D) at the same
+  `seed`, both deterministic.
+
+Each scaffold's candidate side is a runnable STUB (the BMesh BMOP run a
+second time with the same fixed seed, standing in for the future
+`LoopMesh::subdivide_edges(.., fractal = .., seed = .., along_normal = ..)`
+call). It becomes a real cross-backend position A/B test the moment the
+loopmesh `fractal` path lands **and** that path reproduces BMesh's RNG +
+noise to the bit (the bit-exact tier above); a statistical-parity loopmesh
+implementation would instead swap the STUB for invariant assertions. The
+FFI hooks these scaffolds stand on are the `fractal`, `along_normal`, and
+`seed` parameters already threaded through the `subdivide_edges` shim.
+
+#### 9.2.6 Ordering with `smooth` and `use_sphere`
+
+`fractal` is the **last** placement step. The operator first computes the
+vert's base position by one of the three mutually-exclusive branches of
+§9.4.3 — `use_sphere` (radial snap), else `smooth ≠ 0` (the §9.1 curved
+offset), else the plain §3 chord position — and *then*, if `fractal ≠ 0`,
+adds the §9.2.3 displacement on top of whatever that branch produced. So:
+
+- `fractal` alone roughens the chord midpoints (the common case).
+- `smooth` + `fractal` roughens the smoothed (off-chord) points.
+- `use_sphere` + `fractal` roughens the projected sphere points — a
+  *roughened dome*. `use_sphere` and `fractal` are **not** mutually
+  exclusive (only `use_sphere` and the §9.1 `smooth` offset are, §9.4.3);
+  the radial snap runs first, the noise displaces off the sphere after.
+
+Because the displacement reads the vert's *current* position as the noise
+sample point (§9.2.3 step 2), the jitter pattern shifts when `smooth` or
+`use_sphere` move the base position — the same seed produces a different
+absolute displacement under different base placements, though it stays
+deterministic for a fixed configuration.
 
 ### 9.3 Corner strategies (`quad_corner_type`, `use_only_quads`)
 
