@@ -88,20 +88,106 @@ plus a per-face pattern dispatcher.
 | `use_sphere` | bool | `false` | Project each new midpoint onto the unit sphere (for spherical primitive construction). Separate parity row (§9.4). |
 | `use_smooth_even` | bool | `false` | Maintain an even offset when smoothing (§9.1). No effect when `smooth = 0`. |
 
-The operator emits three output buffers:
+The operator emits three output buffers. Each is the set of elements
+carrying one of three internal marks the operator stamps as it works; the
+marks **overlap**, and `geom.out` is their union. Getting the partition
+right matters — an implementor re-deriving these buffers must reproduce
+*which mark each created element gets*, not infer the buffers from a
+"created vs. untouched" reading. The rules below are stated per mark; the
+worked cardinalities in §1.1 pin them.
 
-- `geom_inner.out` — the geometry created *inside* a re-split face: the
-  inner edges (and, for the four-cut quad and three-cut tri, the inner
-  vert) that the pattern added.
-- `geom_split.out` — the new midpoint verts and the edge-halves produced
-  by splitting the input edges.
-- `geom.out` — the union: every vert, edge, and face the operator
-  created or replaced. The headline output.
+- **Split mark → `geom_split.out`.** Stamped during **phase one only**
+  (§3), on the products of the per-edge midpoint split and *nothing else*.
+  For each cut edge this is: every inserted midpoint vert, plus **both**
+  edge-halves the cut leaves behind (the retained half and the freshly
+  made half — and for `cuts = N`, all `N + 1` segment edges, re-stamped as
+  the multi-cut walks the edge). No face ever carries the split mark, and
+  **no element created by a per-face pattern (§5 / §6 / §7) carries it**.
+  So `geom_split.out` is exactly the rim geometry of the cuts: `cuts`
+  verts and `cuts + 1` edges per cut edge, zero faces. This buffer is the
+  one the §8 A/B `geom_split.out` arm matches today.
+
+- **Inner mark → `geom_inner.out`.** Stamped on two distinct populations,
+  which is the fact the old prose missed:
+
+  1. **Every inserted midpoint vert**, marked inner at creation in §3 — so
+     *all* rim midpoints land in `geom_inner.out`, not just interior
+     geometry. This is why a single-edge cut, whose only new element is one
+     rim midpoint, yields `geom_inner.out = {1 vert, 0 edges, 0 faces}`:
+     the midpoint is inner, and the §5.1 connecting edges/fragments are
+     **not** marked inner (see below).
+  2. **The interior geometry a *grid-style* pattern lays down** — the
+     connecting edges, the interior lattice verts (themselves created by
+     the same midpoint-insertion path of §3, hence inner), and the new
+     interior faces. Only the **four-edge quad fill (§5.4)** and the
+     **three-edge tri fill (§6.3)** stamp their interior edges and faces
+     inner; so does the connecting edge of the **no-template two-edge
+     fallback (§4.3 / §7.1)**. The corner-cut / fan patterns (§5.1, §5.2,
+     §5.3, §6.1, §6.2) do **not** mark their connecting edges or fragment
+     faces inner at all — their only inner contribution is the rim
+     midpoints from rule 1.
+
+  Concretely: a pattern's connecting edges and fragment faces are in
+  `geom_inner.out` **iff** that pattern is one of the grid fills (§5.4,
+  §6.3) or the two-edge fallback; the inner verts a grid fill subdivides
+  into its lattice are always inner (they are §3 midpoints by another
+  name), and so is the lone non-grid interior vert — the §5.2.2 INNERVERT
+  vert `c` — which is born on the same §3 midpoint-insertion path and is
+  therefore inner even though INNERVERT's connecting edges and fragment
+  faces are not (see the §5.1 note). When mapping a pattern's created
+  elements to slots, consult the
+  per-pattern note in its §5 / §6 subsection (and §9.5 for the multi-cut
+  lattices) — the inner-marking is pattern-dependent, not uniform.
+
+- **`geom.out`** — the **union** of three mark-sets: the split mark, the
+  inner mark, **and a third per-face "re-split" mark** stamped on every
+  face the dispatcher chooses to re-split (§4), plus on every input edge at
+  the very start. It is emphatically **not** "every vert/edge/face the
+  operator created or replaced". A re-split face contributes to
+  `geom.out` as the **single** face that carried the re-split mark (the
+  one face the dispatcher flagged), *not* as all of its resulting
+  fragments — fragments enter `geom.out` only through whatever inner mark
+  their pattern did or didn't apply. So a single-edge-cut quad, whose §5.1
+  pattern marks no fragment inner, contributes exactly **one** face to
+  `geom.out` (the flagged original), giving `geom.out = {1 vert, 2 edges,
+  1 face}` — far fewer than its three fragments. Where a grid fill *does*
+  mark fragments inner (§5.4 / §6.3), those fragments add to the face
+  count on top of the one re-split mark.
 
 Like the dissolve family's `region.out`, these are operator-framework
 plumbing for selection flush; downstream consumers may treat them as
 sets, not ordered lists (per
 [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)).
+
+### 1.1 Worked slot cardinalities (the pinned oracle)
+
+The two configurations below are pinned cross-backend in §8; their slot
+counts are the load-bearing check on the partition rules above.
+
+**Single-edge cut of a quad** (`cuts = 1`, one perimeter edge,
+standard-subdivide flags, §5.1 fires):
+
+| Slot | Verts | Edges | Faces | Why |
+|---|---|---|---|---|
+| `geom_split.out` | 1 | 2 | 0 | the one midpoint + its two edge-halves (§3) |
+| `geom_inner.out` | 1 | 0 | 0 | only the midpoint is inner; §5.1 marks no fragment |
+| `geom.out` | 1 | 2 | 1 | split ∪ inner ∪ {the one re-split-marked face} |
+
+The `geom.out` face count is **1, not 3** — the three §5.1 fragments are
+absent from every mark-set except the original face's re-split mark.
+
+**Fully cut quad, `cuts = 2`, grid fill (§5.4 / §9.5.1)** — all four edges
+cut, `use_grid_fill` on:
+
+| Slot | Verts | Edges | Faces | Why |
+|---|---|---|---|---|
+| `geom_split.out` | 8 | 12 | 0 | 2 midpoints × 4 edges; 3 segment-edges × 4 edges (§3) |
+| `geom_inner.out` | 12 | 12 | 8 | 8 rim midpoints + 4 interior lattice verts; the fill's interior edges and its 8 new fragment faces |
+| `geom.out` | 12 | 24 | 9 | split ∪ inner ∪ re-split mark: 12 verts (8 shared), 12 split + 12 inner edges, 8 inner fragments + 1 re-split-marked original |
+
+Here the grid fill marks its interior verts/edges/faces inner, so
+`geom_inner.out` is rich; the `+1` face in `geom.out` over
+`geom_inner.out` is the single original face carrying the re-split mark.
 
 For the **core** this guide develops, the relevant parameters are `edges`,
 `cuts` (held at `1`), the pattern gates `use_grid_fill` and
@@ -392,6 +478,22 @@ each turning one face into two), taking the lone quad to three fragments.
 
 This is the single-cut quad case A/B tests pin with the `quad` fixture
 and one selected edge (§8): 1 quad → 3 faces.
+
+**Output-slot note (§1).** This pattern marks **none** of its connecting
+edges or fragment faces inner — its only contribution to `geom_inner.out`
+is the rim midpoint `m01` (marked inner at insertion in §3). So in
+`geom.out` this re-split face appears as the **single** re-split-marked
+original face, not as three fragments. (Same rule for §5.2's corner-cut /
+PATH / FAN strategies and §5.3: connecting edges and fragment faces are
+un-marked; only their rim midpoints are inner. The §5.2 **INNERVERT**
+strategy is the one exception among the non-grid quad patterns: its
+interior vert `c` is born by the same midpoint-insertion path of §3, so
+`c` **is** inner — but INNERVERT's connecting edges and fragment faces are
+still un-marked, exactly like the others. So INNERVERT's
+`geom_inner.out` is `{3 verts, 0 edges, 0 faces}`: the two rim midpoints
+`m01`, `m12` plus the inner vert `c` — all three of its `ΔV = +3` verts,
+and none of its `+5E / +2F` of edge/face geometry — cross-check the
+§5.2.2 table.)
 
 ### 5.2 Quad, two edges cut
 
@@ -753,6 +855,18 @@ centroid; its attributes are interpolated from the four corners (§7.2). The
 A/B scaffold for the `quad`-all-four-edges case pins this plus-split (1
 quad → 2×2 grid, +5 V, 4 faces) directly against the BMOP (§8).
 
+**Output-slot note (§1).** This grid fill is one of the two patterns that
+**does** mark its interior geometry inner: the inner vert(s) `c`, every
+interior connecting edge, and every new fragment **face** are stamped
+inner, so they all land in `geom_inner.out` (alongside the rim midpoints,
+which are inner for every pattern). One fragment keeps the original face's
+identity and is *not* re-stamped, so `geom_inner.out`'s face count is one
+short of the total fragment count; the missing face re-enters `geom.out`
+through the per-face re-split mark. For `cuts = N` the fill subdivides its
+plus-edges into the `(N+1) × (N+1)` lattice (§9.5.1) and marks **all** of
+that lattice's interior verts/edges/faces inner — see §1.1's `cuts = 2`
+worked counts.
+
 ---
 
 ## 6. Triangle re-split patterns (cuts = 1)
@@ -779,6 +893,11 @@ rim):
 
 The A/B scaffold for the `tri`-one-edge case pins the apex-connect split
 (1 tri → 2 tris) directly against the BMOP (§8).
+
+**Output-slot note (§1).** Like §5.1, this pattern marks **no** connecting
+edge or fragment face inner; only the rim midpoint `m01` is inner. The
+single re-split-marked original face is the face this re-split contributes
+to `geom.out`. (Same for the §6.2 two-edge corner cut.)
 
 ### 6.2 Triangle, two edges cut
 
@@ -876,6 +995,15 @@ the three midpoints). The A/B scaffold for the `tri`-all-three-edges case
 pins this 1-to-4 split (1 tri → 4 tris, +3 V, 9 edges) directly against the
 BMOP (§8).
 
+**Output-slot note (§1).** This is the second grid-style fill (with §5.4)
+that marks its interior geometry inner: the three connecting edges and the
+new fragment **faces** are stamped inner, so they enter `geom_inner.out`
+(the three rim midpoints are inner as always; there is no interior vert at
+`cuts = 1`). As in §5.4, one fragment keeps the original face's identity
+and is not re-stamped, so the missing face re-enters `geom.out` via the
+per-face re-split mark. For `cuts = N` the fill builds the triangular
+lattice (§9.5.2) and marks all its interior verts/edges/faces inner.
+
 ---
 
 ## 7. The generic fallback and attribute interpolation
@@ -889,6 +1017,14 @@ opposite midpoints where it can and connecting odd midpoints to the
 nearest corner otherwise. The result is topologically valid but its
 fragment count is configuration-dependent; §8 steers A/B fixtures to the
 dedicated-pattern shapes (tri / quad) to keep the comparison crisp.
+
+**Output-slot note (§1).** The specific **two-edge no-template fallback**
+(a face with exactly two cut edges that matched no dedicated pattern —
+e.g. an n-gon with two cuts) marks each connecting edge it lays down
+inner, so those edges enter `geom_inner.out`. This is the one non-grid
+path that inner-marks a connecting *edge*; it does not mark fragment faces
+inner. The broader generic connect for other cut counts marks nothing
+inner beyond the rim midpoints.
 
 ### 7.2 Attribute interpolation at the new verts
 
