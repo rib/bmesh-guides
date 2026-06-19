@@ -1833,12 +1833,31 @@ displacement needs the doubled 512.
 
 #### 9.2.3 The per-vert displacement
 
-For each inserted vert `v` — after §9.1/§9.4 placement has already set its
+The displacement routine runs **once per vert per cut edge**, and it is
+applied to **two distinct populations** (§9.2.3.3 pins which verts and the
+shared-endpoint rule):
+
+1. **Each inserted midpoint** of the cut edge (the common case below), and
+2. **both pre-existing endpoint verts** `v_a`, `v_b` of the cut edge — the
+   original corners are jittered too, not just the new midpoints.
+
+For each such vert `v` — after §9.1/§9.4 placement has already set its
 position `co` (the chord midpoint, the smoothed point, or the sphere point;
 see §9.2.6 for the ordering) — the displacement is built from a
 **turbulence noise** sample evaluated at the vert's offset, scaled
 position. Let the cut edge be `{v_a, v_b}` with current positions
 `co_a`, `co_b` and vertex normals `no_a`, `no_b`.
+
+> **Deferred write (load-bearing for the shared-endpoint rule, §9.2.3.3).**
+> The routine does **not** mutate `v.co` in place. It reads `v.co` (the
+> *pre-subdivide* position — for a midpoint, the §3/§9.1/§9.4 placement;
+> for an endpoint, its original position) to build the noise sample, and
+> writes the displaced result into a **scratch position store** keyed by
+> vert. Only after every cut edge has been processed is the scratch store
+> copied back into `v.co` for the whole mesh. So throughout phase one the
+> noise sample point reads the *unchanged* position, never a position a
+> previous edge already displaced — see §9.2.3.3 for why this makes the
+> shared-endpoint case an overwrite, not an accumulation.
 
 **1. Magnitude scale.** The displacement scales with the cut edge's
 *length*, so the jitter is proportional to local feature size (a short
@@ -2081,35 +2100,218 @@ deterministic float arithmetic — no remaining unspecified pieces — and a
 backend that reproduces them lands every inserted vert in the same `1e-5`
 position bucket as BMesh (the bit-exact tier of §9.2.5).
 
-**4. Displacement basis.** The three components are applied along an
-orthogonal frame derived from the **average of the two endpoint vertex
-normals**:
+**4. Displacement basis.** The three components are applied along a frame
+derived from the **average of the two endpoint vertex normals**. The frame
+is built by a fixed closed-form construction (§9.2.3.4), *not* by a
+least-aligned-axis cross-product:
 
 ```rust
 let normal = 0.5 * (no_a + no_b);            // NOT renormalised — see note
-let (base1, base2) = ortho_basis(normal);    // two UNIT vectors ⊥ normal
+let (base1, base2) = tangent_frame(normal);  // §9.2.3.4 — see length caveat
 
 co += normal * tvec[0];
 co += base1  * tvec[1] * (1.0 - along_normal);
 co += base2  * tvec[2] * (1.0 - along_normal);
 ```
 
-Two parity-critical subtleties in the basis:
+Three parity-critical subtleties in the basis:
 
 - **`normal` is the plain average of the two endpoint normals and is
   *not* renormalised.** Its length therefore feeds into the
   along-normal component's magnitude (`normal * tvec[0]`): where the two
   endpoint normals diverge, the average is shorter, so the normal-direction
-  jitter shrinks; where they agree, `|normal| = 1`. The two tangential
-  basis vectors `base1`, `base2`, by contrast, **are** unit vectors
-  (the `ortho_basis` construction normalises them regardless of
-  `normal`'s length). A backend that renormalises `normal` before
-  building the frame will diverge on the normal-direction component on any
-  non-flat edge. On a flat edge (`no_a == no_b`, both unit) `normal` is
-  already unit and the subtlety vanishes.
+  jitter shrinks; where they agree, `|normal| = 1`. A backend that
+  renormalises `normal` before building the frame will diverge on the
+  normal-direction component on any non-flat edge. On a flat edge
+  (`no_a == no_b`, both unit) `normal` is already unit and the subtlety
+  vanishes.
+- **The frame is not two unit vectors.** `base1` *is* a unit vector, but
+  `base2` has length `|normal|` (see §9.2.3.4 for the derivation), so on a
+  non-flat edge where `|normal| < 1` the third (`base2`) tangential
+  component is attenuated by `|normal|` exactly as the normal component is.
+  Only `base1`'s length is independent of `|normal|`. A backend that
+  unit-normalises `base2` (e.g. by building a Gram–Schmidt orthonormal
+  frame) will diverge on the `base2 · tvec[2]` term on any non-flat edge.
+  On a flat edge (`|normal| = 1`) all three vectors are unit and the
+  subtlety vanishes — which is why the flat-`Fixture::quad` scaffolds do
+  not exercise this caveat, but a folded fixture would.
 - **The two tangential components carry the `(1 - along_normal)` factor;
   the normal component does not.** This is what `along_normal` controls
-  (§9.2.4).
+  (§9.2.4). At `along_normal = 1` both tangential terms vanish regardless
+  of `base1` / `base2`, so the `along_normal = 1` arm is **immune** to the
+  basis construction — only the normal-direction term survives, and the
+  endpoint-displacement rule of §9.2.3.3 is what that arm pins.
+
+##### 9.2.3.3 Which verts get displaced (endpoints as well as midpoints)
+
+The displacement of §9.2.3 is applied to **every vert of every cut edge**,
+which is *two* populations, not one:
+
+1. **Each inserted midpoint** of the cut edge — the obvious case, displaced
+   as it is created (the noise sample reads the midpoint's freshly-placed
+   §3/§9.1/§9.4 position).
+2. **Both pre-existing endpoint verts** `v_a`, `v_b` of the cut edge — the
+   original corners the cut edge connects. After all of the edge's midpoints
+   are placed, the routine is invoked **once more on `v_a` and once more on
+   `v_b`**, jittering them too. An implementation that displaces only the
+   inserted midpoints (and leaves the original corners on their input
+   positions) diverges from BMesh on **every** displaced run, because the
+   shared corners move on the BMesh side.
+
+This is the leading parity detail for the `fractal` row: it is independent
+of `along_normal` and of the tangent basis, so even an `along_normal = 1`
+(normal-only) run — whose midpoint position can be made bit-exact on its
+own — still diverges if the endpoints are not displaced, because the corner
+verts pick up a normal-direction jitter the midpoint-only port omits.
+
+**The sampling convention for an endpoint.** When the routine runs on an
+endpoint `v` (either `v_a` or `v_b`), it samples exactly as for a midpoint,
+with these bindings:
+
+- **Vert position the noise reads (`co`):** the endpoint's *own* position
+  (`v.co`). The §9.2.3 step-2 sample point is `(v.co + fractal_offset) ·
+  10.0` — the endpoint's original coordinates, **not** the midpoint's. So
+  the two endpoints of a cut edge sample the noise field at two different
+  points (their own positions), generally yielding different `tvec`s, and an
+  endpoint's jitter is generally different from any of the edge's midpoints'.
+- **Magnitude scale (`fac`):** the **same** cut-edge length and `fractal`
+  the midpoints used — `fac = fractal · length(co_a − co_b)`, with `co_a`,
+  `co_b` the cut edge's two endpoint positions. An endpoint does **not** use
+  its own incident-edge lengths; it uses the length of the cut edge being
+  processed.
+- **Frame (`normal`, `base1`, `base2`):** the **same** average-normal frame
+  the midpoints used for this cut edge — `normal = 0.5 · (no_a + no_b)`,
+  then `tangent_frame(normal)` per §9.2.3.4. The endpoint does **not** use its
+  own vertex normal as the frame; it uses the cut edge's averaged-endpoint
+  normal, identical to the midpoint frame for that edge.
+- **`perc` / interpolation factor:** an endpoint is conceptually sampled at
+  the edge parameter it sits at — `v_a` at factor `0`, `v_b` at factor
+  `1.0` — but in the `fractal`-only configuration this factor is **inert**:
+  the §9.2.3 displacement does not read it at all (only the §9.1 smooth
+  branch does, via `perc`). So for a fractal-only run the `0` / `1.0`
+  endpoint factor changes nothing; it matters only when `smooth ≠ 0` is also
+  active (§9.2.6), where the endpoint's smoothed position would be its own
+  input position anyway (`perc = 0`/`1.0` ⇒ no off-chord smoothing of the
+  corner).
+
+**The shared-endpoint rule — overwrite, not accumulate.** A corner vert is
+typically an endpoint of *several* cut edges at once (e.g. every edge of a
+fully-cut quad shares its four corners with two cut edges each). The
+displacement is **not summed** across those edges. Because the routine
+writes to the deferred scratch store (the note in §9.2.3) and always reads
+the corner's *unchanged* input `v.co` for the noise sample, each cut edge
+that touches the corner **recomputes the corner's displaced position from
+scratch and overwrites the scratch slot**. The result is therefore the
+displacement contributed by the **last cut edge in the input edge list that
+is incident to that corner** — a single application, not a running sum.
+
+Two consequences an implementor must reproduce for bit parity:
+
+- The corner's noise `tvec` is **the same regardless of which edge wrote
+  it**, because the sample point `(v.co + fractal_offset)·10` depends only
+  on the corner's own unchanged position, which every incident edge sees
+  identically. What *does* vary per edge is the magnitude/frame: `fac` (the
+  edge length) and the `normal`/`base1`/`base2` frame (the edge's averaged
+  endpoint normal). So the surviving displacement is `tvec`-from-the-corner
+  scaled by the **last incident edge's** length and projected onto the
+  **last incident edge's** frame.
+- Consequently the **order of the input edge list is observable** at shared
+  corners whenever the incident cut edges differ in length or in averaged
+  normal. Two backends that present the cut edges in the same order land the
+  corner identically; a backend that reorders the edge set may land a shared
+  corner on a different (but equally valid) last-writer displacement. On a
+  flat, equal-length fixture (e.g. the axis-aligned unit `Fixture::quad`)
+  every incident edge has the same length and the same `+z` averaged normal,
+  so the last-writer ambiguity collapses and the corner is order-independent
+  — which is why the flat-quad scaffolds are stable regardless of edge
+  order. The order-sensitivity only surfaces on a fixture whose shared
+  corner joins cut edges of differing length or differing averaged normal.
+
+##### 9.2.3.4 The exact tangent basis (`tangent_frame`)
+
+The frame `(base1, base2)` of §9.2.3 step 4 is a fixed closed-form function
+of `normal` alone. It is **not** the "pick the least-aligned axis and take
+two right-handed cross products" recipe; getting it bit-exact is what makes
+the two `along_normal < 1` tangential components match cross-backend.
+
+The geometric construction has a closed form. Let `normal = (nx, ny, nz)`
+(the un-normalised averaged endpoint normal) and let
+`f = nx² + ny²` — the squared length of `normal`'s projection onto the
+**xy-plane** (only the x and y components, *not* the full 3-D length). When
+that projection is non-degenerate, the two tangents are:
+
+- **`base1 = (ny·d, −nx·d, 0)`**, with `d = 1 / √f`. This is the unit
+  in-plane perpendicular to the xy-projection (`z = 0`), the seed of the
+  frame.
+- **`base2 = (nx·nz·d, ny·nz·d, −√f)`**. This is `normal × base1` written
+  out and simplified; its length equals `|normal|`, **not** `1`.
+
+Equivalently, naming each geometric step:
+
+```rust
+fn tangent_frame(normal: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let (nx, ny, nz) = (normal[0], normal[1], normal[2]);
+    let xy_proj_sq = nx * nx + ny * ny;     // squared length of the xy-projection
+
+    if xy_proj_sq > f32::EPSILON {
+        let inv_xy_len = 1.0 / xy_proj_sq.sqrt();
+
+        // First tangent: the unit in-plane perpendicular to the projection.
+        let in_plane_perp = [ny * inv_xy_len, -nx * inv_xy_len, 0.0];
+
+        // Second tangent: the substituted closed form of `normal × base1`.
+        // Length is |normal| (not unit) — see the caveat below.
+        let lifted_perp = [
+            nx * nz * inv_xy_len,
+            ny * nz * inv_xy_len,
+            -xy_proj_sq.sqrt(),
+        ];
+
+        (in_plane_perp, lifted_perp)
+    } else {
+        // Projection vanishes: normal points (nearly) along ±z. Fall back to
+        // an axis-aligned pair, with base1's x-sign taken from nz.
+        let base1 = [if nz < 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0];
+        let base2 = [0.0, 1.0, 0.0];
+        (base1, base2)
+    }
+}
+```
+
+Pin every detail of this, in order:
+
+- **`xy_proj_sq` is the *xy-plane* squared length `nx² + ny²`**, never the
+  full `nx² + ny² + nz²`. The whole construction is a "rotate the in-plane
+  perpendicular up out of the xy-plane" trick anchored on the xy-projection;
+  using the 3-D length breaks both basis vectors.
+- **`d = 1 / √f`** — the reciprocal length of the xy-projection, used to
+  unit-normalise `base1` (and only `base1`).
+- **`base1 = (ny·d, −nx·d, 0)`** — the in-plane perpendicular to the
+  xy-projection, with `z = 0`, scaled to unit length. Its sign/handedness
+  is exactly this `(+ny, −nx)` ordering; the swapped/negated alternative
+  `(−ny, +nx)` is the opposite-handed frame and diverges.
+- **`base2 = (nx·nz·d, ny·nz·d, −√f)`** — the closed form of the cross
+  product `normal × base1`. Its length is `|normal|`, **not** `1` —
+  `base2` is unit *only* when `|normal| = 1` (a flat edge). This is the
+  §9.2.3-step-4 caveat: do not re-normalise `base2`.
+- **The degenerate branch** fires when the xy-projection all but vanishes
+  (`f ≤ f32::EPSILON`), i.e. `normal` points essentially along ±z. There
+  `base1 = (±1, 0, 0)` with the sign taken from `nz` (`−1` if `nz < 0`, else
+  `+1`), and `base2 = (0, 1, 0)`. A flat, z-facing fixture like the
+  axis-aligned `Fixture::quad` whose averaged normal is exactly `+z` lands
+  in this branch (`f = 0`): there `base1 = (1, 0, 0)`, `base2 = (0, 1, 0)`,
+  and `tvec[1]` slides the vert in `+x`, `tvec[2]` in `+y`. A backend that
+  takes a generic "least-aligned axis" cross product on a `+z` normal would
+  generally pick `+x` as the seed axis and produce a *different* in-plane
+  pair, diverging on the `along_normal < 1` tangential components even on the
+  flat quad.
+
+Because the construction is a deterministic function of `normal` alone, two
+backends that compute the same averaged `normal` (§9.2.3 step 4 reads the
+same un-renormalised average) produce the identical frame. On the flat quad both
+the `along_normal = 0` free-jitter and the `along_normal = 0.5` blend arms
+depend on this frame; only the `along_normal = 1` arm is frame-independent
+(§9.2.4).
 
 #### 9.2.4 `along_normal`: biasing the jitter onto the normal
 
@@ -2135,14 +2337,20 @@ when `fractal = 0` (no displacement at all).
 #### 9.2.5 A/B-pinning notes
 
 The displacement is, for a fixed `seed`, a **deterministic** function of
-each inserted vert's position, the edge length, the endpoint normals, and
-the three knobs — the RNG is consumed once up front (§9.2.1), never per
+each displaced vert's position, the cut-edge length, the endpoint normals,
+and the three knobs — the RNG is consumed once up front (§9.2.1), never per
 vert. So a fixed-`seed` `fractal` subdivide is **reproducible**: two runs
 of the *same* backend with the same `seed`, `fractal`, and `along_normal`
-land every inserted vert in the same position bucket. This is exactly what
-makes a self-test scaffold possible — running BMesh twice with a fixed seed
-yields two bucket-for-bucket-identical meshes, so the oracle-vs-stand-in
-assertion is meaningful even though the displacement is "random".
+land every displaced vert in the same position bucket. Recall (§9.2.3.3)
+that the displaced verts are **both** the inserted midpoints **and** the
+cut edge's two original endpoints — a bit-exact port must displace the
+corners too, or the canonical form diverges on the corner positions even
+when every midpoint matches. This reproducibility is what licenses a
+fixed-`seed` cross-backend *position* comparison: with the same `seed`,
+`fractal`, and `along_normal`, a bit-exact loopmesh port and BMesh must
+land every displaced vert in the same position bucket, so the
+loopmesh-vs-BMesh assertion is meaningful even though the displacement is
+"random".
 
 Cross-backend parity has two tiers:
 
@@ -2152,10 +2360,20 @@ Cross-backend parity has two tiers:
   §9.2.3 turbulence noise basis (16-octave improved-Perlin — the
   single-octave noise of §9.2.3.1 plus the octave summation of §9.2.3.2 —
   whose gradient permutation needs the *doubled* 512-entry form of that
-  same base, §9.2.2.1) to the float. This is achievable — it is pure
-  integer/float arithmetic with no platform dependence beyond IEEE-754 —
-  but it is the heaviest port in the operator. Only with bit-exact parity
-  can a loopmesh-vs-BMesh A/B test compare positions directly (the
+  same base, §9.2.2.1) to the float, **and** reproducing the two placement
+  details §9.2.3.3 / §9.2.3.4 pin: displacing the cut edge's two original
+  endpoints (not just the inserted midpoints) under the overwrite/last-writer
+  rule, and building the tangent frame by the exact closed-form
+  `tangent_frame` of §9.2.3.4 (xy-projection seed, `base1` unit / `base2`
+  length `|normal|`). This is achievable — it is pure integer/float
+  arithmetic with no platform dependence beyond IEEE-754 — but it is the
+  heaviest port in the operator. It also requires the **vertex normals to be
+  initialised** on both backends before the run: with un-initialised (zero)
+  normals the averaged `normal` is zero, the normal-direction component
+  `tvec[0]` vanishes, and the two sides agree only by *both* dropping that
+  term — a false match that breaks the moment one side initialises normals.
+  Only with bit-exact parity (and matched normal initialisation) can a
+  loopmesh-vs-BMesh A/B test compare positions directly (the
   position-bucketing canonical form at the `1e-5` quantum).
 - **Statistical parity** (substituting any decent hash + gradient noise)
   cannot be position-pinned against BMesh; such a backend would be A/B
@@ -2164,36 +2382,55 @@ Cross-backend parity has two tiers:
   constrains the displacement to the normal direction) rather than exact
   positions.
 
-The runnable self-test scaffolds in
-`bmesh-compat-tests/tests/op_subdivide_edges.rs` pin, on the flat
-`Fixture::quad` (the jitter is observable on flat geometry — the noise
+Four A/B tests in
+`bmesh-compat-tests/tests/op_subdivide_edges.rs` exercise the operator on the
+flat `Fixture::quad` (the jitter is observable on flat geometry — the noise
 displaces midpoints regardless of normals; only the normal-direction
-*magnitude* depends on the normals):
+*magnitude* depends on the normals). The flat axis-aligned quad is a
+deliberate simplification of two §9.2.3 subtleties: its `+z` averaged
+normal lands in the degenerate `tangent_frame` branch (§9.2.3.4), so the
+tangent frame is exactly `base1 = (1,0,0)`, `base2 = (0,1,0)`; and its four
+corners join only equal-length, equal-normal cut edges, so the
+shared-endpoint last-writer rule (§9.2.3.3) collapses to an
+order-independent single application. A folded or unequal-length fixture
+would exercise both subtleties.
 
+The loopmesh `fractal` path has now landed, so the four tests are real
+LoopMesh-vs-BMesh A/B tests rather than self-test scaffolds. One passes
+cross-backend; the other three are kept as **runnable `#[ignore]`d A/B
+tests** that exercise the live endpoint-displacement divergence
+(§9.2.3.3) on demand (`cargo test -- --ignored`):
+
+- `subdivide_edges_quad_fractal_zero_keeps_chord_midpoint` — the
+  `fractal = 0` contrast, **passing cross-backend**: with no displacement the
+  loopmesh and BMesh canonical forms match bucket-for-bucket.
 - `subdivide_edges_quad_fractal_displaces_midpoint` — the **displaced
-  position**. Cuts an edge with `fractal = 1.0`, `seed = 1`; asserts the
-  result is *not* equal to the `fractal = 0` core (the midpoint moved off
-  the chord) and that element counts are unchanged (the §9.2
-  topology-invariance contract). Paired with
-  `subdivide_edges_quad_fractal_zero_keeps_chord_midpoint`, the
-  `fractal = 0` contrast.
+  position** (`#[ignore]`d). Cuts an edge with `fractal = 1.0`, `seed = 1`;
+  asserts the result is *not* equal to the `fractal = 0` core (the midpoint
+  moved off the chord) and that element counts are unchanged (the §9.2
+  topology-invariance contract). It diverges cross-backend because loopmesh
+  does not yet displace the cut edge's two **endpoints** (§9.2.3.3) — the
+  inserted-midpoint position is bit-exact, but the corner verts differ.
 - `subdivide_edges_quad_fractal_seed_determinism` — the **reproducibility**
-  pin (§9.2.1): two runs with the *same* `seed = 1` land the midpoint in
-  the same bucket. This is the property that licenses the fixed-seed A/B.
+  pin (§9.2.1, `#[ignore]`d): structured as a bit-exact cross-backend
+  position comparison at a fixed seed. It is subject to the same
+  endpoint-displacement divergence; loopmesh's own same-seed reproducibility
+  is independently pinned by in-crate `--lib` tests and is not in question.
 - `subdivide_edges_quad_fractal_along_normal_constrains_displacement` —
-  the `along_normal` axis (§9.2.4): a run with `along_normal = 1.0` (normal
-  only) differs from a run with `along_normal = 0.0` (free 3-D) at the same
-  `seed`, both deterministic.
+  the `along_normal` axis (§9.2.4, `#[ignore]`d): a run with
+  `along_normal = 1.0` (normal only) differs from a run with
+  `along_normal = 0.0` (free 3-D). This arm is **frame-independent**
+  (§9.2.3.4) — at `along_normal = 1` the tangential terms vanish — so its
+  cross-backend divergence is driven *purely* by the §9.2.3.3 endpoint
+  displacement (the corners' normal-direction jitter), not by the tangent
+  basis; it is the cleanest isolation of the endpoint-displacement gap.
 
-Each scaffold's candidate side is a runnable STUB (the BMesh BMOP run a
-second time with the same fixed seed, standing in for the future
-`LoopMesh::subdivide_edges(.., fractal = .., seed = .., along_normal = ..)`
-call). It becomes a real cross-backend position A/B test the moment the
-loopmesh `fractal` path lands **and** that path reproduces BMesh's RNG +
-noise to the bit (the bit-exact tier above); a statistical-parity loopmesh
-implementation would instead swap the STUB for invariant assertions. The
-FFI hooks these scaffolds stand on are the `fractal`, `along_normal`, and
-`seed` parameters already threaded through the `subdivide_edges` shim.
+These three `#[ignore]`d tests run un-ignored and green the moment the
+loopmesh side adds the §9.2.3.3 endpoint displacement under the last-writer
+overwrite rule. The FFI hooks they stand on are the `fractal`,
+`along_normal`, and `seed` parameters already threaded through the
+`subdivide_edges` shim, with `bms_mesh_vert_normals_update` run before the
+BMOP so both backends see real `+z` normals.
 
 #### 9.2.6 Ordering with `smooth` and `use_sphere`
 
