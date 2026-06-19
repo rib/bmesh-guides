@@ -698,16 +698,22 @@ primitive invoked at this step.
 
 The new ring verts take **default-initialised** per-vertex customdata in the
 plain foundational case (no interpolation from `v` is specified for the bare
-chamfer; the placement is geometric only). The cap face and re-stitched faces
-inherit per-loop customdata from the original corner's loops at `v` by the
-standard corner-inheritance convention used when a corner is split (the
-loop-customdata interpolation hooks the splitting Euler operators expose,
+chamfer; the placement is geometric only). The **per-edge** customdata of the
+new edges is *not* default, however: each surviving (re-pointed) original edge
+keeps its own per-edge layers unchanged, and each freshly-minted chamfer / fill
+edge **inherits** the per-edge customdata of an original incident edge of `v` by
+the rule in **§6.5** (the chamfer edge inherits the owning edge of its leading
+ring-vert endpoint). The cap face and re-stitched faces inherit per-loop
+customdata from the original corner's loops at `v` by the standard
+corner-inheritance convention used when a corner is split (the loop-customdata
+interpolation hooks the splitting Euler operators expose,
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10). Faithful
 per-loop / per-vertex customdata interpolation across a real bevel (UVs flowing
-smoothly across the chamfer, the `mark_seam` / `mark_sharp` propagation) is part
-of the §8 stub surface; the foundational topology case pins the **shape and
-incidence**, with customdata identity as the natural follow-up axis once the
-canonical comparison captures it (§9).
+smoothly across the chamfer) and the `mark_seam` / `mark_sharp` flag propagation
+are part of the §8 stub surface; the per-edge-CD inheritance of the *new* edges
+is pinned by §6.5, and the foundational topology case otherwise pins the **shape
+and incidence**, with the remaining customdata-value axes as the natural
+follow-up once the canonical comparison captures them (§9).
 
 ---
 
@@ -904,7 +910,11 @@ re-pointed at both ends from `{a, b}` to `{r_a, r_b}`. Each corner's chamfer edg
 (`r_a'`–`r_a` and `r_b'`–`r_b`) is a fresh edge minted by that corner's §6.1
 re-stitch, exactly as in the isolated case; the surviving segment sits *between*
 the two chamfer edges and is the one piece of `f`'s `E`-side boundary that is
-shared geometry rather than newly minted.
+shared geometry rather than newly minted. The surviving segment keeps `E`'s
+per-edge customdata because it *is* `E` re-pointed; each fresh chamfer edge takes
+its per-edge customdata by inheritance from an original incident edge, per §6.5
+(the chamfer edge `r_a'`–`r_a` inherits the owning edge of its leading endpoint
+`r_a'`, and so on).
 
 When `f` is the *only* face straddling `E` from the relevant side, this is the
 whole story. When `E` is an interior (manifold) edge with two incident faces,
@@ -950,6 +960,112 @@ each corner's cap over its own ring only (§6.4.4); and, if the offset clamped t
 the collision point, accept `r_a` and `r_b` as a coincident pair joined by a
 zero-length `E` (§6.4.2)** — no merge, no connecting face, no recomputation of
 either corner from the other's chamfer.
+
+### 6.5 Per-edge customdata on the new edges (single-segment vertex bevel)
+
+§6.1–§6.4 specify *which* new edges appear and how they re-link. This subsection
+specifies **what per-edge customdata each freshly-minted edge carries**, for the
+single-segment vertex bevel. It is the rule that distinguishes "the chamfer edge
+exists" from "the chamfer edge holds the right per-edge attributes" — the second
+half of the parity contract once the canonical comparison captures per-edge
+layers ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md), and §9's customdata
+axis).
+
+Two kinds of edge come out of a vertex bevel, and they get their per-edge
+customdata two different ways:
+
+1. **Surviving (re-pointed) original edges.** Each original incident edge `e_i`
+   of `v` is **not** destroyed — it is re-pointed at its `v` end onto its ring
+   vert `r_i` (§6.3; for a shared edge, re-pointed at *both* ends onto `r_a` and
+   `r_b`, §6.4.3). A re-pointed edge keeps its identity, so it keeps its per-edge
+   customdata **unchanged** — there is nothing to copy, the same edge record
+   carries the same layer values from before the bevel to after. This is the
+   §6.4.3 surviving-segment rule generalised to *every* incident edge: the
+   shared edge `E` keeps its CD because it is the same edge re-pointed, and so
+   does every single-beveled-endpoint incident edge.
+
+2. **Freshly-minted chamfer / fill edges.** The new edges are the ring/chamfer
+   edges `(r_i, r_(i+1))` that close each cut corner (§6.1) and bound the cap
+   (§5.1). These edges did not exist before the bevel, so they have no prior
+   value to keep — their per-edge customdata is **inherited from an original
+   incident edge of `v`** by the rule below. Defaulting them to zero (rather
+   than inheriting) is exactly the divergence the canonical CD comparison
+   catches.
+
+#### 6.5.1 The inheritance rule for chamfer / fill edges
+
+Each chamfer edge is created while a re-stitched incident face is rebuilt
+(§6.1): cutting face `f_i`'s `v` corner into the pair `r_i, r_(i+1)` mints the
+edge `(r_i, r_(i+1))` between them, and the cap then adopts that same edge
+(§5.1, share-don't-duplicate). The inheritance rule is stated against that
+rebuild, because the rebuild is where the new edge first appears and where its
+source is unambiguous.
+
+When a beveled corner is cut out of face `f`, walk `f`'s **rebuilt boundary** in
+the face's own winding order. Every new boundary vertex the corner contributes —
+each ring vert `r_i` — is emitted *while the walk is traversing one specific
+original incident edge of `v`*: the edge `e_i` of `f` whose `v`-corner that ring
+vert replaces. Record, alongside each emitted boundary vertex, **the original
+incident edge it was emitted under** (its *owning edge*). Then:
+
+> **A freshly-minted edge between two consecutive rebuilt-boundary vertices
+> inherits its per-edge customdata from the owning edge of its _first_ endpoint
+> in the walk order.**
+
+Concretely, for the single-segment cap, each chamfer edge runs between `r_i` and
+`r_(i+1)`; its first endpoint in the face-walk is `r_i`, whose owning edge is
+the original edge `e_i`. So:
+
+> **The chamfer edge `(r_i, r_(i+1))` inherits the per-edge customdata of the
+> original incident edge `e_i`** — the edge of `v` whose ring vert is the
+> chamfer edge's *leading* endpoint in the re-stitched face's boundary order.
+
+The "first endpoint in the walk order" qualifier is what makes the rule
+deterministic: a chamfer edge has two ring-vert endpoints, `r_i` and `r_(i+1)`,
+owned by two *different* original edges `e_i` and `e_(i+1)`, and the rule picks
+the **leading** one (`e_i`) as the source. Implemented as a re-stitch that
+records a parallel `(boundary_vertex, owning_edge)` list and, after the face is
+rebuilt, copies `owning_edge[k]`'s per-edge layers onto the new edge leaving
+`boundary_vertex[k]`, this is a single pass with no geometry of its own.
+
+The same rule covers the **cap** edges without a separate step, because the cap
+*adopts* the chamfer edges the re-stitch already built (§5.1): the cap mints no
+new ring edge of its own on an interior fan, so every cap edge already carries
+the CD the re-stitch assigned it. The only edge a cap could mint itself is the
+open-fan closing edge (§6.2), which on a boundary corner has no incident face to
+build it; that case has no second face to inherit from and takes a default.
+
+#### 6.5.2 Why the rule reproduces the A/B observation
+
+The discriminating A/B case (§9's customdata axis) bevels the two adjacent cube
+corners `0` and `1`, having tagged each cube edge with a distinct per-edge value
+and the shared edge `{0,1}` with a marker value. After the bevel, the chamfer
+edges of corner `0`'s fill and corner `1`'s fill each carry the value of the
+original edge whose ring vert leads them. The chamfer edge whose leading ring
+vert is the ring vert of the shared edge `{0,1}` therefore inherits `{0,1}`'s
+marker value — observably, the corner-fill edge "next to where `{0,1}` entered
+the corner" picks up `{0,1}`'s per-edge customdata, on *both* corner fills (once
+per corner, since `{0,1}` contributes a ring vert to each). A default-fill
+implementation instead leaves those chamfer edges at zero, which the
+layer-capturing canonical comparison flags as a per-edge divergence at
+otherwise-identical topology and position. Reproducing the inheritance — copy
+the leading endpoint's owning-edge CD onto each minted chamfer edge — is exactly
+what closes that gap.
+
+#### 6.5.3 Scope
+
+This rule is the per-edge customdata story for the **single-segment** vertex
+bevel only. It does **not** cover: per-loop / per-face customdata interpolation
+across the chamfer (the loop-data interpolation hooks of
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10, still part of
+the §8 surface); the multi-segment vmesh edges (where one chamfer edge becomes a
+run of profile edges and the owning-edge association is per-segment, §8); the
+edge-bevel strip edges (§7, whose own per-edge inheritance is the §7.3 analogue
+noted there); or the seam / sharp **flag** propagation (`mark_seam` /
+`mark_sharp`, §8), which is a *contiguity-aware* variant of this copy — the same
+owning-edge source, but with the flag suppressed where it would not be
+continuous around the rebuilt face. The bare per-edge-CD copy here is the
+foundational case those build on.
 
 ---
 
@@ -1565,11 +1681,15 @@ input mesh and `offset`, the post-operator meshes are **isomorphic per
   §4 slide; two implementations agree if each ring vert lands in the same
   quantised position bucket ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)),
   so a wrong slide distance or direction is observable as a position divergence.
-- **Sub-element customdata identity.** Per-loop / per-vertex customdata on the
-  new geometry follows the §5.2 inheritance. The topology-only canonical form
-  pins shape and incidence; the customdata-value axis is the natural follow-up
-  once the canonical comparison captures it (cf. the canonical-form note in
-  [`JOIN_TRIANGLES.md`](JOIN_TRIANGLES.md) §8 and
+- **Sub-element customdata identity.** Per-edge customdata on the new edges
+  follows the §6.5 inheritance: surviving (re-pointed) edges keep their own
+  layers, and each freshly-minted chamfer / fill edge inherits the per-edge
+  customdata of the original incident edge owning its leading ring-vert endpoint
+  (§6.5.1). The layer-capturing canonical form pins this per-edge axis (the
+  customdata divergence below is observable only with it). Per-loop / per-vertex
+  customdata on the new geometry follows the §5.2 inheritance and remains the
+  natural follow-up once the canonical comparison captures those layers too (cf.
+  the canonical-form note in [`JOIN_TRIANGLES.md`](JOIN_TRIANGLES.md) §8 and
   [`CREATE_VERT.md`](CREATE_VERT.md) §5.1).
 
 Strong A/B cases for the foundational case (building on
@@ -1629,6 +1749,23 @@ Strong A/B cases for the foundational case (building on
   reproduce the unclamped geometry. (At a *single* beveled vertex the clamp
   reduces to the §4.1 edge-length guard and only bites at `offset ≥ L`, so the
   meaningful contrast needs the shared-edge pair, §4.4.3.)
+
+- **Per-edge customdata inheritance on the new edges (§6.5).** Tag every cube
+  edge with a distinct per-edge value (a Float3 `tint`, the shared edge `{0,1}`
+  with a marker value) and bevel the two adjacent corners `0` and `1` in one
+  call (the §6.4 adjacent surgery, `clamp_overlap = true`, modest `offset`).
+  Compare the **layer-capturing** canonical form. The surviving shared edge `E`
+  keeps `{0,1}`'s value (it is `{0,1}` re-pointed, §6.4.3); every re-pointed
+  corner-adjacent edge keeps its own value (§6.5 item 1); and each freshly-minted
+  corner-fill chamfer edge inherits the owning edge of its leading ring-vert
+  endpoint (§6.5.1) — so the chamfer edges next to where `{0,1}` entered each
+  corner pick up `{0,1}`'s marker value. A default-fill implementation instead
+  zeroes those chamfer edges, which the per-edge canonical axis flags at
+  otherwise-identical topology and position (§6.5.2). This is the pin that
+  catches an implementation that mints the chamfer edges fresh without inheriting
+  their per-edge customdata. (Topology + position are identical between an
+  inheriting and a non-inheriting implementation, so this pin **requires** the
+  layer-capturing canonical form — a topology-only form passes both.)
 
 - **Foundational edge bevel: one isolated single-segment edge (§7).** Bevel a
   single manifold cube edge (`affect = EDGES`, `segments = 1`, `offset_type =
