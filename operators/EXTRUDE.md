@@ -55,7 +55,7 @@ and faces — and a small bag of booleans that fine-tune what comes out:
 | `geom` | mixed element set | The selection. Verts, edges, and faces may all appear; the operator routes each by its kind. A face in `geom` implies its edges and verts are also part of the input (see §2.1). |
 | `edges_exclude` | edge → empty map | Edges in this set will *not* get a side wall built between original and duplicate, and (when wire) any wire boundary edge in the set is also killed outright. Useful to suppress walls on particular seams of the input. |
 | `use_keep_orig` | bool | If set, leave the original interior in place — both the original and the duplicate exist after the operator, sharing the same boundary side walls. If clear (the default), the original interior is deleted so only the duplicate remains, sharing walls with the surround — **but only when the input has a surround face on some edge.** A surround-free input (an isolated face, or a closed shell) leaves the originals in place even with this flag clear, because the deletion pass is gated on the presence of a surround (§3.2.1). |
-| `use_normal_flip` | bool | Reverse the side wall winding. The default winding is chosen so that walls' outward face normals point away from the duplicated face (see §5.2); flipping inverts that choice. |
+| `use_normal_flip` | bool | Reverse the side wall winding. The default winding is chosen so that walls' outward face normals point away from the duplicated face (see §4.2); flipping inverts that choice. |
 | `use_normal_from_adjacent` | bool | Take side-wall winding cues from the *surrounding* (un-extruded) face's loop direction rather than the duplicated face's. Used when chaining extrudes (e.g. spin) so successive iterations' side walls stay consistent. |
 | `use_dissolve_ortho_edges` | bool | After building the walls, dissolve any boundary wall whose surviving surround face is roughly *perpendicular* to the average lift normal of the extruded region — an "orthogonal edge" wall — absorbing it into that surround. Geared at the extrude-manifold gesture (lifting a face whose neighbours stand at right angles, e.g. the top of a box) where the operator would otherwise leave a thin sliver wall on each already-perpendicular side. The gate reads cached face normals; see §7.1–§7.2 for the exact predicate and the normal-validity precondition. |
 | `use_select_history` | bool | Carry the editor's selection history across the extrude: where the history names an element that's been extruded, rewrite the entry to name the duplicate. Pure bookkeeping; topology is unaffected. |
@@ -1134,10 +1134,11 @@ collapse to:
 3. **Build walls around each loop.** Walk the original face's loop cycle
    and the duplicate's loop cycle in lockstep. For each pair of adjacent
    loops `l_org` and `l_new`, build a four-vert wall spanning the source
-   edge to the duplicate edge. Loop customdata on the wall is copied
-   four-way from the original loop and its successor (per the same
-   near/far pattern as §4.3 but with the original face's loops as the
-   source rather than a surround face's).
+   edge to the duplicate edge, using a **single, fixed vertex order**
+   (§9.1). Loop customdata on the wall is copied four-way from the
+   original loop and its successor (per the same near/far pattern as §4.3
+   but with the original face's loops as the source rather than a
+   surround face's).
 4. **Kill the original face.** Run the delete sub-operator restricted to
    `DEL_ONLYFACES` so the edges and verts of the original face survive
    — they are needed as the bottom of the walls.
@@ -1149,8 +1150,58 @@ two co-located faces, which the operator doesn't expose), no
 winding from — the original face *is* the context), and no ortho-edge
 dissolve.
 
-`use_normal_flip` is supported and flips each wall's winding the same way
-§4.2 describes.
+### 9.1 `use_normal_flip` is accepted but has no effect
+
+This is the load-bearing detail of the discrete variant, and the one
+that most easily diverges from region extrude: **the discrete operator
+accepts a `use_normal_flip` parameter but never acts on it.** The flag
+is part of the operator's input signature (so a caller can pass it
+without error), yet the discrete code path neither branches on it nor
+reads it. Setting `use_normal_flip = true` produces **identical output** to
+`use_normal_flip = false`: same cap winding, same wall winding, same
+loop-data placement.
+
+Concretely, neither of the two pieces the flag could affect is touched:
+
+- **The duplicate cap face is *never* reversed.** The cap is a direct
+  copy of the original face, made with the face-copy helper (§9 step 2),
+  which preserves the original's loop order exactly. There is no
+  conditional normal-flip of the cap anywhere in the discrete path —
+  not under `use_normal_flip`, not under any other condition. The cap
+  always carries the original face's winding.
+- **Each wall ring uses one fixed vertex order, independent of the
+  flag.** For each original-edge / duplicate-edge pair the wall quad is
+  always wound the same way: start at the *successor* corner on the
+  original edge, cross up to the successor corner on the duplicate edge,
+  come back along the duplicate edge to its first corner, and drop back
+  down to the original's first corner. There is no second branch: unlike region
+  extrude's `wall_winding_vert_order` (§5), the discrete path computes
+  no `edge_normal_flip`, performs no XOR against `use_normal_flip`, and
+  has no alternate ordering to fall into. Every wall is built with the
+  ordering above regardless of the flag's value.
+
+This is the deliberate contrast with **region** extrude (§5) and
+**edge-only** extrude (§10), both of which *do* honour `use_normal_flip`
+by XOR-ing it into the wall winding decision. The discrete variant is the
+lone outlier: among the four extrude shapes it is the only one whose wall
+construction ignores the flag, and it is the only one that produces a cap
+by straight copy with no orientation choice at all.
+
+The practical consequence for an implementation matching this operator:
+**do not flip the discrete walls (or the discrete cap) on
+`use_normal_flip`.** A discrete extrude that reverses its wall ring (or
+its cap) when the flag is set will produce a shell that is *not*
+orientation-isomorphic to this operator's output, because this operator
+leaves both unchanged. If the goal is parity, the flag must be a no-op
+in the discrete path: read it (or accept it) but make no winding
+decision from it. The winding-sensitive equivalence to assert is the
+simplest one possible — that the flag-on and flag-off discrete results
+are *identical to each other*, since this operator builds the same
+topology and the same winding either way. Note this is a different
+convention from region extrude: the discrete fixed order above is its
+own thing, not a recomputation of the region rule (§5), so the discrete
+walls need not match the unflipped region walls vertex-for-vertex even
+though both are "the unflipped case".
 
 The result is that each input face rises off the surface *individually* —
 two adjacent input faces produce *two* extrusions, with walls between
