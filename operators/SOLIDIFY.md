@@ -239,17 +239,30 @@ Two distinct fallbacks exist and must not be confused:
      stored normal is the negation of the wing they pair with.** Each
      per-corner contribution is `stored_face_normal · corner_angle`, summed
      over the duplicate vertex's incident faces, then normalised. The
-     *corner angle* is measured from vertex positions (so it is well-defined
-     even on a wall that is still a zero-area quad at this pre-offset moment),
-     but the *direction* of each contribution is the face's **stored** normal,
-     **not** a freshly recomputed geometric one. This matters because:
+     *corner angle* is measured from vertex positions, but the *direction*
+     of each contribution is the face's **stored** normal, **not** a freshly
+     recomputed geometric one. The wall's stored normal is the one it
+     inherited at construction time from the kept-original wing across its
+     base edge ([`EXTRUDE.md`](EXTRUDE.md) §4.7); the wall has no geometric
+     normal of its own (it is a zero-area quad at this pre-offset moment).
+     The corner-angle measurement on such a degenerate wall is itself
+     special — see §7.4 for the exact degenerate-edge rule (a zero-length
+     corner edge contributes a fixed `π/2`). This stored-normal sourcing
+     matters because:
 
      - A side wall is created as a fresh quad with no geometric normal of its
        own; instead it **inherits its stored normal from the kept-original
-       face across its base (rim) edge**. The kept originals were flipped in
-       phase 1 and flipped *back* by extrude's kept-original handling (§6.1),
-       so they sit at their *original* winding — the wall therefore carries the
-       *original* (un-flipped) face normal of the wing it borders.
+       face across its base (rim) edge** — the verbatim cached-normal copy
+       documented at [`EXTRUDE.md`](EXTRUDE.md) §4.7. The copy happens *as the
+       wall is built*, and extrude's kept-original flip (§6.1) runs only
+       *after* every wall is built. So at copy time the source kept-original
+       face is still at its **input winding** with its **input (un-flipped)
+       normal** `+n_i`, and that `+n_i` is what lands in the wall's cache. The
+       flip that follows negates the *kept original's own* stored normal
+       (`+n_i → −n_i`) but does **not** revisit the already-built wall — so the
+       wall stays frozen at the un-flipped `+n_i` while the kept original
+       beside it ends up at `−n_i` (see [`EXTRUDE.md`](EXTRUDE.md) §4.7 for the
+       full derivation of why the wall keeps the pre-flip value).
      - The matching **duplicate** wing inherits the *phase-1-flipped* winding
        (extrude never re-flips the duplicate; §5.4, §6.1), so its stored normal
        is the **negation** of that same original wing normal.
@@ -263,17 +276,32 @@ Two distinct fallbacks exist and must not be confused:
      meaningful geometric normal of their own — only the inherited stored one).
 
    - **The normalised sum can be zero, and then the vertex does not move.**
-     When the (wing, wall) opposite-normal pairs carry equal corner-angle
-     weights — which a *symmetric* fan guarantees, since every corner at the
-     spine is the same angle — the weighted sum cancels to the zero vector.
-     The fallback normal is then zero, and the thickness pass (§5.3) displaces
-     the vertex along a zero direction: it stays put, **coincident with the
-     kept shell, receiving no offset at all**. This is not a special-cased
-     guard; it is the ordinary consequence of multiplying `thickness` by a zero
-     normal. A non-manifold vertex therefore offsets *only* when the wing/wall
-     weights do **not** balance — which an asymmetric fan produces (unequal
-     corner angles and non-mirror geometry leave a residual) and a symmetric
-     one does not. See §7.4 for the worked T-junction case.
+     For a spine vertex, every (duplicate wing, paired wall) pair carries
+     exactly-opposite stored normals (`−n_i` and `+n_i`) under *equal*
+     corner-angle weights — and at a spine vertex those weights are **all
+     `π/2`** (§7.4 explains why: the spine edge and the degenerate wall base
+     edge each force a right-angle corner). So the *exact* sum cancels to the
+     zero vector at the spine. The fallback normal is then (mathematically)
+     zero, and the thickness pass (§5.3) displaces the vertex along a zero
+     direction: it stays put, **coincident with the kept shell, receiving no
+     offset at all**. This is not a special-cased guard; it is the ordinary
+     consequence of multiplying `thickness` by a zero normal.
+
+     The subtle part — and the thing the earlier description got wrong — is
+     that **an asymmetric fan does *not* offset because of unequal weights.**
+     The weights are equal (`π/2`) on a symmetric *and* an asymmetric fan
+     alike, and the (wing, wall) pairs cancel exactly in both. What differs
+     is purely **floating-point round-off** of the accumulation: a symmetric
+     fan's contributions are axis-aligned unit vectors whose `f32` sum is
+     *bit-exactly* zero (so the normalise hits its zero-guard and the vertex
+     does not move), whereas an asymmetric fan's contributions have
+     non-dyadic components whose `f32` sum leaves a tiny non-zero residual
+     (a few ULPs) that is still **above** the normalise routine's
+     lower-magnitude cutoff — so it normalises to a unit vector pointing in
+     a round-off-determined direction, and the vertex offsets along it. The
+     residual is *not* a geometric signal; it is the order-dependent
+     rounding of a sum that is zero in exact arithmetic. See §7.4 for the
+     worked numbers on both fixtures.
 2. **Flat region vertex whose estimate cancelled to zero** → the normal of an
    arbitrary single marked face incident to the vertex. This handles the
    exceptional totally-flat patch where the angle-weighted sum vanishes; any
@@ -536,8 +564,10 @@ therefore holds **three duplicate wings** and **three walls**:
 | wall on `{0,4}` | `+z` | kept wing 1 ⇒ `+n1` |
 | wall on `{0,6}` | `+x` | kept wing 2 ⇒ `+n2` |
 
-Every corner at the spine is a right angle, so all six contributions take the
-same corner-angle weight (call it `w`). The accumulated normal is
+Every corner at the spine is a right angle — the duplicate wings because the
+spine is perpendicular to their reaches, the walls because their base edge is
+degenerate (the degenerate-edge rule below) — so all six contributions take
+the same corner-angle weight `w = π/2`. The accumulated normal is
 
 ```
 w·(−z) + w·(−z) + w·(−x)        ← three duplicate wings
@@ -545,14 +575,18 @@ w·(−z) + w·(−z) + w·(−x)        ← three duplicate wings
 = w·(0, 0, 0) = 0
 ```
 
-The wings and their paired walls annihilate term by term. The normalised
-result is the **zero vector**, so `0'` (and likewise `1'`) offsets by
-`thickness · 0 = 0`: **both duplicate spine verts land exactly on the kept
-spine**, at `(0,0,0)` and `(0,1,0)`. Every *other* duplicate vert (the wing
-corners away from the spine) offsets normally — e.g. wing-0's corners move to
-`z = −thickness`. So a symmetric region T-junction solidifies with a
-fully-offset duplicate shell *except* at its non-manifold spine, which pins to
-the original.
+The wings and their paired walls annihilate term by term. Here the
+contributions are axis-aligned unit vectors, so the cancellation is **exact
+even in single precision** — the `f32` sum is bit-exactly zero. The normalise
+therefore hits its zero-guard and returns the **zero vector**, so `0'` (and
+likewise `1'`) offsets by `thickness · 0 = 0`: **both duplicate spine verts
+land exactly on the kept spine**, at `(0,0,0)` and `(0,1,0)`. Every *other*
+duplicate vert (the wing corners away from the spine) offsets normally — e.g.
+wing-0's corners move to `z = −thickness`. So a symmetric region T-junction
+solidifies with a fully-offset duplicate shell *except* at its non-manifold
+spine, which pins to the original. (Contrast the asymmetric fan below, where
+the *same* exact-zero sum carries a non-zero `f32` residual and the spine
+*does* offset — the difference is purely round-off, not weighting.)
 
 Note carefully what does the cancelling: it is **wing-against-its-own-wall**,
 not wing-against-wing. The two coplanar wings (0 and 1) carry the *same* stored
@@ -561,24 +595,141 @@ recomputes the walls' degenerate geometric normal as zero) sums the three wings
 alone to `w·(−2z − x)` — a *non-zero* `(−0.447, 0, −0.894)` — and offsets the
 spine wrongly. The walls' inherited stored normals are mandatory.
 
-This is **not** a blanket "non-manifold verts never move" rule. The very same
-fallback over an **asymmetric** non-manifold fan — wings at irregular angles
-and reaches, no mirror symmetry — breaks the per-pair balance: the corner
-angle a duplicate wing subtends at the spine no longer equals the corner angle
-its paired wall subtends, so the equal-and-opposite stored normals no longer
-carry equal weights and a residual survives. The duplicate spine vert *does*
-then offset along that residual (often by a large, geometrically unremarkable
-amount, since the plain normal is not the thickness-preserving smoothed
-estimate). The zero-offset outcome is specific to the symmetric weight
-cancellation, not to non-manifoldness as such. An implementation must therefore
-reproduce the *accumulation* — over the post-extrude incident faces, **using
-each face's stored normal** (duplicate wings carry the flipped winding's
-normal; walls carry the kept-neighbour's un-flipped normal), angle-weighted by
-the position-measured corner angle, then normalise — and let the offset fall
-out of it, including the zero-length degenerate case. Hard-coding either "no
-offset" or "always offset along the freshly-recomputed input-vertex normal"
-will diverge: the latter is exactly the falsified mechanism that sums the wings
-alone and misses the walls.
+#### The degenerate-wall corner-angle rule
+
+The corner angle a face subtends at the duplicate spine vertex is measured
+from vertex positions: for the face's loop at that vertex, take the two
+incident face edges — the edge *into* the vertex (from the previous corner)
+and the edge *out of* it (to the next corner) — normalise each, and take the
+angle between them (specifically `acos(−dot(in, out))`, i.e. the interior
+wedge angle). The load-bearing case is when one of those two edges is
+**zero-length**:
+
+- The relevant normalisation routine maps a zero-length (sub-threshold)
+  vector to the **zero vector** rather than failing. With one corner edge
+  normalised to zero, `dot(in, out) = 0`, so the corner angle is
+  `acos(0) = π/2` — a fixed right angle, independent of the other edge's
+  direction.
+
+At the duplicate spine vertex this fires for **every** incident face, which
+is why all the corner weights there are `π/2`:
+
+- A **wall**'s base (rim) edge runs between the kept spine vertex and the
+  duplicate spine vertex. At offset-computation time the duplicate has not
+  moved yet, so those two endpoints are **coincident** — the base edge is
+  zero-length. That base edge is one of the wall's two corner edges at the
+  duplicate spine vertex, so the wall's corner angle there is `π/2` by the
+  rule above. (The wall's *other* corner edge — the freshly-built vertical
+  to the duplicate rim vertex — is non-degenerate, but it does not matter:
+  one zero edge already pins the angle to `π/2`.)
+- A **duplicate wing**'s two corner edges at the spine vertex are the
+  (non-degenerate) duplicate **spine edge** and a (non-degenerate) **reach
+  edge** to a duplicate rim vertex. For the canonical T-junction fixtures
+  these two are perpendicular — the reach edges lie in the plane normal to
+  the spine — so the wing corner is `π/2` as well. (This second `π/2` is a
+  property of the *fixture* geometry, not of the operator; what the operator
+  guarantees universally is only the wall's degenerate-base `π/2`.)
+
+So at the spine the weights are uniformly `π/2`, the (duplicate wing, wall)
+stored-normal pairs are exactly opposite, and the *exact* weighted sum is
+zero — on the symmetric fixture **and** on the asymmetric one. The corner
+angles are **equal**, not unequal; the earlier "unequal wing-vs-wall corner
+angles leave a residual" reading is **false** and was falsified directly
+against the BMesh oracle (it reports `π/2` for all twelve spine-corner
+contributions on the asymmetric fan).
+
+#### Why an asymmetric fan still offsets — it is float round-off
+
+If the exact sum is zero on both fixtures, why does only the asymmetric one
+offset? Because the accumulation is done in single precision and the
+*residual* of the cancelling sum differs:
+
+- The **symmetric** fixture's six spine contributions are axis-aligned unit
+  vectors (`±x`, `±z`) scaled by `π/2`. Their `f32` sum is **bit-exactly
+  zero**, so the normalise step hits its lower-magnitude guard and returns a
+  zero normal ⇒ `thickness · 0` ⇒ the spine pins to the kept shell.
+- The **asymmetric** fixture's contributions carry non-dyadic components
+  (e.g. `0.5547…`, `0.8321…`), so their `f32` products and partial sums do
+  **not** cancel bit-exactly; an order-dependent residual on the order of a
+  few ULPs (`~1e-7`) survives. That residual is far **above** the normalise
+  routine's lower cutoff (`~1e-35`), so it normalises to a full-length unit
+  vector — and the spine vertex offsets along that round-off direction.
+
+This is a genuine, reproducible behaviour of the reference operator, not a
+bug to be cleaned up: matching it requires reproducing the **same exact
+accumulation** — the same per-face stored normals, the same `π/2` weights,
+summed so the cancellation is exact where it is exact — and then letting the
+single-precision normalise do what it does. An implementation that produces a
+*different* round-off residual (a different summation order, or double
+precision) will normalise to a *different* unit direction and diverge from
+BMesh even though both are "correct" to within machine epsilon of zero. The
+direction is not geometrically meaningful, but the parity gate compares
+positions, so the residual direction must match.
+
+##### Worked numbers on `tjunction_three_quads_asymmetric`
+
+Take the asymmetric fixture (spine `0 = (0,0,0)` → `1 = (0,1,0)`; wing 0 to
+`2,3 = (1, ·, 0)`; wing 1 to `4,5 = (−0.6, ·, 0.4)`; wing 2 to
+`6,7 = (0.3, ·, 0.9)`). The input wing face normals are
+
+```
+n0 = (0, 0, 1)                       wing 0
+n1 = (0.5547, 0, 0.8321)             wing 1
+n2 = (0.9487, 0, −0.3162)            wing 2
+```
+
+At the duplicate of spine vertex `0`, the six incident faces and their
+**stored** normals at accumulation time are the three duplicate wings
+(flipped winding ⇒ `−n_i`) and the three walls (kept-neighbour inheritance,
+[`EXTRUDE.md`](EXTRUDE.md) §4.7 ⇒ `+n_i`):
+
+| Face | Stored normal | Corner angle |
+|---|---|---|
+| dup wing 0 | `−n0 = (0,0,−1)` | `π/2` (spine ⟂ reach) |
+| dup wing 1 | `−n1 = (−0.5547,0,−0.8321)` | `π/2` |
+| dup wing 2 | `−n2 = (−0.9487,0,0.3162)` | `π/2` |
+| wall on `{0,2}` | `+n0 = (0,0,1)` | `π/2` (degenerate base edge) |
+| wall on `{0,4}` | `+n1 = (0.5547,0,0.8321)` | `π/2` (degenerate base edge) |
+| wall on `{0,6}` | `+n2 = (0.9487,0,−0.3162)` | `π/2` (degenerate base edge) |
+
+The exact sum is `(π/2)·[(−n0+n0) + (−n1+n1) + (−n2+n2)] = 0`. In `f32`,
+accumulated in the disk-walk order, the residual lands at `~(6e-8, 0, 0)` —
+one ULP of `x` — which the single-precision normalise blows up to the **unit
+normal `(1, 0, 0)`**. With `thickness = 0.5` and the §5 shell-factor mean (the
+weighted `1/|dot(n_v, n_f)|` over the same six faces) the duplicate of vertex
+`0` lands at `(0.6428, 0, 0)`. The duplicate of vertex `1`, whose disk has a
+different stored-normal multiset and disk order, accumulates to a residual
+that normalises to `(0.7071, 0, −0.7071)` and lands at `(0.8994, 1, −0.8994)`.
+Both reproduce the recorded BMesh oracle (`[0.643, 0, 0]` and
+`[0.899, 1, −0.899]`); negating the thickness mirrors both to
+`(−0.6428, 0, 0)` and `(−0.8994, 1, 0.8994)`, also matching the oracle. These
+targets were read back from the live `solidify` BMOP on this exact fixture,
+and the `(1,0,0)` / `(0.7071,0,−0.7071)` spine normals were confirmed against
+BMesh's own per-face corner-angle dump.
+
+These specific landing positions are therefore **single-precision-round-off
+artefacts of the reference**: an implementation reproduces them only by
+matching BMesh's exact accumulation (stored normals, `π/2` weights, `f32`,
+disk-walk order). The robust, portable statement of the contract is the one
+above — *the spine fallback normal is the exactly-cancelling `π/2`-weighted
+sum of (wing, wall) opposite stored normals, and any offset is whatever the
+single-precision normalise yields from its residual* — with the caveat that
+the residual's direction is implementation-fragile and only the
+bit-for-bit-matching reproduction lands on BMesh's positions.
+
+This is **not** a blanket "non-manifold verts never move" rule, nor an
+"unequal-weights leave a residual" rule. The accumulation is the same on
+both fixtures; only the `f32` cancellation residual differs. An
+implementation must reproduce the *accumulation* — over the post-extrude
+incident faces, **using each face's stored normal** (duplicate wings carry
+the flipped winding's normal; walls carry the kept-neighbour's un-flipped
+normal via [`EXTRUDE.md`](EXTRUDE.md) §4.7), angle-weighted by the
+position-measured corner angle (with the degenerate-base `π/2` rule), summed
+in single precision — and let the offset fall out of the normalise, including
+the bit-exact-zero degenerate case. Hard-coding either "no offset" or "always
+offset along the freshly-recomputed input-vertex normal" will diverge: the
+latter is the falsified mechanism that sums the wings alone and misses the
+walls.
 
 ### 7.5 Degenerate / flat estimates
 
@@ -670,12 +821,17 @@ Strong A/B cases to cover (and the fixtures from
   thickness on an outward-facing cube, §7.3).
 - **Non-manifold region** (a marked T-junction) — §4.4 fallback-1 normal at
   the spine verts. Note the two distinct sub-cases (§7.4): a *symmetric*
-  T-junction's fallback normal cancels to zero, so its duplicate spine verts
-  receive **no offset** (they pin to the kept spine); an *asymmetric*
-  non-manifold fan's fallback normal is non-zero, so its spine verts *do*
-  offset. A complete pin needs both — the symmetric case alone could be passed
-  by an incorrect "non-manifold ⇒ never offset" shortcut, which the asymmetric
-  case rules out.
+  T-junction's `π/2`-weighted (wing, wall) sum cancels **bit-exactly** in
+  `f32`, so its duplicate spine verts receive **no offset** (they pin to the
+  kept spine); an *asymmetric* non-manifold fan has the *same* exactly-zero
+  sum but a non-zero single-precision **round-off residual**, which normalises
+  to a unit vector, so its spine verts *do* offset (along a round-off-determined
+  direction). A complete pin needs both — the symmetric case alone could be
+  passed by an incorrect "non-manifold ⇒ never offset" shortcut, which the
+  asymmetric case rules out. **Caveat for implementors:** the asymmetric
+  landing positions are single-precision artefacts of the reference, so an A/B
+  pin against BMesh's exact positions requires matching its `f32` accumulation
+  order; see §7.4.
 - **Negative thickness** (any of the above with `thickness < 0`) — pins the
   §5.4 sign convention against a regression that drops the phase-1 flip.
 

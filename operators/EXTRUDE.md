@@ -646,6 +646,92 @@ The two checks together let a caller surgically suppress walls at chosen
 seams (e.g. where they want a hole left in the side of the lifted region)
 while still extruding the duplicate cleanly.
 
+### 4.7 Wall stored face normal
+
+A freshly-built wall is a brand-new quad with no normal of its own — the
+face-create call leaves its cached face normal uninitialised. The operator
+does **not** recompute a geometric normal for the wall. Instead, in the
+**same** customdata-copy pass that fills the wall's loops (§4.3), it copies
+the *whole face attribute block* — including the **cached face normal** —
+from the **source face** onto the wall. The source face is the same one
+§4.3 names: the face on the other radial loop across the wall's base edge
+`e_old`. For a face-region boundary edge that source is:
+
+- the **surround** face, when the original edge had a non-input neighbour;
+  or
+- the **original selected face itself**, when the edge was a mesh boundary
+  (no surround). After the kept-original handling has run, this is the
+  selected face *at its current winding*.
+
+So the wall's stored normal is **inherited verbatim from its base-edge
+neighbour's stored normal at copy time** — it is not derived from the
+wall's own four corners (which may even be degenerate, see below). This is
+a direct field copy of the cached normal, not a recompute: whatever value
+the source face carries in its normal cache at the instant the wall is
+built becomes the wall's normal, and nothing later refreshes it unless a
+normals-update pass runs over the wall.
+
+The **timing relative to the kept-original flip (§6.1) is load-bearing,
+and it is subtle** — easy to get backwards. The order of events, for the
+surround-free / `use_keep_orig` path where the originals are kept, is:
+
+1. **Walls are built**, and in the same per-wall customdata-copy pass the
+   wall's whole face block — including the cached face normal — is copied
+   from the source face. The kept-original flip *has not run yet*. So at
+   the instant the copy happens, the source kept-original face is still at
+   its **input winding** and still carries its **input stored normal** `+n_i`.
+   That `+n_i` is what lands in the wall's normal cache, by a direct field
+   copy (not a recompute).
+2. **Then the kept-original flip (§6.1) runs**, after every wall is built
+   and before the operator returns. The flip reverses the *kept-original
+   face's* loop winding and negates the *kept-original face's* stored
+   normal (`+n_i → −n_i`). The flip touches only the kept input faces. The
+   walls are distinct faces that already exist with their normals filled;
+   nothing in the flip pass revisits them.
+
+The conclusion an implementor must take away is therefore the opposite of
+the naive reading. The wall does **not** carry `+n_i` because "the source
+was already un-flipped at copy time and stays that way" — the source is
+*not* un-flipped at the end; it ends up flipped to `−n_i`. The wall carries
+`+n_i` because the **copy happened before the flip** (capturing the input
+`+n_i`), and the flip that later negates the *source's* stored normal does
+**not** propagate into the already-built wall's cached normal. The wall and
+its source kept-original part ways the moment the wall is built; the wall is
+frozen at the pre-flip value, the kept original moves on to the post-flip
+value. A consumer reading wall normals immediately after extrude therefore
+sees the wall's *pre-flip* inherited `+n_i`, even though the kept original
+beside it now reads `−n_i`.
+
+This rule matters whenever a downstream pass reads wall face normals
+*before* any normals-refresh — most importantly [`SOLIDIFY.md`](SOLIDIFY.md)
+§4.4 (fallback 1) and §7.4, where the non-manifold-vertex normal is
+accumulated from the **stored** normals of the post-extrude incident faces
+(duplicate wings **and** walls). The duplicate wing is a freshly-built cap
+with mirrored winding, so its stored normal is `−n_i`. The wall carries the
+pre-flip inherited `+n_i`, as just derived. So the (wing, wall) pair at a
+shared duplicate vertex contributes **exactly opposite** stored normals
+(`−n_i` and `+n_i`), and a symmetric fan of such pairs cancels.
+
+This is exactly what the live oracle shows on the non-manifold solidify
+fixture: at a duplicated spine vertex with three incident (wing, wall)
+pairs, the three walls carry stored normals `{+x, +z, +z}` while the three
+duplicate wings carry `{−x, −z, −z}` — sign-for-sign opposite, so the
+`π/2`-weighted sum over the six faces cancels to zero (modulo the
+single-precision residual examined in [`SOLIDIFY.md`](SOLIDIFY.md) §7.4).
+The walls reading the *un-flipped* `+n_i` is precisely what makes the fan
+symmetric; if an implementation instead copied the source's *post-flip*
+`−n_i` onto the wall (the mistake the timing makes seductive), the (wing,
+wall) pairs would *reinforce* (`−n_i` and `−n_i`) instead of cancelling,
+and the duplicate spine vertex would shoot off along a spurious direction —
+the falsified mechanism this fixture exists to retire.
+
+A degenerate wall (a zero-area quad, which is exactly the pre-offset state
+in solidify) has **no** meaningful geometric normal of its own; the
+inherited stored normal is the only sensible value, and an implementation
+that instead recomputes the wall's geometric normal at that moment gets zero
+and diverges. See [`SOLIDIFY.md`](SOLIDIFY.md) §7.4 for the worked
+consequence.
+
 ---
 
 ## 5. Wall winding — the full rule
