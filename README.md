@@ -1186,6 +1186,23 @@ its Euler-operator core:
     the inherited duplicate-and-wall surgery and [`INSET.md`](operators/INSET.md)
     §8.2 for the parallel shell-factor construction.
 
+55. **[`PLANAR_FACES.md`](operators/PLANAR_FACES.md)** — the **planar-faces**
+    operation: iteratively flatten selected faces toward their own best-fit
+    plane. Each non-triangle selected face contributes a point-and-normal plane
+    (the face's length-weighted median center as the point — *frozen* at the
+    input geometry — and the face's *live cached normal* as the orientation,
+    §3.2 / §4.1 / §4.3); every vertex is **orthogonally projected** onto its
+    incident faces' planes and pulled toward the **mean** of those projections,
+    blended by `factor` (§4.2 / §5.1). The `iterations` loop lets a **connected
+    patch** of faces, which fight over shared verts, converge, with an early-out
+    when a pass moves nothing (§5.3). A **position-only** operator in the
+    [`SMOOTH_VERT.md`](operators/SMOOTH_VERT.md) / [`TRANSFORM.md`](operators/TRANSFORM.md)
+    family — `ΔV = ΔE = ΔF = 0`, no Euler operator, normals-recalc only — whose
+    declared `geom.out` slot is always **empty** (§1.1). **Triangles are skipped**
+    on side count (§3.1). Contrasts smooth-vert (which averages neighbour
+    *positions*, not face *projections*) and connect-verts-nonplanar (which
+    *splits* a non-planar face rather than *flattening* it), §9.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 

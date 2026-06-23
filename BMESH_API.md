@@ -523,9 +523,20 @@ fn BM_vert_pair_share_face(v_a: Vert, v_b: Vert) -> Option<Face>;
 fn BM_edge_calc_length(e: Edge) -> f32;
 fn BM_face_calc_normal(f: Face) -> Vec3;
 fn BM_face_calc_center_median(f: Face) -> Vec3;
+fn BM_face_calc_center_median_weighted(f: Face) -> Vec3;
 fn BM_face_calc_area(f: Face) -> f32;
 fn BM_loop_calc_angle(l: Loop) -> f32;
 ```
+
+`BM_face_calc_center_median` is the plain arithmetic mean of the face's vertex
+positions. `BM_face_calc_center_median_weighted` is the **edge-length-weighted**
+variant: each loop vertex contributes with weight equal to the sum of the
+lengths of its two incident face edges (`len(prev_edge) + len(this_edge)`), and
+the accumulated point is divided by the total weight (a zero total weight — an
+all-coincident face — falls back to the unweighted accumulation rather than
+dividing by zero). The weighting biases the center toward the longer-edged
+parts of the loop, which is the representative-point convention the planar-faces
+relaxation uses ([`operators/PLANAR_FACES.md`](operators/PLANAR_FACES.md) §3.2).
 
 Other geometry/angle entry points operators use: `BM_edge_calc_face_angle`
 (and signed / matrix variants), `BM_edge_calc_face_tangent`,
