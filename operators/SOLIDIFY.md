@@ -200,17 +200,80 @@ gives the smoothed region normal. Two corrections apply:
   "exactly coplanar" boundary cases — i.e. a genuinely flat-but-marked vertex —
   fall back to the normal of any one marked face around the vertex (§4.4).
 - A region-non-manifold vertex (§4.1) ignores the accumulated estimate
-  entirely and takes the ordinary geometric vertex normal of the full mesh.
+  entirely and takes the ordinary angle-weighted geometric vertex normal over
+  its *post-extrude* incident faces — duplicate region faces **and** walls
+  (§4.4 fallback 1). The load-bearing subtlety is that this normal reads each
+  face's **stored** normal (not a freshly recomputed one), and the walls carry
+  a *kept-neighbour-inherited* stored normal that is the negation of the
+  paired duplicate face's normal — so on a symmetric fan the two cancel and
+  the vertex gets no offset (§4.4, §7.4).
 
 ### 4.4 Fallbacks
 
 Two distinct fallbacks exist and must not be confused:
 
 1. **Region-non-manifold vertex** → the *standard* per-vertex normal computed
-   over the vertex's incident faces in the full mesh (the angle-weighted vertex
-   normal from [`BMESH.md`](BMESH.md) §11 — angle-weighted, *not*
-   area-weighted). The smoothed estimate is not reliable across a non-manifold
-   fan, so the operator backs off to the plain normal.
+   over the vertex's incident faces (the angle-weighted vertex normal from
+   [`BMESH.md`](BMESH.md) §11 — angle-weighted, *not* area-weighted). The
+   smoothed estimate is not reliable across a non-manifold fan, so the operator
+   backs off to the plain normal.
+
+   Three details of this fallback are load-bearing and easy to get wrong.
+   The first two were the cause of a falsified earlier description; read them
+   together with the worked numbers in §7.4.
+
+   - **The incidence set is the *post-extrude* mesh, not the input region.**
+     This fallback runs *after* phase 2 has duplicated the region and built the
+     walls. The vertex it runs on is a **duplicate** vertex, and the plain
+     normal accumulates over *every* face incident to that duplicate vertex in
+     the mesh as it stands then — the duplicate region faces **and the
+     side-wall faces** stitched around the rim at that vertex. It is **not**
+     restricted to the marked region (unlike the smoothed estimate of §4.2,
+     which *is* region-only), and it is **not** the normal of the original
+     input vertex. An implementation that computes this fallback over only the
+     marked region faces, or over the original input vertex's faces, will
+     diverge — the walls are part of the accumulation and they are precisely
+     what makes a symmetric fan cancel (see the next two points).
+
+   - **The accumulation reads each face's *stored* normal, and the walls'
+     stored normal is the negation of the wing they pair with.** Each
+     per-corner contribution is `stored_face_normal · corner_angle`, summed
+     over the duplicate vertex's incident faces, then normalised. The
+     *corner angle* is measured from vertex positions (so it is well-defined
+     even on a wall that is still a zero-area quad at this pre-offset moment),
+     but the *direction* of each contribution is the face's **stored** normal,
+     **not** a freshly recomputed geometric one. This matters because:
+
+     - A side wall is created as a fresh quad with no geometric normal of its
+       own; instead it **inherits its stored normal from the kept-original
+       face across its base (rim) edge**. The kept originals were flipped in
+       phase 1 and flipped *back* by extrude's kept-original handling (§6.1),
+       so they sit at their *original* winding — the wall therefore carries the
+       *original* (un-flipped) face normal of the wing it borders.
+     - The matching **duplicate** wing inherits the *phase-1-flipped* winding
+       (extrude never re-flips the duplicate; §5.4, §6.1), so its stored normal
+       is the **negation** of that same original wing normal.
+
+     So for every rim edge at the non-manifold vertex there is a (duplicate
+     wing, wall) pair whose stored normals are exactly opposite. This is the
+     real cancelling structure — *not* "two coplanar wings cancel each other"
+     (they do not: two coplanar region faces meeting at a shared spine carry
+     the *same* stored normal and reinforce), and *not* any geometric normal of
+     the walls (which are degenerate zero-area quads at this point and have no
+     meaningful geometric normal of their own — only the inherited stored one).
+
+   - **The normalised sum can be zero, and then the vertex does not move.**
+     When the (wing, wall) opposite-normal pairs carry equal corner-angle
+     weights — which a *symmetric* fan guarantees, since every corner at the
+     spine is the same angle — the weighted sum cancels to the zero vector.
+     The fallback normal is then zero, and the thickness pass (§5.3) displaces
+     the vertex along a zero direction: it stays put, **coincident with the
+     kept shell, receiving no offset at all**. This is not a special-cased
+     guard; it is the ordinary consequence of multiplying `thickness` by a zero
+     normal. A non-manifold vertex therefore offsets *only* when the wing/wall
+     weights do **not** balance — which an asymmetric fan produces (unequal
+     corner angles and non-mirror geometry leave a residual) and a symmetric
+     one does not. See §7.4 for the worked T-junction case.
 2. **Flat region vertex whose estimate cancelled to zero** → the normal of an
    arbitrary single marked face incident to the vertex. This handles the
    exceptional totally-flat patch where the angle-weighted sum vanishes; any
@@ -417,11 +480,105 @@ outward instead).
 
 If the marked region has an edge shared by three or more marked faces (a region
 T-junction), that edge and its verts are flagged region-non-manifold (§4.1).
-Those verts take the plain geometric vertex normal (§4.4 fallback 1) rather
-than the smoothed estimate, and they still offset by thickness along that
-normal. The surgery (duplication + walls) is whatever region extrude does for
-the non-manifold input ([`EXTRUDE.md`](EXTRUDE.md) §3.3); solidify only changes
-the *normal* such a vert moves along, not the topology.
+Those verts take the plain angle-weighted geometric vertex normal (§4.4
+fallback 1) rather than the smoothed estimate. The surgery (duplication +
+walls) is whatever region extrude does for the non-manifold input
+([`EXTRUDE.md`](EXTRUDE.md) §3.3); solidify only changes the *normal* such a
+vert moves along, not the topology.
+
+The subtlety — and the thing it is easy to get wrong — is **how far such a vert
+actually moves**, which is *not* a clean `thickness` offset in general:
+
+- The fallback normal is accumulated over the duplicate vert's **post-extrude**
+  incident faces: the duplicate region faces fanning off the (now also radial-3)
+  duplicate spine, **plus** the side-wall faces stitched around the boundary
+  edges at that vert (§4.4 fallback 1). The duplicate spine edge itself is
+  *not* a region boundary — it has ≥3 marked faces, so no wall is built along
+  it — but the spine vert's *other* (boundary) edges each carry a wall, and
+  those walls' faces are in the accumulation. Each wall carries the **stored**
+  normal it inherited from the kept-original wing across its rim edge, which is
+  the *negation* of the matching duplicate wing's stored normal (§4.4
+  fallback 1, second bullet).
+- That angle-weighted sum can **cancel to the zero vector**, and for a
+  *symmetric* T-junction it does — each (duplicate wing, paired wall) carries
+  equal-and-opposite stored normals with equal corner-angle weights, so they
+  annihilate pairwise. When the sum cancels, the vert offsets along a zero
+  normal — i.e. **it does not move at all**: the duplicate spine vert stays
+  coincident with the kept spine vert, with no thickness applied. This is the
+  ordinary `thickness · 0 = 0` consequence of §5.3, not a special case.
+
+Worked example — the symmetric three-quad T-junction. Take the spine running
+along `y` from `0 = (0,0,0)` to `1 = (0,1,0)`, with three quad wings off the
+shared spine edge `{0,1}`:
+
+```
+wing 0 (+x, in z=0):  verts 0,2,3,1   (2=(1,0,0),  3=(1,1,0))
+wing 1 (−x, in z=0):  verts 0,1,5,4   (4=(−1,0,0), 5=(−1,1,0))
+wing 2 (+z, in x=0):  verts 0,1,7,6   (6=(0,0,1),  7=(0,1,1))
+```
+
+Geometric face normals of the input wings (before any flip):
+`n0 = +z`, `n1 = +z` (wings 0 and 1 are **coplanar and reinforcing** — note
+they do *not* cancel each other), `n2 = +x`.
+
+Now follow the spine vertex `0` through the operator and look at the duplicate
+spine vert `0'` after extrude. Three rim edges meet `0`: `{0,2}`, `{0,4}`,
+`{0,6}` — each a region-boundary edge, so each gets a wall. (The spine edge
+`{0,1}` is radial-3, *not* a boundary, so it carries no wall.) The disk of `0'`
+therefore holds **three duplicate wings** and **three walls**:
+
+| Contributor | Stored normal | Why |
+|---|---|---|
+| duplicate wing 0 | `−z` | inherits the **phase-1-flipped** winding (`−n0`) |
+| duplicate wing 1 | `−z` | `−n1` |
+| duplicate wing 2 | `−x` | `−n2` |
+| wall on `{0,2}` | `+z` | inherits the **kept** wing 0 (flipped twice ⇒ `+n0`) |
+| wall on `{0,4}` | `+z` | kept wing 1 ⇒ `+n1` |
+| wall on `{0,6}` | `+x` | kept wing 2 ⇒ `+n2` |
+
+Every corner at the spine is a right angle, so all six contributions take the
+same corner-angle weight (call it `w`). The accumulated normal is
+
+```
+w·(−z) + w·(−z) + w·(−x)        ← three duplicate wings
++ w·(+z) + w·(+z) + w·(+x)      ← three walls
+= w·(0, 0, 0) = 0
+```
+
+The wings and their paired walls annihilate term by term. The normalised
+result is the **zero vector**, so `0'` (and likewise `1'`) offsets by
+`thickness · 0 = 0`: **both duplicate spine verts land exactly on the kept
+spine**, at `(0,0,0)` and `(0,1,0)`. Every *other* duplicate vert (the wing
+corners away from the spine) offsets normally — e.g. wing-0's corners move to
+`z = −thickness`. So a symmetric region T-junction solidifies with a
+fully-offset duplicate shell *except* at its non-manifold spine, which pins to
+the original.
+
+Note carefully what does the cancelling: it is **wing-against-its-own-wall**,
+not wing-against-wing. The two coplanar wings (0 and 1) carry the *same* stored
+normal and **reinforce**; an accumulation that omits the walls (or that
+recomputes the walls' degenerate geometric normal as zero) sums the three wings
+alone to `w·(−2z − x)` — a *non-zero* `(−0.447, 0, −0.894)` — and offsets the
+spine wrongly. The walls' inherited stored normals are mandatory.
+
+This is **not** a blanket "non-manifold verts never move" rule. The very same
+fallback over an **asymmetric** non-manifold fan — wings at irregular angles
+and reaches, no mirror symmetry — breaks the per-pair balance: the corner
+angle a duplicate wing subtends at the spine no longer equals the corner angle
+its paired wall subtends, so the equal-and-opposite stored normals no longer
+carry equal weights and a residual survives. The duplicate spine vert *does*
+then offset along that residual (often by a large, geometrically unremarkable
+amount, since the plain normal is not the thickness-preserving smoothed
+estimate). The zero-offset outcome is specific to the symmetric weight
+cancellation, not to non-manifoldness as such. An implementation must therefore
+reproduce the *accumulation* — over the post-extrude incident faces, **using
+each face's stored normal** (duplicate wings carry the flipped winding's
+normal; walls carry the kept-neighbour's un-flipped normal), angle-weighted by
+the position-measured corner angle, then normalise — and let the offset fall
+out of it, including the zero-length degenerate case. Hard-coding either "no
+offset" or "always offset along the freshly-recomputed input-vertex normal"
+will diverge: the latter is exactly the falsified mechanism that sums the wings
+alone and misses the walls.
 
 ### 7.5 Degenerate / flat estimates
 
@@ -512,7 +669,13 @@ Strong A/B cases to cover (and the fixtures from
   duplicate shell, the duplicate offset by thickness (inward for a positive
   thickness on an outward-facing cube, §7.3).
 - **Non-manifold region** (a marked T-junction) — §4.4 fallback-1 normal at
-  the spine verts.
+  the spine verts. Note the two distinct sub-cases (§7.4): a *symmetric*
+  T-junction's fallback normal cancels to zero, so its duplicate spine verts
+  receive **no offset** (they pin to the kept spine); an *asymmetric*
+  non-manifold fan's fallback normal is non-zero, so its spine verts *do*
+  offset. A complete pin needs both — the symmetric case alone could be passed
+  by an incorrect "non-manifold ⇒ never offset" shortcut, which the asymmetric
+  case rules out.
 - **Negative thickness** (any of the above with `thickness < 0`) — pins the
   §5.4 sign convention against a regression that drops the phase-1 flip.
 
