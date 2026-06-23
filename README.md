@@ -1172,6 +1172,20 @@ its Euler-operator core:
     non-uniqueness argument and [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)
     §8.4 for the JFKE dissolve primitive.
 
+54. **[`SOLIDIFY.md`](operators/SOLIDIFY.md)** — the **solidify face region**
+    operation: give a selected face sheet volume by keeping the original as the
+    inner shell, duplicating it as the outer shell, walling the open boundary,
+    and pushing the duplicate out along a smoothed per-vertex normal by a
+    `thickness`. Structurally it is **region extrude with `use_keep_orig = true`**
+    ([`EXTRUDE.md`](operators/EXTRUDE.md) §11.2) plus a preparatory winding flip,
+    a high-quality smoothed region normal (§4: per-edge angle-weighted
+    accumulation, π/2 boundary-edge heuristic, the two fallbacks), and a
+    solid-angle-weighted shell-factor thickness offset (§5: `1/|dot(n_v,n_f)|`
+    per-corner term, corner-angle-weighted mean, signed thickness). It adds **no
+    new topology surgery**. Cross-links [`EXTRUDE.md`](operators/EXTRUDE.md) for
+    the inherited duplicate-and-wall surgery and [`INSET.md`](operators/INSET.md)
+    §8.2 for the parallel shell-factor construction.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 

@@ -1,0 +1,521 @@
+# Solidify face region
+
+This document describes the **solidify face region** operation: the tool that
+takes a selected sheet of faces and turns it into a thick, two-sided shell. The
+selected region stays in place as one surface of the shell, a fresh duplicate of
+it becomes the other surface, a ring of side walls closes the gap around the
+region's open boundary, and the duplicate is then pushed away from the original
+by a user-supplied thickness so the two surfaces no longer coincide. For a
+positive thickness the duplicate moves to the side *opposite* the way the input
+faces originally faced (see §5.4 for the sign convention and why the phase-1
+flip fixes the reference direction).
+
+Solidify is, structurally, **region extrude wearing a trench-coat** — it is
+built entirely on top of [`EXTRUDE.md`](EXTRUDE.md)'s region extrude
+(specifically its `use_keep_orig = true` path, §11.2 there) plus a normal
+estimate and a per-vertex offset. It introduces *no new topology surgery of its
+own*: every vert, edge, and face it creates is created by the region-extrude
+sub-operator it invokes. What solidify adds on top is purely **positional** —
+a high-quality smoothed normal per region vertex and a thickness offset along
+that normal — together with one preparatory **winding flip** of the input
+faces.
+
+Contrast with extrude proper: a plain region extrude lifts a duplicate off the
+surface and *leaves the duplicate at the same position* for the caller to
+translate; solidify does the lift *and* performs the displacement itself, along
+a smoothed per-vertex normal rather than a single caller-chosen direction. The
+displacement is what makes a solidified sphere-cap into a bowl with a wall of
+constant thickness rather than a flat translation of the cap.
+
+---
+
+## 1. Parameters
+
+Solidify exposes a deliberately small surface:
+
+| Parameter | Type | Meaning |
+|---|---|---|
+| `geom` | mixed element set | The selection — the face region to solidify. As with region extrude (see [`EXTRUDE.md`](EXTRUDE.md) §2.1), naming a face implies its edges and verts. In practice solidify is driven by a face selection; the verts and edges that come along are the faces' own. |
+| `thickness` | float | The signed shell thickness. The duplicate surface is displaced this far along the smoothed per-vertex normal. Because the duplicate's normals point *opposite* the input faces' original facing direction (the phase-1 flip, see §6), a **positive** thickness pushes the duplicate to the side the input faces' backs were on; a negative thickness pushes it the way the input faces originally faced. See §5.4. |
+
+The output is a single mixed element buffer, `geom.out`, holding the **lifted
+duplicate region only** — the new duplicate-shell verts, edges, and faces. This is
+exactly the buffer the region-extrude sub-operator produced and forwarded
+(see [`EXTRUDE.md`](EXTRUDE.md) §12): it does **not** contain the side-wall
+faces, the walls' vertical edges, nor the kept original faces. A caller wanting
+the walls or the kept shell must locate them by
+walking topology, not by reading `geom.out`.
+
+There is intentionally **no** `use_even_offset`, `use_rim`, `use_rim_only`,
+or per-vertex thickness-weight slot at this layer — those are richer-modifier
+features that this kernel operator does not carry. See §8 for the parameter
+axes that are deliberately out of scope this cycle.
+
+---
+
+## 2. The structural picture
+
+Take a selected region — say the single centre face of a 3×3 grid, or an
+isolated quad — and run solidify with a positive thickness. The result is a
+closed-ish double shell:
+
+```
+   before                       after (side-on)
+
+   ┌──────────┐                 ┌──────────┐   kept shell (original),
+   │  region  │     -->         │          │   stays in place; its faces
+   │ (1 face) │                 └──────────┘   face the original way (↑)
+   └──────────┘                 ┌──────────┐   duplicate shell, pushed to
+                                │          │   the *opposite* side (↓) by
+                                └──────────┘   `thickness` (a positive value
+                                 \________/     here moves it downward)
+                                                side walls around the
+                                                region's open boundary
+```
+
+Above, the original region's faces point upward; a positive thickness pushes
+the duplicate *downward*, to the side the original faces' backs were on. The
+two things present afterwards that are *surfaces*:
+
+- **Kept shell** — the original input faces. These stay at their original
+  positions. (Their winding is flipped once by the phase-1 reverse and then
+  flipped back by extrude's kept-original handling, so they end up at their
+  *original* orientation — see §6.1.)
+- **Duplicate shell** — a fresh duplicate of the region, displaced along the
+  smoothed per-vertex normals by `thickness` (§5). This is `geom.out`. For a
+  positive thickness it lands on the side opposite the original facing
+  direction (§5.4).
+- **Side walls** — one quad per region-boundary edge, stitched between the
+  original boundary and the duplicate boundary, exactly as region extrude
+  builds them ([`EXTRUDE.md`](EXTRUDE.md) §4). These ring the open rim of the
+  region, closing the volume around its edge.
+- **Vertical edges** — the walls' left/right sides, one per boundary vert,
+  shared between adjacent walls ([`EXTRUDE.md`](EXTRUDE.md) §4.5).
+
+Because solidify runs region extrude with `use_keep_orig = true`, the original
+region is **never deleted** — it is the kept shell. This is the canonical
+use of `use_keep_orig` (see [`EXTRUDE.md`](EXTRUDE.md) §6, §11.2): the original
+and the duplicate both persist, joined around their shared boundary by the
+walls.
+
+For a *closed* input region (a shell with no open boundary — e.g. all six faces
+of a cube), there are no boundary edges and hence **no walls**: solidify
+produces a kept cube and a duplicate cube, the duplicate offset by thickness
+along the smoothed normals (inward for a positive thickness on an
+outward-facing cube), with nothing between them along the (non-existent) rim.
+See §7.3.
+
+---
+
+## 3. The phases
+
+Solidify runs four phases in order. The first three are *exactly* a
+parameter-fixed region extrude plus a flip; the fourth is the only genuinely
+new code.
+
+1. **Flip the input faces.** Reverse the winding of every input face so its
+   normal points the opposite way. This is the *reverse-faces* sub-operator
+   applied to the `geom` faces (§6.1, §6.2).
+2. **Region-extrude with `use_keep_orig = true`.** Run the region-extrude
+   sub-operator on `geom`, keeping the originals. This duplicates the region,
+   builds the side walls around the boundary, and leaves both copies in place
+   ([`EXTRUDE.md`](EXTRUDE.md) §§3–6, with phase 5 deletion skipped because
+   `use_keep_orig` is set). The duplicate (duplicate-shell) geometry comes back
+   in the sub-operator's `geom.out`.
+3. **Mark the duplicate region and estimate normals.** Flag the duplicate
+   faces (the extrude output) as the *solidify region*, then compute a
+   high-quality smoothed vertex normal for every vertex of that region
+   (§4).
+4. **Apply thickness.** Push every marked duplicate vertex along its smoothed
+   normal by a per-vertex magnitude derived from `thickness` and the local
+   shell geometry (§5).
+
+The phase order is load-bearing in two ways. First, the input faces must be
+flipped *before* the extrude, because extrude's kept-original flip (§6.1) and
+the wall winding both read the input faces' orientation. Second, the normal
+estimate and the thickness push operate on the *duplicate* region (the extrude
+output), not on the original input — the original stays put as the kept shell;
+only the duplicate moves.
+
+---
+
+## 4. The smoothed region normal
+
+Phase 3 computes, for every vertex of the duplicated region, a single smoothed
+unit normal that the thickness push (§5) will displace it along. The goal is a
+normal that produces *even wall thickness*: a vertex sitting in a concave or
+convex fold should move in a direction that keeps the offset surface parallel
+to the original, not merely along the average of its incident face normals.
+
+The estimate is built **only from the marked region** — faces, edges, and
+verts outside the solidified region contribute nothing, even if they are
+topologically adjacent. The construction:
+
+### 4.1 Tag the region and find non-manifold edges
+
+Walk the marked faces; for each, mark its edges and verts as region-members,
+and count, *per edge*, how many marked faces use it. After the pass:
+
+- An edge used by exactly **2** marked faces is a **manifold interior** edge of
+  the region — it has two well-defined incident region faces.
+- An edge used by exactly **1** marked face is a **region-boundary** edge —
+  the open rim. It has only one region face.
+- An edge used by **0** or by **3 or more** marked faces is **non-manifold with
+  respect to the region**. (Zero arises for a marked edge whose faces all fell
+  outside the count; three-or-more arises at a region T-junction.)
+
+A vertex touching any region-non-manifold edge, or any vertex that is itself
+non-manifold in the full mesh, is flagged **region-non-manifold**. These verts
+get a fallback normal (§4.4) rather than the smoothed estimate.
+
+### 4.2 Accumulate per-edge angle-weighted normals
+
+For every manifold or boundary region edge, contribute an *edge normal* into
+both of its endpoints' accumulators:
+
+- **Manifold interior edge** (two region faces `f1`, `f2`): let `theta` be the
+  angle between the two faces' unit normals. The edge normal is the sum of the
+  two face normals, **renormalised to length `theta`** — i.e. the bisector
+  direction scaled by the dihedral angle, so that sharper folds (larger
+  `theta`) weigh more heavily into the endpoints than near-flat joins. If
+  `theta` is zero (the two faces are exactly coplanar and co-oriented), the
+  edge contributes nothing and its endpoints are marked so they fall back to a
+  geometric normal (§4.4) if they get no other contribution.
+
+- **Boundary edge** (one region face `f1`): there is no second face to bisect
+  against, so the edge normal is simply `f1`'s normal scaled by a fixed weight
+  of `π/2` (90°). This treats an open rim edge as if it met a neighbour at a
+  right angle — a deliberate, fixed heuristic, not a measured angle.
+
+Each endpoint vertex accumulates the sum of its incident region edges' edge
+normals.
+
+### 4.3 Normalise
+
+After all edges have contributed, each region vertex's accumulator holds a
+direction (sum of angle-weighted edge normals). Normalising it to unit length
+gives the smoothed region normal. Two corrections apply:
+
+- If the accumulator normalises to zero on a vertex that *was not* one of the
+  "exactly coplanar" boundary cases — i.e. a genuinely flat-but-marked vertex —
+  fall back to the normal of any one marked face around the vertex (§4.4).
+- A region-non-manifold vertex (§4.1) ignores the accumulated estimate
+  entirely and takes the ordinary geometric vertex normal of the full mesh.
+
+### 4.4 Fallbacks
+
+Two distinct fallbacks exist and must not be confused:
+
+1. **Region-non-manifold vertex** → the *standard* per-vertex normal computed
+   over the vertex's incident faces in the full mesh (the angle-weighted vertex
+   normal from [`BMESH.md`](BMESH.md) §11 — angle-weighted, *not*
+   area-weighted). The smoothed estimate is not reliable across a non-manifold
+   fan, so the operator backs off to the plain normal.
+2. **Flat region vertex whose estimate cancelled to zero** → the normal of an
+   arbitrary single marked face incident to the vertex. This handles the
+   exceptional totally-flat patch where the angle-weighted sum vanishes; any
+   region face's normal is as good as any other there.
+
+The two fallbacks are gated differently (manifold-ness vs zero-length
+estimate), and a faithful implementation must apply each only in its own case.
+
+---
+
+## 5. Applying thickness
+
+Phase 4 displaces each marked duplicate vertex along its §4 smoothed normal.
+The displacement magnitude is **not** a flat `thickness` — it is `thickness`
+scaled by a per-vertex **shell factor** that compensates for the angle between
+the vertex's smoothed normal and its incident faces' normals, so that the
+offset surface stays a constant *perpendicular* distance from the original
+rather than a constant *along-normal* distance.
+
+### 5.1 The per-corner shell term
+
+For a single face corner at vertex `v`, let `n_v` be the vertex's smoothed unit
+normal (§4) and `n_f` the face's unit normal. The shell term is the distance
+one must travel along `n_v` to move the corner a perpendicular distance of 1
+away from the face's plane:
+
+```
+shell_term(n_v, n_f) = 1 / |dot(n_v, n_f)|        (guarded — see below)
+```
+
+When `n_v` and `n_f` are parallel (a flat corner), `dot = 1` and the term is
+`1` — move exactly `thickness`. As the corner bends and `n_v` tilts away from
+`n_f`, `dot` shrinks and the term grows past `1`, pushing the vertex *further*
+along its normal so the offset face still lands a perpendicular `thickness`
+out. The reciprocal carries the same near-degenerate guard the inset depth
+pass uses: when `|dot(n_v, n_f)| < EPS` (the smoothed normal is nearly
+*tangent* to the face plane) the term is pinned to `1` rather than diverging —
+this is exactly the `cos < EPS ⇒ factor = 1` guard documented at
+[`INSET.md`](INSET.md) §8.2.3, and the broader shell-factor construction is
+[`INSET.md`](INSET.md) §8.2. Note that this guard catches the *tangent*
+(near-zero `dot`) degeneracy; it does not impose a finite upper bound between
+that threshold and parallel, so a steeply (but not tangentially) bent corner
+still produces a large term.
+
+### 5.2 Solid-angle weighting across the vertex's faces
+
+A region vertex generally touches several marked faces, each with its own
+shell term. The per-vertex magnitude is the **corner-angle-weighted mean** of
+the per-face shell terms over all the marked faces around the vertex:
+
+```rust
+fn vertex_offset_distance(v: VertRef, thickness: f32) -> f32 {
+    let mut weighted_sum = 0.0;     // Σ corner_angle · shell_term
+    let mut angle_sum = 0.0;        // Σ corner_angle
+    for face in v.marked_faces() {
+        let corner_angle = face.interior_angle_at(v);   // the wedge angle the
+                                                         // face subtends at v
+        let term = shell_term(v.smoothed_normal(), face.normal());
+        weighted_sum += corner_angle * term;
+        angle_sum    += corner_angle;
+    }
+    if angle_sum == 0.0 {
+        0.0                         // vertex not in the region — don't move it
+    } else {
+        thickness * (weighted_sum / angle_sum)
+    }
+}
+```
+
+The corner angle is the interior wedge angle the face subtends at the vertex
+(the angle between the two face edges meeting at `v`). Weighting by it means a
+face that wraps a large share of the vertex's surround dominates the shell
+estimate, while a sliver face touching the vertex at a thin corner barely
+moves it. A vertex with `angle_sum == 0` — i.e. one that ended up with no
+marked-face corners — is left exactly where it is (this is the "unselected
+vertex" guard; the displacement loop runs over *all* mesh verts but only the
+region verts have a non-zero angle sum).
+
+### 5.3 The displacement
+
+Finally, for each region vertex:
+
+```
+v.position += v.smoothed_normal * vertex_offset_distance(v, thickness)
+```
+
+Only the duplicate verts carry a non-zero offset distance — they are the marked
+region after phase 3 — so the kept shell and the wall verts that came from the
+originals stay put. The walls therefore become genuine quads spanning the
+(stationary) kept rim and the (displaced) duplicate rim, giving the shell its
+visible thickness.
+
+### 5.4 Sign convention
+
+`thickness` is signed, and the sign is **load-bearing** — it is the
+discriminating A/B axis that catches an implementation which drops the phase-1
+flip.
+
+The smoothed normal `n_v` of a *duplicate* vertex is built (§4) from the
+*duplicate* faces' normals. Those duplicate faces inherit the winding the input
+faces had at the moment of duplication — which is the **phase-1-flipped**
+winding, i.e. the *opposite* of the input faces' original orientation. (Extrude
+then flips the *kept originals* back, but not the duplicates; see §6.) So
+`n_v` points opposite the way the input faces originally faced.
+
+The displacement is `v.position += n_v * (thickness · shell_factor)` with the
+shell factor always positive (§5.1–5.2). Therefore a **positive** thickness
+moves the duplicate along `n_v` — to the side the input faces' *backs* were on,
+i.e. *opposite* the original facing direction. A **negative** thickness moves
+it the way the input faces originally faced.
+
+Concretely: solidify a single quad lying flat with its normal pointing up
+(`+Z`). A positive thickness drives the duplicate *downward* (`−Z`), to the
+side away from the original outward normal; the original quad stays at `z = 0`
+facing up. (In the common modelling case where the input is the *outer* skin of
+a surface facing outward, this is why a positive solidify thickness grows the
+wall *inward*, toward the interior — the kept original remains the visible
+outer face.)
+
+The phase-1 flip is what fixes this reference direction. Without it, the
+duplicate would inherit the input faces' *original* winding, and a positive
+thickness would push it the other way — so an implementation that omits the
+phase-1 flip produces the correct topology but the duplicate on the *wrong
+side*, which the sign-convention A/B case is designed to catch. An
+implementation matching this operator must reproduce the phase-1 flip, not
+merely offset along an arbitrary normal.
+
+---
+
+## 6. The preparatory flip
+
+### 6.1 Why flip at all
+
+The kept shell (the originals) and the duplicate shell face *opposite* winding
+directions in a finished solid, so that both bound the volume consistently —
+each looks *away* from the cavity between them, the way a closed surface's
+faces all point outward. Region extrude's kept-original handling already flips
+the originals once (its §6.1 post-keep flip). Solidify flips them a *second*
+time, **before** the extrude, so the net orientation works out: the kept
+originals get flipped twice (phase-1 reverse, then extrude's kept-original
+flip) and so end at their *original* winding, while the duplicates — made from
+the once-flipped originals and never re-flipped — end at the opposite winding.
+The two shells therefore bound the slab consistently, with the walls knitting
+them along the rim.
+
+Concretely the flip happens in phase 1 via the *reverse-faces* sub-operator on
+the `geom` faces; then phase 2's extrude (with `use_keep_orig = true`) applies
+its own kept-original flip on top. The composition of the two flips, plus the
+wall winding extrude chooses for kept originals, yields the closed-shell
+orientation.
+
+### 6.2 Multires carries through the flip
+
+The reverse-faces flip is run with its multires-flip option enabled, so any
+multiresolution displacement grid (`CD_MDISPS`) on the input faces is flipped
+in lockstep with the winding. This is **invisible to the canonical A/B parity
+gate** (the canonical form captures no displacement-grid axis, and no fixture
+can build such a layer; see [`BMESH.md`](BMESH.md) §10.2 and the matrix row in
+[`bmesh-parity/operators/solidify.md`](../../bmesh-parity/operators/solidify.md)).
+It is noted here only so an implementor knows the flip is *winding + multires*,
+not winding alone — matching the same by-design exclusion that `inset_region`,
+`extrude_face_region`, `poke`, and `reverse_faces` carry.
+
+---
+
+## 7. Edge cases
+
+### 7.1 Isolated single face
+
+An isolated quad (no neighbour on any edge) solidifies into a closed box-ish
+shell: the kept quad is one face, the duplicate is the opposite face, and four
+walls close the four open boundary edges. Because the input is surround-free,
+region extrude keeps the original regardless of `use_keep_orig` (see
+[`EXTRUDE.md`](EXTRUDE.md) §3.2.1, §8.1) — but solidify passes
+`use_keep_orig = true` anyway, so the kept-original outcome is the intended one
+either way. The smoothed normal at each of the four verts is the duplicate
+quad's own face normal (a flat region), so each duplicate vert offsets straight
+along that normal by `thickness` — to the side opposite the input quad's
+original facing (§5.4). Result: 6 faces (1 kept + 1 duplicate + 4 walls),
+8 verts.
+
+### 7.2 Region interior to a larger mesh
+
+Solidifying the centre face of a 3×3 grid keeps the original centre face,
+duplicates it, walls its four boundary edges against the duplicate, and offsets
+the duplicate by thickness. The grid's eight surrounding faces are untouched
+and stay attached to the original boundary edges (which the walls also span).
+Unlike plain region extrude on an interior selection, the original centre face
+is **not** deleted — `use_keep_orig` keeps it as the kept shell.
+
+### 7.3 Closed input shell (no boundary)
+
+Solidifying all faces of a closed shell (e.g. a whole cube) produces a kept
+shell and a coincident-then-offset duplicate shell with **no walls** — every
+edge is a manifold interior edge of the region, so there are no boundary edges
+to wall. The smoothed normals point radially; because the duplicate's normals
+point opposite the cube faces' original outward facing (§5.4), a positive
+thickness offsets the duplicate *inward*, producing a smaller cube nested
+inside the kept cube. This is the "thicken a closed surface" use; the result is
+a cube within a cube (and a negative thickness would inflate the duplicate
+outward instead).
+
+### 7.4 Non-manifold region edges
+
+If the marked region has an edge shared by three or more marked faces (a region
+T-junction), that edge and its verts are flagged region-non-manifold (§4.1).
+Those verts take the plain geometric vertex normal (§4.4 fallback 1) rather
+than the smoothed estimate, and they still offset by thickness along that
+normal. The surgery (duplication + walls) is whatever region extrude does for
+the non-manifold input ([`EXTRUDE.md`](EXTRUDE.md) §3.3); solidify only changes
+the *normal* such a vert moves along, not the topology.
+
+### 7.5 Degenerate / flat estimates
+
+A marked vertex whose angle-weighted edge-normal accumulator cancels to zero
+(an exactly flat patch where the bisector sum vanishes) falls back to an
+arbitrary incident marked face's normal (§4.4 fallback 2). A vertex with zero
+total corner angle is left in place (§5.2). These guards keep the offset finite
+and well-defined on degenerate inputs.
+
+---
+
+## 8. Out of scope this cycle
+
+The following are tracked as not-yet-documented axes (⏸ rows in the matrix
+file [`bmesh-parity/operators/solidify.md`](../../bmesh-parity/operators/solidify.md)).
+They are flagged here so an implementor knows the foundational path above is
+complete but the surface is not:
+
+- **Even-thickness / clamp modes.** The shell-term reciprocal in §5.1 is
+  clamped to keep near-tangent corners finite; the precise clamp value and any
+  "even thickness" refinement (constraining offset so adjacent walls meet
+  cleanly) is not pinned at implementable depth in this revision.
+- **Rim-only / no-rim wall control.** This kernel operator always builds the
+  full wall ring around the boundary; richer rim-suppression behaviour is a
+  modifier-level feature not covered here.
+- **Per-vertex thickness weight / vertex-group falloff.** A spatially varying
+  thickness is a modifier feature, not part of this kernel operator's two-slot
+  surface (§1).
+
+---
+
+## 9. Complexity
+
+Solidify is linear in the input region size plus the cost of the region-extrude
+sub-operator it delegates to ([`EXTRUDE.md`](EXTRUDE.md) §13):
+
+- Phase 1 (flip): one pass over the input faces' loops — O(Σ face degree).
+- Phase 2 (extrude): the region-extrude cost — O(region faces + boundary
+  edges), dominated by the duplicate sub-operator's hash maps.
+- Phase 3 (normals): two passes over the marked region's faces and edges plus
+  one over its verts — O(region faces + region edges + region verts).
+- Phase 4 (thickness): one pass over the region verts' incident marked faces —
+  O(Σ region-vertex degree).
+
+No allocations beyond the region-extrude maps, a per-vertex normal/accumulator
+scratch buffer sized to the vertex count, and the output buffer. There is no
+per-edge or per-corner heap allocation in the normal or thickness passes once
+the scratch buffer is sized.
+
+---
+
+## 10. Equivalence and testing
+
+Two solidify implementations are compatible if, for every `(thickness)` and
+every input region, the post-solidify meshes are **isomorphic per
+[`MESH_COMPARISON.md`](MESH_COMPARISON.md)** modulo:
+
+- the order of duplicate verts/edges/faces in `geom.out` (the region-extrude
+  sub-operator's emission order; see [`EXTRUDE.md`](EXTRUDE.md) §14);
+- floating-point tolerance on vertex positions — the smoothed-normal estimate
+  (§4) and the angle-weighted shell mean (§5) both accumulate in a fixed but
+  finite-precision order, so positions are compared within a small epsilon,
+  not bit-exactly.
+
+The topology must match exactly: original kept shell, duplicated shell, one
+wall per boundary edge, walls sharing vertical edges around each boundary vert.
+The *positional* axis — that the duplicate moved by the correct per-vertex
+offset, in the correct direction (§5.4) — is the discriminating part of
+solidify over a plain `use_keep_orig` extrude, so a strong A/B case runs a
+thickness large enough to separate the two shells well past tolerance and
+asserts the duplicate verts land at the expected offset positions, not merely
+that the topology matches.
+
+Strong A/B cases to cover (and the fixtures from
+`bmesh-compat-tests/src/fixtures.rs` they should be built on):
+
+- **Single isolated quad** (`Fixture::quad`) — the canonical lone-face
+  solidify. Flat region, so every duplicate vert offsets straight along the
+  duplicate's normal by `thickness`. Kept + duplicate + 4 walls = 6 faces,
+  8 verts. This is the foundational scaffold.
+- **Centre face of a 3×3 grid** (`Fixture::grid_3x3_faces`) — region interior
+  to a larger mesh; original kept, surround untouched.
+- **Curved cap** (a non-flat region, e.g. a pyramid face or a domed grid block)
+  — exercises the §4 smoothed normal and the §5 shell-factor scaling, where the
+  duplicate offset is *not* a flat translation. This is the case that
+  discriminates solidify from a plain extrude-and-translate.
+- **Closed shell** (`Fixture::cube`, all faces) — no walls; a kept shell and a
+  duplicate shell, the duplicate offset by thickness (inward for a positive
+  thickness on an outward-facing cube, §7.3).
+- **Non-manifold region** (a marked T-junction) — §4.4 fallback-1 normal at
+  the spine verts.
+- **Negative thickness** (any of the above with `thickness < 0`) — pins the
+  §5.4 sign convention against a regression that drops the phase-1 flip.
+
+For each, the assertion is `CanonicalMesh::from_loopmesh(&lm) ==
+CanonicalMesh::from_bmesh(&bm)` after solidify runs on the identically built
+input pair.

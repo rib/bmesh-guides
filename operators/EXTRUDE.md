@@ -1297,16 +1297,22 @@ trench-coat:
 2. Run region extrude with `use_keep_orig = true`, so the original (now
    flipped) faces and the duplicates both persist with walls between
    them.
-3. Compute high-quality smoothed vertex normals over the marked region
-   (with special handling for non-manifold marked edges, which inherit
-   normals from their incident marked faces).
-4. Translate the duplicate verts inward along those normals by a user-
-   supplied thickness, weighted by per-corner solid angle so that
-   thicker-cornered geometry inflates more than thinner-cornered.
+3. Compute high-quality smoothed vertex normals over the marked region.
+   A vertex that is non-manifold *with respect to the marked region*
+   (or non-manifold in the full mesh) takes the plain geometric vertex
+   normal instead of the smoothed estimate — see
+   [`SOLIDIFY.md`](SOLIDIFY.md) §4.4 for the precise fallback rules.
+4. Translate the duplicate verts along those normals by a user-supplied
+   thickness, weighted by per-corner solid angle so that thicker-cornered
+   geometry inflates more than thinner-cornered. Because the duplicate's
+   normals point *opposite* the input faces' original facing (the phase-1
+   flip), a positive thickness moves the duplicate to the side away from
+   that original facing — see [`SOLIDIFY.md`](SOLIDIFY.md) §5.4 for the
+   sign convention.
 
-Solidify is the canonical use of `use_keep_orig`: the original shell is
-the inner surface of the solid, the duplicate is the outer surface, the
-walls are the side surfaces, and the result is a closed, thick shell.
+Solidify is the canonical use of `use_keep_orig`: the original region is
+kept as one surface of the solid, the duplicate is the opposite surface,
+the walls are the side surfaces, and the result is a closed, thick shell.
 
 ---
 
