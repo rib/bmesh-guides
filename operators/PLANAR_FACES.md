@@ -418,17 +418,33 @@ and the frozen centers (§4.3) all together.
   past the projection, `factor < 0` moves away from it. Applied literally.
 
 - **Degenerate / zero-area face.** A face whose vertices are collinear or
-  coincident has a near-zero or undefined cached normal. The plane center's
-  weighting (§3.2) guards against a zero total weight (an all-coincident face
-  yields the accumulated point rather than a divide-by-zero), but the
-  *projection* uses the cached normal: with a degenerate normal the projection
-  is ill-defined, and the result tracks whatever the framework's cached normal
-  resolves to for that face (typically a fallback unit vector). A parity
-  implementation must mirror the same normal-fallback convention
-  ([`RECALC_FACE_NORMALS.md`](RECALC_FACE_NORMALS.md)) so degenerate faces move
-  the same way (or, as is common, stay effectively put). Degenerate faces are a
-  parity hazard, not a correctness guarantee — the contract is "match BMesh,"
-  not "produce a meaningful flatten."
+  coincident has a degenerate cached normal. The plane center's weighting (§3.2)
+  guards against a zero total weight (an all-coincident face yields the
+  accumulated point rather than a divide-by-zero), but the *projection* (§4.2)
+  uses the cached normal — and the framework's normal-fallback convention is
+  exact and load-bearing here. A zero-area face's cached normal is **not** a
+  fixed-axis fallback and **not** a `NaN`-producing raw normalisation; it is the
+  **all-zero vector `(0, 0, 0)`**, set by the `normalize_or_zero` guard that
+  tests the squared length against `1.0e-35` and stores `(0, 0, 0)` when it
+  fails ([`../BMESH.md`](../BMESH.md) §11.1.4 — the convention lives there; this
+  guide cross-references it rather than restating it).
+
+  The consequence for *this* operator is that the projection collapses to the
+  **identity**. The orthogonal projection (§4.2) is
+  `p - (dot(n, p) + d) * n` with `n = (0, 0, 0)` and `d = -dot(n, center) = 0`,
+  so the signed-distance term is `0` and `p - 0 * n = p`: every vertex of a
+  degenerate face projects onto **itself**. Its running-mean target is therefore
+  its own current position, the apply phase (§5.1) finds no vertex past the move
+  epsilon, and the degenerate face contributes nothing — its verts **stay put**
+  (unless they are also verts of a *non-degenerate* selected face that moves
+  them). A degenerate face is thus a no-op in the same family as a coplanar quad
+  (above), reached through the normal path: it is in the working set, but every
+  projection is the identity. A parity implementation that produced a `(0,0,0)`
+  cached normal via `normalize_or_zero` gets this for free; one that produced a
+  `NaN` normal would drive the projection to `NaN` and diverge on every
+  degenerate face. Degenerate faces are a parity *hazard*, not a meaningful
+  flatten — the contract is "match BMesh" (which, with the `(0,0,0)` fallback,
+  means "leave the degenerate face's verts where they are").
 
 - **Isolated / loose vertex.** Not reachable as a vertex of a selected face
   (a loose vert belongs to no face), so it is never registered and never moves.
@@ -505,6 +521,15 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
   equals the input, the early-out fires after one pass, nothing moves (§7).
   Pins that the skip is on side count, not planarity (a coplanar quad is *in*
   the set but simply doesn't move).
+
+- **Degenerate / zero-area face no-op.** A zero-area, non-triangle face (e.g.
+  the `degenerate_quad_sliver` fixture — a 4-sided sliver with parallel
+  diagonals, so it is *not* triangle-skipped on side count) selected and
+  flattened with `factor = 1`. Its cached normal resolves to `(0, 0, 0)`
+  ([`../BMESH.md`](../BMESH.md) §11.1.4), so every projection is the identity and
+  the face's verts stay put (§7). Pins that the operator reaches the degenerate
+  face through the normal path — in the working set, but a no-op — rather than
+  producing `NaN` positions from a raw-normalised degenerate normal.
 
 - **Customdata untouched.** A fixture decorated with vert / face / loop CD
   layers, flattened by a non-trivial `factor`, with the layers captured via the
