@@ -30,13 +30,19 @@ hull faces (and the edges they need) on top of the existing mesh, then
 deletes nothing itself — deletion of the elements it tags as unused is left to
 the caller (see §1.3 and §7).
 
-For the customdata machinery the face-creation step leans on — a verbatim
-per-element attribute copy from a neighbouring "example" face, *not* an
-interpolation — see [`../BMESH.md`](../BMESH.md) §10 and the
-`BM_elem_attrs_copy` anchor in [`../BMESH_API.md`](../BMESH_API.md) §11 (the
-verbatim per-element copy hook; contrast the interpolation hooks
+For the customdata machinery the face-creation step leans on — two *verbatim*
+copies, never an interpolation — see [`../BMESH.md`](../BMESH.md) §10 and §11 of
+[`../BMESH_API.md`](../BMESH_API.md). The **per-face** layers are copied from a
+single neighbouring "example" face via the `BM_elem_attrs_copy` anchor (carried
+by the `template`/`f_example` argument of `BM_face_create_verts`); the
+**per-loop** layers are copied separately, corner-by-corner, from the face
+radially adjacent across each edge via the `BM_face_copy_shared` anchor —
+vertex-matched per shared edge, so a neighbour of any corner count or winding
+works. Both are verbatim block copies; contrast the *interpolation* hooks
 `BM_loop_interp_from_face` / `BM_vert_interp_from_face` in the same section,
-which the hull does *not* use). The face-creation call itself is the
+which the hull does *not* use (the new face's shared corners take a neighbour's
+value directly, they are not barycentrically sampled). The face-creation call
+itself is the
 `BM_face_create_verts` anchor in [`../BMESH_API.md`](../BMESH_API.md) §3
 (Creation and deletion). For the "create this edge only if it doesn't already
 exist" deduplication the surgery relies on throughout, see the
@@ -335,29 +341,102 @@ for each triangle that was **not** skipped by the reuse pass (§5):
    **example face** so the new face inherits sensible per-face and per-loop
    customdata (the `BM_face_create_verts` anchor, [`../BMESH_API.md`](../BMESH_API.md)
    §3).
-3. **Copy customdata from a neighbour.** The new face's loop/face customdata is
-   seeded by a verbatim per-element copy from the example face — a *copy*, not an
-   interpolation (the `BM_elem_attrs_copy` anchor, [`../BMESH_API.md`](../BMESH_API.md)
-   §11). The example face here is the non-input, non-hull-output neighbour
-   selected in §6.1: a hull face that borders such a pre-existing neighbour
-   inherits that neighbour's per-corner attributes so the hull surface blends
-   into the existing mesh rather than carrying default/zero customdata. When no
-   such neighbour exists (a hull over a pure loose-vert cloud), the new face gets
-   default customdata.
+3. **Copy customdata from neighbours — two distinct steps, both verbatim, never
+   an interpolation.** The new triangle inherits attributes by two *separate*
+   block copies that target two *different* domains, and an implementer must keep
+   them distinct to match BMesh:
+
+   - **Per-face layers** (and `mat_nr`, the stored normal, non-select flags) come
+     from the single **example face** chosen in §6.1, copied as part of the
+     `BM_face_create_verts` call itself — the example face is passed as that
+     call's template (`f_example`) argument, which performs a verbatim per-face
+     `BM_elem_attrs_copy` ([`../BMESH_API.md`](../BMESH_API.md) §11). This step
+     copies **only** the per-face data; it does *not* fill in the triangle's
+     per-corner loop data. After it runs, the new triangle's three loops still
+     hold *default* customdata.
+
+   - **Per-loop (per-corner) layers** are filled in by a *second*, independent
+     pass (`BM_face_copy_shared`, [`../BMESH_API.md`](../BMESH_API.md) §11) run
+     immediately after the face is created. This pass does **not** read the
+     example face as a unit and does **not** broadcast any single corner across
+     all three. Instead it walks the new triangle's three edges and, for each
+     edge that already carries a neighbouring face, copies that neighbour's
+     corner data onto the triangle's two corners at that edge's endpoints,
+     **matched by vertex**: the new corner at vertex `v` receives the neighbour
+     corner at the same vertex `v`, verbatim. The pairing is *per shared edge*
+     and *per shared vertex*, so the neighbour's corner count and winding are
+     irrelevant — an n-gon neighbour with five corners and the opposite winding
+     still supplies exactly the two corners that sit on the shared edge, and only
+     those. A triangle corner whose touching edges have no other face keeps its
+     default loop data.
+
+     **Each destination corner is written at most once — first shared edge in
+     loop-iteration order wins.** A triangle corner sits on *two* of the
+     triangle's edges, and both of those edges may carry a (different) neighbour.
+     When they do, the corner is **not** written twice and **not** overwritten:
+     the pass walks the triangle's corners in loop order, and the *first* shared
+     edge reached that touches a given corner supplies that corner's data; a
+     corner already filled by an earlier edge is left untouched when a later
+     edge's neighbour would otherwise write it. So the precedence is purely the
+     loop-iteration order of the new face's edges — the earlier-visited edge of
+     the two that meet at a corner wins that corner, and the later one's
+     contribution to that corner is dropped (its contribution to its *other*,
+     still-unfilled endpoint corner still lands). An implementer must apply this
+     write-once guard per corner to match BMesh; greedily overwriting a corner
+     from the last neighbour that touches it diverges whenever two
+     differently-attributed neighbours meet at one corner.
+
+   The net effect: a hull face that borders pre-existing geometry inherits that
+   geometry's *look* — per-face appearance from one example neighbour, per-corner
+   appearance stitched edge-by-edge from whatever faces lie across its edges — so
+   the hull surface takes on the appearance of the geometry it abuts rather than
+   carrying default/zero customdata. That abutting geometry is often one of the
+   operator's own *input* faces (the example criterion in §6.1 accepts any face
+   that is an input face or simply not yet flagged hull-output, not only external
+   surrounding faces), so "blend into the existing mesh" covers both blending
+   into the wider mesh and inheriting from the input patch itself. Crucially this is **(b) a vertex-matched per-corner
+   copy**, *not* (a) a broadcast of the example face's first corner and *not*
+   (c) a barycentric interpolation across the example face. When no neighbouring
+   geometry exists at all (a hull over a pure loose-vert cloud), the example
+   lookup returns nothing, the per-face data falls back to defaults, and every
+   loop keeps default customdata.
 4. **Flag the face, its edges, and its verts on-hull**, so they land in
    `geom.out`. Each triangle corner vertex additionally has its *interior* flag
    cleared (§4.1) — being a corner of a built hull face proves it is extremal.
 
-### 6.1 Choosing the example face
+### 6.1 Choosing the example face (per-face data only)
 
-The example face for a freshly-built hull triangle is found by scanning the
-triangle's three edges for an *adjacent* face that is **not** itself a hull
-output face and **not** an input face — i.e. a pre-existing, non-input neighbour
-across one of the new edges. This is a best-effort "blend into the surrounding
-mesh" heuristic: if the hull triangle abuts existing non-input geometry, it
-copies that geometry's look; otherwise it falls back to default customdata. The
-choice of example face is therefore *position-dependent* and not part of the
-strict topological contract — it affects customdata values, not incidence.
+The **example face** governs only the **per-face** copy of step 3; the per-loop
+data is sourced separately and per-edge (see below). It is found by scanning the
+triangle's three edges *in order* and taking the first edge that has a usable
+adjacent face, where "usable" means a face that is **either an input face or a
+face not (yet) flagged as a hull-output face** — i.e. an already-present
+neighbour that is not one of the new hull faces this operator is building. The
+scan stops at the first such face found (edge 0 before edge 1 before edge 2, and
+the first face encountered on that edge), so the example is deterministic given a
+fixed edge/radial order but *position-dependent* in general. This is a
+best-effort "blend into the surrounding mesh" heuristic: if the hull triangle
+abuts existing geometry it copies that geometry's per-face look; otherwise the
+per-face data falls back to defaults. Note "surrounding" is loose here — because
+the criterion accepts any input face (not just external geometry), the example
+is frequently one of the operator's own input faces rather than mesh outside the
+selection. The choice of example face affects
+customdata values, not incidence, and is **not** part of the strict topological
+contract.
+
+**The per-loop source is *not* the example face.** The per-corner data of step 3
+does not come from this single example face at all — it comes from
+`BM_face_copy_shared`, which independently sources each of the new triangle's
+corners from the face radially adjacent across *that corner's* shared edge,
+vertex-matched (step 3, second bullet). So the three corners of one hull triangle
+can legitimately draw their loop data from up to *three different* neighbouring
+faces (one per shared edge), and none of those need be the same face that
+supplied the per-face data. An implementer that (incorrectly) reuses the single
+example face as the per-corner source — e.g. broadcasting the example's first
+corner onto all three triangle corners — will diverge from BMesh on exactly the
+common case this operator is built for: a hull triangle wedged against an n-gon
+neighbour, where the correct result gives each shared corner the neighbour's
+value *at the matching vertex* and leaves the third (unshared) corner at default.
 
 ### 6.2 The skipped triangles
 

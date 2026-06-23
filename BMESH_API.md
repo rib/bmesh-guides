@@ -818,8 +818,45 @@ fn elem_set_float3(elem: Elem, offset: usize, value: Vec3);
 // ... and the float / float2 / float4 / int variants.
 
 /// Copy all attribute values (and chosen header flags) from one element to
-/// another of the same kind.
+/// another of the same kind. This is a *verbatim block copy* of the source
+/// element's customdata into the destination — no interpolation, no blending.
+/// For a face it carries the per-face layers, `mat_nr`, the stored normal, and
+/// the non-select header flags; for a loop it carries the per-corner (per-loop)
+/// layers and the non-select header flags. It does **not** touch a face's
+/// loops: copying face attributes with this hook leaves the destination face's
+/// per-corner loop data untouched (still default, if the face was just created).
 fn BM_elem_attrs_copy(src_mesh: &Mesh, dst_mesh: &mut Mesh, src: Elem, dst: Elem);
+
+/// Seed each loop of `f` with per-corner customdata copied — *verbatim*, not
+/// interpolated — from the face on the other side of each of `f`'s edges.
+/// For every edge of `f`, the radially-adjacent loop on the neighbouring face
+/// (if any) is the source; its corner attributes are block-copied onto the two
+/// loops of `f` that sit at that edge's endpoints, **matched by vertex** (the
+/// destination corner at vertex `v` receives the source corner at the same
+/// vertex `v`). Because the pairing is by shared edge and shared vertex, the
+/// neighbour's corner *count* and winding are irrelevant — there is no global
+/// corner-index alignment and no broadcast from a single "first" corner; each
+/// of `f`'s corners is filled independently from whatever face is across the
+/// edge that touches it. A corner whose surrounding edges have no other face
+/// keeps its default loop data.
+///
+/// **Write-once per corner — first shared edge in loop-iteration order wins.**
+/// Each corner of `f` sits on two of `f`'s edges, and both may carry a (distinct)
+/// neighbour. The walk visits `f`'s loops in loop order; a destination corner is
+/// written **at most once** — by the *first* shared edge reached that touches it
+/// — and a corner already filled is **not** overwritten by a later edge's
+/// neighbour. So when two differently-attributed neighbours meet at one corner,
+/// the earlier-visited edge supplies that corner and the later edge's would-be
+/// write to it is dropped (the later edge still fills its other, as-yet-unwritten
+/// endpoint). The precedence is exactly the loop-iteration order of `f`'s edges;
+/// it is not a blend of the two and not last-writer-wins.
+///
+/// The optional `filter_fn` can veto individual
+/// source corners. This is how an operator that builds a new face abutting
+/// existing geometry makes the new face's corners blend continuously into the
+/// neighbour's, *after* `BM_elem_attrs_copy` (or the `template` argument of
+/// `BM_face_create_verts`) has handled the per-face layers.
+fn BM_face_copy_shared(mesh: &mut Mesh, f: Face, filter_fn: Option<LoopFilter>);
 ```
 
 The interpolation hooks — the functions the kernels and mid-level ops call when
@@ -860,6 +897,23 @@ vertex from `BM_edge_split` interpolates from the edge's endpoints; a new loop
 from a face split copies/blends from the adjacent loops in the face cycle;
 integer "id" layers (e.g. material index) must use nearest/copy rather than a
 numeric blend.
+
+Not every "inherit from a neighbour" site is an *interpolation*, though, and
+conflating the two is a parity trap. When an operator creates a whole new face
+adjacent to an existing one and wants the new face to look like its neighbour,
+the BMesh pattern is two **verbatim copies**, not a barycentric blend:
+`BM_elem_attrs_copy` (or the `template`/`f_example` argument of
+`BM_face_create_verts`) handles the **per-face** layers, and
+`BM_face_copy_shared` handles the **per-loop** layers by copying each new
+corner's data from the radially-adjacent face's corner *at the same vertex*
+across each shared edge. Neither step interpolates, and the per-loop step is
+**vertex-matched per shared edge**, not a global corner-by-corner index map and
+not a broadcast from the template face's first corner — so it is correct even
+when the neighbour is an n-gon of a different corner count and winding than the
+new face. Reserve `BM_loop_interp_from_face` / `BM_vert_interp_from_face` for
+the genuinely-interpolated sites (a new corner whose position lies *inside* a
+source face and must be barycentrically sampled), which is **not** what the new
+face's shared corners use.
 
 ---
 
