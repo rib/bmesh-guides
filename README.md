@@ -1203,6 +1203,25 @@ its Euler-operator core:
     *positions*, not face *projections*) and connect-verts-nonplanar (which
     *splits* a non-planar face rather than *flattening* it), §9.
 
+56. **[`OFFSET_EDGELOOPS.md`](operators/OFFSET_EDGELOOPS.md)** — the
+    **offset-edge-loops** operation: BMesh's "lay a parallel edge loop on each
+    side of a selected edge loop, **changing only topology**" tool (the editor's
+    "Offset Edge Loops" / "Offset Edge Slide" kernel). It splits the
+    **transverse** edges that cross the selection — each split drops a new vert
+    *coincident* with its junction vert at `t = 1.0`, so the rail is laid on top
+    of the selection and only slid apart by a separate follow-up pass (§1 / §3.3)
+    — then re-splits the touched non-triangle faces between their two new
+    flanking verts so each rail becomes a real edge loop (§3.4 Case A, with a
+    backward-walk Case B for n-gons crossed by several splits). Works on the
+    **mixed** junction verts only — those touching both a selected and an
+    unselected edge (§3.2). Open ends of the selection are either **capped** or
+    left **open** with the cap vert dissolved, per `use_cap_endpoint` (§5). The
+    BMOP has only `edges` / `use_cap_endpoint` in and `edges.out` out — **no
+    cut-count slot** (one rail per side per call; multi-cut = re-invoke) and **no
+    offset-distance slot** (topology only). Dual to the loop-cut of
+    [`SUBDIVIDE_EDGERING.md`](operators/SUBDIVIDE_EDGERING.md) (perpendicular vs
+    parallel), §8 / §10.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
