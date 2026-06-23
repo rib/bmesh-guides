@@ -61,16 +61,26 @@ and faces — and a small bag of booleans that fine-tune what comes out:
 | `use_select_history` | bool | Carry the editor's selection history across the extrude: where the history names an element that's been extruded, rewrite the entry to name the duplicate. Pure bookkeeping; topology is unaffected. |
 | `skip_input_flip` | bool | If set, do not flip the normals of the original input faces when `use_keep_orig` is on. Used by chained operators (e.g. spin) that want to keep the original orientation rather than let extrude flip them as part of its kept-original cleanup. |
 
-The output is a single mixed element buffer, `geom.out`, holding *every new
-element the operator produced*: the duplicated verts, the duplicated edges,
-the duplicated faces (which are the new "top cap" of the extrusion), and the
-side wall faces. The side walls' *vertical* edges are also in the buffer.
-Wall faces are *not* tagged "selected" by the operator itself; a caller that
-wants a particular selection state must apply it from the buffer.
+The output is a single mixed element buffer, `geom.out`, holding the
+**lifted duplicate only** — the geometry the duplicate sub-operator (§3.4)
+produced, and *only* that:
 
-The output is the union of what was created, in the disambiguating sense:
-duplicates of the originals plus walls between them. The original elements
-are deleted when the delete pass runs (the default *and* a surround on some
+- every duplicated vert,
+- every duplicated edge,
+- every duplicated face (the new "top cap" of the extrusion).
+
+The side wall faces and the walls' *vertical* edges are **not** in the
+buffer, even though the operator creates them (§4). The operator forwards
+the duplicate sub-operator's own output slot verbatim as its own `geom.out`
+(see §12); the walls are built after that forwarding and are never tagged
+into the slot. Wall faces are *not* tagged "selected" by the operator
+itself; a caller that wants a particular selection state on the walls must
+locate them another way (e.g. by walking the radial cycle of a duplicate
+boundary edge), not by reading them out of `geom.out`.
+
+The buffer is therefore the lifted-duplicate region — what the originals
+were copied to — not the union of cap plus walls. The original elements are
+deleted when the delete pass runs (the default *and* a surround on some
 input edge) or kept otherwise — with `use_keep_orig`, or for a surround-free
 input even under `use_keep_orig = false` (§3.2.1).
 
@@ -1078,7 +1088,10 @@ pin this configuration.
 
 This is the *isolated input vert* case from §3.5. The vert is duplicated;
 a wire edge is built between original and duplicate; no walls anywhere.
-The output buffer carries the new vert and the new wire edge.
+The output buffer carries the new (duplicate) vert but **not** the wire
+edge: the wire edge is built in §3.5 *after* the duplicate sub-operator's
+slot has already been forwarded, so it is never a member of `geom.out`
+(see §12). Only the duplicate vert is a buffer member.
 
 ### 8.8 `use_keep_orig` with an entirely interior input (no `any_external`)
 
@@ -1300,23 +1313,37 @@ walls are the side surfaces, and the result is a closed, thick shell.
 ## 12. Output and downstream contracts
 
 After a successful region extrude, the operator exposes one element
-buffer, `geom.out`, containing:
+buffer, `geom.out`, containing the **lifted duplicate only**:
 
 - Every duplicated vert.
 - Every duplicated edge.
 - Every duplicated face (the new "top caps").
-- Every wall face (one per boundary-map entry that wasn't excluded).
-- Every newly-created vertical edge.
 
-Wire edges built between isolated input verts and their duplicates are
-also in the buffer. The originals — if not deleted — are *not* in the
-buffer; the buffer holds new geometry only.
+That is the complete membership. The wall faces and the walls' vertical
+edges are **not** in `geom.out`, despite being created by the operator;
+neither are any wire edges the operator builds between isolated input
+verts and their duplicates (§3.5). The originals — if not deleted — are
+also not in the buffer.
 
-The buffer is built from a single tool-flag bit (`KEEP`, in
-implementation terms) that the operator enables on each new element as
-it's created. Callers iterate the buffer to perform their downstream
-work — typically a *translate* sub-operator that displaces the
-duplicates along a chosen direction, completing the visible extrusion.
+The reason is mechanical, not incidental: the region operator does not
+maintain its own output tool-flag and sweep it into the slot. It runs the
+duplicate sub-operator (§3.4), which has already populated *its* own
+output slot with exactly the duplicate verts/edges/faces, and the region
+operator forwards that slot wholesale as its own `geom.out`. Walls,
+vertical edges, and wire edges are all created in later phases (§4) that
+run *after* this forwarding, so they never enter the slot. Concretely:
+extruding one quad (or a cube's top face) yields 4 dup verts + 4 dup
+edges + 1 cap = 9 elements; two adjacent faces yield 6 dup verts + 7 dup
+edges + 2 caps = 15 elements (the seventh edge being the duplicate of the
+interior shared edge between the two caps).
+
+Callers iterate the buffer to perform their downstream work — typically a
+*translate* sub-operator that displaces the lifted duplicates along a
+chosen direction, completing the visible extrusion. Because the slot is
+the duplicate region, translating it moves the cap and (because the walls
+share the cap's boundary verts) drags the walls along implicitly; the
+walls do not need to be — and are not — listed in the slot for this to
+work.
 
 Other observable contracts:
 
@@ -1380,12 +1407,13 @@ Two extrude implementations are considered compatible if, for every
 operator-parameter tuple and every input mesh, the post-extrude meshes
 are **isomorphic per [`MESH_COMPARISON.md`](MESH_COMPARISON.md)** modulo:
 
-- the order of newly-created walls in the output buffer (which follows
-  the boundary-map iteration order, which in turn follows the original
-  edges' iteration order);
-- the *identity* of vertical edges versus walls (some implementations
-  may emit wall faces strictly before vertical edges in the output
-  buffer; some may interleave);
+- the order of the duplicate verts/edges/faces in the output buffer
+  (which follows the duplicate sub-operator's own emission order, which
+  in turn follows the original elements' iteration order). The buffer
+  holds the lifted duplicate only (§12) — wall faces and vertical edges
+  are not in it — so the only ordering non-determinism here is the
+  duplicate sub-operator's element order, never wall or vertical-edge
+  order;
 - floating-point comparisons on attribute values to within a small
   tolerance (loop-customdata copies are exact, but
   `use_dissolve_ortho_edges`' threshold test uses a fixed `0.0001`
