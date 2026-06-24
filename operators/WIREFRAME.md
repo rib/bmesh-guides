@@ -412,6 +412,18 @@ no two-edge angle to measure).
 Each boundary vertex gets exactly one boundary vert, created the first time a
 boundary edge touches it (a per-vertex guard prevents duplicates).
 
+This two-edge assumption is *exact* on a manifold rim, where each boundary vertex
+has precisely two boundary edges (the rim arriving and the rim leaving). On a
+non-manifold region a boundary vertex can have **more than two** boundary edges
+(e.g. the spine vertex of a radial-`k` fan, §11.4). The per-vertex guard above is
+what makes this well-defined: the single boundary vert is built and its tangent
+fixed by the **first** boundary edge to touch the vertex (and that edge's
+incident tagged face), then every later cap quad at that vertex reuses it
+unchanged. The tangent is therefore one representative direction rather than a
+multi-fork average, but it is deterministic — see §11.4 for the full treatment of
+the >2-boundary-edge cap, including why the topology is unconditional even though
+the cap *position* is a single first-touch tangent.
+
 ### 6.2 The boundary strut pair
 
 For each boundary edge, emit a second pair of quads — the rim cap — bridging the
@@ -578,16 +590,110 @@ contributes a strut pair, and the four quads wrap the shared edge into a closed
 tube with no rim cap needed (the edge is never a wire boundary). This is the
 case that distinguishes wireframe's interior tubes from its boundary caps.
 
-### 11.4 Non-manifold / boundary edges
+### 11.4 Non-manifold region edges and >2-boundary-edge cap vertices
 
-A boundary edge (one tagged face, §3) gets one strut pair; an edge used by three
-or more tagged faces is non-manifold with respect to the region. The boundary
-classification (§3) keys off whether *any other tagged face* uses the edge, so a
-non-manifold edge with ≥2 tagged users is treated as interior (not a wire
-boundary) and each of its tagged faces contributes a strut pair. The boundary
-tangent computation (§6.1) assumes at most two boundary edges per vertex; a
-vertex with more boundary edges produces a less well-defined cap but does not
-fail.
+This is the case where the tagged region is *not* a manifold patch: an edge is
+shared by **three or more** tagged faces (a radial fan deeper than two), or a
+vertex is touched by **more than two** boundary edges. The behaviour here is
+fully determined — there is no special-casing, no rejection, and no
+input-order dependence — because every phase of §4–§6 is written per-corner and
+per-edge, so the radial fan depth simply scales the per-edge work. This section
+pins exactly *how* the existing rules compose on such an input, so an implementor
+gets the same topology BMesh does without inventing a non-manifold sub-algorithm.
+
+#### The interior/boundary classification generalises directly
+
+The §3 classification is a single predicate per edge: an edge is a **wire
+boundary** iff *no other tagged face* uses it. That predicate has no notion of
+"two" — it asks only "is there a second tagged user?". So:
+
+- An edge with **one** tagged user is a wire boundary (the ordinary §4.4 single
+  strut pair, capped by §6 under `use_boundary`).
+- An edge with **two** tagged users is interior (the §11.3 manifold tube: two
+  strut pairs wrapping it into a four-quad ring).
+- An edge with **three or more** tagged users is *also* interior — the predicate
+  fires the moment the second tagged user is found, regardless of how many more
+  there are. **Each** of its `k` tagged faces still contributes its own strut
+  pair (§4.4), so a radial-`k` interior edge is wrapped by `k` strut pairs =
+  `2k` quads, not the `4` of the manifold case.
+
+There is no rim cap on an interior edge of any depth (caps are only built for
+wire-boundary edges, §6), so a radial-`k` edge needs no `use_boundary`
+consideration at all — it is simply lined by `2k` strut quads that meet at the
+shared shell hub verts (§4.1) of its two endpoints.
+
+#### The shell hub is shared across the whole fan
+
+The shell verts (§4.1) are keyed by *original vertex*, one `+`/`−` pair per
+tagged vertex — **not** per face and **not** per edge. So every strut pair
+incident to a shared vertex, no matter how many faces meet there, anchors its
+hub end on the *same* two shell verts. A radial-`k` edge's `2k` strut quads
+therefore all meet at the two shared shell pairs at its endpoints, welding into
+a single hub exactly as the manifold (`k = 2`) tube does — the fan depth only
+multiplies the number of quads fanning out from that shared hub. The inset-frame
+verts (§4.2), by contrast, are per-loop, so each of the `k` faces still gets its
+own inset-frame vert at that corner; the `k` strut pairs splay out from the
+shared hub to `k` distinct inset edges.
+
+#### Exact element counts (radial-`k` spine, all faces tagged)
+
+The §11 formulas already account for this with no modification, because they are
+written in terms of corners `L`, tagged verts `V_t`, and boundary edges `E_b` —
+quantities that absorb the fan depth automatically. Worked example: a fan of `k`
+quads sharing one spine edge, all tagged, `use_replace` clear.
+
+Let the spine edge be `{s0, s1}`. Each quad contributes 4 corners, so
+`L = 4k`. Every vertex is tagged, and there are `2k + 2` distinct verts (the two
+spine verts plus two non-spine verts per wing), so `V_t = 2k + 2`. The spine edge
+is the only interior edge (radial-`k`); every other edge has a single tagged user,
+giving `E_b = 3k` boundary edges (each wing has 3 non-spine edges).
+
+| Quantity | Formula (§11) | Radial-`k` spine value |
+|---|---|---|
+| Inset-frame verts | `L` | `4k` |
+| Shell verts | `2·V_t` | `4k + 4` |
+| New verts (no boundary) | `L + 2·V_t` | `8k + 4` |
+| Total verts (+ originals, no replace) | `+ V_t` | `10k + 6` |
+| Strut faces (interior bridge) | `2·L` | `8k` |
+| Retained source faces (no replace) | `F` | `k` |
+| Total faces (no boundary) | `2·L + F` | `9k` |
+| Boundary verts (`use_boundary`) | `V_b` | `2k + 2` |
+| Boundary cap faces (`use_boundary`) | `2·E_b` | `6k` |
+
+For `k = 3` (the canonical radial-3 T-junction): without `use_boundary`,
+`10·3 + 6 = 36` verts and `9·3 = 27` faces; with `use_boundary`, `36 + (2·3+2) =
+44` verts and `27 + 6·3 = 45` faces. The spine edge alone is wrapped by `2k = 6`
+strut quads meeting at its two shared shell hubs.
+
+#### The >2-boundary-edge cap vertex
+
+A spine vertex of a radial-`k` fan touches `k` boundary edges (one per wing's
+non-spine side at that end) plus the interior spine edge. With `use_boundary`,
+§6.1 builds **one** boundary inset-frame vert per such vertex (the per-vertex
+guard ensures exactly one regardless of how many boundary edges touch it), and
+§6.2 emits a cap strut pair for **each** of the `k` boundary edges. All `k` caps
+at that vertex hinge on that single boundary vert.
+
+The §6.1 boundary tangent is derived assuming *at most two* boundary edges meet
+at the vertex (the well-defined rim-corner case). With more than two, there is no
+canonical "tangent along the rim" — the rim forks. BMesh resolves this
+**deterministically**: the boundary vert is created the first time any boundary
+edge touches the vertex, and its tangent is fixed by the first-touch
+configuration (the first boundary edge processed at that vertex and that edge's
+incident tagged face), then reused unchanged for every subsequent cap quad at
+that vertex. The result is therefore stable and reproducible — the same input
+always yields the same cap geometry, and the topology is unconditionally the
+counts above — but the cap's *placement* is a single representative tangent, not
+a per-fork average. An implementor reproducing BMesh must match the topology
+exactly and should treat the cap position as the §6.1 first-touch tangent rather
+than attempting a multi-edge bisector; the position is compared within the §13
+tolerance, and the well-defined axis is the topology, which is exact.
+
+Empirically (probing the radial-3 T-junction through both `use_boundary` values),
+the post-wireframe mesh is **isomorphism-stable across repeated runs** and the
+counts match the table above exactly, confirming the behaviour is pinned, not
+ill-defined. The single soft spot is the geometric *quality* of the multi-fork
+cap, never its topology or determinism.
 
 ### 11.5 Degenerate inputs
 
@@ -646,6 +752,13 @@ they build on):
   region; surround untouched, §7 keep-alive guard exercised.
 - **Two faces sharing an edge** (`Fixture::two_quads_shared_edge`) — §11.3 shared
   interior edge: the tube closes without a rim cap on the shared edge.
+- **Radial-3 T-junction fan** (`Fixture::tjunction_three_quads`) — §11.4
+  non-manifold region: three quads share one spine edge, all tagged. The spine is
+  a radial-3 interior edge (wrapped by `2k = 6` strut quads at the shared hubs),
+  and each spine vertex is a >2-boundary-edge cap vertex under `use_boundary`.
+  Pins the radial-`k` counts (`k = 3`: 36 verts / 27 faces without boundary, 44 /
+  45 with) and the deterministic multi-fork cap. Run with `use_boundary` clear and
+  set to exercise both the interior-fan tube and the >2-boundary-edge cap.
 - **`use_boundary` blocks vs zero contrast** — the same fixture with
   `use_boundary` set (rim capped) and clear (rim open), so the parameter's effect
   is pinned by a contrast pair rather than only the "fires" side.
