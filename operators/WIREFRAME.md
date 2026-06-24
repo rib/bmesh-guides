@@ -1,0 +1,680 @@
+# Wireframe
+
+This document describes the **wireframe** operation: the tool that replaces a
+region of faces with a lattice of solid struts running along the region's
+edges. Each original edge becomes a four-sided **tube** of quads, the tubes
+join at the original vertices into solid hubs, and the face interiors are left
+open. The visual result is the input surface turned into a thickened skeleton —
+a wire-frame model where every wire has real volume.
+
+Structurally, wireframe is a **per-face inset frame plus a strut bridge**. For
+every input face it insets a shrunken copy of the face's loop *inward* (toward
+the face centroid, in the face plane), then bridges the gap between the
+original edge and the inset edge with a pair of quads — one displaced to each
+side of the surface along the vertex normals. Where two faces share an edge,
+their two struts run side by side and, together with the shared hub geometry,
+close the tube around that edge. Wireframe is therefore close kin to
+[`INSET.md`](INSET.md) (it reuses the same in-plane *face tangent* inset
+direction and the same `use_even_offset` shell-angle correction) and to
+[`SOLIDIFY.md`](SOLIDIFY.md) (it offsets duplicated geometry to *both* sides of
+the surface along vertex normals to give the wire its thickness).
+
+Unlike solidify, wireframe does **not** keep the input faces as surfaces: the
+face interiors are removed (the strut quads only line the edges), and with
+`use_replace` set the original vertices are deleted outright once the wire has
+been built. The output is a watertight tube network with hollow face windows.
+
+---
+
+## 1. Parameters
+
+Wireframe exposes a moderately rich surface. The table lists every input slot
+of the operator together with its role; the algorithm sections (§4–§7) explain
+how each one enters the geometry.
+
+| Parameter | Type | Meaning |
+|---|---|---|
+| `faces` | face element buffer | The selection — the faces to convert into wire. Only tagged faces are processed; their verts and edges are derived from the tag pass (§3). |
+| `thickness` | float | The wire's cross-sectional size. Drives both the in-plane inset distance (half the thickness, §5.1) and the two-sided shell offset along the vertex normal (§5.2). Sometimes called the *offset* internally; see §5 for the exact split. |
+| `offset` | float | A bias in `[-1, 1]` that slides the wire's cross-section off-centre relative to the original surface (§5.3). At `0` the tube straddles the surface symmetrically; at `±1` it sits entirely to one side. |
+| `use_replace` | bool | When set, delete the original input vertices after the wire is built (§7). When clear, the original faces' vertices are left in place even though their faces are gone. |
+| `use_boundary` | bool | When set, cap the region's open boundary edges with their own pair of struts so the wire is closed along the rim (§6). When clear, boundary edges get only the ordinary two struts and the rim is left open on its outer side. |
+| `use_even_offset` | bool | Scale each corner's inset distance by a shell-angle factor so the wire keeps an even apparent thickness through sharp corners rather than pinching (§4.3). Identical in spirit to inset's in-plane even-offset (see [`INSET.md`](INSET.md) §4.3 + §5.2). |
+| `use_relative_offset` | bool | Scale each vertex's inset and offset by the local edge-length scale (the median length of the tagged edges around that vertex), so the wire thickness tracks the size of the surrounding geometry rather than being absolute (§5.4). |
+| `use_crease` | bool | Write an edge-crease weight onto the new "hub" edges — the radial edges joining the inset frame to the offset shell verts — so a later subdivision-surface pass keeps the wire's corners sharp (§8). |
+| `crease_weight` | float | The crease value written when `use_crease` is set (§8). |
+| `material_offset` | int | Intended to bias the material index of the generated strut faces. **Note:** at this kernel-operator layer the slot is read but **not applied** — the operator core is invoked with a zero material offset and an unbounded clamp, so generated faces inherit the source face's material unchanged (§9). The richer modifier path that drives the same core *does* apply it; this is flagged here so an implementor does not chase a material shift that the BMOP does not produce. |
+
+The single output slot, `faces.out`, holds the **generated strut faces** — every
+quad created to line the edges (and, with `use_boundary`, the rim caps). It does
+**not** contain the original input faces (they are removed) nor any surviving
+original vertices.
+
+---
+
+## 2. The structural picture
+
+Take a single quad and run wireframe with a modest thickness. The face is
+replaced by a square tube frame: the original four edges each become a flat
+strut, the struts join at the four corners, and the middle is a hollow window.
+
+```
+   before                 after (looking straight down at the face)
+
+   0───────────1          h0══════════h1    the original verts 0..3 are gone
+   │           │          ║ i0─────i1 ║     (use_replace) or kept as isolated
+   │   face    │   -->    ║ │       │ ║     points; the outer corners h0..h3
+   │           │          ║ │ window│ ║     are NEW shell hub verts sitting at
+   3───────────2          ║ i3─────i2 ║     the old corner locations, and i0..i3
+                          h3══════════h2    are the new inset-frame corners.
+```
+
+Here `h0..h3` are the shell hub verts (the `+`/`−` pair at each original corner
+collapses to a single point in this straight-down view, §4.1) and `i0..i3` are
+the inset-frame corners pushed inward into the face (§4.2). Each original edge
+is now a strut (`║`, `═`) two quads thick, and the four struts frame an open
+window. None of `h0..h3` or `i0..i3` is an original vertex — the originals (`0..3`)
+are gone under `use_replace` or survive only as isolated, face-less points.
+
+Seen edge-on, each strut is not flat but a **tube**: the inset frame edge sits
+in (or near) the original surface, and two more edges are pushed to either side
+along the vertex normals by the thickness, so the strut has a `+` side and a `−`
+side. A cross-section through one wire looks like:
+
+```
+   cross-section through a single edge's strut (edge runs into the page)
+
+   shell_pos ●          ← shell vertex pushed +thickness/2 along vertex normal
+            /│
+           / │
+   frame  ●  │           ← inset-frame vertex, in the surface, offset inward
+           \ │            by thickness/2 in the face plane
+            \│
+   shell_neg ●          ← shell vertex pushed −thickness/2 along vertex normal
+```
+
+The two quads of one strut span `(original edge → inset edge)` on the `+` side
+and on the `−` side respectively (§4.4). At a shared interior edge the two
+adjacent faces each contribute their own pair of quads; together with the hub
+verts they wrap the edge into a closed four-quad tube.
+
+The three families of new vertices (per §4) are:
+
+- **Inset-frame verts** — one *per loop* (per face-corner), placed in the face
+  plane, offset inward from the corner along the face tangent by half the
+  thickness. Because they are per-loop, a vertex shared by *k* tagged faces
+  spawns *k* distinct inset-frame verts, one per incident face. (These are the
+  `i0..i3` corners of the diagram above.)
+- **Shell verts** — *two per original tagged vertex* (a `+` and a `−`), one
+  pushed to each side of the surface along that vertex's normal by the offset
+  geometry (§5). These are shared by every strut meeting at the vertex, forming
+  the solid hub (the `h0..h3` corners above, each a collapsed `+`/`−` pair when
+  viewed straight down).
+- **Boundary verts** (only with `use_boundary`) — one per boundary vertex, an
+  extra inset-frame-style vertex used to cap the open rim (§6).
+
+---
+
+## 3. Tagging — which geometry is processed
+
+Wireframe runs over a *tagged* subset, exactly the faces named in `faces`. The
+preparatory pass establishes three things every later phase reads:
+
+1. **Index every vertex and face.** Wireframe leans heavily on a dense
+   per-element index to map between an original vertex and its two shell verts,
+   and between a loop and its inset-frame vert. Assign each original vertex and
+   each original face a contiguous index up front, and snapshot the original
+   vertex count (`totvert_orig`) so the later passes can tell original verts
+   from freshly created ones.
+
+2. **Tag the faces to process and their verts.** For each tagged face, tag every
+   one of its vertices: a tagged vertex is one that will get a shell pair (§4).
+   The faces themselves stay tagged so the bridge pass (§4.4) knows which faces
+   to consume.
+
+3. **Classify each tagged face's edges as boundary or interior.** An edge is a
+   **wire boundary** with respect to the tagged region if, walking its radial
+   fan, *no other tagged face* uses it — i.e. it is a real mesh boundary, or its
+   only tagged user is the current face. Set a per-edge boundary tag accordingly.
+   This classification drives §6 (rim capping) and the strut-pairing in §4.4.
+
+   ```
+   is_wire_boundary(edge) =
+       no face in edge.radial_fan() other than this one is tagged
+   ```
+
+After this pass: tagged faces are marked, every vertex of a tagged face is
+marked, and each tagged edge carries a boundary/interior bit. The vertex and
+face indices are clean (the dense index is valid).
+
+---
+
+## 4. Building the new vertices
+
+The construction proceeds in two vertex passes (shell verts, then inset-frame
+verts) before any face is built. Keeping the order means every quad in §4.4 can
+look up its four corners by index without re-deriving geometry.
+
+### 4.1 Shell verts — two per tagged vertex
+
+For each original vertex that was tagged (§3), create **two** new vertices that
+duplicate it (same attributes), then place them on opposite sides of the surface
+along the vertex normal. Index them by their original vertex so a later pass can
+recover them: call the pair for vertex `i` its `shell_neg[i]` and `shell_pos[i]`.
+
+The placement is purely the offset geometry of §5 applied along the vertex
+normal. Each shell vert is the original position displaced by one of the two
+signed shell distances (the near distance for `shell_neg`, the far distance for
+`shell_pos`), with the displacement first scaled by that vertex's relative
+factor (`1.0` unless `use_relative_offset`, §5.4):
+
+```rust
+// per tagged original vertex v with index i:
+let scale = relative_scale(i);              // 1.0 unless use_relative_offset (§5.4)
+let (near_offset, far_offset, ..) = shell_distances(thickness, offset);  // §5.1
+let shell_neg = new_vert_like(v);           // duplicate attributes
+let shell_pos = new_vert_like(v);
+place_shell_pair(&mut shell_neg, &mut shell_pos, v, near_offset, far_offset, scale);  // §5.2
+```
+
+where `place_shell_pair` is the §5.2 routine that lands the two verts at the
+near and far distances along `v.normal`. These are the hub verts: shared by
+every strut that meets at vertex `i`.
+
+### 4.2 Inset-frame verts — one per loop
+
+Now walk every loop (face-corner) of every tagged face and create one
+inset-frame vertex per loop, stored indexed by loop. The inset-frame vertex sits
+**in the face plane**, pushed inward from the corner along the face's *interior
+tangent* at that corner.
+
+The placement combines two independent displacements of the corner position: an
+in-plane push along the face tangent (the inset proper), and — only when the
+`offset` bias is non-zero — an out-of-plane push along the vertex normal that
+rides the frame with the shifted cross-section centre. The in-plane push has
+magnitude `thickness/2`, scaled by the vertex's relative factor (§5.4) and, when
+`use_even_offset` is set, by the corner's shell-angle factor (§4.3); the
+out-of-plane push uses the cross-section centre distance from §5.1 scaled only by
+the relative factor.
+
+```rust
+// per loop l of a tagged face:
+let tangent      = face_tangent_at(l);         // unit in-plane direction into
+                                               // the face interior (§4.3)
+let scale        = relative_scale(l.vert.index);   // §5.4
+let inset_dist   = (thickness / 2.0) * scale * even_factor(l);   // even_factor=1 unless use_even_offset (§4.3)
+
+let mut frame = new_vert_like(l.vert);         // duplicate attributes
+frame.pos = l.vert.pos + tangent * inset_dist;
+if offset != 0.0 {
+    let (.., centre_offset) = shell_distances(thickness, offset);   // §5.1
+    frame.pos += l.vert.normal * (centre_offset * scale);           // ride the off-centre cross-section (§5.3)
+}
+let inset_frame_vert = frame;                  // stored indexed by loop l
+```
+
+The in-plane term is what gives the wire its width: the window shrinks inward
+from each edge by `thickness/2`. The optional normal term keeps the in-plane
+frame aligned with the off-centre cross-section produced by a non-zero `offset`
+rather than leaving it pinned in the surface.
+
+### 4.3 The inset direction and even-offset
+
+The **face tangent** at a corner is the unit in-plane vector that bisects the
+two edges meeting at that corner and points into the face interior. It is the
+same construction inset uses for its inward edge tangent (see
+[`INSET.md`](INSET.md) §4.3): take the two unit edge directions at the corner,
+sum them, and rotate into the face plane so the result points inward (a
+concavity check against the face normal fixes the sign).
+For a straight (collinear) corner the bisector is degenerate and the tangent
+falls back to a perpendicular taken against the face normal.
+
+When `use_even_offset` is set, multiply the per-corner inset distance by a
+**shell-angle factor**: `1 / cos(half_corner_deficit)`, where the corner deficit
+is `π − interior_corner_angle`. A sharp corner (small interior angle, large
+deficit) needs a longer push along the bisector to keep the wire's apparent
+width constant, exactly as in inset's in-plane even-offset (see
+[`INSET.md`](INSET.md) §5.2, building on the §4.3 tangent). The factor is
+guarded: a near-flat corner (deficit near zero) yields a factor of `1` rather
+than dividing by a near-unit cosine, and there is no upper clamp, so a very
+sharp corner produces a correspondingly large push.
+
+### 4.4 The strut quads — bridging original edge to inset edge
+
+With the shell verts (§4.1) and inset-frame verts (§4.2) in place, walk every
+tagged face once more and, for each loop, emit the strut pair. Let the current
+loop run from corner `a` to the next corner `b` along one face edge, and let:
+
+- `inset_a`, `inset_b` = the inset-frame verts of loops `a` and `b` (§4.2);
+- `neg_a`, `neg_b`, `pos_a`, `pos_b` = the shell verts of the *original* verts at
+  `a` and `b` (§4.1).
+
+Emit two quads, one to each side of the surface:
+
+```
+   neg side                         pos side
+
+   inset_a ───── inset_b            inset_b ───── inset_a
+      │             │                  │             │
+      │   quad −    │                  │   quad +    │
+      │             │                  │             │
+   neg_a ─────── neg_b              pos_b ─────── pos_a
+```
+
+That is, the `−` quad is `(inset_a, inset_b, neg_b, neg_a)` and the `+` quad is
+`(inset_b, inset_a, pos_a, pos_b)` (the windings are chosen opposite so both
+faces point outward from the wire). Each quad is tagged for the output buffer.
+
+The original loop's corner attributes are copied onto the new quad's corners so
+the strut inherits the face's per-corner data (UVs, colours): the two corners
+that came from `a` take loop `a`'s data, the two from `b` take loop `b`'s. This
+is the customdata rule of §10.
+
+Because every tagged face emits this pair along *each* of its edges, a shared
+interior edge gets one strut pair from each of its two tagged faces. The four
+quads (two per face) plus the shared hub verts at the endpoints close the edge
+into a four-sided tube. A boundary edge gets only one face's pair, leaving the
+outer side of the tube open unless `use_boundary` caps it (§6).
+
+After the bridge pass, the original tagged faces are consumed — they are no
+longer present as surfaces; only their strut quads remain. (The original verts
+persist until §7.)
+
+---
+
+## 5. The offset geometry
+
+Wireframe's positions come from one in-plane term (the inset, §4.2) and one
+out-of-plane term (the shell offset along the vertex normal). This section
+fixes the exact magnitudes. Let `t = thickness` and `b = offset` (the `[-1,1]`
+bias).
+
+### 5.1 The base split
+
+The wire straddles the surface. Three signed distances along the vertex normal
+fix its cross-section: a **near** distance and a **far** distance that bound the
+two shell verts, and their midpoint, the **centre** distance. The span between
+near and far is always the full thickness `t`; the bias `b` only decides *where*
+that span sits relative to the surface (`b = 0` centres it, `b = ±1` slides it
+fully to one side).
+
+A convenient way to write it: the near distance starts at the surface and
+retreats by the fraction `(1 − b)/2` of the thickness (so at `b = 0` it sits at
+`−t/2`, at `b = +1` it sits at the surface), the far distance is one full
+thickness beyond the near one, and the centre is their average. The in-plane
+half-width is independent of `b`.
+
+```rust
+fn shell_distances(t: f32, b: f32) -> (f32, f32, f32) {
+    let near_offset   = -(1.0 - b) * 0.5 * t;   // retreats from the surface as b → −1
+    let far_offset    = near_offset + t;        // one full thickness beyond near
+    let centre_offset = (near_offset + far_offset) * 0.5;
+    (near_offset, far_offset, centre_offset)
+}
+// the in-plane half-width used by §4.2 is simply t / 2, independent of b.
+```
+
+At `b = 0` this gives `near_offset = −t/2`, `far_offset = +t/2`,
+`centre_offset = 0`: the tube is centred on the surface, one shell vert half a
+thickness above and one half below, and the inset frame sits in the surface.
+
+### 5.2 Placing the shell verts
+
+The two shell verts of a tagged vertex (§4.1) land along the vertex normal at
+the near and far distances of §5.1, each first scaled by the relative factor
+(§5.4). Geometrically there is only one placement: `shell_neg` at `near_offset`,
+`shell_pos` at `far_offset`, measured from the original position along the
+normal.
+
+There are two algebraically-equal ways to express it, and which one the
+implementation uses is a presentation choice, not a geometry choice. The direct
+form adds the (scaled) distance to the original position. The *centre-relative*
+form first steps to the cross-section centre (`centre_offset` along the normal)
+and then steps out to each shell vert by its signed distance from that centre.
+Both produce the identical point; the centre-relative form is only worth writing
+because the inset-frame vert (§5.3) is *also* anchored to that same shifted
+centre when `offset ≠ 0`, so sharing the `centre_offset` step keeps the two
+families consistent.
+
+```rust
+// direct form (always correct):
+shell_neg.pos = v.pos + v.normal * (near_offset * scale);
+shell_pos.pos = v.pos + v.normal * (far_offset  * scale);
+
+// centre-relative form (algebraically identical; matches the inset-frame anchor):
+let centre = v.pos + v.normal * (centre_offset * scale);
+shell_neg.pos = centre + v.normal * ((near_offset - centre_offset) * scale);
+shell_pos.pos = centre + v.normal * ((far_offset  - centre_offset) * scale);
+```
+
+Either way `shell_neg` ends at `near_offset` and `shell_pos` at `far_offset` —
+the centre-relative split matters only because §5.3's inset-frame vert is slid by
+the same `centre_offset`.
+
+### 5.3 The off-centre bias
+
+The `offset` bias `b` slides the whole cross-section off the surface. It enters
+in two places:
+
+- The near/far shell distances `near_offset` / `far_offset` are already
+  asymmetric in `b` (§5.1), so the shell verts straddle a shifted centre.
+- The **inset-frame vert** is additionally pushed along the vertex normal by
+  `centre_offset` (§4.2), so the in-plane frame rides with the shifted
+  cross-section rather than staying pinned in the surface.
+
+At `b = +1`: `near_offset = 0`, `far_offset = t`, so the wire sits entirely on
+the `+` side of the surface (the near shell vert coincides with the surface). At
+`b = -1` it sits entirely on the `−` side. At `b = 0` it is centred.
+
+### 5.4 Relative offset
+
+When `use_relative_offset` is set, every per-vertex magnitude (both the inset and
+the shell offset) is scaled by a **per-vertex relative factor** equal to the
+*median length of the tagged edges incident to that vertex*. This makes the wire
+thickness track the local geometry scale: a vertex surrounded by long edges gets
+a thicker wire than one in a finely subdivided region.
+
+```
+relative_scale(i) = median(length(e) for e in tagged_edges_around(vert i))
+```
+
+When `use_relative_offset` is clear, the factor is `1.0` everywhere (absolute
+thickness). The factor is applied uniformly to the in-plane half-width and to
+all three shell distances (`near_offset`, `far_offset`, `centre_offset`) for
+that vertex, so the whole local cross-section scales together.
+
+---
+
+## 6. Boundary handling (`use_boundary`)
+
+A boundary edge (§3) is used by only one tagged face, so the ordinary bridge
+(§4.4) gives it a single strut pair and leaves the outer side of the tube open.
+With `use_boundary` set, wireframe caps the rim by building an extra inset-frame
+vertex per boundary vertex and an extra strut pair per boundary edge.
+
+### 6.1 The boundary inset-frame vert
+
+For each vertex of a boundary edge, create one extra inset-frame-style vertex
+(call it `boundary_frame[i]`, indexed by its original vertex), placed like the
+per-loop inset vert (§4.2) but using a **boundary tangent** instead of the face
+tangent. The boundary tangent is
+derived from the (up to two) boundary edges meeting at that vertex and the
+incident tagged face's normal: it is the in-plane direction that runs *along* the
+rim, oriented so the cap closes outward. The shell-angle even-offset factor, when
+enabled, uses the angle subtended by the two boundary edges rather than the face
+corner angle.
+
+A vertex with only one boundary edge (it sits where a single boundary-edged face
+meets otherwise-interior geometry) is a degenerate case: the tangent is taken
+from that one edge alone and the even-offset factor is skipped for it (there is
+no two-edge angle to measure).
+
+Each boundary vertex gets exactly one boundary vert, created the first time a
+boundary edge touches it (a per-vertex guard prevents duplicates).
+
+### 6.2 The boundary strut pair
+
+For each boundary edge, emit a second pair of quads — the rim cap — bridging the
+boundary inset-frame verts to the shell verts, mirroring §4.4 but on the outer
+side. Let `boundary_a`, `boundary_b` be the boundary inset-frame verts (§6.1) and
+`neg_a`, `neg_b`, `pos_a`, `pos_b` the shell verts (§4.1) at the edge's two ends:
+
+- `(boundary_b, boundary_a, neg_a, neg_b)` on the `−` side;
+- `(boundary_a, boundary_b, pos_b, pos_a)` on the `+` side.
+
+These windings are the *opposite* of the §4.4 inner struts, so the cap faces
+point outward from the wire on the rim's outer side. In cross-section through one
+boundary edge, the inner strut pair (§4.4) and this rim cap together close the
+tube into a full four-quad ring:
+
+```
+   cross-section through a boundary edge's tube (edge runs into the page)
+
+         pos ●━━━━━━━━━━━● boundary_pos    ← rim cap, + side (§6.2)
+            /│            ╲                   wound opposite the inner + strut
+           / │             ╲
+   frame  ●  │ inner strut  ● boundary       ← boundary inset-frame vert (§6.1),
+           \ │  pair (§4.4)  ╱                  outer-side cap hinge
+            \│             ╱
+         neg ●━━━━━━━━━━━● boundary_neg    ← rim cap, − side (§6.2)
+
+   inner side  ←———————→  outer (rim) side
+```
+
+The `frame` vert and the `pos`/`neg` shell verts come from the ordinary bridge
+(§4.4); `use_boundary` adds the single `boundary` inset-frame vert on the outer
+side and the two cap quads (`━`) that join it to the same `pos`/`neg` shell hub.
+Together with the ordinary strut pair on the inner side, these close the boundary
+edge's tube into a full four-quad ring, so the wire is watertight along the rim.
+Without `use_boundary`, the outer (`━`) side is absent and the rim tube stays
+open on its outer face.
+
+---
+
+## 7. Removing the original geometry (`use_replace`)
+
+By the end of §4–§6 the strut network exists alongside the original (now
+face-less) vertices. With `use_replace` set, wireframe deletes the original
+**tagged** vertices so only the wire remains.
+
+The deletion is guarded against over-removal when the input is a *partial*
+selection. A vertex must survive if any *un-tagged* face still uses it — i.e. a
+vertex on the border between wired and un-wired regions is kept, because a
+neighbouring face that was not wired still needs it. Concretely:
+
+1. For each surviving original face, check whether its corners are a *mix* of
+   "was duplicated into wire" and "was not". If a face straddles the boundary of
+   the wired region, mark all its verts as keep-alive so the un-wired side stays
+   intact.
+2. Then delete every tagged original vertex that was **not** marked keep-alive.
+
+When the whole mesh is wired (no un-tagged faces), the guard is vacuous and every
+original tagged vertex is removed. When `use_replace` is clear, no original
+vertex is removed — they persist as isolated points (their faces are gone, but
+the verts remain).
+
+---
+
+## 8. Crease on hub edges (`use_crease`)
+
+When `use_crease` is set, wireframe writes an edge-crease weight onto the
+**hub edges** — the radial edges that join an inset-frame vert to its
+corresponding shell vert (the `inset → pos` and `inset → neg` edges, and, with
+`use_boundary`, the `boundary → pos` / `boundary → neg` edges). These are the
+edges that run *across* the wire from the surface frame out to each shell side;
+creasing them keeps the wire's longitudinal corners sharp under a subsequent
+subdivision-surface pass.
+
+The crease layer is a named float edge layer; if it does not yet exist on the
+mesh it is created. Each qualifying edge is located by its two endpoints (the
+inset/boundary vert and the shell vert) and assigned `crease_weight`. No other
+edges are creased — the struts' long edges and the window edges are left
+uncreased.
+
+This axis is **invisible to the canonical A/B parity gate** unless the canonical
+form captures the edge-crease layer; see [`BMESH.md`](BMESH.md) §10 on which
+customdata layers participate in canonical equality. An A/B test of `use_crease`
+that asserts only topology will not see the crease values — see the matrix file
+[`bmesh-parity/operators/wireframe.md`](../../bmesh-parity/operators/wireframe.md)
+for the value-comparison caveat.
+
+---
+
+## 9. Material offset (`material_offset`) — read but not applied here
+
+The BMOP reads the `material_offset` slot but, in this kernel-operator form,
+invokes the wireframe core with a **zero** material offset and an unbounded
+material clamp. The core *can* bias each generated strut face's material index
+(adding the offset and clamping into the valid material range), but the kernel
+operator does not pass a non-zero value, so generated faces inherit the source
+face's material slot unchanged.
+
+An implementor matching the **BMOP** should therefore treat `material_offset` as
+a no-op at this layer. The richer modifier path that drives the same core passes
+the offset through and *does* shift materials; that is out of scope for the
+kernel operator and tracked as its own matrix row. This is flagged so a faithful
+BMOP reproduction is not marked divergent for *failing* to shift materials.
+
+---
+
+## 10. Customdata / attribute interpolation
+
+Every strut quad inherits per-corner attributes from the face it lines:
+
+- The two quad corners that came from the source loop at corner `a` take loop
+  `a`'s customdata (UVs, vertex colours, any per-loop layer); the two from corner
+  `b` take loop `b`'s. No interpolation is performed — each new corner takes a
+  *copy* of an existing source corner's data (§4.4), so a UV island is carried
+  onto the strut as flat copies of the two endpoint corners' UVs rather than a
+  resampled gradient.
+- The shell verts and inset-frame verts duplicate their source vertex's
+  per-vertex customdata (they are created as copies of the original vertex).
+- The boundary verts (§6) likewise copy their source vertex's per-vertex data.
+
+The only *written* (non-copied) attribute is the edge crease of §8, applied to
+the hub edges when `use_crease` is set.
+
+---
+
+## 11. Element-count deltas and edge cases
+
+Let the tagged region have `F` faces, and let face `f` have degree `d_f` (number
+of edges/corners), so the total corner count is `L = Σ d_f`. Let `V_t` be the
+number of distinct tagged vertices and `E_b` the number of boundary edges.
+
+- **Inset-frame verts:** `L` (one per corner).
+- **Shell verts:** `2 · V_t` (a `+`/`−` pair per tagged vertex).
+- **Boundary verts:** `V_b` (one per distinct boundary vertex) when
+  `use_boundary`, else `0`.
+- **Strut faces (interior bridge):** `2 · L` (a `+`/`−` pair per corner).
+- **Boundary cap faces:** `2 · E_b` when `use_boundary`, else `0`.
+- **Original faces removed:** `F`.
+- **Original verts removed:** the tagged verts not kept by the §7 guard, when
+  `use_replace`; else `0`.
+
+Edge-case taxonomy:
+
+### 11.1 Isolated single face
+
+A lone tagged quad (no neighbours) has four boundary edges. Without
+`use_boundary` it becomes an open four-strut frame (8 strut faces); with
+`use_boundary` each rim edge is capped, closing every tube (8 + 8 = 16 faces).
+The four original verts are removed under `use_replace`.
+
+### 11.2 Region interior to a larger mesh
+
+Wireframing the centre face of a 3×3 grid wires only that face: its four edges
+are all interior (shared with the eight surrounding faces, which are *not*
+tagged), so every edge is a wire boundary *with respect to the tagged region*
+only if no other **tagged** face uses it — here the surrounding faces are
+untagged, so all four edges are wire-boundary. The surrounding faces are
+untouched, and the §7 keep-alive guard preserves the centre face's corner
+verts because the surrounding faces still use them.
+
+### 11.3 Shared interior edge
+
+Two tagged faces sharing an edge make that edge a wire *interior* edge: each face
+contributes a strut pair, and the four quads wrap the shared edge into a closed
+tube with no rim cap needed (the edge is never a wire boundary). This is the
+case that distinguishes wireframe's interior tubes from its boundary caps.
+
+### 11.4 Non-manifold / boundary edges
+
+A boundary edge (one tagged face, §3) gets one strut pair; an edge used by three
+or more tagged faces is non-manifold with respect to the region. The boundary
+classification (§3) keys off whether *any other tagged face* uses the edge, so a
+non-manifold edge with ≥2 tagged users is treated as interior (not a wire
+boundary) and each of its tagged faces contributes a strut pair. The boundary
+tangent computation (§6.1) assumes at most two boundary edges per vertex; a
+vertex with more boundary edges produces a less well-defined cap but does not
+fail.
+
+### 11.5 Degenerate inputs
+
+A zero-thickness wire (`thickness = 0`) still builds the full topology (the
+struts collapse to zero-width ribbons, the inset verts coincide with the
+corners), with positions controlled solely by `offset`. A collinear (zero-area)
+corner falls back to the perpendicular tangent (§4.3). These keep the surgery
+well-defined; the canonical comparison is topology-plus-position, so a
+zero-thickness case pins the topology even where positions coincide.
+
+---
+
+## 12. Complexity
+
+Wireframe is linear in the tagged region size:
+
+- Tagging (§3): one pass over the tagged faces' loops — O(L) — plus a radial
+  walk per edge for boundary classification, O(Σ edge radial degree).
+- Shell verts (§4.1): one pass over tagged verts — O(V_t).
+- Inset-frame verts (§4.2): one pass over loops — O(L).
+- Bridge (§4.4) and boundary cap (§6): one pass over loops — O(L) — each emitting
+  a constant number of quads.
+- Replace (§7): one pass over surviving faces plus one over tagged verts —
+  O(F + V_t).
+
+Scratch storage is three per-original-vertex arrays (the two shell-vert slots and
+the relative-scale factor) sized to `totvert_orig`, a per-loop inset-vert array
+sized to `L`, and (with `use_boundary`) a per-vertex boundary-vert array. No
+per-corner heap allocation in the bridge pass once the arrays are sized.
+
+---
+
+## 13. Equivalence and testing
+
+Two wireframe implementations are compatible if, for every parameter set and
+every input region, the post-wireframe meshes are **isomorphic per
+[`MESH_COMPARISON.md`](MESH_COMPARISON.md)** modulo:
+
+- the emission order of generated verts/edges/faces in `faces.out`;
+- floating-point tolerance on positions — the inset tangent (§4.3), the shell
+  offset (§5), and the relative-offset median (§5.4) all accumulate in finite
+  precision, so positions are compared within a small epsilon.
+
+The topology must match exactly: one strut pair per corner, one rim cap per
+boundary edge under `use_boundary`, the shared-edge tube closure (§11.3), and the
+original faces removed (with original verts removed under `use_replace`,
+preserved under the §7 keep-alive guard for partial selections).
+
+Strong A/B cases to cover (with the `bmesh-compat-tests/src/fixtures.rs` fixtures
+they build on):
+
+- **Single isolated quad** (`Fixture::quad`) — the foundational frame; with and
+  without `use_boundary` to contrast the open vs capped rim (8 vs 16 strut
+  faces). The default-parameter scaffold.
+- **Centre face of a 3×3 grid** (`Fixture::grid_3x3_faces`) — §11.2 interior
+  region; surround untouched, §7 keep-alive guard exercised.
+- **Two faces sharing an edge** (`Fixture::two_quads_shared_edge`) — §11.3 shared
+  interior edge: the tube closes without a rim cap on the shared edge.
+- **`use_boundary` blocks vs zero contrast** — the same fixture with
+  `use_boundary` set (rim capped) and clear (rim open), so the parameter's effect
+  is pinned by a contrast pair rather than only the "fires" side.
+- **`use_even_offset` on a sharp corner** (a folded or acute fixture) — pins the
+  §4.3 shell-angle correction against a plain inset.
+- **`offset` bias** (`±1` vs `0`) — pins the §5.3 off-centre slide.
+- **`use_replace` set vs clear** — pins the §7 original-vertex removal.
+- **`use_crease`** — pins the §8 hub-edge crease; **caveat**: only meaningful if
+  the canonical form captures the edge-crease layer (§8), else the scaffold pins
+  topology only.
+
+For each, the assertion is `CanonicalMesh::from_loopmesh(&lm) ==
+CanonicalMesh::from_bmesh(&bm)` after wireframe runs on the identically built
+input pair.
+
+---
+
+## 14. Out of scope this cycle
+
+The following are tracked as not-yet-documented-at-implementable-depth axes (⏸
+rows in the matrix file
+[`bmesh-parity/operators/wireframe.md`](../../bmesh-parity/operators/wireframe.md)):
+
+- **Vertex-group / per-vertex thickness falloff.** The core accepts a deform-group
+  index and an inversion flag that scale the per-vertex offset by a weight; this
+  is a modifier-level feature not exposed by the kernel BMOP's slot surface and
+  not pinned here.
+- **Applied `material_offset`.** The BMOP layer does not apply it (§9); the
+  modifier path that does is a separate axis.
+- **Exact relative-offset median definition edge cases.** §5.4 gives the
+  per-vertex median-edge-length rule; its precise behaviour on mixed
+  tagged/untagged edge fans is left for a deeper pass.
