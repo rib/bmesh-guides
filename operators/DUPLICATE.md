@@ -372,6 +372,65 @@ chain duplicate into extrude can ignore it; a parity test for it must observe
 the *post-extrude* winding, not duplicate's own output, since duplicate's
 topology is identical with the flag on or off.
 
+### 7.1 The worked observability mechanism
+
+The flag's effect is invisible to duplicate's own output, so pinning it requires
+a **composition** — and the composition has to be set up so the swapped endpoint
+order actually *reaches* a winding decision. The key constraint is when an
+extrude reads an edge's endpoint order at all:
+
+- When the cloned edge still belongs to a cloned **face**, a region/face extrude
+  derives the wall winding from the **face's loop direction**, not from the
+  edge's `(v1, v2)` order. The swap is then overridden by the face context and
+  produces no observable winding change.
+- When the cloned edge is a **face-less wire**, an edge-only extrude has *no*
+  face context to consult, so it falls back to the edge's `(v1, v2)` order to
+  wind the wall. This is precisely the configuration the flag is designed for
+  (the duplicated-edge extrude that motivated the flag), and it is the one where
+  the swap becomes observable.
+
+The selection that produces a face-less wire clone whose *source* still satisfies
+the boundary precondition (`exactly one incident face`) is a **face's boundary
+edge named *without* the face**. The source edge keeps its one face — so it is a
+boundary edge and the §7 precondition can fire — but duplicate does not copy the
+unselected face, so the clone is a lone wire.
+
+Concretely, for a single quad with corners at the four positions and boundary
+edge `e = {v0, v1}`:
+
+```
+   select edge e = {v0,v1} only (NOT the quad face), then:
+   duplicate(e)  ──►  clone wire edge e'  (face-less; source e is boundary)
+   extrude_edge_only(e')  ──►  one wall quad off e'
+
+   flag = false                      flag = true (swap fires)
+   e'.v1 = v0, e'.v2 = v1            e'.v1 = v1, e'.v2 = v0
+   wall cycle:  v0 → v1 → v1' → v0'  wall cycle:  v0 → v0' → v1' → v1
+                (one orientation)                 (reversed orientation)
+```
+
+Both post-extrude meshes have **identical incidence and positions** — same verts,
+same edges, same one wall face — and differ *only* in the wall face's directed
+vertex-cycle order. So they compare:
+
+- **equal** under the reflection-tolerant default canonicalisation (the flag is
+  topology-invisible), and
+- **unequal** under winding-sensitive canonicalisation (rotation-only face
+  canonicalisation / signed normals), which is what exposes the flip.
+
+No displacement of the lifted verts is needed: the winding is carried by the
+wall face's cycle order itself, independent of whether the wall has non-zero
+area. (Edge-only extrude leaves the lifted verts coincident with their sources,
+so the wall is in fact zero-area until the caller displaces it; the cycle order
+is still well-defined and is the signature that flips.)
+
+The upstream, fully-deterministic cause is the clone edge's `(v1, v2)` order: with
+the flag on it is the exact reverse of the flag-off order, while the endpoint
+*set* is unchanged (the clone connects the same two positions either way). A
+parity test can pin the flag either on that deterministic clone-edge-order axis
+(robust, no coincident-vertex ambiguity) or on the post-extrude winding axis
+(the end-to-end contract). See `bmesh-compat-tests/tests/op_duplicate_extrude_flip.rs`.
+
 ---
 
 ## 8. Edge cases
