@@ -209,27 +209,89 @@ verts dropped by the two transverse splits at this quad). The split edge runs
 triangle; that diagonal *is* the rail segment. (The fourth corner, opposite
 `l.v`, is whatever existing vert the quad already had.)
 
-**Case B — a longer face, one flank new (an n-gon, `n > 4`).** When the face is
-bigger than a quad and exactly one of `l`'s flanking edges is tagged (i.e. the
-rail enters `f` on a transverse edge but the selection runs along one of `f`'s
-sides), the rail must be threaded across more of `f`'s rim. Two sub-cases:
+**Case B — a longer face, the selection runs along one of its sides (an n-gon,
+`n > 4`).** When the face is bigger than a quad and exactly one of `l`'s flanking
+edges is tagged (`l.e` tagged XOR `l.prev.e` tagged — i.e. the rail enters `f` on
+a transverse edge while the selection runs *along* one of `f`'s sides rather than
+straight across a single quad), the rail has to be threaded along that whole
+side. This is the case where the chord misreading bites, so state the postcondition
+first and the mechanism second.
 
-  - If `l.next.v` is new and `l.prev.prev.v` is also new, the rail spans from
-    `l.prev.prev` to `l.next` — a single split two corners back. Untag `f`.
-  - Otherwise (`l.next.v` new but the chain of new verts runs further back along
-    the rim), **walk backwards** along `f`'s loop cycle collecting every
-    consecutive new vert until a non-new vert is reached, and split `f` with a
-    multi-vertex face split (split-face-make-edge-n,
-    [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8) that threads
-    the new edge through all of them. Tag every segment of the resulting new edge
-    chain for the output, and untag `f`. The walk-back exists because one large
-    face can be crossed by *several* transverse splits at once (e.g. a fan or a
-    coarse cap polygon), and the rail must connect all their new verts in order.
+**Postcondition (the invariant to match).** The rail laid across `f` is a
+**multi-segment chain**, with **one rail vert dropped coincident with every run
+vert along the side the selection occupies** — interior through-junctions
+included, *not* stepped over. If the selection runs along a side touching run
+verts `r0, r1, …, rk` (in order along the rim), the rail is the chain
+
+```
+   near-r0 → on-r1 → on-r2 → … → on-r(k-1) → near-rk
+```
+
+with a coincident rail vert at *each* interior run vert `r1 … r(k-1)` and an
+end rail vert dropped coincident with each end run vert `r0` and `rk` (also at
+`t = 1.0`, per §3.3). The `near-` label on the two end verts marks their *role*
+— a chain endpoint, where the selection terminates the rail — not a non-coincident
+inset position: every rail vert in the chain, ends included, sits exactly on its
+run vert. It is emphatically **not** a single
+`near-r0 → near-rk` chord that skips the interior run verts — that under-produces
+by exactly one rail vert and one rail segment per interior junction.
+
+**Mechanism (why the interior rail verts appear).** Only `l.next.v` need be new
+to enter the branch (the transverse split at `l`'s mixed vert dropped it). The
+operator then looks two corners back:
+
+  - If `l.prev.prev.v` is also new, the side spans just one interior corner, so a
+    single split from `l.prev.prev` to `l.next` lays the whole rail. Untag `f`.
+  - Otherwise the side runs further along the rim, so the operator **walks
+    backwards** along `f`'s loop cycle from `l.prev`, collecting the position of
+    every consecutive new vert until it reaches a non-new vert. It then performs a
+    **multi-vertex face split** (the `BM_face_split_n` conceptual anchor,
+    [`../BMESH_API.md`](../BMESH_API.md)): it first cuts
+    a single new edge from the back-stop corner to `l.next`, then **subdivides
+    that new edge once per collected position**, dropping a fresh coincident vert
+    at each. Those subdivision verts are the interior rail verts — one per
+    through-junction the side crosses. Tag every segment of the resulting chain
+    for the output, and untag `f`.
+
+The subtlety the chord reading missed: the interior rail verts are **not** the
+transverse-split verts collected by the walk (those came from edges crossing the
+*selection*, which on an n-gon side may all live on the opposite, quad-flanked
+rail). The interior rail verts are created *by the face split itself* — the
+split-edge-make-vert sub-steps that subdivide the rail edge place a coincident
+vert at every run vert the side passes through, so the rail threads run vert `r1`,
+`r2`, … on the way across rather than chording over them. The count the walk
+collects is exactly the number of intermediate coincident verts to insert; a chord
+inserts zero and is wrong whenever the side is longer than two run verts.
 
 The note worth carrying: because a through junction is always reached from *both*
 sides as the loops are walked, the backward walk in one direction suffices — the
 operator never needs a symmetric forward walk, since the opposite mixed vert's
 pass covers the other direction.
+
+```
+   tagged n-gon f, selection runs along its TOP side r0–r1–r2–r3
+   (·new = coincident rail vert; the rail must thread on-r1 and on-r2):
+
+   r0 === r1 === r2 === r3        <- selected run along f's top side
+    \                     /          (each rk also flanked by the rail)
+     a ----------------- b        <- f's far rim (existing verts)
+
+   AFTER the Case-B split — lower rail is a 3-SEGMENT chain, NOT a chord:
+
+   r0 === r1 === r2 === r3
+   ·near ·on   ·on   ·near        <- rail verts: near-r0, on-r1, on-r2, near-r3
+    \  \   |     |    /  /            (each · coincident with the rk above it)
+     \  ·near—·on—·on—·near /         rail chain: near-r0 → on-r1 → on-r2 → near-r3
+      a ------------------- b         (three segments, one rail vert per junction)
+
+   WRONG (the chord misreading — steps over r1, r2):
+
+   r0 === r1 === r2 === r3
+   ·near               ·near        <- only the two end rail verts; r1, r2 skipped
+    \  \              /  /
+     \  ·near————————·near /         rail chain: near-r0 → near-r3  (ONE segment)
+      a ------------------- b         — under-produces 2 verts + 2 edges here
+```
 
 **Triangles are skipped here.** A tagged face that is already a triangle is not
 re-split in this phase (the `l.f.len != 3` guard) — a transverse split that
@@ -257,14 +319,30 @@ For one transverse edge crossed by the selection, the operator adds:
 - **+1 face** per face that a rail fully crosses (each Case-A / Case-B split
   raises the face count by one).
 
+**A Case-B n-gon side adds one extra vert and one extra rail segment per interior
+through-junction.** A quad in Case A contributes one rail vert and one rail
+segment, because the rail crosses it between exactly two new flanking verts. A
+single n-gon whose side carries the selection across `k` run edges (so `k+1` run
+verts on that side, of which `k-1` are interior through-junctions) is split
+**once** — it gains one face — but its rail is the §3.4 multi-segment chain: it
+drops a coincident rail vert at *every* run vert on that side, so it adds **`k+1`
+rail verts and `k` rail segments** along that one face, not the two-of-each a quad
+would. Reading the n-gon rail as a single chord (one segment, two end verts) is
+the parity bug §3.4 Case B guards against: it under-produces by exactly `k-1`
+verts and `k-1` edges — one of each per interior through-junction stepped over.
+
 For the straight-run picture of §2 (a selection of `k` collinear interior edges
-crossing `k+1` transverse edges per side, flanked on both sides), the rails add
-roughly `2(k+1)` verts and a comparable number of edges and faces — the exact
-count depends on how many faces each rail crosses and on the cap setting. The
-load-bearing invariant for parity is not a single closed-form count but the
-**incidence structure**: each rail is a connected edge run parallel to the
-selection, each new vert sits coincident with a selection vert, and the touched
-faces are split exactly once per rail crossing (§8).
+crossing `k+1` transverse edges per side, flanked on both sides by quads), the
+rails add roughly `2(k+1)` verts and a comparable number of edges and faces — the
+exact count depends on how many faces each rail crosses and on the cap setting.
+When one flanking side is a single n-gon instead of a band of quads, that side
+still contributes its full `k+1` coincident rail verts and `k` rail segments (per
+the previous paragraph) even though it is only **one** face split. The
+load-bearing invariant for parity is therefore not a single closed-form count but
+the **incidence structure**: each rail is a connected edge run parallel to the
+selection threading a coincident vert at *every* run vert it flanks (interior
+through-junctions included), and the touched faces are split exactly once per rail
+crossing (§8).
 
 A through junction crossed on both sides contributes its splits on both sides; an
 endpoint junction contributes a cap or an open end per §5.
