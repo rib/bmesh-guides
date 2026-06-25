@@ -2257,8 +2257,10 @@ sub-stages, in dependency order, are:
   even-spaced parameters along each strip. Invisible at one segment.
 - **[V-ADJ] / [V-CUT] vmesh fill (`vmesh_method`)** — tile the patch interior:
   `ADJ` is the default subdivided adjacency grid; `CUTOFF` is a flat cut across
-  the junction. Both build on [P]; [V-ADJ] also consumes [S]. **[V-CUT] distilled
-  in §8.3; [V-ADJ] remains a stub.**
+  the junction. Both build on [P]; **both also consume [S]** for the default
+  profile (cutoff adopts the same arc-sampled profile chain the grid does, §8.2.2
+  / §8.3) — [V-CUT] is *not* [P]-only except at the degenerate flat (straight-chord)
+  profile. **[V-CUT] distilled in §8.3; [V-ADJ] remains a stub.**
 - **[M] Miters (`miter_outer` / `miter_inner` / `spread`)** — reshape the
   boundverts and patch at reflex / non-reflex junctions (`SHARP` / `PATCH` /
   `ARC`). Reuses the [P] meet-point; reshapes the [V-\*] fill.
@@ -2280,13 +2282,19 @@ are exactly the facets of the patch machine. The §8 stub list below is a
 new-face material assignment), and `harden_normals` / `face_strength_mode`
 (purely shading, computed after the topology is fixed). Those four close on
 their own and are not blocked on the patch machine. A pragmatic first cycle is
-**[P] + [V-CUT]** (placement plus the simpler cutoff fill, often canonical →
-strict A/B) before the harder adjacency-grid relaxation and profile sampling.
+**[P] + [S] + [V-CUT]** (placement, profile arc-sampling, plus the simpler
+cutoff fill, canonical → strict A/B at the default profile) before the harder
+adjacency-grid relaxation [V-ADJ]. Note this is **[P] + [S] + [V-CUT]**, not
+[P] + [V-CUT] alone: §8.2.2 establishes that the default-profile cutoff consumes
+[S]'s arc-spaced interior samples, so [S] is a genuine dependency of the cutoff
+fill at the default profile, not only of the adjacency grid.
 
-The next two subsections distil that first cycle — **[P] multi-segment
-boundvert placement** (§8.2) and **[V-CUT] cutoff fill** (§8.3) — to
-implementable depth. The remaining sub-stages ([S], [V-ADJ], [M], [L], [W],
-[F]) stay forward stubs in the bullet list (§8.4).
+The next two subsections distil **[P] multi-segment boundvert placement** (§8.2)
+and the **[V-CUT] cutoff fill** (§8.3) to implementable depth, and §8.3.6 records
+the **[S] dependency** the default-profile cutoff still carries. The remaining
+sub-stages — the full [S] arc-sampling math (the even-arc-length superellipse
+solve), [V-ADJ], [M], [L], [W], [F] — stay forward stubs in the bullet list
+(§8.4).
 
 ### 8.2 [P] Multi-segment boundvert placement
 
@@ -2350,8 +2358,8 @@ flat).
 ```
 
 The *placement* of the interior samples `P1 … P(segments−1)` is the [S] profile
-stage (the superellipse / custom-curve evaluation), deferred. For [P] the only
-commitments are structural and segment-count-driven, not shape-driven:
+stage (the superellipse / custom-curve evaluation). For [P] the only commitments
+are structural and segment-count-driven, not shape-driven:
 
 - each sector owns a chain of `segments + 1` points indexed `0 … segments`;
 - index `0` and index `segments` are the two ring boundverts (shared with the
@@ -2360,12 +2368,37 @@ commitments are structural and segment-count-driven, not shape-driven:
   the fill spans is fully determined by [P] alone, independent of how [S] later
   spaces the interior.
 
-This separation — ring from [P], interior spacing from [S] — is what lets the
-**cutoff fill (§8.3) be implemented before [S]**: cutoff does not need the
-interior samples spaced on any particular curve, only the ring positions and the
-chain *count*, both of which [P] fixes. (For the default superellipse profile
-the interior samples do lie on an arc; cutoff simply spans whatever chain it is
-handed.)
+[P] fixes the chain's **endpoints and count**; [S] fixes the **interior spacing**.
+The interior samples are **not** a free implementation choice and are **not** a
+straight even-spaced subdivision of the chord for the cases the matrix tracks —
+they lie on the **profile curve**:
+
+- **For the default profile** (`profile = 0.5`, i.e. the circular-arc
+  superellipse), the interior samples lie on a **circular arc** between the two
+  boundverts, spaced by **equal arc-angle**. At `segments = 2` the single interior
+  sample is the arc's **45° point**, not the straight midpoint of the chord: in
+  the profile's unit cell it is `(sin 45°, cos 45°) ≈ (0.707, 0.707)`, whereas the
+  straight midpoint would be `(0.5, 0.5)`. The two differ by ≈ `0.21` of the
+  cell — far above any position-bucket tolerance — so an implementation that
+  straight-subdivided the chord lands every interior chain vert (and therefore
+  every cut-face boundary that adopts it, §8.3.2) in the wrong position bucket.
+- **For a flat / line profile** (`profile = 0.25`, the straight-line profile,
+  where the cross-section degenerates to a straight chord) the interior samples
+  *are* an even-spaced straight subdivision — but that is the special-case
+  collapse of the arc evaluation, not the default.
+
+The consequence for the cutoff fill (§8.3): cutoff **adopts whatever chain it is
+handed** and does not itself decide interior spacing — but the chain it is handed,
+for the default profile, is **arc-sampled by [S]**. So the cutoff fill at the
+default profile is **not** implementable from [P] alone; it consumes [S]'s
+arc-spaced interior samples to place its cut-face boundaries. This corrects an
+earlier framing that treated cutoff as straight-subdivided and therefore [P]-only:
+the interior spacing the default cutoff inherits is the same even-arc-length
+superellipse sampling the adjacency grid uses, so **[V-CUT] depends on [P] *and*
+[S]** for the default profile, the regime the strict-position A/B scaffold
+exercises. The only sub-case where cutoff *is* [P]-only is the flat straight-line
+profile, whose straight-chord spacing [P] could fix without [S] — but that is not
+the default and not the scaffolded case.
 
 #### 8.2.3 The even/odd central-vertex parity (a [P]-adjacent note)
 
@@ -2394,6 +2427,114 @@ cutoff replaces the dome with a set of flat faces that fold down from the ring t
 a lower **bottom ring** of corner verts, like chamfering the dome flat. Each
 sector contributes one flat "cut" face spanning its profile chain; the bottom
 ring of corner verts is closed off by one bottom face.
+
+**A note on what cutoff presupposes.** Everything below — the cut faces, the
+bottom face, the down-push — runs *after* the per-boundvert profile chains
+(§8.2.2) and the per-edge **multi-segment strips** (§8.3.0) already exist. The
+cutoff fill mints no chain vert and no strip face of its own; it consumes the
+profile-chain verts as its cut faces' top edges and adopts the chain edges the
+strips already built. So the strip construction (§8.3.0) is a prerequisite of
+cutoff, not a part of it — and, crucially, it is the same strip-and-vmesh
+machinery the adjacency grid uses, which is why the default-profile cutoff is
+**not** a self-contained [P]-only fill (§8.3.6).
+
+#### 8.3.0 The multi-segment strip along each beveled edge
+
+Before any corner can be filled, each beveled edge must shed its **multi-segment
+strip** — the `segments`-wide ribbon of faces running the length of the edge,
+the multi-segment generalisation of the single-segment strip quad (§7.1 item 2 /
+§7.6). This is the structure §8.3.2's cut faces adopt their top edges from, and
+§7.6 only ever built the `segments = 1` case (a single quad); the multi-segment
+strip is distilled here.
+
+**The two endpoints each contribute a profile chain.** A beveled edge `E` runs
+between two endpoints, `p` and `q`. *Each* endpoint is a junction-or-terminal
+corner with its own boundvert ring (§7.6.1 / §8.2.1) and its own profile chains
+(§8.2.2). The strip of `E` spans the **rung-to-rung** correspondence between
+`E`'s profile chain at `p` and `E`'s profile chain at `q`:
+
+- At endpoint `p`, edge `E` owns a chain `P_0^p, P_1^p, …, P_segments^p` running
+  across the patch-boundary edge on `E`'s side of `p`'s ring. `P_0^p` and
+  `P_segments^p` are two of `p`'s boundverts (the two flanking `E`, §7.6.1); the
+  interior `P_1^p … P_(segments−1)^p` are the [S] arc samples (§8.2.2).
+- At endpoint `q`, symmetrically, `E` owns a chain `P_0^q, …, P_segments^q`.
+
+**The strip is `segments` quads stacked along the edge.** Number the rungs so
+that rung `k` of the strip joins `p`'s chain sample `k` to `q`'s chain sample
+`segments − k` (the two chains run *toward* each other, so `p`'s sample `0` pairs
+with `q`'s sample `segments`, and vice-versa). The strip is then the `segments`
+quads, one per `k` from `1` to `segments`:
+
+```
+   strip of E at segments = 3 (4 rungs at each endpoint):
+
+      p's chain:   P0^p --- P1^p --- P2^p --- P3^p     (across p's ring on E's side)
+                    |        |        |        |
+      strip quads:  | quad1  | quad2  | quad3  |        (segments = 3 quads)
+                    |        |        |        |
+      q's chain:   P3^q --- P2^q --- P1^q --- P0^q     (q's chain, reversed)
+
+   quad k (k = 1..segments) has corners:
+       P_(k-1)^p , P_k^p                  (p-side rung k-1 and k)
+   i.e.  P_(k-1)^p — P_k^p — P_(segments-k)^q — P_(segments-k+1)^q
+```
+
+Concretely each quad `k` has the four corners — `p`-side sample `k−1`, `p`-side
+sample `k`, `q`-side sample `segments−k`, `q`-side sample `segments−k+1` — wound
+so the quad's two long edges run along the strip (one on each adjacent original
+face's side) and its two short edges are the rungs. At `segments = 1` this
+collapses to the single quad `P_0^p — P_1^p — P_0^q — P_1^q` of §7.1, recovering
+the foundational strip.
+
+**Both ends carry interior chain verts.** The load-bearing point for cutoff is
+that the strip carries the profile chain at **both** its ends — at the junction
+end *and* at the terminal far end. There is no asymmetry where one end is a full
+`segments + 1` chain and the other a single point: every endpoint of every
+beveled edge owns a conceptual corner record — the same per-beveled-vertex
+junction structure on both ends — carrying a profile chain on `E`'s boundvert
+pair, so both ends of the strip have `segments + 1` rungs. This is why the terminal far end of
+a cube-corner edge (§8.3.0.1) is *not* the single-vertex absorbed corner of the
+single-segment case (§7.4) — at `segments ≥ 2` even a terminal endpoint sheds a
+full profile chain and its own corner fill.
+
+##### 8.3.0.1 The valence-3 terminal far end at `segments ≥ 2`
+
+At `segments = 1` a valence-3 terminal endpoint (one beveled edge `E`, two
+unbeveled legs) closed for free: the surviving third face absorbed `E`'s two
+strip verts, growing by one side, with no new fill face (§7.4 / §7.5). At
+`segments ≥ 2` that free close **does not survive** — the terminal endpoint owns
+the same conceptual corner record (and the same vmesh machinery) as a junction,
+and it needs a genuine fill, because the strip now arrives `segments + 1` wide
+rather than 2 wide.
+
+The terminal far end is built like a degenerate junction with `s = 1` beveled
+edge plus its unbeveled legs:
+
+- `E`'s two flanking boundverts at this endpoint are placed by the offset-line
+  meet against the two adjacent faces (the §7.6.2 solve degenerates to a planar
+  offset-in-plane for the single arriving edge — the two cases of the terminal-edge
+  close, the single-arriving-edge terminal endpoint with two flanking boundverts
+  versus the higher-valence terminal endpoint, §7.5's general-valence rule lifted
+  to a ring).
+- The unbeveled legs each receive an **on-edge vert** slid the offset distance
+  along the leg (the §7.5 rule), and for a flat (straight-line) profile an extra
+  `√2`-scaled slide so the leg makes room for the full profile cell.
+- The terminal corner is then **filled by the same `vmesh_method`** as the
+  junctions: under `CUTOFF` it is a cutoff fill (its own cut faces + bottom face
+  or apex, §8.3.2 / §8.3.4) spanning `E`'s terminal profile chain and the
+  on-edge verts; under `ADJ` it is an adjacency grid.
+
+So a single-segment **valence-3 terminal** absorbs the corner with **no** fill
+face (§7.4), but a **multi-segment** valence-3 terminal builds a full cutoff (or
+adj) corner fill — a `1`-for-`(segments + 1)` close where the single original
+corner vertex is replaced by the terminal profile chain plus the on-edge verts,
+not by two strip verts. For the cube-corner CUTOFF scaffold this means **all
+four** corner vertices do real fill work: the junction `v0` *and* each of the
+three terminal far ends `v1`, `v3`, `v4` build their own multi-segment cutoff
+corner, each consuming the arc-sampled profile chain (§8.3.6). The
+"absorbed-corner, grows one side" framing of §7.4 is strictly a `segments = 1`
+phenomenon and must **not** be carried into the multi-segment scaffold's
+expectation.
 
 #### 8.3.1 The two vertex families
 
@@ -2537,17 +2678,77 @@ Where cutoff is **not** strictly canonical:
 - **Custom profiles whose interior sampling is non-unique.** With a custom
   profile the interior strip-vert spacing is an [S] concern; cutoff inherits
   whatever chain [S] produced, so any [S] non-determinism propagates. The default
-  superellipse profile samples deterministically, so the default-profile cutoff
-  is forced.
+  superellipse profile samples deterministically (even-arc-length on the circular
+  arc), so the default-profile cutoff is **combinatorially** forced — but note
+  that "forced connectivity" does **not** mean "[P]-only positions": the default
+  chain's interior *positions* are arc samples [S] produces (§8.3.6), so the
+  *position* half of the strict A/B still requires [S]. Forced topology, [S]-fixed
+  positions.
 
-For the first cycle ([P] + [V-CUT]) the strict-A/B driver is the **3-way cube
-corner at the default profile** — pinned by the A/B scaffold
+For the first cycle ([P] + [S] + [V-CUT]) the strict-A/B driver is the **3-way
+cube corner at the default profile** — pinned by the A/B scaffold
 `bevel_edge_multisegment_cutoff_three_edge_junction_cube_corner` (with its
 contrast `bevel_edge_multisegment_cutoff_differs_from_adj_three_edge_junction_cube_corner`):
 `s == 3`, default superellipse, sharp miter, so the interior is forced and the
 *full* canonical form (topology + position) pins it against the `bms_bevel`
 oracle — no boundary-ring-only or invariant-only comparison is needed at this
-case.
+case. The position half of that strict comparison, however, can only pass once
+[S]'s arc sampling places the interior chain vert; a straight-subdivided
+candidate matches the *topology* but lands the chain vert in the wrong position
+bucket and fails the equality (§8.3.6).
+
+#### 8.3.6 The [S] dependency the default-profile cutoff carries
+
+This subsection records, in one place, the dependency the rest of §8.3 leans on:
+**default-profile cutoff is not implementable from [P] alone — it consumes [S].**
+
+The reasoning chain:
+
+1. Cutoff's cut faces span each sector's profile chain `P_0 … P_segments`
+   (§8.3.2), adopting the chain verts as their top edges. Cutoff places **none**
+   of those chain verts itself.
+2. The chain endpoints (`P_0`, `P_segments`) are ring boundverts — placed by [P]
+   (§8.2.1). The chain *interior* (`P_1 … P_(segments−1)`) is placed by [S]
+   (§8.2.2).
+3. For the **default profile** (`profile = 0.5`, the circular-arc superellipse),
+   the interior samples lie on a **circular arc**, spaced by equal arc-angle —
+   **not** on a straight chord. At `segments = 2` the lone interior sample is the
+   arc's 45° point (≈ `(0.707, 0.707)` in the profile cell), ≈ `0.21` of a cell
+   away from the straight midpoint (§8.2.2). That gap is far above the
+   position-bucket tolerance the canonical form uses, so the arc sample and the
+   straight midpoint are *different* positions to the A/B comparison.
+4. Therefore a candidate that straight-subdivided the chord would match the cutoff
+   **topology** (the connectivity is [P]-driven and forced) but land every cut
+   face's interior boundary in the wrong **position** bucket, failing the strict
+   position A/B at `segments = 2`.
+
+The only regime where cutoff genuinely *is* [P]-only is the **flat straight-line
+profile** (`profile = 0.25`), whose cross-section degenerates to a straight chord
+and whose interior spacing *is* an even straight subdivision [P] could compute
+without [S]. That is a special case, not the default, and not the scaffolded
+case. The scaffold
+(`bevel_edge_multisegment_cutoff_three_edge_junction_cube_corner`) drives the
+**default** superellipse, so its strict position A/B is only satisfiable with [S]
+in hand.
+
+**[S] for `segments = 2`, default profile, is small but real.** The full [S]
+stage is the even-arc-length superellipse solver (an iterative chord-equalisation
+for general `profile`); but for the **circular-arc default** there is a
+closed-form shortcut — the samples are pure angle spacing, sample `k` at angle
+`k · (π/2) / segments` on the quarter arc, mapped through the profile's
+unit-square map into 3-D (the map built from the chain's two endpoints and its
+mid-plane). So an implementer targeting only the default profile at `segments = 2`
+needs just that one-line circular sample (`(sin θ, cos θ)` at `θ = π/4`), not the
+general iterative solver — but it is still an [S] computation, not a [P]
+chord-midpoint. The general-`profile` even-arc-length solve, and the custom-curve
+sampling, remain the full [S] stub (§8.4).
+
+**Consequence for the dependency DAG.** The prerequisite decomposition
+(`bevel_vmesh.md`) previously listed [V-CUT] as depending on **[P] only**. That is
+correct only for the degenerate flat profile. For the default profile — the
+profile the matrix's strict-position A/B at `segments = 2` exercises — **[V-CUT]
+depends on [P] *and* [S]**, where [S] is, at minimum, the circular-arc sample for
+the default. The DAG annotation and the matrix rows are corrected accordingly.
 
 ### 8.4 Remaining forward stubs
 
