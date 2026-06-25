@@ -2050,23 +2050,29 @@ guard** and is what keeps an oblique or short-leg terminal from blowing up.
 The terminal leg meet is an **offset-line meet**, so the per-mode behaviours track
 §7.6.2 / §8.8 rather than §7.3's "rescale the perpendicular slide":
 
-- **`loop_slide`** does **not** change the terminal strip verts — but *because the
-  §7.5.1 leg meet already anchors them to the legs* (on the leg line at a planar
-  terminal, on the §7.5.1 skew-midpoint at a non-planar one), not because the slide
-  is absent.
-  This is the unconditional **case B** of the firing condition (§8.8.2.2): a
-  terminal has only one beveled edge, so there is no two-strip meet-point for the
-  flag to toggle between, and each strip vert is placed on its immediately-adjacent
-  leg by the §7.5.1 meet in **both** `loop_slide` states. Concretely, the terminal
-  strip verts are *identical* between `loop_slide` on and off (the irregular-apex
-  repros confirm this, even as a true junction boundvert moves). **Caution for a
-  unified implementation:** do **not** decide a terminal strip vert's on-leg
-  landing by asking the case-(A) junction question ("`loop_slide` on *and* flanked
-  by two beveled edges *and* exactly one silhouette leg?"). That question answers
-  *no* at a terminal (one beveled edge, not two) and would drop the strip vert back
-  onto the §7.3 perpendicular slide §7.5.1 replaced (a terminal has no §7.6.2
-  two-beveled meet-point to fall to). Terminal strip verts always take the
-  §7.5.1 leg meet, regardless of the flag — see §8.8.2.2.
+- **`loop_slide`** does **not** change the terminal strip verts' *placement recipe*
+  — the §7.5.1 leg meet anchors them to the legs (on the leg line at a planar
+  terminal, on the §7.5.1 skew-midpoint at a non-planar one) in **both** flag
+  states. This is the unconditional **case B** of the firing condition (§8.8.2.2):
+  a terminal has only one beveled edge, so there is no two-strip meet-point for the
+  flag to toggle between. The *recipe* is flag-independent — but the *position* it
+  produces is **not** unconditionally identical on vs off. The leg meet consumes the
+  beveled edge's **reconciled offset** (§7.6.4), and when the slide fires at an
+  **irregular** junction at that edge's *other* end, the flank-sine ratio ≠ 1
+  redistributes the offset (§8.8.4) and the change ripples down the edge to the
+  terminal strip verts here, shifting them by a small amount (see §8.8.5 for the
+  full account, including the ~3.5e-3 oracle ripple on the irregular-apex fixture).
+  Only when the firing junction is **symmetric** (ratio `1`, width pass a no-op), or
+  the beveled edge runs to no firing junction at all, do the terminal strip verts
+  stay genuinely identical between on and off. **Caution for a unified
+  implementation:** do **not** decide a terminal strip vert's on-leg landing by
+  asking the case-(A) junction question ("`loop_slide` on *and* flanked by two
+  beveled edges *and* exactly one silhouette leg?"). That question answers *no* at a
+  terminal (one beveled edge, not two) and would drop the strip vert back onto the
+  §7.3 perpendicular slide §7.5.1 replaced (a terminal has no §7.6.2 two-beveled
+  meet-point to fall to). Terminal strip verts always take the §7.5.1 leg meet,
+  regardless of the flag — but always from the **reconciled** offset, so the
+  width-pass ripple still reaches them — see §8.8.2.2 and §8.8.5.
 - **`PERCENT` / `ABSOLUTE`** drop the angle solve entirely at the terminal: the
   strip vert is placed by sliding a fixed distance **along the leg** (a fraction of
   the leg's length for `PERCENT`, the raw offset for `ABSOLUTE`), because those
@@ -4079,9 +4085,12 @@ from a uniform (all-`1.0`) bevel.
 `loop_slide` is a boolean that changes **where one boundvert lands** at certain
 junctions. Like [W] (§8.7) it touches **no topology and no surgery**: the
 boundvert count, the patch face, the strip quads, and the re-stitch are all
-identical with `loop_slide` on or off. It only **moves a boundvert's position**,
-and only in a specific, narrow situation. It is therefore — like [W] — a pure
-**placement perturbation that takes full effect at `segments = 1`**, on the
+identical with `loop_slide` on or off. Its **direct** effect is to **move a boundvert's position**,
+in a specific, narrow situation; at an *irregular* firing junction it also has an
+**indirect** reach, because the per-boundvert ratio it records (§8.8.4) feeds the
+§7.6.4 width pass and ripples reconciled offsets out to the far ends of the
+flanking edges — terminal strip verts where those edges close (§8.8.5). It is therefore — like [W] — a
+pure **placement perturbation that takes full effect at `segments = 1`**, on the
 already-landed §7.6.2 junction meet-point; it does **not** depend on the
 multi-segment vmesh fill ([V-ADJ] / [M]). This section pins exactly which sector
 it fires in, what the alternative placement is, and the regime where it is
@@ -4198,10 +4207,12 @@ is placed exactly as §7.6.2 specifies.
 
 At a **terminal** vertex — exactly **one** beveled edge `E` arrives, valence
 `n ≥ 3` — there is no second beveled edge and therefore **no two-strip meet-point**
-for `loop_slide` to toggle away from. The two strip verts flanking `E` are *already*
-anchored to the two legs immediately adjacent to `E` (the leg before `E` and the
-leg after `E` in disk order) by the §7.5.1 leg meet, and they land in the **same
-place whether `loop_slide` is on or off**. Each strip vert is the offset-line meet
+for `loop_slide` to toggle away from. The two strip verts flanking `E` are anchored
+to the two legs immediately adjacent to `E` (the leg before `E` and the leg after
+`E` in disk order) by the §7.5.1 leg meet, and that **placement recipe is identical
+whether `loop_slide` is on or off** — the same §7.5.1 construction runs in both
+states (the resulting *position* may still shift indirectly; see the caveat below).
+Each strip vert is the offset-line meet
 of `E` (carrying the bevel offset) against its adjacent leg taken at **offset 0**.
 Because the leg has zero offset its offset line passes through `v` and *is* the
 leg's own line, so the leg-relative landing depends on whether the terminal is
@@ -4215,11 +4226,23 @@ planar:
   closest-approach gap** (no perpendicular projection is applied).
 
 The load-bearing property is **not** an "always on the leg line" guarantee — a
-correct non-planar terminal is itself off the leg line — but that the placement is
-`loop_slide`-**independent**: identical with the flag on or off in **both** cases.
-There is no silhouette/in-plane selection and no "exactly one leg" count here: each
-strip vert pairs with its **single immediately-adjacent** leg, irrespective of how
-many other legs the terminal has or whether those legs bend the surface.
+correct non-planar terminal is itself off the leg line — but that the placement
+*recipe* is `loop_slide`-**independent**: the same §7.5.1 construction runs with the
+flag on or off, with no silhouette/in-plane selection and no "exactly one leg"
+count. Each strip vert pairs with its **single immediately-adjacent** leg,
+irrespective of how many other legs the terminal has or whether those legs bend the
+surface.
+
+Throughout this subsection, "`loop_slide`-independent" names the **recipe**, not
+necessarily the resulting *position*. The §7.5.1 leg meet consumes the beveled
+edge's **reconciled offset** (§7.6.4), so there is exactly **one** indirect channel
+by which `loop_slide` can still move a terminal strip vert: when the slide fires at
+an **irregular** junction at `E`'s *other* end, the flank-sine ratio ≠ 1 perturbs
+`E`'s reconciled offset (§8.8.4) and the change ripples down `E` to the terminal,
+shifting the strip vert by a small amount. The *recipe* never changes with the
+flag; the *offset it is fed* can. At a symmetric firing junction (ratio `1`, width
+pass a no-op) even that channel is silent and the positions are genuinely identical
+on vs off (§8.8.5).
 
 This is the load-bearing distinction for fixing an under-fire:
 
@@ -4418,6 +4441,18 @@ landing `loop_slide` at `segments = 1` must thread the flank-sine ratio into the
 width pass; otherwise the two flanking strips will not meet the slid boundvert
 flush.
 
+Crucially, this redistribution is **not local to the apex boundvert**. Because the
+width pass solves the per-edge offsets over the whole chain/cycle of beveled edges
+(§7.6.4), the offsets it shifts in the flank-sine ratio propagate **along each
+flanking edge to that edge's far end**. When a flanking edge's far end is a
+terminal close (§7.5.1), the terminal strip verts there are placed from the *same*
+reconciled offset, so they **move too** — by the ripple the redistribution carries,
+not by any change to their placement recipe. At a firing irregular junction the
+slide's footprint therefore reaches past the apex sector to the terminal strip
+verts at the far ends of its two flanking edges (this is the basis for §8.8.5's
+treatment of termini). At a symmetric junction the ratio is `1`, the pass is a
+genuine no-op, and nothing ripples — the far ends keep their spec-offset placement.
+
 ##### 8.8.5 The observability regime — irregular junctions only
 
 `loop_slide` is **invisible** at a symmetric junction and only changes the result
@@ -4451,13 +4486,33 @@ multiple silhouette legs, would leave `loop_slide` a no-op and make the pin
 vacuous; the contrast assertion (`loop_slide` on ≠ off on the irregular fixture)
 guards against that vacuity.
 
-The **terminal** strip verts (case B, §8.8.2.2) do **not** contribute to the
-on-vs-off contrast: they take the same §7.5.1 leg meet in *both* states, so they
-are **position-identical** between `loop_slide` on and off — whatever their
-leg-relative position (on the leg line at a planar terminal, on the §7.5.1
-skew-midpoint at a non-planar one). The observable on ≠ off difference therefore
-lives entirely in the **junction apex sectors** (case A). This matters when reading
-a cross-backend dump, where the two under-fire bugs have **distinct** signatures:
+The **terminal** strip verts (case B, §8.8.2.2) take the same §7.5.1 leg-meet
+*placement recipe* in *both* `loop_slide` states — that recipe is flag-independent,
+exactly as §8.8.2.2 says. But their resulting *positions* are **not**
+unconditionally identical on vs off. The leg meet consumes the beveled edge's
+**reconciled offset** (§7.6.4), and at a firing **irregular** junction the
+flank-sine ratio ≠ 1 redistributes that offset (§8.8.4). The redistribution
+ripples along the beveled edge to its **far end** — the terminal strip vert — which
+therefore shifts between `loop_slide` on and off, by a small ripple rather than a
+recipe change. So the cases split:
+
+- At a **symmetric / regular** firing junction the flank-sine ratio is `1`, the
+  §7.6.4 width pass is a genuine no-op, the beveled edges keep their spec offsets,
+  and the terminal strip verts **are** position-identical on vs off. (This is the
+  only case an earlier "termini are static" reading covered; it remains correct,
+  but it is the special case, not the general rule.)
+- At an **irregular** firing junction the ratio ≠ 1 pulls the two flanking edges'
+  offsets apart, and the terminal strip verts at those edges' far ends **move**
+  between on and off. On `Fixture::irregular_apex_junction` the oracle shifts all
+  four terminal strip verts (the two strips at each of the two terminal endpoints)
+  by ~3.5e-3; they are emphatically **not** static. A candidate that leaves them
+  put has *missed the ripple*, not preserved a correct invariant.
+
+The observable on ≠ off difference therefore has **two** contributions, both
+flowing from the slide: the **direct** placement change at the apex boundverts
+(case A, §8.8.3) and the **indirect** offset-ripple at the terminal strip verts
+(case-B recipe, §7.6.4 offsets driven by the §8.8.4 ratio). When reading a
+cross-backend dump, the failure modes have **distinct** signatures:
 
 - **Case-A under-fire (§8.8.2.1)** shows up at a **junction apex sector**: its
   boundvert position **differs from BMesh's on-state** because the candidate left it
@@ -4465,13 +4520,23 @@ a cross-backend dump, where the two under-fire bugs have **distinct** signatures
   have slid. With `loop_slide` on BMesh slides *every* qualifying junction sector,
   so a candidate that slides only one of two qualifying single-silhouette sectors,
   leaving the other at the meet-point, is the textbook under-fire.
-- **Case-B routing bug (§8.8.2.2)** shows up at a **terminal strip vert**: it is
-  **not position-identical between on and off** because the candidate has made the
-  terminal placement depend on the flag (e.g. by routing it through the case-A gate,
-  which then reverts it to the §7.3 perpendicular slide in the off-state). The
-  signature is on ≠ off **at a terminal**, *not* "on-leg vs off-leg": a correct
-  non-planar terminal is itself off the leg line in both states, so leg-relative
-  position is uninformative — only the on-vs-off identity is.
+- **Case-B missing-ripple (§8.8.2.2 / §7.6.4)** shows up at a **terminal strip
+  vert**: the candidate keeps it **position-identical on vs off** at an irregular
+  firing junction where the oracle moves it by the ~3.5e-3 width-pass ripple. The
+  signature is on **==** off at a terminal where BMesh shows on ≠ off — the
+  candidate placed the terminal from the **spec** offset instead of the
+  flank-sine-reconciled offset (§8.8.4), i.e. it never threaded the ratio into the
+  §7.6.4 pass. The cure is the width-pass ripple, not a per-flag terminal recipe.
+- **Case-B routing bug (§8.8.2.2)** is the *opposite* mistake: the candidate makes
+  the terminal *placement recipe* depend on the flag — e.g. by routing the vert
+  through the case-A gate, which reverts it to the §7.3 perpendicular slide in the
+  off-state. This produces a **gross** on ≠ off displacement (a swapped
+  construction), not the few-thousandths offset-ripple. Distinguish the two case-B
+  modes by **magnitude and recipe**: a small on ≠ off shift that tracks the
+  reconciled offset, same §7.5.1 recipe both sides, is *correct*; on == off where
+  the oracle ripples is the missing-ripple bug; a gross relocation that swaps the
+  construction is the routing bug. Leg-relative position is uninformative for any of
+  them — a non-planar terminal is off the leg line in both states regardless.
 
 ##### 8.8.6 Dependency summary
 
