@@ -102,8 +102,8 @@ mesh, and the parity comparison ignores them (§9).
 | `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
 | `material` | int | Material index assigned to the new bevel faces; `>= 0` stamps that slot on every new face, `-1` means "inherit from an adjacent original face". | single-segment documented (§6.6) |
 | `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | ⏸ (§8) |
-| `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | ⏸ (§8) |
-| `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | ⏸ (§8) |
+| `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | single-segment documented (§6.7); multi-segment ⏸ (§8) |
+| `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment ⏸ (§8) |
 | `harden_normals` | bool | Adjust the custom split-normals of the loops around the bevel so the flat bevel faces read as a hard transition while the adjacent original faces keep their shading. A shading-only effect (no topology change). | ⏸ (§8) |
 | `face_strength_mode` | enum | Tag the new / affected / all faces with a "face strength" customdata value (`NONE` / `NEW` / `AFFECTED` / `ALL`), used downstream by the weighted-normal modifier. | ⏸ (§8) |
 | `miter_outer` | enum | At a junction where beveled edges meet at a **reflex** (convex outer) angle, how to shape the corner: `SHARP` (the default V-join), `PATCH` (a small flat fill), or `ARC` (a rounded fill). | ⏸ (§8) |
@@ -1289,6 +1289,270 @@ grows. Per-loop / per-vertex customdata interpolation across the chamfer (UVs,
 vertex colours) is a separate axis (§5.2 / §6.5.3) and is **not** the `material`
 parameter — `material` is exclusively the per-face material-slot field.
 
+### 6.7 The `mark_seam` / `mark_sharp` parameters — propagating the seam / sharp edge flags
+
+§6.5 specifies how *per-edge customdata* flows onto the new edges; this
+subsection specifies how the two **per-edge boolean flags** — the **seam** flag
+(the UV-seam marker) and the **sharp** flag (the not-smooth / hard-crease
+marker) — flow onto the new bevel edges for the single-segment bevel, and what
+the `mark_seam` / `mark_sharp` parameters actually control. Like `material`
+(§6.6) these are leaf parameters: they change **no topology and no placement**
+(an A/B comparison of the same bevel run with the flag on vs off produces
+*identical* meshes up to the per-edge flag values — the topology and every
+vertex position match exactly). They only decide which of the new edges end up
+carrying the seam / sharp bit.
+
+The seam and sharp flags behave **identically** under this rule, on two
+different bits: seam is the `BM_ELEM_SEAM` header bit; "sharp" is the *cleared*
+state of the `BM_ELEM_SMOOTH` header bit (an edge is sharp precisely when it is
+**not** smooth, so "mark sharp on edge `e`" means "clear `e`'s smooth bit").
+Everywhere below, read "set the flag" as "set seam" for `mark_seam` and "clear
+smooth" for `mark_sharp`; the propagation logic is the same shape for both.
+
+#### 6.7.1 Two independent mechanisms, only one of which the parameter gates
+
+There are **two** distinct ways a new bevel edge can acquire the seam / sharp
+flag, and it is essential to keep them apart because the parameter only governs
+the second:
+
+1. **Unconditional inheritance via the per-edge attribute copy (always on).**
+   When an incident face is re-stitched (§6.1) — its `v` corner cut into the
+   chamfer pair — the rebuild copies each rebuilt boundary edge's *whole
+   per-edge attribute block* from the original edge it descends from (§6.5's
+   `BM_elem_attrs_copy`-style copy). That attribute block **includes the seam
+   and smooth header bits**. So a surviving (re-pointed) original incident edge
+   keeps its own seam / sharp exactly as it keeps its per-edge customdata
+   (§6.5 item 1), and each freshly-minted chamfer / fill edge inherits the seam
+   / sharp of the **original incident edge owning its leading ring-vert
+   endpoint** — the *same* leading-endpoint owning-edge rule as §6.5.1, because
+   it is literally the same copy. This inheritance happens **regardless of the
+   `mark_seam` / `mark_sharp` parameters**: it is a property of the re-stitch's
+   attribute copy, not of the flag-propagation feature.
+
+   This mechanism carries a **corner-segment contiguity** correction, made
+   precise in §6.7.1.1: a freshly-minted corner segment carries the inherited
+   flag only when *both* of the original edges flanking it are flagged, so the
+   seam never leaves a one-segment spur or gap around a re-stitched corner. The
+   sharp bit follows the identical rule on its own bit. §6.7.1.1 defines exactly
+   which segment "the corner segment" is, what "predecessor" means in the
+   §6.5.1 walk order, and that the suppression is evaluated **after** the
+   §6.5.1 owning-edge assignment.
+
+2. **Parameter-gated contiguity bridging across beveled-edge strips
+   (`mark_seam` / `mark_sharp`).** This is the *only* effect the two parameters
+   switch on. It exists to keep a seam (or sharp) **continuous along a chain of
+   beveled edges** when some of those edges carry the flag and some do not. It
+   operates **only on the strips of beveled edges** — edges actually selected
+   for an `affect == EDGES` bevel — and so it does nothing in the vertex-bevel
+   regime (§6.7.2) and nothing for a single isolated beveled edge (§6.7.3); it
+   activates only at a **multi-edge junction**, where two or more beveled edges
+   meet at a shared vertex (§6.7.4).
+
+The practical upshot: turning `mark_seam` on does **not** make a vertex bevel's
+cap edges seamed, and does **not** add seam to an isolated edge bevel's strip.
+What it does is fill in the *gaps* between seamed beveled edges around a
+junction so the seam runs through the junction's bridging geometry instead of
+stopping at each beveled edge's boundvert. Mechanism (1) is the reason a seam on
+a surviving / re-stitched edge survives a bevel at all; mechanism (2) is the
+reason a seam *spanning several beveled edges* stays connected across the
+junction between them.
+
+##### 6.7.1.1 The corner-segment contiguity rule, made precise
+
+The §6.5.1 inheritance copy alone — "each freshly-minted edge takes the flag of
+the original edge owning its *leading* ring-vert endpoint" — would stamp a
+flagged-on-one-side corner with a one-segment spur of seam (or sharp) that dead-
+ends mid-corner. The contiguity correction removes that spur. It is mechanism
+(1)'s only departure from the plain §6.5.1 copy, and it is **unconditional** —
+not gated by `mark_seam` / `mark_sharp`.
+
+Three things make the rule concrete.
+
+**(a) Which segment is "the corner segment".** A *corner segment* is any
+freshly-minted edge whose **two** endpoints are each ring verts owned by **two
+different** original incident edges of the beveled corner. In the single-segment
+vertex cap these are exactly the chamfer edges `(r_i, r_(i+1))` (§6.1): each runs
+between the ring vert of incident edge `e_i` and the ring vert of the *next*
+incident edge `e_(i+1)` in the disk fan, so its two endpoints have two distinct
+owning edges (§6.5.1). A *non*-corner segment is one whose two endpoints trace
+back to the **same** original edge (a surviving re-pointed edge `e_i`, or — in
+edge bevel — the two strip edges that descend from a single beveled edge's two
+re-stitched faces); those are not subject to the correction and keep whatever
+§6.5.1 / §6.5 item 1 assigned them.
+
+**(b) What "predecessor" means.** Walk the rebuilt cap boundary in the §6.5.1
+leading-endpoint walk order — the disk fan order `r_0, r_1, …, r_(n-1)` that
+§5.1 / §6.5.1 already use, in which the corner segment `(r_i, r_(i+1))` is
+emitted *while traversing its leading owning edge* `e_i` (its first endpoint
+`r_i`). §6.5.1's copy stamps that segment with `e_i`'s flag (the leading owner).
+The **predecessor** of the segment, for the contiguity test, is the segment
+sharing the segment's *trailing* ring vert `r_(i+1)` — i.e. the inheritance the
+*next* incident edge `e_(i+1)` would carry. The contiguity rule keeps the
+inherited flag only when that predecessor agrees, which reduces to the
+operational test: *is the corner segment's trailing endpoint's owning edge
+`e_(i+1)` flagged?* So a corner segment carries the flag **iff both flanking
+owning edges — the leading owner `e_i` and the trailing owner `e_(i+1)` —
+carry it.** A single seamed incident edge therefore flags **no** chamfer edge
+(every chamfer has exactly one seamed owner); two seamed incident edges flag the
+**one** chamfer that runs directly between their two ring verts; all incident
+edges seamed flags every chamfer.
+
+**(c) Before or after the §6.5.1 owning-edge assignment.** The suppression is
+evaluated **after** §6.5.1 has assigned each corner segment its leading-owner
+flag. The order is: first §6.5.1 stamps the corner segment with `e_i`'s flag
+(the leading-endpoint copy); then the contiguity pass clears that flag unless the
+trailing owner `e_(i+1)` also carries it. Equivalently the net assignment is the
+*logical AND* of the two flanking owners' flags — but the two-pass framing (copy
+then suppress) is the one the §6.5.1 walk already supports, since it only needs
+to additionally read the trailing endpoint's owning edge it has already
+recorded.
+
+**Worked example — the decorated cube corner.** Bevel vertex `v0` of the cube
+(corner at `[1,-1,-1]`), single segment, `offset = 0.25`. Its three incident
+edges are `e01` (toward `[-1,-1,-1]`), `e03` (toward `[1,1,-1]`), `e04` (toward
+`[1,-1,1]`), with ring verts `r01 = [0.75,-1,-1]`, `r03 = [1,-0.75,-1]`,
+`r04 = [1,-1,-0.75]`, and three chamfer edges `(r01,r03)`, `(r03,r04)`,
+`(r04,r01)`.
+
+- **Seam `e01` only.** Every chamfer has exactly one seamed owner (`e01` is the
+  owner of `r01`, but each chamfer's *other* owner is unseamed), so **no chamfer
+  edge is seamed**. Only the surviving re-pointed `e01` (`r01 → [-1,-1,-1]`)
+  keeps the seam. (The plain §6.5.1 copy *would* have spurred a seam onto the two
+  chamfers touching `r01`; the contiguity pass suppresses both.)
+- **Seam `e01` and `e03`.** The chamfer `(r01,r03)` runs between the two ring
+  verts whose owning edges are both seamed, so **it alone** is seamed; the other
+  two chamfers (`(r03,r04)`, `(r04,r01)`) each have one unseamed owner and stay
+  unseamed. Plus the two surviving edges (re-pointed `e01`, `e03`).
+- **All three seamed.** Every chamfer's two owners are seamed, so **all three
+  chamfer edges** are seamed (plus all three surviving edges) — the cap's ring is
+  a continuous seam loop.
+
+The sharp bit runs the identical AND of the two flanking owners' sharp states on
+its own bit (an edge is sharp when *not* smooth, §6.7); seam `e01`+`e03` makes
+`(r01,r03)` sharp under `mark_sharp`-irrelevant mechanism (1) exactly as it makes
+it seamed. This rule is what makes the §6.7.2 vertex-bevel and §6.7.3 isolated-
+edge inheritance fully determined: the inert-parameter result is *not* the raw
+§6.5.1 copy, it is the §6.5.1 copy with this corner-segment AND applied.
+
+#### 6.7.2 Vertex bevel (`affect == VERTICES`): the parameter is inert
+
+A vertex bevel selects no *edges* for beveling — its beveled element is the
+vertex, and none of the vertex's incident edges are "beveled edges" in the sense
+mechanism (2) needs. The junction-bridging count (the number of selected/beveled
+edges meeting at the corner) is therefore zero, and mechanism (2)'s precondition
+("two or more beveled edges meet here") is never met. So for a single-segment
+**vertex** bevel, `mark_seam` / `mark_sharp` have **no observable effect**: the
+result is bit-for-bit the same whether they are on or off.
+
+The seam / sharp flags still *appear* on the result — but entirely through
+mechanism (1). Concretely, for a beveled corner `v`:
+
+- Every **surviving re-pointed** incident edge of `v` keeps its own seam /
+  sharp (it is the same edge re-pointed, §6.5 item 1).
+- Every freshly-minted **chamfer edge** `(r_i, r_(i+1))` inherits the seam /
+  sharp of the original incident edge `e_i` owning its **leading** ring-vert
+  endpoint (§6.5.1 / §6.7.1 item 1), subject to the corner-segment contiguity
+  suppression of §6.7.1.1 (a chamfer edge carries the flag only when *both* of
+  its flanking owning edges carry it).
+- The **cap** edges are the chamfer edges (the cap adopts them, §5.1), so they
+  carry whatever the chamfer-edge inheritance assigned; the cap mints no new
+  flagged edge of its own (the only edge a cap could mint is the open-fan
+  closing edge, §6.2, which inherits nothing and stays unflagged).
+
+So a **single** seam running into a beveled corner stays on its surviving
+re-pointed edge and reaches **no** chamfer edge — the §6.7.1.1 contiguity AND
+suppresses the chamfer spur it would otherwise leave (a chamfer needs *both* its
+flanking incident edges seamed). It is only when **two adjacent incident edges**
+are both seamed that the single chamfer edge running directly between their two
+ring verts picks up the seam (mechanism (1) via §6.7.1.1), so a seam can cross
+the cap from one incident edge to the next **only** where two incident edges are
+already seamed — and this is *not* the parameter-gated bridging of mechanism (2),
+which is inert for vertex bevel; it is the unconditional contiguity copy.
+
+#### 6.7.3 Isolated single-edge edge bevel: the parameter is inert too
+
+For one **isolated** beveled edge (§7 — neither endpoint shared with a second
+beveled edge), each endpoint has exactly **one** beveled edge meeting it. The
+junction-bridging count at each endpoint is one, which still fails mechanism
+(2)'s "two or more" precondition. So `mark_seam` / `mark_sharp` are again inert
+for the isolated single edge.
+
+As in §6.7.2, the seam / sharp flags that *do* appear come from mechanism (1):
+the strip's two long edges and the endpoint-absorbed segments inherit the seam /
+sharp of the original edges they descend from via the §6.5-style attribute copy
+and its corner-segment contiguity correction, with the surviving non-`E` faces'
+own edges keeping their own flags. A seam on the beveled edge `E` itself
+therefore re-appears on the strip edges that descend from `E`'s re-stitched
+faces, but no flag is *bridged* anywhere new — there is no second beveled edge
+to bridge to.
+
+#### 6.7.4 Multi-edge junction edge bevel: where `mark_seam` / `mark_sharp` fire
+
+The single-segment regime in which the parameters do something is the **edge
+bevel at a multi-edge junction** (§7.6): a vertex `v` where **two or more**
+beveled edges meet. Here the bevel replaces the corner with a ring of boundverts
+(one per sector, §7.6.1), each pair of consecutive boundverts joined by a
+bridging segment of the junction's flat patch / through-join. The arriving
+beveled edges land at those boundverts; some of those beveled edges may be
+seam-flagged and some not.
+
+`mark_seam` (resp. `mark_sharp`) turns on the rule that **a stretch of bridging
+segments between two seam-flagged beveled edges is itself flagged seam**, so the
+seam does not stop at each beveled edge's boundvert but runs continuously around
+the junction from one seamed beveled edge to the next. Precisely:
+
+1. **Walk the beveled edges in their cyclic disk order around `v`** (the same
+   sector order that produced the boundverts, §7.6.1).
+2. **Find the runs of consecutive *non*-seam beveled edges that lie between two
+   seam beveled edges.** For each seam beveled edge, count how many beveled
+   edges follow it (in disk order) *before* the next seam beveled edge is
+   reached — that count is the length of the gap the seam must bridge.
+3. **Flag every bridging segment spanning that gap.** Starting at the boundvert
+   of the seam beveled edge, set the seam bit on each junction bridging edge
+   (and, for a multi-segment bevel, every profile segment of it — out of scope
+   here, §8) up to and including the boundvert of the next seam beveled edge.
+
+The effect is that if beveled edges `A` and `C` are seamed but the beveled edge
+`B` between them (in disk order) is not, the junction's bridging segments from
+`A`'s boundvert through `B`'s boundvert to `C`'s boundvert all become seamed —
+the seam runs `A → (bridge) → B → (bridge) → C` unbroken — whereas with
+`mark_seam` off those bridging segments stay unflagged and the seam visibly
+stops at `A`'s and `C`'s boundverts. A junction where **all** beveled edges are
+seamed needs no bridging (every gap has length zero) and `mark_seam` changes
+nothing; a junction with **no** seamed beveled edges likewise has nothing to
+bridge. The parameter only matters when seamed and non-seamed beveled edges are
+**interleaved** around the same junction.
+
+`mark_sharp` runs the identical walk on the smooth bit (bridging the sharp
+across gaps of non-sharp beveled edges). The two are independent: a junction can
+bridge a seam without bridging a sharp and vice-versa.
+
+This single-segment junction bridging is the whole of the parameters' effect
+that this guide pins. The multi-segment extension — where each bridged span is a
+*run* of profile segments rather than one flat segment, and the miter / terminal
+cases the in-source logic explicitly flags as unhandled — stays an §8 stub
+(§6.7.5).
+
+#### 6.7.5 Scope
+
+This is the seam / sharp propagation rule for the **single-segment** bevel:
+
+- **Vertex bevel** and **isolated single-edge bevel** — the parameters are inert
+  (§6.7.2 / §6.7.3); the flags appear only through the unconditional §6.5-style
+  attribute inheritance (§6.7.1 item 1).
+- **Single-segment multi-edge junction** — the parameters drive the
+  contiguity-bridging of seam / sharp across the junction's bridging segments
+  (§6.7.4).
+
+It does **not** cover: the multi-segment regime, where each bridged span is a
+run of profile segments (the same bridging rule applies per-segment, but the
+segment set is the multi-segment §8 stub); terminal-edge and miter junctions,
+whose bridging the in-source logic itself leaves unhandled; nor the
+`harden_normals` shading-only normal adjustment, which is a separate per-loop
+normal effect (§8), not an edge-flag propagation. The bare per-edge-CD copy of
+§6.5 is the foundation this builds on — seam / sharp ride that same copy, with
+the parameter adding only the junction-bridging layer on top.
+
 ---
 
 ## 7. The foundational edge bevel: one isolated single-segment edge
@@ -1888,7 +2152,15 @@ implementor reading the foundational case knows the boundary of what is pinned.
   multi-segment extension: the *same* value rule applied to the vmesh / profile
   fill faces, whose face set is part of the multi-segment stub.
 - **`mark_seam` / `mark_sharp`.** Propagate the seam / sharp edge flags across
-  the new bevel geometry.
+  the new bevel geometry. The per-edge seam / sharp flow for the
+  **single-segment** bevel is **documented in §6.7**: the flags ride the
+  unconditional §6.5-style attribute copy onto the new edges (so the parameters
+  are inert for vertex bevel and isolated single-edge bevel, §6.7.2 / §6.7.3),
+  and `mark_seam` / `mark_sharp` add the contiguity-bridging of the flag across
+  a multi-edge junction's bridging segments (§6.7.4). What remains an §8 stub is
+  the **multi-segment** extension (per-profile-segment bridging) and the
+  terminal-edge / miter junction bridging the in-source logic itself leaves
+  unhandled (§6.7.5).
 - **`harden_normals` / `face_strength_mode`.** Shading-only: adjust split-normals
   and tag a per-face strength value for the weighted-normal modifier.
 - **Per-element bevel weights.** The per-vertex and per-edge weight customdata
@@ -2018,6 +2290,32 @@ Strong A/B cases for the foundational case (building on
   face `material_index` layer for the two sides to line up (see §10's note on the
   read-back the scaffold needs).
 
+- **`mark_seam` / `mark_sharp` flag propagation on the new bevel edges (§6.7).**
+  Bevel a corner / edge with a seam (resp. sharp) marked on a relevant incident
+  edge and compare the **per-edge seam / sharp value on the new edges** across
+  implementations. Because the parameters are **flag-only** — the same bevel run
+  with `mark_seam` on vs off produces an *identical* topology and *identical*
+  vertex positions, only the per-edge seam bit differs — this pin **requires a
+  seam/sharp-aware canonical form**: a topology+position form (and even the
+  layer-capturing CD form, which does not currently read the header seam/smooth
+  bits) is blind to it. The natural contrast pair (cf. the contrast-pair rule):
+  (a) a **vertex-bevel / isolated-edge-bevel arm** decorated with a seam on an
+  incident edge, pinning §6.7.2 / §6.7.3 — the parameter is *inert* but the
+  flag still rides the §6.5-style inheritance onto the chamfer / strip edges, so
+  the result with the parameter on must equal the oracle's; and (b) a
+  **multi-edge junction arm** with a seam on one of two beveled edges meeting at
+  the junction and not the other, pinning §6.7.4 — `mark_seam` *bridges* the
+  seam across the junction's bridging segments, so the parameter-on result
+  differs from the parameter-off result (the contrast that catches an
+  implementation that ignored the bridging). In the BMesh data model seam is the
+  `BM_ELEM_SEAM` header bit and sharp is the *cleared* `BM_ELEM_SMOOTH` header
+  bit — **not** customdata layers — so the seam/sharp-aware canonical compare
+  must read the per-edge header bits back from the BMesh side in snapshot
+  edge order (the loopmesh side stores them as its per-edge seam / sharp
+  attributes); the canonical form folds the BMesh header bits in as per-edge
+  boolean layers for the two sides to line up (see §10's note on the read-back
+  the scaffold needs).
+
 - **Foundational edge bevel: one isolated single-segment edge (§7).** Bevel a
   single manifold cube edge (`affect = EDGES`, `segments = 1`, `offset_type =
   OFFSET`, `offset` small) — e.g. `E = {0,1}`, incident to the front and bottom
@@ -2115,6 +2413,27 @@ the topology snapshot uses, so the canonical form can fold it in as a face
 already exists; the bulk per-face read-back in snapshot order is the missing
 piece. Until that read-back lands, the `material` row stays 📝 (guide complete,
 scaffold blocked on the read-back FFI, not on the operator binding).
+
+**Seam / sharp read-back for the `mark_seam` / `mark_sharp` scaffold (§6.7 /
+§9).** Both flags are already part of the `bms_bevel` signature (the two bool
+slots between `loop_slide` and `harden_normals`), so *driving* a seam / sharp
+bevel needs no new binding. *Verifying* it does: the seam/sharp-aware canonical
+compare must read each edge's seam (`BM_ELEM_SEAM`) and sharp (cleared
+`BM_ELEM_SMOOTH`) header bits back, and on the BMesh side these live in the
+per-edge **`hflag` header field**, not a customdata layer — so the layer-keyed canonical
+read-back (which looks layers up by name) cannot see them. A single-element
+hflag getter exists, but mapping a *post-bevel snapshot edge* back to its
+element pointer (to call the per-element getter) is not possible through the
+existing snapshot surface — the snapshot returns edges as vertex-index pairs,
+and there is no snapshot-ordered edge-pointer table or index→pointer getter. So
+a seam/sharp scaffold needs a **bulk per-edge `hflag` read-back** that returns
+one `hflag` value per edge in the same `BM_ITER_MESH(BM_EDGES_OF_MESH)` order
+the topology snapshot uses (the exact analogue of the bulk per-face `mat_nr`
+read-back the `material` scaffold needed), so the canonical form can fold the
+seam / smooth bits in as per-edge boolean layers and line the two sides up.
+Until that bulk edge-hflag read-back lands, the `mark_seam` / `mark_sharp` row
+stays 📝 (guide complete, scaffold blocked on the read-back FFI, not on the
+operator binding).
 
 ---
 
