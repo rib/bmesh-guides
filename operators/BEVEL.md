@@ -111,9 +111,12 @@ mesh, and the parity comparison ignores them (§9).
 | `spread` | float | How far an `ARC` / `PATCH` miter is spread away from the junction. | ⏸ (§8) |
 | `vmesh_method` | enum | How the **vertex-mesh patch** at a multi-edge junction is filled when `segments ≥ 2`: `ADJ` (the adjacency-grid fill, the default) or `CUTOFF` (a flat cut across the junction). Only relevant for multi-segment edge bevel. | ⏸ (§8) |
 
-The two per-element customdata weight layers (a per-vertex and a per-edge bevel
-weight) scale `offset` locally per element when present; they are an input the
-BMOP reads from the mesh rather than a slot. They are an §8 stub.
+The two per-element customdata weight layers (`bevel_weight_vert` per-vertex and
+`bevel_weight_edge` per-edge) scale the effective `offset` locally per element when
+present and weight-reading is enabled; they are an input the operator reads from
+the mesh rather than a slot. **Documented in §8.7** (the layers, the gate, the
+prescale, and the segment-count-independence finding — [W] is realised at
+`segments = 1`, not blocked on the multi-segment fill).
 
 ---
 
@@ -404,11 +407,14 @@ d_i = offset
 ```
 
 For the bare foundational corner this is numerically identical to `OFFSET`
-(`d_i = offset` either way). The two differ in how per-element **bevel-weight**
-scaling composes (the per-vertex/per-edge weight layers, an §8 stub): `OFFSET`
-and the angle modes scale the *target* before solving for the slide, whereas
-`ABSOLUTE` and `PERCENT` apply the weight to the already-resolved per-edge
-slide. At the foundational level (no weights) treat `ABSOLUTE` as "slide exactly
+(`d_i = offset` either way). Per-element **bevel-weight** scaling (the
+per-vertex/per-edge weight layers, an §8 stub) does *not* distinguish the
+modes: as §8.7.3 establishes, the slide is linear in `offset` in every mode, so
+prescaling the target and scaling the resolved slide are interchangeable —
+whether you fold the weight in before or after solving makes no numerical
+difference. The only genuine mode-dependence is the `offset_type`
+re-measurement factor itself, not the order in which the weight is applied. At
+the foundational level (no weights) treat `ABSOLUTE` as "slide exactly
 `offset`, ignoring angle"; it is the mode that guarantees a uniform slide
 distance on every edge even at an irregular junction.
 
@@ -2273,7 +2279,9 @@ sub-stages, in dependency order, are:
   even offsets at the junction. (Distinct from the per-side `offset_l` /
   `offset_r` offset split, which is its own §8 concern.)
 - **[W] Per-element bevel weights** — per-vert / per-edge weight layers scaling
-  the effective `offset` that feeds [P]; orthogonal to the fill.
+  the effective `offset` that feeds [P]; orthogonal to the fill, and (per §8.7.5)
+  fully realised at `segments = 1` on the landed placement paths. **Distilled in
+  §8.7.**
 - **[F] Multi-segment `mark_seam` / `mark_sharp`** — the §6.7 flag propagation
   extended so each bridged span becomes a *run* of profile-segment edges across
   the [V-\*] fill and the [M] miter junctions.
@@ -2298,9 +2306,11 @@ the **[V-CUT] cutoff fill** (§8.3, with the **[S] dependency** it carries in
 §8.3.6), the **[V-ADJ] adjacency-grid fill** for the forced `segments = 2`
 3-way (cube-corner) case (§8.5), and the **full [S] profile sampler** — the
 general superellipse cross-section, the `profile → r` exponent map,
-`custom_profile`, and the even-arc-length spacing (§8.6). The remaining
-sub-stages — the *general* higher-valence / larger-`segments` [V-ADJ] relaxation
-grid (§8.5.5), [M], [L], [W], [F] — stay forward stubs in the bullet list (§8.4).
+`custom_profile`, and the even-arc-length spacing (§8.6), and **[W] per-element
+bevel weights** (§8.7, the offset prescale that is realised at `segments = 1`
+independent of the fill). The remaining sub-stages — the *general* higher-valence
+/ larger-`segments` [V-ADJ] relaxation grid (§8.5.5), [M], [L], [F] — stay forward
+stubs in the bullet list (§8.4).
 
 ### 8.2 [P] Multi-segment boundvert placement
 
@@ -3035,8 +3045,19 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   unhandled (§6.7.5).
 - **`harden_normals` / `face_strength_mode`.** Shading-only: adjust split-normals
   and tag a per-face strength value for the weighted-normal modifier.
-- **Per-element bevel weights.** The per-vertex and per-edge weight customdata
-  layers that scale `offset` locally.
+- **Per-element bevel weights.** The per-vertex (`bevel_weight_vert`) and per-edge
+  (`bevel_weight_edge`) weight customdata layers that scale the effective `offset`
+  locally per beveled element. **Documented to implementable depth in §8.7**: the
+  two layers, the `use_weights` gate and its asymmetric present-vs-absent defaults
+  (`1.0` when gating off, `0.0` when on but the layer is missing, §8.7.2), the
+  `effective = resolved · weight` prescale at both `affect` sites (§8.7.3), the
+  range / clamp conventions and `clamp_overlap` interaction (§8.7.4), and the
+  **segment-count-independence** finding — [W] takes full effect at `segments = 1`
+  on the landed §4 / §7.6.2 placement paths, with no dependence on the
+  multi-segment vmesh fill (§8.7.5). What remains is **not** an algorithm gap but
+  an invocation-path one: the operator slot form hard-wires the gate off, so the
+  weight layers are unreachable through it (§8.7.6) — the A/B scaffold is blocked
+  on a weight-honouring binding, not on the patch machine.
 
 ### 8.5 [V-ADJ] Adjacency-grid vmesh fill (`vmesh_method == ADJ`) — the forced `segments = 2` 3-way case
 
@@ -3494,6 +3515,250 @@ fill resolves its centre. Do not re-derive that here — §8.2.3 owns it. The on
 parity [S] itself sees is the diagonal-sample split of §8.6.4, which is a
 spacing detail, not a topology one.
 
+### 8.7 [W] Per-element bevel weights — scaling the offset locally
+
+So far every beveled element has shared the **one** global `offset` value. The
+**per-element bevel weight** stage lets each beveled vertex or edge scale that
+offset down by its own stored weight, so a single bevel call can round some
+corners fully, others partially, and others not at all. Mechanically it is the
+simplest of the [W]/[M]/[L]/[F] perturbation stages: it touches **no topology and
+no surgery** at all — it only multiplies the *effective offset* each element
+contributes, *before* any of the placement / meet-point / fill machinery runs.
+Everything downstream (§4 ring placement, §7.6.2 meet-point, §8.2 boundvert ring,
+§8.3/§8.5 fill) is fed the already-scaled offset and is otherwise unchanged.
+
+This section pins the weight layers, their value range and defaults, exactly how a
+weight maps to an element's effective offset, the boundary/clamp conventions, and
+the **segment-count-independence** finding that decides where [W] can land.
+
+#### 8.7.1 The two weight layers
+
+Bevel reads **two named per-element float customdata layers** from the mesh — they
+are *not* operator parameters / slots, but inputs the operator discovers on the
+mesh itself:
+
+| Layer | Domain | Read when | Meaning |
+|---|---|---|---|
+| `bevel_weight_vert` | per **vertex** | `affect == VERTICES` | scales the offset of the corner beveled at that vertex |
+| `bevel_weight_edge` | per **edge** | `affect == EDGES` | scales the offset of the strip beveled along that edge |
+
+Each layer holds **one `float` per element**. The two are independent: vertex
+bevel reads only the vertex layer, edge bevel reads only the edge layer (the
+relevant layer is the one matching the `affect` mode; the other is inert in that
+mode). A mesh may carry neither, one, or both layers; whether a layer is *present*
+is a property of the mesh, distinct from whether weight-reading is *enabled* (the
+gate below).
+
+#### 8.7.2 The `use_weights` gate, and the present-vs-absent split
+
+Weight reading is gated by a single boolean the caller supplies, call it
+**`use_weights`**. It is independent of the `affect` mode and of whether the
+layers exist. The gate produces a three-way behaviour, and the **default differs
+sharply between the two off-states** — this is the single most error-prone part of
+[W]:
+
+1. **`use_weights == false`** — weights are **ignored entirely**. Every element's
+   weight is treated as **`1.0`** (full offset). This is the plain behaviour of
+   every earlier section: `offset` applies uniformly. The weight layers, even if
+   present on the mesh, are not consulted.
+
+2. **`use_weights == true`, layer present** — each element's weight is the
+   **stored float** read from the layer at that element. The effective offset is
+   scaled by it (§8.7.3).
+
+3. **`use_weights == true`, layer absent** — the weight defaults to **`0.0`**, not
+   `1.0`. A missing layer under enabled weighting means *every* beveled element
+   gets a **zero** effective offset, i.e. the bevel does nothing. (This is the
+   degenerate "weighting on but nothing to read" case; it is rarely hit in
+   practice because a caller that enables weighting has created the layer, but the
+   default must be pinned because it is the opposite of the `use_weights == false`
+   default.)
+
+The asymmetry is deliberate: with weighting *off*, the absence of a per-element
+override means "use the full offset" (weight `1.0`); with weighting *on*, the
+absence of a per-element value means "this element has no weight, so no bevel"
+(weight `0.0`). An implementor must not collapse these to a single "missing →
+default" rule.
+
+#### 8.7.3 How a weight maps to the effective offset
+
+The weight is a **per-element prescale on the offset**:
+
+```
+effective_offset = resolved_offset · weight
+```
+
+where `resolved_offset` is whatever distance the §4.3 `offset_type` rule produced
+from the raw `offset` and the local corner geometry, and `weight` is the §8.7.2
+gated scalar for that element. The prescale composes with the §4.3 re-measurement
+**multiplicatively**, and — this is the load-bearing point — **its position in the
+pipeline does not matter numerically**. The slide is *linear in the offset*: the
+§4 ring-vert distance is `d = offset / (2 sin φ)` (and every §4.3 mode is likewise
+a fixed geometric factor times `offset`), so
+
+```
+d(weight · resolved_offset) = weight · d(resolved_offset).
+```
+
+Multiplying the offset by `weight` before the slide solve and multiplying the
+solved slide by `weight` after it give the **identical** result. We therefore
+state the composition **one** way — as a prescale on the offset that feeds the §4
+/ §4.3 solve unchanged — with the understanding that "scale the offset, then
+solve" and "solve, then scale the slide" are interchangeable framings of the same
+linear scaling. The weight is **never an input to the angle solve itself** (the
+`φ` it divides by is fixed by the corner's geometry, not by the weight); it only
+rescales the magnitude the solve is fed.
+
+This single rule has two application **sites**, mirroring the two `affect` modes —
+the only difference is *which* quantity carries the prescale and *which* layer
+supplies the scalar:
+
+**Vertex bevel — prescale the corner's offset.** For `affect == VERTICES`, each
+beveled vertex `v` has a single per-corner offset (the value §4 slides each ring
+vert by). The vertex weight prescales it:
+
+```rust
+// per beveled vertex v, affect == VERTICES
+let w_v = vertex_weight(v);                  // §8.7.2: stored float, or 1.0 / 0.0 by gate
+let effective_offset = resolved_offset * w_v; // resolved_offset = the §4 / §4.3 corner offset
+```
+
+Every ring vert of that corner is then placed by the §4 slide (or the §4.3
+re-measured slide for `offset_type != OFFSET`) using `effective_offset` in place
+of `resolved_offset`. Because the prescale rides the *corner* offset, it
+multiplies **uniformly across all of that corner's incident edges** — a weighted
+corner shrinks proportionally, keeping its shape, just smaller.
+
+**Edge bevel — prescale each beveled edge's offset.** For `affect == EDGES`, each
+beveled edge `E` carries its own per-side offsets `offset_l` / `offset_r` (the §7
+strip-placement and §7.6.2 meet-point inputs; these are the §7 `offset_l` /
+`offset_r` taken **pre-resolution**, i.e. before the §4.3 `offset_type` factor is
+folded in). The edge weight prescales **both sides**:
+
+```rust
+// per beveled edge E, affect == EDGES
+let w_e = edge_weight(E);   // §8.7.2: stored float, or 1.0 / 0.0 by gate
+edge.offset_l *= w_e;
+edge.offset_r *= w_e;
+```
+
+By the linearity above, prescaling `offset_l` / `offset_r` here is numerically
+identical to resolving each side through the §4.3 `offset_type` rule first and
+then scaling the resolved per-side slide by `w_e`. Either way the weight is a
+plain scalar on the per-edge distance, composing multiplicatively with the
+`offset_type` factor and leaving the angle solve untouched.
+
+In **both** modes the rule is the same shape — `effective = resolved · weight` —
+linear, order-independent, and applied uniformly at the one site each mode
+resolves its offset.
+
+#### 8.7.4 Value range, defaults, and clamp conventions
+
+- **Range.** The stored weight is a plain `float`. The meaningful range is
+  `[0, 1]` — `1.0` = full offset, `0.0` = no bevel at that element, fractional
+  values in between scaling proportionally. The operator does **not** itself clamp
+  the stored value into `[0, 1]`; it multiplies whatever the layer holds. A value
+  outside `[0, 1]` simply over- or under-scales (a weight of `2.0` doubles that
+  element's offset), subject to the same §4.1 / §4.4 overshoot and collision
+  guards a large raw offset would hit. Callers that want a normalised weight clamp
+  it on the way *into* the layer, not in the operator.
+- **Default when reading (`use_weights == true`).** A present layer's stored value
+  is used as-is; an **absent** layer defaults the weight to **`0.0`** (§8.7.2).
+- **Default when not reading (`use_weights == false`).** Weight is **`1.0`**
+  uniformly (§8.7.2) — the plain unweighted behaviour.
+- **Zero weight is a clean no-op, not a degeneracy.** An element whose effective
+  offset is `0` contributes no slide: its ring vert stays at the original vertex,
+  its strip has zero width. This is well-defined (it is the `offset → 0` limit of
+  §4 / §7.3), not an error, and needs no special guard — it falls out of the
+  `effective = resolved · 0 = 0` multiply. The §4.1 overshoot guard and §4.4
+  collision clamp still apply to the *scaled* offset, so a weighted-down element
+  can never overshoot something an unweighted one would have.
+- **Interaction with `clamp_overlap` (§4.4).** The weight scales the per-element
+  offset *before* the §4.4 collision clamp computes its reduction factor. So
+  `clamp_overlap`'s `edge_collision_offset` (§4.4.2) sees the *weighted* slide
+  rates — a corner weighted down to half offset collides later (or not at all),
+  and the global clamp factor is computed against the weighted slides. The weight
+  is the inner scale, the clamp the outer; both are pre-surgery offset
+  adjustments and compose by ordinary multiplication.
+
+#### 8.7.5 Segment-count independence — [W] does not need the vmesh machine
+
+The weight scaling above is applied **entirely before** any segment-dependent
+work: the per-corner offset (vertex) or per-edge spec (edge) is multiplied by the
+weight at the moment it is first resolved, and *then* handed to the placement /
+fill stages. The segment count is not an input to that multiply, and the multiply
+does not read any boundvert ring, profile chain, or fill grid. Concretely:
+
+- For **vertex bevel** the weighted `corner_offset` feeds the §4 ring-vert slide,
+  which is the `segments = 1` foundation (already ✅) — and at `segments ≥ 2` the
+  *same* weighted offset feeds the boundvert ring (§8.2), which §8.2.1 establishes
+  is **segment-count-independent**. The weight changes the ring's size identically
+  at one segment or many.
+- For **edge bevel** the weighted `offset_l` / `offset_r` feeds the
+  §7.6.2 meet-point — the **single-segment multi-edge junction** placement that is
+  already ✅ — and, at `segments ≥ 2`, the identical meet-point that §8.2.1 reuses
+  unchanged. The profile sampling (§8.6) and fill (§8.3 / §8.5) consume the ring
+  the weighted meet-point produced; they never see the weight directly.
+
+So **[W] takes full effect at `segments = 1`**, on the placement paths already
+landed (the §4 ring slide and the §7.6.2 junction meet-point), **with no
+dependence on the unfinished multi-segment fill stages** ([V-ADJ], [M], [L]). The
+weight is a pure offset prescale; everything it touches at `segments = 1` is the
+same machinery `segments ≥ 2` reuses. This means the [W] row's dependency is
+**only** on the landed [P] / single-segment offset path, *not* on the whole
+vmesh-patch prerequisite: an implementation can read the weight layers and apply
+the prescale the moment the single-segment offset is resolved, and a multi-element
+weighted bevel at `segments = 1` is fully observable (it produces a non-uniform
+result — some corners larger than others — that the §9 position-sensitive
+canonical form distinguishes from a uniform-offset bevel).
+
+The observability caveat: a **single** weighted element with one weight just
+scales its one offset, which is indistinguishable from passing a smaller global
+`offset` — the weight is vacuous in isolation. To observe weight scaling as
+*weight* rather than as a global offset change, weight **multiple** elements with
+**distinct** weights in one call (a single-segment multi-edge junction, or several
+beveled verts), so the result is **non-uniform** — corner `A` rounded more than
+corner `B` — in a way no single global offset could reproduce. Concretely: with a
+global `offset`, beveling corner `A` at weight `1.0` slides its ring verts by the
+full `offset`, while corner `B` at weight `0.4` slides its ring verts by only
+`0.4·offset` — the two corners end up at different ring radii in the **same** call,
+a non-uniform ring no single global offset reproduces. That non-uniformity is what
+a position-sensitive A/B pins, and it is the contrast (distinct weights vs.
+all-equal weights) the §9 weight scaffold exercises.
+
+#### 8.7.6 The driving-path requirement (and the "set every element" caveat)
+
+There is one wrinkle that lives at the *operator-invocation* boundary, not in the
+algorithm: whether weight reading is reachable through a given invocation path
+depends on how the `use_weights` gate (§8.7.2) is wired into that front-end. The
+bevel **BMOP** slot-driven front-end **hard-wires `use_weights` to `false`** — it
+forwards every other slot but passes the gate off, so the weight layers are never
+consulted even when present on the mesh. Weight reading is reachable only through a
+**weight-honouring** invocation path: the direct mesh-bevel entry (the modifier
+path) reads the gate, and a parity harness needs a binding that **forces the gate
+on** to observe weight scaling on the oracle side at all. This is a property of the
+front-end wiring, not of the weight algorithm above, which is complete and
+segment-count-independent regardless of how it is invoked.
+
+When the gate is **on**, the §8.7.2 three-way rule has a sharp practical
+consequence the invocation path makes load-bearing: a **missing** weight layer, or
+a beveled element left **unset** (so its stored value defaults to `0.0`), resolves
+to a **zero weight → zero effective offset → no bevel for that element**. The
+"absent ⇒ `0.0`" default of §8.7.2 case 3 is therefore not just the all-layers-
+absent degeneracy; it applies **per element** within a present layer. Any element
+in the `geom` set whose weight is not explicitly written gets no offset. So a
+caller driving the weight-honouring path must set a weight on **every** element it
+bevels — *including* the full-offset elements, which must be written explicitly as
+`1.0` rather than left to default. (Under the gate-off path of §8.7.2 case 1 the
+same elements would default to `1.0`; the defaults are opposite, and the gate-on
+path is the one that demands the explicit write.)
+
+With a weight-honouring binding in hand, [W] is A/B-pinnable: the oracle bevels a
+multi-element set through the gate-on path, each element carrying an explicit
+weight (distinct weights on at least two elements so the result is the non-uniform
+ring of §8.7.5), and the position-sensitive §9 canonical form distinguishes it
+from a uniform (all-`1.0`) bevel.
+
 ---
 
 ## 9. Equivalence and testing
@@ -3649,6 +3914,31 @@ Strong A/B cases for the foundational case (building on
   boolean layers for the two sides to line up (see §10's note on the read-back
   the scaffold needs).
 
+- **Per-element bevel weights (§8.7) — non-uniform offset scaling.** Bevel
+  **multiple** elements with **distinct** per-element weights in one call and pin
+  that the result is **non-uniform** — some corners rounded more than others — in a
+  way no single global `offset` reproduces. The natural driver is a single-segment
+  multi-element bevel (e.g. two non-adjacent cube corners, or the three edges of a
+  cube junction) with the weight layer (`bevel_weight_vert` for vertex bevel,
+  `bevel_weight_edge` for edge bevel) carrying a *different* float per element —
+  say `1.0` on one, `0.4` on another. Because the weight is a pure offset prescale
+  (§8.7.3) applied before any placement, the topology is identical to an unweighted
+  bevel of the same elements; the discriminating axis is the **ring-vert / strip
+  positions** under the §9 position-bucket canonical form. The contrast (cf. the
+  contrast-pair rule for parameter-axis rows): a **distinct-weights** arm against a
+  **uniform / absent-weights** arm — the distinct-weights bevel must produce a mesh
+  the uniform one does not, catching an implementation that ignored the layer (and
+  the §8.7.2 gate asymmetry: a present layer scales by its float, an absent layer
+  under enabled weighting zeroes the bevel). The single-element case is **vacuous**
+  (§8.7.5): one weighted element with one weight is indistinguishable from a
+  smaller global `offset`, so the pin *requires* multiple distinctly-weighted
+  elements. **This scaffold cannot run against the operator slot form** — the
+  slot-form front-end hard-wires the weight gate off (§8.7.6), so the oracle
+  ignores the layers (an empirical slot-form check produces an *identical* mesh
+  with and without the weight layer). The pin is therefore blocked on a
+  weight-honouring invocation binding (§10's note), not on the algorithm, which is
+  complete in §8.7.
+
 - **Foundational edge bevel: one isolated single-segment edge (§7).** Bevel a
   single manifold cube edge (`affect = EDGES`, `segments = 1`, `offset_type =
   OFFSET`, `offset` small) — e.g. `E = {0,1}`, incident to the front and bottom
@@ -3767,6 +4057,35 @@ seam / smooth bits in as per-edge boolean layers and line the two sides up.
 Until that bulk edge-hflag read-back lands, the `mark_seam` / `mark_sharp` row
 stays 📝 (guide complete, scaffold blocked on the read-back FFI, not on the
 operator binding).
+
+**Weight-honouring invocation for the per-element bevel weights scaffold (§8.7 /
+§9).** Unlike `material` and `mark_seam` (where *driving* the bevel needs no new
+binding and only the *read-back* is missing), the per-element bevel weights need a
+new **driving** path. The reason is the §8.7.6 gate: the operator slot form
+forwards every parameter slot but **hard-wires the weight gate (`use_weights`)
+off**, so even a mesh carrying the `bevel_weight_vert` / `bevel_weight_edge` layers
+is beveled as if unweighted. An empirical check confirms this — a slot-form bevel
+of a weighted fixture and of the same fixture without the layer produce
+**identical** canonical meshes. So the existing operator binding cannot serve as
+the weight oracle. What is needed is one of:
+
+- a **direct mesh-bevel binding** that exposes the gate-on entry (the modifier-side
+  bevel call) with the weight gate forced true and the two named weight layers read
+  from the mesh; or
+- an **extended slot-form binding** carrying an explicit `use_weights` flag (and,
+  to *write* the weights for the test fixture, the existing per-element float CD
+  setter already suffices — the layers are ordinary `float` customdata named
+  `bevel_weight_vert` / `bevel_weight_edge`, written via the standard
+  `with_vert_cd` / `with_edge_cd` decoration).
+
+Either binding lets the oracle honour the weight layers; the *verification* side
+needs **no** new read-back, because [W] is a pure **position** axis (it scales the
+offset, moving ring verts / strip verts) that the existing topology+position
+canonical form already captures — distinct weights produce a non-uniform geometry
+the position buckets distinguish (§9). Until a weight-honouring driving binding
+lands, the **Per-element bevel weights** row stays 📝 (guide complete in §8.7,
+scaffold blocked on the driving FFI — *not* on any read-back, and *not* on the
+multi-segment vmesh machine, since [W] is realised at `segments = 1`, §8.7.5).
 
 ---
 
