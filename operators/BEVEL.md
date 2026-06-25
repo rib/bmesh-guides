@@ -2400,6 +2400,114 @@ exercises. The only sub-case where cutoff *is* [P]-only is the flat straight-lin
 profile, whose straight-chord spacing [P] could fix without [S] — but that is not
 the default and not the scaffolded case.
 
+##### 8.2.2.1 The profile cell and its 3-D frame
+
+The "unit cell" the arc sample lives in is a unit square in `(u, v)` coordinates,
+and the chain's 3-D placement is a single affine map of that square into space.
+This subsection pins that map to implementable depth: its three control points,
+its four corners, the two in-plane axes, and the projection that flattens it onto
+the profile plane. Everything the interior-sample placement and the cutoff height
+(§8.3.3) need is fixed here.
+
+**The three control points.** A sector's profile chain is governed by three 3-D
+points — two of them already placed by [P], one derived:
+
+- **`start`** — the chain's `0`-end ring boundvert `P_0 = B_k` (§7.6.2). Fixes
+  cell corner `(0, 1)`.
+- **`end`** — the chain's `segments`-end ring boundvert `P_segments = B_(k+1)`.
+  Fixes cell corner `(1, 0)`.
+- **`mid`** (the *bulge control point*) — the cell's `(1, 1)` corner, the point
+  the arc bulges out toward. This is the missing piece: two ring endpoints alone
+  do **not** fix a quarter-circle center, and `mid` is what supplies the third
+  constraint. It is computed, not free:
+  - **For a beveled-edge sector** (the cutoff case — the chain runs across a
+    beveled edge `E`): `mid` is **the point on `E`'s line closest to the
+    `start–end` line** — the foot, on `E`, of the mutual-nearest-point
+    (closest-approach) pair between `E`'s infinite line and the infinite line
+    through `start` and `end`. Geometrically this is where the two strips' inner
+    offset lines would meet if extended, lifted onto the edge; it is the apex of
+    the `start–mid–end` triangle whose two legs the arc rounds. (Computed as the
+    `E`-side result of a line/line nearest-point solve, not a midpoint
+    projection — the two are equal only when `start–end` is perpendicular to `E`.)
+  - **Degenerate fallback** — when `start`, `mid`, `end` come out collinear (the
+    triangle has no area, e.g. `start–end` already lies along `E`), there is no
+    bulge to round and the chain collapses to a straight chord; the interior is
+    then the even straight subdivision of `start–end` (the flat-profile branch),
+    and the cell map below is not used.
+
+**The cell's origin and axes.** With the three control points in hand, build the
+in-plane frame directly from them. Let
+
+```text
+   a_axis = mid − start        (in-plane axis 1, from the (0,1) corner toward (1,1))
+   b_axis = mid − end          (in-plane axis 2, from the (1,0) corner toward (1,1))
+   origin = start + end − mid   (the (0,0) corner: the bulge reflected through the
+                                 start–end midpoint)
+```
+
+The four corners of the cell are then exactly:
+
+```text
+   (0,0) -> origin = start + end − mid     (corner opposite the bulge)
+   (1,0) -> end     = P_segments           (a ring boundvert)
+   (0,1) -> start   = P_0                   (a ring boundvert)
+   (1,1) -> mid                            (the bulge control point)
+```
+
+so the quarter-arc's **center** — the corner the arc curves around — is the
+`(0, 0)` origin `start + end − mid`, and the arc's two ends `(0,1)`/`(1,0)` are
+the two ring boundverts, exactly as the chain requires.
+
+**The cell → 3-D map.** A cell point `(u, v)` maps to 3-D by
+
+```text
+   cell_to_3d(u, v) = origin + u · a_axis + v · b_axis
+                    = (start + end − mid) + u · (mid − start) + v · (mid − end)
+```
+
+Check the corners: `(0,0)→origin`, `(1,0)→end`, `(0,1)→start`, `(1,1)→mid`. The
+two axes are **not** assumed orthogonal or equal-length — they are literally the
+two triangle legs `mid−start` and `mid−end`, so a non-isosceles or non-right
+corner maps to a correspondingly skewed cell. That skew is intended: it is what
+lets the same unit-square arc sampling serve corners of arbitrary opening angle.
+
+**The mid-plane and the final projection.** The cell as mapped above is planar —
+it lies in the plane spanned by `a_axis` and `b_axis`, i.e. the plane through the
+three control points, whose normal is
+
+```text
+   mid_plane_normal = normalize( normalize(mid − start) × normalize(mid − end) )
+```
+
+This is "the chain's mid-plane": the plane containing `start`, `mid`, `end`. For
+the in-plane (planar-corner) case this is already the final position. When the
+sampled chain should additionally be **projected along the beveled edge's
+direction onto a fixed profile plane** — so that all of `E`'s cross-sections line
+up cleanly along the edge — the sample is finished by casting a ray from
+`cell_to_3d(u, v)` along the edge direction `edge_dir` until it meets the profile
+plane (the `mid_plane_normal` through a chosen plane point, typically `start`).
+Concretely:
+
+```text
+   raw       = cell_to_3d(u, v)
+   sample_3d = intersect_line_plane(raw, raw + edge_dir, plane_point, mid_plane_normal)
+```
+
+where `edge_dir` is the unit direction of `E` and `plane_point`/`mid_plane_normal`
+define the profile plane. When `edge_dir` is zero (no projection requested — the
+pure in-plane corner) the sample is just `raw`. For the default-profile cube-corner
+junction the projection is along the edge and the plane is the start-anchored
+mid-plane; the net effect is that the single `segments = 2` interior sample lands
+at the arc's 45° point in the cell — `(u, v) = (sin 45°, cos 45°) ≈ (0.707,
+0.707)` — mapped through `cell_to_3d` and projected, **not** at the straight
+chord midpoint.
+
+With this frame the whole chain is placeable: endpoints from [P], each interior
+sample `k` from its cell coordinate `(u_k, v_k)` (the [S] arc spacing, §8.3.6)
+run through `cell_to_3d` and the projection. The cutoff fill (§8.3) consumes the
+resulting 3-D chain verts directly, and the cutoff height (§8.3.3) is read off
+the same cell corners.
+
 #### 8.2.3 The even/odd central-vertex parity (a [P]-adjacent note)
 
 §4.2 flagged that multi-segment **vertex** bevel introduces a central cap vertex
@@ -2492,49 +2600,98 @@ end *and* at the terminal far end. There is no asymmetry where one end is a full
 `segments + 1` chain and the other a single point: every endpoint of every
 beveled edge owns a conceptual corner record — the same per-beveled-vertex
 junction structure on both ends — carrying a profile chain on `E`'s boundvert
-pair, so both ends of the strip have `segments + 1` rungs. This is why the terminal far end of
-a cube-corner edge (§8.3.0.1) is *not* the single-vertex absorbed corner of the
-single-segment case (§7.4) — at `segments ≥ 2` even a terminal endpoint sheds a
-full profile chain and its own corner fill.
+pair, so both ends of the strip have `segments + 1` rungs. The terminal far end
+therefore is **not** a single absorbed vertex the way the single-segment close
+treated it (§7.4): at `segments ≥ 2` the strip arrives at the terminal a full
+`segments + 1` rungs wide, and the terminal's two flanking boundverts plus the
+mirrored interior chain verts are what receive it. What the terminal does **not**
+get — and this corrects an earlier framing — is a *fill face*: as §8.3.0.1 shows,
+a valence-3 terminal still closes with **no** corner polygon even at `segments ≥
+2`. The full chain is present; the fill is absent. (Where the terminal *would*
+add a fill face is a higher-valence terminal — §8.3.0.1.)
 
 ##### 8.3.0.1 The valence-3 terminal far end at `segments ≥ 2`
 
-At `segments = 1` a valence-3 terminal endpoint (one beveled edge `E`, two
-unbeveled legs) closed for free: the surviving third face absorbed `E`'s two
-strip verts, growing by one side, with no new fill face (§7.4 / §7.5). At
-`segments ≥ 2` that free close **does not survive** — the terminal endpoint owns
-the same conceptual corner record (and the same vmesh machinery) as a junction,
-and it needs a genuine fill, because the strip now arrives `segments + 1` wide
-rather than 2 wide.
+A terminal endpoint is one where exactly **one** beveled edge `E` arrives, with
+the rest of the disk made of unbeveled legs. Its corner is built by the
+**single-beveled-edge boundary builder** — a distinct code path from the
+multi-beveled-edge junction builder of §7.6, and the source of the most important
+correction in this subsection: **what fill (if any) a terminal gets is decided by
+how many boundverts the ring ends up with, and a valence-3 terminal ends up with
+exactly two — so it gets no fill face at all, even at `segments ≥ 2`.**
 
-The terminal far end is built like a degenerate junction with `s = 1` beveled
-edge plus its unbeveled legs:
+This must be stated carefully because the earlier framing of this subsection was
+wrong. It claimed every multi-segment terminal builds a full cutoff fill. It does
+not. The accurate rule has three cases, keyed on the terminal's disk valence.
 
-- `E`'s two flanking boundverts at this endpoint are placed by the offset-line
-  meet against the two adjacent faces (the §7.6.2 solve degenerates to a planar
-  offset-in-plane for the single arriving edge — the two cases of the terminal-edge
-  close, the single-arriving-edge terminal endpoint with two flanking boundverts
-  versus the higher-valence terminal endpoint, §7.5's general-valence rule lifted
-  to a ring).
-- The unbeveled legs each receive an **on-edge vert** slid the offset distance
-  along the leg (the §7.5 rule), and for a flat (straight-line) profile an extra
-  `√2`-scaled slide so the leg makes room for the full profile cell.
-- The terminal corner is then **filled by the same `vmesh_method`** as the
-  junctions: under `CUTOFF` it is a cutoff fill (its own cut faces + bottom face
-  or apex, §8.3.2 / §8.3.4) spanning `E`'s terminal profile chain and the
-  on-edge verts; under `ADJ` it is an adjacency grid.
+**The boundvert ring at a terminal (the single-beveled-edge builder).** Number
+the disk so `E` is the beveled edge and walk the disk from `E`:
 
-So a single-segment **valence-3 terminal** absorbs the corner with **no** fill
-face (§7.4), but a **multi-segment** valence-3 terminal builds a full cutoff (or
-adj) corner fill — a `1`-for-`(segments + 1)` close where the single original
-corner vertex is replaced by the terminal profile chain plus the on-edge verts,
-not by two strip verts. For the cube-corner CUTOFF scaffold this means **all
-four** corner vertices do real fill work: the junction `v0` *and* each of the
-three terminal far ends `v1`, `v3`, `v4` build their own multi-segment cutoff
-corner, each consuming the arc-sampled profile chain (§8.3.6). The
-"absorbed-corner, grows one side" framing of §7.4 is strictly a `segments = 1`
-phenomenon and must **not** be carried into the multi-segment scaffold's
-expectation.
+- **First boundvert** — the meet of `E`'s preceding leg and `E` (the §7.6.2 solve
+  against the face between them, which for a single arriving edge degenerates to a
+  planar offset-in-plane, §7.5). This boundvert **owns `E`'s profile chain**
+  (it is the chain's `start`).
+- **Second boundvert** — the meet of `E` and `E`'s following leg. This is the
+  chain's `end`.
+- **One on-edge vert per *additional* leg** — for each unbeveled leg that is **not
+  adjacent to `E`** (i.e. legs strictly between the two `E`-flanking legs in disk
+  order), one vert slid the offset distance along that leg (§7.5), with an extra
+  `√2` slide for a flat/straight-line profile so the leg clears the full profile
+  cell.
+
+The count of boundverts is therefore `2 + (number of legs not adjacent to E)`:
+
+| terminal valence (disk edges) | legs not adjacent to `E` | boundverts | fill |
+|---|---|---|---|
+| **3** (1 beveled + 2 legs) | 0 | **2** | **none** |
+| **4** (1 beveled + 3 legs) | 1 | 3 | one fan/poly face |
+| `n` (1 beveled + `n−1` legs) | `n−3` | `n−1` | one fan/poly face |
+
+**The valence-3 case (the cube terminal) — no fill face.** With exactly two legs,
+neither is "between" the two `E`-flanking legs, so **no on-edge vert is added**;
+the ring has just the **two** `E`-flanking boundverts. A two-boundvert terminal
+ring is the *through-strip* / weld degenerate: there is no corner polygon to fill,
+so the fill kind is **none**. Instead:
+
+- the second (non-chain-owning) boundvert receives the beveled edge's interior
+  chain verts **mirrored across in reverse** — interior sample `k` of the
+  chain-owning boundvert becomes interior sample `segments − k` of the other — so
+  the strip's far rung is the full `segments + 1`-wide chain, and the strip simply
+  **runs through** the terminal;
+- the original corner vertex is consumed and the surviving unbeveled faces absorb
+  the through-strip's boundverts and chain verts along their boundary, exactly the
+  single-segment "third face grows" close (§7.4) generalised to a `segments + 1`-
+  wide run. No new cut face, no bottom face, no apex.
+
+So the §7.4 "absorbed corner, grows one side" picture **does** carry into the
+multi-segment cube terminal — but generalised: instead of absorbing 2 strip verts,
+the surviving faces absorb the full `segments + 1` through-chain. The terminal
+adds chain verts but **zero fill faces**.
+
+**The higher-valence terminal (valence ≥ 4) — one fan/poly face, *not* a cutoff.**
+When a third boundvert appears (an on-edge vert on a non-adjacent leg), the ring
+has three or more verts and the terminal *is* given a fill face — but it is built
+as a **single polygon, triangulated as a fan from one corner**, regardless of
+`vmesh_method`. The terminal builder does **not** route through the cutoff (or
+adjacency) machinery; `CUTOFF` and `ADJ` only ever apply at a **multi-beveled-edge
+junction** (two or more beveled edges meeting at the vertex, §7.6 / §8.3). The
+terminal's single fill polygon is
+the ring walk — the chain-owning boundvert, then the chain interior verts, then
+the chain's `end` boundvert, then the on-edge leg vert(s) — closed and fanned into
+triangles. (For the default profile this is the fan; a custom profile may keep it
+an un-fanned n-gon when the extra leg vert lies in the profile plane.)
+
+**Consequence for the cube-corner CUTOFF scaffold.** Only the junction vertex
+`v0` (three beveled edges meeting) is a cutoff fill: it alone builds the
+§8.3.2 cut faces + bottom face/apex. Each of the three terminal far ends `v1`,
+`v3`, `v4` is a **valence-3 terminal with one beveled edge** — boundvert count 2,
+fill **none**: their beveled edges' strips run through with the chain mirrored,
+the surviving cube faces absorbing the run. So the scaffold's geometry is **one**
+cutoff corner plus **three** through-strip terminals, *not* four cutoff corners.
+An implementation that tries to build a cutoff (or any) fill at the terminals will
+over-produce faces and fail the strict A/B; the terminals must be closed by the
+through-strip / absorb path. This is the single most consequential correction to
+the prior framing of this subsection.
 
 #### 8.3.1 The two vertex families
 
@@ -2600,35 +2757,74 @@ the cut faces.
 Each corner vert `C_k` is `B_k` moved along a **down direction** by a **height**:
 
 - **Down direction.** The two profile strips meeting at `B_k` (the sector before
-  it and the sector after it) each lie in a plane; their two plane normals span
-  the local corner. The down direction is the **cross product of those two
-  adjacent profile-plane normals** — the line along which both strips fold — sign-
-  flipped if necessary so it points *into* the solid (away from the junction
-  vertex's outward normal), i.e. downward into the corner rather than out of it.
+  it and the sector after it) each have a **profile-plane normal** — and for the
+  default circular-arc profile this is *not* the normal of the curved arc-strip
+  surface (which is not planar), but the normal of the chain's **mid-plane**: the
+  plane through that sector's three control points `start`, `mid`, `end`
+  (§8.2.2.1). That mid-plane normal is exactly the one the chain frame already
+  carries:
+
+  ```text
+     mid_plane_normal(sector) = normalize( normalize(mid − start) × normalize(mid − end) )
+  ```
+
+  The down direction is the **cross product of the two adjacent sectors'
+  mid-plane normals** — the line along which both strips fold — sign-flipped if
+  necessary so it points *into* the solid (its dot with the junction vertex's
+  outward surface normal is negative), i.e. downward into the corner rather than
+  out of it.
+
+  The reason this works even though the arc strip is curved: each sector's chain
+  was *projected onto its mid-plane* during sampling (§8.2.2.1), so every chain
+  vert of that sector actually lies in that single plane — the strip is planar in
+  the profile model, and its plane is the mid-plane. The two adjacent mid-planes
+  intersect in a line; that line is the fold crease the corner vert slides down.
 - **Height.** The push distance is the **average of the two adjacent profiles'
   heights**, each scaled by `1/√2`. A profile's "height" here is the straight-line
-  span of its cross-section — the distance between the two opposite corners of the
-  profile's bounding cell (the `(0,0)` and `(1,1)` corners of the unit profile
-  cell mapped into 3-D). The `1/√2` is the half-diagonal-to-side factor that turns
-  that corner-to-corner span into the perpendicular drop of a flat cut. For the
-  default symmetric superellipse profile the two adjacent heights are equal, so
-  the push is simply `height/√2`.
+  span between the two **opposite corners** of its profile cell — the `(0,0)`
+  corner (the arc center, `start + end − mid`) and the `(1,1)` corner (the bulge,
+  `mid`), both as resolved in §8.2.2.1:
+
+  ```text
+     height(sector) = | mid − (start + end − mid) | = | 2·mid − start − end |
+  ```
+
+  i.e. the distance between the cell's `(0,0)` and `(1,1)` corners mapped into
+  3-D (the same two corners §8.2.2.1 fixes). The `1/√2` is the
+  half-diagonal-to-side factor that turns that corner-to-corner *diagonal* span
+  into the perpendicular drop of a flat cut. For the default symmetric
+  superellipse profile the two adjacent heights are equal, so the push is simply
+  `height/√2`.
 
 ```text
    C_k = B_k + down_dir_k · ((h_before/√2 + h_after/√2) / 2)
 
-   down_dir_k = normalize(profile_plane_normal(sector_before)
-                          × profile_plane_normal(sector_after))
+   down_dir_k = normalize( mid_plane_normal(sector_before)
+                           × mid_plane_normal(sector_after) )
                 flipped to point into the corner (dot with v's outward
-                normal < 0)
-   h_before, h_after = the corner-to-corner heights of the two profiles
-                       adjacent to B_k
+                surface normal < 0)
+
+   mid_plane_normal(sector) = normalize( normalize(mid − start) × normalize(mid − end) )
+                      // mid-plane normal of that sector's chain (§8.2.2.1)
+   h(sector)        = | 2·mid − start − end |
+                      // (0,0)-to-(1,1) cell-corner span of that sector
+
+   h_before = h(sector_before),  h_after = h(sector_after)
+   sector_before = the sector ending at B_k (chain whose end is B_k)
+   sector_after  = the sector starting at B_k (chain whose start is B_k)
 ```
 
+Note `down_dir` and the height are both derived per **boundvert** from the *two*
+sectors that meet at it; the resulting `C_k` is shared between the cut face of
+`sector_after` (as its `C_k`) and the cut face of `sector_before` (as its
+`C_(k+1)`), §8.3.2.
+
 An implementor targeting only the default-profile symmetric junction can read
-the per-boundvert profile height off the [S] sampling (or, for the flat default
-chamfer where the profile is a straight chord, off the chord length); the down
-push then lands every corner vert at a consistent depth below the ring.
+the per-boundvert profile height directly off its cell corners `(start + end −
+mid)` and `mid` as fixed in §8.2.2.1 (or, for the flat default chamfer where the
+profile is a straight chord and `mid` is collinear with `start`/`end`, off the
+chord length); the down push then lands every corner vert at a consistent depth
+below the ring.
 
 #### 8.3.4 The 3-way collapse: when the bottom face vanishes
 
@@ -2646,6 +2842,16 @@ a given fixture and offset it is **deterministic**: either all three coincide
 (one apex, no bottom face) or they do not (three corner verts, one bottom
 triangle). This determinism is exactly what makes the 3-way cutoff
 **combinatorially forced** (§8.3.5).
+
+The `s == 3` here is the **junction's beveled-edge count**, i.e. the number of
+cut faces / corner verts at a multi-beveled-edge junction — **not** the disk
+valence of a terminal. The collapse code runs only inside the cutoff fill, and the
+cutoff fill runs only at a junction (two or more beveled edges meeting, §8.3.0.1).
+A valence-3 *terminal* (one beveled edge) never builds cut faces or corner verts
+at all, so this collapse test does not apply there: there is no terminal apex to
+collapse. In the cube-corner scaffold the apex collapse is decided once, at `v0`,
+and the three terminals are closed by the through-strip path with no corner verts
+of their own.
 
 #### 8.3.5 When cutoff is combinatorially canonical (strict A/B) — and when it isn't
 
@@ -2735,13 +2941,20 @@ in hand.
 stage is the even-arc-length superellipse solver (an iterative chord-equalisation
 for general `profile`); but for the **circular-arc default** there is a
 closed-form shortcut — the samples are pure angle spacing, sample `k` at angle
-`k · (π/2) / segments` on the quarter arc, mapped through the profile's
-unit-square map into 3-D (the map built from the chain's two endpoints and its
-mid-plane). So an implementer targeting only the default profile at `segments = 2`
-needs just that one-line circular sample (`(sin θ, cos θ)` at `θ = π/4`), not the
-general iterative solver — but it is still an [S] computation, not a [P]
-chord-midpoint. The general-`profile` even-arc-length solve, and the custom-curve
-sampling, remain the full [S] stub (§8.4).
+`θ_k = k · (π/2) / segments` on the quarter arc, giving the **cell coordinate**
+
+```text
+   (u_k, v_k) = (sin θ_k, cos θ_k)
+```
+
+then mapped into 3-D through the now-fully-specified cell frame of §8.2.2.1 —
+`cell_to_3d(u_k, v_k)` followed by the edge-direction projection onto the
+mid-plane. So an implementer targeting only the default profile at `segments = 2`
+needs just that one-line circular sample (`(sin θ, cos θ)` at `θ = π/4 ≈ (0.707,
+0.707)`) fed through §8.2.2.1's `cell_to_3d` + projection — not the general
+iterative solver, and not a [P] chord-midpoint. The general-`profile`
+even-arc-length solve, and the custom-curve sampling, remain the full [S] stub
+(§8.4).
 
 **Consequence for the dependency DAG.** The prerequisite decomposition
 (`bevel_vmesh.md`) previously listed [V-CUT] as depending on **[P] only**. That is
