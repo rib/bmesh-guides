@@ -1239,6 +1239,18 @@ its Euler-operator core:
     original-geometry replacement with the partial-selection keep-alive guard
     (§7), and the element-count / edge-case taxonomy (§11).
 
+58. **[`REGION_EXTEND.md`](operators/REGION_EXTEND.md)** — the **region-extend**
+    operation: the kernel behind the editor's *select-more* / *select-less*
+    commands. A pure **topological query** (no Euler operator, `ΔV = ΔE = ΔF = 0`)
+    that walks one ring of incident geometry outward (grow) or inward (shrink)
+    from a selection and reports it in `geom.out`. Covers the full slot surface —
+    `geom` in / `geom.out` out, `use_contract` (grow vs shrink direction),
+    `use_faces` (vert-based edge grow vs face-based face grow), and
+    `use_face_step` (step across the edge cycle vs the face cycle, i.e. orthogonal
+    vs diagonal neighbours) — the exact `geom.out` contents per direction (the new
+    outward ring for grow vs the inner boundary subset for shrink), and the
+    hidden-skip / wire-edge / non-manifold / mixed-input edge cases.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
