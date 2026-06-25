@@ -2449,29 +2449,212 @@ case (one global `offset`, planar junction) they already agree and this pass is 
 no-op. In general — non-planar junctions, or chains/cycles of beveled edges where
 adjusting one boundvert's offsets ripples to its neighbours — the offsets cannot
 all simultaneously equal the user spec *and* meet cleanly, so they are solved by a
-**linear least-squares reconciliation over the chain or cycle of beveled edges**:
+**linear least-squares reconciliation over the chain or cycle of beveled edges**.
 
-- the unknowns are the per-edge offsets around the chain/cycle;
-- one set of residuals drives the **width difference** at each boundvert toward
-  zero (the two strips meeting there should have equal width), with the two
-  sides related by a `sin`-ratio that comes from the local opening angle;
-- a second set of residuals, given a smaller weight, pulls each offset toward its
-  **user-specified value**, so the solution stays as close as possible to the
-  requested offset while still meeting cleanly.
+This subsection pins the reconciliation at the depth needed to reproduce BMesh's
+*absolute* offset magnitudes, not just their direction. Getting the magnitude
+right hinges on three details the loose phrasing above hides: **what the unknowns
+actually are**, **the exact relative weight of the two residual families**, and
+**which placement pass consumes the reconciled offsets**. Each is load-bearing.
 
-This is a normal-equations least-squares solve (a chain gives a banded
-system; a cycle wraps the band into a cyclic one). Note this is the **only**
-least-squares solve in the junction algorithm — it solves for the per-edge
-*offsets* (one scalar per beveled edge), a genuinely coupled chain/cycle problem,
-and is entirely separate from the per-boundvert *position* placement of §7.6.2,
-which is a purely **local pairwise 2-line meet** with no global system at all. On
-a fully symmetric single-`offset` junction the spec-match residuals
-are already satisfied and the width residuals are already zero, so the solve
-returns the input unchanged — which is why the foundational symmetric junction
-can skip it entirely and still match the oracle. An implementor targeting only
-the symmetric single-`offset` junction may omit this pass initially and add it
-when broadening to per-side offsets or non-planar junctions; the §9 scaffold
-drives the symmetric case where the pass is a no-op.
+##### 7.6.4.1 The unknowns are per *edge-end*, not per edge
+
+The unknowns are **one offset per boundvert** — specifically the *right* offset of
+each boundvert's first edge — with that boundvert's *left* offset slaved to it by
+the boundvert's flank-sine ratio `s` (§8.8.4):
+
+```text
+   left_offset(boundvert) = s · right_offset(boundvert)
+```
+
+The decisive consequence: a single beveled edge has a boundvert at **each** of its
+two ends, so it contributes **two independent unknowns** — one at the firing
+junction end, one at the far end (a terminal close, §7.5, or another junction).
+The far-end offset is **not** the near-end offset carried down the edge unchanged;
+it is its own variable, pulled on by its own residuals. Treating a beveled edge as
+carrying a single reconciled scalar from the junction out to its terminal — the
+natural simplification — is exactly the error that leaves the terminal strip verts
+overshooting by a fixed factor (§7.6.4.4). The variable count is the number of
+boundverts in the chain/cycle, and a chain's two **endpoints** (the non-slid
+boundverts that bracket a run of slid ones — typically two terminal closes) are
+themselves variables.
+
+A chain therefore looks like
+
+```text
+   variable:      x0        x1        x2
+   boundvert:  [term A] -- [apex] -- [term B]
+                       e_a        e_b
+   (e_a is one beveled edge, term-A end and apex end; e_b the other.
+    x0 = term-A right offset, x1 = apex right offset, x2 = term-B right offset.)
+```
+
+— three unknowns for a single firing junction flanked by two terminal closes,
+even though only **one** boundvert (the apex) actually slid.
+
+##### 7.6.4.2 Two residual families, weighted 1.0 : 0.2
+
+Two residual families are stacked into one least-squares system:
+
+- **Width-match residuals, weight `1.0`.** One residual **per shared beveled edge**
+  — i.e. per *adjacent boundvert pair* `(i, next)` along the chain or cycle, where
+  `next` is the boundvert at the far end of the edge — driving
+
+  ```text
+     right_i  =  s · next.right
+  ```
+
+  so the two strips meeting across that shared edge have equal width once the
+  flank-sine ratio is folded in. The factor `s` is the **successor** boundvert's
+  flank-sine slaving ratio (`next`'s, *not* `i`'s): it is `next`'s §8.8.4 ratio at
+  a firing apex and `1` at a non-slid boundvert. So across the canonical chain's
+  apex-incident edge `e_a` the residual is `x0 = r · x1` (the apex `x1` is the
+  successor, contributing `s = r`), and across `e_b` it is `x1 = x2` (the terminal
+  `x2` is the successor, contributing `s = 1`). Count the residuals by **edges,
+  not by interior boundverts**: a chain of `n` boundverts has `n − 1` shared edges
+  and thus `n − 1` width residuals; a cycle has `n` (the last edge wraps `next`
+  around the band back to boundvert `0`). The terminal-incident edges are **not**
+  exempt — every shared edge, including the two that close onto the chain's
+  terminal ends, contributes its width residual. (Generating only "one per interior
+  boundvert" would emit a single residual for the canonical chain — pinning one
+  terminal at spec and reproducing the very no-ripple bug §7.6.4.4 / §8.8.5 exist
+  to avoid.)
+- **Spec-match residuals, weight `0.2`.** A residual pulling an edge-end toward the
+  **offset value it held entering the pass** — the user `offset` for a uniform
+  bevel. The pairing rule gates on whether slaving is non-trivial:
+  - **Slid boundvert (`s ≠ 1`).** The right offset *and* the slaved left offset
+    are **distinct** edge-ends, so each gets its own spec-match residual:
+    `right → O` and `s · right → O`. At the firing apex this is the pair
+    `x1 → O` and `r · x1 → O`; the distinct slaved-left residual is what makes
+    the apex weight cancel to the clean `O · (1 + r)/(1 + r²)` of §7.6.4.3.
+  - **Non-slid boundvert (`s = 1`).** Left and right coincide, so there is a
+    **single** spec-match residual, not two. Emitting the pair here would stack two
+    identical `(right − O)` residuals, doubling the spec weight to `2w² = 0.08` and
+    turning §7.6.4.3's terminal denominator from `1 + w² = 1.04` into
+    `1 + 2w² = 1.08` — contradicting the verified closed form. So the canonical
+    chain's two terminals each contribute exactly one spec residual.
+
+The weight that closes the magnitude gap is the spec-match weight: it is **`0.2`**,
+applied as the residual's coefficient (right-hand side `0.2 · spec`). Because the
+normal equations square the residual coefficients, the spec family enters the
+solve with effective weight `0.2² = 0.04` against the width family's `1.0` — i.e.
+**width matching is weighted 25× more heavily than spec matching**. This is *not*
+an "equal-weight" balance and *not* an infinitesimal "hard width / soft spec"
+limit; it is a specific finite ratio, and the reconciled magnitudes depend on it.
+Pin the constant: spec-match coefficient `w = 0.2`, effective spec weight
+`w² = 0.04`.
+
+The spec target is the offset value **at the moment the pass begins**, captured
+before any reconciliation has run — for a uniform bevel that is the user `offset`
+on every edge-end. (The provisional junction *positions* computed by §7.6.2 /
+§8.8.3 in the first placement pass do **not** write back to the offsets, so the
+spec target is still the clean user value.)
+
+##### 7.6.4.3 The single-junction closed form (the realizable `segments = 1` case)
+
+For the three-unknown chain of §7.6.4.1 — one firing apex with flank-sine ratio
+`r`, flanked by two terminal closes — the normal equations have a clean closed
+form. Write `O` for the user offset and `w² = 0.04`.
+
+**Apex offsets.** The two flanking offsets *at the apex* solve to
+
+```text
+   o1 = O · (1 + r) / (1 + r²)          (apex right offset, edge e_b)
+   o2 = r · o1 = O · r·(1 + r) / (1 + r²)   (apex left offset, edge e_a)
+```
+
+Remarkably the apex offsets are **independent of `w`** — the weight cancels, and
+this is exactly the equal-weight "hard width, balanced spec" answer. So an
+implementation that models only the apex with a hard width constraint already
+gets the apex offsets bit-exact. That is why the *slid apex boundverts* match the
+oracle while the terminals do not.
+
+**Terminal-end offsets — the damped ripple.** The far-end (terminal) offset of
+each flanking edge is a *separate* variable, and it solves to a **damped blend**
+between the apex offset it must width-match and its own spec target `O`:
+
+```text
+   terminal_offset = (apex_offset + w² · O) / (1 + w²)
+```
+
+Equivalently, the terminal's **displacement from spec** (its "ripple" away from
+the un-reconciled value `O`) is the apex's displacement damped by `1/(1+w²)`:
+
+```text
+   terminal_offset − O = (apex_offset − O) / (1 + w²) = (apex_offset − O) / 1.04
+```
+
+So the terminal moves in the **same direction** as the apex offset deviates from
+spec, but only `1/1.04 ≈ 0.9615` as far. The spec-match residual at the terminal's
+*own* end is what pulls it back: with one end of the edge dragged to the reconciled
+apex offset and the other end tugged toward `O`, the least-squares splits the
+difference in the `1 : 0.04` ratio.
+
+##### 7.6.4.4 Why "carry the apex offset to the terminal" overshoots by exactly 1.04×
+
+The tempting simplification — reconcile at the apex, then place the terminal strip
+verts from that *same* reconciled apex offset — drops the terminal's own
+spec-match residual. It therefore uses `apex_offset` where BMesh uses
+`(apex_offset + w²·O)/(1+w²)`, so its terminal ripple is `(apex_offset − O)`
+instead of `(apex_offset − O)/1.04`. The terminal strip verts overshoot the oracle
+by the constant factor
+
+```text
+   1 + w² = 1.04   (a uniform +4.0% on every terminal driven off this junction)
+```
+
+independent of `r`, of which edge, and of the offset — a single common scale
+factor with the direction exact. (Second-order coupling between the two apex
+sectors and their chains spreads the observed factor across a narrow ~4.0–4.2%
+band rather than a perfectly flat 4.0%, but the dominant term is exactly `1.04`.)
+A uniform overshoot of `1 + (spec-weight)²` after a direction-exact, math-confirmed
+spec-pull is the fingerprint of this dropped residual: the fix is to make the
+terminal end its own reconciliation variable (or, equivalently for the single
+junction, to damp its ripple by `1/1.04` via the closed form above).
+
+##### 7.6.4.5 The reconciliation feeds a *second* placement pass
+
+The reconciled offsets do nothing until they are **re-consumed by a second
+boundvert-placement pass**. The junction algorithm places every boundvert
+**twice**:
+
+1. **Construct pass.** Place all boundverts from the *spec* offsets (the §7.6.2
+   meet / §8.8.3 slide with every edge at `O`). This is the placement §7.6.2 and
+   §8.8.3 describe in isolation.
+2. **Reconcile**, per §7.6.4.1–§7.6.4.3, mutating the per-edge-end offsets.
+3. **Rebuild pass.** Re-run the *identical* placement recipe — §7.6.2 meet for
+   non-slid sectors, §8.8.3 slide for slid ones — but now reading the
+   **reconciled** offsets. Every boundvert position is recomputed and the existing
+   boundvert moved to the new spot.
+
+Both the terminal strip verts (§7.6.4.3–§7.6.4.4) and the slid apex boundverts
+(§8.8.3.1) take their final positions from this rebuild pass, off the reconciled
+offsets — they are *one* mechanism, not two. An implementation that reconciles
+offsets but only re-places the terminals (leaving the apex at its construct-pass
+position) will match the terminals and miss the apex by a small along-leg residual
+(§8.8.3.1); one that re-places the apex but carries the apex offset unchanged to
+the terminals will match the apex and overshoot the terminals by `1.04×`
+(§7.6.4.4). Both ends must read the reconciled offsets in the rebuild.
+
+##### 7.6.4.6 Scope and the symmetric no-op
+
+This is a normal-equations least-squares solve (a chain gives a banded system; a
+cycle wraps the band into a cyclic one). It is the **only** least-squares solve in
+the junction algorithm — it solves for the per-edge-end *offsets* (one scalar per
+boundvert), a genuinely coupled chain/cycle problem, and is entirely separate from
+the per-boundvert *position* placement of §7.6.2, which is a purely **local
+pairwise 2-line meet** with no global system at all. On a fully symmetric
+single-`offset` junction no boundvert slides (no flank-sine ratio differs from
+`1`), so there is no chain to form: the width residuals are already zero and the
+spec residuals already satisfied, and the rebuild pass reproduces the construct
+pass exactly. That is why the foundational symmetric junction can skip the pass
+entirely and still match the oracle. An implementor targeting only the symmetric
+single-`offset` junction may omit this pass initially and add it when broadening to
+per-side offsets, non-planar junctions, or `loop_slide` (§8.8); the §9 scaffold
+drives the symmetric case where the pass is a no-op. The pass becomes observable
+exactly when a boundvert slides — i.e. at a firing irregular `loop_slide` junction
+(§8.8.5), where the chain threads the slid apex's flank-sine ratio out to the
+terminal strip verts at the far ends of its two flanking edges.
 
 #### 7.6.5 Endpoint valence interaction
 
@@ -4387,6 +4570,69 @@ along `e_mid` is even simpler — it ignores the angle solve entirely and slides
 fixed distance along `e_mid` (a fraction of `e_mid`'s length for `PERCENT`, the
 raw `offset` for `ABSOLUTE`), since those modes already define the slide as a
 length along an edge.
+
+###### 8.8.3.1 The slide runs *twice*, and the final apex sits on the reconciled offset
+
+The `offset` in the `m₁`/`m₂` formulas above is **not** the user offset on the
+final apex — it is whatever offset each flanking edge carries **at the moment the
+slide is evaluated**, and the slide is evaluated in **both** placement passes of
+§7.6.4.5:
+
+- **Construct pass.** Each flanking edge carries the *spec* offset `O`, so
+  `m₁ = v + (O / sin α₁) · d_leg` and `m₂ = v + (O / sin α₂) · d_leg`. Because the
+  junction is irregular, `α₁ ≠ α₂`, so the two sub-meets sit at **different
+  distances** along the leg and the apex lands at their average,
+  `(O/sin α₁ + O/sin α₂)/2`.
+- **Rebuild pass.** The flanking edges now carry their **reconciled** offsets
+  (§7.6.4.3): the `g_k` side carries `o₁` and the `g_(k+1)` side carries
+  `o₂ = r · o₁`, where `r = sin α₂ / sin α₁` is the very flank-sine ratio this
+  slide recorded (§8.8.4). Substitute:
+
+  ```text
+     m₁ = v + (o₁ / sin α₁) · d_leg
+     m₂ = v + (o₂ / sin α₂) · d_leg = v + (r·o₁ / sin α₂) · d_leg
+        = v + (o₁ / sin α₁) · d_leg          (since r = sin α₂ / sin α₁)
+  ```
+
+  The reconciliation makes the two sub-meets **coincide**: `m₁ = m₂`, so the
+  average is exact and the apex lands at
+
+  ```text
+     B_k = v + (o₁ / sin α₁) · d_leg
+  ```
+
+This is the load-bearing point for matching the oracle's apex: the slid apex must
+be **re-placed in the rebuild pass off the reconciled offset `o₁`**, not left at
+its construct-pass average `(O/sin α₁ + O/sin α₂)/2`. The two differ because the
+construct pass averages two *unequal* spec sub-meets, while the rebuild pass
+evaluates a single *reconciled* point. For a typical irregular junction the gap is
+a few parts in ten thousand of the slide distance — small, but well above an
+isomorphism comparison's position bucket, so it shows up as a persistent residual
+if the apex is placed only once.
+
+It is **entirely an along-leg (slide-distance) difference, not a lateral one.**
+Both the construct-pass average and the rebuild-pass reconciled point are built as
+`v + scalar · d_leg` (§8.8.3's on-the-line construction holds in *both* passes), so
+both lie on `e_mid`'s line; the only thing that changes between them is the scalar
+distance along the leg. There is **no lateral degree of freedom** at an irregular
+junction — the guide's on-the-line placement (`B_k = (m₁+m₂)/2`, both terms along
+`d_leg`) is correct, and an apparent off-leg drift of order `1e-4` is *not* a
+missing lateral rule. Concretely, decomposing such a residual against `e_mid`'s
+line splits it into:
+
+- an **along-leg** component (the dominant part) — the construct-vs-rebuild
+  distance gap above, which closes once the apex is re-placed off the reconciled
+  offset; and
+- a **perpendicular** component of order `1e-5` (a few position buckets) — pure
+  single-precision round-off of an answer that is exactly on the line, the same
+  numerical artefact class as the asymmetric-fan f32 case in
+  [`SOLIDIFY.md`](SOLIDIFY.md) §7.4. This component has no geometric meaning and
+  no rule to reproduce; it is round-off, not placement.
+
+So the apex residual **co-resolves with §7.6.4**: pin the reconciled offset
+(§7.6.4.2's `0.2` weight, §7.6.4.3's closed form) *and* re-place the apex from it
+in the rebuild pass (§7.6.4.5), and the along-leg gap collapses to the `1e-5`
+round-off floor. No separate lateral construction is needed or correct.
 
 ##### 8.8.4 The recorded flank-sine ratio (interaction with the width pass)
 
