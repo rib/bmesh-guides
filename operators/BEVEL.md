@@ -100,7 +100,7 @@ mesh, and the parity comparison ignores them (§9).
 | `custom_profile` | pointer | The user-defined profile curve, consulted when `profile_type == CUSTOM`. | ⏸ (§8) |
 | `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` isolated single edge foundational (§7) and **single-segment multi-edge junction documented** (§7.6); multi-segment junction / miters ⏸ (§8) |
 | `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
-| `material` | int | Material index assigned to the new bevel faces; `-1` means "inherit from an adjacent original face". | ⏸ (§8) |
+| `material` | int | Material index assigned to the new bevel faces; `>= 0` stamps that slot on every new face, `-1` means "inherit from an adjacent original face". | single-segment documented (§6.6) |
 | `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | ⏸ (§8) |
 | `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | ⏸ (§8) |
 | `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | ⏸ (§8) |
@@ -1067,6 +1067,121 @@ owning-edge source, but with the flag suppressed where it would not be
 continuous around the rebuilt face. The bare per-edge-CD copy here is the
 foundational case those build on.
 
+### 6.6 The `material` parameter — material index on the new bevel faces
+
+§5–§6.5 specify *which* new faces a bevel produces (the cap, the edge-strip, the
+junction patch) and how their per-edge customdata is set. This subsection
+specifies the **material index** (the per-face material-slot number — BMesh's
+`mat_nr`, the `material_index` per-face attribute in the loopmesh data model)
+that each freshly-created bevel face carries. It is a leaf parameter on the
+already-distilled single-segment surgery: it changes **no topology and no
+placement**, only the material-slot value stamped on each new face. The same
+rule governs the vertex-bevel cap and re-stitched faces (§5/§6), the edge-bevel
+strip and endpoint fill (§7), and the single-segment junction patch (§7.6) —
+material assignment is per-face and is settled the moment each new face is
+constructed.
+
+The `material` slot is a single signed integer with two regimes:
+
+1. **`material >= 0` — explicit assignment.** Every face the bevel **creates**
+   is given the material slot `material`, uniformly. No new face escapes it: the
+   cap, every chamfer/fill face, the edge-strip quads, the endpoint fills, and
+   the junction patch all take the same `material` index regardless of what the
+   surrounding original faces use. This is the "paint all the new bevel geometry
+   with one material" mode.
+
+2. **`material < 0` (canonically `-1`) — inherit from an adjacent original
+   face.** Each new face is given the material slot of a **representative
+   adjacent original face** — one of the original faces the new face is built
+   *next to*. There is no single global inheritance source: the representative
+   is chosen **per new face**, from the original faces local to the corner / edge
+   / boundvert that face spans (§6.6.1). This is the default and the mode that
+   makes a bevel "blend in" — the chamfer inherits the material of the surface it
+   chamfers.
+
+The dividing line is exactly the sign: a non-negative `material` overrides every
+new face's slot; a negative `material` defers to the per-face representative.
+Surviving (re-stitched, re-pointed) original faces are **never** re-materialised
+by either regime — they keep their own material throughout, just as a re-pointed
+edge keeps its own per-edge customdata (§6.5 item 1). Only *newly-created* faces
+read the `material` slot.
+
+#### 6.6.1 Choosing the representative adjacent face for `-1`-inherit
+
+Under `material < 0` each new face inherits not just the material slot but the
+**whole face-attribute block** of its representative original face (its per-face
+customdata, of which `mat_nr` is one field — the same `BM_elem_attrs_copy`
+convention a face-construction primitive uses when given a template face,
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10). The
+representative is the original face that lies adjacent to the new face along the
+geometry the new face was grown from. Concretely, by new-face kind:
+
+- **Vertex-bevel cap (§5).** The cap closes off the removed corner `v`. Its
+  representative is one of the original faces that met at `v` — an incident face
+  of the beveled vertex. The cap inherits that face's material, so a corner cut
+  out of a uniformly-materialed fan keeps that fan's material on its cap.
+
+- **Vertex-bevel chamfer / re-stitched faces (§6.1).** A re-stitched incident
+  face is not new — it keeps its own material untouched. The only *new* faces in
+  the vertex-bevel cap construction are the cap itself (above) and, where a
+  multi-segment fill would appear, the fill faces (§8). At single segment the cap
+  is the new face and the rule above covers it.
+
+- **Edge-bevel strip face (§7).** The strip quad runs along the beveled edge `E`
+  between its two adjacent original faces `fL` and `fR`. Its representative is one
+  of those two flanking faces (the face on the side the strip is grown against),
+  so the chamfer takes the material of the surface it bridges.
+
+- **Edge-bevel endpoint fill / junction patch (§7.5 / §7.6).** A patch or
+  endpoint fill spans several original faces meeting at the junction vertex. Its
+  representative is one of the original faces incident to that vertex along the
+  arriving beveled edge — chosen from the faces flanking the boundvert the patch
+  is built around.
+
+The exact tie-breaking — *which* of two equally-adjacent original faces wins when
+a new face touches more than one — is a deterministic local choice driven by the
+bevel's per-boundvert frame (the arriving edge's "previous" original face is the
+primary pick, with a secondary fallback when that side has none). For parity the
+load-bearing facts are: (a) the source is an **adjacent original face**, never a
+global default and never material slot 0 unless an adjacent face actually uses
+slot 0; and (b) the choice is **stable per new face**, so a uniformly-materialed
+input yields a uniformly-materialed result and a material boundary running into
+the beveled region is reflected in which new faces pick up which slot. On a mesh
+whose relevant original faces all share one material — the common case, and the
+case the §9 scaffold drives — every representative carries that one material, so
+every new face inherits it and the per-face tie-break is unobservable. The
+tie-break only becomes observable when the beveled region straddles a material
+boundary, which is the natural follow-up case once the basic inherit-vs-assign
+contrast is pinned.
+
+#### 6.6.2 Which faces are affected — summary
+
+| New face kind | `material >= 0` | `material < 0` |
+|---|---|---|
+| Vertex-bevel cap (§5) | slot = `material` | representative incident face of `v` |
+| Edge-strip quad (§7.1) | slot = `material` | representative flanking face (`fL`/`fR`) |
+| Endpoint fill / junction patch (§7.5/§7.6) | slot = `material` | representative junction-adjacent face |
+| Re-stitched / re-pointed original face (§6.1/§7.1) | **unchanged** (not a new face) | **unchanged** |
+
+The invariant the parity check pins: after the bevel, the multiset of material
+slots over the **new** faces is `{material, material, …}` (one per new face) when
+`material >= 0`, and matches the multiset of representative-adjacent-original-face
+materials when `material < 0`; the surviving faces' materials are untouched in
+both regimes.
+
+#### 6.6.3 Scope
+
+This is the material rule for the **single-segment** bevel — vertex cap, edge
+strip, endpoint fill, and single-segment junction patch. It does **not** extend
+the surgery into the multi-segment regime: when `segments >= 2` the same
+`material`/representative-face rule applies to each profile face the vmesh fill
+produces, but *which* faces those are is part of the multi-segment §8 stub. The
+material value rule itself (`>= 0` uniform vs `< 0` per-face representative) is
+unchanged across segment counts; only the set of new faces it is applied to
+grows. Per-loop / per-vertex customdata interpolation across the chamfer (UVs,
+vertex colours) is a separate axis (§5.2 / §6.5.3) and is **not** the `material`
+parameter — `material` is exclusively the per-face material-slot field.
+
 ---
 
 ## 7. The foundational edge bevel: one isolated single-segment edge
@@ -1658,8 +1773,13 @@ implementor reading the foundational case knows the boundary of what is pinned.
   collision also enter) remains part of the edge-bevel stub above.
 - **`loop_slide`.** Prefer sliding new verts along existing edge directions over
   enforcing even offsets at irregular junctions.
-- **`material`.** Material index for new bevel faces (`-1` = inherit from an
-  adjacent original face).
+- **`material` (multi-segment only).** The per-face material-slot rule for the
+  **single-segment** bevel — `material >= 0` stamps the slot on every new face,
+  `material < 0` inherits from a representative adjacent original face — is
+  **documented in §6.6** (the regimes, the per-face-kind representative choice,
+  and which faces are affected). What remains an §8 stub is only the
+  multi-segment extension: the *same* value rule applied to the vmesh / profile
+  fill faces, whose face set is part of the multi-segment stub.
 - **`mark_seam` / `mark_sharp`.** Propagate the seam / sharp edge flags across
   the new bevel geometry.
 - **`harden_normals` / `face_strength_mode`.** Shading-only: adjust split-normals
@@ -1767,6 +1887,30 @@ Strong A/B cases for the foundational case (building on
   inheriting and a non-inheriting implementation, so this pin **requires** the
   layer-capturing canonical form — a topology-only form passes both.)
 
+- **`material` index on the new bevel faces (§6.6).** Bevel a corner / edge and
+  compare the **material-slot value on the new faces** across implementations.
+  Two contrasting arms make the parameter meaningful (cf. the contrast-pair rule
+  for parameter-axis rows): (a) an **explicit `material >= 0`** arm — bevel with
+  `material = m` for some `m` distinct from the input faces' material and assert
+  every *new* face carries slot `m` (a uniform stamp, §6.6 regime 1), and (b) an
+  **`-1`-inherit** arm — bevel the same fixture with `material = -1` and assert
+  every new face carries the material of its representative adjacent original
+  face (§6.6.1). On a fixture whose relevant original faces all share one
+  material `m0`, the `-1` arm produces new faces all at `m0` (the representative
+  is unambiguous), and the explicit arm at `material = m1 != m0` produces new
+  faces all at `m1` — so the two arms are **observably different**, which is the
+  contrast that catches an implementation that ignored the slot (always
+  inheriting, or always defaulting to 0). Because `material` is **purely a
+  per-face material-slot value** with no topology or position effect, this pin
+  **requires** a canonical form that captures the per-face material — a
+  topology+position form is blind to it. In the BMesh data model the material is
+  the dedicated face-header field `mat_nr`, *not* a customdata layer, so the
+  material-index-aware canonical compare must read `mat_nr` back from the BMesh
+  side (the loopmesh side stores it as the `material_index` per-face attribute);
+  the layer-capturing canonical form has to fold the BMesh `mat_nr` field in as a
+  face `material_index` layer for the two sides to line up (see §10's note on the
+  read-back the scaffold needs).
+
 - **Foundational edge bevel: one isolated single-segment edge (§7).** Bevel a
   single manifold cube edge (`affect = EDGES`, `segments = 1`, `offset_type =
   OFFSET`, `offset` small) — e.g. `E = {0,1}`, incident to the front and bottom
@@ -1849,6 +1993,21 @@ bms_bevel(
 with the new geometry harvested from the operator's `verts.out` / `edges.out` /
 `faces.out` slots (or, equivalently, by the tag the operator leaves on new
 elements). Until that binding lands, the foundational row stays 📝.
+
+**Material read-back for the `material` scaffold (§6.6 / §9).** The `material`
+slot is already part of the `bms_bevel` signature (it is the int slot between
+`clamp_overlap` and `loop_slide` in the §1 survey), so *driving* an explicit or
+`-1`-inherit material bevel needs no new binding. But *verifying* it does: the
+material-index-aware canonical compare needs to read each face's material back,
+and on the BMesh side the material is the **`mat_nr` face-header field**, not a
+customdata layer — so the layer-keyed canonical read-back (which looks layers up
+by name) cannot see it. A material scaffold therefore needs a bulk per-face
+`mat_nr` read-back that returns one slot per face in the same enumeration order
+the topology snapshot uses, so the canonical form can fold it in as a face
+`material_index` layer and line the two sides up. A single-face `mat_nr` getter
+already exists; the bulk per-face read-back in snapshot order is the missing
+piece. Until that read-back lands, the `material` row stays 📝 (guide complete,
+scaffold blocked on the read-back FFI, not on the operator binding).
 
 ---
 
