@@ -2228,6 +2228,57 @@ The following are real parts of bevel **not** specified by this guide. Each is a
 matrix row at ⏸ until its algorithm is documented. They are listed here so an
 implementor reading the foundational case knows the boundary of what is pinned.
 
+### 8.1 The multi-segment vmesh-patch machine — sub-stage map
+
+Most of the remaining stubs (multi-segment, `vmesh_method`, profile, miters,
+`loop_slide`, multi-segment flag propagation, bevel weights) are **not
+independent features** — they are facets of one construction: the
+**vertex-mesh patch** that fills a beveled corner when `segments ≥ 2`. At one
+segment that corner is a single flat patch face (§5 for vertex bevel, §7.6.3 for
+the edge-bevel junction); at `segments ≥ 2` it becomes a subdivided grid of new
+verts and faces blending the rounded profile strips arriving along each beveled
+edge. The single-segment patch is the `seg == 1` degenerate of this machine.
+
+That machine, its distill-vs-crate decisions, and the order its sub-stages must
+be implemented in are **decomposed** — not yet distilled — in the parity
+dashboard's prerequisite file (the dependency DAG and per-stage testing-tier
+analysis live there, since they are tracking concerns rather than algorithm
+prose). The sub-stages, in dependency order, are:
+
+- **[P] Multi-segment boundvert placement** — an *extension* of the landed
+  single-segment constrained meet-point (§7.6.2): the same per-edge offset-plane
+  least-squares, now placing the `segments ≥ 2` boundvert ring. **Not** a new
+  solver. The ring is the patch boundary everything else stands on.
+- **[S] Profile sampling** — the `profile` / `profile_type` cross-section: a
+  closed-form superellipse (or custom curve) evaluated at `seg + 1`
+  even-spaced parameters along each strip. Invisible at one segment.
+- **[V-ADJ] / [V-CUT] vmesh fill (`vmesh_method`)** — tile the patch interior:
+  `ADJ` is the default subdivided adjacency grid; `CUTOFF` is a flat cut across
+  the junction. Both build on [P]; [V-ADJ] also consumes [S].
+- **[M] Miters (`miter_outer` / `miter_inner` / `spread`)** — reshape the
+  boundverts and patch at reflex / non-reflex junctions (`SHARP` / `PATCH` /
+  `ARC`). Reuses the [P] meet-point; reshapes the [V-\*] fill.
+- **[L] `loop_slide`** — a placement preference on [P]: bias the boundvert
+  toward sliding along existing edge directions rather than enforcing strictly
+  even offsets at the junction. (Distinct from the per-side `offset_l` /
+  `offset_r` offset split, which is its own §8 concern.)
+- **[W] Per-element bevel weights** — per-vert / per-edge weight layers scaling
+  the effective `offset` that feeds [P]; orthogonal to the fill.
+- **[F] Multi-segment `mark_seam` / `mark_sharp`** — the §6.7 flag propagation
+  extended so each bridged span becomes a *run* of profile-segment edges across
+  the [V-\*] fill and the [M] miter junctions.
+
+These seven named sub-stages ([P], [S], [V-ADJ]/[V-CUT], [M], [L], [W], [F])
+are exactly the facets of the patch machine. The §8 stub list below is a
+*superset*: it also carries bullets that are **independent of the patch machine**
+— `offset_type` ≠ `OFFSET` (a per-edge slide-distance re-measure, §4.3),
+`clamp_overlap` (a global offset-shrink guard), multi-segment `material` (the
+new-face material assignment), and `harden_normals` / `face_strength_mode`
+(purely shading, computed after the topology is fixed). Those four close on
+their own and are not blocked on the patch machine. A pragmatic first cycle is
+**[P] + [V-CUT]** (placement plus the simpler cutoff fill, often canonical →
+strict A/B) before the harder adjacency-grid relaxation and profile sampling.
+
 - **Edge bevel — multi-edge junction (`affect == EDGES`, two or more beveled
   edges meeting at a vertex).** The **isolated single-edge** edge bevel (§7) and
   the **single-segment** multi-edge junction (§7.6) are now documented to
