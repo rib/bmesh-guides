@@ -1490,48 +1490,166 @@ to bridge to.
 
 The single-segment regime in which the parameters do something is the **edge
 bevel at a multi-edge junction** (§7.6): a vertex `v` where **two or more**
-beveled edges meet. Here the bevel replaces the corner with a ring of boundverts
-(one per sector, §7.6.1), each pair of consecutive boundverts joined by a
-bridging segment of the junction's flat patch / through-join. The arriving
-beveled edges land at those boundverts; some of those beveled edges may be
-seam-flagged and some not.
+beveled edges meet. The bevel replaces the corner with a **ring of boundverts**
+closed by the junction patch (§7.6.1 / §7.6.3). The exact geometry the bridging
+rule rides on must be stated precisely, because the rule routes flags along
+*specific* patch edges and getting the route wrong over-flags the whole ring.
 
-`mark_seam` (resp. `mark_sharp`) turns on the rule that **a stretch of bridging
-segments between two seam-flagged beveled edges is itself flagged seam**, so the
-seam does not stop at each beveled edge's boundvert but runs continuously around
-the junction from one seamed beveled edge to the next. Precisely:
+**The boundvert ring and its two edge classes.** A junction of `s` beveled edges
+in disk order `g_0, g_1, …, g_(s-1)` produces a cyclic ring of boundverts. There
+is **one boundvert `B_k` per angular sector** — the sector lying *between* two
+consecutive beveled edges `g_k` and `g_(k+1)` (§7.6.1). So each beveled edge
+`g_k` has a boundvert on **each** of its two disk-sides: `B_(k-1)` on the side it
+shares with `g_(k-1)`, and `B_k` on the side it shares with `g_(k+1)`. The
+patch's boundary edges then split into two kinds:
 
-1. **Walk the beveled edges in their cyclic disk order around `v`** (the same
-   sector order that produced the boundverts, §7.6.1).
-2. **Find the runs of consecutive *non*-seam beveled edges that lie between two
-   seam beveled edges.** For each seam beveled edge, count how many beveled
-   edges follow it (in disk order) *before* the next seam beveled edge is
-   reached — that count is the length of the gap the seam must bridge.
-3. **Flag every bridging segment spanning that gap.** Starting at the boundvert
-   of the seam beveled edge, set the seam bit on each junction bridging edge
-   (and, for a multi-segment bevel, every profile segment of it — out of scope
-   here, §8) up to and including the boundvert of the next seam beveled edge.
+- **Strip-arrival edges** (the *long* edges). Each beveled edge `g_k` arrives at
+  `v` as a strip whose two long edges descend from `g_k`'s two re-stitched faces
+  and terminate at `g_k`'s two flanking boundverts `B_(k-1)` and `B_k`. These are
+  the surviving / re-pointed edges of mechanism (1) (§6.7.1), and they inherit
+  `g_k`'s own seam / sharp **unconditionally** — they carry `g_k`'s flag whenever
+  `g_k` is flagged, with or without `mark_seam`.
+- **Inter-boundvert patch edges** (the *short* corner edges). The patch face is
+  the n-gon `B_0, B_1, …, B_(s-1)`; its sides are the **direct** boundvert-to-
+  boundvert edges `(B_(k-1), B_k)`. The side `(B_(k-1), B_k)` is the one that
+  *spans across beveled edge `g_k`* — it joins `g_k`'s two flanking boundverts
+  directly. These are the edges `mark_seam` / `mark_sharp` decide.
 
-The effect is that if beveled edges `A` and `C` are seamed but the beveled edge
-`B` between them (in disk order) is not, the junction's bridging segments from
-`A`'s boundvert through `B`'s boundvert to `C`'s boundvert all become seamed —
-the seam runs `A → (bridge) → B → (bridge) → C` unbroken — whereas with
-`mark_seam` off those bridging segments stay unflagged and the seam visibly
-stops at `A`'s and `C`'s boundverts. A junction where **all** beveled edges are
-seamed needs no bridging (every gap has length zero) and `mark_seam` changes
-nothing; a junction with **no** seamed beveled edges likewise has nothing to
-bridge. The parameter only matters when seamed and non-seamed beveled edges are
-**interleaved** around the same junction.
+`mark_seam` (resp. `mark_sharp`) flags the **single direct patch edge spanning a
+beveled edge** precisely when that beveled edge sits in a *gap* between two seamed
+beveled edges. It does **not** route the seam the long way around the ring, and
+it does **not** flag the patch edges spanning the seamed edges' *own* sides (those
+sides are where two seamed strips already meet, so the seam is continuous through
+the shared boundvert with no extra patch edge needed). The precise rule:
 
-`mark_sharp` runs the identical walk on the smooth bit (bridging the sharp
-across gaps of non-sharp beveled edges). The two are independent: a junction can
-bridge a seam without bridging a sharp and vice-versa.
+1. **Walk the beveled edges in disk order** `g_0, g_1, …, g_(s-1)` around `v`
+   (the same sector order that produced the boundverts, §7.6.1).
+2. **Identify the gaps.** A *gap* is a maximal run of consecutive **unseamed**
+   beveled edges `g_i, g_(i+1), …, g_j` that is **flanked on both sides by a
+   seamed beveled edge** — i.e. `g_(i-1)` and `g_(j+1)` are both seamed. (A run of
+   unseamed edges that is *not* closed off by a seamed edge on both sides — for
+   instance every edge unseamed, or a junction with only one seamed edge — is not
+   a gap and bridges nothing.)
+3. **Bridge each gap by its direct patch edges.** For a gap `g_i … g_j`, set the
+   flag on the patch edge spanning **each** beveled edge in the gap: the edges
+   `(B_(i-1), B_i)`, `(B_i, B_(i+1))`, …, `(B_(j-1), B_j)` — that is, the
+   contiguous chain of `j − i + 1` direct patch sides running from `g_(i-1)`'s
+   trailing boundvert `B_(i-1)` to `g_(j+1)`'s leading boundvert `B_j`. This is
+   the **short arc** of the ring directly across the gap, *not* a traversal of
+   the whole ring. (For a multi-segment bevel each such patch side is a run of
+   profile segments and the flag rides the whole run — out of scope here, §8.)
 
-This single-segment junction bridging is the whole of the parameters' effect
-that this guide pins. The multi-segment extension — where each bridged span is a
-*run* of profile segments rather than one flat segment, and the miter / terminal
-cases the in-source logic explicitly flags as unhandled — stays an §8 stub
-(§6.7.5).
+The effect: if seamed beveled edges `A` and `C` flank a single unseamed beveled
+edge `B` in disk order, the **one** patch edge spanning `B` — the direct edge
+between `A`'s near boundvert and `C`'s near boundvert (the two boundverts that
+flank `B`) — becomes seamed, so the seam runs `A`'s strip → (that single bridge)
+→ `C`'s strip unbroken. The two *other* patch edges of a 3-edge junction (the
+sides spanning `A` and `C` themselves, where their seamed strips already meet at a
+shared boundvert) stay **unflagged**. Routing the seam the long way around — over
+`A`'s and `C`'s own patch sides as well — would flag the *entire* boundvert ring
+and is wrong: BMesh flags only the single direct gap-spanning segment.
+
+A junction where **all** beveled edges are seamed has no gap (every run of
+unseamed edges is empty) so `mark_seam` flags **no** patch edge — the seam is
+already carried around the ring by the strip-arrival edges of mechanism (1), each
+seamed edge's two long edges, with no patch edge involved. A junction with
+**no** seamed beveled edges likewise has nothing to bridge. The parameter only
+flags patch edges when seamed and unseamed beveled edges are **interleaved**, and
+even then only the patch edges spanning the *unseamed* gap edges.
+
+**Worked example — the decorated cube corner (3-edge junction).** Bevel the three
+edges of cube vertex `v0` (`[1,-1,-1]`): `g_0 = e04` (toward `[1,-1,1]`),
+`g_1 = e03` (toward `[1,1,-1]`), `g_2 = e01` (toward `[-1,-1,-1]`) in disk order,
+`offset = 0.25`, `affect = EDGES`. The junction's patch is the triangle of three
+boundverts (`s = 3`, §7.6.3), one per sector:
+
+```
+   boundvert ring (the patch triangle), one B per sector:
+
+        B_2 ────────── B_0        sectors (B_k between g_k and g_(k+1)):
+          \           /             B_0 in g_0|g_1 sector  = [1, -0.75, -0.75]
+           \         /              B_1 in g_1|g_2 sector  = [0.75, -0.75, -1]
+            \       /               B_2 in g_2|g_0 sector  = [0.75, -1, -0.75]
+             \     /
+              B_1               patch sides (each spans the beveled edge between
+                               its two boundverts' sectors):
+                                 (B_0, B_1) spans g_1 = e03   <- the gap edge
+                                 (B_1, B_2) spans g_2 = e01
+                                 (B_2, B_0) spans g_0 = e04
+```
+
+Seam `e01` and `e04`, with `e03` the unseamed beveled edge between them.
+
+- **`mark_seam` ON.** `e03 = g_1` is the single unseamed beveled edge, flanked by
+  the seamed `g_0 = e04` and `g_2 = e01` — a length-1 gap. The bridging rule flags
+  the **one** patch edge spanning `g_1`: the direct edge between `g_1`'s two
+  flanking boundverts `B_0` (`[1,-0.75,-0.75]`) and `B_1` (`[0.75,-0.75,-1]`).
+  *Only that single patch edge `(B_0, B_1)` is flagged.* The other two patch sides
+  — `(B_1, B_2)` spanning `e01` and `(B_2, B_0)` spanning `e04` — stay
+  **unflagged** (those are the seamed edges' own sides, where their strips already
+  meet). Plus mechanism (1) flags the four long strip-arrival edges descending
+  from the seamed `e01` and `e04`. Total seamed: the four long edges **+ the one
+  direct bridge** `(B_0, B_1)`.
+- **`mark_seam` OFF.** No patch edge is flagged. The four long strip-arrival edges
+  of `e01` and `e04` still carry the seam (mechanism (1) is unconditional), but the
+  seam visibly **stops** at the boundverts `B_0` and `B_1` — there is no patch edge
+  joining them, so the seam does not cross the `e03` gap.
+
+So `mark_seam` ON vs OFF differs by **exactly one edge** — the single direct
+patch segment `(B_0, B_1)` across the `e03` gap. This is the contrast the §9 A/B
+pin captures, and it is emphatically **not** the full boundvert ring: an
+implementation that flags all three patch sides (the whole ring `(B_0,B_1)`,
+`(B_1,B_2)`, `(B_2,B_0)`) over-bridges and disagrees with BMesh on two edges.
+
+**Generalisation — the ≥ 4-edge junction.** At a junction of four beveled edges
+the same rule pins both the "consecutive" and "shortest arc" subtleties. The
+bullets below are the representative 4-edge instances of the general invariant
+stated in the closing paragraph:
+
+- **Two opposite seamed edges** (e.g. a grid-interior vertex whose four beveled
+  edges run in two opposite pairs, with the two seamed edges opposite each other in
+  disk order). Opposite seamed edges split the ring into **two**
+  separate length-1 gaps (one on each side), and **both** gaps are bridged — each
+  by the single direct patch edge spanning its gap edge. The seam becomes a closed
+  loop around the ring: seamed-edge → bridge → seamed-edge → bridge → back. So
+  "opposite seamed edges bridge *both* arcs," not one and not neither.
+- **Two adjacent seamed edges** (the two seamed edges consecutive in disk order)
+  meet directly at the boundvert in the sector *between* them — that sector's
+  boundvert is the shared meet point, so the gap on that short side is **length
+  zero** and bridges nothing. The *other* side (the long arc through the two
+  unseamed edges) is a length-2 gap flanked by the two seamed edges, and is
+  bridged by its **two** consecutive direct patch sides. So the seam runs the long
+  way *only because the short way has no gap to bridge* — the rule still bridges
+  the unique gap, the gap just happens to be the longer arc here.
+- **Three seamed edges** (one unseamed) is a single length-1 gap flanked by two of
+  the three seamed edges; its single spanning patch edge is bridged, the other
+  patch sides stay unflagged.
+
+In every case the invariant is the same: **bridge the direct patch edge spanning
+each beveled edge that lies in a gap (a maximal unseamed run flanked by seamed
+edges on both sides); bridge nothing else.** "Shortest arc" and "consecutive" are
+both consequences of this single criterion — a gap is by construction the run of
+*unseamed* edges between two seamed ones, and its spanning patch edges are the
+direct ring sides across exactly those unseamed edges.
+
+`mark_sharp` runs the identical rule on the smooth bit (bridging the sharp across
+gaps of non-sharp beveled edges). The two are independent: a junction can bridge a
+seam without bridging a sharp and vice-versa.
+
+This single-segment junction bridging is the whole of the parameters' effect that
+this guide pins. The multi-segment extension — where each bridged span is a *run*
+of profile segments rather than one flat segment, and the miter / terminal cases
+the in-source logic explicitly flags as unhandled — stays an §8 stub (§6.7.5).
+
+> **A note on the in-crate loopmesh test target.** The loopmesh in-crate test
+> `junction_mechanism_two_bridges_full_ring_with_mark_seam_on` (in the loopmesh
+> bevel implementation's own unit tests) encodes the **wrong** expected result:
+> it asserts the *full boundvert ring* is flagged (all three patch sides of the
+> 3-edge junction), which is the over-bridging this section corrects. Per the rule
+> above, only the **single direct patch edge spanning the unseamed gap edge**
+> should be flagged. That in-crate test must be corrected to expect the
+> single-direct-segment result when the loopmesh `bridge_junction_flags` is fixed
+> (the correction belongs to the loopmesh implementor, not to this guide).
 
 #### 6.7.5 Scope
 
@@ -2303,11 +2421,16 @@ Strong A/B cases for the foundational case (building on
   incident edge, pinning §6.7.2 / §6.7.3 — the parameter is *inert* but the
   flag still rides the §6.5-style inheritance onto the chamfer / strip edges, so
   the result with the parameter on must equal the oracle's; and (b) a
-  **multi-edge junction arm** with a seam on one of two beveled edges meeting at
-  the junction and not the other, pinning §6.7.4 — `mark_seam` *bridges* the
-  seam across the junction's bridging segments, so the parameter-on result
-  differs from the parameter-off result (the contrast that catches an
-  implementation that ignored the bridging). In the BMesh data model seam is the
+  **multi-edge junction arm** with a seam on two of three beveled edges meeting at
+  the junction and the third (between them in disk order) unseamed, pinning
+  §6.7.4 — `mark_seam` bridges the seam across **exactly one** patch edge: the
+  single direct boundvert-to-boundvert segment spanning the unseamed gap edge
+  (the cube `v0` example, the one edge `(B_0, B_1)`), **not** the full boundvert
+  ring. So the parameter-on result differs from the parameter-off result by that
+  one edge (the contrast that catches an implementation that ignored the
+  bridging), and an implementation that flags the whole ring over-bridges and
+  disagrees with the oracle on the other two patch sides. In the BMesh data
+  model seam is the
   `BM_ELEM_SEAM` header bit and sharp is the *cleared* `BM_ELEM_SMOOTH` header
   bit — **not** customdata layers — so the seam/sharp-aware canonical compare
   must read the per-edge header bits back from the BMesh side in snapshot
