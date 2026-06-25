@@ -95,9 +95,9 @@ mesh, and the parity comparison ignores them (§9).
 | `offset` | float | How much material the bevel consumes, measured per `offset_type`. The operator is a no-op when `offset <= 0`. | foundational (§4) |
 | `offset_type` | enum | How `offset` is interpreted: `OFFSET` (distance slid back along each adjacent edge), `WIDTH` (the straight-line width of the chamfer face), `DEPTH` (perpendicular distance from the original crease to the new surface), `PERCENT` (a fraction of each adjacent edge's length), `ABSOLUTE` (a fixed distance along the adjacent edge regardless of angle). `OFFSET` is the foundational slide (§4); all five — including how each non-`OFFSET` mode re-measures that slide for single-segment vertex bevel — are documented in §4.3. | foundational (§4 / §4.3) |
 | `segments` | int | Number of faces across the bevel's cross-section. `1` is the foundational single-chamfer case (§3–§6). `≥ 2` produces a rounded multi-face fillet and pulls in the profile-spacing and intersection-patch solver (§8). | `segments == 1` foundational; `≥ 2` ⏸ |
-| `profile` | float | Cross-section shape for `SUPERELLIPSE` profiles, `0..1`: `0.5` is a circular arc, `< 0.5` flattens toward a chamfer, `> 0.5` bulges. Only observable when `segments ≥ 2` (a single segment is a straight chamfer regardless of `profile`). | ⏸ (§8) |
-| `profile_type` | enum | `SUPERELLIPSE` (the analytic family controlled by `profile`) or `CUSTOM` (a user-supplied curve in `custom_profile`). | ⏸ (§8) |
-| `custom_profile` | pointer | The user-defined profile curve, consulted when `profile_type == CUSTOM`. | ⏸ (§8) |
+| `profile` | float | Cross-section shape for `SUPERELLIPSE` profiles, `0..1`: `0.5` is a circular arc, `< 0.5` flattens toward a chamfer, `> 0.5` bulges. Only observable when `segments ≥ 2` (a single segment is a straight chamfer regardless of `profile`). | sampler documented (§8.6); fill consuming it ⏸ (§8.5.5) |
+| `profile_type` | enum | `SUPERELLIPSE` (the analytic family controlled by `profile`) or `CUSTOM` (a user-supplied curve in `custom_profile`). | documented (§8.6.3) |
+| `custom_profile` | pointer | The user-defined profile curve, consulted when `profile_type == CUSTOM`. | documented (§8.6.3) |
 | `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` isolated single edge foundational (§7) and **single-segment multi-edge junction documented** (§7.6); multi-segment junction / miters ⏸ (§8) |
 | `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
 | `material` | int | Material index assigned to the new bevel faces; `>= 0` stamps that slot on every new face, `-1` means "inherit from an adjacent original face". | single-segment documented (§6.6) |
@@ -2253,8 +2253,10 @@ sub-stages, in dependency order, are:
   solver. The ring is the patch boundary everything else stands on. **Distilled
   in §8.2.**
 - **[S] Profile sampling** — the `profile` / `profile_type` cross-section: a
-  closed-form superellipse (or custom curve) evaluated at `seg + 1`
-  even-spaced parameters along each strip. Invisible at one segment.
+  superellipse (or custom curve) sampled at `seg + 1` even-arc-length parameters
+  along each strip. Invisible at one segment. **Distilled in §8.6** (the
+  superellipse family, the `profile → r` exponent map, `custom_profile`, and the
+  even-chord sampler, reducing to the §8.3.6 circular default).
 - **[V-ADJ] / [V-CUT] vmesh fill (`vmesh_method`)** — tile the patch interior:
   `ADJ` is the default subdivided adjacency grid; `CUTOFF` is a flat cut across
   the junction. Both build on [P]; **both also consume [S]** for the default
@@ -2293,11 +2295,12 @@ fill at the default profile, not only of the adjacency grid.
 
 The next subsections distil **[P] multi-segment boundvert placement** (§8.2),
 the **[V-CUT] cutoff fill** (§8.3, with the **[S] dependency** it carries in
-§8.3.6), and the **[V-ADJ] adjacency-grid fill** for the forced `segments = 2`
-3-way (cube-corner) case (§8.5). The remaining sub-stages — the full [S]
-arc-sampling math (the even-arc-length superellipse solve), the *general*
-higher-valence / larger-`segments` [V-ADJ] relaxation grid (§8.5.5), [M], [L],
-[W], [F] — stay forward stubs in the bullet list (§8.4).
+§8.3.6), the **[V-ADJ] adjacency-grid fill** for the forced `segments = 2`
+3-way (cube-corner) case (§8.5), and the **full [S] profile sampler** — the
+general superellipse cross-section, the `profile → r` exponent map,
+`custom_profile`, and the even-arc-length spacing (§8.6). The remaining
+sub-stages — the *general* higher-valence / larger-`segments` [V-ADJ] relaxation
+grid (§8.5.5), [M], [L], [W], [F] — stay forward stubs in the bullet list (§8.4).
 
 ### 8.2 [P] Multi-segment boundvert placement
 
@@ -2993,7 +2996,15 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   re-measured slide) remain part of the edge / multi-segment stubs above.
 - **Profile (`profile`, `profile_type`, `custom_profile`).** The cross-section
   shape of a multi-segment bevel: the superellipse family controlled by
-  `profile`, or a user-supplied `custom_profile` curve.
+  `profile`, or a user-supplied `custom_profile` curve. The full [S]
+  profile-sampling stage — the superellipse cross-section, the `profile → r`
+  exponent mapping, the `profile_type` / `custom_profile` modes, and the
+  even-arc-length spacing sampler (with the closed-form circular shortcut as the
+  `profile = 0.5` special case) — is now **documented in §8.6**, reducing cleanly
+  to the §8.3.6 circular default. What remains a stub is only the *implementation*
+  of the profile-consuming vmesh fill that turns the sampled chain into faces
+  (the [V-ADJ] relaxation grid, §8.5.5), which is where the sampled chain is
+  ultimately consumed beyond the forced cube-corner cases.
 - **Miters (`miter_outer`, `miter_inner`, `spread`).** The corner treatment
   where beveled edges meet at reflex / non-reflex angles: `SHARP` / `PATCH` /
   `ARC`, spread by `spread`.
@@ -3234,6 +3245,254 @@ These are tracked as the remaining ⛔/⏸ work on the [V-ADJ] stage in
 **foundation** of the rounded-fillet path — the same way the cutoff cube corner
 (§8.3.5) was the foundation of the flat-cut path — landed first so the general
 relaxation can build on a pinned base case.
+
+### 8.6 [S] Profile sampling — the general cross-section and sampler
+
+This section distils the full **[S] profile-sampling stage**: the cross-section
+*shape* a multi-segment bevel rounds toward, and the rule that places the
+`segments + 1` chain points along it. §8.3.6 already pinned the **circular
+default** (`profile = 0.5`) as a one-line closed form; this section is the
+general case that reduces to that default exactly. Everything here produces, for
+each sample index `k`, a **cell coordinate** `(u_k, v_k)` in the unit `(u, v)`
+profile cell of §8.2.2.1 — it never places 3-D points directly. The cell-to-3-D
+map, the mid-plane, and the edge-direction projection of §8.2.2.1 consume those
+`(u_k, v_k)` pairs unchanged, so this stage is purely the *2-D cross-section* and
+its *parameter spacing*.
+
+The output contract is exactly that of §8.2.2.1's chain: a list
+`(u_0, v_0) … (u_segments, v_segments)` with the two ends pinned to the cell's
+ring corners,
+
+```text
+   (u_0, v_0)        = (0, 1)        // the start ring boundvert, cell corner (0,1)
+   (u_segments, v_segments) = (1, 0) // the end ring boundvert, cell corner (1,0)
+```
+
+and the `segments − 1` interior samples spread along the cross-section curve in
+between. The whole of [S] is "fill in those interior `(u_k, v_k)`".
+
+#### 8.6.1 The cross-section curve: the superellipse family
+
+For the analytic profile type (`profile_type == SUPERELLIPSE`), the cross-section
+is one quadrant of a **superellipse** in the cell's `(u, v)` coordinates:
+
+```text
+   u^r + v^r = 1,        u, v ∈ [0, 1]
+```
+
+with a single shape exponent `r > 0`. The curve runs from `(0, 1)` (the start
+corner) to `(1, 0)` (the end corner), bulging toward the `(1, 1)` corner — the
+`mid` bulge control point of §8.2.2.1 — by an amount the exponent sets:
+
+- `r = 2` — a quarter **circle**. The familiar rounded fillet; the §8.3.6
+  default.
+- `r = 1` — the straight **chord** `u + v = 1` from `(0,1)` to `(1,0)`. A flat
+  chamfer: no bulge at all.
+- `r → ∞` — pushes the curve out to the **square** corner: it hugs the two cell
+  edges and turns sharply at `(1, 1)`. A near-square (hard) profile.
+- `r → 0` — pulls the curve in to the opposite **square-in** corner: it collapses
+  toward the `(0, 0)` origin, a concave inward notch.
+- intermediate `r` between `1` and `2` (resp. `2` and large) gives the smooth
+  interpolation between flat and round (resp. round and square).
+
+The point on the quadrant at a given `u` is obtained by solving the constraint
+for `v`:
+
+```text
+   superellipse_v(u, r) = (1 − u^r)^(1/r)
+```
+
+A numerical caution that matters for an implementation: evaluating
+`(1 − u^r)^(1/r)` directly is unstable for `r < 1` (the inner power and the outer
+root both crowd near the endpoints). Exploit the curve's symmetry about the
+`u = v` diagonal instead — for `r < 1`, evaluate the *mirror* form and reflect
+the result back across `u = v`:
+
+```text
+   superellipse_v(u, r) =
+       (1 − u^r)^(1/r)                         if r ≥ 1
+       1 − (1 − (1 − u)^r)^(1/r)               if r < 1   // mirror across u = v
+```
+
+Both branches describe the same algebraic curve; the second is just the
+numerically well-behaved way to sample its `r < 1` (concave) half.
+
+#### 8.6.2 Mapping the `profile` scalar to the exponent `r`
+
+The user-facing `profile` parameter is a scalar in `0..1`, not the raw exponent.
+The mapping is logarithmic, chosen so that the perceptually useful shapes land at
+round fractions:
+
+```text
+   r(profile) = −log(2) / log( sqrt(profile) )
+              = 2 · log(2) / log( 1 / profile )
+```
+
+Reading off the anchors (the second form makes them obvious):
+
+| `profile` | `r` | shape |
+|---|---|---|
+| `0.25` | `1` | straight chord (flat chamfer) |
+| `0.5` | `2` | quarter circle (the §8.3.6 default) |
+| `→ 1` | `→ ∞` | square / sharp |
+| `→ 0` | `→ 0` | square-in / concave notch |
+
+The function is monotonic in `profile` across `(0, 1)`, so the slider sweeps
+flat → round → square as `profile` rises from `0.25` through `0.5` toward `1`,
+and into the concave notch below `0.25`.
+
+**Discrete snapping near the special exponents.** Because the closed-form spacing
+shortcuts (§8.6.4) only apply at the *exact* special exponents, the computed `r`
+is snapped to the nearest special value when it lands within a small tolerance,
+and clamped to a finite "square" sentinel at the top so the family stays
+bounded:
+
+- `profile ≥ ~0.95` → treat as the **square** exponent (a large finite sentinel
+  ~`1e4`, since true `∞` is impractical; `profile = 0.95` maps to `r ≈ 27`
+  under §8.6.2's exponent map, already square enough to snap at sampling
+  resolution).
+- `|r − 2| < ε` → snap to the **circle** exponent `2` (use the angle-spacing
+  shortcut).
+- `|r − 1| < ε` → snap to the **line** exponent `1` (use the even linear
+  shortcut).
+- `r < ε` → snap to the **square-in** sentinel `0`.
+
+Outside those tolerance bands the general even-arc-length solver (§8.6.4) runs on
+the exact `r`.
+
+#### 8.6.3 `profile_type` and `custom_profile`
+
+`profile_type` selects between the analytic family above and a user-supplied
+curve:
+
+- **`SUPERELLIPSE`** — the analytic case. The cross-section is the `u^r + v^r = 1`
+  quadrant; the sampler (§8.6.4) places `segments + 1` even-arc-length points on
+  it. This is the case the `profile` scalar and §8.6.2 govern.
+- **`CUSTOM`** — the cross-section is a **user-authored curve in profile space**,
+  carried by `custom_profile`. Conceptually the custom profile is a 1-D curve in
+  the same `(u, v)` cell, presented to the sampler as an already-tabulated chain
+  of `segments + 1` sample points `(x_i, y_i)` running corner-to-corner. The
+  curve widget owns its own internal spacing (the user shapes it directly), so
+  [S] does **not** run the even-arc-length solve for a custom profile — it
+  **reads the curve's tabulated samples** at the requested resolution and uses
+  them as the `(u_k, v_k)` chain.
+
+  Two details an implementer must respect:
+  - **Resolution request.** The custom curve is asked to produce a sample table
+    of exactly the size the consumer needs — `segments + 1` for the final chain,
+    and separately a power-of-two-resolution table when the adjacency-grid fill
+    needs a denser subsample (the `seg_2` resolution of §8.2.2 / the larger grid).
+    The curve resamples itself to each requested count; [S] just copies the
+    resulting points.
+  - **Axis convention.** The curve widget stores its samples in its own
+    `(x, y)`; mapping into the cell's `(u, v)` is a fixed coordinate swap (the
+    widget's `y` becomes the cell `u`, its `x` becomes the cell `v`), so that the
+    curve's start/end land on the cell's `(0,1)`/`(1,0)` ring corners the same
+    way the analytic quadrant does. Pin the swap once and the rest of the
+    pipeline (§8.2.2.1's `cell_to_3d`, the projection) is identical to the
+    analytic path.
+
+  A custom profile has **no closed-form spacing shortcut and no superellipse
+  exponent**; it bypasses §8.6.2 and §8.6.4 entirely and supplies its chain
+  directly.
+
+#### 8.6.4 The spacing rule: even arc-length along the cross-section
+
+Given the cross-section curve and a segment count, [S] must place `segments + 1`
+points on it. The placement rule is **even chord spacing**: the `segments`
+straight chords joining consecutive samples are made equal length, so the chain
+divides the curve into equal-arc-length (to the chord approximation) pieces. This
+is what makes the rounded fillet look uniform; naively spacing by `u` would crowd
+samples where the curve runs steep.
+
+**The closed-form shortcuts (no iteration needed).** For the special exponents,
+even-chord spacing has a known closed form and the iteration below is skipped:
+
+- **Circle (`r = 2`).** Equal arc-length is equal *angle*. Sample `k` at
+  `θ_k = k · (π/2) / segments` gives `(u_k, v_k) = (sin θ_k, cos θ_k)`. This is
+  exactly the §8.3.6 default; the general sampler must reduce to it at
+  `profile = 0.5`.
+- **Line (`r = 1`).** The chord *is* the curve, so even spacing is even linear
+  interpolation: `(u_k, v_k) = (k/segments, 1 − k/segments)`.
+- **Square (`r = ∞` sentinel) and square-in (`r = 0` sentinel).** The curve is
+  two straight legs meeting at a corner; even spacing distributes points linearly
+  along each leg, splitting the budget at the diagonal. (At odd `segments` one
+  chord straddles the corner; it is given a `√2/2`-weighted share so the diagonal
+  crossing chord matches the leg chords in length.)
+
+**The general iterative solver.** For any other `r`, there is no closed form for
+equal-arc-length parametrisation, so the samples are placed by iteration. The
+shape is a fixed-point chord-equalisation, exploiting the curve's symmetry about
+`u = v` so only **half** the chain is solved and the rest mirrored:
+
+1. **Reduce by symmetry.** The quadrant is symmetric across `u = v`. Let `m` be
+   the point where the curve crosses that diagonal (`u = v = m`, with
+   `m = (1/2)^(1/r)` for `r ≥ 1`, and its mirror for `r < 1`). Solve only the
+   half from the start corner to the diagonal — indices `0 … imax`, where
+   `imax = ⌈(segments+1)/2⌉ − 1` — then reflect to fill the second half:
+   `(u_{segments−i}, v_{segments−i}) = (v_i, u_i)`. For even `segments` the
+   diagonal point `(m, m)` is itself the central sample; for odd `segments` the
+   central *chord* straddles the diagonal and no sample sits exactly on it.
+
+2. **Initial guess.** Seed the half-chain with **linear spacing in `u`** over
+   `[0, m]`: `u_i = i · (2m / segments)` for `i = 0 … imax`, and
+   `v_i = superellipse_v(u_i, r)`. This is a deliberately cheap start; the
+   iteration corrects the crowding.
+
+3. **Equalisation step.** Repeat until converged:
+   - Measure the chord lengths `d_i = ‖(u_{i+1}, v_{i+1}) − (u_i, v_i)‖` for the
+     half-chain, plus the closing chord to the diagonal (full chord to `(m, m)`
+     for even `segments`; a `√2/2`-weighted half-chord for odd `segments`, since
+     the odd central chord is shared across the diagonal).
+   - Form the **target chord length** `d_avg` = (sum of those chords) / (number
+     of chords on the half, counting the odd centre chord as a half).
+   - **Re-walk the curve** from the start corner, placing each next sample at the
+     point exactly `d_avg` of chord-distance from the previous one along the
+     curve. Each such "advance by a fixed chord from a known point" is itself a
+     small 1-D root-find: find `u_{i+1} > u_i` with
+     `‖(u_{i+1}, superellipse_v(u_{i+1}, r)) − (u_i, v_i)‖ = d_avg`. Because the
+     curve's gradient stays between `−1` and `1` on the solved half, `u_{i+1}`
+     lies in a tight bracket `[u_i + (√2/2)·d_avg, u_i + d_avg]`, and a
+     **bracketed false-position (regula-falsi / Illinois) search** converges in a
+     handful of steps to a tight tolerance.
+
+4. **Convergence criterion.** Track the minimum and maximum chord length each
+   sweep. Stop when both stay within a small tolerance of `d_avg` (i.e. the
+   spread `max − d_avg` and `d_avg − min` are both below `~1e-7`), or after a
+   small iteration cap (the curve is well-behaved enough that a single-digit
+   number of sweeps suffices in practice).
+
+5. **Mirror and (for `r < 1`) un-mirror.** Fill the second half by the
+   `u = v` reflection of step 1. If the solve ran on the mirrored (`r < 1`) form
+   of the curve, map every sample back across `u = v` to express it on the
+   original concave curve.
+
+The output is the full `(u_0, v_0) … (u_segments, v_segments)` chain, ends pinned
+to the ring corners, interior evenly chord-spaced. It feeds §8.2.2.1's
+`cell_to_3d` + projection with no further work.
+
+**Reduction to the §8.3.6 default.** At `profile = 0.5` the exponent snaps to
+`r = 2`, the circle shortcut fires, and the chain is `(sin θ_k, cos θ_k)` at
+`θ_k = k·(π/2)/segments` — *exactly* §8.3.6. So the general sampler is a strict
+superset: the circular default is one branch of the shortcut table, and the
+iterative solver never runs for it.
+
+#### 8.6.5 Even/odd `segments` interaction
+
+The chord-equalisation above already absorbs the even/odd `segments` split *for
+the chain itself* — even `segments` puts a sample exactly on the `u = v` diagonal
+(`(m, m)`), odd `segments` straddles it with a `√2/2`-weighted central chord and
+no diagonal sample. That parity is local to the cross-section spacing and is
+fully handled in §8.6.4.
+
+The *separate* even/odd question — whether the corner **patch interior** carries
+a central cap vertex (even) or a central n-gon / straddle (odd) — is **not** a
+profile-sampling concern. It is the ring/cap parity already covered in §8.2.3 and
+the [V-ADJ] centre rules (§8.5.5); the profile chain is parity-independent in
+*count* (always `segments + 1` points per sector) regardless of how the interior
+fill resolves its centre. Do not re-derive that here — §8.2.3 owns it. The only
+parity [S] itself sees is the diagonal-sample split of §8.6.4, which is a
+spacing detail, not a topology one.
 
 ---
 
