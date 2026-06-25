@@ -2260,7 +2260,9 @@ sub-stages, in dependency order, are:
   the junction. Both build on [P]; **both also consume [S]** for the default
   profile (cutoff adopts the same arc-sampled profile chain the grid does, §8.2.2
   / §8.3) — [V-CUT] is *not* [P]-only except at the degenerate flat (straight-chord)
-  profile. **[V-CUT] distilled in §8.3; [V-ADJ] remains a stub.**
+  profile. **[V-CUT] distilled in §8.3; [V-ADJ] distilled for the forced
+  `segments = 2` 3-way (cube-corner) case in §8.5** — the general higher-valence /
+  larger-`segments` relaxation grid remains a stub (§8.5.5).
 - **[M] Miters (`miter_outer` / `miter_inner` / `spread`)** — reshape the
   boundverts and patch at reflex / non-reflex junctions (`SHARP` / `PATCH` /
   `ARC`). Reuses the [P] meet-point; reshapes the [V-\*] fill.
@@ -2289,12 +2291,13 @@ adjacency-grid relaxation [V-ADJ]. Note this is **[P] + [S] + [V-CUT]**, not
 [S]'s arc-spaced interior samples, so [S] is a genuine dependency of the cutoff
 fill at the default profile, not only of the adjacency grid.
 
-The next two subsections distil **[P] multi-segment boundvert placement** (§8.2)
-and the **[V-CUT] cutoff fill** (§8.3) to implementable depth, and §8.3.6 records
-the **[S] dependency** the default-profile cutoff still carries. The remaining
-sub-stages — the full [S] arc-sampling math (the even-arc-length superellipse
-solve), [V-ADJ], [M], [L], [W], [F] — stay forward stubs in the bullet list
-(§8.4).
+The next subsections distil **[P] multi-segment boundvert placement** (§8.2),
+the **[V-CUT] cutoff fill** (§8.3, with the **[S] dependency** it carries in
+§8.3.6), and the **[V-ADJ] adjacency-grid fill** for the forced `segments = 2`
+3-way (cube-corner) case (§8.5). The remaining sub-stages — the full [S]
+arc-sampling math (the even-arc-length superellipse solve), the *general*
+higher-valence / larger-`segments` [V-ADJ] relaxation grid (§8.5.5), [M], [L],
+[W], [F] — stay forward stubs in the bullet list (§8.4).
 
 ### 8.2 [P] Multi-segment boundvert placement
 
@@ -2972,13 +2975,16 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   constrained least-squares meet-point (§7.6.2), the single flat patch face and
   its count delta (§7.6.3), the width-reconciliation least-squares (§7.6.4), and
   the endpoint-valence interaction (§7.6.5). What remains deferred is the
-  **multi-segment** junction: the vertex-mesh patch (`vmesh_method`), profile
-  geometry, miters, and per-side / `loop_slide` offsets (§7.6.6) — the pieces
-  that only appear once `segments ≥ 2` or a non-sharp miter is requested.
+  *general* **multi-segment** junction beyond the forced cube-corner fills now
+  distilled (§8.3 cutoff, §8.5 ADJ): the higher-valence / larger-`segments`
+  vertex-mesh patch, profile geometry, miters, and per-side / `loop_slide`
+  offsets (§7.6.6) — the pieces that only appear once `segments ≥ 2` at an
+  irregular junction or a non-sharp miter is requested.
 - **Multiple segments (`segments ≥ 2`).** Replace the flat single chamfer with a
   rounded run of faces following the profile, including the even/odd central-cap
   parity (§4.2) and, for edge bevel at a junction, the vertex-mesh patch fill
-  (`vmesh_method`).
+  (`vmesh_method`). The forced `segments = 2` 3-way cube-corner case is distilled
+  for both fills (§8.3 cutoff, §8.5 ADJ); the general case stays a stub (§8.5.5).
 - **Offset interpretation (`offset_type` ≠ `OFFSET`).** `WIDTH`, `DEPTH`,
   `PERCENT`, `ABSOLUTE` — each re-measures the slide distance per §4 from a
   different target quantity. **Documented for the single-segment vertex-bevel
@@ -3020,6 +3026,214 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   and tag a per-face strength value for the weighted-normal modifier.
 - **Per-element bevel weights.** The per-vertex and per-edge weight customdata
   layers that scale `offset` locally.
+
+### 8.5 [V-ADJ] Adjacency-grid vmesh fill (`vmesh_method == ADJ`) — the forced `segments = 2` 3-way case
+
+`ADJ` is the **default** vmesh method: instead of slicing the corner off flat
+(`CUTOFF`, §8.3), it **rounds** it with a subdivided **adjacency grid** — the
+rounded fillet most users expect from a bevel. Over the *same* [P] boundvert ring
+(§8.2.1) and the *same* [S] profile chains (§8.2.2 / §8.3.6) the cutoff consumes,
+ADJ tiles the corner *interior* with a quad grid that blends the arriving profile
+strips into a smooth dome.
+
+This subsection distils ADJ to implementable depth **only for the simplest forced
+case**: the **default-profile, `segments = 2`, 3-way junction** (the cube corner,
+edges {0,1},{0,3},{0,4} at vertex 0). There the grid is small and
+combinatorially **forced** — there is no interior triangulation or relaxation
+freedom — so it is strictly A/B-comparable (§8.5.4). The *general* adjacency grid
+(higher valence, larger `segments`, the iterative Catmull-Clark / interpolation
+relaxation) is a documented follow-on (§8.5.5), not distilled here.
+
+**The `seg = 1` degenerate.** The single flat patch face of §7.6.3 is the
+`segments = 1` collapse of this machine: at one segment the chains are just their
+two ring endpoints, the grid has no interior, and the "fill" is one polygon
+spanning the ring. Everything below reduces to that when `segments = 1`.
+
+#### 8.5.1 The tri-corner special case (what makes the cube corner forced)
+
+A 3-way junction whose three sectors are **symmetric and equal-offset** — the
+defining shape of the cube corner — is filled by a dedicated **tri-corner**
+construction rather than the general relaxation. The trigger conditions, all of
+which the default-profile equal-offset cube corner meets, are:
+
+- the junction has exactly **3 boundverts** (`s == 3`);
+- all three beveled edges carry the **same offset** (within tolerance);
+- the corner is a genuine convex octant — the three beveled edges' dihedral
+  angles sum to roughly `3·(π/2)` (a right-angled corner), and none is so flat or
+  so folded that the corner degenerates;
+- `affect == EDGES` (the tri-corner snap is an edge-bevel construction) and the
+  profile is the default superellipse family (not a custom curve).
+
+When these hold, the fill is built in a **canonical unit frame** and mapped into
+the actual corner, which is exactly why it is forced: the connectivity is fixed
+by the construction, independent of the corner's precise geometry.
+
+**The unit frame.** Build the grid first for the **unit sphere octant** — the
+corner with its three boundverts at the axis points `(1,0,0)`, `(0,1,0)`,
+`(0,0,1)` and its profile arcs the quarter-circles on the three coordinate
+planes. Then map that unit grid into the real corner by the affine map that sends
+the unit octant's three axis points to the three real boundverts `B_0, B_1, B_2`
+and the unit origin to the junction vertex `v`:
+
+```text
+   unit_to_corner : (1,0,0) -> B_0
+                    (0,1,0) -> B_1
+                    (0,0,1) -> B_2
+                    (0,0,0) -> v
+```
+
+This is a single 3-D affine map (a "unit-cube map": the three axis directions map
+to the three `v→B_k` directions, composed with the translation taking the unit
+origin to `v`). Every grid vert is placed in the unit octant and then run through
+this one map. Because the map is shared by all grid verts, the grid's
+*connectivity* never depends on the corner's exact shape — only its *positions*
+do.
+
+#### 8.5.2 The unit-octant grid at `segments = 2`
+
+The grid is indexed by a triple `(i, j, k)`:
+
+- `i` — which sector / boundvert, `0 … s−1` (here `s = 3`);
+- `j` — the **ring index**, `0 … floor(segments/2)`; for `segments = 2`,
+  `j ∈ {0, 1}`;
+- `k` — the **segment index along that sector's profile chain**, `0 … segments`;
+  for `segments = 2`, `k ∈ {0, 1, 2}`.
+
+Index `(i, 0, k)` is the boundary: `(i, 0, 0) = B_i` (a ring boundvert),
+`(i, 0, segments) = B_(i+1)` (the next boundvert), and `(i, 0, 1)` is the lone
+interior chain vert of sector `i` — the **[S] arc sample at the 45° point**
+(§8.3.6), placed in the unit octant as the midpoint of the quarter-circle arc on
+that sector's coordinate plane, i.e. the normalized `(axis_i + axis_(i+1))/√2`
+direction snapped onto the unit sphere.
+
+Index `(i, 1, 1)` is the **interior / apex** vert at the centre of the octant. In
+the unit frame it starts at the symmetric body-diagonal point
+`(1/√3, 1/√3, 1/√3)` and is then **snapped onto the superellipsoid** (the
+unit-octant surface for the active profile `r`; for the default `profile = 0.5`,
+`r = 2`, that surface is the unit sphere, so the apex sits on the sphere along the
+body diagonal). At `segments = 2` no Catmull-Clark subdivision is needed — the
+`segments = 2` control grid **is** the final grid — so this apex placement is
+closed-form, not the output of a relaxation loop.
+
+**The forced equivalences.** The three sectors' grids **share** verts along their
+seams, and this sharing is what makes the interior a single welded apex rather
+than three separate centres. The equivalences for `segments = 2`, `s = 3` are:
+
+- `(i, 0, 0)` of sector `i` **is** `B_i` — the ring boundvert, shared with the
+  previous sector's `(i−1, 0, segments)` end (consecutive chains share their
+  shared boundvert);
+- the seam vert `(i, 1, 0)` of sector `i` **is** `(i−1, 0, 1)` — the previous
+  sector's lone interior chain vert — so adjacent pinwheel quads share their seam
+  edge rather than mint a duplicate;
+- the three apex verts `(0, 1, 1)`, `(1, 1, 1)`, `(2, 1, 1)` are **one welded
+  vertex** — the single central apex all three sectors' quads meet at.
+
+So the distinct new verts the grid mints, beyond the [P]/[S] ring + chain verts,
+are exactly **one**: the central apex.
+
+#### 8.5.3 The faces: one quad per sector, meeting at the apex
+
+With `segments = 2` (`floor(segments/2) = 1`, even, no centre n-gon), each sector
+contributes **one quad**, walking the unit cell `j ∈ [0, 0]`, `k ∈ [0, 0]`:
+
+```text
+   sector i's quad corners (segments = 2):
+
+      (i, 0, 0) ---- (i, 0, 1)
+          |             |              (i,0,0) = B_i  (ring boundvert)
+          |    quad     |              (i,0,1) = sector i's interior chain vert
+          |             |              (i,1,1) = central apex (shared by all 3)
+      (i, 1, 0) ---- (i, 1, 1)         (i,1,0) = the SHARED seam vert with
+                                                  sector (i−1): it equals
+                                                  (i−1, 0, 1), that sector's
+                                                  interior chain vert
+```
+
+Concretely each quad's four corners are: the boundvert `B_i`, sector `i`'s
+interior chain vert, the central apex, and sector `i−1`'s interior chain vert
+(the seam vert shared with the neighbour). Three sectors give **three quads**, all
+sharing the one central apex, each sharing one edge (`B_i`→apex via the seam vert
+chain) with each neighbour. This is a tidy three-quad "pinwheel" closing the
+corner — the rounded analogue of the cutoff's three-cut-face apex (§8.3.4),
+except the faces are the quad grid cells, not flat cut polygons, and the apex sits
+*on the rounded surface* rather than pushed down into the solid.
+
+The quads are wound so each shares its boundary chain edges with the arriving
+multi-segment strips (§8.3.0) at radial count 2 (the manifold join of §5.1 /
+§7.6.3), and adjacent quads share their seam edges — the same
+share-don't-duplicate discipline as everywhere else (no edge minted twice).
+
+**Count for the scaffolded case.** At the cube corner, `segments = 2`, three
+beveled edges: the junction's ADJ fill adds the central apex vert and the three
+pinwheel quads, on top of the boundvert ring, the per-edge multi-segment strips,
+and the three through-strip terminals (§8.3.0.1 — the valence-3 terminals still
+take **no** fill face, exactly as for cutoff). The whole operation grows the
+cube's 8 V / 12 E / 6 F to **20 V / 33 E / 15 F** (these totals are the
+`bms_bevel` oracle's, not hand-derived here; §8.5 does not break the V/E/F delta
+down per structure — strip vs ring vs pinwheel contributions are not separately
+reconstructable from this section — and the canonical A/B compares the full mesh,
+so the totals serve only as a structural backstop).
+
+#### 8.5.4 When ADJ is combinatorially canonical (strict A/B) — the cube corner is
+
+Unlike the general adjacency grid (whose interior the relaxation can place and
+triangulate in more than one valid way, §8.5.5), the `segments = 2` tri-corner
+fill is **fully forced**:
+
+- the connectivity is the three-quad pinwheel of §8.5.3 — fixed by `s = 3` and
+  `segments = 2`, with no interior triangulation or subdivision choice;
+- the one new vert (the apex) is placed closed-form (the snapped body-diagonal
+  point, §8.5.2), not by an iterative relaxation whose stopping point is an
+  implementation detail;
+- the boundary it spans is the [P] ring (§8.2.1) and the [S] arc chain (§8.3.6),
+  both numerically determined.
+
+So two correct ADJ fills of this case are **isomorphic**, not merely both-valid,
+and the **full** canonical form (topology + position, §9) pins it strictly against
+the oracle — no boundary-ring-only or invariant-only comparison is needed. This is
+the same forced-interior regime the cutoff 3-way collapse enjoys (§8.3.5); the
+position half of the comparison again requires [S]'s arc sample (a straight-chord
+candidate matches the topology but lands the interior chain vert — and therefore
+the apex that averages toward it — in the wrong position bucket).
+
+This case is pinned by the A/B scaffold
+`bevel_edge_multisegment_adj_three_edge_junction_cube_corner` (with its contrast
+`bevel_edge_multisegment_adj_differs_from_cutoff_three_edge_junction_cube_corner`):
+`s == 3`, `segments == 2`, default superellipse, sharp miter, so the interior is
+forced and the full canonical form pins it against `bms_bevel`.
+
+#### 8.5.5 What stays a stub: the general adjacency grid
+
+Everything outside the forced `segments = 2` tri-corner is **not** distilled here
+and remains a forward stub (§8.4). Specifically:
+
+- **Larger `segments`.** Beyond `segments = 2` the grid is refined by repeated
+  **cubic (Catmull-Clark-style) subdivision** of the `segments = 2` control grid,
+  with special boundary rules along the profile chains and a separate
+  centre-vertex rule, followed by a final **snap of every grid vert onto the
+  superellipsoid**. The subdivision-then-snap produces a grid whose exact interior
+  vert positions (and, for some segment counts, an interpolation resampling step to
+  hit a target segment count that is not a power-of-two multiple of 2) are a
+  legitimate implementation choice — the **Tier-2 invariant** regime
+  (`bevel_vmesh.md`), not strict isomorphism.
+- **Higher valence (`s ≥ 4`).** With four or more sectors the tri-corner special
+  case does not apply; the grid is built from a general `s`-sided control mesh and
+  relaxed, the interior centre vert placed by a fullness/roundness blend factor
+  (a blend between the boundvert centroid and the original vertex), again Tier-2.
+- **The even/odd centre parity.** At odd `segments` the grid carries a central
+  **n-gon** (one face with `s` corners) instead of a single welded apex vert
+  (§8.2.3); the even case (which `segments = 2` is) welds to one apex with no
+  centre face. The odd-segment centre n-gon and its interpolation tie-breaks are
+  part of the general stub.
+- **Pipe / non-symmetric / square profiles.** Corners that are "pipes" (two
+  collinear beveled edges) or use the square (`profile = 1.0`) / square-in
+  (`profile = 0`) profiles take dedicated grid variants, all outside this case.
+
+These are tracked as the remaining ⛔/⏸ work on the [V-ADJ] stage in
+`bevel_vmesh.md`. The forced `segments = 2` cube corner distilled above is the
+**foundation** of the rounded-fillet path — the same way the cutoff cube corner
+(§8.3.5) was the foundation of the flat-cut path — landed first so the general
+relaxation can build on a pinned base case.
 
 ---
 
