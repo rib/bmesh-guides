@@ -101,7 +101,7 @@ mesh, and the parity comparison ignores them (§9).
 | `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` isolated single edge foundational (§7) and **single-segment multi-edge junction documented** (§7.6); multi-segment junction / miters ⏸ (§8) |
 | `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
 | `material` | int | Material index assigned to the new bevel faces; `>= 0` stamps that slot on every new face, `-1` means "inherit from an adjacent original face". | single-segment documented (§6.6) |
-| `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | ⏸ (§8) |
+| `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | documented (§8.8); realised at `segments = 1` on the landed junction meet-point |
 | `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | single-segment documented (§6.7); multi-segment ⏸ (§8) |
 | `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment ⏸ (§8) |
 | `harden_normals` | bool | Adjust the custom split-normals of the loops around the bevel so the flat bevel faces read as a hard transition while the adjacent original faces keep their shading. A shading-only effect (no topology change). | ⏸ (§8) |
@@ -1978,8 +1978,10 @@ slide toward, and the unbeveled edge's face(s) join the patch at that boundvert.
 unbeveled leg contributes no new ring vert, only a face that terminates on the
 sector's boundvert.) If `loop_slide` is set and a sector contains exactly one
 "silhouette" unbeveled edge, the boundvert is instead slid *onto* that edge —
-that placement variant is part of the `loop_slide` §8 stub; the foundational
-junction places every boundvert by the meet solve of §7.6.2.
+that placement variant is **distilled in §8.8** (the firing condition, the
+meet-on-the-leg placement, and the irregular-junction regime where it differs
+from the §7.6.2 meet); the foundational junction (`loop_slide` off) places every
+boundvert by the meet solve of §7.6.2.
 
 #### 7.6.2 Constrained meet-point placement
 
@@ -2219,8 +2221,10 @@ required to implement the single-segment junction above:
   where beveled edges meet at reflex / non-reflex angles (`SHARP` / `PATCH` /
   `ARC`). The foundational junction uses the default sharp join.
 - **Per-side offsets / `loop_slide` at the junction.** Distinct `offset_l` /
-  `offset_r` per beveled edge and the silhouette-edge slide of `loop_slide`; the
-  foundational junction uses one symmetric `offset` and the meet-point solve.
+  `offset_r` per beveled edge; the foundational junction uses one symmetric
+  `offset` and the meet-point solve. (The `loop_slide` silhouette-edge slide is
+  **no longer deferred** — it is distilled in §8.8 and realised at `segments = 1`
+  on this same meet-point; only the per-side offset split remains an §8 concern.)
 
 Until those land, edge bevel is pinned for the isolated single edge (§7.1–§7.5)
 and the **single-segment** multi-edge junction (§7.6.1–§7.6.5); the multi-segment
@@ -2277,7 +2281,10 @@ sub-stages, in dependency order, are:
 - **[L] `loop_slide`** — a placement preference on [P]: bias the boundvert
   toward sliding along existing edge directions rather than enforcing strictly
   even offsets at the junction. (Distinct from the per-side `offset_l` /
-  `offset_r` offset split, which is its own §8 concern.)
+  `offset_r` offset split, which is its own §8 concern.) **Distilled in §8.8**
+  (the silhouette-leg firing condition, the meet-on-the-leg placement, and the
+  segment-count-independence finding — [L] takes full effect at `segments = 1`
+  on the landed §7.6.2 junction meet-point, no vmesh fill required).
 - **[W] Per-element bevel weights** — per-vert / per-edge weight layers scaling
   the effective `offset` that feeds [P]; orthogonal to the fill, and (per §8.7.5)
   fully realised at `segments = 1` on the landed placement paths. **Distilled in
@@ -2306,10 +2313,12 @@ the **[V-CUT] cutoff fill** (§8.3, with the **[S] dependency** it carries in
 §8.3.6), the **[V-ADJ] adjacency-grid fill** for the forced `segments = 2`
 3-way (cube-corner) case (§8.5), and the **full [S] profile sampler** — the
 general superellipse cross-section, the `profile → r` exponent map,
-`custom_profile`, and the even-arc-length spacing (§8.6), and **[W] per-element
+`custom_profile`, and the even-arc-length spacing (§8.6), **[W] per-element
 bevel weights** (§8.7, the offset prescale that is realised at `segments = 1`
-independent of the fill). The remaining sub-stages — the *general* higher-valence
-/ larger-`segments` [V-ADJ] relaxation grid (§8.5.5), [M], [L], [F] — stay forward
+independent of the fill), and **[L] `loop_slide`** (§8.8, the silhouette-leg
+boundvert slide that is likewise realised at `segments = 1` on the landed
+junction meet-point). The remaining sub-stages — the *general* higher-valence
+/ larger-`segments` [V-ADJ] relaxation grid (§8.5.5), [M], [F] — stay forward
 stubs in the bullet list (§8.4).
 
 ### 8.2 [P] Multi-segment boundvert placement
@@ -2990,8 +2999,8 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   the endpoint-valence interaction (§7.6.5). What remains deferred is the
   *general* **multi-segment** junction beyond the forced cube-corner fills now
   distilled (§8.3 cutoff, §8.5 ADJ): the higher-valence / larger-`segments`
-  vertex-mesh patch, profile geometry, miters, and per-side / `loop_slide`
-  offsets (§7.6.6) — the pieces that only appear once `segments ≥ 2` at an
+  vertex-mesh patch, profile geometry, miters, and the per-side `offset_l` /
+  `offset_r` offset split (§7.6.6) — the pieces that only appear once `segments ≥ 2` at an
   irregular junction or a non-sharp miter is requested.
 - **Multiple segments (`segments ≥ 2`).** Replace the flat single chamfer with a
   rounded run of faces following the profile, including the even/odd central-cap
@@ -3025,8 +3034,13 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   geometry (where the per-side `offset_l`/`offset_r` split and a face-spanning
   collision also enter) remains part of the edge-bevel stub above.
 - **`loop_slide`.** Prefer sliding new verts along existing edge directions over
-  enforcing even offsets at irregular junctions.
-- **`material` (multi-segment only).** The per-face material-slot rule for the
+  enforcing even offsets at irregular junctions. **Documented to implementable
+  depth in §8.8**: the silhouette-leg classification and single-leg firing
+  condition (§8.8.2), the meet-on-the-leg-then-average placement (§8.8.3), the
+  recorded flank-sine ratio feeding the width pass (§8.8.4), the irregular-junction
+  observability regime (§8.8.5), and the [P]-only dependency (§8.8.6). It is
+  realised at `segments = 1` on the landed §7.6.2 junction meet-point, **not**
+  blocked on the multi-segment vmesh fill — the sibling of [W] (§8.7.5). The per-face material-slot rule for the
   **single-segment** bevel — `material >= 0` stamps the slot on every new face,
   `material < 0` inherits from a representative adjacent original face — is
   **documented in §6.6** (the regimes, the per-face-kind representative choice,
@@ -3759,6 +3773,244 @@ weight (distinct weights on at least two elements so the result is the non-unifo
 ring of §8.7.5), and the position-sensitive §9 canonical form distinguishes it
 from a uniform (all-`1.0`) bevel.
 
+#### 8.8 [L] `loop_slide` — sliding a boundvert onto a silhouette edge
+
+`loop_slide` is a boolean that changes **where one boundvert lands** at certain
+junctions. Like [W] (§8.7) it touches **no topology and no surgery**: the
+boundvert count, the patch face, the strip quads, and the re-stitch are all
+identical with `loop_slide` on or off. It only **moves a boundvert's position**,
+and only in a specific, narrow situation. It is therefore — like [W] — a pure
+**placement perturbation that takes full effect at `segments = 1`**, on the
+already-landed §7.6.2 junction meet-point; it does **not** depend on the
+multi-segment vmesh fill ([V-ADJ] / [M]). This section pins exactly which sector
+it fires in, what the alternative placement is, and the regime where it is
+observable.
+
+It is **distinct** from the per-side `offset_l` / `offset_r` offset split (which
+is its own §8 concern, the width-reconciliation of §7.6.4). `loop_slide` does not
+change a beveled edge's offsets; it changes a *boundvert's* meet-point rule. The
+two can interact (the slide records a per-boundvert ratio that the width pass
+reads, §8.8.4) but they are separate switches.
+
+##### 8.8.1 The setup — what a junction sector looks like
+
+Recall §7.6.1: at a junction vertex `v` with `s ≥ 2` beveled edges, walking the
+disk gives one **sector** between each consecutive pair of beveled edges `g_k`
+and `g_(k+1)`, and one boundvert `B_k` per sector. A sector may contain
+**unbeveled edges** of `v` sitting between its two bounding beveled edges; those
+unbeveled legs get no boundvert of their own (§7.6.1) — the sector's single
+boundvert is where they all terminate.
+
+The default placement of `B_k` (§7.6.2) is the **meet-point** of `g_k`'s and
+`g_(k+1)`'s offset lines: the two flanking strips bent flush around the corner.
+The unbeveled legs in the sector are absorbed but do **not** influence where
+`B_k` sits — they slide *to* the meet-point, wherever the two beveled offset
+lines decide it should be.
+
+`loop_slide` changes this for one kind of sector: it makes the boundvert prefer
+to land **on an unbeveled leg's line** rather than at the two-strip meet-point,
+so the bevel stays attached to that existing edge's direction.
+
+##### 8.8.2 The firing condition — exactly one silhouette leg, and "good"
+
+Classify each unbeveled leg in a sector as **in-plane** or **silhouette**:
+
+- **In-plane.** The leg's two flanking faces are (near-)coplanar — the surface
+  does **not** bend across the leg. Numerically: the dot of the two face normals
+  is within tolerance of `+1` or `−1`. An in-plane leg is geometrically inert; the
+  surface runs flat through it.
+- **Silhouette (not-in-plane).** The leg's two flanking faces are **not**
+  coplanar — the surface bends across the leg, so the leg is part of the model's
+  silhouette. This is the kind of edge `loop_slide` wants to follow.
+
+`loop_slide` fires for sector `k` **only when both** of these hold:
+
+1. **Exactly one** leg of the relevant kind sits in the sector. Specifically: if
+   the sector has **any** silhouette legs, there must be **exactly one** silhouette
+   leg (and the slide follows it, ignoring any in-plane legs alongside it); if the
+   sector has **no** silhouette legs at all but some in-plane legs, there must be
+   **exactly one** in-plane leg (and the slide follows it). A sector with two or
+   more silhouette legs, or with zero silhouette and two-or-more in-plane legs,
+   does **not** slide — there is no single edge to attach to, so it falls back to
+   the §7.6.2 meet-point. (A sector with no unbeveled legs at all is the clean
+   two-beveled-edges case of §7.6.2 and never slides.)
+2. **The slide "looks good"** — placing the boundvert on the chosen leg must not
+   produce a reflex (folded-back) corner on *either* flanking side. Formally, the
+   slide is accepted only if **both** sub-meets succeed: the meet of `g_k` against
+   the leg, *and* the meet of the leg against `g_(k+1)`, each viewed from the
+   junction's normal side, must give a forward (non-reflex, non-degenerate)
+   angle. If either side would fold back, the slide is rejected and the sector
+   keeps the §7.6.2 meet-point. (This is the "good offset on edge" guard: a slide
+   that would crease the surface backward is worse than the plain meet, so it is
+   refused.)
+
+If both conditions hold, the chosen unbeveled leg — call it `e_mid` — becomes the
+**slide target** and `B_k` is placed by the rule of §8.8.3 below. Otherwise `B_k`
+is placed exactly as §7.6.2 specifies.
+
+##### 8.8.3 The slide placement — meet on the leg's line, then average
+
+When `loop_slide` fires for sector `k` with slide leg `e_mid` between beveled
+edges `g_k` and `g_(k+1)`, the boundvert is placed **on the line of `e_mid`**
+(the line through `v` along `e_mid`'s direction) instead of at the two-strip
+meet-point. The construction treats `e_mid` as a **zero-offset beveled edge** and
+solves two ordinary corner meets against it:
+
+1. **Meet `g_k` against `e_mid`.** Take the offset of `g_k`'s side (the
+   perpendicular `offset` of the `g_k` strip) and `e_mid` at zero offset, meeting
+   at `v`. With the opening angle `α₁` between `g_k` and `e_mid` (measured from the
+   normal side), the meet sits a distance `offset / sin(α₁)` **along `e_mid`'s
+   direction** from `v`. Call this point `m₁` — it lies on `e_mid`'s line.
+2. **Meet `e_mid` against `g_(k+1)`.** Symmetrically, with opening angle `α₂`
+   between `e_mid` and `g_(k+1)`, the meet sits `offset / sin(α₂)` along `e_mid`'s
+   direction from `v`. Call it `m₂` — also on `e_mid`'s line.
+3. **Average.** The boundvert is the **midpoint** of `m₁` and `m₂`:
+
+```text
+   B_k = (m₁ + m₂) / 2
+```
+
+Both `m₁` and `m₂` lie on `e_mid`'s line, so their midpoint does too — `B_k` ends
+up **on the silhouette edge's direction**, which is the whole point: the new vert
+slides along the existing edge rather than floating off it at the symmetric meet.
+The two sub-meets differ only because the two flanking beveled edges may make
+different angles with `e_mid` (an **irregular** junction); their average is the
+single compromise point on the leg.
+
+Irregular junction: `g_k` makes a *shallow* angle `α₁` above `e_mid` while
+`g_(k+1)` makes a *steep* angle `α₂` below it (`α₁ ≠ α₂`). The two legs are
+visibly unequal — `g_k` lies nearly flat against `e_mid`, `g_(k+1)` drops away
+steeply — so the bisector of the sector tilts *downward* off `e_mid`. That tilt
+pushes the §7.6.2 meet `M` off the leg, while the slid `B_k` stays on it:
+
+```
+   sector between g_k and g_(k+1), silhouette leg e_mid between them.
+   g_k is shallow (small α₁, nearly flat); g_(k+1) is steep (large α₂):
+
+         g_k  (shallow, small α₁)
+           \___                         loop_slide ON: B_k slides onto e_mid:
+   v *--------\------------- e_mid         m₁ = offset/sin(α₁) along e_mid
+        \      ·  B_k(slid), on e_mid     m₂ = offset/sin(α₂) along e_mid
+         \                                B_k = (m₁+m₂)/2, ON the e_mid line
+          \   · M  ← §7.6.2 meet,
+           \         off e_mid's line   loop_slide OFF: B_k at the two-strip
+            \                            meet-point M, which the unequal legs
+             \  g_(k+1) (steep, α₂)      tilt below e_mid (off its line)
+
+   (the bisector tilts down because α₁ ≠ α₂, so M floats off e_mid while B_k
+    stays on it — M ≠ B_k exactly when the junction is irregular)
+```
+
+Two edge cases of the construction:
+
+- **One sub-meet fails the angle test** (one side reflex/degenerate but the slide
+  was still accepted because the *other* side and the §8.8.2 "good" check
+  passed): use the surviving sub-meet's point directly as `B_k` rather than
+  averaging a missing one.
+- **Both sub-meets degenerate** (all three lines collinear): fall back to a plain
+  fixed slide along `e_mid` by `g_k`'s offset. (This is a rare safety net; the
+  §8.8.2 "good" guard normally rejects the slide before this is reached.)
+
+For the **`PERCENT`** and **`ABSOLUTE`** `offset_type` modes (§4.3) the slide
+along `e_mid` is even simpler — it ignores the angle solve entirely and slides a
+fixed distance along `e_mid` (a fraction of `e_mid`'s length for `PERCENT`, the
+raw `offset` for `ABSOLUTE`), since those modes already define the slide as a
+length along an edge.
+
+##### 8.8.4 The recorded flank-sine ratio (interaction with the width pass)
+
+The slide also records a scalar on the boundvert, the **flank-sine ratio** — the
+ratio between the two distances the two flanking meets travelled along `e_mid`.
+Because each flanking meet sits `offset / sin(α)` along `e_mid` (§8.8.3), and the
+shared `offset` cancels, that ratio is
+
+```text
+   flank_sine_ratio = sin(α₂) / sin(α₁)
+```
+
+a pure measure of how lopsided the two flanking angles are.
+
+There is one boundary that needs an **explicit guard**. The formula
+`sin(α₂) / sin(α₁)` is only well-behaved while both flanking angles stay away from
+zero. If the `g_k` flanking edge becomes **collinear with `e_mid`** (its opening
+angle `α₁` collapses to zero), then `sin(α₁) → 0` and the ratio **diverges** —
+the expression as written blows up toward `+∞` (and to NaN at exactly zero),
+not toward any finite value. So this is *not* a natural limit of the formula;
+left unguarded it produces a blow-up and a wildly mis-placed boundvert.
+
+The implementation must therefore **test the denominator (and numerator)
+explicitly**: when `sin(α₁)` or `sin(α₂)` falls below a small tolerance, do **not**
+evaluate the ratio — **set `flank_sine_ratio = 1` directly** as a deliberate
+override of the divergent expression. The design reason this override is the
+right value (rather than, say, a clamp to some large finite number) is that a
+flanking edge collinear with `e_mid` imposes **no finite travel constraint** on
+that side: with one side unconstrained there is nothing to be lopsided *against*,
+so treating the two sides as making **equal demands** on the leg is the sensible
+behaviour, and a balanced ratio of `1` introduces no bias. But it is an explicit
+guard against a divergent denominator, not a value the formula would yield on its
+own. Concretely: compute `sin(α₂) / sin(α₁)` only in the regular regime where both
+sines exceed the tolerance, and short-circuit the near-zero cases to `1`.
+
+The flank-sine ratio is consumed by the **width-reconciliation least-squares** of
+§7.6.4: a slid boundvert constrains its two flanking edges' offsets to be in this
+ratio rather than equal, so the width pass keeps the strips consistent with the
+boundvert actually sitting on `e_mid`. At a *symmetric* junction `α₁ = α₂` so the
+ratio is `1` and the constraint reduces to "equal offsets" — the same thing the
+non-slid junction would have used. The ratio only bites at an irregular junction,
+which is exactly the regime where the slide itself bites (§8.8.5). An implementor
+landing `loop_slide` at `segments = 1` must thread the flank-sine ratio into the
+width pass; otherwise the two flanking strips will not meet the slid boundvert
+flush.
+
+##### 8.8.5 The observability regime — irregular junctions only
+
+`loop_slide` is **invisible** at a symmetric junction and only changes the result
+at an **irregular** one. This follows directly from §8.8.3: the slide point is the
+average of `offset/sin(α₁)` and `offset/sin(α₂)` along `e_mid`, while the default
+meet (§7.6.2) sits on the angle bisector of `g_k` and `g_(k+1)`.
+
+- **Symmetric junction** — the two flanking beveled edges make **equal** angles
+  with the silhouette leg (`α₁ = α₂`), and the leg lies on the bisector. Then the
+  slid point and the bisector meet-point **coincide** (both land on `e_mid`, at
+  the same distance), so `loop_slide` on and off produce the identical mesh. A
+  regular fan, an axis-aligned cube corner with equal offsets, or any junction
+  whose silhouette leg already bisects its two beveled neighbours shows **no**
+  difference.
+- **Irregular junction** — the two flanking beveled edges make **unequal** angles
+  with the leg (`α₁ ≠ α₂`), so the silhouette leg is **off** the bisector. Now the
+  bisector meet-point floats off `e_mid`'s line, while the slid point stays on it:
+  the two placements **differ**, and `loop_slide` visibly pulls the boundvert back
+  onto the existing edge. The asymmetry can come from unequal incident-face angles,
+  an off-centre silhouette leg, or a non-symmetric valence-≥3 corner.
+
+So to **observe** `loop_slide` as a behaviour (not a no-op) the test fixture must
+present an **irregular junction with a single silhouette leg in one sector** — a
+corner where one unbeveled edge bends the surface and the two beveled edges
+flanking that sector arrive at unequal angles. Beveling those two flanking edges
+(leaving the silhouette leg unbeveled between them) then lands one boundvert at
+two different positions depending on the flag, which the §9 position-sensitive
+canonical form distinguishes while the topology stays identical (same V/E/F, same
+incidence — only one vertex moves). A symmetric corner, or a sector with zero or
+multiple silhouette legs, would leave `loop_slide` a no-op and make the pin
+vacuous; the contrast assertion (`loop_slide` on ≠ off on the irregular fixture)
+guards against that vacuity.
+
+##### 8.8.6 Dependency summary
+
+`loop_slide` depends **only** on the landed [P] / single-segment junction
+meet-point (§7.6.2) plus the width pass (§7.6.4) it feeds the flank-sine ratio
+into. It does **not** depend on the multi-segment vmesh fill ([V-ADJ], §8.5.5),
+nor on profile sampling ([S], §8.6): the slide moves a *boundvert* (a
+patch-boundary point), and the boundvert ring is §8.2.1-established to be
+segment-count-independent. The interaction with **miters** ([M], the DAG entry in
+§8.1; stub in §8.4) is real but layered: a
+miter reshapes specific boundverts *after* placement, so where both apply the
+slide runs first and the miter adjusts its output — but neither requires the
+other to land, and `loop_slide` is fully realisable at `segments = 1` with no
+miters. This makes [L] a sibling of [W] (§8.7.5): an offset/placement perturbation
+that the earlier blanket "blocked on the vmesh machine" annotation **over-scoped**.
+The only genuine prerequisite is the junction meet-point that is already landed.
+
 ---
 
 ## 9. Equivalence and testing
@@ -3939,6 +4191,28 @@ Strong A/B cases for the foundational case (building on
   weight-honouring invocation binding (§10's note), not on the algorithm, which is
   complete in §8.7.
 
+- **`loop_slide` (§8.8) — boundvert sliding onto a silhouette edge.** Bevel the
+  **two beveled edges flanking a single silhouette leg** at an **irregular**
+  junction (one unbeveled edge across which the surface bends, with the two
+  beveled edges arriving at unequal angles to it) and pin that `loop_slide` on
+  versus off lands the sector's boundvert at **different positions** while leaving
+  the topology identical. Like weights, the slide moves only positions (§8.8.1),
+  so the discriminating axis is the **boundvert position** under the §9
+  position-bucket canonical form; the V/E/F counts and all incidence are unchanged
+  between the two flag settings (only one vertex moves, §8.8.5). The contrast
+  (cf. the contrast-pair rule): a **`loop_slide = true`** arm against a
+  **`loop_slide = false`** arm on the *same* irregular fixture — the slide arm must
+  produce a mesh the non-slide arm does not, catching an implementation that
+  ignored the flag, and the inequality also guards against a **vacuous** pin (a
+  symmetric junction, or a sector with zero / multiple silhouette legs, leaves the
+  flag a no-op so on ≡ off, §8.8.5). Unlike weights, **this scaffold *can* run
+  against the operator slot form**: `loop_slide` is a genuine bevel BMOP slot (it
+  is the bool slot in the §10 signature), so the existing operator binding drives
+  it directly — no new binding is needed (§10's note). The fixture requirement is
+  the load-bearing part: a *regular* corner makes the pin vacuous, so the fixture
+  must present a genuinely irregular junction with exactly one silhouette leg in
+  the beveled sector.
+
 - **Foundational edge bevel: one isolated single-segment edge (§7).** Bevel a
   single manifold cube edge (`affect = EDGES`, `segments = 1`, `offset_type =
   OFFSET`, `offset` small) — e.g. `E = {0,1}`, incident to the front and bottom
@@ -4086,6 +4360,22 @@ the position buckets distinguish (§9). Until a weight-honouring driving binding
 lands, the **Per-element bevel weights** row stays 📝 (guide complete in §8.7,
 scaffold blocked on the driving FFI — *not* on any read-back, and *not* on the
 multi-segment vmesh machine, since [W] is realised at `segments = 1`, §8.7.5).
+
+**`loop_slide` needs no new binding (§8.8 / §9).** Unlike the per-element weights,
+`loop_slide` is a **real bevel BMOP slot** — the bool slot already present in the
+`bms_bevel` signature above — so the slot-form operator binding **drives it
+through** to the operator (no hard-wired gate, unlike `use_weights`). An empirical
+check confirms the slot is honoured: a slot-form bevel of an **irregular** junction
+(§8.8.5) with `loop_slide = true` and the same junction with `loop_slide = false`
+produce **different** canonical meshes (one boundvert moved), so the oracle
+distinguishes the two settings. And the *verification* side needs **no** read-back,
+because `loop_slide` is a pure **position** axis (it slides a boundvert) that the
+existing topology+position canonical form already captures (§9). So the
+`loop_slide` row is **scaffoldable today** on the existing binding: the only
+requirement is the **irregular-junction fixture** (one silhouette leg in the
+beveled sector, unequal flanking angles) that makes the slide observable rather
+than a no-op. With that fixture in hand the row lands at 🔬 (runnable self-test
+scaffold), not blocked on any FFI or the vmesh machine.
 
 ---
 
