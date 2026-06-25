@@ -1924,8 +1924,9 @@ The junction is the analogue, for *edges*, of the vertex-bevel cap (§5): just a
 a beveled vertex grows a ring of boundary verts capped by one face, a junction
 grows a ring of **boundverts** capped by one patch face. The differences are
 that the boundverts come in pairs contributed by the arriving strips (not one per
-edge), and that their positions are a *constrained meet* of the incident faces'
-offsets rather than a plain slide.
+edge), and that each boundvert's position is the *meet* of the offset lines of its
+**two flanking beveled edges** — a local pairwise 2-line solve (§7.6.2), not a
+fit over all the incident faces — rather than a plain slide.
 
 #### 7.6.1 Boundverts and their interleaving in disk order
 
@@ -1983,120 +1984,229 @@ meet-on-the-leg placement, and the irregular-junction regime where it differs
 from the §7.6.2 meet); the foundational junction (`loop_slide` off) places every
 boundvert by the meet solve of §7.6.2.
 
-#### 7.6.2 Constrained meet-point placement
+#### 7.6.2 The pairwise offset-line meet-point
 
 Each boundvert `B_k` sits in the sector between beveled edges `g_k` and
-`g_(k+1)`. Its position is where the **offset line of `g_k`'s right side** meets
-the **offset line of `g_(k+1)`'s left side**. An *offset line* is the line, in
-the plane of the face between the two edges, that runs parallel to the edge at
-the perpendicular `offset` distance — the locus of all points at that
-perpendicular offset, of which the isolated-edge case (§7.3) picks the single
-point where its strip vert slides. The boundvert is the intersection of the two adjacent
-strips' inner edges, so the two strips meet flush there instead of each ending in
-its own corner.
+`g_(k+1)`. Its position is fixed by **just those two edges** — it is where the
+**offset line of `g_k`'s right side** meets the **offset line of `g_(k+1)`'s
+left side**, computed as the 3-D intersection of two lines. It is *not* a
+fit over every face incident to `v`. Only the two flanking beveled edges (and,
+for the drop step below, the one or two faces that actually lie *inside* this
+one sector) enter the placement of `B_k`; the rest of the junction's faces are
+irrelevant to this boundvert. This locality is the whole point of the
+construction: each boundvert is placed by a small, well-conditioned 2-line
+solve, so an irregular non-planar junction stays bounded — there is no global
+system whose conditioning could blow up.
 
-**The square (exact-intersection) case.** When the two offset lines are coplanar
-and not parallel — the common case, where `g_k` and `g_(k+1)` are separated by a
-single shared face — the meet point is just their 2-line intersection. With the
-edges meeting at `v` at opening angle `θ` and equal offset `t` on both sides, the
-intersection lies along the angle bisector at distance
+An *offset line* is the line that runs parallel to its edge at the perpendicular
+`offset` distance, lying in the plane that hosts that side of the edge's strip.
+It is the locus of all points at that perpendicular offset, of which the
+isolated-edge case (§7.3) picks the single point where its strip vert slides.
+The boundvert is where the two adjacent strips' inner lines cross, so the two
+strips meet flush there instead of each ending in its own corner.
 
-```text
-   |B_k − v| = t / sin(θ/2)
-```
+##### Building the two offset lines
 
-from `v` (the standard "offset both sides of a corner by `t`, the meet is
-`t/sin(half-angle)` out along the bisector" identity). When the two offsets
-differ — which they can even at single segment, because the width-adjust pass of
-§7.6.4 may have pulled the two sides to different offsets — the meet is the
-intersection of the two distinct offset lines, no longer on the bisector but
-still the unique crossing of two lines in the shared face's plane.
+For each of the two flanking edges, build an offset line as a point-plus-direction:
 
-**The over-constrained (least-squares) case.** When `g_k` and `g_(k+1)` are
-*not* separated by a single planar face — there are unbeveled edges between them
-whose faces are non-coplanar, or the local geometry is non-planar — the two
-offset lines need not be coplanar and so need not cross at all. The meet point is
-then the point that best satisfies *all* the incident offset constraints at once:
-each face that lies in the sector contributes a constraint "stay at perpendicular
-`offset` from my bounding edge, in my plane." With three or more *non-coplanar*
-faces these offset constraints alone already give three or more rows for the
-three unknowns of a 3-D point, and they cannot all be satisfied exactly, so the
-system is **over-constrained**. The boundvert is placed at the **least-squares**
-solution — the point minimizing the sum of squared violations of those
-constraints. (The planar single-face sector above is the boundary case: two
-offset rows plus one in-plane row make it exactly square, not over-constrained —
-see the row count below.)
+- The **direction** is the edge's own direction at `v` (the strip runs parallel
+  to the edge).
+- The **base point** is `v` pushed sideways by the relevant offset, perpendicular
+  to the edge and **into the sector's face**. The sideways direction is the
+  cross product of the edge direction with a *sector normal* (so it lies in the
+  face plane and is perpendicular to the edge); the offset distance is `g_k`'s
+  right offset for the first line and `g_(k+1)`'s left offset for the second.
 
-Cast as standard linear algebra, the constraints are rows of a linear system
+The **sector normal** used to build each perpendicular depends on how the two
+beveled edges are separated. Classify each in-between unbeveled edge first: it is
+**in-plane** when the faces flanking it are coplanar (their normals parallel or
+anti-parallel within tolerance), and **out-of-plane** when they are not (an
+out-of-plane edge is a *silhouette* edge — it bends the surface, §8.8.1). Count
+the in-between edges of each kind; the counts split the sector into **three
+cases**:
 
-```text
-   A · x = c          (x is the 3-vector B_k)
-```
+1. **No edges between (`g_k` and `g_(k+1)` share one face).** Both counts are
+   zero. This is the common junction sector. The single shared face supplies the
+   sector normal. Build both offset lines in that face (using the shared face's
+   normal for both perpendiculars), then intersect them.
 
-Two *kinds* of row enter, and counting them carefully is what makes the planar
-case come out square:
+2. **In-between edges, but all of them in-plane (the out-of-plane count is
+   zero).** Because every in-between face is coplanar with its neighbours, the
+   whole sector still lies in one plane, so it is handled **exactly like case 1**:
+   take the first flanking face's normal as the single sector normal, build both
+   offset lines in that plane, and intersect them. The only difference from case 1
+   is that this sector *does* contain unbeveled legs (they are absorbed onto the
+   sector's boundvert per §7.6.1); the placement math is identical.
 
-1. **Offset rows — one per incident face.** Each face in the sector contributes
-   the scalar plane constraint "the component of `x` along this face's inward
-   perpendicular equals `v`'s component along that perpendicular plus `offset`."
-   This is a single equation in the three coordinates of `x` (a 1×3 row): it
-   pins `x` to a plane parallel to the face at perpendicular distance `offset`,
-   but leaves it free to slide *within* that plane.
-2. **An in-plane (embedding) row, when the sector is planar.** Two coplanar
-   offset rows alone give a 2×3 `A`; `AᵀA` is then 3×3 of rank 2 — singular —
-   and the offset rows describe two planes whose intersection is a whole *line*,
-   not a point. To pin the unique 2-line intersection you need a third,
-   independent scalar constraint: membership in the shared face's own plane
-   ("the component of `x` along that face's *normal* equals `v`'s component plus
-   the strip's out-of-plane rise, which is zero for a flat chamfer"). With this
-   embedding row added, the planar sector has **three** independent rows, `A` is
-   3×3, and the system is square and full-rank.
+3. **At least one out-of-plane edge between (a non-planar sector).** The two
+   flanking faces are not coplanar, so there is no single sector plane. Each
+   offset line gets its **own** local normal, taken from the corner at *its* end
+   of the sector: the first line's normal is the cross product of `g_k`'s
+   direction with the next in-between edge's direction (oriented by the face just
+   past `g_k`); the second line's normal is the cross product of `g_(k+1)`'s
+   direction with the previous in-between edge's direction (oriented by the face
+   just before `g_(k+1)`). The two offset lines are now built in two *different*
+   planes, so in general they are **skew** — they need not cross. The skew case is
+   resolved by the fallback ladder below.
 
-So in the planar (single shared face) sector the count is two offset rows plus
-one embedding row = a square `3 × 3` system whose unique solution is exactly the
-2-line intersection. In a non-planar sector the offset rows already number three
-or more (one per non-coplanar face), `A` is `m × 3` with `m ≥ 3`, and the system
-is **over-constrained** — no `x` satisfies every offset plane exactly, so we take
-the least-squares point.
+In all three cases the placement reduces to **intersecting two lines in 3-D**.
 
-The least-squares solution minimizes `‖A·x − c‖²` and comes from the **normal
-equations**
+##### Intersecting the two offset lines
 
-```text
-   Aᵀ A · x = Aᵀ c          ⇒          x = (Aᵀ A)⁻¹ Aᵀ c
-```
+Compute the closest-approach of the two offset lines. There are three outcomes,
+each with a defined result:
 
-The `3 × 3` matrix `AᵀA` is symmetric positive (semi-)definite, so the solve is
-a small symmetric system — a Cholesky/`LDLᵀ` factorization in practice. The two
-regimes unify under one solve: in the square planar case `A` is full-rank 3×3,
-the residual `‖A·x − c‖²` reaches zero, and the normal-equations solution *is*
-the exact intersection, so this formulation **subsumes** the exact-intersection
-case rather than contradicting it. An implementation can always run the
-normal-equations solve and recover the planar intersection automatically. (The
-actual numbers come out of a small dense linear-least-squares solver; an
-implementor should reproduce the normal-equations math above rather than match
-any particular library call.)
+- **Crossing (the lines meet).** The intersection point is the meet point. With
+  equal offset `t` on both sides and opening angle `θ` between the edges, this is
+  the classic corner-offset identity: the meet lies along the angle bisector at
 
-**Genuine degeneracy and the pseudo-inverse fallback.** `AᵀA` is rank-deficient
-(singular) only when the offset rows fail to span all three directions even
-after the embedding row — for example a sector whose faces are mutually parallel
-(their inward perpendiculars collinear) so that the offset planes never fix the
-along-edge coordinate, or a planar sector whose two beveled edges are themselves
-parallel so the two offset lines never cross. (Note this is *not* the benign
-planar case above, which is full-rank by construction.) In that rank-deficient
-case the constraints admit a whole line (or plane) of equally-good solutions, and
-the **pseudo-inverse** returns the **minimum-norm** point on that solution set —
-equivalently, the closest point on the solution locus to the origin of the
-coordinate frame; anchoring that frame at `v` makes it the solution point nearest
-`v`, which is the geometrically sensible choice for a meet that has no unique
-crossing.
+  ```text
+     |B_k − v| = t / sin(θ/2)
+  ```
 
-After the solve, if a boundvert would land *outside* the faces it is supposed to
-sit on (the offsets crossing past an edge, or a reflex sector folding the meet
-behind `v`), it is **dropped onto the nearest in-sector face plane** — projected
-to the closest point on a face that actually lies between the two edges — so the
-patch stays on the existing surface rather than floating off it. This projection
-is the junction analogue of the §4.1 / §7.3.1 overshoot guard.
+  out from `v`. When the two offsets differ — which they can, because the
+  width-reconciliation pass of §7.6.4 may pull the two sides to different
+  offsets — the meet is still the unique crossing of the two lines, just no
+  longer on the bisector.
+
+- **Collinear (the lines coincide).** The two offset lines lie on top of each
+  other (e.g. the two edges are nearly parallel and offset onto the same line).
+  There is no isolated crossing; pick a defined point on the line — the base
+  point of the first offset line — as the result. (This is a rare degenerate
+  recovery, not the normal path; the parallel/anti-parallel special cases below
+  usually catch this geometry first.)
+
+- **Skew (the lines do not meet, only come closest).** This is the normal
+  outcome of the non-planar sector above: the two offset lines live in two
+  non-coplanar sector corners and pass each other without crossing. The line-line
+  routine returns the **two closest points**, one on each line. Take their
+  **midpoint** as the provisional meet, then run the **face-drop** step below.
+
+##### The face-drop step (non-planar sectors only)
+
+A provisional midpoint between two skew offset lines floats in space, not on the
+surface. When the sector has out-of-plane in-between edges and both flanking
+offsets are positive, the meet is **dropped onto a face that actually lies inside
+the sector**:
+
+- Walk the sector's edges **in disk order starting from the first flanking
+  beveled edge `g_k` itself** and advancing edge by edge up to (but not
+  including) the second flanking edge `g_(k+1)`. For each edge in that walk take
+  the **face just forward of it in the disk** — the face on the side toward the
+  next edge — and project the provisional meet onto **a plane through the junction
+  vertex `v` whose normal is that face's normal**. The drop point is the closest
+  point on *that* plane to the meet (subtract from the meet its signed distance to
+  the plane, along the face normal).
+
+  The plane is anchored at **`v`, not at the face itself.** Use the junction
+  vertex as the plane's base point and the face's normal as the plane's normal —
+  do **not** use the face's own supporting plane (the plane through the face's
+  vertices / centroid). For a *non-planar* sector face the two differ: the face's
+  true plane need not pass through `v`, and dropping onto it instead of onto the
+  `v`-anchored plane displaces the boundvert by the gap between the two planes —
+  on an irregular junction that is an error of order the offset itself (it can
+  reach ~0.1 mesh unit at `offset ≈ 0.3`), out of all proportion to the small
+  in-plane correction the drop is meant to apply. The `v`-anchored plane shares
+  the face's *orientation* but is pinned to the corner the bevel is being built
+  around, which is what keeps the drop a small on-surface nudge rather than a
+  translation onto a distant parallel plane.
+
+- Accept the **first** projection (in that disk-order walk) that lands **between
+  the two edges bounding that face** at `v` — i.e. inside the angular wedge that
+  face occupies at the junction. It is **first-in-walk, not nearest**: the walk
+  order is the tie-breaker, so as soon as one face's drop is in-wedge it wins and
+  the remaining faces are not even tested; there is no "pick the closest of all
+  in-wedge faces" step. The **in-wedge test** is an angular-bounds comparison
+  oriented by the face normal: the two bounding edges are **the walk edge
+  currently being tested and the next edge after it in disk order** (the two edges
+  that share that forward face at `v`) — not two arbitrary edges of the face. Let
+  `d1` and `d2` be their directions (from `v`), and `dp` the direction from `v` to
+  the projected point. Measure
+  the swept angle from `d1` to `d2` and the swept angle from `d1` to `dp`, both as
+  *signed* sweeps in the face's winding sense — take each unsigned angle in
+  `[0, π]` and replace it by `2π −` that angle when the cross product of its two
+  directions points *against* the face normal (`cross(d1, d2)·n < 0`, and likewise
+  for `cross(d1, dp)·n`), so reflex wedges are measured correctly. The point is
+  in-wedge when the `d1→dp` sweep does not exceed the `d1→d2` sweep (within an
+  angular epsilon). That projected point becomes `B_k`.
+- When an in-between edge has been flagged as the **in-plane reference** for a
+  `loop_slide` placement (§8.8), skip any candidate face that is **coplanar with
+  that reference edge's forward face** — i.e. whose normal is parallel or
+  anti-parallel to the in-plane reference's forward-face normal (their angle near
+  `0` or near `π`, within the same small angular tolerance used elsewhere). This
+  is a coplanarity test on the *normals*, not an edge-identity test: it drops any
+  face lying in the slide's plane, so the meet is not dropped onto the very plane
+  the slide is sliding along.
+
+If no face projection lands in-wedge, the provisional midpoint stands. This drop
+keeps the patch on the existing surface instead of floating off it, and it is the
+junction analogue of the §4.1 / §7.3.1 overshoot guard — but note it operates on
+the **two-line midpoint**, never on a global least-squares solution.
+
+##### Parallel and anti-parallel special cases
+
+Before the line-line solve, two near-degenerate edge angles are handled directly,
+because two parallel edges give offset lines that never cross:
+
+- **Edges nearly parallel (angle ≈ 0 between the two edge directions).** Here the
+  two flanking edges point almost the *same* way out of `v` (note this is the
+  angle between the edge **directions**, distinct from the opening angle of the
+  crossing case). The two offset lines are then almost parallel and have no
+  well-defined crossing, so the meet is placed straight out from `v`,
+  perpendicular to both edges. Sum the two edge directions to get the common
+  direction, cross that with a sector normal to get the perpendicular, and push
+  out along it by
+
+  ```text
+     d = offset / cos(θ/2)
+  ```
+
+  where `θ` is the (small) angle between the two edge directions. As `θ → 0`,
+  `cos(θ/2) → 1`, so `d → offset`: a straight perpendicular push of one `offset`
+  out from `v`. This is a **finite** placement — it does *not* reduce to the
+  crossing case's `t / sin(θ/2)` bisector identity, which instead diverges as the
+  edges become parallel; the two formulas describe different geometries (a
+  perpendicular push here versus a bisector crossing there) and are not limits of
+  each other. The `offset` used is the **larger** of the two sides' offsets, so
+  symmetric situations elsewhere on the mesh resolve consistently regardless of
+  which edge played which role. When no single sector face is available, average
+  the normals of the sector's in-between faces (or fall back to the vertex normal)
+  to get the plane to build the perpendicular in.
+
+- **Edges nearly anti-parallel (opening angle ≈ 180°).** The two edges are nearly
+  a straight line, so the chamfer runs into a near-zero-area sliver. Place the
+  meet **on the common edge line**, slid out from `v` by the larger of the two
+  offsets (the §7.3 slide). There is no perpendicular offset to take — the meet
+  just sits along the line.
+
+##### The zero-offset overshoot guard
+
+When one of the two sides carries a **zero offset** (a degenerate or
+weight-zeroed side, §8.7), the offset line for that side passes through `v`
+itself, and the crossing with the other line can land *off the end* of the
+zero-offset edge — past one of its endpoints. Guard this: if a zero-offset
+side's edge does not actually contain the computed meet (the meet projects
+beyond an endpoint), **snap the meet to the nearer endpoint** of that edge.
+This keeps a zero-width side anchored to its own edge rather than shooting out
+along an extension of it.
+
+##### Why this is bounded where a global fit is not
+
+Every boundvert here comes from a **2-line solve over its own two flanking
+edges** plus, at most, a projection onto one in-sector face. Adding more
+incident faces to the junction does not add rows to any system — it only adds
+*more sectors*, each solved independently by the same small local computation. A
+naive alternative that placed each boundvert by least-squares against *every*
+offset-plane constraint incident to `v` would be over-constrained at an
+irregular non-planar junction (more than three non-coplanar constraints for a
+3-D point) and **ill-conditioned**: at a sufficiently irregular junction such a
+global fit can drive a boundvert far out of position (a large spurious
+out-of-plane excursion), whereas the pairwise meet keeps every boundvert near
+the surface. This blow-up is the conceptual motivation for the local
+construction, not an observed result of any §9 fixture — the global-fit
+formulation was never adopted, so there is nothing to measure it against; the
+argument stands on the constraint-counting alone. The placement is local *by
+construction*, and that locality is what makes irregular junctions behave.
 
 #### 7.6.3 The patch face and the count delta
 
@@ -2160,10 +2270,13 @@ all simultaneously equal the user spec *and* meet cleanly, so they are solved by
   **user-specified value**, so the solution stays as close as possible to the
   requested offset while still meeting cleanly.
 
-This is again a normal-equations least-squares solve (a chain gives a banded
-system; a cycle wraps the band into a cyclic one), conceptually identical to the
-meet-point least-squares of §7.6.2 but solving for *offsets* rather than a
-*point*. On a fully symmetric single-`offset` junction the spec-match residuals
+This is a normal-equations least-squares solve (a chain gives a banded
+system; a cycle wraps the band into a cyclic one). Note this is the **only**
+least-squares solve in the junction algorithm — it solves for the per-edge
+*offsets* (one scalar per beveled edge), a genuinely coupled chain/cycle problem,
+and is entirely separate from the per-boundvert *position* placement of §7.6.2,
+which is a purely **local pairwise 2-line meet** with no global system at all. On
+a fully symmetric single-`offset` junction the spec-match residuals
 are already satisfied and the width residuals are already zero, so the solve
 returns the input unchanged — which is why the foundational symmetric junction
 can skip it entirely and still match the oracle. An implementor targeting only
@@ -2258,10 +2371,9 @@ implementable depth in §8.2 / §8.3 below; the rest stay forward stubs. The
 sub-stages, in dependency order, are:
 
 - **[P] Multi-segment boundvert placement** — an *extension* of the landed
-  single-segment constrained meet-point (§7.6.2): the same per-edge offset-plane
-  least-squares, now placing the `segments ≥ 2` boundvert ring. **Not** a new
-  solver. The ring is the patch boundary everything else stands on. **Distilled
-  in §8.2.**
+  single-segment meet-point (§7.6.2): the same per-sector pairwise offset-line
+  meet, now placing the `segments ≥ 2` boundvert ring. **Not** a new solver. The
+  ring is the patch boundary everything else stands on. **Distilled in §8.2.**
 - **[S] Profile sampling** — the `profile` / `profile_type` cross-section: a
   superellipse (or custom curve) sampled at `seg + 1` even-arc-length parameters
   along each strip. Invisible at one segment. **Distilled in §8.6** (the
@@ -2337,10 +2449,10 @@ Recall the single-segment junction (§7.6.1): walking the disk of the junction
 vertex `v` and visiting its `s` beveled edges in order, there is exactly one
 **boundvert** `B_k` per angular *sector* between consecutive beveled edges
 `g_k → g_(k+1)`, giving a cycle of `s` boundverts `B_0, …, B_(s-1)`. Each `B_k`
-is placed at the **constrained meet-point** of the two flanking strips' offset
-lines — the offset-plane least-squares of §7.6.2 (the normal-equations solve
-`AᵀA·x = Aᵀc`, exact 2-line intersection in the planar single-face sector,
-least-squares minimum-norm point otherwise).
+is placed at the **pairwise meet-point** of the two flanking strips' offset
+lines — the 2-line intersection of §7.6.2 (a local solve over just that sector's
+two beveled edges; skew lines resolve to their closest-points midpoint dropped
+onto an in-sector face, never a global fit over all incident faces).
 
 For `segments ≥ 2`, **none of that changes**:
 
@@ -2349,7 +2461,7 @@ For `segments ≥ 2`, **none of that changes**:
   do **not** add boundverts. A higher endpoint valence still only adds absorbed
   unbeveled legs inside a sector (§7.6.5), never new ring corners.
 - **Each boundvert's *position* is still the §7.6.2 meet-point.** The boundvert
-  is the intersection (or least-squares meet) of the same per-edge offset planes,
+  is the pairwise offset-line meet of the same two flanking beveled edges,
   computed from the *original* incident-face geometry and the (reconciled, §7.6.4)
   per-edge offsets. The number of segments is not an input to the meet solve.
 - **The ring *order* (the cyclic `B_0 … B_(s-1)`) is still disk order.** The
@@ -2994,7 +3106,7 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   edges meeting at a vertex).** The **isolated single-edge** edge bevel (§7) and
   the **single-segment** multi-edge junction (§7.6) are now documented to
   implementable depth: boundvert interleaving in disk order (§7.6.1), the
-  constrained least-squares meet-point (§7.6.2), the single flat patch face and
+  pairwise offset-line meet-point (§7.6.2), the single flat patch face and
   its count delta (§7.6.3), the width-reconciliation least-squares (§7.6.4), and
   the endpoint-valence interaction (§7.6.5). What remains deferred is the
   *general* **multi-segment** junction beyond the forced cube-corner fills now
