@@ -2240,21 +2240,25 @@ verts and faces blending the rounded profile strips arriving along each beveled
 edge. The single-segment patch is the `seg == 1` degenerate of this machine.
 
 That machine, its distill-vs-crate decisions, and the order its sub-stages must
-be implemented in are **decomposed** — not yet distilled — in the parity
-dashboard's prerequisite file (the dependency DAG and per-stage testing-tier
-analysis live there, since they are tracking concerns rather than algorithm
-prose). The sub-stages, in dependency order, are:
+be implemented in are **decomposed** in the parity dashboard's prerequisite file
+(the dependency DAG and per-stage testing-tier analysis live there, since they
+are tracking concerns rather than algorithm prose). The first cycle of that DAG —
+**[P]** placement and the **[V-CUT]** cutoff fill — is now distilled to
+implementable depth in §8.2 / §8.3 below; the rest stay forward stubs. The
+sub-stages, in dependency order, are:
 
 - **[P] Multi-segment boundvert placement** — an *extension* of the landed
   single-segment constrained meet-point (§7.6.2): the same per-edge offset-plane
   least-squares, now placing the `segments ≥ 2` boundvert ring. **Not** a new
-  solver. The ring is the patch boundary everything else stands on.
+  solver. The ring is the patch boundary everything else stands on. **Distilled
+  in §8.2.**
 - **[S] Profile sampling** — the `profile` / `profile_type` cross-section: a
   closed-form superellipse (or custom curve) evaluated at `seg + 1`
   even-spaced parameters along each strip. Invisible at one segment.
 - **[V-ADJ] / [V-CUT] vmesh fill (`vmesh_method`)** — tile the patch interior:
   `ADJ` is the default subdivided adjacency grid; `CUTOFF` is a flat cut across
-  the junction. Both build on [P]; [V-ADJ] also consumes [S].
+  the junction. Both build on [P]; [V-ADJ] also consumes [S]. **[V-CUT] distilled
+  in §8.3; [V-ADJ] remains a stub.**
 - **[M] Miters (`miter_outer` / `miter_inner` / `spread`)** — reshape the
   boundverts and patch at reflex / non-reflex junctions (`SHARP` / `PATCH` /
   `ARC`). Reuses the [P] meet-point; reshapes the [V-\*] fill.
@@ -2278,6 +2282,274 @@ new-face material assignment), and `harden_normals` / `face_strength_mode`
 their own and are not blocked on the patch machine. A pragmatic first cycle is
 **[P] + [V-CUT]** (placement plus the simpler cutoff fill, often canonical →
 strict A/B) before the harder adjacency-grid relaxation and profile sampling.
+
+The next two subsections distil that first cycle — **[P] multi-segment
+boundvert placement** (§8.2) and **[V-CUT] cutoff fill** (§8.3) — to
+implementable depth. The remaining sub-stages ([S], [V-ADJ], [M], [L], [W],
+[F]) stay forward stubs in the bullet list (§8.4).
+
+### 8.2 [P] Multi-segment boundvert placement
+
+The first thing to settle for `segments ≥ 2` is **where the boundverts sit** —
+the ring of points that forms the *boundary* of the corner patch. The headline
+result is that **the boundvert ring does not move when `segments` changes**: a
+multi-segment junction places the **same** boundverts, by the **same** solve, as
+the single-segment junction of §7.6. The segment count drives everything
+*downstream* of the ring (the profile cross-section, the interior fill), never
+the ring itself.
+
+#### 8.2.1 The ring is the §7.6 ring, unchanged
+
+Recall the single-segment junction (§7.6.1): walking the disk of the junction
+vertex `v` and visiting its `s` beveled edges in order, there is exactly one
+**boundvert** `B_k` per angular *sector* between consecutive beveled edges
+`g_k → g_(k+1)`, giving a cycle of `s` boundverts `B_0, …, B_(s-1)`. Each `B_k`
+is placed at the **constrained meet-point** of the two flanking strips' offset
+lines — the offset-plane least-squares of §7.6.2 (the normal-equations solve
+`AᵀA·x = Aᵀc`, exact 2-line intersection in the planar single-face sector,
+least-squares minimum-norm point otherwise).
+
+For `segments ≥ 2`, **none of that changes**:
+
+- **The boundvert *count* is still `s`** — one per sector, exactly as §7.6.1.
+  Multiple segments subdivide the *strip cross-section between* boundverts; they
+  do **not** add boundverts. A higher endpoint valence still only adds absorbed
+  unbeveled legs inside a sector (§7.6.5), never new ring corners.
+- **Each boundvert's *position* is still the §7.6.2 meet-point.** The boundvert
+  is the intersection (or least-squares meet) of the same per-edge offset planes,
+  computed from the *original* incident-face geometry and the (reconciled, §7.6.4)
+  per-edge offsets. The number of segments is not an input to the meet solve.
+- **The ring *order* (the cyclic `B_0 … B_(s-1)`) is still disk order.** The
+  patch boundary loop visits the boundverts in the same sector order.
+
+So an implementor who has §7.6.2's `solve_meet_point` already has [P]: place the
+ring exactly as for one segment, ignoring `segments` at this stage. The
+multi-segment work is entirely the *fill* (§8.3 / the [V-ADJ] stub) that spans
+this ring.
+
+#### 8.2.2 What `segments ≥ 2` *does* introduce: the per-boundvert profile chain
+
+The one new structure attached to each boundvert at `segments ≥ 2` is its
+**profile chain** — a sequence of `segments + 1` sampled points running along
+the strip cross-section that arrives at that boundvert. The chain's two ends are
+pinned to the ring: sample `0` is the boundvert `B_k` itself, and sample
+`segments` is the next boundvert `B_(k+1)` (the chain spans the patch-boundary
+edge between two consecutive boundverts). The `segments − 1` interior samples lie
+*between* them on the profile curve (a straight chord at the degenerate
+`segments = 1`, where the chain is just the two endpoints and the "fillet" is
+flat).
+
+```
+   one sector's patch-boundary edge at segments = 3 (4 samples):
+
+      B_k = P0 ---- P1 ---- P2 ---- P3 = B_(k+1)
+            \________ profile chain of B_k ________/
+
+      P0, P3 are ring boundverts (shared with neighbours);
+      P1, P2 are new interior strip verts on the cross-section.
+```
+
+The *placement* of the interior samples `P1 … P(segments−1)` is the [S] profile
+stage (the superellipse / custom-curve evaluation), deferred. For [P] the only
+commitments are structural and segment-count-driven, not shape-driven:
+
+- each sector owns a chain of `segments + 1` points indexed `0 … segments`;
+- index `0` and index `segments` are the two ring boundverts (shared with the
+  neighbouring sectors' chains at those indices);
+- the chain endpoints are *exactly* the §7.6.2 ring positions, so the boundary
+  the fill spans is fully determined by [P] alone, independent of how [S] later
+  spaces the interior.
+
+This separation — ring from [P], interior spacing from [S] — is what lets the
+**cutoff fill (§8.3) be implemented before [S]**: cutoff does not need the
+interior samples spaced on any particular curve, only the ring positions and the
+chain *count*, both of which [P] fixes. (For the default superellipse profile
+the interior samples do lie on an arc; cutoff simply spans whatever chain it is
+handed.)
+
+#### 8.2.3 The even/odd central-vertex parity (a [P]-adjacent note)
+
+§4.2 flagged that multi-segment **vertex** bevel introduces a central cap vertex
+at the corner when `segments` is even, and straddles the corner without one when
+odd. The same parity governs the junction patch's *interior* (it controls
+whether the adjacency grid has a centre vertex), but it is an interior-fill
+concern, not a ring concern: the **boundvert ring is parity-independent**, always
+`s` verts. Cutoff (§8.3) sidesteps the parity question entirely by replacing the
+graded interior with flat cut faces and a bottom ring or, when it collapses, a
+single apex (§8.3.2 / §8.3.4), so [P] + [V-CUT] never needs the central-vertex
+parity logic; it surfaces only with the [V-ADJ] adjacency grid.
+
+### 8.3 [V-CUT] Cutoff vmesh fill (`vmesh_method == CUTOFF`)
+
+`vmesh_method` chooses how the multi-segment corner patch is *filled* once [P]
+has placed the boundvert ring (§8.2). The default `ADJ` tiles the corner with a
+rounded subdivided grid blending the arriving profile strips (the [V-ADJ] stub).
+`CUTOFF` is the alternative: instead of rounding the corner, it **slices it off
+with a flat cut**, producing a small set of flat polygons whose interior is
+combinatorially simple — and, in the common 3-way case, *forced*, which is what
+makes it strictly A/B-comparable.
+
+The mental model: imagine the rounded `ADJ` corner as a dome over the ring; the
+cutoff replaces the dome with a set of flat faces that fold down from the ring to
+a lower **bottom ring** of corner verts, like chamfering the dome flat. Each
+sector contributes one flat "cut" face spanning its profile chain; the bottom
+ring of corner verts is closed off by one bottom face.
+
+#### 8.3.1 The two vertex families
+
+Cutoff introduces exactly one new family of verts beyond the ring + profile
+samples of [P] / [S]:
+
+1. **Ring + profile-chain verts** (from [P] / [S]). The `s` boundverts and the
+   `segments − 1` interior strip verts per sector — i.e. each sector's chain
+   `P_0 … P_segments` (§8.2.2). These already exist before cutoff runs; cutoff
+   consumes them as the *top* edge of its cut faces.
+2. **Bottom corner verts** (new in cutoff). One **corner vert** `C_k` per
+   boundvert `B_k`, placed *below* the ring. `C_k` sits at `B_k` pushed along a
+   **down direction** by a height derived from the local profile (§8.3.3). These
+   corner verts form the **bottom ring** the cut faces fold down to.
+
+There is no graded interior grid: between the top profile chains and the bottom
+ring there is nothing but the flat cut faces themselves.
+
+#### 8.3.2 The faces: one cut face per sector, plus one bottom face
+
+Cutoff builds two kinds of face:
+
+- **Cut face — one per sector (per boundvert `B_k`).** A flat polygon whose
+  boundary is, in order: the **first corner vert** `C_k` (under `B_k`), then the
+  whole profile chain of that sector `P_0, P_1, …, P_segments` (running from
+  `B_k` across to `B_(k+1)`), then the **second corner vert** `C_(k+1)` (under
+  `B_(k+1)`), closing back to `C_k`. So a cut face has `segments + 3` corners:
+  the `segments + 1` chain points plus the two bottom corner verts. It is the
+  flat "fold-down" face for that sector's strip.
+
+  ```
+     one cut face, segments = 2 (chain P0,P1,P2 ; corners C_k, C_(k+1)):
+
+        P0 ------ P1 ------ P2          (top: the sector's profile chain,
+        |                    |           P0 = B_k, P2 = B_(k+1))
+        |                    |
+        C_k ---------------- C_(k+1)    (bottom: the two corner verts)
+
+     boundary walk: C_k → P0 → P1 → P2 → C_(k+1) → back to C_k
+     (segments + 3 = 5 corners)
+  ```
+
+  Consecutive sectors **share** a corner vert: sector `k`'s second corner
+  `C_(k+1)` is sector `k+1`'s first corner. So `s` cut faces use `s` corner verts
+  in total, one per boundvert, arranged in a bottom ring matching the boundvert
+  ring's order.
+
+- **Bottom face — one, over the corner ring.** A single n-gon whose boundary is
+  the cycle of all `s` corner verts `C_0, C_1, …, C_(s-1)` in ring order. This is
+  the flat polygon "across the junction" that closes the cut from below — the cap
+  of the chamfered-off corner.
+
+The cut faces are wound so each shares its top chain edges with the arriving
+strip faces (radial count 2, the manifold join of §5.1 / §7.6.3), and the bottom
+face is wound opposite the cut faces along each shared corner-ring edge, exactly
+the share-don't-duplicate discipline used for the single-segment patch (§7.6.3).
+No edge is minted twice; the cut faces adopt the profile-chain edges already
+built by the strips, and the bottom face adopts the corner-ring edges built by
+the cut faces.
+
+#### 8.3.3 Placing the corner verts (the "down" push)
+
+Each corner vert `C_k` is `B_k` moved along a **down direction** by a **height**:
+
+- **Down direction.** The two profile strips meeting at `B_k` (the sector before
+  it and the sector after it) each lie in a plane; their two plane normals span
+  the local corner. The down direction is the **cross product of those two
+  adjacent profile-plane normals** — the line along which both strips fold — sign-
+  flipped if necessary so it points *into* the solid (away from the junction
+  vertex's outward normal), i.e. downward into the corner rather than out of it.
+- **Height.** The push distance is the **average of the two adjacent profiles'
+  heights**, each scaled by `1/√2`. A profile's "height" here is the straight-line
+  span of its cross-section — the distance between the two opposite corners of the
+  profile's bounding cell (the `(0,0)` and `(1,1)` corners of the unit profile
+  cell mapped into 3-D). The `1/√2` is the half-diagonal-to-side factor that turns
+  that corner-to-corner span into the perpendicular drop of a flat cut. For the
+  default symmetric superellipse profile the two adjacent heights are equal, so
+  the push is simply `height/√2`.
+
+```text
+   C_k = B_k + down_dir_k · ((h_before/√2 + h_after/√2) / 2)
+
+   down_dir_k = normalize(profile_plane_normal(sector_before)
+                          × profile_plane_normal(sector_after))
+                flipped to point into the corner (dot with v's outward
+                normal < 0)
+   h_before, h_after = the corner-to-corner heights of the two profiles
+                       adjacent to B_k
+```
+
+An implementor targeting only the default-profile symmetric junction can read
+the per-boundvert profile height off the [S] sampling (or, for the flat default
+chamfer where the profile is a straight chord, off the chord length); the down
+push then lands every corner vert at a consistent depth below the ring.
+
+#### 8.3.4 The 3-way collapse: when the bottom face vanishes
+
+For a **3-way junction** (`s == 3`, the cube-corner case) the three corner verts
+frequently land at the **same point** — the cut faces fold all the way down to a
+single apex. When that happens (the three corner positions coincide within
+tolerance) cutoff **omits the bottom face** and welds the three corner verts into
+one shared vert: all three cut faces then meet at that single apex, producing a
+clean three-sided pyramidal cut with no degenerate zero-area bottom triangle.
+
+This collapse is a **3-way-only** special case — with four or more sectors the
+corner verts generally do *not* all coincide, so the bottom face is built. The
+collapse test is purely geometric (do the corner verts share a location), so for
+a given fixture and offset it is **deterministic**: either all three coincide
+(one apex, no bottom face) or they do not (three corner verts, one bottom
+triangle). This determinism is exactly what makes the 3-way cutoff
+**combinatorially forced** (§8.3.5).
+
+#### 8.3.5 When cutoff is combinatorially canonical (strict A/B) — and when it isn't
+
+The cutoff interior is far simpler than the adjacency grid, and in the common
+cases it is **fully forced** — there is no implementation freedom in the
+connectivity, so two correct cutoff fills are **isomorphic**, not merely
+both-valid. This is the regime where strict full-canonical A/B holds (as opposed
+to the invariant-only comparison the [V-ADJ] grid needs):
+
+- **3-way junction, collapsed (one apex).** `s == 3` with the corner verts
+  coinciding: three cut faces meeting at a single apex vert, no bottom face. The
+  connectivity is completely determined — `s` cut faces of `segments + 2` corners
+  each (the two distinct bottom corners `C_k ≠ C_(k+1)` of the uncollapsed case
+  §8.3.2 degenerate to the one shared apex, so each face loop lists the apex
+  exactly once: `apex → P_0 … P_segments → apex`), sharing one apex. Forced ⇒
+  strict A/B.
+- **`s`-way junction, uncollapsed (bottom face present).** Each sector gets one
+  cut face; the corner ring is closed by one bottom n-gon. The connectivity is
+  again fully determined by `s` and `segments` (no interior triangulation
+  choice — the cut faces and the single bottom face are n-gons, not triangulated
+  grids). Forced ⇒ strict A/B, *provided* the comparison tolerates the n-gon
+  bottom face as a single face rather than expecting a particular triangulation.
+
+Where cutoff is **not** strictly canonical:
+
+- **Non-sharp miters combined with cutoff.** Cutoff is only well-defined with the
+  default sharp outer miter; combining it with `PATCH` / `ARC` miters is not a
+  supported combination (the down-direction derivation degenerates at miter
+  profiles). A scaffold must keep `miter_outer == SHARP` (the default).
+- **Custom profiles whose interior sampling is non-unique.** With a custom
+  profile the interior strip-vert spacing is an [S] concern; cutoff inherits
+  whatever chain [S] produced, so any [S] non-determinism propagates. The default
+  superellipse profile samples deterministically, so the default-profile cutoff
+  is forced.
+
+For the first cycle ([P] + [V-CUT]) the strict-A/B driver is the **3-way cube
+corner at the default profile** — pinned by the A/B scaffold
+`bevel_edge_multisegment_cutoff_three_edge_junction_cube_corner` (with its
+contrast `bevel_edge_multisegment_cutoff_differs_from_adj_three_edge_junction_cube_corner`):
+`s == 3`, default superellipse, sharp miter, so the interior is forced and the
+*full* canonical form (topology + position) pins it against the `bms_bevel`
+oracle — no boundary-ring-only or invariant-only comparison is needed at this
+case.
+
+### 8.4 Remaining forward stubs
 
 - **Edge bevel — multi-edge junction (`affect == EDGES`, two or more beveled
   edges meeting at a vertex).** The **isolated single-edge** edge bevel (§7) and
