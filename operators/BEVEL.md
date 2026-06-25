@@ -2050,13 +2050,23 @@ guard** and is what keeps an oblique or short-leg terminal from blowing up.
 The terminal leg meet is an **offset-line meet**, so the per-mode behaviours track
 §7.6.2 / §8.8 rather than §7.3's "rescale the perpendicular slide":
 
-- **`loop_slide`** does **not** change the terminal strip verts. The slide of §8.8
-  fires only in a *junction sector* that has exactly one silhouette leg between two
-  *beveled* edges; a terminal has only one beveled edge, so there is no flanked
-  sector to slide and the terminal strip verts are placed by the plain leg meet
-  whether `loop_slide` is on or off. (This is why the irregular-apex repros show
-  the terminal verts *unchanged* between `loop_slide` on and off, even as a
-  junction boundvert moves.)
+- **`loop_slide`** does **not** change the terminal strip verts — but *because the
+  §7.5.1 leg meet already anchors them to the legs* (on the leg line at a planar
+  terminal, on the §7.5.1 skew-midpoint at a non-planar one), not because the slide
+  is absent.
+  This is the unconditional **case B** of the firing condition (§8.8.2.2): a
+  terminal has only one beveled edge, so there is no two-strip meet-point for the
+  flag to toggle between, and each strip vert is placed on its immediately-adjacent
+  leg by the §7.5.1 meet in **both** `loop_slide` states. Concretely, the terminal
+  strip verts are *identical* between `loop_slide` on and off (the irregular-apex
+  repros confirm this, even as a true junction boundvert moves). **Caution for a
+  unified implementation:** do **not** decide a terminal strip vert's on-leg
+  landing by asking the case-(A) junction question ("`loop_slide` on *and* flanked
+  by two beveled edges *and* exactly one silhouette leg?"). That question answers
+  *no* at a terminal (one beveled edge, not two) and would drop the strip vert back
+  onto the §7.3 perpendicular slide §7.5.1 replaced (a terminal has no §7.6.2
+  two-beveled meet-point to fall to). Terminal strip verts always take the
+  §7.5.1 leg meet, regardless of the flag — see §8.8.2.2.
 - **`PERCENT` / `ABSOLUTE`** drop the angle solve entirely at the terminal: the
   strip vert is placed by sliding a fixed distance **along the leg** (a fraction of
   the leg's length for `PERCENT`, the raw offset for `ABSOLUTE`), because those
@@ -4102,19 +4112,48 @@ lines decide it should be.
 to land **on an unbeveled leg's line** rather than at the two-strip meet-point,
 so the bevel stays attached to that existing edge's direction.
 
-##### 8.8.2 The firing condition — exactly one silhouette leg, and "good"
+##### 8.8.2 The firing condition — which boundverts land on a leg
 
-Classify each unbeveled leg in a sector as **in-plane** or **silhouette**:
+This is the section to widen if a `loop_slide` implementation **under-fires** —
+i.e. it slides fewer boundverts than BMesh and leaves the rest at the §7.6.2
+meet-point. There are **two** distinct situations in which a boundvert lands *on*
+an adjacent unbeveled leg, and a correct implementation must fire **both**:
 
-- **In-plane.** The leg's two flanking faces are (near-)coplanar — the surface
-  does **not** bend across the leg. Numerically: the dot of the two face normals
-  is within tolerance of `+1` or `−1`. An in-plane leg is geometrically inert; the
-  surface runs flat through it.
-- **Silhouette (not-in-plane).** The leg's two flanking faces are **not**
-  coplanar — the surface bends across the leg, so the leg is part of the model's
-  silhouette. This is the kind of edge `loop_slide` wants to follow.
+- **(A) Junction sectors** — a sector flanked by **two** beveled edges, with a
+  qualifying unbeveled leg between them. This is the `loop_slide`-**gated** case
+  and the one §8.8.1 set up. It fires **once per qualifying sector**, so a
+  junction with several qualifying sectors slides **several** boundverts, not one
+  (§8.8.2.1).
+- **(B) Terminal-edge strip verts** — a vertex where only **one** beveled edge
+  arrives (valence ≥ 3). Each of the two strip verts flanking that beveled edge
+  lands on its single immediately-adjacent leg **unconditionally** — independent of
+  the `loop_slide` flag (§8.8.2.2).
 
-`loop_slide` fires for sector `k` **only when both** of these hold:
+The under-fire bug has two failure modes that map onto these two cases: rejecting a
+qualifying *junction* sector that should slide (A), and never sliding the
+*terminal* strip verts at all because they are routed through the case-(A) gate and
+fall through to the meet-point (B). Both are addressed below.
+
+**Leg classification (used by case A).** Classify each unbeveled leg in a sector as
+**in-plane** or **silhouette**:
+
+- **In-plane.** The leg has **both** flanking faces and they are (near-)coplanar —
+  the surface does **not** bend across the leg. Numerically: the dot of the two
+  face normals is within a **tight** tolerance of `+1` or `−1` (essentially exact
+  coplanarity — on the order of `1e-4` on the dot, *not* a loose
+  several-degree band; a leg whose faces visibly bend is silhouette, not
+  in-plane). An in-plane leg is geometrically inert; the surface runs flat through
+  it.
+- **Silhouette (not-in-plane).** The leg's two flanking faces are **not** coplanar
+  (the surface bends across the leg), **or** the leg is missing a flanking face (a
+  boundary/wire leg). Either way it is part of the model's silhouette — the kind of
+  edge `loop_slide` wants to follow. Note the boundary-leg case: an unbeveled leg
+  with only one incident face counts as silhouette, not in-plane.
+
+###### 8.8.2.1 Case A — junction-sector firing (`loop_slide`-gated)
+
+For a sector `k` flanked by beveled edges `g_k` and `g_(k+1)`, `loop_slide` fires
+**only when both** of these hold:
 
 1. **Exactly one** leg of the relevant kind sits in the sector. Specifically: if
    the sector has **any** silhouette legs, there must be **exactly one** silhouette
@@ -4128,16 +4167,89 @@ Classify each unbeveled leg in a sector as **in-plane** or **silhouette**:
 2. **The slide "looks good"** — placing the boundvert on the chosen leg must not
    produce a reflex (folded-back) corner on *either* flanking side. Formally, the
    slide is accepted only if **both** sub-meets succeed: the meet of `g_k` against
-   the leg, *and* the meet of the leg against `g_(k+1)`, each viewed from the
-   junction's normal side, must give a forward (non-reflex, non-degenerate)
-   angle. If either side would fold back, the slide is rejected and the sector
-   keeps the §7.6.2 meet-point. (This is the "good offset on edge" guard: a slide
-   that would crease the surface backward is worse than the plain meet, so it is
-   refused.)
+   the leg, *and* the meet of the leg against `g_(k+1)`. Each sub-meet measures the
+   opening angle between the two **un-projected unit edge directions from `v`** (in
+   `[0, π]`) and rejects it when it is **degenerate at *either* end** — within a
+   small band (~`0.1` rad) of `0` *or* of `π` — or **reflex**. If either side
+   fails, the slide is rejected and the sector keeps the §7.6.2 meet-point.
+
+   **The forward/reflex test is taken in the genuine junction *vertex-normal*
+   frame, never a face-plane frame.** Reflex means the swept angle from the first
+   edge to the second, viewed from the **junction vertex normal** (the average of
+   the faces incident to `v`, vertex-normal fallback if degenerate — the same
+   normal §8.8.3/§7.5.1 use), exceeds `π`: i.e. `cross(dir_first, dir_second) · n_v
+   < 0`. **Do not** substitute a single sector face's plane normal (or a normal
+   obtained by first flattening the two edges into a working plane) for `n_v`. On
+   an *irregular, non-planar* junction a sector's flanking faces tilt away from the
+   true corner normal, so a face-plane reflex test flips sign on exactly the
+   off-plane sectors and **wrongly rejects** them — this is the textbook
+   "rejects-too-much" under-fire: a junction with two qualifying single-silhouette
+   sectors slides only the one whose face happens to align with the frame, leaving
+   the other at the meet-point. Both sectors must slide. Use `n_v`, the genuine 3D
+   vertex normal, for the sign; use it for the sign **only** (the placement
+   distance is the un-projected `offset / sin α` of §8.8.3, not anything read off a
+   tilted frame).
 
 If both conditions hold, the chosen unbeveled leg — call it `e_mid` — becomes the
 **slide target** and `B_k` is placed by the rule of §8.8.3 below. Otherwise `B_k`
 is placed exactly as §7.6.2 specifies.
+
+###### 8.8.2.2 Case B — terminal-edge strip verts (unconditional, *not* `loop_slide`-gated)
+
+At a **terminal** vertex — exactly **one** beveled edge `E` arrives, valence
+`n ≥ 3` — there is no second beveled edge and therefore **no two-strip meet-point**
+for `loop_slide` to toggle away from. The two strip verts flanking `E` are *already*
+anchored to the two legs immediately adjacent to `E` (the leg before `E` and the
+leg after `E` in disk order) by the §7.5.1 leg meet, and they land in the **same
+place whether `loop_slide` is on or off**. Each strip vert is the offset-line meet
+of `E` (carrying the bevel offset) against its adjacent leg taken at **offset 0**.
+Because the leg has zero offset its offset line passes through `v` and *is* the
+leg's own line, so the leg-relative landing depends on whether the terminal is
+planar:
+
+- **Planar terminal** — leg line and `E`'s offset line are coplanar and cross, so
+  the meet lands **exactly on the leg's line** (the symmetric cube terminal of §7.4).
+- **Non-planar terminal** — the two lines are **skew** (§7.5.1), so the meet is the
+  **midpoint of their two closest-approach points**: anchored to the leg by the
+  along-leg span clamp (§7.5.2) but sitting **off the leg line by half the
+  closest-approach gap** (no perpendicular projection is applied).
+
+The load-bearing property is **not** an "always on the leg line" guarantee — a
+correct non-planar terminal is itself off the leg line — but that the placement is
+`loop_slide`-**independent**: identical with the flag on or off in **both** cases.
+There is no silhouette/in-plane selection and no "exactly one leg" count here: each
+strip vert pairs with its **single immediately-adjacent** leg, irrespective of how
+many other legs the terminal has or whether those legs bend the surface.
+
+This is the load-bearing distinction for fixing an under-fire:
+
+- **Case A is optional and gated** (`loop_slide` on, single qualifying leg, good
+  guard) because there *is* an alternative placement — the §7.6.2 two-beveled-edge
+  meet-point — that `loop_slide` chooses between.
+- **Case B is unconditional** because at a single-beveled-edge terminal the §7.5.1
+  leg meet is the *only* sensible placement; there is no two-beveled meet to choose
+  it against. An implementation that routes terminal strip verts through the
+  case-(A) gate — "is `loop_slide` on **and** is this sector flanked by two beveled
+  edges **and** does it hold exactly one silhouette leg?" — answers *no* (a
+  terminal has one beveled edge, not two) and wrongly drops the strip verts back
+  onto the §7.3 perpendicular-in-face slide that §7.5.1 replaced. (A one-beveled-edge
+  terminal has no §7.6.2 two-beveled meet-point to fall to, so the wrong fallback is
+  not a junction meet-point but the §7.3 default the leg meet was introduced to
+  correct.) The terminal strip verts must instead **always** be placed by the
+  §7.5.1 leg meet, in both `loop_slide` states.
+
+So the firing predicate an implementation needs is the **union**: fire case A on
+every qualifying junction sector (per §8.8.2.1, in the vertex-normal frame), and
+fire case B on every valence-≥3 terminal's two beveled-edge-flanking strip verts
+(per §7.5.1), unconditionally. The valence-2 terminal is the lone exception that
+does *not* meet a leg — it uses the §7.3 perpendicular-in-face placement (one
+adjacent face, no second leg to meet; the valence-2 terminal is otherwise
+undocumented) — and is likewise `loop_slide`-independent.
+
+The far legs of a valence-≥4 terminal (legs **not** immediately adjacent to `E`)
+also land on their own legs, by a fixed slide of the bevel amount along each (the
+§7.5 "on-edge vert" slide); they too are `loop_slide`-independent. Only the apex of
+a true multi-beveled-edge junction (case A) is ever toggled by the flag.
 
 ##### 8.8.3 The slide placement — meet on the leg's line, then average
 
@@ -4168,6 +4280,51 @@ The two sub-meets differ only because the two flanking beveled edges may make
 different angles with `e_mid` (an **irregular** junction); their average is the
 single compromise point on the leg.
 
+**The on-the-line property is by construction, not by luck — build each sub-meet
+as a point parametrised along the leg, never as a 3D line intersection.** This is
+the load-bearing detail of the whole slide, and the one most easily lost. Each
+sub-meet is
+
+```text
+   m₁ = v + (offset / sin α₁) · d_leg
+   m₂ = v + (offset / sin α₂) · d_leg
+```
+
+where `d_leg` is the **un-projected unit direction of `e_mid` from `v`** —
+literally `normalize(P(far_endpoint_of_e_mid) − P(v))`, the leg's own 3D
+direction, with **no projection into any face plane or junction-normal plane
+anywhere in the formula**. Because both `m₁` and `m₂` are `v` plus a scalar times
+*this same un-projected `d_leg`*, they lie on `e_mid`'s 3D line **exactly**, to
+floating-point round-off — and so does their midpoint `B_k`. There is no separate
+"project the result back onto the leg" step because there is nothing to project:
+the point is generated on the line in the first place.
+
+Two ways an implementation drifts the slid boundvert **off** the leg's line (the
+divergence to guard against — any non-zero perpendicular distance from `e_mid`'s
+line is a bug, not a tolerance artefact):
+
+- **Computing the sub-meet as a 3D line–line intersection** (intersect `g_k`'s
+  perpendicular offset line with `e_mid`'s line, take the crossing point). In 3D
+  those two lines are generally **skew** at an irregular junction, so there is no
+  true crossing; a "nearest point between the lines" or a planar-intersection
+  fallback then lands `m₁` slightly *off* `e_mid`. Use the parametric `v + t·d_leg`
+  form above instead — it cannot leave the line.
+- **Reading `sin α` or `d_leg` off a tilted working frame.** The angle `α₁`/`α₂`
+  is the genuine 3D angle between the two **un-projected** incident-edge unit
+  directions (`d_leg` and the beveled edge's own direction from `v`), and `d_leg`
+  in the slide formula must be that same un-projected vector. If the construction
+  first flattens both edges into the junction's average-normal plane (a habit
+  carried over from the perpendicular-in-face slide of §7.3 / §7.5.1) and then
+  slides along the **projected** leg direction, the result is offset out of
+  `e_mid`'s plane by the tilt between the leg and that working plane — a small but
+  real off-line displacement that grows with how non-planar the junction is. The
+  leg slide shares **none** of §7.3's face-plane machinery: §7.3 deliberately
+  slides *within* a face plane, whereas the leg slide deliberately slides *along
+  the edge itself*, so a projection that is correct for §7.3 is exactly the wrong
+  move here. The normal side is consulted **only** to classify the angle as
+  forward vs. reflex in the §8.8.2 "good" guard; it never enters the position of
+  `m₁`, `m₂`, or `B_k`.
+
 Irregular junction: `g_k` makes a *shallow* angle `α₁` above `e_mid` while
 `g_(k+1)` makes a *steep* angle `α₂` below it (`α₁ ≠ α₂`). The two legs are
 visibly unequal — `g_k` lies nearly flat against `e_mid`, `g_(k+1)` drops away
@@ -4180,8 +4337,8 @@ pushes the §7.6.2 meet `M` off the leg, while the slid `B_k` stays on it:
 
          g_k  (shallow, small α₁)
            \___                         loop_slide ON: B_k slides onto e_mid:
-   v *--------\------------- e_mid         m₁ = offset/sin(α₁) along e_mid
-        \      ·  B_k(slid), on e_mid     m₂ = offset/sin(α₂) along e_mid
+   v *--------\------·-------- e_mid       m₁ = offset/sin(α₁) along e_mid
+        \             B_k(slid), on e_mid m₂ = offset/sin(α₂) along e_mid
          \                                B_k = (m₁+m₂)/2, ON the e_mid line
           \   · M  ← §7.6.2 meet,
            \         off e_mid's line   loop_slide OFF: B_k at the two-strip
@@ -4219,7 +4376,15 @@ shared `offset` cancels, that ratio is
    flank_sine_ratio = sin(α₂) / sin(α₁)
 ```
 
-a pure measure of how lopsided the two flanking angles are.
+a pure measure of how lopsided the two flanking angles are. The `α₁` and `α₂`
+here are the **same un-projected 3D angles** that place `m₁` and `m₂` in §8.8.3 —
+the genuine angles between each beveled edge's own direction from `v` and the
+leg's un-projected direction `d_leg`. So a slide that mis-reads those angles off a
+tilted working frame corrupts **both** the slid boundvert's position (§8.8.3) and
+this ratio, and the corrupted ratio then perturbs the adjacent boundverts when the
+§7.6.4 width pass redistributes the flanking offsets: the off-leg slide point and
+the small drift of its neighbours are **one** root cause, not two, and fixing the
+§8.8.3 construction fixes both.
 
 There is one boundary that needs an **explicit guard**. The formula
 `sin(α₂) / sin(α₁)` is only well-behaved while both flanking angles stay away from
@@ -4285,6 +4450,28 @@ incidence — only one vertex moves). A symmetric corner, or a sector with zero 
 multiple silhouette legs, would leave `loop_slide` a no-op and make the pin
 vacuous; the contrast assertion (`loop_slide` on ≠ off on the irregular fixture)
 guards against that vacuity.
+
+The **terminal** strip verts (case B, §8.8.2.2) do **not** contribute to the
+on-vs-off contrast: they take the same §7.5.1 leg meet in *both* states, so they
+are **position-identical** between `loop_slide` on and off — whatever their
+leg-relative position (on the leg line at a planar terminal, on the §7.5.1
+skew-midpoint at a non-planar one). The observable on ≠ off difference therefore
+lives entirely in the **junction apex sectors** (case A). This matters when reading
+a cross-backend dump, where the two under-fire bugs have **distinct** signatures:
+
+- **Case-A under-fire (§8.8.2.1)** shows up at a **junction apex sector**: its
+  boundvert position **differs from BMesh's on-state** because the candidate left it
+  at the §7.6.2 meet-point — i.e. matching the off-state — on a sector that should
+  have slid. With `loop_slide` on BMesh slides *every* qualifying junction sector,
+  so a candidate that slides only one of two qualifying single-silhouette sectors,
+  leaving the other at the meet-point, is the textbook under-fire.
+- **Case-B routing bug (§8.8.2.2)** shows up at a **terminal strip vert**: it is
+  **not position-identical between on and off** because the candidate has made the
+  terminal placement depend on the flag (e.g. by routing it through the case-A gate,
+  which then reverts it to the §7.3 perpendicular slide in the off-state). The
+  signature is on ≠ off **at a terminal**, *not* "on-leg vs off-leg": a correct
+  non-planar terminal is itself off the leg line in both states, so leg-relative
+  position is uninformative — only the on-vs-off identity is.
 
 ##### 8.8.6 Dependency summary
 
