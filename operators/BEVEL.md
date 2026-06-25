@@ -1138,27 +1138,134 @@ geometry the new face was grown from. Concretely, by new-face kind:
   arriving beveled edge — chosen from the faces flanking the boundvert the patch
   is built around.
 
-The exact tie-breaking — *which* of two equally-adjacent original faces wins when
-a new face touches more than one — is a deterministic local choice driven by the
-bevel's per-boundvert frame (the arriving edge's "previous" original face is the
-primary pick, with a secondary fallback when that side has none). For parity the
-load-bearing facts are: (a) the source is an **adjacent original face**, never a
-global default and never material slot 0 unless an adjacent face actually uses
-slot 0; and (b) the choice is **stable per new face**, so a uniformly-materialed
-input yields a uniformly-materialed result and a material boundary running into
-the beveled region is reflected in which new faces pick up which slot. On a mesh
-whose relevant original faces all share one material — the common case, and the
-case the §9 scaffold drives — every representative carries that one material, so
-every new face inherits it and the per-face tie-break is unobservable. The
-tie-break only becomes observable when the beveled region straddles a material
-boundary, which is the natural follow-up case once the basic inherit-vs-assign
-contrast is pinned.
+For parity the load-bearing facts are: (a) the source is an **adjacent original
+face**, never a global default and never material slot 0 unless an adjacent face
+actually uses slot 0; and (b) the choice is **stable per new face**, so a
+uniformly-materialed input yields a uniformly-materialed result and a material
+boundary running into the beveled region is reflected in which new faces pick up
+which slot. On a mesh whose relevant original faces all share one material — the
+common case — every representative carries that one material, so every new face
+inherits it and the per-face tie-break is unobservable. The tie-break only
+becomes observable when the beveled region straddles a material boundary, i.e.
+when the corner's incident faces carry *different* slots. §6.6.1.1 pins exactly
+which incident face wins in that observable case for the single-segment vertex
+cap, and §6.6.1.2 records the one input that case is *not* invariant to.
+
+##### 6.6.1.1 The representative face for the single-segment vertex cap
+
+The closed-fan vertex cap (§5.1) is the single n-gon that closes the ring of new
+ring-verts after a fully-interior corner `v` is sliced off. Under `material < 0`
+it inherits the **whole face-attribute block** of one specific incident original
+face of `v`, selected as follows. The selection is expressed entirely in terms of
+the operator's own per-corner frame:
+
+1. **Order `v`'s incident edges into the corner's CCW edge fan.** Take the
+   surface edges meeting at `v` (the cube corner has three) and arrange them into
+   a single cyclic sequence `e[0], e[1], …, e[k-1]` in which *consecutive* edges
+   bound a common original face — the same disk/fan walk that orders the ring-verts
+   and the cap's corners (§4, §5.1). The walk is oriented **counter-clockwise as
+   seen from the corner's outward side** (the side the averaged incident-face
+   normals point toward); if the face-sharing chain comes out clockwise, reverse
+   it. After this step, the face lying *between* `e[i]` and `e[i+1]` in the fan is
+   well-defined for every adjacent pair, and the fan closes up (the face between
+   `e[k-1]` and `e[0]` exists too, because the corner is fully interior).
+
+2. **Anchor the fan at its head edge `e[0]`.** The fan is a cycle, so it has no
+   intrinsic "first" element from geometry alone; the operator picks a head edge
+   `e[0]` to start the walk from (see §6.6.1.2 for what determines it). Every
+   boundvert/ring-vert of the cap is then enumerated in fan order starting from
+   the boundvert that `e[0]` produces.
+
+3. **The cap inherits the face that sits CCW-*before* the head edge.** The cap's
+   representative is the **"previous" original face of the head edge** — the face
+   that lies between the *last* edge of the fan and the head edge, i.e. the face
+   on the trailing (clockwise) side of `e[0]`. Equivalently: of the corner's `k`
+   incident faces, the winner is the one bounded by the `(e[k-1], e[0])` pair, not
+   the one bounded by `(e[0], e[1])`.
+
+```
+   (viewed from outside the corner; ⊙ = outward normal, out of page)
+
+       e[0]                       e[k-1]
+          \                       /
+           \      f_prev         /        f_prev (WINNER) = original face
+            \   (top wedge)     /                            between e[k-1] and e[0]
+             \                 /
+              \               /
+                  (v) ⊙
+                   |
+          f_next   |   f_third            f_next  = face between e[0] and e[1]
+        (left      |      (right          f_third = face between e[1] and e[k-1]
+         wedge)    |       wedge)
+                   |
+                 e[1]
+
+   Three edge spokes only (k=3): e[0] upper-left, e[k-1] upper-right,
+   e[1] straight down. The labeled walk e[0] -> e[1] -> e[k-1]
+   sweeps counter-clockwise on the page (consistent with ⊙ out of page).
+   The WINNER f_prev is the face on the "previous" (trailing) side of the
+   head edge e[0] -- the wedge bounded by (e[k-1], e[0]).
+```
+
+The reason the cap takes the *previous* face rather than the *next* one is purely
+the face-construction convention: when the cap n-gon is built from its corner
+list, the example/template face it copies its whole attribute block from is the
+representative of the **first** boundvert in that list, and that first boundvert's
+representative — for a corner where no edge is itself beveled — is the previous
+face of its own arriving edge. There is no secondary fallback in the closed-fan
+case: the previous face always exists, so it always wins.
+
+**Worked example — the decorated cube corner.** Bevel vertex `v0` of the cube
+fixture (corner at `[1,-1,-1]`), whose three surface edges are `e01` (to
+`[-1,-1,-1]`), `e03` (to `[1,1,-1]`), `e04` (to `[1,-1,1]`), with incident faces
+front = between `e01` and `e03`, left = between `e03` and `e04`, bottom = between
+`e04` and `e01`. Decorate front/left/bottom with three *distinct* material slots.
+With the CCW fan anchored so the head edge is `e03`, the previous face of `e03`
+(the face on its trailing side, between `e01` and `e03`) is **front** — so the cap
+inherits front's slot, not left's and not bottom's. Anchoring at `e01` instead
+would make the cap inherit bottom; anchoring at `e04` would make it inherit left.
+That last sentence is the whole subtlety, and §6.6.1.2 is about it.
+
+##### 6.6.1.2 What the cap representative is *not* invariant to — known divergence
+
+The rule in §6.6.1.1 is fully determined *except for the choice of head edge
+`e[0]`* (step 2). The head edge is whatever edge the operator happens to visit
+first when it gathers `v`'s incident edges — the head of the vertex's disk cycle.
+That ordering is an **internal bookkeeping artifact of how the mesh was
+constructed** (the sequence in which edges were inserted into `v`'s disk), not a
+property of the corner's geometry or topology. Two meshes that are identical up to
+[mesh isomorphism](../MESH_COMPARISON.md) — same positions, same incidence, same
+winding, same per-face materials — can disagree on which edge heads `v`'s disk,
+and therefore disagree on which of the three equally-adjacent faces the cap
+inherits. All three candidate winners are genuine incident faces of `v`; they
+differ only by a cyclic rotation of the fan anchor.
+
+This makes the cap-material tie-break a **legitimately non-reconstructable choice
+for an isomorphism-based parity check.** A consumer that builds its own corner fan
+will pick *some* incident face's slot — correct per the contract in §6.6 (an
+adjacent original face, never a global default, never slot 0 unless adjacent) —
+but it will only match a different engine's exact pick if it *also* reproduces
+that engine's disk-head convention for the corner. The canonical form
+([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) deliberately does **not**
+constrain element ordering, so it neither requires nor rewards reproducing the
+disk head; the two engines can agree on every observable invariant and still stamp
+different (but equally valid) slots on the cap.
+
+Recommendation for parity tracking: treat the *specific cap slot* under a
+material-straddling closed-fan vertex bevel as a **documented known divergence**,
+not a hard equality. What a parity check *can* soundly assert in this case is the
+contract of §6.6 — the cap's slot is drawn from the multiset of `v`'s incident
+faces' slots, and is never a default/zero unless an incident face uses it — rather
+than which specific member of that multiset wins. An exact-match assertion is only
+achievable if both engines are first made to agree on the corner's disk-head edge,
+which is outside what the canonical form models and is not required for feature or
+performance parity.
 
 #### 6.6.2 Which faces are affected — summary
 
 | New face kind | `material >= 0` | `material < 0` |
 |---|---|---|
-| Vertex-bevel cap (§5) | slot = `material` | representative incident face of `v` |
+| Vertex-bevel cap (§5) | slot = `material` | "previous" incident face of the corner fan's head edge (§6.6.1.1); slot is disk-anchor-dependent (§6.6.1.2) |
 | Edge-strip quad (§7.1) | slot = `material` | representative flanking face (`fL`/`fR`) |
 | Endpoint fill / junction patch (§7.5/§7.6) | slot = `material` | representative junction-adjacent face |
 | Re-stitched / re-pointed original face (§6.1/§7.1) | **unchanged** (not a new face) | **unchanged** |
