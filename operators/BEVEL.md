@@ -1793,6 +1793,26 @@ this perpendicular slide — but the edge-bevel `offset_l` / `offset_r`
 per-side split (an edge may carry a different offset on each face) is part of the
 §7.6 stub; the foundational case uses one symmetric `offset` on both sides.
 
+> **`strip_vert_position` is an approximation that only holds at a *flat,
+> square* terminal.** The "slide perpendicular in the adjacent face's plane"
+> form above is the placement you get when the terminal corner is planar and the
+> unbeveled leg leaves the endpoint at a right angle to the beveled edge —
+> exactly the symmetric cube-edge terminal of §7.4. It is **not** the rule BMesh
+> uses in general. At an **irregular, non-planar** terminal (the unbeveled legs
+> leave at oblique angles and the two adjacent faces are not coplanar with the
+> strip), this perpendicular-in-face slide lands the strip vert in the wrong
+> place — by an error of order the offset itself (it reaches ~0.1 mesh unit at
+> `offset ≈ 0.3` on a valence-3 non-planar corner). The placement BMesh actually
+> uses is the **pairwise offset-line meet of the beveled edge against the
+> adjacent unbeveled leg**, with the leg carrying offset 0. Like the junction
+> meet-point of §7.6.2 it reduces to **intersecting two offset lines in 3-D** —
+> but it builds those lines from a **different perpendicular recipe** than any
+> §7.6.2 case (an edge-cross local normal, not a shared-face normal; §7.5.1
+> states the recipe in full and stands on its own). §7.5 below states that rule;
+> treat the `strip_vert_position` form here as the **planar special case** of it,
+> useful for building intuition (and for the symmetric cube terminal of §7.4) but
+> never as the implementation. Where the two disagree, §7.5's meet rule wins.
+
 #### 7.3.1 The §4.1 / §4.4 guards still apply, per side
 
 A strip vert must not be slid so far that it overshoots the far side of its face
@@ -1878,27 +1898,180 @@ against the oracle; the canonical-form equality is the real parity check.
 
 At a terminal endpoint of valence `n` (one beveled edge `E`, `n−1` unbeveled
 edges), the corner closes by walking the disk around the endpoint (the disk cycle
-of [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2):
+of [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2). The two
+strip verts of `E` are the two ends of the chamfer at this corner. The **topology**
+of the close depends only on valence:
 
-- The two strip verts of `E` (`aL` into `fL`, `aR` into `fR`) are the two ends of
-  the chamfer at this corner.
 - For `n = 3` (the cube case) the single non-`E` face between the two unbeveled
-  edges **absorbs** the corner: its endpoint vertex is replaced by `aL` and `aR`
-  directly, growing it by one side (§7.4). No new face, no on-edge vert.
+  edges **absorbs** the corner: its endpoint vertex is replaced by the endpoint's
+  two strip verts directly, growing it by one side (§7.4). No new face, no on-edge
+  vert.
 - For `n ≥ 4` there are two or more non-`E` faces and unbeveled legs between the
   strip sides. Each **unbeveled** incident edge then receives an **on-edge** vert,
   slid the offset distance along that edge away from the endpoint (the §4 slide,
-  reused), and a small fill face whose boundary runs `aL → (the on-edge verts in
-  disk order) → aR` closes the gap across the surviving unbeveled edges. This is
-  the case where a *distinct* endpoint fill face first appears.
+  reused), and a small fill face whose boundary runs `(strip vert) → (the on-edge
+  verts in disk order) → (strip vert)` closes the gap across the surviving
+  unbeveled edges. This is the case where a *distinct* endpoint fill face first
+  appears.
+
+#### 7.5.1 Where the two terminal strip verts actually go — the leg meet
+
+The **positions** of the two terminal strip verts are the part §7.3's
+`strip_vert_position` gets wrong at an irregular terminal. The correct placement
+is **not** "slide perpendicular into each adjacent face's plane." It is the
+**pairwise offset-line meet of the beveled edge `E` against the adjacent unbeveled
+leg**, with the **leg carrying offset 0**. Like a junction boundvert (§7.6.2) the
+terminal meet reduces to intersecting two offset lines in 3-D — but its
+perpendicular recipe is its own (stated in full below) and is **not** any of the
+§7.6.2 cases: those build their offset lines from a *face* normal (case 1/2: the
+shared sector face; case 3: a per-corner face-oriented normal), whereas the
+terminal meet builds both offset lines from a **local edge-cross normal** — the
+cross product of the leg direction with `E`'s direction. The face normal is the
+very quantity §7.3 used and got wrong at a non-planar terminal, so the terminal
+meet deliberately does not use it. Do not read §7.6.2's case selection back into
+the terminal; the terminal has zero in-between edges (it would be §7.6.2 *case 1*
+by edge count), but it does **not** inherit case 1's shared-face-normal recipe.
+
+Walk the disk so the beveled edge `E` sits between its two flanking unbeveled legs
+`p` (the leg *before* `E` in disk order) and `q` (the leg *after* it). The corner
+contributes **two** strip verts, and each is a leg-vs-`E` meet:
+
+- **Strip vert on the `p` side** = meet of leg `p` (offset 0) against `E`
+  (offset `t`), with `p` taken first in disk order. The strip vert lands where
+  `E`'s offset line crosses `p`'s own line through the endpoint.
+- **Strip vert on the `q` side** = meet of `E` (offset `t`) against leg `q`
+  (offset 0), with `E` taken first in disk order.
+
+Both meets use one self-contained construction, evaluated for **one beveled and
+one zero-offset edge**:
+
+```rust
+// Place one terminal strip vert as the meet of edge `first` against edge
+// `second`, taken in disk order (`first` precedes `second` around the endpoint).
+// Exactly one of the two carries the bevel offset; the unbeveled leg carries 0.
+//
+// Build an offset line for each edge and intersect them. Because one offset is 0,
+// that edge's offset line passes through the endpoint itself — it IS the leg's own
+// line — so the meet is where the beveled edge's offset line crosses the leg.
+fn terminal_strip_vert(endpoint: Vec3,
+                       first: Edge,  first_off: f32,
+                       second: Edge, second_off: f32) -> Vec3 {
+    // `first_dir` points INTO the endpoint along `first`;
+    // `second_dir` points OUT of it along `second`.
+    let first_dir  = endpoint - first.other_end();
+    let second_dir = second.other_end() - endpoint;
+
+    // The perpendicular ("sideways") direction is built from a LOCAL normal — the
+    // cross product of the two edge directions — oriented to the surface's outward
+    // side, NOT from either adjacent face's own plane normal. At a non-planar
+    // terminal these differ, and that difference is the whole bug §7.3 hit. The
+    // outward orientation reference, `surface_normal_at(endpoint)`, is pinned in
+    // §7.5.1's "surface normal at the terminal" paragraph below.
+    let mut local_normal = cross(second_dir, first_dir).normalize();
+    if dot(local_normal, surface_normal_at(endpoint)) < 0.0 {
+        local_normal = -local_normal;          // face the outward side
+    }
+
+    let first_perp  = cross(first_dir,  local_normal).normalize(); // square to `first`
+    let second_perp = cross(second_dir, local_normal).normalize(); // square to `second`
+
+    // Offset line 1: base at endpoint pushed sideways by `first_off`, along `first`.
+    // Offset line 2: base at endpoint pushed sideways by `second_off`, along `second`.
+    let first_base  = endpoint + first_perp  * first_off;  // 0 for an unbeveled leg
+    let second_base = endpoint + second_perp * second_off; // ⇒ base sits on endpoint
+    let meet = meet_two_lines(first_base,  first_base  + first_dir,
+                              second_base, second_base + second_dir);
+
+    // Clamp: when an offset is 0, do not let the meet slide off that edge's own
+    // span (§7.5.2). The zero-offset leg's line is the leg itself; an out-of-span
+    // meet snaps back to the nearer endpoint of that leg.
+    clamp_zero_offset_meet(meet, first, first_off, second, second_off)
+}
+```
+
+**Skew resolution.** At the non-planar terminal this section targets, the leg's
+line and `E`'s offset line are built in two *different* planes (the leg lies in
+the surface; `E`'s offset line is pushed off the edge-cross perpendicular), so in
+general they are **skew** — they do not cross. `meet_two_lines` therefore returns
+not a crossing but the two **closest-approach points**, one on each line; the meet
+is their **midpoint** (the same closest-points-midpoint resolution §7.6.2 uses for
+its skew sectors). Unlike the junction, the terminal does *not* then run a
+face-drop: one of the two lines is a **real unbeveled edge** (the leg), so the
+terminal anchors the meet to that edge directly via the §7.5.2 span clamp instead
+of projecting onto a sector face. The clamp is the terminal's on-surface anchor —
+it keeps the midpoint pinned to the leg it is meeting, which is what produces the
+oracle target (e.g. the `≈ (-2.07, …)` strip vert on the valence-3 irregular
+corner of [`Fixture::irregular_apex_junction`](../../bmesh-compat-tests/src/fixtures.rs)
+at `offset ≈ 0.3`). When the two lines happen to be coplanar and *do* cross
+(a planar terminal), the closest-approach points coincide and their midpoint is
+exactly the crossing, so this resolution degrades gracefully to the planar case.
+
+**Surface normal at the terminal.** `surface_normal_at(endpoint)` is the outward
+reference used only to fix the *sign* of `local_normal` (the edge-cross product is
+sign-ambiguous; the surface normal picks the outward branch). Compute it the same
+way §7.6.2's parallel case does: **average the unit normals of the faces incident
+to the endpoint** (here, all faces around the disk), and **fall back to the vertex
+normal** if that average is degenerate (near-zero length). Because it only sets a
+sign, any reference within the outward hemisphere gives the same result; pinning
+it to the incident-face-normal average (vertex-normal fallback) makes the flip
+reproducible across implementations.
+
+The decisive difference from §7.3 is the **normal used to build the
+perpendicular**. §7.3 used *each adjacent face's own plane normal*, so the slide
+stayed in that face's plane. The leg meet uses the **cross product of the two
+edge directions** (`leg × E`), oriented to the surface side. On a planar, square
+terminal — the symmetric cube edge of §7.4 — that local normal *coincides* with
+the adjacent face normal and the leg leaves at a right angle, so the meet and the
+§7.3 slide land on the same point: that is why §7.3 was never caught by the cube
+A/B. On a **non-planar** terminal the local edge-cross normal tilts away from the
+face plane and the legs arrive obliquely, so the meet sits where the beveled
+strip actually has to land to stay flush with the leg — measurably off the §7.3
+slide point (~0.1 mesh unit at `offset ≈ 0.3` on the valence-3 irregular corner
+of [`Fixture::irregular_apex_junction`](../../bmesh-compat-tests/src/fixtures.rs)).
+
+#### 7.5.2 The zero-offset span clamp
+
+Because the leg carries offset 0, its offset line *is* the leg's own line. The
+two-line intersection can therefore land **past the leg's far endpoint** — e.g.
+when the beveled edge's offset line is nearly parallel to the leg, or when the
+offset is large relative to the leg length, or when the angle between `E` and the
+leg exceeds 180° (a reflex corner). That is geometrically wrong: a terminal strip
+vert must not be flung beyond the unbeveled edge it is meeting. After the
+intersection, **for whichever input carries offset 0**, test whether the meet lies
+outside that edge's span (the segment from the endpoint to the leg's other end);
+if it does, snap the meet to the **nearer endpoint of that leg**. (When both
+inputs carry nonzero offset this clamp is inert — but at a terminal exactly one
+input, the leg, is always zero-offset, so the clamp is always armed on the leg
+side.) This is the terminal analogue of the §7.6.2 **zero-offset overshoot
+guard** and is what keeps an oblique or short-leg terminal from blowing up.
+
+#### 7.5.3 `loop_slide`, `PERCENT`, and `ABSOLUTE` at a terminal
+
+The terminal leg meet is an **offset-line meet**, so the per-mode behaviours track
+§7.6.2 / §8.8 rather than §7.3's "rescale the perpendicular slide":
+
+- **`loop_slide`** does **not** change the terminal strip verts. The slide of §8.8
+  fires only in a *junction sector* that has exactly one silhouette leg between two
+  *beveled* edges; a terminal has only one beveled edge, so there is no flanked
+  sector to slide and the terminal strip verts are placed by the plain leg meet
+  whether `loop_slide` is on or off. (This is why the irregular-apex repros show
+  the terminal verts *unchanged* between `loop_slide` on and off, even as a
+  junction boundvert moves.)
+- **`PERCENT` / `ABSOLUTE`** drop the angle solve entirely at the terminal: the
+  strip vert is placed by sliding a fixed distance **along the leg** (a fraction of
+  the leg's length for `PERCENT`, the raw offset for `ABSOLUTE`), because those
+  modes already define the offset as a length along an edge and there is no
+  well-defined perpendicular to measure. This mirrors the §8.8.3 `PERCENT` /
+  `ABSOLUTE` simplification at a junction.
 
 So the **valence-3** terminal close (the foundational pin) creates **no** new
 face and **no** on-edge vert — the corner is absorbed by the surviving third face
-growing one side (§7.4). A *distinct* endpoint fill face, with its on-edge verts,
-first appears only at valence ≥ 4; for `segments ≥ 2` that fill becomes the
-vertex-mesh patch. The general multi-leg (`n ≥ 4`) and multi-segment endpoint
-fills are part of the §7.6 stub; the foundational row pins the valence-3
-absorbed-corner terminal close.
+growing one side (§7.4) — but its two strip verts are placed by the §7.5.1 leg
+meet, **not** the §7.3 perpendicular slide. A *distinct* endpoint fill face, with
+its on-edge verts, first appears only at valence ≥ 4; for `segments ≥ 2` that fill
+becomes the vertex-mesh patch. The general multi-leg (`n ≥ 4`) and multi-segment
+endpoint fills are part of the §7.6 stub; the foundational row pins the valence-3
+absorbed-corner terminal close — with the corrected §7.5.1 placement.
 
 The placement-before-surgery discipline of §6.4.1 applies here too: gather every
 beveled edge's strip-vert frame from the **pristine** mesh, place all strip and
@@ -2292,8 +2465,14 @@ how many beveled edges arrive:
 - **`s == 1` (terminal edge).** Exactly one beveled edge reaches `v`; the corner
   is closed by the terminal-edge rule (§7.5) — for a valence-3 endpoint the
   surviving third face absorbs the two strip verts (no fill), for valence ≥ 4 a
-  fill spans the unbeveled legs. *No* meet-point solve and *no* patch face: there
-  is no second strip to meet.
+  fill spans the unbeveled legs. *No* patch face: there is no second strip to
+  meet. But there **is** still a 2-line offset meet at each terminal strip vert —
+  the beveled edge met against an adjacent unbeveled **leg** at offset 0 (§7.5.1).
+  So the terminal is not solve-free; it is a "one beveled, one zero-offset" 2-line
+  meet run once per flanking leg rather than between two beveled edges. It shares
+  the *intersect-two-offset-lines* step with §7.6.2 but **not** §7.6.2's
+  perpendicular recipe: the terminal builds its offset lines from an edge-cross
+  local normal, not a sector-face normal (§7.5.1).
 - **`s == 2` (through junction).** Two beveled edges reach `v`. Their two strips
   **meet** at the two shared boundverts (the §7.6.2 solve), but no patch face is
   created (§7.6.3). This is the first case where the meet-point solve fires.
