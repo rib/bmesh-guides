@@ -293,6 +293,16 @@ build order. As with edgeloop-fill's free loops (§8), this means a free-frame A
 comparison must be **orientation-tolerant**, while a rim-of-an-existing-surface
 fill has a determinate winding that can be pinned orientation-sensitively.
 
+> **Scaffold status.** The determinate-winding branch is now exercised by a
+> winding-sensitive A/B test
+> (`grid_fill_rim_of_surface_fills_with_coherent_winding`) over a one-cell-thick
+> frame of coherently-wound quads around a clean `2×2`-cell hole: every input side
+> edge borders one frame face, so the vote tallies non-zero and the four created
+> quads are pinned to wind coherently with the frame (faces compared up to
+> rotation only). As with edgeloop-fill's rim-of-a-hole case, a flip-vs-no-flip
+> *determinate* contrast is not coverable on a single frame — the rim's raw walk
+> runs one fixed way, so only the reverse-and-rebuild arm is reachable.
+
 ---
 
 ## 5. Creating the interior vertices (default interpolation)
