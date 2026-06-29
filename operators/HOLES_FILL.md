@@ -187,16 +187,30 @@ fn fillable(e: EdgeKey) -> bool {
 }
 ```
 
-Fillability decides which edges a walk may *cross*. A separate, one-shot
-**seed-availability** state decides which edges may *start* a walk: each tagged
-edge may be chosen as a search seed **at most once**, after which it is marked
-*exhausted* and is never seeded from again — whether or not it ended up inside a
-cap. The distinction matters for termination (§4.5): for a hole in an existing
-surface, capping the hole pushes its rim edges to two bordering faces, so they
-stop being fillable and naturally drop out; but for a free wire loop a
-freshly-capped rim edge still borders only one face and stays fillable. It is
-the seed-availability state — not fillability — that ultimately bounds the
-search in the free-wire case, which is why the fill halts in both.
+Fillability decides which edges a walk may *cross*. A second mechanism governs
+which edges *remain in the net at all*, and it treats **failed** and
+**successful** seeds asymmetrically:
+
+- A seed that closes **no acceptable cycle** (every cycle it can reach is
+  refused by §4.3 or §4.4, or it can close nothing) is **removed from the
+  tagged net** — untagged outright. That edge can then no longer serve as a
+  path edge *or* a connecting edge for any later seed.
+- A **successful** seed is different: the edges of an accepted cap **stay
+  tagged**. They may be re-queued and seeded again later, since capping them
+  does not retire them.
+
+So the net shrinks monotonically as failed seeds are pruned, while a cap's own
+edges remain available. There is **no global "each edge may be seeded only
+once" rule** — what stops a region being capped twice is the overlap rejection
+(§4.4), not a per-edge one-shot guard.
+
+This asymmetry carries the two properties the gate relies on. Failed-seed
+*removal* is what makes a per-front refusal **final** (§4.3): the very edge a
+refused cycle needed to close is gone from the net, so no later seed can
+reconstruct it. And the same monotonic shrinking is what **terminates** the
+search even for a free wire loop, where a freshly-capped rim edge still borders
+only one face and so stays fillable (§4.5) — termination comes from the net
+draining, not from any seed-once bookkeeping.
 
 ### 4.2 The two-front path search
 
@@ -252,6 +266,98 @@ This is the rule that lets holes-fill run safely over a selection that happens t
 include interior edges of an existing surface: a cycle that would merely re-cap
 part of a single existing face is refused.
 
+**The flag is per-front, seeded from the seed edge, and the connecting edge is
+not consulted.** Three details make this gate implementable — and they are the
+details that separate it from a tempting but *wrong* simplification:
+
+1. **Seeded from the seed edge's face.** A front does not start "unconfined";
+   it starts confined to whatever face the *seed* edge borders. If the seed edge
+   is wire (borders no face), both fronts start with the flag already raised
+   (the cycle touches open space from the outset). Otherwise both fronts start
+   confined to the seed edge's single bordering face, and each subsequent step
+   compares the stepped edge's bordering face against the face the front is
+   currently confined to.
+2. **Sticky.** Once a front's flag is raised it stays raised for the remainder of
+   that front's growth — a front that has left the seed face never "re-confines."
+3. **The connecting edge's own face is never folded in.** Acceptance consults
+   only the two *meeting fronts'* accumulated flags, not the face (or wireness)
+   of the connecting edge across which they touch. The connecting edge is the one
+   edge of the cycle that neither front traversed as a path step, so its face
+   plays no part in the decision.
+
+Detail (3) is the load-bearing one. The gate is **not** equivalent to the
+whole-cycle test "the cycle's edge set borders ≥ 2 distinct faces, or contains a
+wire edge." Those two tests agree only when the distinguishing edge is one a
+front actually *traversed*. They diverge precisely when the **only** edge that
+escapes the seed face is the connecting edge itself: each front then stays
+confined to the single seed face, so the per-front gate **refuses**, while a
+whole-cycle test — seeing the connecting edge's wire-ness or third face — would
+**accept** and stack a spurious cap.
+
+This divergence is reachable with a stray interior-edge net inside one existing
+face. Take an isolated quad `0-1-2-3` (the lone face) plus a wire diagonal
+`(0,2)`, and select `{(0,1), (1,2), (0,2)}`. The minimal cycle is the triangle
+`0-1-2`: two quad-perimeter edges (each bordering the one face) plus the wire
+diagonal.
+
+**Whether this triangle is refused is a property of the gate *and the seed
+order*, not of the gate alone.** The seed fixes the two roots, and that in turn
+fixes which edge ends up as the bare connecting edge — so the three seedings of
+this fixture do not all agree:
+
+- **Seed the perimeter edge `(0,1)` first** — which is what the fill does, since
+  it draws seeds in mesh/insertion order and a perimeter edge precedes the wire
+  diagonal. Roots are `0` (near) and `1` (far). The far front reaches the apex
+  `2` along the *perimeter* edge `(1,2)`, still confined to the face; the near
+  front sits at root `0`. The two fronts meet across the wire diagonal `(0,2)`,
+  the bare connecting edge between the roots. Neither front traversed a wire or a
+  second face, the connecting edge's wire-ness is not consulted, so both flags
+  stay low and the gate **refuses**. This is the path the operator actually
+  takes, and the cap is declined.
+- **Seed `(1,2)` instead.** Roots are `1` (near) and `2` (far). The far front
+  now *traverses* the wire diagonal `(0,2)` as a path step to reach `0`, which
+  raises its flag (a wire step always raises the flag, detail 1). The fronts
+  then meet across `(0,1)`, and because the far flag is up the gate would
+  **accept** — here the wire is a traversed path edge, not the connecting edge.
+- **Seed the wire diagonal `(0,2)` itself.** Both fronts start flag-raised
+  (detail 1: a wire seed lifts both flags from the outset), so the gate would
+  **accept**.
+
+So this configuration is refused *because* the fill seeds a perimeter edge first
+and the two fronts then bridge across the wire — **not** because the gate
+refuses it under every seeding. (A whole-cycle gate, by contrast, sees the wire
+diagonal in the edge set under *any* seeding and caps the interior triangle — a
+spurious overlap regardless of seed order.)
+
+**A refused seed is removed from the net, which is what makes the refusal
+final.** The "seed `(1,2)` would accept" branch above never actually runs,
+because of *how* a failed seed is retired (§4.1). When the first seed `(0,1)`
+closes no acceptable cycle it is not merely barred from being seeded again — it
+is **removed from the tagged net outright** (untagged), so it can serve as
+neither a path edge nor a connecting edge for any later seed. With `(0,1)` gone,
+a subsequent seed of `(1,2)` can no longer meet its opposing front across
+`(0,1)` — the connecting edge it needed is simply not there — so it closes no
+cycle either and is removed in turn, and likewise for `(0,2)`. The net drains to
+empty and the interior triangle is never capped.
+
+This finality therefore rests on **net-removal of failed seeds, not on a
+"seed each edge only once" rule**. If a refused seed merely stopped being
+*offered* as a seed but stayed in the net as a still-fillable edge, the `(1,2)`
+seeding would later reconstruct the triangle (far front traverses the wire,
+raises its flag, accepts across the still-present `(0,1)`). It is precisely
+because the failed seed's edge is pruned from the net that no such
+reconstruction is reachable.
+
+A correct implementation therefore tracks the flag **per front**, seeds it from
+the seed edge's bordering face, propagates it stickily as each front grows, and
+at a meeting consults only the two fronts' flags — never the connecting edge's
+own face. To match the oracle on this fixture it must additionally **seed in
+BMesh's order** (a face-bordering edge before the wire diagonal, so the wire
+lands as the bare connecting edge) and **remove a failed seed's edge from the
+net** (so the refusal cannot be undone by a later seeding). Implementing the
+gate as a property of the assembled whole-cycle edge set over-accepts on exactly
+the interior-edge-net configuration above, regardless of seed order.
+
 ### 4.4 The overlap rejection
 
 Even a cycle that passes the spans-distinct-faces gate must not duplicate
@@ -272,11 +378,13 @@ found, it replaces the candidate. This keeps the fill from committing to a long,
 meandering cap when a tighter cycle is available, so the caps it builds stay
 small and well-formed.
 
-Once a cap is created (§4.6) the search moves on to the next available seed: any
-tagged edge not yet tried, including the still-untried edges around the cap just
-made, so a hole adjacent to the one just filled is discovered next. The outer
-loop keeps pulling the next untried seed — preferring edges near the fresh cap,
-then scanning the rest of the tagged set — until no untried seed remains.
+Once a cap is created (§4.6) the search moves on to the next seed drawn from the
+tagged net, preferring edges around the cap just made — including its own rim
+edges, which stay tagged and so may be seeded again — so a hole adjacent to the
+one just filled is discovered next. The outer loop keeps pulling seeds from the
+tagged net until the net yields none that produces a cap; failed seeds are pruned
+from the net as they are tried (below), so the supply is strictly consumed even
+though successful caps leave their edges in place.
 
 Termination does **not** rest on every cap turning its rim manifold. That holds
 for a hole in an existing surface (its rim edges go from one bordering face to
@@ -285,19 +393,26 @@ loop: capping a wire loop takes each rim edge from zero bordering faces to one,
 and a boundary edge with a single face is still fillable under §4.1. What
 actually bounds the loop is twofold:
 
-1. **Each edge is offered as a seed at most once.** The search marks a seed
-   *exhausted* once it has been tried and never re-seeds from it (§4.1). The
-   supply of seeds is therefore finite and strictly consumed, so the outer loop
-   must run out.
-2. **The overlap rejection (§4.4) refuses the duplicate back-side cap.** After a
-   wire loop is capped on one side, a seed on the now-boundary rim could in
-   principle try to close the *same* cycle from the other side; that second
-   candidate would cover a region the just-created cap already covers, so §4.4
-   rejects it. No rim is capped twice even though its edges stay nominally
-   fillable.
+1. **Failed seeds are pruned from the net.** A seed that closes no acceptable
+   cycle is removed from the tagged net (§4.1), so it is never available again —
+   as a seed, a path edge, or a connecting edge. The net therefore shrinks
+   monotonically with every fruitless seed. (Note this is *not* a "seed each
+   edge at most once" rule: a successful cap's rim edges stay tagged and may be
+   re-queued — see point 2 for what stops them re-capping.)
+2. **The overlap rejection (§4.4) refuses the duplicate back-side cap.** A
+   successful cap's rim edges stay tagged and fillable (a freshly-capped wire
+   rim still borders only one face), so they *can* be re-queued as seeds. But a
+   seed on the now-boundary rim that tries to close the *same* cycle from the
+   other side produces a candidate covering a region the just-created cap already
+   covers; §4.4 refuses it, and that now-failed seed is then pruned by point 1.
+   No rim is capped twice even though its edges stay nominally fillable.
 
 Together these guarantee the fill halts and no hole is double-capped, for both
-the surface-hole and the free-wire-loop case.
+the surface-hole and the free-wire-loop case: every seed attempt either creates
+one of finitely many caps or is removed from the net, and the net never grows.
+Because point 1 prunes rather than merely flagging, point 2 is doing real work —
+without the overlap rejection a re-queued rim edge could re-cap the back side; a
+one-shot-seed guard would mask that bug instead of exposing it.
 
 ### 4.6 Building the cap face
 
@@ -427,11 +542,26 @@ of the free-wire case must be orientation-tolerant (§8).
 - **Multiple holes in one call.** Each discoverable hole is capped independently
   in the single invocation; the output is one cap per surviving hole. The fill
   loop (§4.5) re-queues rim edges so adjacent holes are found in turn.
+- **A selection that is exactly an existing face's own boundary.** Selecting all
+  edges of an existing face (each bordering that one face, none wire) is refused:
+  the §4.3 gate keeps both fronts confined to that single face so neither flag
+  rises, and the §4.4 overlap rejection independently sees that the candidate
+  cycle's vertices are exactly the existing face's — both deciders agree, so no
+  duplicate cap is made.
 - **A selection that includes interior edges of an existing face.** The
   spans-distinct-faces gate (§4.3) refuses to close a cycle that lies within a
   single existing face, and the overlap rejection (§4.4) refuses a cap that would
   duplicate existing geometry — so stray interior selections do not produce
-  spurious caps.
+  spurious caps. For the per-front gate's harder case — a stray net whose *only*
+  wire or distinct-face edge is the meeting edge, e.g. an isolated quad plus a
+  wire diagonal selected as two perimeter edges and the diagonal — the refusal
+  depends on **the gate together with BMesh's seed order and failed-seed
+  net-removal**, not on the gate alone: seeding a perimeter edge first (as BMesh
+  does) leaves the wire as the bare connecting edge, so both flags stay low and
+  the gate refuses, and the failed seed is then pruned from the net so no later
+  seeding can reconstruct the triangle across the now-removed connecting edge.
+  (A whole-cycle reading of the gate would wrongly cap it under *any* seeding;
+  see §4.3.)
 - **A hole that cannot be closed (open chain in the net).** If no two fronts ever
   meet across the tagged edges (the selection has no closable cycle), no cap is
   created for that component; the operator fills what it can and leaves the rest.
@@ -515,7 +645,18 @@ cells omitted) caps each independently, asserting two coherently-wound quad caps
 (winding-sensitive) and a `faces.out` slot of exactly two faces. Because the two
 rims share no vertex or edge, the fill treats them as wholly separate cycles —
 no shared seed/connecting edge, so the §4.3 spans-distinct-faces gate is never
-the deciding factor. The malformed-input rejection row still awaits its own
-scaffold.
+the deciding factor. The malformed-input rejection row now has its own
+cross-backend A/B arms (`tests/op_holes_fill.rs`): a **sub-3-edge set**
+(`holes_fill_sub_three_edge_set_creates_nothing`), an **open chain**
+(`holes_fill_open_chain_creates_nothing`), and a **face's own boundary**
+(`holes_fill_face_boundary_only_refused`, the clean §4.3-decider — both backends
+refuse) all pass cross-backend. The fourth sub-case — a **stray interior-edge
+net inside a face** (`holes_fill_interior_wire_net_in_face_refused`, on
+`Fixture::quad_with_interior_wire_diagonal`) — is the §4.3 divergence the prose
+above documents: the BMesh oracle refuses the interior triangle (per-front gate),
+while `LoopMesh::holes_fill`'s whole-cycle gate over-accepts and caps it. That
+arm is `#[ignore]`d pending the per-front meeting-point gate in the loopmesh
+implementation (the gate is the deciding factor here, since the only wire edge is
+the connecting edge).
 </content>
 </invoke>
