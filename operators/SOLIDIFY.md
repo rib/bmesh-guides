@@ -46,10 +46,11 @@ faces, the walls' vertical edges, nor the kept original faces. A caller wanting
 the walls or the kept shell must locate them by
 walking topology, not by reading `geom.out`.
 
-There is intentionally **no** `use_even_offset`, `use_rim`, `use_rim_only`,
-or per-vertex thickness-weight slot at this layer — those are richer-modifier
-features that this kernel operator does not carry. See §8 for the parameter
-axes that are deliberately out of scope this cycle.
+There is intentionally **no** even-offset mode toggle, rim on/off or rim-only
+toggle, or per-vertex thickness-weight slot at this layer — those are
+richer-modifier features that this kernel operator does not carry. See §8 for
+why those axes sit on the solidify *modifier*, not on this two-slot BMOP, and
+are therefore deliberately excluded.
 
 ---
 
@@ -741,23 +742,71 @@ and well-defined on degenerate inputs.
 
 ---
 
-## 8. Out of scope this cycle
+## 8. Features outside the BMOP surface (deliberately excluded)
 
-The following are tracked as not-yet-documented axes (⏸ rows in the matrix
-file [`bmesh-parity/operators/solidify.md`](../../bmesh-parity/operators/solidify.md)).
-They are flagged here so an implementor knows the foundational path above is
-complete but the surface is not:
+The solidify **BMOP** — the mesh-kernel operator this document specifies — has
+exactly the two input slots `geom` and `thickness` and the one output slot
+`geom.out` (§1). It applies the four phases of §3 *unconditionally*: it always
+flips, always extrudes the whole region, always builds the full wall ring
+around the open boundary, and always offsets every duplicate vertex by the
+single scalar `thickness` scaled by the §5 per-vertex shell factor. There is
+no slot — and no internal branch — for any of the parameter axes below.
 
-- **Even-thickness / clamp modes.** The shell-term reciprocal in §5.1 is
-  clamped to keep near-tangent corners finite; the precise clamp value and any
-  "even thickness" refinement (constraining offset so adjacent walls meet
-  cleanly) is not pinned at implementable depth in this revision.
-- **Rim-only / no-rim wall control.** This kernel operator always builds the
-  full wall ring around the boundary; richer rim-suppression behaviour is a
-  modifier-level feature not covered here.
-- **Per-vertex thickness weight / vertex-group falloff.** A spatially varying
-  thickness is a modifier feature, not part of this kernel operator's two-slot
-  surface (§1).
+Those axes *do* exist in Blender, but they live one layer up, on the
+**solidify modifier**, not on this kernel operator. The modifier wraps a much
+larger surface (an even-thickness toggle, a thickness-clamp slider, rim
+on/off and rim-only toggles, and a vertex-group falloff with per-shell and
+per-rim weight groups) and either drives this BMOP with a pre-massaged input
+or runs an entirely separate non-BMOP code path of its own. None of that
+surface is reachable through the BMOP's two input slots, so none of it is
+observable to the canonical A/B parity gate (which compares the mesh produced
+by running the BMOP, and can only vary `geom` and `thickness`). They are
+therefore **by-design exclusions for this operator** — Blender-editor /
+modifier-level behaviour that is not mesh-kernel semantics. They follow the
+same exclusion precedent as the editor-specific *parameter* exclusion
+`use_select_history` (carried by `extrude_face_region` and `duplicate`), which
+selects editor selection-history bookkeeping rather than mesh topology. They
+are a *distinct* exclusion class from the multires (`CD_MDISPS`) flip-through
+of §6.2, which is sculpt-data behaviour invisible to the canonical gate (the
+separate precedent shared with the `extrude_face_region` / `inset_region` /
+`poke` / `triangulate` / `reverse_faces` multires rows). Each is recorded as a
+🚫 row in the matrix file
+[`bmesh-parity/operators/solidify.md`](../../bmesh-parity/operators/solidify.md).
+
+- **Even-thickness *mode-selection* / thickness-clamp slider.** The kernel
+  already produces a high-quality perpendicular-even offset *unconditionally*:
+  the §4 smoothed per-vertex normal and the §5 corner-angle-weighted
+  shell-factor run on every call, with no toggle, and together hold the slab
+  to a near-constant perpendicular thickness across bent corners (that is
+  precisely what the shell-factor `1/|dot(n_v,n_f)|` term compensates for).
+  So the even-thickness *behaviour* is present, always on. What the modifier
+  adds — and what this BMOP excludes — is the *mode-selection surface*: the
+  modifier exposes a toggle that switches between its own simpler flat-offset
+  path and an even one, and a separate clamp slider that caps the offset
+  magnitude so a thin or sharply folded region cannot self-intersect. Neither
+  the mode toggle nor the clamp slider is reachable through the two-slot BMOP,
+  which has no branch to select and no magnitude cap to set. The *only*
+  clamping the kernel performs is the near-tangent divide-guard inside the
+  §5.1 shell term (`|dot| < EPS ⇒ 1`), which is already specified and
+  implemented — it is not the modifier's clamp slider, and it carries no
+  tunable value.
+- **Rim-only / no-rim wall control.** The modifier can suppress the boundary
+  walls entirely (no-rim), or build *only* the rim and skip the duplicate
+  shell (rim-only). This BMOP always builds the full wall ring around every
+  open boundary edge, because the wall construction is inherited wholesale from
+  the region-extrude sub-operator (§3 phase 2) with no toggle exposed. There is
+  no rim slot on the two-slot surface.
+- **Per-vertex thickness weight / vertex-group falloff.** The modifier scales
+  the offset per-vertex by a vertex-group weight (with optional separate shell
+  and rim groups), giving a spatially varying thickness. The BMOP's `thickness`
+  is a single scalar applied uniformly across the whole region; there is no
+  per-vertex weight slot and no vertex-group concept at the kernel layer.
+
+An implementor pursuing parity with the *modifier* would build these atop the
+kernel operator (pre-scaling `thickness` per region, post-processing the wall
+ring, etc.), but that is modifier-level composition, not a gap in this BMOP.
+The foundational, curved-region, closed-shell, and signed-thickness paths
+above are the complete kernel surface.
 
 ---
 
