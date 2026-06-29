@@ -227,6 +227,27 @@ A further sanity gate: if the two discovered rails **overlap** (share a vertex o
 edge, so they don't bound a clean rectangle) → reject ("connecting edge loops
 overlap").
 
+> **Scaffold status.** Two A/B tests exercise this step. The
+> overlapping-rail rejection is pinned **determinately** by
+> `grid_fill_overlapping_rails_create_nothing` over a frame
+> (`Fixture::grid_overlapping_rails`) whose two opposing loops are joined only
+> through a single shared hub vertex, forcing the two discovered rails to share
+> it: both backends reject all-or-nothing and create nothing. The
+> endpoint-pairing **flip** is exercised by
+> `grid_fill_antiparallel_loops_fill_to_clean_grid_{3x3,4x3}` over a
+> *counter-wound* frame (`Fixture::antiparallel_wire_ring`, top loop wound
+> opposite to the bottom so the rails attach crossed): a faithful fill must
+> reverse one loop to span the frame with a clean, non-self-intersecting grid,
+> and both backends are pinned to the same clean grid (orientation-tolerant, the
+> positions distinguishing clean from twisted). As with the §4.2 winding-vote
+> rim case, a flip-vs-no-flip *determinate* contrast is **not** coverable on a
+> single fixture: which endpoint each loop's discovery walk labels "first" is an
+> arbitrary walk-order artifact, so for any rail connectivity a relabeling makes
+> the other pairing branch fire — and both branches produce the identical clean
+> grid by construction. The counter-wound test therefore pins the observable
+> invariant (counter-wound input still fills to the agreed clean grid), not which
+> branch fired.
+
 ### 3.4 Span equalisation
 
 The lattice must be rectangular: the two opposing sides must have equal vertex
