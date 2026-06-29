@@ -251,24 +251,94 @@ overlap").
 ### 3.4 Span equalisation
 
 The lattice must be rectangular: the two opposing sides must have equal vertex
-counts, and so must the two rails. When they differ, the operator **expands the
-shorter side** to match the longer one — it inserts vertices by subdividing the
-shorter loop's edges (splitting an edge introduces a vertex on it) until both
-opposing sides have the same count. The same reconciliation is applied
-independently to the rail pair.
+counts, and so must the two rails. When they differ, the operator does **not**
+reject — it equalises. The reconciliation is applied independently to the two
+opposing sides and to the two rails, and runs in three phases.
 
-These inserted vertices are *temporary scaffolding*: they let the grid be built
-rectangular, but they are not wanted in the final mesh. After the fill is
-complete, each such inserted vertex is removed by **collapsing** the edge it was
-inserted on (merging it back into a neighbour), so the perimeter returns to its
-original vertex set plus only the genuine interior lattice vertices. The net
-effect is that two sides of unequal length still fill cleanly, with the extra
-quads along the shorter side degenerating away as their scaffold vertices
-collapse.
+**Phase 1 — expand the shorter member.** Of each unequal pair, the **shorter**
+member is grown to the longer member's vertex count by inserting *temporary
+scaffold vertices*: it subdivides the shorter loop's edges (each split adds one
+vertex on the edge) until both members of the pair carry `max` vertices. Call the
+larger count of the opposing-side pair `cols = max(bottom_cols, top_cols)` and the
+larger count of the rail pair `rows = max(left_rows, right_rows)`. After Phase 1
+the lattice is a full rectangular `cols × rows` (§4.1), and every interior vertex
+is created and positioned by interpolation (§5) exactly as in the equal-sided
+case.
+
+**Phase 2 — collapse the scaffold back out.** The scaffold vertices are not wanted
+in the final mesh. After the quads are built, each scaffold vertex is removed by
+**collapsing** it into an adjacent perimeter vertex on the same side (an
+edge-collapse that merges the two endpoints into one). This restores the
+perimeter to exactly its original vertex set — *no scaffold vertex survives* — and
+the side's original vertex count is recovered.
+
+**Phase 3 — what the collapse leaves behind.** A collapse does not delete the cell
+whose corner it removed; it *degenerates that quad into a triangle*. When a
+scaffold vertex on the shorter side merges into its neighbour, the lattice cell
+that had used the scaffold vertex as one corner loses that corner, and the
+neighbour vertex it merged into is now shared by that cell **and** the adjacent
+cell. The result is a **fan**: a single vertex on the shorter side becomes the apex
+of one or more triangles, each spanning a single edge of the longer side as its
+base. (The longer side is never subdivided, so adjacent lattice columns map to
+genuine longer-side vertices one edge apart — a degenerated cell takes exactly one
+longer-side edge as its triangle base, with the shared shorter-side vertex as the
+apex.) So the final patch is **not a pure quad grid** — it is a mix of quads and
+triangles.
+
+For a pair with the larger count `n_max` and the smaller count `n_min` (and a
+single-edge opposite axis, i.e. the minimal case), the patch over that pair lands:
+
+```
+faces over the pair      = n_max - 1
+   of which quads         = n_min - 1
+   of which triangles     = |n_max - n_min|       (= n_max - n_min)
+new perimeter vertices    = 0   (every scaffold vertex collapses away)
+```
+
+The genuine **interior** lattice vertices (those at `0 < x < cols-1` and
+`0 < y < rows-1`, §2) are unaffected by the collapse and survive at their
+interpolated positions; only the *boundary* scaffold vertices are removed. So when
+the *other* axis is longer than two (creating a real interior), those interior
+vertices remain even though the mismatched axis's scaffold collapses.
+
+> **Worked check (mismatched sides, 4-vs-3, single-edge rails).** A bottom side of
+> 4 vertices opposing a top side of 3, with single-edge rails, fills to **two
+> quads and one triangle** — the top side is the shorter member, so its middle
+> vertex becomes a fan apex shared by all three cells. No vertex is created or
+> left over (vertex count is unchanged): the lone scaffold vertex that expanded
+> the top side to 4 collapses back into the top-middle vertex. Concretely the
+> three faces are `quad(bl, tl, tm, b1)`, `triangle(b1, tm, b2)`,
+> `quad(b2, tm, tr, br)` where `b1, b2` are the bottom side's two interior
+> vertices and `tm` is the top side's middle vertex shared across the fan. A
+> faithful fill must reproduce this exact quad/triangle partition, not reject and
+> not emit a pure quad grid.
+
+> **Worked check (mismatched rails, 2-vs-3, single-edge sides).** Equal single-edge
+> opposing sides with a left rail of 2 vertices opposing a right rail of 3 fills
+> to **one quad and one triangle** — the rail axis is equalised the same way, with
+> the shorter (left) rail's scaffold collapsing into a corner. The right rail's
+> genuine interior vertex is a perimeter vertex of the input (it bounds the rail),
+> so it is retained; no new vertex is created, and the vertex count is unchanged.
+> When the *side* axis is also longer than two (e.g. 3-vertex sides with a 2-vs-3
+> rail mismatch), a genuine interior lattice vertex *is* created and survives the
+> rail-scaffold collapse, landing at its §5-interpolated position.
 
 > For the simplest inputs — two opposing sides of equal length and two equal
 > rails — span equalisation is a no-op and can be ignored. It only fires for
-> mismatched side counts.
+> mismatched side or rail counts.
+
+> **Scaffold status.** Two A/B self-test scaffolds pin the equalisation behaviour
+> at the BMesh level: `grid_fill_unequal_sided_ring_fills_to_quad_tri_fan` over
+> `Fixture::unequal_sided_wire_ring(4, 3)` (the mismatched-sides case → 2 quads + 1
+> triangle, vertex count unchanged) and
+> `grid_fill_unequal_railed_ring_fills_to_quad_tri_fan` over
+> `Fixture::unequal_railed_wire_ring(2, 3)` (the mismatched-rails case → 1 quad + 1
+> triangle). Both run BMesh's `grid_fill` as the oracle and again inside a marked
+> `STUB` block as the stand-in for the future span-equalising `LoopMesh::grid_fill`
+> path. `LoopMesh::grid_fill` currently **rejects** unequal sides/rails (§3.4 is
+> not yet implemented loopmesh-side), so these stay self-test scaffolds — not
+> cross-backend A/B tests — until the loopmesh implementation lands and the stub
+> block is swapped.
 
 ---
 
@@ -596,10 +666,19 @@ refinement and does not affect topology.
   define a grid; the rails must exist in the mesh.
 - **Overlapping rails.** The two discovered rails share geometry, so they don't
   bound a clean rectangle → reject (§3.3).
-- **Mismatched side lengths.** Not an error: the shorter side is expanded with
-  temporary vertices (§3.4) so the grid is rectangular, and the scaffold vertices
-  collapse back out after the fill. The two opposing sides need not have equal
-  vertex counts.
+- **Mismatched side (or rail) lengths.** Not an error and not a pure quad grid:
+  the shorter member is expanded with temporary scaffold vertices (§3.4) so the
+  lattice is rectangular, the quads are built, and the scaffold vertices collapse
+  back out after the fill — degenerating the cells that lose a corner into
+  **triangles**. The result is a fan-like patch of quads plus exactly `|Δ|`
+  triangles spanning the frame, with the perimeter returned to its original vertex
+  set (no scaffold vertex survives). Only the triangle count `|Δ|` is general; the
+  quad count depends on the opposite axis. In the **minimal** case (the opposite
+  axis is a single edge, §3.4) the patch over the mismatched pair is `min−1` quads
+  plus `|Δ|` triangles. When the opposite axis is longer than a single edge a
+  genuine interior survives, so interior cells stay quads and the quad count is
+  `(cols−1)(rows−1) − |Δ|`, which exceeds `min−1`. The two opposing sides (and the
+  two rails) need not have equal vertex counts.
 - **Minimal `2×2` grid.** Two single-edge sides plus two single-edge rails fill to
   exactly **one** quad, with no interior vertex created — the degenerate but valid
   base case.
@@ -676,6 +755,16 @@ Strong cases to cover (built on fixtures from
 - **Rim-of-a-surface frame (winding-sensitive)**: fill between two open rims of an
   existing surface and assert the grid's winding agrees with the neighbours
   (§4.2), pinned orientation-sensitively.
+- **Span equalisation (mismatched sides / rails)**: fill a frame whose two
+  opposing sides (or two rails) differ in vertex count and assert the §3.4
+  quad/triangle fan, the perimeter's vertex set unchanged (every scaffold vertex
+  collapses away). Pin both axes: a 4-vs-3 side mismatch (`unequal_sided_wire_ring`)
+  and a 2-vs-3 rail mismatch (`unequal_railed_wire_ring`). Both fixtures are
+  **minimal** (single-edge opposite axis), so each lands the closed-form `min−1`
+  quads + `|Δ|` triangles of §3.4; a non-minimal opposite axis would retain interior
+  quads and exceed `min−1` (§8). Because the patch contains triangles, the
+  comparison is the ordinary topology+position canonical form (orientation-tolerant
+  for a free frame, §4.2).
 - **Rejection cases**: two parallel loops with no rails (not connected), a single
   loop / wrong loop count, a closed loop, overlapping rails — assert nothing is
   created (§3, §8).
@@ -692,3 +781,12 @@ lands, only the stub block of each is replaced. The fixture is
 `Fixture::rect_wire_ring(cols, rows, warp)` (a rectangular wire ring whose two
 horizontal sides are the input loops and whose vertical sides are the discovered
 rails; `warp` saddles the boundary to exercise `use_interp_simple`).
+
+The span-equalisation scaffolds (§3.4) use the dedicated
+`Fixture::unequal_sided_wire_ring(bottom_cols, top_cols)` (unequal opposing sides)
+and `Fixture::unequal_railed_wire_ring(left_rows, right_rows)` (unequal rails).
+These two remain **self-test scaffolds** (BMesh oracle vs a BMesh stand-in inside
+the `STUB` block) rather than cross-backend A/B tests, because `LoopMesh::grid_fill`
+currently rejects unequal sides/rails: the §3.4 expand-collapse path is the open
+loopmesh implementation gap, and the scaffolds pin the exact BMesh target topology
+(the quad/triangle fan) the loopmesh side must reproduce once it lands.
