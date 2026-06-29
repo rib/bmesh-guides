@@ -1307,6 +1307,29 @@ its Euler-operator core:
     equivalence analysis. Reuses the edge-rotate surgery of
     [`ROTATE_EDGES.md`](operators/ROTATE_EDGES.md) §2 and is the standalone form
     of [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) §6's `use_beauty` pass.
+62. **[`HOLES_FILL.md`](operators/HOLES_FILL.md)** — the **holes-fill** operation:
+    take a *set of boundary edges*, discover the minimal closed cycles they bound,
+    and cap each discovered hole with a **single n-gon**, then filter by perimeter
+    size and inherit the surrounding surface's attributes + winding. The §1.1
+    load-bearing fact mirrors [`EDGELOOP_FILL.md`](operators/EDGELOOP_FILL.md):
+    this is **not** a triangulation — one face per hole, no interior diagonals —
+    so it does **not** consume the
+    [CDT prerequisite](../bmesh-parity/prerequisites/constrained_delaunay.md)
+    (resolving the last `FOLLOWUPS.md` Fill-family↔CDT open item for holes-fill).
+    §1.2 frames it as a thin wrapper over the shared **edgenet minimal-cycle
+    fill** core (documented to implementable depth in §4). The chapter develops
+    the §1 slot set (`edges`, `sides`), the §3 boundary-net tagging, the §4
+    two-front breadth-first minimal-cycle search (§4.1 fillable/"step-ok" edges,
+    §4.2 the two-front walk, §4.3 the spans-distinct-faces gate, §4.4 overlap rejection, §4.5
+    minimality refinement + termination, §4.6 cap build), the §5 `sides`
+    post-fill deletion (the "fill-then-delete" workaround and why it is
+    observable), the §6 attribute inheritance + winding coherence
+    (§6.1 custom-data, §6.2 coherence vote, §6.3 isolated-cap normal fallback),
+    the §7 edge cases, and the §8 equivalence analysis (directly
+    isomorphism-comparable winding-sensitively for a surface hole,
+    orientation-tolerant for a free wire loop). Contrast
+    [`GRID_FILL.md`](operators/GRID_FILL.md) (structured quad lattice) and
+    [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) (sweep triangulation).
 
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
