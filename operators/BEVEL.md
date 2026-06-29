@@ -3269,7 +3269,11 @@ the cut faces.
 
 #### 8.3.3 Placing the corner verts (the "down" push)
 
-Each corner vert `C_k` is `B_k` moved along a **down direction** by a **height**:
+Each corner vert `C_k` is `B_k` moved along a **down direction** by a **height**.
+There is exactly **one** push height, and it takes one of two values depending on
+whether the sector's cross-section is the straight chord or a curved profile —
+nothing in between. That single binary is also what decides the §8.3.4 collapse;
+there is no separate continuous gating magnitude.
 
 - **Down direction.** The two profile strips meeting at `B_k` (the sector before
   it and the sector after it) each have a **profile-plane normal** — and for the
@@ -3294,37 +3298,66 @@ Each corner vert `C_k` is `B_k` moved along a **down direction** by a **height**
   vert of that sector actually lies in that single plane — the strip is planar in
   the profile model, and its plane is the mid-plane. The two adjacent mid-planes
   intersect in a line; that line is the fold crease the corner vert slides down.
-- **Height.** The push distance is the **average of the two adjacent profiles'
-  heights**, each scaled by `1/√2`. A profile's "height" here is the straight-line
-  span between the two **opposite corners** of its profile cell — the `(0,0)`
-  corner (the arc center, `start + end − mid`) and the `(1,1)` corner (the bulge,
-  `mid`), both as resolved in §8.2.2.1:
+- **Height — the binary push: full cell diagonal, or zero.** The push distance has
+  exactly two possible magnitudes, selected by the sector's profile shape:
 
-  ```text
-     height(sector) = | mid − (start + end − mid) | = | 2·mid − start − end |
-  ```
+  - **Curved profile** (`profile ≠ 0.25`, i.e. superellipse exponent `r ≠ 1`,
+    §8.6.1 / §8.6.2). The cross-section is sampled through the unit-square *cell
+    map* of §8.2.2.1, and the corner is pushed down by the **full cell diagonal
+    depth** — the straight-line span between the cell's two opposite corners, the
+    `(0,0)` corner (the arc center, `start + end − mid`) and the `(1,1)` corner
+    (the bulge control point, `mid`):
 
-  i.e. the distance between the cell's `(0,0)` and `(1,1)` corners mapped into
-  3-D (the same two corners §8.2.2.1 fixes). The `1/√2` is the
-  half-diagonal-to-side factor that turns that corner-to-corner *diagonal* span
-  into the perpendicular drop of a flat cut. For the default symmetric
-  superellipse profile the two adjacent heights are equal, so the push is simply
-  `height/√2`.
+    ```text
+       cell_diag(sector) = | mid − (start + end − mid) |
+                         = | 2·mid − start − end |
+    ```
+
+    where `mid` is the cell's `(1,1)` corner fixed in §8.2.2.1. This magnitude is
+    a property of the cell frame alone — the two ring boundverts and the crossed
+    beveled edge — and so is **the same for every curved profile**: the circular
+    arc, the bulged superellipse, and the near-square corner all push the same
+    full diagonal. (It does *not* vary continuously with `profile`; the only thing
+    `profile` decides here is the chord-vs-curved branch, below.) The `1/√2` factor
+    turns the corner-to-corner *diagonal* span into the perpendicular drop of a
+    flat cut. For the default symmetric superellipse the two adjacent diagonals are
+    equal, so the push is simply `cell_diag/√2`.
+
+  - **Straight chord** (`profile = 0.25`, exponent `r = 1`, the straight chord
+    of §8.6.1/§8.6.2). The cross-section is the plain `start–end` chord and is **not** placed
+    through the cell map at all (§8.2.2.1's degenerate-chord branch / §8.6.1's
+    `r = 1` chord). There is **no down push**: the push height is **zero**. The
+    corner vert is therefore never displaced — it stays *coincident in position*
+    with its boundvert `B_k`, at the undisplaced ring position, even though it
+    remains a distinct vert.
+
+  So the height is binary: full cell diagonal for any curved profile, exactly zero
+  for the straight chord. This is the whole story — there is no profile-dependent
+  intermediate height and no separate continuous "bulge" magnitude. (An earlier
+  framing introduced a second, profile-dependent height read off the placed interior
+  sample to gate the collapse; that is wrong and is dropped. The straight-chord
+  versus curved branch *is* the gate, and it is the same branch that sets the push.)
 
 ```text
-   C_k = B_k + down_dir_k · ((h_before/√2 + h_after/√2) / 2)
+   C_k = B_k + down_dir_k · ((push_before/√2 + push_after/√2) / 2)
 
    down_dir_k = normalize( mid_plane_normal(sector_before)
                            × mid_plane_normal(sector_after) )
                 flipped to point into the corner (dot with v's outward
                 surface normal < 0)
 
-   mid_plane_normal(sector) = normalize( normalize(mid − start) × normalize(mid − end) )
+   mid_plane_normal(sector) = normalize( normalize(mid − start)
+                                         × normalize(mid − end) )
                       // mid-plane normal of that sector's chain (§8.2.2.1)
-   h(sector)        = | 2·mid − start − end |
-                      // (0,0)-to-(1,1) cell-corner span of that sector
 
-   h_before = h(sector_before),  h_after = h(sector_after)
+   // the single binary push height:
+   push(sector) = | 2·mid − start − end |   if curved   (profile ≠ 0.25, r ≠ 1)
+                = 0                          if straight chord (profile = 0.25, r = 1)
+                      // curved: full (0,0)-to-(1,1) cell-diagonal span;
+                      //         same magnitude for every curved profile.
+                      // chord:  cell map bypassed, no displacement.
+
+   push_before = push(sector_before),  push_after = push(sector_after)
    sector_before = the sector ending at B_k (chain whose end is B_k)
    sector_after  = the sector starting at B_k (chain whose start is B_k)
 ```
@@ -3334,29 +3367,88 @@ sectors that meet at it; the resulting `C_k` is shared between the cut face of
 `sector_after` (as its `C_k`) and the cut face of `sector_before` (as its
 `C_(k+1)`), §8.3.2.
 
-An implementor targeting only the default-profile symmetric junction can read
-the per-boundvert profile height directly off its cell corners `(start + end −
-mid)` and `mid` as fixed in §8.2.2.1 (or, for the flat default chamfer where the
-profile is a straight chord and `mid` is collinear with `start`/`end`, off the
-chord length); the down push then lands every corner vert at a consistent depth
-below the ring.
+An implementor reads the curved-profile push directly off the cell corners
+`(start + end − mid)` and `mid` as fixed in §8.2.2.1, and uses zero for the
+straight chord. Because the magnitude is constant across all curved profiles, the
+pushed corners of a symmetric 3-way junction land on top of one another for *any*
+curved profile — which is exactly the coincidence the §8.3.4 collapse tests. For
+the straight chord the corners are never moved off the ring, so they stay distinct
+and the collapse cannot fire. That single chord-vs-curved branch is the only thing
+that decides both *how far* a corner slides and *whether* the 3-way junction
+collapses.
 
-#### 8.3.4 The 3-way collapse: when the bottom face vanishes
+#### 8.3.4 The 3-way collapse: when the bottom face vanishes — and when it must not
 
 For a **3-way junction** (`s == 3`, the cube-corner case) the three corner verts
-frequently land at the **same point** — the cut faces fold all the way down to a
-single apex. When that happens (the three corner positions coincide within
-tolerance) cutoff **omits the bottom face** and welds the three corner verts into
-one shared vert: all three cut faces then meet at that single apex, producing a
-clean three-sided pyramidal cut with no degenerate zero-area bottom triangle.
+**can** land at the same point — the cut faces fold all the way down to a single
+apex. When that happens cutoff **omits the bottom face** and welds the three
+corner verts into one shared vert: all three cut faces then meet at that single
+apex, producing a clean three-sided pyramidal cut with no degenerate zero-area
+bottom triangle.
+
+Whether it happens is decided by the **plain geometric coincidence** of the
+pushed corner verts — no separate continuous threshold is involved. The collapse
+fires exactly when the junction is 3-way and the three corner positions land on
+top of one another:
+
+```text
+   collapse  ⇔  s == 3
+                AND  the three corner positions coincide within ε
+```
+
+with `ε` a small length epsilon — the same coincident-vertex tolerance the fill
+already uses to decide that two verts share a location (loopmesh uses `1e-4`).
+That single coincidence test is sufficient because §8.3.3's push is **binary**:
+
+- For **any curved profile** (`profile ≠ 0.25`, `r ≠ 1`) the corner is pushed by
+  the **full cell diagonal**, a constant magnitude. At a symmetric cube corner the
+  three pushed corners therefore land on the same point → the test passes → the
+  junction collapses to the apex form.
+- For the **straight chord** (`profile = 0.25`, `r = 1`) the corners are **never
+  pushed** — they stay at their distinct, undisplaced boundvert-ring positions
+  (§8.3.3). The three positions do not coincide → the test fails → the collapse is
+  **suppressed** and the bottom triangle is built.
+
+So the straight-chord-versus-curved branch of the push *is* the discriminator; the
+coincidence test reads it off geometrically without ever computing a bulge
+magnitude. There is no regime where a profile "bulges a little" and lands the
+corners almost-but-not-quite together: curved profiles all push the same full
+diagonal (coincide exactly), and the chord pushes zero (stays apart).
+
+**The non-collapsed flat-chord construction.** When the collapse is suppressed —
+either because the straight chord left the corners undisplaced at `s == 3`, or
+because `s ≥ 4` where the corner verts generally do not coincide — cutoff builds
+the full uncollapsed form of §8.3.2: one **distinct corner vert per boundvert**
+plus the **bottom face** over the corner ring. At the straight chord the corner
+verts are **never displaced** at all (the push is zero, §8.3.3) — each corner vert
+sits *coincident in position* with its own boundvert `B_k`, at the undisplaced ring
+position, yet remains a distinct vert. They are not pushed down and then rebuilt;
+they are simply placed at the ring and left there. The `s` distinct corner verts
+are then closed by the **bottom n-gon** (a **bottom triangle** at `s == 3`).
+Relative to the collapsed single-apex form this adds two verts, three edges, and
+one face:
+
+```text
+   collapsed apex (bulged / circular profile):  one apex vert, no bottom face
+   non-collapsed flat chord (s == 3):           three corner verts + bottom triangle
+
+   delta (non-collapsed − collapsed):           +2 V   +3 E   +1 F
+```
+
+For the `segments = 2` three-edge cube corner this is exactly the gap the
+cross-backend A/B pins: a circular (`profile = 0.5`) or bulged (`profile = 0.7`)
+profile collapses to the apex form, while the flat chord (`profile = 0.25`) keeps
+three distinct corners plus the bottom triangle — the `+2 V / +3 E / +1 F`
+difference between the two canonical results (the bulged form and the flat form
+differ by precisely those counts).
 
 This collapse is a **3-way-only** special case — with four or more sectors the
-corner verts generally do *not* all coincide, so the bottom face is built. The
-collapse test is purely geometric (do the corner verts share a location), so for
-a given fixture and offset it is **deterministic**: either all three coincide
-(one apex, no bottom face) or they do not (three corner verts, one bottom
-triangle). This determinism is exactly what makes the 3-way cutoff
-**combinatorially forced** (§8.3.5).
+corner verts generally do *not* all coincide, so the bottom face is built
+regardless of profile. The coincidence test is fully deterministic for a given fixture,
+offset, and profile: it yields either the apex form (one apex, no bottom face) or
+the uncollapsed form (`s` corner verts, one bottom n-gon), with no third outcome.
+This determinism is exactly what makes the 3-way cutoff **combinatorially forced**
+(§8.3.5).
 
 The `s == 3` here is the **junction's beveled-edge count**, i.e. the number of
 cut faces / corner verts at a multi-beveled-edge junction — **not** the disk
