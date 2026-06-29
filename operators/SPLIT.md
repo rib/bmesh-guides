@@ -37,7 +37,7 @@ Split takes the same mixed-type input buffer as duplicate, plus one flag:
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
 | `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The selection to tear loose. Read by element kind and routed through duplicate's closure walk ([`DUPLICATE.md`](DUPLICATE.md) §3): a face implies its edges and verts, an edge implies its endpoints. The caller need not name the implied lower elements. |
-| `dest` | mesh pointer | none (same mesh) | Optional destination mesh, forwarded to duplicate's `dest` slot ([`DUPLICATE.md`](DUPLICATE.md) §8.5). When null, the clone lands in the *same* mesh as the source (the in-place tear, which is the case this document develops and the only one a loopmesh consumer needs today). When set, the clone lands in a different mesh and the originals are still deleted from the source. |
+| `dest` | mesh pointer | none (same mesh) | Optional destination mesh, forwarded to duplicate's `dest` slot ([`DUPLICATE.md`](DUPLICATE.md) §8.5). When null, the clone lands in the *same* mesh as the source (the in-place tear, which is the case §1–§7 develop in full and the only one a loopmesh consumer needs today). When set, the clone lands in a different mesh and the originals are still deleted from the *source* mesh — the cross-mesh tear re-derived at implementable depth in §8. |
 | `use_only_faces` | bool | `false` | When set, the original-removal also sweeps up the **orphaned extremities** the default path leaves behind — the endpoints of a torn wire edge, and any vert whose every edge was torn — so *nothing* of the selection's loose geometry survives. See §4. When clear (the default), the **whole** input `geom` is still flagged for removal (every named vert, edge, and face — §3.3), so a *named* loose wire edge or loose vert is itself deleted; only the verts the faces-context cascade never reaches (an unnamed endpoint of a named wire edge) are spared, surviving as orphaned loose verts. |
 
 Split emits a reduced version of duplicate's output family:
@@ -128,7 +128,8 @@ the third is the active-face fix-up.
 ### 3.1 Step 1 — duplicate the closure
 
 Forward `geom` (and `dest`) to a **duplicate** sub-operator and run it
-([`DUPLICATE.md`](DUPLICATE.md) §3). This produces:
+([`DUPLICATE.md`](DUPLICATE.md) §3; the cross-mesh `dest` routing is §8). This
+produces:
 
 - the clone elements (duplicate's `geom.out`),
 - the bidirectional per-kind maps (`vert_map` / `edge_map` / `face_map`),
@@ -535,7 +536,216 @@ The two contrast axes worth A/B-pinning as **pairs**:
 
 ---
 
-## 8. Equivalence and testing
+## 8. The `dest` (cross-mesh) case
+
+When `dest` names a *different* mesh, split forwards it to its internal
+duplicate so the clone is **born in that other mesh**, while the delete of the
+originals **still runs in the source mesh**. This is the one configuration where
+the §3 three-step composition spans two meshes, and the consequence is a clean
+split of responsibilities: the clone half is a cross-mesh duplicate
+([`DUPLICATE.md`](DUPLICATE.md) §8.5), and the removal half is an *ordinary
+same-mesh* faces-context delete of the selection in the source. The same-mesh
+default (`dest` null) is the identity special case — the only one a loopmesh
+consumer needs today — and §1–§7 develop it in full; this section re-derives only
+what changes when the two halves land in different meshes, rather than deferring
+it by reference to the duplicate guide.
+
+The headline simplification: **cross-mesh, the source side of split is exactly a
+faces-context delete and nothing else.** Same-mesh, the source mesh transiently
+holds *both* the originals and a coincident clone after step 1, and step 3 must
+be careful to free only the flagged originals while leaving the clone standing in
+the hole (§3.3). Cross-mesh, the clone never enters the source mesh at all — it
+is created in `dest` — so step 3 operates on a source mesh that holds only the
+originals (plus whatever was already there). There is no coincident clone to
+spare, no risk of the delete catching it, and no clone left behind in the source:
+the source is left with a plain torn seam, observably indistinguishable from
+running a faces-context delete of the selection directly.
+
+### 8.1 How the three-step composition changes
+
+The §3 steps map onto the two meshes as follows.
+
+- **Step 1 — duplicate the closure (now cross-mesh).** Forward `geom` *and*
+  `dest` to the duplicate sub-op, which runs its cross-mesh routing
+  ([`DUPLICATE.md`](DUPLICATE.md) §8.5): the A→B→C closure walk is unchanged and
+  all of its bookkeeping (selection membership, the per-element copied ledger,
+  the isolation test, the in-selection radial count) reads the **source** mesh,
+  but every clone vert/edge/face/loop is created in `dest`, and the verbatim
+  customdata copy of duplicate §4 is replaced by the per-domain **(type, name)
+  layer-layout remap** ([`DUPLICATE.md`](DUPLICATE.md) §8.5.2). Split does not
+  participate in any of this; it inherits it transitively through the forward.
+
+- **Step 2 — active-face re-point (does not apply cross-mesh).** The same-mesh
+  step re-points the source mesh's active face at *its clone* through duplicate's
+  `face_map` (§3.2), so the active-face pointer survives the deletion of the
+  original. Cross-mesh that is not well-formed: a mesh's active face must be one
+  of *that mesh's* faces, and the clone is now a face of `dest`, not of the
+  source. The source mesh cannot adopt a destination face as its active face, and
+  the destination mesh's own active-face pointer is an independent piece of state
+  the tear does not touch. So cross-mesh the re-point is simply skipped; the
+  source's active face follows ordinary delete behaviour (it is cleared if it was
+  among the deleted originals). This is topology-invisible either way (§3.2) and
+  not a scaffold target under the current harness.
+
+- **Step 3 — delete the originals (source-mesh faces context, unchanged).** Flag
+  the input `geom` (and run the §4 widening first if `use_only_faces` — see §8.3)
+  and delete with the **faces** context, *in the source mesh*. Because the source
+  holds no clone, this is exactly the same-mesh faces-context delete with the
+  coincident-clone complication removed. The keep-alive is identical: a frontier
+  edge shared with an unselected source face survives on the source side
+  (§3.3 / [`DELETE.md`](DELETE.md) §4.2); a solely-owned frontier edge is freed.
+  The seam the source is left with is the same seam as in the same-mesh case —
+  the only difference is that the hole is *empty* (the clone is in `dest`) rather
+  than filled by a coincident copy. The pre-deletion §5 boundary-map fix-up still
+  runs here, while the source frontier edges are still live to test and read
+  (§8.2).
+
+### 8.2 Output slots cross-mesh
+
+Split's reduced output family (§1) behaves cross-mesh as the corresponding
+duplicate slots do ([`DUPLICATE.md`](DUPLICATE.md) §8.5.1), with one slot going
+empty and the two maps now spanning two meshes:
+
+- **`geom.out` comes back empty.** Duplicate assembles `geom.out` by scanning the
+  **source** mesh for the new-element marker; cross-mesh the clones carry that
+  marker in `dest`, so the source scan finds nothing and duplicate's `geom.out`
+  is empty ([`DUPLICATE.md`](DUPLICATE.md) §8.5.1). Split copies that slot
+  verbatim (§1), so **split's `geom.out` is likewise empty cross-mesh.** This is
+  the single observable slot whose contents differ between the same-mesh and
+  cross-mesh routings. A consequence specific to split's *reduced* output family
+  is worth flagging: same-mesh, a caller that wants the full clone set reads
+  `geom.out`; cross-mesh that buffer is empty, and split — unlike duplicate — does
+  **not** re-expose the per-kind `vert_map` / `edge_map` / `face_map` (§1), which
+  are duplicate's primary cross-mesh clone-enumeration handles. So through split's
+  outputs alone the clone is only *partially* enumerable cross-mesh: the values of
+  `boundary_map.out` (frontier clone edges) and `isovert_map.out` (isolated clone
+  verts) reach those clones, but the clone's face-interior verts, edges, and faces
+  are reachable only by scanning `dest` or by calling duplicate directly. A
+  cross-mesh consumer that needs the whole clone set should drive duplicate itself
+  rather than split.
+
+- **`boundary_map.out` spans two meshes.** It is keyed `source_edge → clone_edge`
+  with the §5 fix-up applied; cross-mesh the key is a *source-mesh* edge and the
+  value is a *destination-mesh* edge. The fix-up branches are unchanged in
+  meaning: a **surviving-source** frontier edge (shared with an unselected source
+  face) stays `source_edge → clone_edge` — a couple straddling the two meshes; a
+  **solely-owned** frontier edge, whose source the faces delete frees, is rewritten
+  to the `clone_edge → clone_edge` self-map, now a couple living *entirely in
+  `dest`*. The fix-up still runs before any source edge is freed, so the source
+  keys are live to test.
+
+- **`isovert_map.out` spans two meshes, no fix-up.** It is the verbatim
+  `source_vert → clone_vert` copy (§5), so cross-mesh the key is a source vert and
+  the value is a dest clone. The deliberate no-fix-up asymmetry of §5 carries over
+  unchanged: a deleted-source isovert couple keeps its now-dangling *source-mesh*
+  key (never rewritten to a self-map) and the consumer reaches the surviving clone
+  through the value.
+
+**Cross-mesh map directionality caveat (index-keyed backends).** Both surviving
+maps now pair a source-mesh handle with a destination-mesh handle, so they are
+only safely usable when element handles are **globally unique** across the two
+meshes (as Blender's pointer handles are). On a backend that keys elements by
+**per-mesh integer index**, a clone born in an empty or low-population `dest`
+reuses the same low indices the source already uses, so a single map cannot
+distinguish a source key from a destination value of the same index, and the
+self-map branch (`clone_edge → clone_edge`, both in `dest`) can collide with a
+surviving-source branch (`source_edge → clone_edge`) at equal indices. Such a
+backend must either tag each handle with its owning mesh or keep the cross-mesh
+maps **forward-only** (`source → clone`, never the reverse) — it must not attempt
+a colliding bidirectional cross-mesh map. This is the same handle-uniqueness
+assumption duplicate's cross-mesh per-kind maps carry
+([`DUPLICATE.md`](DUPLICATE.md) §8.5.1), tracked in
+[`../../bmesh-parity/FOLLOWUPS.md`](../../bmesh-parity/FOLLOWUPS.md); it applies
+transitively to split's two forwarded maps.
+
+### 8.3 `use_only_faces` cross-mesh — the widening sweeps the *source* only
+
+The §4 widening runs over the **whole mesh in which the delete happens** — and
+cross-mesh that is the **source** mesh, never `dest`. This is the one place where
+the cross-mesh result genuinely diverges from the same-mesh result, and it falls
+straight out of *where the clone lives*.
+
+Same-mesh, the §4 passes run after duplicate, so they range over a source mesh
+that *also* holds the freshly-made clone loose parts; those clone loose parts are
+vacuously solely-owned (a clone wire edge has no face, a clone loose vert has no
+edge) and so get swept too, leaving only the face-bounded clone (§4). Cross-mesh,
+the clone's loose parts are **destination** elements; the source-side widening
+never visits them. So cross-mesh `use_only_faces`:
+
+- **sweeps the source selection's loose extremities** — the orphaned endpoints of
+  a torn source wire edge, and any source vert whose every edge was torn — exactly
+  as same-mesh, because those are source elements the source-side passes reach; but
+- **leaves the clone's loose parts standing in `dest`.** Nothing deletes from
+  `dest` (duplicate is purely additive there — [`DUPLICATE.md`](DUPLICATE.md)
+  §8.5.3), so the clone retains its *full* closure, loose wire edges and loose
+  verts included.
+
+The same-mesh contrast — "`use_only_faces` leaves only the face-bounded clone,
+clone loose parts swept" (§4) — therefore holds only because source and clone
+share a mesh there. Cross-mesh it splits in two: the **source** ends up with its
+loose extremities swept (the same `Vd`-widening §6 records), while the **dest**
+clone keeps everything duplicate made for it. A cross-mesh caller who wants the
+clone's loose parts gone too must sweep them in `dest` as a separate step; split's
+`use_only_faces` does not reach across the mesh boundary.
+
+The default-flag (`use_only_faces = false`) behaviour needs no such caveat: the
+default removal flags only the named source buffer and runs entirely source-side,
+so the clone in `dest` is untouched under either flag setting — the flag only ever
+changes *which source elements* are swept.
+
+### 8.4 Element-count deltas cross-mesh
+
+The same-mesh deltas of §6 net out within one mesh as `+(Vc − Vd) / +(Ec − Ed) /
++0`. Cross-mesh the additive and subtractive halves land in **different** meshes,
+so they no longer cancel and must be read per mesh. Using §6's notation (closure
+counts `Vc / Ec / Fc`; solely-owned-and-deleted `Ed` edges and `Vd` verts):
+
+```
+source mesh:   −Fc faces,  −Ed edges,  −Vd verts   (faces-context delete only;
+                                                     no clone added here)
+dest mesh:     +Fc faces,  +Ec edges,  +Vc verts   (full clone added; purely
+                                                     additive, nothing deleted)
+```
+
+The face count is conserved only *across the pair* (`−Fc` in the source, `+Fc` in
+`dest`), never within either mesh — the same-mesh `+0` face invariant (§6) is an
+artefact of both halves sharing one mesh and does **not** survive the split into
+two meshes. The source-side deltas are exactly [`DELETE.md`](DELETE.md) §10's
+faces-context deltas for the selection; the dest-side deltas are exactly
+duplicate's additive `+Vc / +Ec / +Fc` ([`DUPLICATE.md`](DUPLICATE.md) §8.5).
+
+The §8.3 flag interaction shows up in the deltas too: `use_only_faces` enlarges
+`Vd` (and any solely-owned `Ed`) on the **source** side by sweeping the orphaned
+extremities, but the **dest** side stays a full `+Vc / +Ec / +Fc` regardless of
+the flag, because the widening never reaches `dest`. The fully-isolated-selection
+no-op of §6 also splits: cross-mesh it is not a no-op but a clean *move* — the
+source loses the whole isolated component (`Ed = Ec`, `Vd = Vc`, all `Fc` faces)
+and `dest` gains an identical component, so the selection is relocated rather than
+torn.
+
+### 8.5 Cross-mesh edge-case notes
+
+- **Customdata fidelity is the destination's choice.** Each clone's attributes are
+  copied through the (type, name) remap ([`DUPLICATE.md`](DUPLICATE.md) §8.5.2):
+  a layer the destination lacks is dropped, a layer the source lacks is defaulted.
+  Positions are unaffected (a structural field, not a layer), so a clone in a
+  layer-poor `dest` still lands at its source's exact coordinates.
+- **Empty / freshly-created destination.** The clone arrives in `dest` carrying
+  only the attributes `dest` can hold; the source-side delete and seam are
+  unchanged.
+- **Destination already populated.** The clone is appended as brand-new `dest`
+  geometry, aliasing nothing pre-existing and nothing in the source
+  ([`DUPLICATE.md`](DUPLICATE.md) §8.5.3); the source-side tear is independent of
+  `dest`'s prior contents.
+- **`isovert_map` carry-through cross-mesh.** A selected loose vert's clone lands
+  in `dest`; the couple is `source_vert(source) → clone_vert(dest)`. The source
+  vert is deleted by the source-side faces delete under either flag setting (it is
+  in the named buffer — §3.3), leaving the dangling-source-key contract of §5
+  intact, now with a freed *source-mesh* key and a live *dest* value.
+
+---
+
+## 9. Equivalence and testing
 
 Two split implementations are compatible if, for every selection and input mesh,
 the post-split meshes are **isomorphic** per
@@ -577,7 +787,7 @@ flag) rather than re-pinning the two halves' internals.
 
 ---
 
-## 9. Complexity
+## 10. Complexity
 
 Split is the sum of its two halves, each linear in the touched region:
 
@@ -596,7 +806,7 @@ sub-operators' buffers and the maps.
 
 ---
 
-## 10. Inverse
+## 11. Inverse
 
 Split has **no clean inverse**: it deletes information (the original elements and
 their identities are gone, replaced by clones at the same place). It is *not*
