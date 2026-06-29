@@ -497,10 +497,16 @@ the free-wire-loop orientation-tolerant fallback (§6.3), and the `faces.out` sl
 as a position-keyed face multiset. Each test runs the BMesh-side operator twice —
 once as the oracle, once inside a marked stand-in block — and asserts the two
 canonical forms match; the stand-in block is the future replacement target for
-the loopmesh path. The attribute-inheritance (§6.1), multiple-holes, and
-malformed-input rejection rows still await their own scaffolds: the topology +
-position canonical form is blind to inherited material / UV / smooth, so the
-custom-data row needs an explicit slot read-back (or a canonical-form extension)
-before it can be pinned.
+the loopmesh path. The attribute-inheritance (§6.1) row now has its own scaffold
+too (`holes_fill_surface_hole_cap_inherits_material_smooth_uv`): a hole capped on
+a surface whose ring faces uniformly carry a non-default material slot, the
+smooth flag, and a constant per-corner UV, pinned both by an **explicit slot
+read-back** (the cap must carry the inherited material, smooth flag, and corner
+UVs) and by a **layer-aware canonical equality** that captures the material
+(bridged via the `mat_nr` face-header field) and the loop UV layer. The bare
+topology + position canonical form is blind to inherited material / UV / smooth,
+and even the layer-aware form has no bridge for the per-face smooth bit — so
+smooth inheritance is pinned only by the explicit read-back. The multiple-holes
+and malformed-input rejection rows still await their own scaffolds.
 </content>
 </invoke>
