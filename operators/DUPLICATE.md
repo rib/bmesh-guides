@@ -495,17 +495,175 @@ The following cases have well-defined behaviour and are worth calling out:
 
 ### 8.5 The `dest` (cross-mesh) case
 
-When `dest` names a *different* mesh, the clones land in that mesh instead of the
-source mesh, and the customdata copy goes through a **layer-layout remap**: the
-source and destination meshes may declare their customdata layers in a different
-order or with a different set, so the copy maps each source layer onto the
-matching destination layer by name/type rather than by raw offset. In the
-same-mesh case (the default, and the only one a loopmesh consumer needs today)
-the layouts are identical, so the remap is the identity and the copy is a direct
-block copy. The maps, the boundary/isovert classification, and the pass
-structure are otherwise unchanged. This document develops the same-mesh case in
-full; the cross-mesh remap is noted here for completeness and is a natural
-follow-up once loopmesh grows a multi-mesh story.
+When `dest` names a *different* mesh, the clones are born in **that** mesh
+instead of the source mesh, and the verbatim customdata copy of §4 is replaced
+by a **layer-layout remap**: the two meshes may declare their customdata layers
+in a different order, or with different *sets* of layers, so the copy can no
+longer assume a clone's attribute block has the same shape as its source's. This
+is the one configuration where duplicate's copy machinery genuinely changes
+shape; the closure walk, the maps, and the boundary/isovert classification do
+not. The default (`dest` null) routes the clone into the source mesh and is the
+identity special case of everything below — the only case a loopmesh consumer
+needs today, and the one §1–§8 develop in full.
+
+[`SPLIT.md`](SPLIT.md) forwards this `dest` slot to its internal duplicate, so a
+cross-mesh split is a cross-mesh duplicate followed by deletion of the originals
+from the *source* mesh; everything in this section applies transitively to that
+forwarding (`SPLIT.md` §1).
+
+#### 8.5.1 Two-mesh pass structure
+
+The three-pass A→B→C closure walk of §3 runs **unchanged**. Only two things
+move: *where* each created element is born, and *which* mesh the per-element
+bookkeeping reads from.
+
+- **All bookkeeping is source-side.** The selection membership, the per-element
+  "already copied" ledger marks, the isolation test (§3.1), the in-selection
+  radial count (§6.1) — every classification reads the **source** mesh's
+  incidence and selection flags. They describe the source region and are local
+  to it; the destination mesh plays no part in deciding *what* gets copied.
+- **Every created clone is born in the destination mesh.** Each clone vert,
+  edge, face, and loop is created in `dest`. The "new element" marker that
+  distinguishes a clone from pre-existing geometry is set on the clone *in the
+  destination mesh*.
+
+The two ledgers (source vert → clone, source edge → clone) are keyed by
+**source element identity** and store the destination clone as the value. This
+is what makes the cross-mesh walk fall out for free: every lookup the walk
+performs is "given this *source* endpoint / corner / perimeter edge, find its
+one clone," and the answer is always a destination element. The ledger never
+needs to know its key and value live in different meshes — it only ever maps one
+source handle to one clone handle. Because a clone vert and a clone edge are
+both destination elements, face assembly (§3.3) is well-formed cross-mesh: a
+destination face is built from destination verts and destination edges, all
+pulled from the ledgers.
+
+**Output slots cross-mesh.** Four of the seven slots are unaffected; the
+`geom.out` headline buffer is the one that changes:
+
+- **`vert_map` / `edge_map` / `face_map`** — bidirectional as ever (§5); each
+  entry now pairs a *source* handle with a *destination* handle. Cross-mesh,
+  these maps are the **primary** way to enumerate the clones, since each carries
+  the destination side of every copied element.
+- **`boundary_map` / `isovert_map`** — `source → clone`, classification computed
+  entirely source-side (§6), values are destination clones. Semantics
+  identical to same-mesh.
+- **`geom_orig.out`** — the input `geom` buffer echoed back; references source
+  elements; unchanged.
+- **`geom.out`** — assembled by scanning the **source** mesh for the
+  clone-marker flag. Cross-mesh the clones carry that marker in the
+  *destination* mesh, so the source scan finds nothing and **`geom.out` comes
+  back empty**. This is deliberate: `geom.out` is a same-mesh convenience for
+  "the new elements in *this* mesh." A cross-mesh caller reads the destination
+  side of the per-kind maps to find the clones; it must not rely on `geom.out`.
+  This is the single observable slot whose contents differ between the same-mesh
+  and cross-mesh routings.
+
+`use_select_history` (§1) is **same-mesh only** — the operator forbids it
+cross-mesh, because the source and destination meshes carry independent
+selection-history lists and there is no meaningful remap between them.
+
+#### 8.5.2 The customdata layer-layout remap
+
+Same-mesh, the source and destination customdata layouts are the *same* object:
+a clone's attribute block is filled by a straight block copy at identical
+offsets — the identity remap §4 already describes, with no name resolution and
+no per-layer plan. Cross-mesh, the layouts can differ, so an attribute (say a
+per-loop UV layer named `"UVMap"`) may sit at a different byte offset in the
+destination's loop block than in the source's, or be missing from one side
+entirely. The copy must therefore be mediated by a translation from the
+source's block shape to the destination's.
+
+Duplicate precomputes that translation **once per domain** — four small plans,
+one each for the vert, edge, face, and loop blocks — *before* the closure walk
+begins, and replays the relevant plan for every cloned element of that domain.
+Building the plan once and replaying it is the whole performance point: a naive
+alternative would re-resolve every layer by name for every element.
+
+The plan is **destination-driven** and matches layers by **(type, name)**:
+
+- Walk the **destination** mesh's layers for this domain. For each destination
+  layer, look for a source layer of the **same type** *and* the **same name**.
+  The (type, name) pair is the identity key — not the byte offset, not the
+  layer's ordinal position. Two layers of the same type with different names do
+  **not** match; same name, different type, do **not** match.
+  - **Match found** → record a "copy from this source offset to this destination
+    offset" step (a byte copy for a trivial layer, or the layer type's own copy
+    routine for a layer whose values own heap data).
+  - **No matching source layer** → record a "set this destination offset to the
+    layer type's default" step. The clone gets a default-initialised value for a
+    layer the source could not supply.
+- A **source** layer with **no matching destination layer is never visited** —
+  the walk is over destination layers — so its data is simply **dropped**: the
+  clone has nowhere to put it.
+
+```rust
+// Conceptual: one plan per domain, built once before the walk.
+struct RemapStep { src_offset: Option<usize>, dst_offset: usize, kind: LayerKind }
+
+fn build_remap(src: &Layout, dst: &Layout) -> Vec<RemapStep> {
+    dst.layers().map(|dl| {
+        // identity is (type, name) — not offset, not ordinal position
+        let src_offset = src.find(dl.layer_type, &dl.name).map(|sl| sl.offset);
+        RemapStep { src_offset, dst_offset: dl.offset, kind: dl.layer_type }
+    }).collect()
+    // NB: a source layer absent from `dst` is never produced here -> dropped.
+}
+
+// Per clone element: replay the plan against the two blocks.
+fn apply_remap(plan: &[RemapStep], src_block: &Block, dst_block: &mut Block) {
+    for step in plan {
+        match step.src_offset {
+            Some(so) => copy_layer(step.kind, &src_block[so], &mut dst_block[step.dst_offset]),
+            None     => set_default(step.kind, &mut dst_block[step.dst_offset]),
+        }
+    }
+}
+```
+
+Per-domain copy contract under the remap:
+
+- **vert / edge / face** — one block per element; the plan copies the matched
+  layers and defaults the destination-only layers. It is still a **copy, never
+  an interpolation** — duplicate has exactly one source per clone, so §4's
+  copy-not-blend contract holds cross-mesh too; only the *offsets* are remapped.
+- **loop** — the same, applied to each loop of the clone face in loop order,
+  driven by the loop-domain plan.
+
+The same-mesh path is the degenerate plan where every destination layer matches
+a source layer at its own offset: every step is a copy, none is a default,
+nothing is dropped — i.e. the identity, which is why the fast path collapses to
+the direct block copy of §4.
+
+#### 8.5.3 Cross-mesh edge cases
+
+- **Empty / freshly-created destination.** A destination mesh that declares no
+  layers for a domain yields an all-empty plan: the clone simply carries no
+  attribute block for that domain. **Positions are unaffected** — a vertex's
+  coordinates are a structural field copied by vert creation, not a customdata
+  layer, so a clone in a layer-less destination still lands at its source's
+  exact position (§2). Only *attributes* are lost.
+- **Destination already populated.** Clones are **appended** as brand-new
+  destination elements; they never alias, reuse, or overwrite any existing
+  destination element, and never alias a source handle. The destination's prior
+  contents are untouched — duplicate is additive on the destination exactly as
+  it is in place. Because the ledger only ever maps `source → fresh clone`, no
+  lookup can return a pre-existing destination element.
+- **Destination missing a source layer.** That source attribute is **dropped**
+  from the clone — there is no destination slot to receive it. Duplicate does
+  **not** grow the destination's layout to fit the source; the remap maps onto
+  whatever the destination *already* declares. A caller that wants full fidelity
+  must add the layer to the destination mesh *before* duplicating.
+- **Destination has a layer the source lacks.** The clone's value for that layer
+  is the layer type's **default**.
+- **Partial layer overlap.** The clone carries the (type, name) intersection
+  faithfully, defaults the destination-only layers, and drops the source-only
+  layers — decided **independently per domain** (a UV layer present on both loop
+  blocks is copied even if a vert colour layer is present on only one).
+- **Interaction with `use_edge_flip_from_face`.** Orthogonal. The flip reads the
+  *source* edge's boundary status and winding and swaps the *destination* clone
+  edge's internal endpoint order (§7); it touches endpoint *order*, never
+  attributes, so it composes with the remap without interference.
 
 ---
 
