@@ -383,6 +383,17 @@ thickness). The factor is applied uniformly to the in-plane half-width and to
 all three shell distances (`near_offset`, `far_offset`, `centre_offset`) for
 that vertex, so the whole local cross-section scales together.
 
+**Scope of this section.** The rule above is pinned at implementable depth only
+for a vertex whose incident edges are *all* in the wireframed region — the
+all-in-region fan. The surrounding description ("a vertex surrounded by long
+edges") and the median (with its tie-break over the fan) are stated for that
+case. The **border-vertex / partial-selection** case is different: there
+`tagged_edges_around` deliberately drops the untagged incident edges, and the
+median is taken over only that reduced in-region fan. The exact behaviour of
+that mixed tagged/untagged fan — how the reduced-fan median and its tie-break
+should match BMesh, which is unverified — is **not pinned at implementable depth
+here**; it is deferred to the ⏸ mixed-fan row tracked via §14.2.
+
 ---
 
 ## 6. Boundary handling (`use_boundary`)
@@ -778,16 +789,77 @@ input pair.
 
 ## 14. Out of scope this cycle
 
-The following are tracked as not-yet-documented-at-implementable-depth axes (⏸
-rows in the matrix file
-[`bmesh-parity/operators/wireframe.md`](../../bmesh-parity/operators/wireframe.md)):
+### 14.1 Deliberately excluded (modifier/editor-layer behaviours)
 
-- **Vertex-group / per-vertex thickness falloff.** The core accepts a deform-group
-  index and an inversion flag that scale the per-vertex offset by a weight; this
-  is a modifier-level feature not exposed by the kernel BMOP's slot surface and
-  not pinned here.
-- **Applied `material_offset`.** The BMOP layer does not apply it (§9); the
-  modifier path that does is a separate axis.
-- **Exact relative-offset median definition edge cases.** §5.4 gives the
-  per-vertex median-edge-length rule; its precise behaviour on mixed
-  tagged/untagged edge fans is left for a deeper pass.
+The two axes below live in Blender's wireframe **modifier** layer, *above* the
+kernel BMOP that this guide and the parity gate target. Neither *effect* is
+observable to the canonical A/B comparison (`bms_wireframe` runs the BMOP, not
+the modifier), but for two different reasons, spelled out per item below: the
+applied `material_offset` effect rides on a slot that **is** present in the BMOP
+surface but is read and then neutralized to a zero offset, so the slot is
+reachable yet the applied add-and-clamp is not; the vertex-group falloff has **no
+slot at all** in the BMOP surface, so neither its input nor its effect is
+reachable. Either way the modifier-layer behaviour is unobservable through
+`bms_wireframe`. They are therefore
+**triaged-excluded** — by-design omissions, not unimplemented parity gaps — and
+carry 🚫 rows in the matrix file
+[`bmesh-parity/operators/wireframe.md`](../../bmesh-parity/operators/wireframe.md).
+This follows the established exclusion convention for modifier/sculpt-layer data
+documented in [`BMESH.md`](../BMESH.md) §10.2, and the local precedent of the §9
+`material_offset` BMOP-layer 🚫 row.
+
+- **Applied `material_offset` (modifier path).** The wireframe core *can* bias a
+  generated strut face's material index (add the offset, then clamp the result
+  into the mesh's valid material-slot range), but the kernel BMOP never exercises
+  that path: it reads the slot and then invokes the core with a **zero** material
+  offset and an unbounded clamp (§9), so generated faces always inherit the
+  source face's material unchanged. The *applied* add-and-clamp behaviour happens
+  only in the separate modifier driver, which the BMOP — and hence the canonical
+  gate — never reaches. Because the offset can never take effect through
+  `bms_wireframe`, no A/B fixture can make it visible, so the applied behaviour is
+  invisible to the parity gate and deliberately excluded. (This is the *applied*
+  counterpart of the already-excluded §9 row, which records the BMOP's
+  read-but-not-applied zero-offset behaviour.)
+
+- **Vertex-group / per-vertex thickness falloff.** Blender's modifier accepts a
+  deform-group index plus an inversion flag and scales each vertex's offset by
+  that group's per-vertex weight, tapering the wire thickness across the mesh.
+  This input is **not present in the BMOP slot surface at all**: the verified
+  wireframe slots are `faces`, `thickness`, `offset`, `use_replace`,
+  `use_boundary`, `use_even_offset`, `use_relative_offset`, `use_crease`,
+  `crease_weight`, and `material_offset` (see the slot listing in
+  [`bmesh-parity/operators/wireframe.md`](../../bmesh-parity/operators/wireframe.md))
+  — there is no deform-group slot. The weight lookup is a modifier/editor concern
+  that never enters the kernel operator, so it cannot be driven or observed
+  through the canonical A/B gate and is deliberately excluded on the same grounds.
+
+The precedent for both is the §9 BMOP-layer `material_offset` 🚫 row together
+with the [`BMESH.md`](../BMESH.md) §10.2 modifier/sculpt-data exclusion
+convention (the same convention behind the Multires `CD_MDISPS` 🚫 rows on
+[`inset_region`](../../bmesh-parity/operators/inset_region.md),
+[`solidify`](../../bmesh-parity/operators/solidify.md), and
+[`reverse_faces`](../../bmesh-parity/operators/reverse_faces.md)): behaviour that
+is genuinely Blender-modifier/editor-specific, not part of mesh-kernel semantics,
+and invisible to the canonical comparison is excluded rather than tracked as an
+open gap.
+
+### 14.2 Deferred to a deeper pass (still in scope for parity)
+
+- **Mixed tagged/untagged relative-offset edge fan.** §5.4 gives the per-vertex
+  median-edge-length rule, but defines it only for the **all-tagged-edge** fan —
+  the case where every edge incident to the vertex is inside the wireframed
+  region. The harder case is a **border vertex** whose incident edges are partly
+  inside and partly outside the region: under `use_relative_offset` such a vertex
+  must take its median over **only the in-region (tagged) edges**, ignoring the
+  untagged ones. This case is genuinely **kernel-reachable** — running
+  `bms_wireframe` over a partial face selection with `use_relative_offset = true`
+  produces exactly such border vertices — and is therefore **gate-visible**, but
+  loopmesh today implements only the all-tagged fan (per the `use_relative_offset`
+  matrix row) and the mixed-fan median is **not yet documented at implementable
+  depth** here. It is consequently a real, in-scope, *deferred* parity axis — not
+  an exclusion — and is tracked as its own first-class ⏸ row in the matrix file
+  [`bmesh-parity/operators/wireframe.md`](../../bmesh-parity/operators/wireframe.md)
+  (the ⏸ rather than 📝 status records that the gap is the guide content, not
+  merely the code). Unlike the §14.1 axes, nothing about this is out of scope: it
+  is on the parity roadmap, awaiting both a guide section deepening §5.4 and the
+  matching loopmesh work.
