@@ -98,7 +98,7 @@ mesh, and the parity comparison ignores them (§9).
 | `profile` | float | Cross-section shape for `SUPERELLIPSE` profiles, `0..1`: `0.5` is a circular arc, `< 0.5` flattens toward a chamfer, `> 0.5` bulges. Only observable when `segments ≥ 2` (a single segment is a straight chamfer regardless of `profile`). | sampler documented (§8.6); fill consuming it ⏸ (§8.5.5) |
 | `profile_type` | enum | `SUPERELLIPSE` (the analytic family controlled by `profile`) or `CUSTOM` (a user-supplied curve in `custom_profile`). | documented (§8.6.3) |
 | `custom_profile` | pointer | The user-defined profile curve, consulted when `profile_type == CUSTOM`. | documented (§8.6.3) |
-| `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` isolated single edge foundational (§7) and **single-segment multi-edge junction documented** (§7.6); multi-segment junction / miters ⏸ (§8) |
+| `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` isolated single edge foundational (§7) and **single-segment multi-edge junction documented** (§7.6); multi-segment junction ⏸ (§8); miters documented (§8.9) |
 | `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
 | `material` | int | Material index assigned to the new bevel faces; `>= 0` stamps that slot on every new face, `-1` means "inherit from an adjacent original face". | single-segment documented (§6.6) |
 | `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | documented (§8.8); realised at `segments = 1` on the landed junction meet-point |
@@ -106,9 +106,9 @@ mesh, and the parity comparison ignores them (§9).
 | `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment ⏸ (§8) |
 | `harden_normals` | bool | Adjust the custom split-normals of the loops around the bevel so the flat bevel faces read as a hard transition while the adjacent original faces keep their shading. A shading-only effect (no topology change). | ⏸ (§8) |
 | `face_strength_mode` | enum | Tag the new / affected / all faces with a "face strength" customdata value (`NONE` / `NEW` / `AFFECTED` / `ALL`), used downstream by the weighted-normal modifier. | ⏸ (§8) |
-| `miter_outer` | enum | At a junction where beveled edges meet at a **reflex** (convex outer) angle, how to shape the corner: `SHARP` (the default V-join), `PATCH` (a small flat fill), or `ARC` (a rounded fill). | ⏸ (§8) |
-| `miter_inner` | enum | The same choice at a **non-reflex** (inner) corner. | ⏸ (§8) |
-| `spread` | float | How far an `ARC` / `PATCH` miter is spread away from the junction. | ⏸ (§8) |
+| `miter_outer` | enum | At a junction where beveled edges meet at a **reflex** (convex outer) angle, how to shape the corner: `SHARP` (the default V-join), `PATCH` (a small flat fill), or `ARC` (a rounded fill). Only engages at a junction with `s ≥ 3` beveled edges and a reflex sector. | 🔬 (§8.9.2) |
+| `miter_inner` | enum | The same choice at a **non-reflex** (inner) corner; here `PATCH` and `ARC` coincide (inner is always an arc start). | 🔬 (§8.9.3) |
+| `spread` | float | How far an inner `ARC` miter is spread away from the junction (outer miter ignores it). | 🔬 (§8.9.4) |
 | `vmesh_method` | enum | How the **vertex-mesh patch** at a multi-edge junction is filled when `segments ≥ 2`: `ADJ` (the adjacency-grid fill, the default) or `CUTOFF` (a flat cut across the junction). Only relevant for multi-segment edge bevel. | ⏸ (§8) |
 
 The two per-element customdata weight layers (`bevel_weight_vert` per-vertex and
@@ -2710,7 +2710,8 @@ required to implement the single-segment junction above:
   is straight regardless of profile).
 - **Miters (`miter_outer` / `miter_inner` / `spread`).** Reshaping the junction
   where beveled edges meet at reflex / non-reflex angles (`SHARP` / `PATCH` /
-  `ARC`). The foundational junction uses the default sharp join.
+  `ARC`). The foundational junction uses the default sharp join; the non-sharp
+  modes are **distilled in §8.9**.
 - **Per-side offsets / `loop_slide` at the junction.** Distinct `offset_l` /
   `offset_r` per beveled edge; the foundational junction uses one symmetric
   `offset` and the meet-point solve. (The `loop_slide` silhouette-edge slide is
@@ -2718,8 +2719,9 @@ required to implement the single-segment junction above:
   on this same meet-point; only the per-side offset split remains an §8 concern.)
 
 Until those land, edge bevel is pinned for the isolated single edge (§7.1–§7.5)
-and the **single-segment** multi-edge junction (§7.6.1–§7.6.5); the multi-segment
-junction, profiles, and miters stay ⏸ (§8).
+and the **single-segment** multi-edge junction (§7.6.1–§7.6.5); the general
+multi-segment junction and profiles stay ⏸ (§8), while miters are documented in
+§8.9 (riding the [V-ADJ] fill).
 
 ---
 
@@ -2767,7 +2769,10 @@ sub-stages, in dependency order, are:
   larger-`segments` relaxation grid remains a stub (§8.5.5).
 - **[M] Miters (`miter_outer` / `miter_inner` / `spread`)** — reshape the
   boundverts and patch at reflex / non-reflex junctions (`SHARP` / `PATCH` /
-  `ARC`). Reuses the [P] meet-point; reshapes the [V-\*] fill.
+  `ARC`). Reuses the [P] meet-point; reshapes the [V-\*] fill. **Distilled in
+  §8.9** (the reflex/non-reflex classification, the outer-miter boundvert
+  additions + neighbour-plane repositioning, the inner-miter arc start + `spread`,
+  the circular miter profile, and the per-sector count deltas).
 - **[L] `loop_slide`** — a placement preference on [P]: bias the boundvert
   toward sliding along existing edge directions rather than enforcing strictly
   even offsets at the junction. (Distinct from the per-side `offset_l` /
@@ -3608,7 +3613,15 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   ultimately consumed beyond the forced cube-corner cases.
 - **Miters (`miter_outer`, `miter_inner`, `spread`).** The corner treatment
   where beveled edges meet at reflex / non-reflex angles: `SHARP` / `PATCH` /
-  `ARC`, spread by `spread`.
+  `ARC`, spread by `spread`. **Now documented to implementable depth in §8.9**:
+  the reflex/non-reflex sector classification (§8.9.1), the outer miter at a
+  `s ≥ 3` reflex junction with its `PATCH`/`ARC` boundvert additions and
+  neighbour-plane repositioning (§8.9.2), the inner miter at non-reflex sectors
+  (where `PATCH` ≡ `ARC`, §8.9.3) and its `spread` placement (§8.9.4), the
+  circular miter profile and how the [V-ADJ] grid spans it (§8.9.5), and the
+  per-sector count deltas (§8.9.6). It rides the [V-ADJ] fill (the `CUTOFF` fill
+  forces sharp miters); the general higher-valence / larger-`segments` grid it
+  inherits stays the §8.5.5 stub.
 - **`clamp_overlap`.** Reduce the effective offset so adjacent bevels (or the two
   ends of one bevel) never collide. **Documented for the single-segment
   vertex-bevel regime in §4.4** (the global collision-offset clamp and its
@@ -4891,6 +4904,296 @@ other to land, and `loop_slide` is fully realisable at `segments = 1` with no
 miters. This makes [L] a sibling of [W] (§8.7.5): an offset/placement perturbation
 that the earlier blanket "blocked on the vmesh machine" annotation **over-scoped**.
 The only genuine prerequisite is the junction meet-point that is already landed.
+
+#### 8.9 [M] Miters — reshaping the corner at reflex / non-reflex junctions
+
+A **miter** changes how a junction's corner is closed when the two beveled
+edges flanking a sector meet at an extreme angle. By default the bevel makes a
+**sharp** corner: the two flanking strips bend flush around the §7.6.2
+meet-point and come to a single point — the V-join the foundational junction
+already builds. The `miter_outer` and `miter_inner` parameters replace that
+single point at the **reflex** (outer) and **non-reflex** (inner) corners with a
+small **fill** — either a flat strip (`PATCH`) or a rounded arc (`ARC`) — pushed
+out from the junction. `spread` controls how far the inner fill is pushed.
+
+Miters are a **boundvert-ring perturbation plus a small extra fill**, layered on
+top of an existing patch fill: like [L] (§8.8) and [W] (§8.7) they reuse the
+landed [P] meet-point (§7.6.2) and add **no new placement solver**. What they do
+add is one or two **extra boundverts** in the affected sector, a **repositioning
+rule** for the sector's boundverts, and a dedicated **miter profile** (a
+circular arc) that the [V-*] fill (§8.5 / §8.3) spans. This section pins which
+sector each miter fires in, how many boundverts it adds, where they go, and what
+shape the fill takes.
+
+**Postcondition / invariant.** After the [M] stage each affected sector's corner
+is closed by the chosen miter fill rather than a single V-join: the junction's
+boundvert ring has gained the extra arc-start / patch-start boundverts, each such
+start carries a circular miter profile, and both the §7.6.2 meet-point solve and
+the unaffected sectors of the patch are left untouched. A junction has at most
+one reflex sector, so it gains **at most one** outer miter and **any number** of
+inner miters.
+
+##### 8.9.1 The reflex / non-reflex sector classification
+
+The miter that applies to a sector is selected by the **swept angle of the
+sector itself** — the angular span, measured around the junction vertex on the
+surface side, between the two consecutive *beveled* edges that flank it. Recall
+(§7.6.1) that sector `k` lies between consecutive beveled edges `g_k` and
+`g_(k+1)`, and may contain absorbed unbeveled legs. The question is whether that
+span is **less than 180°** (a **non-reflex** sector) or **more than 180°** (a
+**reflex** sector):
+
+```text
+  non-reflex sector            reflex sector                  straight
+  (narrow swept angle)         (wide swept angle)             (swept ≈ 180°)
+
+   g_k        g_(k+1)             g_k g_(k+1)              g_k          g_(k+1)
+      \      /                      \ /                      \            |
+       \    /                        v                        ─────────────
+        \  /                ________/ \________                     v
+         v                 /                   \
+   sector = the wedge     |   sector = the WIDE  |          edges nearly
+   BETWEEN the two         \  > 180° span that   /          (anti-)parallel;
+   edges (< 180°)           \ WRAPS the far side/           the wedge spans
+                             ‾\‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾/‾             ≈ 180°, so no
+                               ‾‾‾‾‾‾‾‾‾‾‾‾‾‾                miter fires
+      miter_inner applies      miter_outer applies        neither applies
+```
+
+The contrast the middle panel must convey: in the non-reflex panel the two
+beveled edges spread apart and the sector is the small wedge *between* them; in
+the reflex panel the two beveled edges are **bunched close together** (a narrow
+gap on the bevel-strip side) so the sector is the **large region that wraps
+around the far side** — the arc swept below the bunched edges is the `> 180°`
+span the outer miter fills, *not* the narrow gap between the edges themselves.
+
+A reflex sector is **not** a "concave corner of the surface" — it is a sector
+whose two flanking beveled edges leave a **wide (`> 180°`) gap** between them
+with no beveled edge crossing it. This happens at the **outer** side where the
+run of beveled edges turns a corner, or when several beveled edges are *bunched*
+within a narrow arc of a higher-valence junction so the rest of the disk is one
+wide unbeveled sector. A plain convex solid corner (a cube corner, a closed fan)
+has every sector spanning `< 180°` and therefore only ever drives the **inner**
+miter — `miter_outer` is invisible there. To exercise the outer miter you need a
+junction whose beveled edges genuinely leave a `> 180°` sector (e.g. beveling
+three of the six fan edges at a vertex, so the three span `120°` and the gap
+spans `240°`).
+
+- **Straight.** The two edge directions are nearly (anti-)parallel. No miter
+  fires; the sector keeps its single §7.6.2 meet-point. (A nearly-parallel
+  sector is the §7.6.2 collinear/anti-parallel special case.)
+- **Non-reflex (the narrow-swept-angle case).** The sector spans less than 180° —
+  the common case (every cube-corner / closed-fan sector is non-reflex).
+  `miter_inner` governs it.
+- **Reflex (the wide-swept-angle case).** The sector spans more than 180°.
+  `miter_outer` governs it.
+
+The decision is a **signed** test, not the raw `[0, π]` angle between the two
+edge directions: take the two unit edge directions toward `v` (i.e. `v − other`)
+along `g_k` and `g_(k+1)`, compute their cross product, and compare it against a
+**reference normal** — the reference *forward* incident face just past `g_k` in
+the disk, falling back to the reference *back* incident face just before
+`g_(k+1)`, and finally to the junction vertex normal `n_v` if neither exists.
+When `cross · n_ref < 0` the sector is reflex (the wide swept angle); otherwise
+it is non-reflex (the narrow swept angle).
+The sign is **winding-invariant** (reversing the surface orientation flips both
+the disk-walk direction *and* the reference normal, leaving the product
+unchanged), so it is an intrinsic property of the *beveled-edge layout*, not of
+the mesh winding. The same caveat as §8.8.2.1's `loop_slide` test applies: the
+reference must be a genuine incident-face (or vertex) normal, never a flattened
+working-plane normal, or off-plane sectors at an irregular junction flip sign.
+
+A junction can have **at most one reflex sector** (the beveled edges can leave
+only one `> 180°` gap as the disk is walked), so there is **at most one outer
+miter per beveled vertex**. There can be several non-reflex sectors, so a
+junction may carry **several inner miters** at once.
+
+##### 8.9.2 The outer miter (reflex sector)
+
+The outer miter only engages when **both** hold: the junction has `s ≥ 3`
+beveled edges, and it has a reflex sector. With fewer than three
+beveled edges `miter_outer` is forced to `SHARP` regardless of the parameter —
+a two-edge junction's single sector is treated as a plain meet. Record the first
+beveled edge of the reflex sector as the **miter edge** `e_miter`; it anchors the
+repositioning below.
+
+Let `B_1` be the sector's existing meet-point boundvert (§7.6.2), placed where
+`g_k` and `g_(k+1)` cross. The two non-sharp modes rebuild the sector differently:
+
+- **`PATCH` (a flat fill).** Add **two** new boundverts, giving the sector the
+  triple `B_1 → B_2 → B_3`. `B_1` is tagged a **patch start**. `B_2` is the
+  *middle* of the patch; any unbeveled legs the sector absorbed (§7.6.1) attach
+  to `B_2` rather than to `B_1`. The patch is a short **flat quad strip** laid
+  across the corner where the sharp V-join would have come to a point.
+- **`ARC` (a rounded fill).** Add **one** new boundvert, giving the pair
+  `B_1 → B_3`. `B_1` is tagged an **arc start**, and the *original* meet-point
+  position is stored as the arc's **midpoint** — the stored arc midpoint of the
+  boundvert's profile. The fill is a circular arc bulging out through that stored
+  midpoint (§8.9.5).
+
+In both modes the new last boundvert `B_3` takes over `g_(k+1)`'s left side
+(`g_(k+1)` now meets `B_3` instead of `B_1`), and `B_1` keeps `g_k`'s right
+side. The added boundverts are first created **coincident** with `B_1` at the
+meet-point and then moved by the repositioning rule.
+
+**Repositioning (the outer-miter reposition step).** The two end boundverts `B_1`
+and `B_3` are slid **back along their own beveled edges** until each lands in the
+plane its neighbouring boundvert occupies, so the miter fill meets the adjacent
+strips flush:
+
+- `B_1` moves to the intersection of *(the line through the stored midpoint
+  along `e_miter`'s direction)* with *(the plane through the boundvert that
+  precedes `B_1` in the ring, whose normal is `e_miter`'s direction)*. In words:
+  slide `B_1` along the reflex edge until it is level (perpendicular-to-the-edge)
+  with the boundvert before the miter.
+- `B_3` moves the same way using the **other** flanking beveled edge of the
+  reflex sector (the edge that now meets `B_3`) and the plane through the
+  boundvert that follows `B_3` in the ring.
+
+If a line/plane intersection degenerates (parallel), fall back to a fixed slide
+of `offset / (segments / 2)` along the edge — the outer miter only fires when
+`segments ≥ 2` (it rides the [V-ADJ] grid, §8.9.5), so the divisor is `≥ 1` and
+this fallback never divides by zero. **`spread` is not used by the outer
+miter** — its placement is fully determined by the two neighbour planes.
+
+##### 8.9.3 The inner miter (non-reflex sector)
+
+The inner miter engages on every **non-reflex** sector when `miter_inner` is not
+`SHARP`. It has **no beveled-edge-count floor** (unlike the outer miter) and
+there may be several per junction. One simplification is worth pinning up front:
+
+> **`miter_inner` distinguishes only `SHARP` from non-`SHARP`.** The inner miter
+> always builds an **arc start** (one extra boundvert, the `ARC` shape); the
+> `PATCH` value produces the *same* arc-start construction as `ARC`. So
+> `miter_inner = PATCH` and `miter_inner = ARC` yield identical geometry — the
+> patch (two-boundvert flat) fill is an **outer-only** feature. An implementor
+> should treat `miter_inner ∈ {PATCH, ARC}` as a single "non-sharp inner" mode.
+
+So each non-reflex sector with a non-sharp inner miter is rebuilt exactly like an
+outer `ARC`: the meet-point boundvert `B_1` becomes an arc start with its
+original position stored as the arc midpoint, and one new boundvert `B_3` is
+added on the far flank.
+
+**Repositioning (the inner-miter reposition step).** After all sectors are built,
+each inner arc-start `B_1` (excepting the one belonging to the outer miter edge,
+if any) and its partner `B_3` are pushed **away from the junction along their
+respective beveled edges** by `spread`:
+
+- `B_1` moves `spread` along the direction of its first beveled edge (from `v`
+  toward the edge's far vertex), starting from the stored arc midpoint.
+- `B_3` moves `spread` along the direction of its last beveled edge, from the
+  same stored midpoint.
+
+The arc midpoint itself stays at the meet-point, so a positive `spread` opens the
+two arc ends out into a rounded notch while the arc still bulges through the
+original corner.
+
+##### 8.9.4 `spread`
+
+`spread` is a single distance that applies **only to inner miters** (§8.9.3). It
+is the amount each inner arc end is pushed out from the junction along its
+beveled edge. At `spread = 0` the two arc ends stay coincident with the
+meet-point and the arc collapses to a near-degenerate sliver, so a meaningful
+inner miter wants `spread > 0`. The outer miter ignores `spread` entirely; its
+spread is implied by the neighbour-plane repositioning of §8.9.2.
+
+##### 8.9.5 The miter profile and how the fill spans it
+
+Every arc-start and patch-start boundvert carries a dedicated **miter profile**
+distinct from the per-edge cross-section profile of [S] (§8.6):
+
+- An **arc start** is always a **circular** profile (the superellipse exponent
+  is forced to the circle value, independent of the user `profile` scalar),
+  running from `B_1` through the stored midpoint to `B_3`. Its intermediate
+  samples are spaced evenly along the arc by a separate spacing table built only
+  when a non-sharp miter is in play.
+- A **patch start** spans `B_1 → B_2 → B_3` as a flat two-segment chord.
+
+The [V-ADJ] adjacency-grid fill (§8.5) consumes these as follows: an arc start
+contributes its stored midpoint as the centre-line anchor for its slot, and a
+patch start contributes the midpoints of `(B_1, B_2)` and `(B_2, B_3)` for its
+two slots. Everywhere else the centre-line is computed by the ordinary §8.5
+sector logic. The net effect is that the miter's extra boundverts and profile
+become extra rows/columns of the same adjacency grid — the miter does **not**
+introduce a second fill algorithm, only extra ring entries for the existing one.
+
+**Which §8.5 case each miter rides.** This matters because §8.5 is only distilled
+to implementable depth for the forced `segments = 2` tri-corner — the
+all-non-reflex junction whose every sector spans `< 180°` (§8.5.4) — while the
+general adjacency grid is the open stub of §8.5.5. The two miters land on
+opposite sides of that line:
+
+- The **inner** miter only ever decorates a **non-reflex** sector, so its extra
+  ring entries feed the **documented [V-ADJ] tri-corner fill** of §8.5: it adds a
+  ring row to a junction whose sectors are all `< 180°`, exactly the case §8.5 is
+  distilled for.
+- The **outer** miter, by construction, decorates the one **reflex** sector of a
+  `s ≥ 3` junction — a `> 180°` span at a junction with at least three beveled
+  edges. That is precisely the **general adjacency grid that §8.5.5 leaves a
+  stub**: a higher-valence junction carrying a wide sector is outside the
+  tri-corner case. So the outer miter **inherits the §8.5.5 open case** for its
+  fill, and is implementable only as far as that general grid is.
+
+**Miters require the `ADJ` fill.** The `CUTOFF` fill (§8.3) is only defined for
+the sharp outer miter; when `vmesh_method = CUTOFF` the operator forces both
+`miter_outer` and `miter_inner` to `SHARP`. So an implementation pins miters
+against `vmesh_method = ADJ` (the default) only.
+
+##### 8.9.6 Element-count deltas
+
+Miters change counts purely through the **extra boundverts** they add to the
+ring; the fill then tiles the enlarged ring by the same §8.5 rules. Per affected
+sector, relative to the sharp `s`-boundvert ring:
+
+| Miter on the sector | Extra boundverts | Ring effect |
+|---|---|---|
+| Sharp (`SHARP`) | `+0` | one meet-point boundvert (the §7.6.2 baseline) |
+| Outer `ARC` (reflex) | `+1` | `B_1 → B_3`, arc fill between them |
+| Outer `PATCH` (reflex) | `+2` | `B_1 → B_2 → B_3`, flat patch strip |
+| Inner non-sharp (non-reflex) | `+1` per non-reflex sector | `B_1 → B_3`, spread arc fill |
+
+Because at most one sector is reflex, the outer miter contributes at most `+1`
+(ARC) or `+2` (PATCH) boundverts to the whole junction, while the inner miter can
+contribute `+1` for each of the several non-reflex sectors. The resulting
+vertex / edge / face totals follow from feeding the enlarged ring through the
+chosen fill at the chosen `segments`, exactly as the no-miter case does — so the
+counts are not a fixed closed form here; the A/B canonical compare (§9) reads
+them from the oracle.
+
+##### 8.9.7 Interaction with [P], [V-*], [L], and [W]
+
+- **[P] placement (§8.2).** The miter never changes the **meet-point solve**;
+  it adds boundverts *at* the meet-point and then slides the end ones (outer:
+  neighbour planes; inner: `spread`). The base meet-point is still the §7.6.2
+  pairwise offset-line crossing.
+- **[V-*] fill (§8.5 / §8.3).** The miter reshapes the fill **only at the
+  affected sector**, by handing the grid extra ring entries and a circular miter
+  profile (§8.9.5). The rest of the patch is untouched.
+- **[L] `loop_slide` (§8.8).** A slide moves a *boundvert* during placement; a
+  miter reshapes boundverts *after* placement. Where both apply to the same
+  sector, the slide runs first and the miter adjusts its output — but neither
+  requires the other (§8.8.6).
+- **[W] weights (§8.7).** Orthogonal: weights prescale the offset that feeds the
+  meet-point; the miter acts on the resulting boundverts.
+
+##### 8.9.8 Dependency and scope
+
+[M] depends on **[P]** (the boundvert ring) and on a **fill** existing to span
+the enlarged ring — [V-ADJ] (§8.5) for the rounded grid; `CUTOFF` is excluded
+(§8.9.5). It is the DAG stage after the fills in
+[`../../bmesh-parity/prerequisites/bevel_vmesh.md`](../../bmesh-parity/prerequisites/bevel_vmesh.md).
+What this section pins to implementable depth: the reflex/non-reflex
+classification (§8.9.1), the outer miter boundvert additions and neighbour-plane
+repositioning (§8.9.2), the inner miter arc-start construction and `spread`
+placement (§8.9.3 / §8.9.4), the circular miter profile and its consumption by
+the adjacency grid (§8.9.5), and the per-sector count deltas (§8.9.6). The two
+miters sit on opposite sides of the §8.5 fill boundary (§8.9.5): the **inner**
+miter rides the **documented** [V-ADJ] tri-corner fill (§8.5) of an
+all-non-reflex junction, whereas the **outer** miter by construction needs the
+`s ≥ 3`, `> 180°`-sector junction whose fill is the **general adjacency grid that
+§8.5.5 leaves a stub**. So the inner miter is implementable now against the
+documented fill, while the outer miter inherits the §8.5.5 open case and is
+implementable only as far as that general grid is.
 
 ---
 
