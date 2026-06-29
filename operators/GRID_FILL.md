@@ -303,24 +303,122 @@ vertices. Their *positions* are interpolated from the boundary so the grid drape
 smoothly between the two side loops.
 
 The default (`use_interp_simple = false`) method follows the **shape** of the two
-opposing side loops rather than just blending corner positions. Conceptually:
+opposing side loops rather than just blending corner positions. It is a precise,
+reproducible construction — spelled out below at implementable depth — built from
+two pieces: a **row frame** (a triangle that captures a row's position and the
+direction the surface advances through it) and a **frame-to-frame transform** (an
+affine map carrying a point from one row frame into another). An interior vertex
+is placed by carrying the bottom side's column profile and the top side's column
+profile inward, each through these frames, into the current row, then blending the
+two by the row's fractional height.
 
-1. Build a local reference frame at the bottom side and at the top side from the
-   side's own run direction and the direction across to the next row — a small
-   "corner frame" that captures how each side is oriented in space.
-2. For each interior row `y`, build the same kind of frame for that row's span
-   between the two rails.
-3. Map each interior column position from the bottom side's frame and from the
-   top side's frame into the current row's frame (a per-triangle affine
-   transform), then blend the two mapped positions by the row's fractional height
-   `y / (rows−1)`.
+#### 5.1 The row frame
 
-The result is that an interior vertex is placed as if the bottom-side profile and
-the top-side profile were each carried inward along the rails and met in the
-middle — curved boundaries produce a curved interior, not a flat bilinear sheet.
-The exact transform is an implementation detail; the contract a faithful
-implementation must reproduce is "the default interior follows the side-loop
-shapes, agreeing with BMesh within positional tolerance."
+Every grid row spans from its **left-rail** vertex `L` to its **right-rail** vertex
+`R`. Its frame is a triangle whose base is the segment `L → R` and whose apex sits
+**along the averaged direction in which the two rails advance from one row to the
+next** (the direction the lattice progresses — *not* perpendicular to the base), at
+a distance from the base midpoint equal to the base length:
+
+```
+fn row_frame(L, R, progression: Vec3) -> [Vec3; 3] {
+    let apex = midpoint(L, R) + progression * (R - L).length();
+    [L, R, apex]                       // [base_start, base_end, apex]
+}
+```
+
+The unit `progression` vector is what makes the interior *follow* the boundary
+shape rather than lie flat. It is the averaged direction in which the two rails
+step from this row toward the neighbouring row(s):
+
+- **Bottom row** (only a forward neighbour, the row at `y = 1`):
+  `progression = unit( unit(L₁ − L₀) + unit(R₁ − R₀) )`.
+- **Top row** (only a backward neighbour, the row at `y = rows−2`): take the same
+  averaged step toward that neighbour and **negate** it, so the apex points to the
+  same side as the bottom row's:
+  `progression = −unit( unit(L_{rows−2} − L_{rows−1}) + unit(R_{rows−2} − R_{rows−1}) )`.
+- **Interior row `y`** (both neighbours present): average a forward and a backward
+  estimate, then re-normalise —
+  `f = unit( unit(L_{y+1} − L_y) + unit(R_{y+1} − R_y) )`,
+  `b = unit( unit(L_y − L_{y−1}) + unit(R_y − R_{y−1}) )`,
+  `progression = unit(f + b)`.
+
+Three frames are built per fill: `frame_bottom` from row `0`, `frame_top` from row
+`rows−1` (negated), and one `frame_row(y)` for each interior row.
+
+#### 5.2 The frame-to-frame transform
+
+The map `transform(p, src_frame → tar_frame)` carries a point `p` (expressed
+relative to `src_frame`) into the corresponding position relative to `tar_frame`.
+It splits `p` into an in-plane part (handled by triangle barycentric coordinates)
+and an out-of-plane height (carried across and rescaled):
+
+```
+fn transform(p, src: [Vec3; 3], tar: [Vec3; 3]) -> Vec3 {
+    let n_src = unit_normal(src);          // src triangle's unit normal
+    let n_tar = unit_normal(tar);          // tar triangle's unit normal
+
+    // Project p and the source triangle into an orthonormal frame whose
+    // z axis is n_src: (x, y) lie in the source plane, z is signed height.
+    let (e1, e2) = any_orthonormal_complement(n_src);
+    let proj = |q| -> Vec3 { (q·e1, q·e2, q·n_src) };
+    let p2   = proj(p);
+    let s    = [proj(src[0]), proj(src[1]), proj(src[2])];
+
+    // Affine (un-clamped) barycentric weights of p2 within the projected
+    // source triangle, using only the in-plane (x, y) components. The three
+    // weights sum to 1 but may fall outside [0, 1] — this is an affine map,
+    // so a column vertex outside the triangle extrapolates linearly.
+    let w = barycentric_2d(p2.xy, s[0].xy, s[1].xy, s[2].xy);
+
+    // In-plane image: the same weights applied to the *target* triangle's
+    // actual 3D corners.
+    let in_plane = w[0]*tar[0] + w[1]*tar[1] + w[2]*tar[2];
+
+    // Out-of-plane: carry p's signed height above the source plane across,
+    // scaled by the linear size ratio of the two triangles.
+    let height = p2.z - s[0].z;
+    let scale  = sqrt(area_3d(tar)) / sqrt(area_2d(s.map(|q| q.xy)));
+    in_plane + n_tar * (height * scale)
+}
+```
+
+`area_3d` is the ordinary triangle area in space; `area_2d` is the area of the
+projected source triangle in its own plane. Their square roots give a *linear*
+scale factor, so the perpendicular height is stretched in proportion to how much
+the triangle grew or shrank between source and target.
+
+The result does **not** depend on which way `unit_normal` points, as long as the
+*same* convention is used for `n_src` and `n_tar`: flipping both flips `height`'s
+sign and `n_tar`'s direction together, leaving their product unchanged, and the
+in-plane barycentric weights are invariant under the reflection it induces. So any
+consistent triangle-normal rule over the fixed `[L, R, apex]` vertex order
+reproduces BMesh.
+
+#### 5.3 Placing an interior vertex
+
+For each interior `grid[x][y]` (`0 < x < cols−1`, `0 < y < rows−1`):
+
+```
+let co_a = transform(grid[x][0],        frame_bottom, frame_row(y));  // bottom profile
+let co_b = transform(grid[x][rows-1],   frame_top,    frame_row(y));  // top profile
+grid[x][y] = lerp(co_a, co_b, y / (rows - 1));
+```
+
+That is: the bottom-side vertex in column `x` is mapped, through the bottom frame
+into row `y`'s frame, to where that column's profile *would* sit in this row; the
+top-side vertex in the same column is mapped the same way through the top frame;
+and the two are blended by the row's fractional height. Curved boundaries produce
+a curved interior, not a flat bilinear sheet.
+
+> **Worked check (saddle 3×3).** On `rect_wire_ring(3, 3, 0.6)` the four edge
+> midpoints are lifted to `z = 0.6` and the four corners sit at `z = 0`. The lone
+> interior vertex `grid[1][1]` lands at approximately `(1.0, 1.0, 1.115)` — the
+> apex pulls it well above the `z = 0.6` plane of the four side midpoints because
+> the progression frames bow the surface outward. This is the value a faithful
+> implementation must reproduce (BMesh: `z ≈ 1.115`), and it is distinct from the
+> simple-mode result of §6 (`z = 0.6`), which is what makes the saddle frame a
+> valid discriminator for the `use_interp_simple` axis (§9).
 
 Interior **vertex attributes** (custom-data on the vertex domain), when present,
 are interpolated by the same bilinear boundary weights described in §6 — i.e.
@@ -333,15 +431,91 @@ quads is covered in §7.
 ## 6. The `use_interp_simple` interpolation
 
 When `use_interp_simple` is set, interior-vertex *positions* are computed by a
-**simple bilinear weighting** of the four boundary sides instead of the
+**convex bilinear weighting** of the four boundary sides instead of the
 transform-based blend of §5. Each interior `grid[x][y]` is a weighted sum of the
 four boundary vertices that share its column or row — `grid[x][0]` (bottom),
-`grid[0][y]` (left), `grid[x][rows-1]` (top), and `grid[cols-1][y]` (right) — with
-weights derived from the normalised `(x, y)` lattice position.
+`grid[0][y]` (left), `grid[x][rows-1]` (top), and `grid[cols-1][y]` (right). The
+weights are a **partition of unity**: all four are strictly positive and **sum to
+one**, so the interior vertex is a true convex blend of the four boundary points
+(it never lands outside their convex hull, and a flat boundary stays flat).
+
+#### 6.1 The exact weights
+
+Let the interior vertex's normalised lattice position be
+
+```
+u = x / (cols - 1)      // 0 < u < 1, fractional column
+v = y / (rows - 1)      // 0 < v < 1, fractional row
+```
+
+Form four **unnormalised** weights, one per boundary side, each the reciprocal of
+the lattice distance to that side, then divide through by their sum:
+
+```
+let w_bottom = 1.0 / v;          // grid[x][0]
+let w_left   = 1.0 / u;          // grid[0][y]
+let w_top    = 1.0 / (1.0 - v);  // grid[x][rows-1]
+let w_right  = 1.0 / (1.0 - u);  // grid[cols-1][y]
+
+let s = w_bottom + w_left + w_top + w_right;
+// normalise so the four weights sum to exactly 1
+let (w_bottom, w_left, w_top, w_right) = (w_bottom/s, w_left/s, w_top/s, w_right/s);
+
+grid[x][y] =   w_bottom * grid[x][0]
+             + w_left   * grid[0][y]
+             + w_top    * grid[x][rows-1]
+             + w_right  * grid[cols-1][y];
+```
+
+A side's weight grows as the vertex approaches it (small `v` ⇒ large
+`w_bottom`), which is what makes the blend track the boundary smoothly. Because
+each term is positive and the four are normalised, the result is the convex
+combination promised above.
+
+> **Geometric origin (optional reading).** These are the mean-value (generalised
+> barycentric) coordinates of the point `(u, v)` inside the diamond quad with
+> corners `(u, 0)`, `(0, v)`, `(u, 1)`, `(1, v)`. From `(u, v)` those four corners
+> lie in the four axis directions (down, left, up, right), so the mean-value
+> half-tangent terms all collapse to one and the coordinates reduce exactly to the
+> reciprocal-distance form above — no separate quad-barycentric solve is needed to
+> reproduce BMesh.
+
+> **Worked check (saddle 3×3).** On `rect_wire_ring(3, 3, 0.6)` the lone interior
+> vertex sits at `u = v = 0.5`, so all four unnormalised weights equal `2` and
+> normalise to `0.25` each. The four contributing boundary midpoints all sit at
+> `z = 0.6`, so `grid[1][1].z = 0.25·(0.6 + 0.6 + 0.6 + 0.6) = 0.6`, landing the
+> vertex at `(1.0, 1.0, 0.6)`. BMesh produces exactly `z = 0.6` here. Contrast the
+> §5 default mode, which lifts the same vertex to `z ≈ 1.115`; the gap is what
+> the §9 `use_interp_simple` discriminator pins. A non-normalised reading of these
+> weights (e.g. taking `(1−v, v, 1−u, u) = (0.5, 0.5, 0.5, 0.5)`, which sum to
+> `2`, not `1`) would instead place it at `z = 1.2`, doubling the height — a
+> classic partition-of-unity bug this worked value guards against.
+
+> **Worked check (off-center, 4×3).** The symmetric saddle above exercises only the
+> *centered* vertex `u = v = 0.5`, where all four weights collapse to `0.25` and any
+> normalised symmetric blend reproduces the result — so it pins partition-of-unity
+> but **not** the asymmetric off-diagonal (`u ≠ v`) behaviour of the reciprocal-
+> distance form. To pin that, use a frame with an **off-center** interior vertex. On
+> `rect_wire_ring(4, 3, 0.6)` the interior vertex `grid[1][1]` sits at `u = 1/3`,
+> `v = 1/2`, so the unnormalised weights are
+> `w = (1/v, 1/u, 1/(1−v), 1/(1−u)) = (2, 3, 2, 1.5)` (bottom, left, top, right),
+> summing to `8.5` — normalised `(2, 3, 2, 1.5)/8.5`. Its four contributing boundary
+> verts are `grid[1][0] = (1, 0, 0.6)`, `grid[0][1] = (0, 1, 0.6)`,
+> `grid[1][2] = (1, 2, 0.6)`, and `grid[3][1] = (3, 1, 0.6)`. Applying the weights:
+> `x = (2·1 + 3·0 + 2·1 + 1.5·3)/8.5 = 1.0`,
+> `y = (2·0 + 3·1 + 2·2 + 1.5·1)/8.5 = 1.0`, and `z = 0.6` (all four contributors
+> share `z = 0.6`), landing the vertex at `(1.0, 1.0, 0.6)`. The asymmetry is
+> load-bearing in **`x`**: a naive *uniform* `0.25`-each weighting — exactly the
+> symmetric bug the centered saddle cannot catch — would place it at
+> `x = (1 + 0 + 1 + 3)/4 = 1.25`, shoving the vertex toward the far right rail
+> instead of leaving it above its own column at `x = 1`. The mirror vertex
+> `grid[2][1]` (`u = 2/3`) carries the mirrored weights `(2, 1.5, 2, 3)/8.5` and
+> lands at `(2.0, 1.0, 0.6)`. These off-center positions pin the reciprocal-distance
+> form distinctly from any symmetric blend.
 
 On a **flat, regularly spaced** frame the two methods place interior vertices at
 the same points, so `use_interp_simple` is observable only on a frame where the
-boundary is non-planar or non-uniform: there the simple bilinear sheet and the
+boundary is non-planar or non-uniform: there the convex bilinear blend and the
 shape-following transform diverge. This is the parameter's discriminating
 condition — a parity test must use a warped/irregular frame to make the two modes
 differ (§9).
@@ -422,13 +596,28 @@ triangle-fill's non-unique triangulation. Two axes need care:
   ordinary canonical-form equivalence
   ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)), subject to the two caveats
   below.
-- **Interior vertex positions are comparable within tolerance only.** The
-  interpolation (§5 default, §6 simple) is a real-valued computation; a faithful
-  implementation must land interior vertices at the same coordinates as BMesh
-  *within float tolerance*, not bit-for-bit. A position-quantising canonical form
-  handles this. The `use_interp_simple` axis is pinned by running on a warped
-  frame where the two modes place interior vertices differently (§6), so a mode
-  mix-up is caught.
+- **Interior vertex positions are comparable within tolerance only.** Both
+  interpolation modes are exactly specified — the default transform blend in
+  §5.1–5.3, the convex bilinear blend in §6.1 — so a faithful implementation lands
+  interior vertices at the *same* coordinates as BMesh; the only slack is
+  float-rounding (BMesh computes in `f32` and may sum in a different order), so the
+  comparison is *within float tolerance*, not bit-for-bit. A position-quantising
+  canonical form handles this. The `use_interp_simple` axis is pinned by running on
+  a warped frame where the two modes place interior vertices at provably different
+  points (§5/§6 worked checks: the saddle 3×3 interior vert is `z ≈ 1.115` default
+  vs `z = 0.6` simple), so a mode mix-up is caught. The saddle 3×3 alone is **not
+  sufficient** for the simple mode, however: its lone interior vertex is *centered*
+  (`u = v = 0.5`), where the §6.1 weights are all `0.25` and the §5 frames are
+  symmetric, so it pins only mode-distinction and partition-of-unity — *any*
+  normalised symmetric blend reproduces `z = 0.6` there, and a wrong-but-symmetric
+  weighting slips through. The simple-mode test must therefore **also** run on a
+  frame with an **off-center** interior vertex (≥ 4 verts along one axis, e.g.
+  `rect_wire_ring(4, 3, …)`, whose interior vert `grid[1][1]` sits at
+  `u = 1/3, v = 1/2` with asymmetric weights `(2, 3, 2, 1.5)/8.5` — §6 off-center
+  worked check). There the correct reciprocal-distance form lands the vertex at
+  `x = 1.0` (above its own column) while a uniform/symmetric weighting drifts it to
+  `x = 1.25`, so the off-diagonal weighting bug the centered saddle would miss is
+  caught.
 - **Winding is comparable only for rim-of-a-surface frames.** On a free wire
   frame the grid's winding follows build order (§4.2), so a free-frame A/B must be
   **orientation-tolerant** (a face and its reverse compare equal). On a frame
@@ -450,6 +639,9 @@ Strong cases to cover (built on fixtures from
 - **`faces.out`**: assert the slot lists exactly the new quads, nothing else.
 - **`use_interp_simple` on a warped frame**: pin interior-vertex positions for
   each mode (contrast pair) so the two interpolation paths are distinguished.
+  Include an **off-center** frame (≥ 4 verts along one axis, e.g.
+  `rect_wire_ring(4, 3, …)`) so the asymmetric reciprocal-distance weights are
+  pinned, not just the centered partition-of-unity (§6 off-center worked check).
 - **Rim-of-a-surface frame (winding-sensitive)**: fill between two open rims of an
   existing surface and assert the grid's winding agrees with the neighbours
   (§4.2), pinned orientation-sensitively.
