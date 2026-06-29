@@ -364,12 +364,17 @@ Runnable A/B self-test scaffolds live in
 through the `bms_edgeloop_fill` FFI shim twice — once as the oracle, once as a
 stand-in for the future `LoopMesh::edgeloop_fill` path inside a marked `STUB`
 block — and asserts the two canonical forms match (orientation-tolerant, per the
-free-loop winding caveat). When the loopmesh side lands, only the stub block of
-each is replaced. Six scaffolds landed, covering:
+free-loop winding caveat, **except** the rim-of-a-hole scaffold, which is
+winding-sensitive). When the loopmesh side lands, only the stub block of each is
+replaced. Scaffolds landed, covering:
 
 - the convex free-loop case at several arities — `edgeloop_fill_convex_quad_caps_to_single_ngon`,
   `edgeloop_fill_convex_pentagon_caps_to_single_ngon`, and the canonical
   `edgeloop_fill_convex_hexagon_caps_to_single_ngon`;
 - a concave free loop — `edgeloop_fill_concave_l_hexagon_caps_to_single_ngon`;
 - two disjoint loops in one call — `edgeloop_fill_two_disjoint_loops_cap_to_two_ngons`;
-- and rejection of an open (non-closed) chain — `edgeloop_fill_open_chain_creates_nothing`.
+- rejection of an open (non-closed) chain — `edgeloop_fill_open_chain_creates_nothing`;
+- and the **rim-of-a-hole** loop — `edgeloop_fill_rim_of_hole_caps_with_coherent_winding`
+  — which caps the open rim of an existing surface (a 3x3 face grid with the
+  centre cell omitted) and compares **winding-sensitively** to pin the §5
+  coherence vote, the one determinate-winding case.
