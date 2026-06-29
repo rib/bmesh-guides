@@ -1269,6 +1269,24 @@ its Euler-operator core:
     cases. Cross-links [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) for the
     general edge-net fill and [`MESH_COMPARISON.md`](MESH_COMPARISON.md) for the
     equivalence model.
+60. **[`GRID_FILL.md`](operators/GRID_FILL.md)** — the **grid-fill** operation:
+    span the rectangular region between **two opposing open edge loops** with a
+    regular grid of **quad** faces. The §1.1 load-bearing fact mirrors the rest
+    of the fill family: grid-fill is a *structured* fill (interpolated lattice of
+    quads), **not** a triangulation, so it does **not** consume the
+    [CDT prerequisite](../bmesh-parity/prerequisites/constrained_delaunay.md). The
+    chapter develops the §1 slot set (`edges`, `mat_nr`, `use_smooth`,
+    `use_interp_simple`), the §2 structural picture (the two side loops + two
+    discovered rail loops form the grid boundary; only interior verts are
+    created), the §3 input resolution (two-open-loop gate, rail discovery by
+    wire/boundary walk, endpoint pairing/flip, span equalisation), the §4 grid
+    addressing + winding vote, the §5 interior-vertex interpolation (default
+    transform blend vs §6 `use_interp_simple` bilinear), the §7 attribute
+    stamping (`mat_nr` / `use_smooth`) and `faces.out`, the §8 rejection /
+    edge cases, and the §9 equivalence analysis. Contrast
+    [`EDGELOOP_FILL.md`](operators/EDGELOOP_FILL.md) (one n-gon per closed loop)
+    and [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) (sweep triangulation of
+    an edge net).
 
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
