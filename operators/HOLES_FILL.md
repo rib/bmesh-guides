@@ -506,7 +506,16 @@ UVs) and by a **layer-aware canonical equality** that captures the material
 (bridged via the `mat_nr` face-header field) and the loop UV layer. The bare
 topology + position canonical form is blind to inherited material / UV / smooth,
 and even the layer-aware form has no bridge for the per-face smooth bit — so
-smooth inheritance is pinned only by the explicit read-back. The multiple-holes
-and malformed-input rejection rows still await their own scaffolds.
+smooth inheritance is pinned only by the explicit read-back. The
+**multiple-holes** case now has its own pair of runnable scaffolds
+(`holes_fill_two_separate_holes_cap_each_independently` and
+`holes_fill_faces_out_two_separate_holes_is_two_quads`): a single invocation over
+two vertex-disjoint square holes (a 5x3 face grid with two non-adjacent centre
+cells omitted) caps each independently, asserting two coherently-wound quad caps
+(winding-sensitive) and a `faces.out` slot of exactly two faces. Because the two
+rims share no vertex or edge, the fill treats them as wholly separate cycles —
+no shared seed/connecting edge, so the §4.3 spans-distinct-faces gate is never
+the deciding factor. The malformed-input rejection row still awaits its own
+scaffold.
 </content>
 </invoke>
