@@ -1251,6 +1251,25 @@ its Euler-operator core:
     outward ring for grow vs the inner boundary subset for shrink), and the
     hidden-skip / wire-edge / non-manifold / mixed-input edge cases.
 
+59. **[`EDGELOOP_FILL.md`](operators/EDGELOOP_FILL.md)** — the **edgeloop-fill**
+    operation: take a *set of edges* forming one or more simple closed loops and
+    cap each loop with a **single n-gon** face. The §1.1 load-bearing fact is
+    that this is **not** a triangulation — one face per loop, no interior edges
+    or verts — so it does **not** consume the
+    [CDT prerequisite](../bmesh-parity/prerequisites/constrained_delaunay.md)
+    (resolving a `FOLLOWUPS.md` Fill-family↔CDT open question). The chapter
+    develops the §1 slot set (`edges`, `mat_nr`, `use_smooth`), the §3
+    vertex-collection + `#verts == #edges` count gate, the §4 exactly-two-loop-
+    edges-per-vertex valence gate (all-or-nothing rejection, the behavioural
+    contrast with [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md)'s tolerant
+    region discovery), the §5 cycle walk + winding-from-radial-data face build
+    (free-loop winding is order-dependent; rim-of-a-hole winding is coherent),
+    the §6 already-faced idempotence skip, the §7 equivalence analysis (directly
+    isomorphism-comparable, orientation-tolerant for free loops), and the §8 edge
+    cases. Cross-links [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) for the
+    general edge-net fill and [`MESH_COMPARISON.md`](MESH_COMPARISON.md) for the
+    equivalence model.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
