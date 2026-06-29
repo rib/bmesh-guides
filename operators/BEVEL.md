@@ -3681,9 +3681,11 @@ This subsection distils ADJ to implementable depth **only for the simplest force
 case**: the **default-profile, `segments = 2`, 3-way junction** (the cube corner,
 edges {0,1},{0,3},{0,4} at vertex 0). There the grid is small and
 combinatorially **forced** — there is no interior triangulation or relaxation
-freedom — so it is strictly A/B-comparable (§8.5.4). The *general* adjacency grid
-(higher valence, larger `segments`, the iterative Catmull-Clark / interpolation
-relaxation) is a documented follow-on (§8.5.5), not distilled here.
+freedom — so it is strictly A/B-comparable (§8.5.4). The next step beyond it —
+**larger `segments` at the same symmetric cube corner** (the cubic
+subdivision-then-snap whose interior is non-unique) — is distilled in §8.5.5;
+the remaining general adjacency grid (higher valence, non-symmetric corners,
+pipe / square profiles) stays a documented follow-on there.
 
 **The `seg = 1` degenerate.** The single flat patch face of §7.6.3 is the
 `segments = 1` collapse of this machine: at one segment the chains are just their
@@ -3843,38 +3845,208 @@ This case is pinned by the A/B scaffold
 `s == 3`, `segments == 2`, default superellipse, sharp miter, so the interior is
 forced and the full canonical form pins it against `bms_bevel`.
 
-#### 8.5.5 What stays a stub: the general adjacency grid
+#### 8.5.5 The general adjacency grid — larger `segments` at the cube corner
 
-Everything outside the forced `segments = 2` tri-corner is **not** distilled here
-and remains a forward stub (§8.4). Specifically:
+§8.5.1–§8.5.4 pinned the **forced** `segments = 2` tri-corner: one closed-form
+apex, three pinwheel quads, no interior freedom. This subsection lifts that to
+**larger `segments` at the same symmetric 3-way cube corner** (valence 3, equal
+offsets, default circular profile): the rounded octant becomes a *subdivided*
+grid, built by **cubic (Catmull-Clark-style) subdivision of the `segments = 2`
+control net followed by a snap onto the superellipsoid**, with the even/odd
+centre parity of §8.2.3 deciding whether the grid closes on a welded apex vertex
+or a central n-gon.
 
-- **Larger `segments`.** Beyond `segments = 2` the grid is refined by repeated
-  **cubic (Catmull-Clark-style) subdivision** of the `segments = 2` control grid,
-  with special boundary rules along the profile chains and a separate
-  centre-vertex rule, followed by a final **snap of every grid vert onto the
-  superellipsoid**. The subdivision-then-snap produces a grid whose exact interior
-  vert positions (and, for some segment counts, an interpolation resampling step to
-  hit a target segment count that is not a power-of-two multiple of 2) are a
-  legitimate implementation choice — the **Tier-2 invariant** regime
-  (`bevel_vmesh.md`), not strict isomorphism.
-- **Higher valence (`s ≥ 4`).** With four or more sectors the tri-corner special
-  case does not apply; the grid is built from a general `s`-sided control mesh and
-  relaxed, the interior centre vert placed by a fullness/roundness blend factor
-  (a blend between the boundvert centroid and the original vertex), again Tier-2.
-- **The even/odd centre parity.** At odd `segments` the grid carries a central
-  **n-gon** (one face with `s` corners) instead of a single welded apex vert
-  (§8.2.3); the even case (which `segments = 2` is) welds to one apex with no
-  centre face. The odd-segment centre n-gon and its interpolation tie-breaks are
-  part of the general stub.
-- **Pipe / non-symmetric / square profiles.** Corners that are "pipes" (two
-  collinear beveled edges) or use the square (`profile = 1.0`) / square-in
-  (`profile = 0`) profiles take dedicated grid variants, all outside this case.
+Unlike the `segments = 2` case, the interior here is **not** combinatorially
+forced: the subdivided / resampled interior positions, and (for non-power-of-two
+targets) the interpolation kernel, are a legitimate implementation choice, so two
+correct fills can be non-isomorphic. This case therefore reaches parity on
+**Tier-2 invariants** (`bevel_vmesh.md`), not strict isomorphism — see §8.5.5.6.
 
-These are tracked as the remaining ⛔/⏸ work on the [V-ADJ] stage in
-`bevel_vmesh.md`. The forced `segments = 2` cube corner distilled above is the
-**foundation** of the rounded-fillet path — the same way the cutoff cube corner
-(§8.3.5) was the foundation of the flat-cut path — landed first so the general
-relaxation can build on a pinned base case.
+**Scope.** This distils only the **symmetric equal-offset 3-way cube corner** at
+larger `segments`, default circular profile (`profile = 0.5`, the §8.6 sphere).
+Higher valence (`s ≥ 4`), non-symmetric / unequal-offset corners, pipes (two
+collinear beveled edges), and the square / square-in profile grid variants remain
+forward stubs (§8.5.5.5).
+
+##### 8.5.5.1 The control net and refinement by subdivision
+
+The starting point is the `segments = 2` tri-corner grid of §8.5.2 / §8.5.3,
+treated as a coarse **control net**: a small quad mesh of the three boundverts
+(the axis points of the unit octant, §8.5.1), the three 45° arc samples (one
+interior chain vert per sector), and the single body-diagonal apex — three quads
+meeting at a valence-3 centre (the §8.5.3 pinwheel).
+
+To reach a target `segments = 2^m`, apply `m` rounds of **cubic subdivision** to
+this net. Each round refines the quad mesh by the standard Catmull-Clark stencil:
+
+- **Face point.** For each quad, a new point at the average of its four corners.
+- **Edge point (interior).** For each interior edge, the average of its two
+  endpoints and the two adjacent face points — `(a + b + f_left + f_right) / 4`.
+- **Vertex update (interior).** Each existing interior vertex of valence `n` moves
+  to `(f_avg + 2·e_avg + (n−3)·v) / n`, where `f_avg` is the mean of the adjacent
+  face points and `e_avg` the mean of the adjacent edge midpoints. (The valence-3
+  centre uses `n = 3`, where the `(n−3)·v` term vanishes: `centre' =
+  (f_avg + 2·e_avg) / 3`.)
+
+Two boundaries are treated specially, because the patch boundary is shared with
+structure outside the corner grid and must not be smoothed away from it:
+
+- **The three profile-chain arcs** (the `(i, 0, k)` boundary, §8.5.2) are *not*
+  refined by the generic boundary stencil. Instead the boundary of the refined
+  grid is **re-sampled directly from the [S] profile sampler** (§8.6) at the
+  refined resolution: `2^m · 2 + 1` even-arc-length samples along each sector's
+  cross-section. This keeps every boundary vert exactly on the profile arc and
+  exactly coincident with the arriving multi-segment strip (§8.3.0), so the corner
+  grid and the edge strips share their boundary verts with no drift.
+- **The three boundverts** (the ring corners) are fixed points: the §7.6.2
+  meet-points, segment-count-independent (§8.2.1). Subdivision never moves them.
+
+The interior face / edge / vertex rules smooth the inside of the octant; the
+boundary re-sampling pins its rim. After `m` rounds the grid has `2^m · 2 =
+2^(m+1)` segments per chain.
+
+##### 8.5.5.2 Reaching a non-power-of-two segment count
+
+Pure doubling only reaches `segments ∈ {2, 4, 8, …}`. For any other target (e.g.
+`segments = 3`), refine to the nearest power-of-two resolution **at or above** the
+target, then **resample** the dense grid to exactly `segments + 1` samples along
+each of the grid's two parametric directions. The resample reads the fine grid at
+fractional `(j, k)` grid coordinates and interpolates — linearly or cubically
+(Catmull-Rom) along each direction.
+
+The interpolation kernel is the **implementation freedom** that makes the interior
+non-unique: linear and cubic resampling place the interior grid verts at slightly
+different points, both valid roundings of the same corner. This is precisely why
+the larger-`segments` interior is Tier-2 (§8.5.5.6) rather than strictly
+isomorphic.
+
+##### 8.5.5.3 The superellipsoid snap
+
+Subdivision and resampling both *shrink* the surface inward (a smoothing pass
+pulls verts toward the centroid), so the rounded shape is restored by a final
+**snap**: every interior grid vert is projected back onto the corner's
+superellipsoid.
+
+For the default circular profile (`r = 2`, §8.6.2) the superellipsoid is the
+**sphere** of the §8.5.2 corner frame — centre `c` and radius `R`. For the
+symmetric equal-offset cube corner these are closed-form:
+
+```text
+   c = v + offset · (d_a + d_b + d_c)      // d_* = unit inward edge directions
+   R = offset
+```
+
+For the orthonormal cube corner the three `d_*` are mutually perpendicular, so `c`
+is the corner vertex pushed in by `offset` along each axis and `R` is exactly
+`offset` — every boundvert, chain sample, and interior grid vert sits at distance
+`offset` from `c`. The snap is the radial projection
+
+```text
+   snap(p) = c + R · normalize(p − c)
+```
+
+For a general profile exponent `r` the same step projects onto the superellipsoid
+`|x|^r + |y|^r + |z|^r = R^r` in the corner frame (the radial projection in the
+superellipsoid metric); only the default circular case is distilled and
+scaffolded here.
+
+The apex of §8.5.2 is this snap applied to the body-diagonal point:
+`apex = c + R · normalize(v − c)` (the §8.5.2 formula), which bulges outward
+toward the original corner vertex `v`.
+
+##### 8.5.5.4 The even/odd centre parity at the cube corner
+
+§8.2.3 fixed that the corner *interior* carries a central cap vertex when
+`segments` is even and straddles the corner with a central n-gon when odd. At the
+3-way cube corner this resolves to:
+
+- **Even `segments` (e.g. 2, 4) — welded apex.** The three sectors' innermost
+  samples converge to **one shared vertex**, the snapped body-diagonal apex
+  `c + R·normalize(v − c)`. No central face: the innermost quad of each sector
+  meets the apex directly, exactly as the `segments = 2` pinwheel did (§8.5.3),
+  just one ring further in.
+- **Odd `segments` (e.g. 3) — central n-gon.** No vertex lands on the body
+  diagonal. Instead the innermost ring is a cycle of `s = 3` verts (one per sector
+  seam, surrounding the centre), closed by **one central triangle** (the `s`-gon
+  for `s = 3`). All other corner-grid faces remain quads.
+
+Mechanically this is the §8.5.5.2 resampling consequence: an even target keeps a
+sample exactly on the centre (the doubling path preserves the valence-3
+control-net centre, which snaps to the apex); an odd target's resample lands its
+innermost samples *around* the centre, leaving the central `s`-gon hole that one
+face closes. The boundvert ring stays `s = 3` verts regardless of parity (§8.2.3)
+— only the interior centre differs.
+
+```text
+   even segments (welded apex)        odd segments (central n-gon)
+
+        B_0 ___ ___ B_1                    B_0 ___ ___ B_1
+          \  |   |  /                        \  |   |  /
+           \ |   | /                          \ | _ | /          the central
+            \|   |/                            \|/ \|/           triangle (s = 3)
+             apex   <- one vertex          ngon  ‾‾‾   <- one face, no vertex
+            /|   |\                            /|\ /|\           on the diagonal
+           / |   | \                          / | ‾ | \
+          /  |   |  \                        /  |   |  \
+        B_2 ‾‾‾ ‾‾‾ ...                     B_2 ‾‾‾ ‾‾‾ ...
+```
+
+##### 8.5.5.5 What remains a stub
+
+Outside the symmetric equal-offset cube corner at the default profile, the
+adjacency grid is still undistilled:
+
+- **Higher valence (`s ≥ 4`).** The tri-corner special case (§8.5.1) does not
+  fire; the grid is built from a general `s`-sided control net and the interior
+  centre is placed by a fullness / roundness blend (between the boundvert centroid
+  and the original corner vertex) before the snap. Not distilled.
+- **Non-symmetric / unequal-offset corners.** When offsets differ or the corner is
+  not a right-angle octant, the unit-frame map (§8.5.1) is not a similarity and the
+  superellipsoid becomes a genuine ellipsoid; the snap and the control-net
+  placement change. Not distilled.
+- **Pipes and square / square-in profiles.** Two-collinear-edge "pipe" corners and
+  the `profile = 1.0` (square) / `profile = 0` (square-in) grids take dedicated
+  variants. Not distilled.
+
+These remain the ⛔/⏸ work on the [V-ADJ] stage in `bevel_vmesh.md`. The forced
+`segments = 2` cube corner (§8.5.4) and the larger-`segments` cube corner
+distilled above together form the **foundation** of the rounded-fillet path — the
+same way the cutoff cube corner (§8.3.5) founded the flat-cut path — so the
+remaining general relaxation can build on a pinned base case.
+
+##### 8.5.5.6 Tier-2 invariants and the A/B comparison
+
+Because the interior is non-unique (§8.5.5.2), the larger-`segments` cube corner
+is pinned by **invariants**, not strict isomorphism (the mode-2 split of
+`bevel_vmesh.md`). The properties a correct fill must satisfy, all
+implementation-independent:
+
+1. **Boundvert ring (strict, [P]).** The three ring corners are the §7.6.2
+   meet-points `v + offset·(d_a + d_b)` over the three edge-direction pairs —
+   present exactly, segment-count-independent.
+2. **Superellipsoid membership.** Every corner-grid vert (boundverts, chain
+   samples, interior) lies on the corner superellipsoid — distance `R` from `c`
+   for the default sphere, within tolerance. A misplaced grid vert is caught here.
+   The corner-grid verts separate cleanly from the per-edge strip verts: the grid
+   verts all sit at `R = offset` from `c`, while the nearest strip cross-section is
+   several `offset` away, so a simple "within a few `offset` of `c`" test isolates
+   the patch unambiguously.
+3. **Grid vert / face counts.** The corner-grid vert count, face count, and
+   per-face corner-count histogram follow the `segments` / valence construction
+   (and agree across backends for the deterministic doubling path; the resampling
+   path keeps the counts even where it perturbs interior positions).
+4. **Centre parity (§8.5.5.4).** Even `segments` → a welded apex vertex at
+   `c + R·normalize(v − c)` and no central face; odd `segments` → no apex vertex
+   and exactly one central `s`-gon face. This is the load-bearing odd/even
+   contrast.
+
+These are scaffolded by
+`bevel_edge_multisegment_adj_cube_corner_segments_3_central_ngon` (odd) and
+`bevel_edge_multisegment_adj_cube_corner_segments_4_welded_apex` (even), with the
+parity contrast
+`bevel_edge_multisegment_adj_cube_corner_odd_even_central_parity_differs`. The
+strict-isomorphism `segments = 2` pin (§8.5.4) stays the forced base case below
+them.
 
 ### 8.6 [S] Profile sampling — the general cross-section and sampler
 
