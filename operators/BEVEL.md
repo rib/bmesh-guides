@@ -4140,6 +4140,20 @@ against per-ring arc-length fractions on one axis and profile-arc fractions on t
 other. The interpolation kernel is the **interior non-uniqueness** (§8.5.5.2): this
 is why the general grid is Tier-2, not strictly isomorphic.
 
+> **The general fill always subdivides at least once, even at `segments = 2`.** The
+> round count of §8.5.5.1 (`target 2 → 0 rounds`) is the **closed-form tri-corner**
+> count — the three-boundvert symmetric corner whose `segments = 2` grid is the
+> direct snap of §8.5.2, with no subdivision. The *general* fill here is structured
+> differently: it builds the coarse seg-2 control net (the fullness centre of (b)),
+> then **doubles once before testing**, and resamples back to the target whenever the
+> doubled resolution overshoots. So the general fill's `segments = 2` output is **not**
+> the raw control net — it is the net subdivided once (to 4) by the round of (c) and
+> resampled back to 2 by the kernel above. The extra round is what relaxes the
+> fullness-seeded centre off its seed toward the subdivision-limit position; it is the
+> mechanism behind the inner-miter apex pull-in worked in §8.9.5. (At the even base
+> resolution the resample keeps the subdivided centre vertex verbatim, so the apex is
+> exactly the once-subdivided centre.)
+
 **(e) Even/odd centre parity, generalised to valence `s`.** §8.5.5.4's cube-corner
 parity generalises by the *same* mechanism across `s` sectors:
 
@@ -5427,8 +5441,9 @@ Let `B_1` be the sector's existing meet-point boundvert (§7.6.2), placed where
 - **`ARC` (a rounded fill).** Add **one** new boundvert, giving the pair
   `B_1 → B_3`. `B_1` is tagged an **arc start**, and the *original* meet-point
   position is stored as the arc's **midpoint** — the stored arc midpoint of the
-  boundvert's profile. The fill is a circular arc bulging out through that stored
-  midpoint (§8.9.5).
+  boundvert's profile. That stored value is the circumscribing-square corner (a
+  control point, not a point on the arc); the fill is a circular arc inscribed in
+  that square, bulging out *toward* it (§8.9.5).
 
 In both modes the new last boundvert `B_3` takes over `g_(k+1)`'s left side
 (`g_(k+1)` now meets `B_3` instead of `B_1`), and `B_1` keeps `g_k`'s right
@@ -5483,9 +5498,19 @@ respective beveled edges** by `spread`:
 - `B_3` moves `spread` along the direction of its last beveled edge, from the
   same stored midpoint.
 
-The arc midpoint itself stays at the meet-point, so a positive `spread` opens the
-two arc ends out into a rounded notch while the arc still bulges through the
-original corner.
+The **stored** arc midpoint stays at the meet-point — but that stored value is a
+*control point*, **not** a point on the arc. It is the **outer corner of the
+square that circumscribes the circular arc**: the point where the two flanking
+beveled edges' offset lines cross (exactly the §7.6.2 meet-point). The arc itself
+is the quarter-circle **inscribed** in that square — it passes through the two
+spread arc ends `B_1` and `B_3` and bulges *toward* the stored corner without ever
+reaching it. So a positive `spread` opens the two arc ends out into a rounded
+notch, and the visible bulge sits **deeper** (nearer the junction) than the stored
+corner. The exact interior-vertex placement is the unit-square sampling of §8.9.5;
+its worked cube-corner numbers show the single `segments = 2` bulge vertex landing
+at `(0.66213, −1, −0.66213)`, pulled in along the corner diagonal from the stored
+corner `(0.75, −1, −0.75)`. Placing the bulge *at* the stored corner is the
+common implementation mistake — the arc midpoint is not the meet-point.
 
 ##### 8.9.4 `spread`
 
@@ -5502,31 +5527,137 @@ Every arc-start and patch-start boundvert carries a dedicated **miter profile**
 distinct from the per-edge cross-section profile of [S] (§8.6):
 
 - An **arc start** is always a **circular** profile (the superellipse exponent
-  is forced to the circle value, independent of the user `profile` scalar),
-  running from `B_1` through the stored midpoint to `B_3`. Its intermediate
-  samples are spaced evenly along the arc by a separate spacing table built only
+  is forced to the circle value, independent of the user `profile` scalar). It is
+  anchored by three points — its two ends `B_1` and `B_3` and the **stored
+  midpoint** — but the stored midpoint is the *outer corner of the circumscribing
+  square*, **not** a point on the arc (§8.9.3). The circular arc is inscribed in
+  that square: it runs from `B_1` to `B_3`, tangent to the two square sides at its
+  ends, bulging toward (but never reaching) the stored corner. Its intermediate
+  vertices are spaced evenly along the arc by a separate spacing table built only
   when a non-sharp miter is in play.
 - A **patch start** spans `B_1 → B_2 → B_3` as a flat two-segment chord.
 
-The [V-ADJ] adjacency-grid fill (§8.5) consumes these as follows: an arc start
-contributes its stored midpoint as the centre-line anchor for its slot, and a
-patch start contributes the midpoints of `(B_1, B_2)` and `(B_2, B_3)` for its
-two slots. Everywhere else the centre-line is computed by the ordinary §8.5
-sector logic. The net effect is that the miter's extra boundverts and profile
-become extra rows/columns of the same adjacency grid — the miter does **not**
-introduce a second fill algorithm, only extra ring entries for the existing one.
+**Sampling the arc (the unit-square map).** The interior arc vertices are placed
+by mapping the unit circle's quarter-arc onto the `(B_1, midpoint, B_3)` frame.
+Treat the profile as living in a unit square whose corner `(1,1)` is the stored
+midpoint, whose adjacent corners `(1,0)` and `(0,1)` are the two ends `B_3` and
+`B_1`, and whose opposite corner `(0,0)` is the *inner* corner `B_1 + B_3 −
+midpoint`. A sample at unit coordinates `(u, v)` lands at
 
-**Which §8.5 case each miter rides.** The two miters land on opposite sides of the
-fill-complexity line. The **inner** miter only ever decorates a **non-reflex**
-sector, so its extra ring entries feed the **forced [V-ADJ] tri-corner fill** of
-§8.5 / §8.5.5.1–§8.5.5.4: it adds a ring row to a junction whose sectors are all
-`< 180°`, the cube-corner case distilled with the closed-form snap. The **outer**
-miter, by construction, decorates the one **reflex** sector of a `s ≥ 3` junction —
-a `> 180°` span at a junction with at least three beveled edges, which is outside
-the tri-corner case and rides the **general non-symmetric / general-valence grid
-of §8.5.5.5** (now distilled: the centre-fullness + subdivision relaxation
-stencil). So the outer miter is implementable against the §8.5.5.5 general grid —
-its remaining gap is that grid's loopmesh implementation, not a missing algorithm.
+```text
+P(u, v) = (midpoint − B_1)·u + (midpoint − B_3)·v + (B_1 + B_3 − midpoint)
+```
+
+so `(1,1)` recovers the stored midpoint and `(0,0)` the inner corner. The circular
+profile places the sample *halfway around the arc* at the 45° circle point
+`(u, v) = (1/√2, 1/√2)`. At `segments = 2` that single interior sample **is** the
+visible bulge vertex, and `P(1/√2, 1/√2)` reduces to
+
+```text
+bulge_mid = (2 − √2)·½(B_1 + B_3) + (√2 − 1)·midpoint
+```
+
+— a point a fraction `√2 − 1 ≈ 0.4142` of the way from the chord midpoint
+`½(B_1 + B_3)` toward the stored corner. It is therefore **pulled in** from the
+stored corner, not coincident with it. (Geometrically, the corner sits a full
+radius·√2 out along the bisector while the inscribed arc only reaches one radius;
+the `√2 − 1` factor is that sagitta deficit.)
+
+*Worked check (the non-reflex cube corner).* Bevel the three edges at a cube corner
+(`offset = 0.25`, `segments = 2`, `miter_inner = ARC`, `spread = 0.3`). Take the
+sector on the `y = −1` face flanked by the `−X` and `+Z` edges. Its §7.6.2
+meet-point — the stored corner — is `(0.75, −1, −0.75)`. After `spread = 0.3` the
+arc ends are `B_1 = (0.45, −1, −0.75)` and `B_3 = (0.75, −1, −0.45)`, so the chord
+midpoint is `(0.60, −1, −0.60)`. The bulge vertex is then
+
+```text
+bulge_mid = (2 − √2)·(0.60, −1, −0.60) + (√2 − 1)·(0.75, −1, −0.75)
+          = (0.66213, −1, −0.66213)
+```
+
+i.e. the arc midpoint sits at `(0.66213, −1, −0.66213)`, deeper toward the junction
+than the stored corner `(0.75, −1, −0.75)`. These corrected bulge vertices then feed
+the fill — but as profile-chain samples, not as a centre anchor; the worked apex
+below derives the resulting central vertex.
+
+**How the fill consumes the miter ring — and what positions the apex.** The arc
+start does **not** hand its stored corner to the fill as a "centre-line anchor"; the
+stored corner is only the arc profile's middle control point (§8.2.2.1), the value
+that fixes where the bulge sample lands. What the fill actually receives is an
+ordinary boundvert ring: each arc start and its spread partner are **two ring
+boundverts** (the `(i, 0, 0)` slots of §8.5.2), and the arc's samples — the bulge
+vertex among them — are that slot's **profile-chain boundary samples** `(i, 0, k)`,
+exactly as any edge cross-section supplies its own chain. A patch start likewise
+contributes its two flat chord slots. So the miter introduces no second fill
+algorithm: it only enlarges the boundvert ring the §8.5 fill already tiles.
+
+This settles, unambiguously, **which points position the welded central apex** — the
+two roles that the earlier text conflated are distinct:
+
+- **The spread arc-end boundverts seed the apex.** The §8.5.5.5(b) centre-fullness
+  blend averages the ring boundverts `(i, 0, 0)` — i.e. the spread arc ends
+  `B_1`/`B_3` — into the centroid, then blends toward the original corner `v`. It is
+  fed the **arc ends**, *not* the bulge midpoints and *not* the stored corners.
+- **The bulge midpoints only refine the apex.** They enter solely as the
+  profile-chain samples that the §8.5.5.5(c) subdivision round smooths and averages
+  through the extraordinary-centre stencil. They never seed the centroid.
+- **The stored corner feeds neither.** It is consumed entirely by the arc profile
+  (it sets the bulge); it is never itself a fill input.
+
+*Worked apex (same cube corner).* The inner miter turns the three sharp meet-points
+into **six** boundverts (two per non-reflex sector), so the junction presents a
+six-boundvert ring and the fill runs the §8.5.5.5 general grid at valence `s = 6` —
+**not** the three-boundvert tri-corner snap (§8.5.2). The six spread arc ends are
+`(0.45, −1, −0.75)`, `(0.75, −1, −0.45)`, `(1, −0.75, −0.45)`, `(1, −0.45, −0.75)`,
+`(0.75, −0.45, −1)`, `(0.45, −0.75, −1)`; their centroid is
+`(0.73333, −0.73333, −0.73333)`. With the circular-profile fullness for
+`segments = 2` (`≈ 0.559`, the tabulated value of §8.5.5.5(b)) and the corner
+`v = (1, −1, −1)`, the seed centre is
+
+```text
+centre_0 = centroid + 0.559 · (v − centroid) = (0.88240, −0.88240, −0.88240)
+```
+
+One §8.5.5.5(c) subdivision round then refines it. `segments = 2` is even, so the
+round doubles to four and the resample (§8.5.5.5(d)) keeps that subdivided centre as
+the welded apex. Feeding the smoothed profile chains — whose arc-start samples are
+the `(0.66213, …)` bulge vertices — together with the valence-6 Sabin weight
+`γ_6 ≈ 0.523` through the extraordinary-centre stencil pulls the seed *in* from
+`0.88240` to per-axis magnitude
+
+```text
+apex = (0.85982, −0.85982, −0.85982)
+```
+
+The pull-in is the stencil's doing, not a sphere fit: had the bulge been wrongly
+pinned at the stored corner, the *same* fill would land the apex at `0.86912`
+instead — so the corrected §8.9.3 bulge placement is exactly what makes `0.85982`
+come out. (An earlier cycle quoted `0.85482` here; that figure came from a
+circumsphere fit this corner never performs. The inner-miter apex is the
+fullness-seeded, once-subdivided centre of the six-boundvert ring — never a
+circumsphere or body-diagonal sphere point.)
+
+**Which §8.5 case each miter rides.** The decisive fact is that **either miter
+raises the boundvert count**, and the §8.5 dispatch routes purely by that count. The
+closed-form tri-corner snap (§8.5.2 / §8.5.5.1–§8.5.5.4) fires only for a junction
+that presents **exactly three** boundverts; any miter that adds a boundvert pushes
+the junction off that path and onto the **general grid of §8.5.5.5** (the
+centre-fullness seed + subdivision-relaxation stencil). So even at a three-edge cube
+corner:
+
+- the **inner** miter makes each of the three non-reflex sectors a two-boundvert
+  arc, presenting a **six-boundvert** ring → the §8.5.5.5 general grid at valence
+  `s = 6` (the path worked above). It does **not** ride the forced tri-corner snap,
+  precisely because the ring is no longer three boundverts. This corrects an earlier
+  claim that the inner miter "feeds the forced tri-corner fill of §8.5.5.1–§8.5.5.4":
+  it does not — the closed-form sphere snap is a three-boundvert-only path, and the
+  inner miter always leaves more than three.
+- the **outer** miter decorates the one **reflex** sector of an `s ≥ 3` junction
+  with `+1` (ARC) or `+2` (PATCH) boundverts, likewise landing on the §8.5.5.5
+  general grid.
+
+Both miters are therefore implementable against the §8.5.5.5 general grid; the only
+remaining gap is that grid's loopmesh implementation, not a missing algorithm.
 
 **Miters require the `ADJ` fill.** The `CUTOFF` fill (§8.3) is only defined for
 the sharp outer miter; when `vmesh_method = CUTOFF` the operator forces both
@@ -5580,15 +5711,17 @@ What this section pins to implementable depth: the reflex/non-reflex
 classification (§8.9.1), the outer miter boundvert additions and neighbour-plane
 repositioning (§8.9.2), the inner miter arc-start construction and `spread`
 placement (§8.9.3 / §8.9.4), the circular miter profile and its consumption by
-the adjacency grid (§8.9.5), and the per-sector count deltas (§8.9.6). The two
-miters sit on opposite sides of the §8.5 fill-complexity line (§8.9.5): the
-**inner** miter rides the **forced** [V-ADJ] tri-corner fill (§8.5) of an
-all-non-reflex junction, whereas the **outer** miter by construction needs the
-`s ≥ 3`, `> 180°`-sector junction whose fill is the **general non-symmetric /
-general-valence adjacency grid now distilled in §8.5.5.5**. So both miters are
-implementable against documented fills; the outer miter's remaining gap is the
-loopmesh implementation of that general grid (and the pipe / square profile
-variants, §8.5.5.5(f)), not a missing algorithm.
+the adjacency grid (§8.9.5), and the per-sector count deltas (§8.9.6). Both miters
+route to the **same** fill, because either one raises the boundvert count above
+three and so falls off the closed-form tri-corner snap (§8.5.2): the **inner** miter
+turns each non-reflex sector into a two-boundvert arc (a three-edge cube corner
+becomes a six-boundvert ring), and the **outer** miter adds `+1`/`+2` boundverts at
+the reflex sector — in both cases the junction is filled by the **general
+non-symmetric / general-valence adjacency grid of §8.5.5.5** (centre-fullness seed +
+subdivision-relaxation stencil), *not* the forced tri-corner fill (§8.9.5 works the
+inner-miter apex through it). So both miters are implementable against documented
+fills; the remaining gap is the loopmesh implementation of that general grid (and
+the pipe / square profile variants, §8.5.5.5(f)), not a missing algorithm.
 
 ---
 
