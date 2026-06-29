@@ -40,7 +40,7 @@ how each one enters the geometry.
 | `use_replace` | bool | When set, delete the original input vertices after the wire is built (§7). When clear, the original faces' vertices are left in place even though their faces are gone. |
 | `use_boundary` | bool | When set, cap the region's open boundary edges with their own pair of struts so the wire is closed along the rim (§6). When clear, boundary edges get only the ordinary two struts and the rim is left open on its outer side. |
 | `use_even_offset` | bool | Scale each corner's inset distance by a shell-angle factor so the wire keeps an even apparent thickness through sharp corners rather than pinching (§4.3). Identical in spirit to inset's in-plane even-offset (see [`INSET.md`](INSET.md) §4.3 + §5.2). |
-| `use_relative_offset` | bool | Scale each vertex's inset and offset by the local edge-length scale (the median length of the tagged edges around that vertex), so the wire thickness tracks the size of the surrounding geometry rather than being absolute (§5.4). |
+| `use_relative_offset` | bool | Scale each vertex's inset and offset by the local edge-length scale (a degree-normalized mean — the summed lengths of edges whose far endpoint is a region vertex, divided by the vertex's full incident-edge degree — see §5.4 for the precise rule), so the wire thickness tracks the size of the surrounding geometry rather than being absolute (§5.4). |
 | `use_crease` | bool | Write an edge-crease weight onto the new "hub" edges — the radial edges joining the inset frame to the offset shell verts — so a later subdivision-surface pass keeps the wire's corners sharp (§8). |
 | `crease_weight` | float | The crease value written when `use_crease` is set (§8). |
 | `material_offset` | int | Intended to bias the material index of the generated strut faces. **Note:** at this kernel-operator layer the slot is read but **not applied** — the operator core is invoked with a zero material offset and an unbounded clamp, so generated faces inherit the source face's material unchanged (§9). The richer modifier path that drives the same core *does* apply it; this is flagged here so an implementor does not chase a material shift that the BMOP does not produce. |
@@ -369,30 +369,130 @@ the `+` side of the surface (the near shell vert coincides with the surface). At
 ### 5.4 Relative offset
 
 When `use_relative_offset` is set, every per-vertex magnitude (both the inset and
-the shell offset) is scaled by a **per-vertex relative factor** equal to the
-*median length of the tagged edges incident to that vertex*. This makes the wire
-thickness track the local geometry scale: a vertex surrounded by long edges gets
-a thicker wire than one in a finely subdivided region.
+the shell offset) is scaled by a **per-vertex relative factor** so the wire
+thickness tracks the local geometry scale: a vertex surrounded by long edges gets
+a thicker wire than one in a finely subdivided region. When `use_relative_offset`
+is clear, the factor is `1.0` everywhere (absolute thickness). The factor is
+applied uniformly to the in-plane half-width and to all three shell distances
+(`near_offset`, `far_offset`, `centre_offset`) for that vertex, so the whole
+local cross-section scales together.
+
+The exact factor is the part that needs care, because the naming in this corner
+of the algorithm is misleading. The quantity is descended from a "median edge
+length" helper, but **it is not a statistical median** — it is a
+*degree-normalized arithmetic mean*, and the set it averages is defined by a
+**vertex** predicate, not an edge one. Getting either of those wrong silently
+diverges from BMesh, so this section pins both precisely.
+
+#### The region-vertex predicate
+
+The tagging pass (§3) marks a vertex as **in-region** exactly when it is a corner
+of at least one tagged face. Call that predicate `in_region(v)`. Note this is a
+property of the *vertex*, derived from face membership — it is **not** "the edge
+belongs to a tagged face". The two usually coincide but can differ on a
+non-convex selection (see the border-vertex discussion below). The whole tagged
+vertex set is established before any factor is computed and stays fixed for the
+entire relative-offset pass, so the factor at one vertex never depends on the
+order vertices are visited.
+
+#### The factor
+
+For an in-region vertex `v`, walk **every** edge incident to `v` (the full disk,
+including any wire edges and any edges that leave the region). Sum the lengths of
+just those edges whose *far* endpoint is in-region, then divide by the **total
+number of incident edges** — the full degree of `v`, *not* the count of edges
+that contributed to the sum:
+
+```rust
+fn relative_scale(v: Vertex) -> f32 {
+    let mut sum = 0.0;
+    let mut degree = 0;
+    for e in v.incident_edges() {        // the full disk of v
+        degree += 1;                     // every incident edge counts here
+        let w = e.other_vertex(v);
+        if in_region(w) {                // only the far-endpoint test gates the sum
+            sum += e.length();
+        }
+    }
+    if degree == 0 { 0.0 } else { sum / degree as f32 }   // degree, not the qualifying count
+}
+```
+
+Two properties of this formula carry the parity contract and are each easy to get
+subtly wrong:
+
+- **Mean, not median.** There is no sorting and no middle-element selection. A
+  vertex with three or more contributing edges of differing lengths takes their
+  *average*, which a statistical median would not reproduce. (For exactly two
+  contributing edges the mean and the two-element median coincide, which is why a
+  lone quad — every corner degree 2 — cannot tell the two apart; see the note at
+  the end of this section.)
+- **The divisor is the full degree.** Edges that *don't* contribute to the sum
+  (their far endpoint is outside the region) still inflate the denominator. So a
+  border vertex, which has both in-region and out-of-region edges, divides a
+  smaller numerator by a larger denominator and gets a correspondingly *smaller*
+  factor than it would if only the contributing edges were counted.
+
+#### The all-in-region fan
+
+For a vertex whose every incident edge stays inside the region — every far
+endpoint in-region — the numerator runs over the whole disk and the denominator
+*is* the whole disk, so the factor is simply the **mean length of all incident
+edges**. This is the common case (any vertex strictly interior to the selection,
+and every vertex of a fully-selected mesh). The lone-quad corner is the
+two-edge instance of it.
+
+#### The mixed tagged/untagged border-vertex fan
+
+A **border vertex** sits on the rim of a *partial* selection: it is in-region
+(some tagged face uses it) but at least one of its incident edges leaves the
+region. Wireframing a sub-block of a larger mesh with `use_relative_offset = true`
+produces exactly these vertices, so the case is kernel-reachable and visible to
+the parity gate. The formula above already covers it — there is no separate
+border-vertex rule — but its two properties combine in a way worth spelling out:
+
+- Only edges whose **far endpoint is in-region** enter the sum. An edge running
+  to a vertex that belongs to *no* tagged face is dropped from the numerator.
+- The dropped edge is **still counted in the degree**. The factor is the
+  in-region edge-length sum spread over the full incident-edge count.
 
 ```
-relative_scale(i) = median(length(e) for e in tagged_edges_around(vert i))
+   border vertex b (● in-region, ○ out-of-region), on the rim of a partial selection:
+
+         a ●             a, c : in-region neighbours  (edges b–a, b–c
+           │                    contribute to the sum)
+   c ●─────● b ───○ d     d   : out-of-region neighbour (edge b–d is
+                                dropped from the sum but still counts
+                                toward b's degree)
+
+   factor(b) = ( len(b–a) + len(b–c) ) / 3     ← degree 3, not 2
 ```
 
-When `use_relative_offset` is clear, the factor is `1.0` everywhere (absolute
-thickness). The factor is applied uniformly to the in-plane half-width and to
-all three shell distances (`near_offset`, `far_offset`, `centre_offset`) for
-that vertex, so the whole local cross-section scales together.
+Concretely, a border vertex with in-region edges of length `2` and `1.5` and one
+out-of-region edge gets `(2 + 1.5) / 3 ≈ 1.167`, **not** `(2 + 1.5) / 2 = 1.75`.
+The out-of-region edge never adds its length, but it does enlarge the divisor, so
+the border wire is pulled thinner than an interior vertex with the same in-region
+edges would be.
 
-**Scope of this section.** The rule above is pinned at implementable depth only
-for a vertex whose incident edges are *all* in the wireframed region — the
-all-in-region fan. The surrounding description ("a vertex surrounded by long
-edges") and the median (with its tie-break over the fan) are stated for that
-case. The **border-vertex / partial-selection** case is different: there
-`tagged_edges_around` deliberately drops the untagged incident edges, and the
-median is taken over only that reduced in-region fan. The exact behaviour of
-that mixed tagged/untagged fan — how the reduced-fan median and its tie-break
-should match BMesh, which is unverified — is **not pinned at implementable depth
-here**; it is deferred to the ⏸ mixed-fan row tracked via §14.2.
+The far-endpoint test is what makes this a *vertex* rule rather than an *edge*
+one, and on most selections the distinction is invisible because an edge between
+two in-region vertices is itself a region edge. It becomes visible only on a
+non-convex selection where two in-region vertices are joined by an edge that no
+tagged face uses (e.g. a staircase or L-shaped block): that edge's length *is*
+summed (both endpoints are in-region) even though the edge is not part of the
+wired region. An implementor keying the sum on edge-in-region membership rather
+than far-endpoint membership would drop such an edge and diverge.
+
+#### A pitfall worth restating
+
+Because a lone quad makes every corner degree 2 with both neighbours in-region,
+the mean-vs-median distinction and the degree-vs-qualifying-count distinction
+**both** collapse there: `(a + b)/2` is simultaneously the mean, the median, and
+"sum over qualifying / full degree". A test built only on a lone quad therefore
+cannot distinguish the correct rule from a true-median-over-region-edges
+implementation. Pinning the rule at implementable depth needs a fixture with at
+least one degree-≥3 interior vertex (to expose mean-vs-median) *and* at least one
+border vertex (to expose the full-degree divisor) — see §13.
 
 ---
 
@@ -745,7 +845,7 @@ every input region, the post-wireframe meshes are **isomorphic per
 
 - the emission order of generated verts/edges/faces in `faces.out`;
 - floating-point tolerance on positions — the inset tangent (§4.3), the shell
-  offset (§5), and the relative-offset median (§5.4) all accumulate in finite
+  offset (§5), and the relative-offset factor (§5.4) all accumulate in finite
   precision, so positions are compared within a small epsilon.
 
 The topology must match exactly: one strut pair per corner, one rim cap per
@@ -776,6 +876,19 @@ they build on):
 - **`use_even_offset` on a sharp corner** (a folded or acute fixture) — pins the
   §4.3 shell-angle correction against a plain inset.
 - **`offset` bias** (`±1` vs `0`) — pins the §5.3 off-centre slide.
+- **`use_relative_offset` all-tagged fan** (`Fixture::irregular_quad`) — the
+  lone-quad case where every corner is degree 2 and both neighbours are
+  in-region, so the §5.4 factor is the mean of the two incident edges. Pins the
+  fan-interior factor but, being degree 2 everywhere, *cannot* distinguish the
+  degree-normalized mean from a statistical median.
+- **`use_relative_offset` mixed border-vertex fan** (`Fixture::grid_3x3_graded_faces`,
+  partial selection) — wire a 2×2 sub-block of the graded grid so the rim
+  carries **border vertices** (in-region, but with edges leaving the region) and
+  the block centre is a degree-4 interior vertex with unequal edge lengths.
+  Together these expose both subtleties of §5.4 that the lone quad hides: the
+  full-degree divisor on the border vertex and the mean-not-median on the
+  degree-4 interior vertex. Contrast with `use_relative_offset` cleared (factor
+  `1.0`) on the same selection.
 - **`use_replace` set vs clear** — pins the §7 original-vertex removal.
 - **`use_crease`** — pins the §8 hub-edge crease; **caveat**: only meaningful if
   the canonical form captures the edge-crease layer (§8), else the scaffold pins
@@ -845,21 +958,29 @@ open gap.
 
 ### 14.2 Deferred to a deeper pass (still in scope for parity)
 
-- **Mixed tagged/untagged relative-offset edge fan.** §5.4 gives the per-vertex
-  median-edge-length rule, but defines it only for the **all-tagged-edge** fan —
-  the case where every edge incident to the vertex is inside the wireframed
-  region. The harder case is a **border vertex** whose incident edges are partly
-  inside and partly outside the region: under `use_relative_offset` such a vertex
-  must take its median over **only the in-region (tagged) edges**, ignoring the
-  untagged ones. This case is genuinely **kernel-reachable** — running
-  `bms_wireframe` over a partial face selection with `use_relative_offset = true`
-  produces exactly such border vertices — and is therefore **gate-visible**, but
-  loopmesh today implements only the all-tagged fan (per the `use_relative_offset`
-  matrix row) and the mixed-fan median is **not yet documented at implementable
-  depth** here. It is consequently a real, in-scope, *deferred* parity axis — not
-  an exclusion — and is tracked as its own first-class ⏸ row in the matrix file
-  [`bmesh-parity/operators/wireframe.md`](../../bmesh-parity/operators/wireframe.md)
-  (the ⏸ rather than 📝 status records that the gap is the guide content, not
-  merely the code). Unlike the §14.1 axes, nothing about this is out of scope: it
-  is on the parity roadmap, awaiting both a guide section deepening §5.4 and the
-  matching loopmesh work.
+- **Mixed tagged/untagged relative-offset border-vertex fan.** The per-vertex
+  relative factor (§5.4) is now documented at implementable depth for *all*
+  vertices, the **border-vertex / partial-selection** case included: a border
+  vertex sums the lengths of just the edges whose far endpoint is in-region and
+  divides by its **full incident-edge degree** (a degree-normalized mean, not a
+  median, and not a sum over only the qualifying edges — §5.4). So the *guide*
+  gap that held this axis at ⏸ is closed; a self-test scaffold over a partial
+  grid selection (`wireframe_grid_partial_relative_offset_mixed_border_fan` and
+  its `use_relative_offset`-zero contrast, on `Fixture::grid_3x3_graded_faces`)
+  pins the BMesh behaviour, so the matrix row is now 🔬.
+
+  What remains is the **loopmesh side**, and it is more than the border case
+  alone. Verifying §5.4 against BMesh turned up that loopmesh's current
+  `use_relative_offset` factor is a *true statistical median over the region
+  edges*, whereas BMesh computes a degree-normalized mean keyed on the
+  far-endpoint predicate. The two coincide on a lone quad (every corner degree 2,
+  both neighbours in-region — see the §5.4 pitfall note), which is why the
+  all-tagged ✅ row's lone-quad A/B test passes, but they diverge on (a) any
+  interior vertex of degree ≥ 3 with unequal edge lengths (mean ≠ median) and
+  (b) every border vertex (full-degree divisor ≠ qualifying-count divisor). The
+  loopmesh fix is therefore to replace the median with the §5.4 degree-normalized
+  mean over the far-endpoint-in-region edges; once it lands, the
+  `wireframe_grid_partial_relative_offset_mixed_border_fan` stub is swapped for
+  the `LoopMesh::wireframe_with_relative_offset` call and the row advances toward
+  ✅. Nothing here is out of scope — it is on the parity roadmap, now awaiting
+  only the loopmesh work (the guide and the scaffold are in place).
