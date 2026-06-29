@@ -1287,6 +1287,26 @@ its Euler-operator core:
     [`EDGELOOP_FILL.md`](operators/EDGELOOP_FILL.md) (one n-gon per closed loop)
     and [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) (sweep triangulation of
     an edge net).
+61. **[`BEAUTIFY_FILL.md`](operators/BEAUTIFY_FILL.md)** — the **beautify-fill**
+    operation: given an existing patch of triangles + a set of rotatable edges,
+    **rotate interior shared diagonals** toward a better-shaped (Delaunay-like)
+    triangulation, repeating until no rotation improves the patch. The §4
+    load-bearing fact is that this is a **greedy local hill-climb under a beauty
+    cost metric**, driven by a **min-cost worklist** with a **per-edge
+    visited-state guard** that prevents cycling — deterministic for a fixed
+    input + metric, but a local (not global) optimum. The chapter develops the
+    §1 slot set (`faces`, `edges`, `use_restrict_tag`, `method`) and §1.1
+    relationship to loopmesh's existing per-polygon beauty pass (shared AREA
+    kernel; the standalone op adds the ANGLE metric, the live-mesh edge-rotation
+    driver, and the cycle guard), the §2 quad/diagonal structural picture, the
+    §3 edge-eligibility gates, the §4 beauty cost metric (§4.1 ANGLE dihedral,
+    §4.2 AREA area-over-perimeter), the §5 convergence loop (worklist +
+    visited-state cycle prevention + bounded local re-score), the §6
+    constraint-edge protection (by omission / `use_restrict_tag` / structural
+    gates), the §7 invariant output picture, the §8 edge cases, and the §9
+    equivalence analysis. Reuses the edge-rotate surgery of
+    [`ROTATE_EDGES.md`](operators/ROTATE_EDGES.md) §2 and is the standalone form
+    of [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) §6's `use_beauty` pass.
 
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
