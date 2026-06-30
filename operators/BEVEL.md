@@ -5421,10 +5421,51 @@ only one `> 180°` gap as the disk is walked), so there is **at most one outer
 miter per beveled vertex**. There can be several non-reflex sectors, so a
 junction may carry **several inner miters** at once.
 
+**A firing margin sits just past 180°.** Two distinct notions of "reflex" are in
+play here and must be kept apart. One is the *swept-angle* measure of the
+preceding panels: a sector whose flat angular span exceeds 180° is reflex **by
+definition**. The other is what actually *fires* the outer miter: the sector
+**passes the signed 3-D test** of the paragraph above (`cross · n_ref < 0` in the
+genuine vertex-normal frame). These two are not the same predicate, and the gap
+between them is observable. Beveling three adjacent of a five-edge fan (gap
+`= 360° − 2·72° = 216°`) is plainly reflex by the swept-angle measure, yet the
+outer miter is observably **inert** there — `SHARP`, `PATCH`, and `ARC` all
+produce the identical mesh — whereas the three-of-six fan (gap `240°`) and
+three-of-eight fan (gap `270°`) both engage. So the swept gap that *fires* the
+outer miter, across the fixtures we have measured, sits somewhere between `216°`
+and `240°`, not at `180°`.
+
+The honest framing is that this margin is **empirically bounded** (`216°`–`240°`
+on the fans above) with an **unproven mechanism**. The hypothesis — consistent
+with the data but not derived from first principles here — is that the margin is
+not a separate rule at all but a *consequence* of evaluating the signed test
+faithfully in the true vertex-normal frame against an incident-face reference: a
+sector that is only modestly past 180° by its flat swept angle can still sit on
+the non-reflex side of the genuine 3-D sign boundary, because the fan's
+out-of-plane fold and the choice of reference normal — not the flat span — decide
+`cross · n_ref`'s sign. (For a perfectly planar fan a 216° gap is *not* near the
+flat sign boundary; the margin only makes sense once the junction's real 3-D fold
+is taken into account, which is exactly why a flattened-plane test mis-predicts
+it.) Two practical consequences:
+
+1. **Implement the signed 3-D test faithfully; do not approximate it.** Evaluate
+   `cross · n_ref` in the genuine vertex-normal frame against an incident-face
+   reference exactly as §8.9.1 above describes, and let the firing behaviour
+   *emerge* from it. Do **not** substitute a naive flat swept-angle `> 180°`
+   check (it over-classifies — it would fire the inert `216°` case), and do
+   **not** hard-code an angular cutoff interpolated from the `216°`/`240°` data
+   points (it would be wrong for junctions whose 3-D fold differs from these
+   fans). The margin is a property of the signed test, not a constant to encode.
+2. **A test that means to *exercise* the outer miter must use a comfortably wide
+   gap** — the worked `240°` three-of-six fan, or wider — rather than a gap
+   sitting just over `180°`, or the "miter fires" assertion has nothing to bite
+   on.
+
 ##### 8.9.2 The outer miter (reflex sector)
 
 The outer miter only engages when **both** hold: the junction has `s ≥ 3`
-beveled edges, and it has a reflex sector. With fewer than three
+beveled edges, and it has a reflex sector **past the §8.9.1 firing margin** (a
+modestly-reflex `216°` gap will not fire it — see §8.9.1). With fewer than three
 beveled edges `miter_outer` is forced to `SHARP` regardless of the parameter —
 a two-edge junction's single sector is treated as a plain meet. Record the first
 beveled edge of the reflex sector as the **miter edge** `e_miter`; it anchors the
