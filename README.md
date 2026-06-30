@@ -1374,6 +1374,31 @@ its Euler-operator core:
     ([`BMESH_API.md`](BMESH_API.md) §3 "Creation and deletion",
     `BM_face_create_verts`).
 
+65. **[`CREATE_CIRCLE.md`](operators/CREATE_CIRCLE.md)** — the **create-circle**
+    operation: BMesh's circular-polygon primitive constructor, which places
+    `segments` vertices evenly spaced on the circle of radius `radius` in the
+    local `z = 0` plane (vertex `a` at angle `2π · a / segments`, wound
+    counter-clockwise from `+z`), closes them into an `n`-edge ring, and —
+    when `cap_ends` is set — fills the ring with a cap: a single **n-gon**
+    (`cap_tris = false`, built as a triangle fan then dissolved into one face)
+    or a **triangle fan** from a centre apex (`cap_tris = true`). Transforms
+    every vertex by a 4×4 `matrix` and optionally paints a default radial UV
+    unwrap on the cap. Purely constructive — no preconditions, no surgery on
+    prior elements (beyond the dissolve that forms the n-gon), never fails; it
+    **appends** the circle to whatever the mesh holds. Covers the `segments`
+    count and ring math (§2.1), the optional centre vertex (§2.2), the
+    per-vertex `matrix` transform (§2.3), the ring / fan / n-gon construction
+    and counter-clockwise winding (§3), the radial `calc_uvs` unwrap keyed on
+    the inverse transform (§4), the cap-dependent `ΔV/ΔE/ΔF/ΔLoops` count
+    deltas (§6), the edge-case taxonomy (`segments = 0` no-op, degenerate low
+    segment counts, `radius = 0` collapse, uncapped/ignored flags, mirror
+    transform, §7), and the equivalence / A/B contract (§8). The round, flat
+    sibling of the rectangular [`CREATE_GRID.md`](operators/CREATE_GRID.md) and
+    box [`CREATE_CUBE.md`](operators/CREATE_CUBE.md); the base layout the curved
+    constructors (cone, uv-sphere) build on; stands on the face-create primitive
+    ([`BMESH_API.md`](BMESH_API.md) §3 "Creation and deletion") and, for the
+    n-gon cap, the dissolve-faces region-merge.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
