@@ -398,6 +398,57 @@ triangles, the merge produces a four-corner quad; the doubled-face outcome that
 does not arise in normal join-triangles inputs (it would require a third face
 already occupying the merged quad's footprint).
 
+### 5.5 The priority queue, its insertion order, and its tie-break
+
+The merge order in §5.2 is the pop order of a **binary min-heap** keyed on the
+§5.1 quad-error. Three properties of that heap are load-bearing for cross-
+implementation parity, and an implementor aiming to reproduce a *tie-sensitive*
+outcome (§6.4 mechanism 2) has to pin all three.
+
+**Insertion order.** Candidates are pushed in a **single pass over the whole
+mesh's edge list** — the same pass that assigns each edge its index (§3.2). The
+push order is therefore the mesh's intrinsic edge-iteration order, *not* the
+order of the input `faces` slot and *not* a per-face traversal of each
+triangle's three edges. Concretely: edge `e₀`, edge `e₁`, … in mesh-edge order;
+every `eᵢ` that survives the §3.2 filter is pushed at the moment it is visited,
+keyed on `quad_error(quad_corners_across(eᵢ))`. On a freshly built mesh this
+edge order coincides with **edge-creation order**, which is the one degree of
+freedom a fixture controls on both back-ends.
+
+**Comparison has no secondary key.** The heap orders strictly by quad-error:
+`a` outranks `b` iff `a.error < b.error`. There is no tie-break field — no
+edge index, no insertion sequence number, no element pointer — folded into the
+comparison. So when two candidates carry *exactly equal* error (the congruent-
+quad case of §6.4), the heap's comparison is indifferent to them and their
+relative pop order is decided entirely by **where each one happens to sit in the
+heap's backing array**.
+
+**The equal-error pop order is a structural artifact, not a rule.** That array
+position is a deterministic-but-opaque function of the heap's sift mechanics:
+how a freshly inserted node bubbles up (a newly pushed node *overtakes* an
+equal-valued ancestor, because "not strictly greater" does not stop the bubble),
+and how each pop moves the last array element into the vacated root and sifts it
+back down (an equal-valued child does *not* displace its parent on the way
+down). The upshot is that an equal-error tie does **not** resolve to a clean,
+nameable rule such as "first-inserted wins" or "lowest-index wins". It resolves
+to whatever the array layout produces after the exact sequence of pushes and
+pops that preceded the contested pop. Two implementations reproduce the same
+equal-error winner only if they reproduce *both* the insertion order above *and*
+the heap's push/pop sift mechanics — i.e. only if the second uses an array-
+backed binary min-heap with the same indifferent-on-equal comparison and the
+same move-last-to-root pop. A queue with any other shape (a different heap, a
+balanced tree, a sorted vector, or a heap that folds in a secondary
+tie-break key) will pop equal-error candidates in a different order even when fed
+an identical insertion sequence.
+
+This is exactly the *heap tie-breaker order* divergence class catalogued for
+the closest cousin operator in [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §11.
+The one thing that makes it sharper here is covered in §8: in dissolve-limit an
+equal-cost tie only reshuffles *which merged face keeps which customdata*
+(canonical-comparison tolerant), whereas in join-triangles an equal-error tie
+can change *which triangle is left un-merged*, which is a topologically
+observable, non-isomorphic difference (§6.4).
+
 ---
 
 ## 6. The `topology_influence` re-prioritisation
@@ -489,14 +540,19 @@ change *which candidate pops first*, and there are two ways that can happen:
    section.
 
 2. **A §5.1 tie is broken the other way.** The two contesting candidates build
-   **equal-§5.1-error** quads. At `topology_influence == 0` that tie is resolved
-   by the priority queue's insertion-order tiebreak — i.e. by mesh
-   edge-iteration order (§8) — so *some* candidate pops first by an order
-   accident, not by quality. Turning the influence on discounts the
+   **equal-§5.1-error** quads. At `topology_influence == 0` the priority queue
+   has no quality basis to separate them and no secondary tie-break key (§5.5),
+   so *which* one pops first is an artifact of the heap's array layout — a
+   function of the whole-mesh edge insertion order and the heap's sift mechanics
+   (§5.5, §8), not of quality. Turning the influence on discounts the
    grid-continuing candidate *below* the tie, so it now pops strictly first,
-   ahead of its equal-error rival. The tiebreak no longer decides; the alignment
-   discount does. This is the mechanism the `contested_tri_topology_influence`
-   fixture exercises — see below.
+   ahead of its equal-error rival. The heap layout no longer decides; the
+   alignment discount does. This is the mechanism the
+   `contested_tri_topology_influence` fixture exercises — see below. Note the
+   parity consequence (§8): the influence-on flip is reproducible across
+   implementations because §6.3 makes it geometry-determined, whereas the
+   influence-off winner is *not* reproducible without also matching the queue's
+   equal-key behaviour, which is the by-design iteration-order-bound case.
 
 Either way, the candidate that pops first consumes the contested triangle `T`,
 and its rival is **declined** when its turn comes because `T` is no longer a
@@ -517,10 +573,13 @@ quad-error measure (planarity, rectangularity, concavity) is invariant under
 congruence, so the two candidates score *exactly equal* error. There is no
 "better-shaped" quad here — that is the point.
 
-- At `topology_influence == 0`, the equal-error tie is broken by insertion order
-  (§8). The candidate that happens to have been enqueued first pops first,
-  consumes the apex, and its rival is declined. One specific triangle survives
-  un-merged.
+- At `topology_influence == 0`, the equal-error tie is broken by the heap's
+  array layout — a function of the whole-mesh edge insertion order and the
+  sift mechanics, with no semantic tie-break rule behind it (§5.5, §8). Some
+  candidate pops first, consumes the apex, and its rival is declined. One
+  specific triangle survives un-merged — but *which* one is queue-internals-
+  dependent and not pinnable across implementations that have not aligned both
+  their insertion order and their equal-key sift behaviour.
 - At `topology_influence == 2`, the pre-existing quad's grid-alignment discount
   (§6.3) lowers *one* of the two tied candidates — the one that continues the
   quad's grid row — strictly below the tie. It now pops ahead of its rival
@@ -586,10 +645,41 @@ and input mesh, the post-operator meshes are **isomorphic per
   outcome only if they reproduce the same ordering. The join-quality measure is
   a deterministic function of the quad geometry, so a faithful implementation of
   §5.1 lands the same merges; this is the operator's central parity surface.
-  Ties in quality (two candidates with equal error) are resolved by the priority
-  queue's tiebreak, which tracks insertion order (the mesh edge-iteration order);
-  pinning a tie-sensitive case requires matching that order across
-  implementations.
+
+- **Equal-error ties are heap-structure-bound, not rule-bound.** When two
+  contesting candidates carry *exactly equal* §5.1 error (the congruent-quad
+  case — §6.4 mechanism 2), the priority queue (§5.5) has no quality basis to
+  separate them, and its comparison folds in **no secondary tie-break key**. The
+  winner is therefore decided by the candidates' positions in the binary-heap
+  backing array, which is a deterministic-but-opaque function of (a) the
+  **insertion order** — a single whole-mesh edge-iteration pass (§5.5), i.e.
+  edge-creation order on a freshly built mesh — and (b) the heap's **push/pop
+  sift mechanics**. There is no nameable rule ("first-inserted wins", "lowest
+  index wins") that reproduces it; an implementation matches the equal-error
+  winner only by reproducing *both* (a) and (b) — an array-backed binary
+  min-heap with an indifferent-on-equal comparison and a move-last-to-root pop,
+  fed the same insertion sequence. **This places the influence-0 equal-error
+  case in the same by-design divergence class as the heap-tiebreaker note in
+  [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §11 and the iteration-order deferrals
+  in [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §11 / [`DISSOLVE_DEGENERATE.md`](DISSOLVE_DEGENERATE.md):**
+  the outcome is well-defined for each implementation but is an artifact of its
+  queue internals, not a semantic property of the operator. The sharper twist
+  unique to join-triangles is that the artifact is **topologically observable**:
+  because the tie decides which triangle is consumed at a contested apex (§5.3),
+  the two equal-error winners leave a *different* leftover triangle and the
+  resulting meshes are **non-isomorphic** (§6.4) — so, unlike dissolve-limit's
+  tie (which only reshuffles customdata identity and is absorbed by canonical
+  comparison), this one cannot be tolerated by
+  [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md). A pin of a tie-sensitive
+  influence-0 case is therefore only meaningful between two implementations that
+  have *deliberately* aligned both their candidate insertion order and their
+  queue's equal-key sift behaviour; absent that alignment the case is expected
+  to diverge and the correct treatment is to mark it (an `#[ignore]`d A/B test
+  with a reason string), not to weaken the §5.1 spec. Turning `topology_influence`
+  on removes the dependence entirely: the alignment discount (§6.3) breaks the
+  tie deterministically by geometry (§6.4 mechanism 2), which is why the
+  influence-2 arm of the contested fixture *is* cross-implementation pinnable
+  while the influence-0 arm is not.
 
 - **Sub-face customdata identity.** Each merged quad inherits per-face / per-loop
   customdata from the two source triangles via the JFKE customdata convention
