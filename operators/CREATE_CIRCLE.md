@@ -200,15 +200,49 @@ of the single face is painted; for a fan cap every loop of every triangle is
 painted, so the shared spoke and centre corners carry consistent values from
 each incident triangle.
 
+**The unwrap is purely position-keyed and therefore order-free.** Each loop's UV
+is a *pure function of that loop's own vertex position* — the same vertex run
+through the same inverse transform and the same formula yields the same UV no
+matter which face the loop belongs to, which corner of that face it is, or in
+what order the faces and loops were emitted. There is **no** per-face counter, no
+within-face loop-start dependence, and no face→tile assignment of the kind a
+grid unwrap carries — unlike, say, the lattice unwrap of
+[`CREATE_GRID.md`](CREATE_GRID.md) §4 (where each face's UV tile is keyed on its
+`face_index` in the row-major build order, so the UV a corner gets depends on
+*which* cell its face is), the circle unwrap reads
+nothing but `inv_matrix · vertex_position`. Two consequences for an implementor:
+(1) any two loops that share a vertex necessarily receive **identical** UVs, so
+the centre apex of a fan (all `n` of its corners) lands at exactly `(0.5, 0.5)`
+and each ring vertex's corners agree across the triangles that meet there,
+automatically — no explicit "make the shared corners consistent" step is needed;
+(2) the painting may be done at any point after the cap geometry exists and
+against any cap representation. The reference operator paints the **fan** faces
+and only afterwards dissolves them into the n-gon (§3) for the `cap_tris = false`
+path, but because every surviving boundary loop keeps the UV its ring vertex
+dictates, the dissolved n-gon ends up identically painted as if its loops had
+been painted directly. An implementation that builds the n-gon directly and
+paints each of its loops by vertex position reaches the same result; the
+fan-then-dissolve ordering is an implementation detail the position-keyed formula
+makes invisible.
+
 Note the doubly-degenerate corner: when `radius = 0` (§7) **and** the ring is
-capped **and** `calc_uvs` is set, the `0.5 / radius` factor above divides by
-zero. The collapsed-ring positions are all `(0, 0)` in local space, so the
-numerator is zero too — the unwrap is an indeterminate `0 · ∞`, and an
-implementation will produce either `NaN` or `0.5` UVs depending on how it
-evaluates the expression. This is the one input that makes the UV formula
-ill-defined; the topology is still built in full (§7), only the cap UVs are
-meaningless. A parity implementation need not pin a particular value here, but
-should not crash on it.
+capped **and** `calc_uvs` is set, the `0.5 / radius` scale factor above divides
+by zero. The collapsed-ring positions are all `(0, 0)` in local space, so the
+component being scaled is zero too — the unwrap is an indeterminate `0 · ∞`.
+The result depends on the *evaluation order*. The reference operator computes
+the scale `0.5 / radius` as a standalone quantity **first** — which under IEEE
+float is `+∞` (a division by zero, not a trap) — and only then forms
+`0.5 + scale · local.x` with `local.x = 0`. That evaluates to
+`0.5 + (∞ · 0) = 0.5 + NaN = NaN`, so the reference operator's actual output at
+`radius = 0` is **`NaN`** on both UV components, not `0.5`. An implementation
+that instead folds the division into the multiply (e.g. computing
+`0.5 + 0.5 · local.x / radius`, i.e. `0.5 + 0.5 · 0 / 0`) would land on the same
+`NaN`, while one that special-cases the collapse could legitimately emit `0.5`.
+This is the one input that makes the UV formula ill-defined; the topology is
+still built in full (§7), only the cap UVs are meaningless. A parity
+implementation need not pin the `NaN` value (matching it is not required for a
+topology-or-position comparison, and a UV-aware comparison should treat the
+collapsed case as don't-care), but it must not crash on it.
 
 ---
 
