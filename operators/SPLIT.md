@@ -37,7 +37,7 @@ Split takes the same mixed-type input buffer as duplicate, plus one flag:
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
 | `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The selection to tear loose. Read by element kind and routed through duplicate's closure walk ([`DUPLICATE.md`](DUPLICATE.md) §3): a face implies its edges and verts, an edge implies its endpoints. The caller need not name the implied lower elements. |
-| `dest` | mesh pointer | none (same mesh) | Optional destination mesh, forwarded to duplicate's `dest` slot ([`DUPLICATE.md`](DUPLICATE.md) §8.5). When null, the clone lands in the *same* mesh as the source (the in-place tear, which is the case §1–§7 develop in full and the only one a loopmesh consumer needs today). When set, the clone lands in a different mesh and the originals are still deleted from the *source* mesh — the cross-mesh tear re-derived at implementable depth in §8. |
+| `dest` | mesh pointer | none (same mesh) | A destination-mesh slot **declared on the operator but inert in this BMesh cut** — the `split` operator's body never reads it, so the clone is *always* born in the source mesh and `dest`, if set, is left untouched (see §8). A genuine cross-mesh tear is therefore not something the `split` operator performs; it is a **composition a consumer builds** out of a cross-mesh `duplicate` ([`DUPLICATE.md`](DUPLICATE.md) §8.5) plus a same-mesh faces-`delete`. §8 derives that composition's semantics (and documents the inert-slot pitfall). §1–§7 develop the same-mesh tear in full — the only case the `split` operator itself implements. |
 | `use_only_faces` | bool | `false` | When set, the original-removal also sweeps up the **orphaned extremities** the default path leaves behind — the endpoints of a torn wire edge, and any vert whose every edge was torn — so *nothing* of the selection's loose geometry survives. See §4. When clear (the default), the **whole** input `geom` is still flagged for removal (every named vert, edge, and face — §3.3), so a *named* loose wire edge or loose vert is itself deleted; only the verts the faces-context cascade never reaches (an unnamed endpoint of a named wire edge) are spared, surviving as orphaned loose verts. |
 
 Split emits a reduced version of duplicate's output family:
@@ -127,9 +127,11 @@ the third is the active-face fix-up.
 
 ### 3.1 Step 1 — duplicate the closure
 
-Forward `geom` (and `dest`) to a **duplicate** sub-operator and run it
-([`DUPLICATE.md`](DUPLICATE.md) §3; the cross-mesh `dest` routing is §8). This
-produces:
+Forward `geom` to a **duplicate** sub-operator and run it
+([`DUPLICATE.md`](DUPLICATE.md) §3). Note the sub-operator is driven with `geom`
+only — split does **not** hand its own `dest` slot down to the duplicate (that
+slot is inert, §8), so the duplicate runs same-mesh and the clone is born in the
+source mesh. This produces:
 
 - the clone elements (duplicate's `geom.out`),
 - the bidirectional per-kind maps (`vert_map` / `edge_map` / `face_map`),
@@ -538,17 +540,37 @@ The two contrast axes worth A/B-pinning as **pairs**:
 
 ## 8. The `dest` (cross-mesh) case
 
-When `dest` names a *different* mesh, split forwards it to its internal
-duplicate so the clone is **born in that other mesh**, while the delete of the
-originals **still runs in the source mesh**. This is the one configuration where
-the §3 three-step composition spans two meshes, and the consequence is a clean
-split of responsibilities: the clone half is a cross-mesh duplicate
-([`DUPLICATE.md`](DUPLICATE.md) §8.5), and the removal half is an *ordinary
-same-mesh* faces-context delete of the selection in the source. The same-mesh
-default (`dest` null) is the identity special case — the only one a loopmesh
-consumer needs today — and §1–§7 develop it in full; this section re-derives only
-what changes when the two halves land in different meshes, rather than deferring
-it by reference to the duplicate guide.
+> **Inert-slot pitfall — read this first.** The `split` operator *declares* a
+> `dest` destination-mesh slot, but in this BMesh cut its operator body **never
+> reads that slot**: the internal duplicate sub-operator (§3.1) is driven with
+> `geom` only, so the clone is **always born in the source mesh** no matter what
+> `dest` is set to. Setting `dest` on a direct `split` invocation does **not**
+> tear into another mesh — it is silently ignored, the clone lands in the source
+> mesh exactly as in the same-mesh case (§1–§7), and the `dest` mesh is left
+> untouched (empty, if it was empty). A genuine cross-mesh tear is therefore
+> **not an operation the `split` operator performs**; it is a *composition a
+> consumer assembles by hand*. The rest of this section derives the semantics of
+> **that composition** — what a correct cross-mesh tear must do — so an
+> implementor (e.g. a loopmesh `split_into`) can build it directly. It is **not**
+> a description of any `dest`-carrying `split` call.
+
+A genuine cross-mesh tear is the two-mesh decomposition split's own algorithm
+already exposes (§3): run the clone half **into the other mesh** and the removal
+half **in the source mesh**. Concretely the consumer composes:
+
+1. a **cross-mesh duplicate** of the selection's closure into `dest`
+   ([`DUPLICATE.md`](DUPLICATE.md) §8.5) — duplicate *does* honour its `dest`
+   slot, so the clone is born in `dest`; then
+2. an **ordinary same-mesh faces-context delete** of the original selection in
+   the source ([`DELETE.md`](DELETE.md) §4) — plus the §4 `use_only_faces`
+   widening and the §5 boundary-map fix-up, exactly as the same-mesh split runs
+   them.
+
+The same-mesh default (`dest` null) is the identity special case — the only one
+a loopmesh consumer needs today, and the only one the `split` operator itself
+implements — and §1–§7 develop it in full; this section re-derives only what
+changes when the two halves land in different meshes, rather than deferring it by
+reference to the duplicate guide.
 
 The headline simplification: **cross-mesh, the source side of split is exactly a
 faces-context delete and nothing else.** Same-mesh, the source mesh transiently
@@ -565,15 +587,18 @@ running a faces-context delete of the selection directly.
 
 The §3 steps map onto the two meshes as follows.
 
-- **Step 1 — duplicate the closure (now cross-mesh).** Forward `geom` *and*
-  `dest` to the duplicate sub-op, which runs its cross-mesh routing
-  ([`DUPLICATE.md`](DUPLICATE.md) §8.5): the A→B→C closure walk is unchanged and
-  all of its bookkeeping (selection membership, the per-element copied ledger,
-  the isolation test, the in-selection radial count) reads the **source** mesh,
-  but every clone vert/edge/face/loop is created in `dest`, and the verbatim
-  customdata copy of duplicate §4 is replaced by the per-domain **(type, name)
-  layer-layout remap** ([`DUPLICATE.md`](DUPLICATE.md) §8.5.2). Split does not
-  participate in any of this; it inherits it transitively through the forward.
+- **Step 1 — duplicate the closure (now cross-mesh).** The consumer runs the
+  duplicate half with **its own `dest` slot set** (a `duplicate` call honours
+  `dest` even though the `split` operator does not, §8 intro), so duplicate's
+  cross-mesh routing fires ([`DUPLICATE.md`](DUPLICATE.md) §8.5): the A→B→C
+  closure walk is unchanged and all of its bookkeeping (selection membership, the
+  per-element copied ledger, the isolation test, the in-selection radial count)
+  reads the **source** mesh, but every clone vert/edge/face/loop is created in
+  `dest`, and the verbatim customdata copy of duplicate §4 is replaced by the
+  per-domain **(type, name) layer-layout remap**
+  ([`DUPLICATE.md`](DUPLICATE.md) §8.5.2). This is the step a hand-built
+  cross-mesh tear must drive explicitly — it is *not* reachable by setting the
+  `split` operator's inert `dest` slot.
 
 - **Step 2 — active-face re-point (does not apply cross-mesh).** The same-mesh
   step re-points the source mesh's active face at *its clone* through duplicate's
@@ -608,15 +633,19 @@ empty and the two maps now spanning two meshes:
 
 - **`geom.out` comes back empty.** Duplicate assembles `geom.out` by scanning the
   **source** mesh for the new-element marker; cross-mesh the clones carry that
-  marker in `dest`, so the source scan finds nothing and duplicate's `geom.out`
-  is empty ([`DUPLICATE.md`](DUPLICATE.md) §8.5.1). Split copies that slot
-  verbatim (§1), so **split's `geom.out` is likewise empty cross-mesh.** This is
-  the single observable slot whose contents differ between the same-mesh and
-  cross-mesh routings. A consequence specific to split's *reduced* output family
-  is worth flagging: same-mesh, a caller that wants the full clone set reads
-  `geom.out`; cross-mesh that buffer is empty, and split — unlike duplicate — does
-  **not** re-expose the per-kind `vert_map` / `edge_map` / `face_map` (§1), which
-  are duplicate's primary cross-mesh clone-enumeration handles. So through split's
+  marker in `dest`, so the source scan finds nothing and the duplicate half's
+  `geom.out` is empty ([`DUPLICATE.md`](DUPLICATE.md) §8.5.1). A composed
+  cross-mesh tear that mirrors split's reduced output family (forwarding the
+  duplicate half's `geom.out`) therefore reports an **empty `geom.out` too**.
+  (This is the slot whose contents would differ from the same-mesh routing — and
+  note it is *not* what a direct `split` call with `dest` set returns: that call
+  ignores `dest`, clones into the source mesh, and so reports the **full**
+  same-mesh clone in `geom.out`, §8 intro.) A consequence specific to split's
+  *reduced* output family is worth flagging: same-mesh, a caller that wants the
+  full clone set reads `geom.out`; in the cross-mesh composition that buffer is
+  empty, and the composition — mirroring split — does **not** re-expose the
+  per-kind `vert_map` / `edge_map` / `face_map` (§1), which are duplicate's
+  primary cross-mesh clone-enumeration handles. So through split's reduced
   outputs alone the clone is only *partially* enumerable cross-mesh: the values of
   `boundary_map.out` (frontier clone edges) and `isovert_map.out` (isolated clone
   verts) reach those clones, but the clone's face-interior verts, edges, and faces
@@ -654,9 +683,8 @@ backend must either tag each handle with its owning mesh or keep the cross-mesh
 maps **forward-only** (`source → clone`, never the reverse) — it must not attempt
 a colliding bidirectional cross-mesh map. This is the same handle-uniqueness
 assumption duplicate's cross-mesh per-kind maps carry
-([`DUPLICATE.md`](DUPLICATE.md) §8.5.1), tracked in
-[`../../bmesh-parity/FOLLOWUPS.md`](../../bmesh-parity/FOLLOWUPS.md); it applies
-transitively to split's two forwarded maps.
+([`DUPLICATE.md`](DUPLICATE.md) §8.5.1); it applies transitively to split's two
+forwarded maps.
 
 ### 8.3 `use_only_faces` cross-mesh — the widening sweeps the *source* only
 

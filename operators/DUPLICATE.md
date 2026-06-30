@@ -506,10 +506,15 @@ not. The default (`dest` null) routes the clone into the source mesh and is the
 identity special case of everything below — the only case a loopmesh consumer
 needs today, and the one §1–§8 develop in full.
 
-[`SPLIT.md`](SPLIT.md) forwards this `dest` slot to its internal duplicate, so a
-cross-mesh split is a cross-mesh duplicate followed by deletion of the originals
-from the *source* mesh; everything in this section applies transitively to that
-forwarding (`SPLIT.md` §1).
+The `split` operator does **not** forward a `dest` slot here: its body never
+reads `dest` and always clones into the source mesh ([`SPLIT.md`](SPLIT.md) §8).
+A genuine cross-mesh tear is instead a **composition a consumer assembles by
+hand** — a cross-mesh `duplicate(dest)` of the selection's closure (exactly the
+mechanics this section describes) followed by a source-side **faces-context
+delete** of the originals. The cross-mesh-duplicate machinery below is the half
+that lands the clone in `dest`; the consumer pairs it with the delete itself.
+[`SPLIT.md`](SPLIT.md) §8 derives that composition's split-specific details (the
+boundary-map fix-up, the `use_only_faces` widening, the inert-slot pitfall).
 
 #### 8.5.1 Two-mesh pass structure
 
@@ -541,10 +546,25 @@ pulled from the ledgers.
 **Output slots cross-mesh.** Four of the seven slots are unaffected; the
 `geom.out` headline buffer is the one that changes:
 
-- **`vert_map` / `edge_map` / `face_map`** — bidirectional as ever (§5); each
-  entry now pairs a *source* handle with a *destination* handle. Cross-mesh,
-  these maps are the **primary** way to enumerate the clones, since each carries
-  the destination side of every copied element.
+- **`vert_map` / `edge_map` / `face_map`** — each entry now pairs a *source*
+  handle with a *destination* handle. Cross-mesh, these maps are the **primary**
+  way to enumerate the clones, since each carries the destination side of every
+  copied element.
+
+  **Directionality caveat — cross-mesh maps are forward-only on an index-keyed
+  backend.** Same-mesh (§5) these per-kind maps are bidirectional: a single map
+  can answer both `source → clone` and `clone → source`. That bidirectionality
+  silently assumes element handles are **globally unique**, so the two directions
+  never collide as keys — which holds when handles are global pointers. It does
+  **not** hold for a backend whose handles are **per-mesh integer keys**: a clone
+  born in an empty or low-population `dest` reuses the same low integer keys the
+  source already uses, so a source handle and an unrelated clone handle can be
+  *equal integers in different meshes*. A single `HashMap<K, K>` keyed by such a
+  handle cannot store both directions cross-mesh without aliasing one onto the
+  other. Cross-mesh, therefore, the correspondence maps are **forward-only**
+  (`source → clone`); this is a complete clone enumeration (every copied element
+  appears once as a value) and is the directionality a cross-mesh consumer should
+  rely on. The in-place single-mesh maps stay bidirectional as ever (§5).
 - **`boundary_map` / `isovert_map`** — `source → clone`, classification computed
   entirely source-side (§6), values are destination clones. Semantics
   identical to same-mesh.
