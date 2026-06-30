@@ -171,6 +171,27 @@ over corners to accumulate per-vertex weights and areas, once over corners and
 rim edges to lay the off-diagonal matrix coefficients — using the per-vertex
 accumulators as the normalisation.
 
+> **Accumulation rule — read this before anything else in §4.** The region
+> sweep visits every **corner** of every selected face, and at each corner it
+> adds that corner triangle's **area** and **cotangents** into the accumulators
+> of **all three** of the corner triangle's verts (`prev`, `curr`, `next`) —
+> never into the pivot (`curr`) alone. The consequence is sharpest on a
+> **triangle face**: the corner loop runs three times, and every one of those
+> iterations uses the *same whole-face triangle*, so each of the face's three
+> verts receives the face area (and its share of the cotangents) **three times
+> over** — once per corner iteration. A `ring_area` is therefore *not* "the area
+> of one fan triangle" but "the incident corner-triangle area, counted once per
+> incident corner across every selected face that touches the vert."
+>
+> A naive **pivot-only** reading — accumulating each corner triangle only to its
+> `curr` vert — makes every interior vert's `ring_area` come out roughly a
+> **factor of three too small** on a triangulated region. Since the interior
+> diagonal carries `λ / (4 · ring_area)`, a three-times-small `ring_area`
+> inflates the Laplacian magnitude by ~3× and **over-smooths the free verts by
+> about ×3**. That reading is **not** parity-correct. Accumulate to all three
+> corners, on every corner iteration — the §4.6 worked example shows the numbers
+> in full.
+
 ### 4.1 The cotangent of a corner
 
 For a triangle with corners `A`, `B`, `C`, the cotangent at corner `A` (the
@@ -196,21 +217,28 @@ keeps a sliver triangle from poisoning the matrix (§9).
 ### 4.2 Per-corner accumulation
 
 The region is the set of **selected faces** (§5). For each selected face the
-assembly visits every corner. At a corner the three relevant verts are the
-corner vertex `curr`, its predecessor `prev`, and its successor `next` around
-the face loop. These three define a **corner triangle** `(prev, curr, next)`
-— for a triangle face this *is* the face; for an n-gon it is the local
-fan-triangle pivoting on the corner. From that corner triangle the assembly
-takes:
+assembly visits every corner — so a triangle face is visited **three** times,
+an n-gon `n` times. At a corner the three relevant verts are the corner vertex
+`curr`, its predecessor `prev`, and its successor `next` around the face loop.
+These three define a **corner triangle** `(prev, curr, next)` — for a triangle
+face this *is* the whole face (so every one of its three corner iterations uses
+the *same* triangle); for an n-gon it is the local fan-triangle pivoting on the
+corner. From that corner triangle, **at every corner iteration**, the assembly
+deposits into **all three** of `prev`/`curr`/`next` (per the §4 accumulation
+rule — never `curr` alone):
 
 - The triangle **area**, added into the *ring area* of all three of its verts.
-  A vertex's ring area is thus the sum of the corner-triangle areas around it —
-  a 1-ring area proxy (it is **not** divided by 3 or reduced to a Voronoi cell;
-  the divisor that turns it into a normalised weight comes later, §4.4).
+  Because the deposit happens once per corner iteration and a triangle face has
+  three of them all sharing the same triangle, that face contributes its area to
+  each of its three verts **three times** — a vertex's ring area is the sum of
+  incident corner-triangle areas counted once per incident corner, **not** the
+  area of a single fan triangle and **not** divided by 3 or reduced to a Voronoi
+  cell. The divisor that turns it into a normalised weight comes later (§4.4).
 - The three corner **cotangents** (each halved): `cot` at `curr`, at `next`, and
   at `prev`. These are stashed per-corner (they will become off-diagonal
   coefficients in §4.3) **and** summed into the *vertex weight* of each of the
-  three verts.
+  three verts — again once per corner iteration, so a triangle face's
+  cotangents land in each of its verts across all three iterations.
 
 The per-vertex weight of a vertex accumulates, over every corner triangle that
 touches it, the cotangents of the angles *at the other two corners* of that
@@ -248,28 +276,78 @@ After §4.4 rescales each vertex's `vweight` into a **per-spoke off-diagonal
 scale** (the quantity `−λ / (4 · vweight_raw[i] · ring_area[i])` — note it
 carries `vweight_raw[i]` in its denominator), a second sweep over the same
 selected-face corners lays the matrix off-diagonals. For a corner triangle
-`(prev, curr, next)`, each *ordered* pair of its triangle vertices that are both
-eligible (not zero-area, not boundary — §6) gets a coefficient of the form
+`(prev, curr, next)`, each *ordered* pair `(row, col)` of its triangle vertices
+whose **row/pivot** vertex `row` is **interior-eligible** (not zero-area, not
+boundary — §6) gets a coefficient of the form
 
 ```
    matrix[row][col]  +=  (stashed corner cotangent for that pair) · scale[row]
 ```
 
-so the entry into row `i` from neighbour `j` is the cotangent weight of the
-`(i, j)` spoke times `i`'s own per-spoke off-diagonal scale. The Laplacian's
-defining property — each row of the `L̃` part sums to zero — falls out as
-follows. Call the **row Laplacian magnitude** the quantity
+so the entry into row `i` from neighbour `j` is the **accumulated** cotangent
+weight of the `(i, j)` spoke times `i`'s own per-spoke off-diagonal scale.
+
+The gate is on the **row** vertex **alone**. The column vertex `col` is **not**
+required to be interior-eligible: an interior row couples to **all** of its
+corner-triangle neighbours — boundary and zero-area ones included. A boundary or
+otherwise-locked neighbour does **not** suppress the entry; the directed
+`row → col` cotangent coefficient is still laid. What the neighbour's status
+changes is only *where* the term lands. When `col` is a free variable the entry
+stays in the matrix. When `col` is **locked** — a boundary vert held at its
+current position, or any vert outside the `verts` slot (§3.2) — its fixed
+coordinate multiplies the coefficient and the product moves to the **right-hand
+side** as a constant. That is the ordinary Dirichlet boundary coupling: a free
+interior vert adjacent to the held rim solves a *complete* Laplacian row, with
+the rim's contribution delivered through the RHS rather than dropped. Gating the
+column on eligibility as well — laying the entry only when *both* endpoints are
+non-boundary — deletes that interior→boundary coupling, leaving every
+rim-adjacent interior row solving an **incomplete** Laplacian, which diverges
+along the rim ring. The boundary classification of §6 decides which *row type* a
+vert receives (interior cotangent row vs. §6 length-weighted row); it never
+restricts which *columns* an interior row may reference.
+"Accumulated" is load-bearing and follows directly from the §4 accumulation
+rule: the off-diagonal pass re-walks the same per-corner stashes the §4.2 sweep
+laid down, and because each corner iteration deposited a halved cotangent into
+all three of its verts, the spoke `(i, j)` collects a contribution from **every**
+corner iteration that touched both `i` and `j` — for the two triangles that
+share an interior spoke, from both, and for a lone triangle face, from all three
+of its corner iterations. The cotangents that land in row `i`'s off-diagonals
+are therefore the *same* halved cotangents that the §4.2 sweep summed into
+`vweight_raw[i]` — the off-diagonal pass and the weight pass see one consistent
+set of per-corner stashes.
+
+The Laplacian's defining property — each row of the `L̃` part sums to zero —
+falls out as follows. Call the **row Laplacian magnitude** the quantity
 `λ / (4 · ring_area[i])`; this is a *different* quantity from the per-spoke
 off-diagonal scale above (the row Laplacian magnitude does **not** carry
 `vweight_raw`). The diagonal (§4.4) contributes `+ row-Laplacian-magnitude`. The
 off-diagonals of the same row sum to `− row-Laplacian-magnitude`: each spoke
-contributes `cotangent · per-spoke-off-diagonal-scale`, and because the row's
-spoke cotangents add up to exactly `vweight_raw[i]`, the `vweight_raw[i]` in the
+contributes `(accumulated halved cotangent) · per-spoke-off-diagonal-scale`, and
+because the row's accumulated spoke cotangents add up — by construction — to
+**exactly** `vweight_raw[i]` (the §4.2 sweep summed those very cotangents into
+`vweight_raw[i]`, all-three-corners and all), the `vweight_raw[i]` in the
 per-spoke scale's denominator cancels, collapsing the off-diagonal sum to
 `−λ / (4 · ring_area[i])`. Diagonal and off-diagonal sum therefore cancel and
-the `L̃` row sums to zero. The matrix is assembled per-row-scaled and is **not**
-kept perfectly symmetric (row `i`'s entries use `i`'s scale, row `j`'s use
-`j`'s); the linear least-squares solve tolerates this.
+the `L̃` row sums to zero — **regardless** of the triple-counting, because the
+*same* (triple-counted) `vweight_raw[i]` appears in both the off-diagonal scale
+and the off-diagonal cotangent sum and divides out.
+
+That sum runs over **all** of row `i`'s columns — boundary and locked neighbours
+included, since their spoke cotangents are part of `vweight_raw[i]` (the §4.2
+sweep summed them in without regard to the neighbour's boundary status). The
+free/locked split of §3.2 then peels the *locked* columns' terms onto the RHS:
+this **relocates** constants, it does not delete them, so the conceptual `L̃`
+row still sums to zero. Were the locked (boundary) columns instead omitted from
+the row entirely — the over-strict "both endpoints eligible" rule — the
+surviving off-diagonals would no longer sum to `vweight_raw[i]`, the cancellation
+would be incomplete, and the diagonal would over-balance the row. That is exactly
+the rim-ring divergence such a rule produces, and exactly why the column must
+**not** be gated on eligibility. The matrix is assembled per-row-scaled and is
+**not** kept perfectly symmetric (row `i`'s entries use `i`'s scale, row `j`'s
+use `j`'s); a boundary neighbour's own row is length-weighted (§6) and carries
+**no** reciprocal cotangent term, so nothing requires the interior→boundary entry
+to be matched by a boundary→interior one. The linear least-squares solve
+tolerates this asymmetry.
 
 ### 4.4 Diagonal and normalisation
 
@@ -288,7 +366,12 @@ Each free interior vertex `i` (not zero-area, with non-zero ring area) gets:
   actually lays is `(halved corner cotangent) · per-spoke-off-diagonal-scale`
   (§4.3).
 - Its diagonal set to `1 + lambda_factor / (4 · ring_area[i])` (the `+` part
-  being the row Laplacian magnitude of §4.3).
+  being the row Laplacian magnitude of §4.3). Here `ring_area[i]` is the
+  **all-three-corners** accumulation of §4.2 / the §4 callout — the
+  triple-counted sum, *not* the pivot-only one. Substituting a pivot-only
+  `ring_area[i]` (~3× too small) inflates this diagonal's Laplacian term ~3× and
+  over-smooths; it is the single likeliest place to break parity (§4.6 closes
+  with the contrast in one number).
 
 The `1 +` is the identity term of `(I + λL̃)`; the `λ / (4·area)` is the
 diagonal of the normalised Laplacian, balancing the negative off-diagonals so
@@ -307,68 +390,121 @@ the *normalisation* differs: dividing by Voronoi area vs. barycentric area vs.
 the summed corner-triangle area used here, or normalising per-row vs.
 symmetrically, changes the solved positions. A parity implementation must
 reproduce **this** normalisation: ring area = **sum of incident corner-triangle
-areas** (undivided), per-spoke weight = `(cot + cot)/2` halves summed into
-`vweight`, diagonal = `1 + λ/(4·ring_area)`, per-spoke off-diagonal scale =
-`−λ/(4·vweight_raw·ring_area)`. Matching the *solver* is not enough; matching
+areas, accumulated to all three corners once per corner iteration** (undivided —
+so a triangle face's area lands in each of its verts three times, §4 / §4.6),
+per-spoke weight = `(cot + cot)/2` halves summed into `vweight` under the same
+all-three-corners rule, diagonal = `1 + λ/(4·ring_area)`, per-spoke off-diagonal
+scale = `−λ/(4·vweight_raw·ring_area)`. The pivot-only shortcut (accumulate only
+to `curr`) yields a `ring_area` ~3× too small and over-smooths ~×3 — it is the
+single most likely parity break here. Matching the *solver* is not enough; matching
 the *assembly* is the gate (this is exactly the caveat the
 [Laplacian solve prerequisite](../../bmesh-parity/prerequisites/laplacian_solve.md)
 flags).
 
 ### 4.6 A worked one-fan example
 
-A single corner triangle makes the conventions concrete. Take the right triangle
-with corners `A = (0, 0, 0)`, `B = (1, 0, 0)`, `C = (0, 1, 0)` as one selected
-face, and treat `A` as the free interior vertex (a real interior vertex needs a
-full fan; one triangle suffices to show the arithmetic).
+A single triangle face makes the conventions — and the triple-count — concrete.
+Take the right triangle with corners `A = (0, 0, 0)`, `B = (1, 0, 0)`,
+`C = (0, 1, 0)` as one selected face, and treat `A` as the free interior vertex
+(a real interior vertex needs a full fan; one triangle suffices to show the
+arithmetic). The numbers below are the ones the A/B comparison actually wants.
+
+**The corner loop runs three times.** This face has three corners, so the §4.2
+sweep iterates it **three** times — pivoting on `A`, then `B`, then `C`. At
+*every* one of those iterations the corner triangle is the whole face (area `½`),
+and the area and cotangents are deposited into **all three** verts (§4
+accumulation rule). Nothing is pivot-only; nothing is deposited just once.
 
 **Cotangents (§4.1).** The angle at `A` is the right angle, so `cot A = 0`; the
 two base angles are 45°, so `cot B = cot C = 1`. Halving (§4.2): the per-corner
-contributions are `0`, `½`, `½`.
+contributions are `0` (at `A`), `½` (at `B`), `½` (at `C`).
 
-**Ring area (§4.2), and why the triple-count is intentional.** The triangle area
-is `½`. It is added into the ring area of **all three** corners:
-`ring_area[A] = ring_area[B] = ring_area[C] = ½`. This looks like the area is
-"counted three times", and an implementor may be tempted to divide it out — do
-**not**. `ring_area[i]` is *vertex i's own* sum of incident corner-triangle
-areas; a shared triangle legitimately belongs to the 1-ring of each of its three
-corners, and each vertex independently needs the full incident-area sum. There is
-no global de-duplication, and the triple-count never disturbs the row-sum-to-1
-property, because the *same* `ring_area[i]` appears in both the diagonal and the
-off-diagonal sum of row `i` and cancels there (shown below).
-
-**Per-vertex weight (§4.2).** Each vertex accumulates the halved cotangents of
-the angles at the *other two* corners:
+**Ring area — the triple-count, in numbers.** Each of the three corner
+iterations adds the face area `½` to all three verts. So across the three
+iterations each vert accumulates `½` **three times**:
 
 ```
-   vweight_raw[A] = ½·cot B + ½·cot C = ½ + ½ = 1
-   vweight_raw[B] = ½·cot A + ½·cot C = 0  + ½ = ½
-   vweight_raw[C] = ½·cot A + ½·cot B = 0  + ½ = ½
+   ring_area[A] = ring_area[B] = ring_area[C] = 3 · ½ = 3/2
 ```
+
+The pivot-only misreading — "`A` is the pivot of exactly one corner iteration, so
+`ring_area[A] = ½`" — is precisely the ×3 error the §4 callout warns about: it
+undercounts `ring_area` threefold and triples the Laplacian magnitude. The
+triple-count is intentional and is **not** divided out; the same `ring_area[i]`
+appears in both the diagonal and the off-diagonal sum of row `i` and cancels
+there (shown below), so it never disturbs the row-sum-to-1 property.
+
+**Per-vertex weight (§4.2).** Each corner iteration deposits, into each of its
+three verts, the sum of the halved cotangents at that vert's *two other* corners
+in that iteration. Tabulating the three iterations (each row lists what its three
+verts receive):
+
+```
+   pivot A:  A += ½cot B + ½cot C = 1   B += ½cot A + ½cot C = ½   C += ½cot A + ½cot B = ½
+   pivot B:  B += ½cot C + ½cot A = ½   C += ½cot B + ½cot A = ½   A += ½cot B + ½cot C = 1
+   pivot C:  C += ½cot A + ½cot B = ½   A += ½cot C + ½cot B = 1   B += ½cot C + ½cot A = ½
+```
+
+Summing each column over the three iterations:
+
+```
+   vweight_raw[A] = 1 + 1 + 1       = 3
+   vweight_raw[B] = ½ + ½ + ½       = 3/2
+   vweight_raw[C] = ½ + ½ + ½       = 3/2
+```
+
+`A` collects `1` from every iteration (it is a 90°-opposite vert each time);
+`B` and `C` collect `½` apiece — three times over, again the triple-count.
 
 **Row `A` (§4.3 / §4.4).** With `λ = lambda_factor`:
 
 ```
-   diagonal[A]                  = 1 + λ / (4 · ring_area[A]) = 1 + λ / (4·½) = 1 + λ/2
+   diagonal[A]                  = 1 + λ / (4 · ring_area[A]) = 1 + λ / (4·3/2) = 1 + λ/6
    per-spoke off-diagonal scale = −λ / (4 · vweight_raw[A] · ring_area[A])
-                                = −λ / (4 · 1 · ½)            = −λ/2
-   row Laplacian magnitude      = λ / (4 · ring_area[A])      = λ/2
+                                = −λ / (4 · 3 · 3/2)         = −λ/18
+   row Laplacian magnitude      = λ / (4 · ring_area[A])      = λ/6
 ```
 
-The off-diagonal into `B` uses the cotangent opposite spoke `A–B`, i.e. the
-halved `cot C = ½`; into `C` it uses halved `cot B = ½`:
+The off-diagonal into `B` uses the cotangent opposite spoke `A–B` (the angle at
+`C`, halved to `½`); into `C`, the cotangent opposite spoke `A–C` (the angle at
+`B`, halved to `½`). But each is **accumulated once per corner iteration that
+touches both endpoints**, and for this lone triangle that is all three
+iterations, so the accumulated spoke weight is `3 · ½ = 3/2` for *each* spoke:
 
 ```
-   matrix[A][B] = ½ · (−λ/2) = −λ/4
-   matrix[A][C] = ½ · (−λ/2) = −λ/4
-   off-diagonal sum of row A  = −λ/4 + −λ/4 = −λ/2  =  − row Laplacian magnitude
+   matrix[A][B] = (3/2) · (−λ/18) = −λ/12
+   matrix[A][C] = (3/2) · (−λ/18) = −λ/12
+   off-diagonal sum of row A  = −λ/12 + −λ/12 = −λ/6  =  − row Laplacian magnitude
 ```
 
-The `vweight_raw[A] = 1` in the scale's denominator is exactly the sum of the
-row's spoke cotangents (`½ + ½`), so it cancels and the off-diagonal sum
-collapses to `−λ/2` — equal and opposite to the diagonal's `+λ/2` Laplacian part.
-The `L̃` row sums to zero; the full row (`1 + λ/2` on the diagonal, `−λ/2` off)
-sums to `1`, so a flat fan is a fixed point (§4.4). This is the cancellation §4.3
-describes, in numbers.
+The `vweight_raw[A] = 3` in the scale's denominator is exactly the sum of row
+`A`'s accumulated spoke weights (`3/2 + 3/2`), so it cancels and the off-diagonal
+sum collapses to `−λ/6` — equal and opposite to the diagonal's `+λ/6` Laplacian
+part. The `L̃` row sums to zero; the full row (`1 + λ/6` on the diagonal, `−λ/6`
+off) sums to `1`, so a flat fan is a fixed point (§4.4). This is the cancellation
+§4.3 describes, in numbers — and note that *every* quantity carrying the
+triple-count (`ring_area`, `vweight_raw`, the accumulated spoke weight) cancels
+out of the row sum, which is why the triple-count is parity-correct rather than a
+bug: it is consistent on both sides of the cancellation.
+
+**This example is deliberately all-interior.** It treats `A`, `B`, and `C` as
+interior-eligible so the arithmetic shows the pure cotangent row; **none of the
+three is a boundary neighbour here**, so the row/pivot-only eligibility rule of
+§4.3 leaves every number above unchanged — for a fully-interior region all
+neighbours are eligible, all spokes stay in the matrix, and the row-sum-to-zero
+cancellation holds exactly as written. The rule's effect is visible only when a
+row's neighbour *is* boundary: there the interior→boundary off-diagonal is **still
+laid** (gated on the interior *row* vert, not on the boundary *column*), and
+because that neighbour is held fixed its `(cotangent · scale)` term lands in the
+**RHS** as a Dirichlet coupling rather than being dropped. A future reader must
+not reintroduce a "both endpoints eligible" gate: doing so deletes that RHS
+coupling and leaves every rim-adjacent interior row solving an incomplete
+Laplacian (the rim-ring divergence §4.3 warns about).
+
+A quick contrast to fix the magnitude in mind: the pivot-only misreading would
+have used `ring_area[A] = ½` and `vweight_raw[A] = 1`, giving
+`diagonal[A] = 1 + λ/2` — a Laplacian magnitude `λ/2`, **three times** the
+parity-correct `λ/6`. That is the ~×3 over-smoothing in a single number.
 
 ---
 
@@ -437,6 +573,17 @@ Boundary rows are assembled from a **uniform edge-length** weighting, not the
 cotangent weights — and the edge set supplying those weights is **narrower** than
 the boundary-vert classification of §6.1. The distinction is load-bearing:
 
+> **Independent of the §4 corner accumulation.** The length weights are gathered
+> in a **separate sweep over edges**, not over face corners. Each qualifying rim
+> edge contributes `1 / L` to a per-vertex `length_sum` for both endpoints, and
+> nothing about that sweep touches `ring_area`, `vweight`, or the corner
+> triple-count of §4. So the accumulate-to-all-three rule and its ×3 pitfall
+> (§4) are **confined to the interior cotangent rows**; the boundary length
+> weighting is unaffected by it. An implementer fixing a pivot-only `ring_area`
+> bug in the interior assembly must leave the boundary `length_sum` sweep
+> exactly as written — there is no corresponding triple-count to apply, because
+> each rim edge is visited once as an edge, not three times as corners.
+
 > The length weights come from exactly the **topological-rim edges that are not
 > region-selected**: every edge with exactly one incident face and without the
 > `SELECT` flag. Each such edge of length `L` contributes `1 / L` into a
@@ -476,9 +623,18 @@ guard, not just the happy-path formula.
 The cotangent off-diagonals and the length off-diagonals are **mutually
 exclusive per row**: an interior (non-boundary) vert's row gets cotangent
 off-diagonals (§4.3); a boundary vert's row gets length off-diagonals (possibly
-none, per the guard). The interior cotangent pass never reaches a boundary vert —
-those off-diagonals are laid only between pairs that are *both* non-boundary
-(§4.3) — so the two kinds never mix in one row.
+none, per the guard). The distinction is between **row types**, not between which
+*columns* a row may touch. An interior cotangent **row** couples to **all** of
+its corner-triangle neighbours — including boundary and zero-area ones — because
+the off-diagonal pass gates on the **row/pivot** vert's interior-eligibility
+alone (§4.3). A boundary vert appearing as a *column* of an interior row is not
+excluded; its fixed position simply flows to the RHS as a Dirichlet coupling. The
+boundary classification therefore decides which **row** a vert is assembled into
+— an interior cotangent row (§4.3 / §4.4) or a §6 length-weighted row — never
+which columns an interior row is allowed to reference. The two off-diagonal
+*kinds* never mix within a single row because each vert owns exactly one row of
+exactly one type, not because an interior row is forbidden from touching a
+boundary column.
 
 The effect: the interior of the patch relaxes with curvature-aware cotangent
 weights at strength `lambda_factor`, while the rim relaxes (or, at
