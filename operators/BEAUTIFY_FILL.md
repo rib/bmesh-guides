@@ -340,10 +340,11 @@ beauty metric of §4 and the visited-state guard of §5.2.
        # descend
        while worklist not empty:
            e := worklist.pop_min()                              # greediest improvement
+           left := current_state(e)                             # state we are about to leave (§5.2)
            e' := rotate(e)                                      # §2 surgery; may be refused
            if e' is None:                                       # guard refused (§3 gate 4/5)
                continue
-           record_state(state[e'], e')                          # §5.2
+           state[e'].insert(left)                               # record the just-left state (§5.2)
            mark e' and its two faces as output (geom.out)       # §1
            for n in the four boundary edges of e''s flanking quad:
                rescore(n)                                       # §5.3
@@ -371,11 +372,13 @@ The guard is a **per-edge set of previously-occupied states**. A state is the
 edge's *combinatorial signature*: the unordered pair of its two endpoint
 vertices together with the unordered pair of its two opposite-corner (apex)
 vertices — `({v2,v4}, {v1,v3})` in the §2 layout. After a successful rotation,
-the edge's *new* signature is added to its set. Before re-admitting an edge to
+the signature the edge *just left* — its state immediately **before** that
+rotation — is added to its set. Before re-admitting an edge to
 the worklist (§5.3), the descent computes what the edge's signature *would
 become if rotated* (which is the same pair with the endpoint-pair and apex-pair
 roles swapped) and **refuses** to enqueue it if that target signature is already
-in the set — the descent has been there before and must not return.
+in the set — the descent occupied that state before, left it, and must not
+return to it.
 
 ```rust
 // signature of edge e in its CURRENT state
@@ -389,17 +392,28 @@ fn rotated_state(e) -> EdgeState {
     EdgeState { endpoints: sorted(v1, v3), apexes: sorted(v2, v4) }
 }
 
-// re-admission guard (used in rescore, §5.3):
+// record step (on a successful rotation, §5.1): remember the state the edge is
+// leaving — its signature *before* this rotation. That just-left state is
+// exactly the state the edge would rotate back into next.
+let left = current_state(e);   // captured before the rotation fires
+rotate(e);
+state[e].insert(left);
+
+// re-admission guard (used in rescore, §5.3): refuse to rotate when doing so
+// would land the edge back in a state it has already occupied and left.
 if state[e].contains(rotated_state(e)) {
-    // we have occupied that state before — do not rotate back into it
+    // rotating now would re-enter a state we previously left — do not return
     skip;
 }
 ```
 
-Recording only the post-rotation state (not also the pre-rotation one) is
+Recording the just-left (pre-rotation) state on every rotation is
 sufficient to break cycles: a rotation that would re-enter any state the edge
-has already left is refused, so the descent is monotone *over the finite set of
-per-edge states* and must terminate. The vertex identities used in the
+has already occupied and left is refused, so the descent is monotone *over the
+finite set of per-edge states* and must terminate. In particular this forbids
+the immediate ping-pong — the instant an edge rotates out of a state, that
+state is in its set, and the edge's would-rotate-back target *is* that state,
+so the back-rotation is refused on the very next visit. The vertex identities used in the
 signature are the elements' stable indices, so a port needs an up-to-date
 element-index table over the patch's vertices before the descent (the BMESH
 [`../BMESH.md`](../BMESH.md) index/dirty-bit model).
