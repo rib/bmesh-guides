@@ -1454,6 +1454,33 @@ its Euler-operator core:
     the reference operator, the edge-extrude / rotate / vertex-merge passes a
     direct build can skip.
 
+68. **[`CREATE_ICOSPHERE.md`](operators/CREATE_ICOSPHERE.md)** — the
+    **create-icosphere** operation: BMesh's **geodesic** sphere primitive
+    constructor, which lays down a fixed **base icosahedron** (12 vertices, 20
+    triangular faces, all at distance `radius`) and then — for `subdivisions > 1` —
+    hands the base shell's 30 edges to the **edge-subdivision** operator
+    ([`SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md)) in its triangular
+    grid-fill / **spherical-projection** mode, splitting every edge into
+    `k = 2^(subdivisions−1)` segments, replacing each base triangle with `k²`
+    smaller triangles (split-edge vertices **shared** between neighbours), and
+    projecting every new vertex out onto the sphere of radius `radius`. Unlike
+    [`CREATE_UVSPHERE.md`](operators/CREATE_UVSPHERE.md) it has **no poles and no
+    seam** — an all-triangle shell with the 12 base verts five-valent and the
+    subdivision verts six-valent. Transforms every vertex by a 4×4 `matrix` in a
+    final pass (after projection) and optionally paints a fixed default UV net.
+    Purely constructive — no preconditions, never fails; **appends** to whatever the
+    mesh holds. Covers the base vertex/face/edge layout (§2), the
+    subdivision-to-geodesic scheme and shared split-edge dedup (§3), the **critical
+    UV caveat** that the unwrap is **build-order/loop-index keyed, NOT position
+    keyed** (the create-cube lesson, opposite of create-uvsphere — §4), the count
+    deltas (`ΔV = 10k²+2`, `ΔE = 30k²`, `ΔF = 20k²`, χ = 2; §6), the edge-case
+    taxonomy (`subdivisions ≤ 1` → bare icosahedron with no clamp/no-op, large
+    levels, `radius = 0` collapse, negative `radius`, §7), and the equivalence / A/B
+    contract including the `verts.out` don't-care slot-order note (§8). The geodesic
+    sibling of the latitude/longitude [`CREATE_UVSPHERE.md`](operators/CREATE_UVSPHERE.md);
+    stands on the face-create primitive ([`BMESH_API.md`](BMESH_API.md) §3
+    "Creation and deletion") and the spherical edge-subdivision operator.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
