@@ -1020,6 +1020,35 @@ its Euler-operator core:
     that its flood is manifold-edge-only whereas smooth-vert's neighbour walk
     counts every incident edge.
 
+47a. **[`SMOOTH_LAPLACIAN_VERT.md`](operators/SMOOTH_LAPLACIAN_VERT.md)** — the
+    **smooth-laplacian-vert** operation: BMesh's "Laplacian Smooth" relaxation
+    tool. The curvature-aware cousin of [`SMOOTH_VERT.md`](operators/SMOOTH_VERT.md):
+    instead of an explicit lerp toward the unweighted neighbour average, it
+    **solves a sparse linear system** `(I + λ·L̃) x = x_old` whose coefficients
+    are the **cotangent weights** of the surrounding corner triangles, normalised
+    by local 1-ring area (§4). A **position-only** operator in the
+    [`TRANSFORM.md`](operators/TRANSFORM.md) /
+    [`SMOOTH_VERT.md`](operators/SMOOTH_VERT.md) family — `ΔV = ΔE = ΔF = 0`, no
+    Euler operator, normals-recalc only — whose per-vert target depends on the
+    whole region's geometry through the solve. Covers the **implicit
+    backward-Euler step** model (one assemble-and-solve per call, no internal
+    iteration, the UI repeat count is the caller looping, §3); the **cotangent
+    assembly** — per-corner `(cot α + cot β)/2` accumulation, ring-area
+    summation, and the `1 + λ/(4·area)` diagonal / `−λ/(4·Σweight·area)`
+    off-diagonal normalisation that is the parity battleground (§4); the
+    **region (face SELECT) vs free-variable (`verts` slot)** split (§5);
+    **boundary handling** — topological-rim *or* region-rim verts relaxed by a
+    uniform edge-length Laplacian at `lambda_border`, pinned at `0` (§6); the
+    post-solve **edge-length sanity gate** and axis-gated write-back (§7); the
+    `preserve_volume` origin-rescale (§8); the degenerate taxonomy (zero-area
+    corners, wire/ring-area-zero verts taking identity rows, non-manifold
+    over-weighting, §9); and the **numeric** equivalence contract — smoothed
+    positions pinned at a tolerance loose enough for a different solver but tight
+    enough to catch an assembly divergence (§10). Cross-links
+    [`SMOOTH_VERT.md`](operators/SMOOTH_VERT.md) as the uniform/explicit cousin
+    and the [Laplacian solve prerequisite](../bmesh-parity/prerequisites/laplacian_solve.md)
+    as the solver half this guide's assembly half pairs with.
+
 48. **[`SPIN.md`](operators/SPIN.md)** — the **spin** operation: BMesh's
     rotate-extrude (lathe / screw) tool. Sweeps a `geom` profile around an
     axis (`cent` + `axis`) through a total `angle` in `steps` even slices,
