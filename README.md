@@ -1481,6 +1481,28 @@ its Euler-operator core:
     stands on the face-create primitive ([`BMESH_API.md`](BMESH_API.md) §3
     "Creation and deletion") and the spherical edge-subdivision operator.
 
+69. **[`FACE_ATTRIBUTE_FILL.md`](operators/FACE_ATTRIBUTE_FILL.md)** — the
+    **face-attribute-fill** operation: take a *set of destination faces* and
+    rewrite each one's attributes (and, optionally, winding) by inheriting them
+    from an **adjacent face not in the set** — the bare attribute-inheritance
+    pass that [`HOLES_FILL.md`](operators/HOLES_FILL.md) §6, the edge-net fill,
+    and bisect all invoke after manufacturing new faces. Changes **no topology**
+    (§2): only per-face data, per-corner loop data, and orientation. The
+    load-bearing framing is that the input faces are **destinations, not
+    sources** — data flows *from the unselected surround into the selected set*
+    (§3). Develops the §1 slot set (`faces`, `use_normals`, `use_data`,
+    `faces_fail.out`) and the §1.1 flag independence, the §3 destination/source
+    tag model, the §4 breadth-first inward flood (§4.1 frontier seeding —
+    boundary edges are never frontiers, §4.2 two-ring propagation, §4.3 per-face
+    source selection, §4.4 the winding-coherence flip, §4.5 face + loop
+    custom-data inheritance, §4.6 the enqueue-before-mutate ordering), the §5
+    `faces_fail.out` unreachable-destination reporting, the §6 flag-combination
+    table, the §7 edge cases, and the §8 equivalence analysis (winding-sensitive
+    for the orientation axis, layer-aware / explicit read-back for the attribute
+    axis, topology-blind). Shares the §4.4 coherence rule with
+    [`HOLES_FILL.md`](operators/HOLES_FILL.md) §6.2 and
+    [`EDGELOOP_FILL.md`](operators/EDGELOOP_FILL.md) §5.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
