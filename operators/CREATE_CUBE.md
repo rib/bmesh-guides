@@ -206,44 +206,152 @@ customdata layer (the active UV layer), the operator paints a default
 `calc_uvs` is silently a no-op — the flag alone does not create a layer.
 
 The unwrap places each face's four loop UVs on a `0.25 × 0.25` tile of UV
-space, laid out as a cross (a "T"/Latin-cross net) that fits inside the unit
-square. The six faces, visited in their build order (f0…f5 of §3), receive
-tiles whose **bottom-left corners** are:
+space, laid out as a cross (a Latin-cross net) that fits inside the unit
+square. The six faces occupy six tiles; each tile carries the four corners of
+one geometric side of the box.
 
-| Face | Tile bottom-left `(u, v)` |
-|---|---|
-| f0 | `(0.375, 0.00)` |
-| f1 | `(0.375, 0.25)` |
-| f2 | `(0.375, 0.50)` |
-| f3 | `(0.375, 0.75)` |
-| f4 | `(0.125, 0.50)` |
-| f5 | `(0.625, 0.50)` |
+### 4.1 The net is keyed on geometric identity, not build order
 
-f0…f3 form a vertical column of four tiles (the same `u` band
-`[0.375, 0.625]`, stacked from `v = 0` to `v = 1`); f4 and f5 flank the
-column on its left and right at the `v ∈ [0.5, 0.75]` row. This is the
-familiar cube-cross net.
+This is the load-bearing rule, and it is **not** keyed on the §3 build order
+or the §2.1 corner-creation order — both of which stay exactly as they are.
+The net assigns:
 
-Within each tile the four loop UVs are assigned in the face's loop order,
-counter-clockwise from the tile's bottom-left corner. With tile bottom-left
-`(u0, v0)` and tile side `w = 0.25`:
+- a specific **tile** of UV space to a specific **geometric side** of the box
+  (the −x / +x / −y / +y / −z / +z side, identified by the axis and sign of
+  its outward normal — equivalently, by the sign bit all four of its corners
+  share, §2.1); and
+- within each tile, the **bottom-left** corner to a specific **sign-bit
+  corner** (§2.1) of that side, with the remaining three tile corners walking
+  the side's outward winding from there.
+
+Keying the net this way is what lets two implementations agree on the painted
+UVs regardless of the order in which they build the six faces or visit the
+four corners of each. The cube's topology is order-free (§8), and the
+`verts.out` slot is keyed on *vertex* order (§2.1) — neither exposes the order
+a face's loops are stored in. The UV net is the **only** observable that is
+sensitive to per-face loop order, so it must be pinned to geometric identity,
+not to whatever sequence index a face happened to get during construction. An
+implementation that instead keys the tiles on its own face build order, or
+keys each tile's bottom-left on its own first-stored loop, paints a net that
+is *isomorphic in tile shape* but lands the central-column tiles on the wrong
+sides and rotates the within-tile corners — a divergence invisible to every
+check except a per-loop UV comparison.
+
+### 4.2 Side → tile
+
+Each geometric side gets the tile whose **bottom-left corner** `(u0, v0)` is:
+
+| Geometric side | Outward normal | Tile bottom-left `(u0, v0)` |
+|---|---|---|
+| `x = -off` | `-X` | `(0.375, 0.00)` |
+| `y = +off` | `+Y` | `(0.375, 0.25)` |
+| `x = +off` | `+X` | `(0.375, 0.50)` |
+| `y = -off` | `-Y` | `(0.375, 0.75)` |
+| `z = -off` | `-Z` | `(0.125, 0.50)` |
+| `z = +off` | `+Z` | `(0.625, 0.50)` |
+
+The four central tiles share the `u` band `[0.375, 0.625]` and stack from
+`v = 0` to `v = 1` in the order −X, +Y, +X, −Y; the −Z and +Z sides flank the
+`+X` tile on its left (`u ∈ [0.125, 0.375]`) and right
+(`u ∈ [0.625, 0.875]`) at the `v ∈ [0.5, 0.75]` row. This is the familiar
+cube-cross net:
 
 ```
-loop 0 (first corner):   (u0,      v0)        bottom-left
-loop 1:                  (u0 + w,  v0)        bottom-right
-loop 2:                  (u0 + w,  v0 + w)    top-right
-loop 3 (last corner):    (u0,      v0 + w)    top-left
+        u:  0.125   0.375   0.625   0.875
+   v
+  1.00            ┌───────┐
+                  │  −Y   │
+  0.75    ┌───────┼───────┼───────┐
+          │  −Z   │  +X   │  +Z   │
+  0.50    └───────┼───────┼───────┘
+                  │  +Y   │
+  0.25            ├───────┤
+                  │  −X   │
+  0.00            └───────┘
 ```
 
-So each face occupies one `w × w` tile, with its first build-corner at the
-tile's bottom-left and the remaining three corners walking CCW around it.
-The tiles are placed to mirror the cube-cross net; adjacent faces in the net
-share a tile *edge* in UV space, but the per-loop values are independent, so
-the seam between two faces in the layout is not a continuous UV boundary in
-general — this is a net, not a continuous atlas. Because the assignment is
-keyed on each face's position in the build order, a compatible
-implementation must apply the UVs to faces in the same f0…f5 order
-create-cube builds them (§3) for the tiles to land on the right faces.
+Note the central column is **not** in axis order: the vertical stack runs
+−X, +Y, +X, −Y bottom-to-top (the two x-sides bracket the two y-sides), and
+the two z-sides are the flanks. A net that stacked the sides in a different
+order would put the same six tiles on the wrong sides.
+
+### 4.3 Within a tile — bottom-left corner and winding
+
+Within each tile the four loop UVs are placed counter-clockwise from the
+tile's bottom-left corner. With tile bottom-left `(u0, v0)` and tile side
+`w = 0.25`, the four tile corners are:
+
+```
+bottom-left  (BL):   (u0,      v0)
+bottom-right (BR):   (u0 + w,  v0)
+top-right    (TR):   (u0 + w,  v0 + w)
+top-left     (TL):   (u0,      v0 + w)
+```
+
+The mapping from these tile corners to the side's actual corners is fixed per
+side. The table below names, for each side, which **sign-bit corner** (§2.1)
+receives `BL`, then the remaining three in the order they take `BR`, `TR`,
+`TL`:
+
+| Geometric side | `BL` | `BR` | `TR` | `TL` |
+|---|---|---|---|---|
+| `x = -off` (−X) | 0 | 1 | 3 | 2 |
+| `y = +off` (+Y) | 2 | 3 | 7 | 6 |
+| `x = +off` (+X) | 6 | 7 | 5 | 4 |
+| `y = -off` (−Y) | 4 | 5 | 1 | 0 |
+| `z = -off` (−Z) | 2 | 6 | 4 | 0 |
+| `z = +off` (+Z) | 7 | 3 | 1 | 5 |
+
+The `BL → BR → TR → TL` sequence in each row is exactly the side's
+**outward** winding (§3) — the same cyclic corner order, in the same
+direction, that the face was built with. It differs from the corresponding
+§3 corner sequence only by a **cyclic rotation** that chooses which corner is
+the bottom-left:
+
+- −X and +Y rows are identical to their §3 sequences (`BL` = §3's first
+  corner);
+- +X, −Y and −Z rows are §3's sequence rotated by one (`BL` = §3's second
+  corner);
+- +Z is §3's sequence rotated by two (`BL` = §3's third corner).
+
+So an implementation does **not** re-wind any face: it keeps the outward
+winding from §3 and only rotates each face's loop cycle so it *starts* at the
+side's `BL` corner before assigning `BL, BR, TR, TL` around it.
+
+### 4.4 Worked check
+
+Two anchors, read straight off the tables:
+
+- **Tile `(0.375, 0.25)` is the `+Y` side.** Its corners are the four with
+  `y = +off`: sign-bit corners `2, 3, 6, 7`. The `+Y` row pins `BL = 2`,
+  `BR = 3`, `TR = 7`, `TL = 6`, so corner 2 = `(-off, +off, -off)` lands at
+  the tile's bottom-left `(0.375, 0.25)`, corner 3 at `(0.625, 0.25)`,
+  corner 7 at `(0.625, 0.50)`, corner 6 at `(0.375, 0.50)`.
+
+- **The `-Z` side is the left flank, with corner 0 at its top-left.** Its
+  corners are the four with `z = -off`: `0, 2, 4, 6`. The `-Z` row pins
+  `BL = 2`, `BR = 6`, `TR = 4`, `TL = 0`, so on the `(0.125, 0.50)` tile
+  corner 2 is bottom-left, corner 6 bottom-right, corner 4 top-right, and
+  corner 0 = `(-off, -off, -off)` is the **top-left** corner `(0.125, 0.75)`.
+  If the four loops of this face are read in a canonical cycle that starts at
+  the lowest-numbered corner (`0 → 2 → 6 → 4`), the UVs read off in that order
+  are `TL, BL, BR, TR` — corner 0's top-left first.
+
+Both tiles share an *edge* in UV space with their neighbours, but the per-loop
+values are independent, so a tile boundary is not a continuous UV seam in
+general — this is a net, not a continuous atlas.
+
+### 4.5 Implementing the keying
+
+For each freshly built face, an implementation recovers the geometric side
+from the sign bit its four corners share (all four have the same x bit → an
+x-side, etc.; the bit's value gives the sign), looks the side up in the §4.2
+and §4.3 tables to get the tile origin and the `BL` sign-bit corner, rotates
+the face's loop cycle to begin at that corner, and assigns `BL, BR, TR, TL`.
+Because every step is keyed on the corner sign bits and the side's outward
+normal — quantities that are invariant under any valid build order — the
+painted net matches regardless of the sequence the faces and loops were
+created in.
 
 ---
 
@@ -466,7 +574,8 @@ the post-operator meshes are **isomorphic per
   constructive family and the closest sibling. Both lay out a fixed lattice
   of corners, transform each by a matrix at creation, build quads with
   consistent winding via the edge-reusing face-create primitive, and offer an
-  optional default UV unwrap keyed on build order. Create-cube differs in
+  optional default UV unwrap. (Create-cube's net is keyed on **geometric**
+  side / corner identity, not on build order — §4.1.) Create-cube differs in
   three ways worth keeping straight: its `size` is a *full* edge length (not a
   half-extent); it has *no* segment parameter (always 8 verts / 6 quads); and
   its `size = 0` case yields the *unit cube* rather than a collapsed patch
