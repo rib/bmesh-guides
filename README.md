@@ -1353,6 +1353,27 @@ its Euler-operator core:
     ([`BMESH_API.md`](BMESH_API.md) §3 "Creation and deletion",
     `BM_face_create_verts`).
 
+64. **[`CREATE_CUBE.md`](operators/CREATE_CUBE.md)** — the **create-cube**
+    operation: BMesh's box primitive constructor, which places eight corner
+    vertices at `(±off, ±off, ±off)` (with `off = size/2`, a **full** edge
+    length unlike create-grid's half-extent), wires them into six outward-wound
+    quads — one per axis-aligned side — via the **edge-reusing** face-create
+    primitive so the result is a watertight closed shell (`V − E + F = 2`), and
+    optionally paints a default cube-cross UV net. Purely constructive — no
+    preconditions, no surgery, never fails; it **appends** the cube to whatever
+    the mesh holds. Always exactly 8 verts / 12 edges / 6 quads (**no** segment
+    parameter). Covers the corner-creation order and sign-bit `verts.out`
+    labelling (§2.1), the per-corner `matrix` transform (§2.2), the six-face
+    table and outward winding (§3), the `calc_uvs` cube-cross net keyed on
+    build order (§4), the fixed `ΔV/ΔE/ΔF/ΔLoops` count deltas (§6), the
+    edge-case taxonomy (the `size = 0` → **unit cube** override that diverges
+    from create-grid's collapse, negative `size`, missing UV layer, mirror
+    transform, §7), and the equivalence / A/B contract (§8). The closed-solid
+    sibling of the flat [`CREATE_GRID.md`](operators/CREATE_GRID.md); stands on
+    the face-create primitive
+    ([`BMESH_API.md`](BMESH_API.md) §3 "Creation and deletion",
+    `BM_face_create_verts`).
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
