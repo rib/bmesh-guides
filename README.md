@@ -1559,6 +1559,33 @@ its Euler-operator core:
     [`ROTATE_UVS.md`](operators/ROTATE_UVS.md) — which *re-pairs* corners with UV
     values and so is visible, where this operator re-pairs nothing (§6.1, §8).
 
+71. **[`EDGENET_FILL.md`](operators/EDGENET_FILL.md)** — the **edge-net fill**
+    operation: take an *arbitrary set of edges*, discover the minimal closed
+    cycles they enclose, and cap each enclosed region with **one n-gon** — the
+    general-edge-net generalisation of [`HOLES_FILL.md`](operators/HOLES_FILL.md).
+    Built on the **same** shared minimal-cycle fill core, which §4 **reuses by
+    reference** from [`HOLES_FILL.md`](operators/HOLES_FILL.md) §4 rather than
+    restating. Like holes-fill this is **not** a triangulation (one face per cell,
+    no interior diagonals), so it does **not** consume the
+    [CDT prerequisite](../bmesh-parity/prerequisites/constrained_delaunay.md)
+    (§1.1). The chapter develops the §1 slot set (`edges`, `mat_nr`, `use_smooth`,
+    and the **inert** `sides` slot), §1.2's framing of the shared core and the
+    *distinct* `edgenet_prepare` endpoint-bridging operator (which edge-net fill
+    does **not** invoke — it never invents an edge), the §2 additive structural
+    picture, §3 net tagging, §5 the caller's `mat_nr` / `use_smooth` per-face
+    stamp, and §6 the attribute flood — including the load-bearing **§6.1
+    stamp-vs-flood interaction** (the flood *overwrites* the caller's material /
+    smooth for any cap reaching an existing surface, so the knobs are observable
+    **only on free-net caps**), §6.2 the free-net geometric-normal winding
+    fallback, and §6.3 the inert `sides` slot (no post-fill deletion, the no-op
+    contrast with holes-fill). Closes with the §7 edge-case taxonomy (free
+    single-/multi-cell nets, surface-touching caps, open chains) and the §8
+    equivalence analysis (orientation-tolerant on free-net winding,
+    value-sensitive on the material / smooth knobs where they survive). Contrast
+    [`HOLES_FILL.md`](operators/HOLES_FILL.md) (boundary-hole intent, active
+    `sides`, inherit-only) and [`EDGELOOP_FILL.md`](operators/EDGELOOP_FILL.md)
+    (one clean closed loop per input).
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
