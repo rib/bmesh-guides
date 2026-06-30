@@ -871,6 +871,13 @@ The two cases look superficially similar — both are "the diagonal
 already existed in the mesh" — but only the second produces a
 duplicate face.
 
+> The source-face *handle* that survives the operator (the contract in
+> §9.5) is the same handle whose identity is swapped into the last new
+> triangle's slot, which is also why the duplicate-list bookkeeping in
+> "What is not parity-relevant" below tracks that swap. §9.5 documents
+> the survival contract in full; this section's contract is only about
+> *which vertex-triples* are reported.
+
 **The detection check.** For each newly-created triangle face the
 operator walks the radial cycle of the new tri's **first loop's
 edge**. If the radial contains *any other* loop whose face is a
@@ -909,6 +916,115 @@ recording follows that swap. The *set of duplicate vertex-triples*
 reported must match for parity; which specific face handle within
 that triple's identity is named the "duplicate" is
 implementation-defined.
+
+### 9.5 Source-face-handle survival and positional loop-customdata mapping
+
+Two further behaviours of the destructive operator are observable by a
+caller but **invisible to a topology-only canonical comparison** (see
+[`MESH_COMPARISON.md`](MESH_COMPARISON.md)): the survival of the source
+face's *handle*, and the precise source corner each new triangle corner
+inherits its loop-level customdata from. Both are parity contracts a
+caller can depend on even though an isomorphism check over the resulting
+mesh cannot distinguish a conforming from a non-conforming
+implementation. They build directly on the §9.4 edge-reuse surgery;
+read that first.
+
+#### Source-face-handle survival
+
+BMesh's per-face triangulate entry point is a **handle-preserving**
+operation. A caller that holds the source face's handle (its key) and
+keeps using it *after* the call must still find it valid, and it must
+refer to **one of the `n − 2` output triangles** — not a dead handle,
+not a handle aliased onto an unrelated face. The contract:
+
+- The source face handle remains live across the whole call.
+- After the call it identifies exactly one of the output triangles
+  (which one is unspecified; only that it is one of them).
+- All of the source face's per-face attributes (material index,
+  per-face flags, face-domain customdata) are present on whichever
+  output triangle the handle now names — the source face's identity,
+  not merely a fresh face that happens to share its data.
+
+The mechanism that satisfies this is **reuse of the source face as the
+final output triangle** rather than killing it and minting `n − 2`
+all-new faces. Concretely, an implementation has two equivalent routes:
+
+- *Rewrite-in-place.* Build the first `n − 3` triangles as new faces,
+  then for the last triple rewrite the source face's own loop cycle in
+  place so it becomes that triangle — discarding its old (longer) loop
+  cycle and installing the three corners of the final triple. The
+  handle never changes; only the loops it owns do.
+- *Build-all-then-swap.* Build all `n − 2` triangles as fresh faces,
+  then move the last fresh triangle's data into the source face's slot
+  (swap the source face's identity onto that triangle's topology) and
+  free the now-redundant throwaway face. The handle that survives is the
+  source's; the freed handle is the throwaway's.
+
+Both routes leave the same observable result: the source handle is live
+and names one output triangle carrying the source's per-face
+attributes. The choice between them is internal.
+
+The **canonical/topological result is identical** whether the source
+face is reused or killed-and-rebuilt: the same `n − 2` triangles, same
+winding, same incidence, same per-face and per-loop attribute values.
+An isomorphism-based mesh comparison (the project's parity gate) cannot
+see the difference, because handle identity across a call is not part of
+what canonical form captures. This is why the contract is **gate-blind**
+— it must be pinned by a test that retains the source key across the
+call and asserts the key is still valid and still refers to a face with
+the source's attributes, rather than by an A/B canonical-equality
+assertion. An implementation that kills the source face and builds every
+triangle fresh produces a canonically-identical mesh but **breaks every
+caller that retained the source key**: the key dangles or aliases.
+Reproducing BMesh's behaviour means the source key must survive.
+
+This contract refines §9.4's "What is not parity-relevant" note. That
+note correctly says *which face handle is named in the duplicate list*
+is implementation-defined; it does **not** license killing the source
+handle. The duplicate-naming freedom is about the out-list bookkeeping;
+the survival of the source handle as a live output triangle is a fixed
+contract.
+
+#### Positional loop-customdata source mapping
+
+§9.4 and §1 establish that each new triangle corner inherits its
+loop-level customdata (UVs, vertex colours, and the rest of the
+per-corner attribute block — see [`BMESH.md`](BMESH.md) §9–10) from a
+corner of the source face. This subsection makes the *correspondence*
+precise, because it is both a correctness contract and a complexity
+contract.
+
+Capture the source face's corners **once**, in face-cycle order, into a
+positional array indexed by the same `0..n` labels the triangulation
+kernel (§7) uses for the polygon's vertices — `source_loops[k]` is the
+source corner at the polygon's vertex index `k`. The triangulation
+kernel emits each triangle as a triple of those same vertex indices.
+Then, for a new triangle corner sitting at source-vertex index `k`, the
+loop customdata is copied from `source_loops[k]` — a direct **O(1)
+positional lookup**, giving **O(n) total** loop-CD copies across all
+`n − 2` triangles (each triangle has three corners; `3·(n−2)` copies,
+each O(1)).
+
+The correctness contract: the corner inherits from the source corner at
+the *same vertex*, identified positionally — not from "some source
+corner with a matching vertex found by scanning the captured list."
+Because every polygon vertex appears at exactly one index `k`, the
+positional index *is* the same-vertex identity, so the two phrasings
+agree on *which* source corner is chosen. The distinction is purely in
+cost: a per-corner search of the captured loop list to find the corner
+on the matching vertex is **O(n) per corner, O(n²) total**, and is the
+natural-but-wrong way to write this. The positional array makes the
+lookup constant-time. Parity requires the same *source corner* per new
+corner (so the inherited attribute values match); the positional
+mapping is the means, and the linear total cost is the contract a
+performance-parity implementation must hit.
+
+Note the new corners introduced *by* the triangulation (the corners on
+the freshly-created diagonal edges) are not new *vertices* — every
+triangle corner sits on one of the original `n` polygon vertices, so
+every corner has a well-defined source index `k`. There are no corners
+without a positional source; the diagonal edges add edges and loops, not
+vertices.
 
 ---
 
