@@ -1532,6 +1532,33 @@ its Euler-operator core:
     [`HOLES_FILL.md`](operators/HOLES_FILL.md) §6.2 and
     [`EDGELOOP_FILL.md`](operators/EDGELOOP_FILL.md) §5.
 
+70. **[`FLIP_QUAD_TESSELLATION.md`](operators/FLIP_QUAD_TESSELLATION.md)** — the
+    **flip-quad-tessellation** operation: BMesh's "flip the diagonal a quad uses
+    when split into two triangles" tool. For each input face it does exactly one
+    thing — **advance the face's first loop by one corner around the loop cycle**
+    (a no-op on non-quads, §4) — and marks the loop index table dirty (§2.1). No
+    Euler operator, no incidence / winding / geometry / customdata change: only
+    *which loop the face calls its start* moves (§2). That start governs the
+    **implied fan-triangulation diagonal** — a quad fanned from its first corner
+    splits across corners 0–2, so a one-step advance flips the diagonal to corners
+    1–3 (§3); the consumer is
+    [`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md)'s
+    start-respecting `FIXED` quad method. Covers the start-vs-diagonal period
+    contrast (start period 4, diagonal period 2 — two applications are a
+    tessellation identity, §5.1), the orientation-preserving no-winding-change
+    contrast with [`REVERSE_FACES.md`](operators/REVERSE_FACES.md) (§5.2), and a
+    long **observability** treatment (§6): the operator is **gate-blind under the
+    standard canonical mesh form** (a start rotation is exactly the freedom the
+    canonical form normalises away — §6.1 — and the render-tessellation capture is
+    start-relative too, §6.2), is observable only via an **absolute-vertex**
+    tessellation capture or by composing with `FIXED` triangulate (§6.3), and is a
+    genuine **gate-blind parity feature, not a display-only exclusion** (§6.4).
+    Closes with the equivalence contract (§6.5), the strong-A/B taxonomy for when
+    the observation path lands (§6.6), and the scaffolding/FFI-gap status (§7).
+    The instructive contrast on observability is
+    [`ROTATE_UVS.md`](operators/ROTATE_UVS.md) — which *re-pairs* corners with UV
+    values and so is visible, where this operator re-pairs nothing (§6.1, §8).
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
