@@ -1426,6 +1426,34 @@ its Euler-operator core:
     edge-collapse Euler operation (apex collapse), and the dissolve-faces
     region-merge (n-gon caps).
 
+67. **[`CREATE_UVSPHERE.md`](operators/CREATE_UVSPHERE.md)** — the
+    **create-uvsphere** operation: BMesh's longitude/latitude sphere primitive
+    constructor, which lays down a **stack** of constant-latitude rings —
+    `v_segments − 1` interior rings between the two poles, each carrying
+    `u_segments` vertices wound **clockwise** from `+z` (the same `(+sin θ,
+    +cos θ)` convention as create-cone) — joins adjacent interior rings with quad
+    bands and closes the topmost and bottommost rings off with a **triangle fan at
+    each pole**. Every vertex lands at distance `radius` from the local origin;
+    both segment counts are **clamped to a minimum of `1`** (a count of `0` builds
+    a degenerate shell, *not* nothing — a deliberate divergence from create-cone's
+    `segments = 0` no-op, and a match for create-grid's clamp). Transforms every
+    vertex by a 4×4 `matrix` in a final pass and optionally paints a default
+    **equirectangular** UV unwrap (longitude → `u`, latitude → `v`). Purely
+    constructive — no preconditions, never fails; **appends** to whatever the mesh
+    holds. Covers the lattice + pole layout and the longitude convention (§2.1),
+    the sweep-vs-direct build and the internal own-vertex merge (§2.2 / §3), the
+    final-pass transform (§2.3), the quad-band + pole-fan construction and outward
+    winding (§3), the equirectangular `calc_uvs` unwrap (§4), the count deltas
+    (`ΔV = u·(v−1)+2`, `ΔE = u·(2v−1)`, `ΔF = u·v`, χ = 2; the bicone at `v = 2`,
+    §6), the edge-case taxonomy (segment clamp, low-count degeneracies,
+    `radius = 0` collapse, negative `radius`, §7), and the equivalence / A/B
+    contract including the `verts.out` don't-care slot-order note (§8). The closed,
+    multi-ring elaboration of the two-ring [`CREATE_CONE.md`](operators/CREATE_CONE.md)
+    (both ends collapsed to a pole, unconditionally); stands on the face-create
+    primitive ([`BMESH_API.md`](BMESH_API.md) §3 "Creation and deletion") plus, in
+    the reference operator, the edge-extrude / rotate / vertex-merge passes a
+    direct build can skip.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
