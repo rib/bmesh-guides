@@ -1586,6 +1586,29 @@ its Euler-operator core:
     `sides`, inherit-only) and [`EDGELOOP_FILL.md`](operators/EDGELOOP_FILL.md)
     (one clean closed loop per input).
 
+72. **[`EDGENET_PREPARE.md`](operators/EDGENET_PREPARE.md)** — the **edge-net
+    prepare** operation: the small input-side pre-processor that closes an
+    *almost-closed* edge net — one or two **open chains** with dangling free
+    ends — by adding the one or two **connecting edges** that make it fillable,
+    so a subsequent [`EDGENET_FILL.md`](operators/EDGENET_FILL.md) can cap it.
+    The smallest slot surface in the fill family: `edges` in, `edges.out` out,
+    **no knobs**, inert `NOP` type flag — it creates only edges (no verts, no
+    faces) and deletes nothing. The chapter's load-bearing accuracy point is that
+    prepare does **not** split T-junctions: its input contract is a **branchless**
+    net (§3), and any vertex with three or more selected edges (a branch) rejects
+    the whole input. What it actually does is **bridge the free endpoints of open
+    chains** — one new edge for a single chain (§5.1), two for a pair (§5.2, with
+    a **bowtie-avoidance** endpoint-pairing test), under a **no-duplicate**
+    guarantee (§5.3) and a hard **two-chain limit** (§4). §6 develops the
+    observability picture — prepare is **gate-visible** on the edge set (the new
+    edges are seen by an ordinary topology canonical form, with no winding/normal
+    axis since edges are unordered), the **only** gate-blind axis being the §6.1
+    `edges.out` no-duplicate wrinkle. Closes with the §7 edge-case taxonomy and
+    the §8 equivalence analysis. The input-side companion to
+    [`EDGENET_FILL.md`](operators/EDGENET_FILL.md) (which does **not** invoke
+    prepare and never invents a connecting edge): the two compose as a pipeline
+    *prepare then fill* but are wholly separate operators.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
