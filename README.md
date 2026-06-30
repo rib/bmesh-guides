@@ -1331,6 +1331,28 @@ its Euler-operator core:
     [`GRID_FILL.md`](operators/GRID_FILL.md) (structured quad lattice) and
     [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) (sweep triangulation).
 
+63. **[`CREATE_GRID.md`](operators/CREATE_GRID.md)** — the **create-grid**
+    operation: BMesh's planar-grid primitive constructor, which lays down a
+    flat `x_segments` × `y_segments` field of quad faces spanning the square
+    `[-size, +size]²` in the local `z = 0` plane, transforms every vertex by a
+    4×4 `matrix`, and optionally paints a default unit-square UV unwrap. Purely
+    constructive — no preconditions, no surgery on prior elements, never fails;
+    it **appends** the grid to whatever the mesh holds. Covers the `x_segments`
+    / `y_segments` segment counts (clamped to a minimum of 1, §1/§7), the
+    `size` half-extent and even lattice spacing (§2.1), the **row-major**
+    vertex layout and `verts.out` ordering `index(ix,iy) = ix + iy·(nx+1)`
+    (§2.2), the per-vertex `matrix` transform (§2.3), the per-cell CCW quad
+    construction via the **edge-reusing** face-create primitive so interior
+    edges are shared (§3), the `calc_uvs` seamless `[0,1]²` unwrap keyed on
+    per-cell build order (§4), the `ΔV/ΔE/ΔF/ΔLoops` count deltas (§6), the
+    edge-case taxonomy (single-quad `1 × 1`, segment clamp, `size = 0` collapsed
+    patch, missing UV layer, mirror transform, §7), and the equivalence /
+    A/B contract (§8). The batched, connectivity-wiring sibling of the
+    single-element [`CREATE_VERT.md`](operators/CREATE_VERT.md); stands on the
+    face-create primitive
+    ([`BMESH_API.md`](BMESH_API.md) §3 "Creation and deletion",
+    `BM_face_create_verts`).
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
