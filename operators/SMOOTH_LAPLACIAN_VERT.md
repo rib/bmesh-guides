@@ -27,9 +27,14 @@ diverge — lives in five places:
    into per-vertex weights and a per-vertex 1-ring area, and how those become
    the matrix coefficients. This is the parity battleground and is covered in
    §4.
-3. **The region and free-variable split.** Two independent selections drive the
-   operator: the `verts` slot (which verts are *free* to move) and the face
-   `SELECT` flags (which faces form the *smoothing region*). Covered in §5.
+3. **The region and free-variable split — and the locked-vert origin trap.** Two
+   independent selections drive the operator: the `verts` slot (which verts are
+   *free* to move) and the face `SELECT` flags (which faces form the *smoothing
+   region*). The trap: a non-free (locked) vert is **not** held at its own
+   position — the solve sees it at the **origin**, so its coupling to free
+   neighbours is *dropped*, and the operator's output is selection-dependent in a
+   way the naive "reduced Dirichlet" reading misses. Covered in §3.2 / §5 (and
+   the worked locked case in §4.7).
 4. **Boundary handling.** Verts on the rim of the region — topological boundary
    or adjacent to an unselected face — are relaxed with a *different*, uniform
    edge-length weighting governed by `lambda_border`, not the cotangent weights.
@@ -49,7 +54,7 @@ solver or assembly order is in §10.
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `verts` | vertex set | The vertices that are **free to move**. Every other vertex of the mesh is pinned at its current position and acts as a fixed boundary condition for the solve (§5). The set carries no closure: a vert not named here never moves, even if it is a neighbour of a free vert. |
+| `verts` | vertex set | The vertices that are **free to move**. Every other vertex is **locked** — never solved for and never moved — but, crucially, a locked vert is **not** a Dirichlet condition pinned at its *current* position. The solve is handed each *free* vert's coordinate and nothing else, so every locked vert is left at the solver's default value, the **origin** (§3.2). A free row's coupling to a locked neighbour is therefore **dropped**, not delivered at the neighbour's real position. The set carries no closure: a vert not named here never moves, even if it is a neighbour of a free vert. To relax an interior while genuinely holding a rim at its true position, free the rim **too** and set `lambda_border = 0` (§5 / §6) — do **not** lock the rim and expect it to act as a held boundary. |
 | `lambda_factor` | float | The smoothing strength (the classical λ) for **interior** verts, applied through the cotangent-weighted Laplacian. Larger values relax more aggressively per call. `0` makes the interior system the identity (every interior vert stays put — §3.2 / §9). Also written *lambda* / *factor* in the UI. |
 | `lambda_border` | float | The smoothing strength for **boundary** verts (§6), applied through a uniform edge-length-weighted Laplacian over the rim edges rather than the cotangent weights. `0` pins the boundary verts. Decoupling it from `lambda_factor` lets the caller relax the interior while holding (or differently relaxing) the rim. |
 | `use_x` / `use_y` / `use_z` | bool | Per-world-axis write-back gate. The full 3-D solution is always computed; a coordinate is written back into the live position only for an enabled axis, exactly like [`SMOOTH_VERT.md`](SMOOTH_VERT.md) §5. With all three clear the operator is a position no-op. |
@@ -93,13 +98,18 @@ sharply-curved ones move more, and along the local mean-curvature direction:
 ```
 
 The element counts are **invariant**: every vert/edge/face/loop and every
-incidence is exactly as it was. The neighbours `n0..n5` (if not themselves in
-the free set) do not move, but their positions feed the system. The only
-observable change is the position layer (and the cached normals derived from
-it). This makes the equivalence contract (§10) a **position comparison on a fixed
-combinatorial mesh**, like [`TRANSFORM.md`](TRANSFORM.md) §8 and
-[`SMOOTH_VERT.md`](SMOOTH_VERT.md) §8 — never an isomorphism-up-to-relabelling
-search.
+incidence is exactly as it was. The neighbours `n0..n5` do not move if they are
+not themselves in the free set — but, contrary to first intuition, a locked
+neighbour's *position does not feed the system as a held boundary value*. Only
+**free** neighbours feed their true positions in; a **locked** neighbour is seen
+by the solve as sitting at the origin (§3.2), so its spoke is effectively
+dropped. This subtlety is why the diagram above is drawn with `c` and all its
+ring verts **free** — that is the configuration in which the clean cotangent
+relaxation holds (§5). The only observable change is the position layer (and the
+cached normals derived from it). This makes the equivalence contract (§10) a
+**position comparison on a fixed combinatorial mesh**, like
+[`TRANSFORM.md`](TRANSFORM.md) §8 and [`SMOOTH_VERT.md`](SMOOTH_VERT.md) §8 —
+never an isomorphism-up-to-relabelling search.
 
 `ΔV = ΔE = ΔF = 0`. Smooth-laplacian adds **no Euler operator** of any kind.
 
@@ -128,7 +138,12 @@ area-and-weight-normalised cotangent Laplacian of the region (§4), and `λ` is
 `lambda_border` for boundary rows. The three coordinate channels (`x`, `y`, `z`)
 share the **same** matrix and are solved as three right-hand sides; they do not
 interact, so the relaxation is isotropic across axes (the `use_*` flags only
-gate which solved channels are written back, §7.2).
+gate which solved channels are written back, §7.2). This clean `(I + λ·L̃)` form
+is exact when the free set is **closed under adjacency** (every free vert's ring
+neighbours are also free) — the §5 idiom. When a free vert borders a *locked*
+vert the row is incomplete (the locked spoke is dropped and the system is a
+genuine least-squares over the whole vertex set); §3.2 is where that subtlety
+lives.
 
 Because the unknown appears on **both** sides (the Laplacian is applied to the
 *solved* positions, not the input positions), this is a **backward-Euler /
@@ -145,15 +160,52 @@ cotangent weights and areas from them, and solves a fresh system. A parity
 implementation must perform exactly one assemble-and-solve per call (mirroring
 [`SMOOTH_VERT.md`](SMOOTH_VERT.md) §4.1's one-pass-per-call rule).
 
-### 3.2 The free / pinned split as boundary conditions
+### 3.2 The free / locked split — and why locked ≠ "held at its position"
 
-Every vertex of the mesh is a variable of the linear system, but only the
-`verts`-slot members are **free**; all others are **locked** at their current
-coordinate. A locked variable contributes its fixed value to the right-hand side
-of any free row that references it but is never itself solved for. This is how an
-interior selection relaxes against a held surround (§5). With `lambda_factor`
-and `lambda_border` both `0` the free rows reduce to the identity (`x = x_old`)
-and the call is a position no-op.
+Every vertex of the mesh is a variable of the linear system over the **whole**
+vertex set, but only the `verts`-slot members are **free**; all others are
+**locked**. This much is the familiar locked-least-squares setup. The
+**non-obvious** part — and the single place a faithful reimplementation most
+easily diverges — is *what value a locked variable carries*.
+
+The assemble-and-solve only ever assigns the solver the **free** verts'
+coordinates. It does this exactly once, for the `verts`-slot members, before the
+matrix is filled. It **never** assigns a coordinate to a locked vert. A locked
+variable therefore keeps the solver's **default value, the origin `(0, 0, 0)`**.
+A locked vert is consequently **not** a Dirichlet condition pinned at its own
+current position — the solve sees it sitting at the origin.
+
+Two consequences flow from this, and **both** are observable (they are exactly
+what separates the parity-correct result from the intuitive "reduced Dirichlet"
+one):
+
+1. **A free row's coupling to a locked neighbour is dropped, not delivered.**
+   When a free interior row references a locked neighbour, that off-diagonal
+   coefficient would normally move to the right-hand side multiplied by the
+   neighbour's position. But the neighbour's position, as the solve sees it, is
+   the origin — so the product is **zero**. The spoke vanishes from the row
+   entirely: it is removed from the matrix **and** contributes nothing to the
+   RHS. The free row is left carrying a **full** diagonal Laplacian magnitude
+   (built from *all* its spokes, §4.4) but only the off-diagonals of its **free**
+   spokes, so the row no longer sums to one. The unbalanced diagonal pulls the
+   solved position **toward the origin** — a small shrink whose size grows with
+   `lambda_factor` and with how much weight the dropped spokes carried.
+
+2. **The edge-length gate (§7.1) also sees a locked vert at the origin.** Because
+   the gate reads the solver's variable values, an edge from a free vert to a
+   locked vert is measured as the free vert's distance **to the origin**. For a
+   free vert far from the origin this is large, blows past the gate's upper
+   ratio, and **reverts that free vert to its input position** (§7.1).
+
+The upshot: **the operator has no clean "hold this vert at its current position"
+mechanism via locking.** The idiom for relaxing an interior while genuinely
+holding a rim is to put the rim verts in the free set **too** and set
+`lambda_border = 0` (§5 / §6): a free boundary vert with `lambda_border = 0` gets
+an identity row, so it stays at its **true** position *and*, being free, feeds
+that true position into the interior rows. Locking the rim instead feeds the
+interior the origin and trips the gate. With `lambda_factor` and `lambda_border`
+both `0` every free row is the identity (`x = x_old`) and the call is a position
+no-op regardless.
 
 ### 3.3 No faces — no-op
 
@@ -288,23 +340,37 @@ so the entry into row `i` from neighbour `j` is the **accumulated** cotangent
 weight of the `(i, j)` spoke times `i`'s own per-spoke off-diagonal scale.
 
 The gate is on the **row** vertex **alone**. The column vertex `col` is **not**
-required to be interior-eligible: an interior row couples to **all** of its
-corner-triangle neighbours — boundary and zero-area ones included. A boundary or
-otherwise-locked neighbour does **not** suppress the entry; the directed
-`row → col` cotangent coefficient is still laid. What the neighbour's status
-changes is only *where* the term lands. When `col` is a free variable the entry
-stays in the matrix. When `col` is **locked** — a boundary vert held at its
-current position, or any vert outside the `verts` slot (§3.2) — its fixed
-coordinate multiplies the coefficient and the product moves to the **right-hand
-side** as a constant. That is the ordinary Dirichlet boundary coupling: a free
-interior vert adjacent to the held rim solves a *complete* Laplacian row, with
-the rim's contribution delivered through the RHS rather than dropped. Gating the
-column on eligibility as well — laying the entry only when *both* endpoints are
-non-boundary — deletes that interior→boundary coupling, leaving every
-rim-adjacent interior row solving an **incomplete** Laplacian, which diverges
-along the rim ring. The boundary classification of §6 decides which *row type* a
-vert receives (interior cotangent row vs. §6 length-weighted row); it never
-restricts which *columns* an interior row may reference.
+required to be interior-eligible: the directed `row → col` cotangent coefficient
+is laid for **every** corner-triangle neighbour `col` of an interior-eligible
+row — boundary, locked, and zero-area neighbours included. The neighbour's status
+never suppresses the matrix-add; it changes only what the term **does at solve
+time**, and that is the subtlety §3.2 warns about:
+
+- When `col` is a **free** variable, the entry stays in the matrix and couples
+  the two free unknowns. The neighbour's true position is solved for and feeds
+  back into row `i`.
+- When `col` is **locked** (any vert outside the `verts` slot), the entry folds
+  out of the matrix and onto the right-hand side multiplied by the locked vert's
+  **solver value** — which is the **origin** (§3.2), not its current position.
+  The product is therefore **zero**: the spoke is **dropped**. Row `i` ends up
+  with its diagonal and only its *free*-spoke off-diagonals, and the locked
+  neighbour contributes nothing at all.
+
+This is the heart of the operator's selection-dependence. A free interior vert
+all of whose ring neighbours are also free solves a **complete**, balanced
+Laplacian row. A free interior vert with one or more **locked** neighbours solves
+an **incomplete** one — the locked spokes are silently dropped while the diagonal
+still carries their share of the Laplacian magnitude (§4.4) — so its solved
+position is biased toward the origin. Gating the *column* on interior-eligibility
+as well (laying the entry only when *both* endpoints are non-boundary) would be a
+**different** mistake: it would drop the off-diagonals to a *free* boundary
+neighbour too, breaking the clean "free the rim, `lambda_border = 0`" idiom (§5).
+So the matrix-add must stay gated on the **row** alone; it is the locked column's
+**zero solver value**, not the matrix-add, that drops a locked spoke. The
+boundary classification of §6 decides which *row type* a vert receives (interior
+cotangent row vs. §6 length-weighted row); it never restricts which *columns* an
+interior row may reference.
+
 "Accumulated" is load-bearing and follows directly from the §4 accumulation
 rule: the off-diagonal pass re-walks the same per-corner stashes the §4.2 sweep
 laid down, and because each corner iteration deposited a halved cotangent into
@@ -332,22 +398,26 @@ the `L̃` row sums to zero — **regardless** of the triple-counting, because th
 *same* (triple-counted) `vweight_raw[i]` appears in both the off-diagonal scale
 and the off-diagonal cotangent sum and divides out.
 
-That sum runs over **all** of row `i`'s columns — boundary and locked neighbours
-included, since their spoke cotangents are part of `vweight_raw[i]` (the §4.2
-sweep summed them in without regard to the neighbour's boundary status). The
-free/locked split of §3.2 then peels the *locked* columns' terms onto the RHS:
-this **relocates** constants, it does not delete them, so the conceptual `L̃`
-row still sums to zero. Were the locked (boundary) columns instead omitted from
-the row entirely — the over-strict "both endpoints eligible" rule — the
-surviving off-diagonals would no longer sum to `vweight_raw[i]`, the cancellation
-would be incomplete, and the diagonal would over-balance the row. That is exactly
-the rim-ring divergence such a rule produces, and exactly why the column must
-**not** be gated on eligibility. The matrix is assembled per-row-scaled and is
-**not** kept perfectly symmetric (row `i`'s entries use `i`'s scale, row `j`'s
-use `j`'s); a boundary neighbour's own row is length-weighted (§6) and carries
-**no** reciprocal cotangent term, so nothing requires the interior→boundary entry
-to be matched by a boundary→interior one. The linear least-squares solve
-tolerates this asymmetry.
+That row-sum-to-zero cancellation is exact **only when every column of row `i` is
+free**. The cotangent sum over *all* of row `i`'s spokes equals `vweight_raw[i]`
+by construction, so if all those spokes survive as matrix off-diagonals they
+cancel the diagonal and the `L̃` row sums to zero — the constant function is
+preserved and a flat, all-free fan is a fixed point (§4.4 / §4.6). But the
+free/locked split of §3.2 does **not** preserve this. A locked column's spoke is
+**not** relocated to the RHS at the neighbour's position — it is **dropped**
+(folded against the origin, hence zero). So when row `i` has any locked neighbour,
+its surviving off-diagonals sum to *less* than `vweight_raw[i]` (in magnitude),
+the diagonal **over-balances** the row, and the row no longer sums to zero. That
+residual imbalance is precisely the origin-pull of §3.2 — it is a real,
+observable part of BMesh's output, not an assembly bug to be "fixed." A faithful
+reimplementation must reproduce it: drop the locked spokes (treat the locked vert
+at the origin), do **not** silently substitute the locked vert's true position
+into the RHS. The matrix is assembled per-row-scaled and is **not** kept
+perfectly symmetric (row `i`'s entries use `i`'s scale, row `j`'s use `j`'s); a
+*free* boundary neighbour's own row is length-weighted (§6) and carries **no**
+reciprocal cotangent term, so nothing requires the interior→boundary entry to be
+matched by a boundary→interior one. The linear least-squares solve tolerates this
+asymmetry.
 
 ### 4.4 Diagonal and normalisation
 
@@ -374,9 +444,15 @@ Each free interior vertex `i` (not zero-area, with non-zero ring area) gets:
   with the contrast in one number).
 
 The `1 +` is the identity term of `(I + λL̃)`; the `λ / (4·area)` is the
-diagonal of the normalised Laplacian, balancing the negative off-diagonals so
-the row sums to `1` (the constant function is preserved — a flat region is a
-fixed point).
+diagonal of the normalised Laplacian. It balances the negative off-diagonals so
+the row sums to `1` — the constant function is preserved and a flat region is a
+fixed point — **but only when every off-diagonal spoke survives, i.e. when all of
+`i`'s ring neighbours are free.** The diagonal's `λ / (4·ring_area[i])` is built
+from the *whole* ring area (all spokes), whereas a locked neighbour's off-diagonal
+is dropped at solve (§3.2 / §4.3). So a free interior vert with a locked neighbour
+has a diagonal that out-weighs its surviving off-diagonals: its row sums to **more
+than 1**, and the excess pulls the solution toward the origin. This is the
+intended (selection-dependent) behaviour, not a normalisation error — see §3.2.
 
 A vertex that is zero-area **or** has zero ring area (a free vert not connected
 to any selected face — e.g. a wire vert, the `nan`-guard case of §9) gets a
@@ -487,24 +563,62 @@ triple-count (`ring_area`, `vweight_raw`, the accumulated spoke weight) cancels
 out of the row sum, which is why the triple-count is parity-correct rather than a
 bug: it is consistent on both sides of the cancellation.
 
-**This example is deliberately all-interior.** It treats `A`, `B`, and `C` as
-interior-eligible so the arithmetic shows the pure cotangent row; **none of the
-three is a boundary neighbour here**, so the row/pivot-only eligibility rule of
-§4.3 leaves every number above unchanged — for a fully-interior region all
-neighbours are eligible, all spokes stay in the matrix, and the row-sum-to-zero
-cancellation holds exactly as written. The rule's effect is visible only when a
-row's neighbour *is* boundary: there the interior→boundary off-diagonal is **still
-laid** (gated on the interior *row* vert, not on the boundary *column*), and
-because that neighbour is held fixed its `(cotangent · scale)` term lands in the
-**RHS** as a Dirichlet coupling rather than being dropped. A future reader must
-not reintroduce a "both endpoints eligible" gate: doing so deletes that RHS
-coupling and leaves every rim-adjacent interior row solving an incomplete
-Laplacian (the rim-ring divergence §4.3 warns about).
+**This example assumes `A`, `B`, and `C` are all in the free set.** The
+row-sum-to-zero cancellation above holds **only** because every spoke of row `A`
+points to a **free** column — both `A–B` and `A–C` stay in the matrix, so the
+off-diagonals sum to exactly `−λ/6` and balance the diagonal. The moment a
+neighbour is **locked** instead of free, its spoke is **dropped** (folded against
+the origin, §3.2 / §4.3): the diagonal keeps its full `+λ/6` but the surviving
+off-diagonals no longer reach `−λ/6`, the row over-balances, and `A` is pulled
+toward the origin. That selection-dependent case is worked through in §4.7. Note
+this is the **opposite** of the old (incorrect) reading in which a locked
+neighbour's position was delivered to the RHS as a Dirichlet constant — BMesh
+delivers the **origin**, i.e. nothing.
 
 A quick contrast to fix the magnitude in mind: the pivot-only misreading would
 have used `ring_area[A] = ½` and `vweight_raw[A] = 1`, giving
 `diagonal[A] = 1 + λ/2` — a Laplacian magnitude `λ/2`, **three times** the
 parity-correct `λ/6`. That is the ~×3 over-smoothing in a single number.
+
+### 4.7 A worked locked-neighbour example
+
+§4.6 fixes the all-free assembly; this fixes the **selection-dependent** part —
+what happens when a free interior vert's neighbours are **locked**. Take any
+interior free vertex `C` (not zero-area, non-zero ring area, not a boundary vert)
+whose ring neighbours are **all locked**. Every cotangent off-diagonal of row `C`
+points to a locked column, so by §3.2 / §4.3 **every one is dropped** — folded
+against the locked vert's solver value, the origin, hence zero. Row `C` collapses
+to its **diagonal alone**:
+
+```
+   (1 + λ / (4 · ring_area[C])) · x_C  =  x_old_C
+   ⇒  x_C  =  x_old_C  /  (1 + λ / (4 · ring_area[C]))
+```
+
+`x_C` is therefore a **pure shrink of the input position toward the origin** by
+the factor `1 / (1 + λ / (4·ring_area[C]))` — it does **not** move toward its
+neighbours' positions at all, because those positions never entered the system.
+This is the headline contrast with the old reduced-Dirichlet reading, which would
+have relaxed `C` toward the average of its (held) neighbours.
+
+A concrete, A/B-checked instance: a regular hexagonal fan — one centre `C` and a
+six-vertex rim — with the rim **locked**, the whole fan selected as the region,
+and `lambda_border = 0`. Each of the six corner triangles has area `½`, so by the
+§4.2 triple-count `ring_area[C] = 6 · 3 · ½ = 9`. Place `C` at `(0.3, 0.2, 0.5)`
+and take `λ = 1`. Then `1 + λ/(4·9) = 1 + 1/36 = 37/36`, and
+
+```
+   x_C = (0.3, 0.2, 0.5) · 36/37 = (0.29189, 0.19459, 0.48649)
+```
+
+which is exactly what BMesh produces — straight toward the origin, *not* toward
+the rim. Lock the rim and the centre shrinks; that is the operator's actual,
+parity-required behaviour for a locked surround. (Were `C` near enough to the
+edge-length thresholds, the §7.1 gate — which also sees the locked rim at the
+origin — would instead revert `C` to its input entirely; see §7.1.) The clean
+"relax the centre toward the held rim" result the old model promised is obtained
+**only** by freeing the rim too with `lambda_border = 0` (§5 / §6), never by
+locking it.
 
 ---
 
@@ -514,26 +628,35 @@ Two **independent** selections drive the operator, and conflating them is a
 classic parity bug:
 
 1. **The `verts` slot** names the vertices that are **free to move** (§3.2).
-   Only these are unlocked in the solve; everything else is a fixed boundary
-   condition. This is a BMOP element-buffer input.
+   Only these are unlocked in the solve and only these are handed their true
+   coordinate; everything else is locked **at the origin** (§3.2), not at its own
+   position. This is a BMOP element-buffer input.
 2. **The face `SELECT` flags** name the faces that form the **smoothing region**
    — the faces whose corner triangles contribute cotangent weights and ring
    areas (§4). A face that is not selected contributes nothing to the assembly,
    and a vertex all of whose incident-region faces are unselected has no
    cotangent support.
 
-The natural use is: select the faces of the patch to smooth, and put that
-patch's interior verts in the `verts` slot. A free vert with **no selected
-incident face** falls through to the identity row (§4.4) and stays put. A
-selected face whose verts are all locked still contributes its weights to the
-(locked) boundary rows the free interior rows reference.
+The natural use is **not** "select the patch's faces and free only its interior
+verts" — that locks the patch rim, and a locked rim is seen at the origin (§3.2),
+which drops the interior→rim spokes and trips the §7.1 gate. The parity-correct
+idiom is: **free every vertex of the region you want considered — interior *and*
+rim — and use `lambda_border = 0` to hold the rim** (§6). A free rim vert with
+`lambda_border = 0` gets an identity-style boundary row, so it stays at its
+**true** position, and because it is free it feeds that true position into the
+interior cotangent rows. That is the configuration in which the interior relaxes
+toward a genuinely held boundary. A free vert with **no selected incident face**
+falls through to the identity row (§4.4) and stays put.
 
 > Implementation note for testing: because the region is carried by the face
 > `SELECT` flags rather than a dedicated slot, a faithful harness sets those
-> flags before invoking the operator — typically selecting the whole mesh as the
-> region and naming the verts to relax in the `verts` slot. The rim of the
-> selected region then behaves as boundary (§6) exactly as a topological
-> boundary would.
+> flags before invoking the operator — selecting the whole mesh as the region.
+> To exercise the clean "hold rim, relax interior" behaviour, put **all** the
+> region's verts in the `verts` slot and set `lambda_border = 0`; the rim then
+> holds at its true position (§6) while the interior moves. Freeing only an
+> *interior subset* and locking the rim exercises a **different**,
+> selection-dependent path (locked verts at the origin, §3.2 / §4.7) and will
+> **not** reproduce a held-boundary relaxation.
 
 ---
 
@@ -620,28 +743,42 @@ edges to lay any), so its row collapses to `(1 + 2·lambda_border) · x_i = x_ol
 — a well-defined row, not a `nan`. A parity implementation must reproduce this
 guard, not just the happy-path formula.
 
-The cotangent off-diagonals and the length off-diagonals are **mutually
-exclusive per row**: an interior (non-boundary) vert's row gets cotangent
-off-diagonals (§4.3); a boundary vert's row gets length off-diagonals (possibly
-none, per the guard). The distinction is between **row types**, not between which
-*columns* a row may touch. An interior cotangent **row** couples to **all** of
-its corner-triangle neighbours — including boundary and zero-area ones — because
-the off-diagonal pass gates on the **row/pivot** vert's interior-eligibility
-alone (§4.3). A boundary vert appearing as a *column* of an interior row is not
-excluded; its fixed position simply flows to the RHS as a Dirichlet coupling. The
-boundary classification therefore decides which **row** a vert is assembled into
-— an interior cotangent row (§4.3 / §4.4) or a §6 length-weighted row — never
-which columns an interior row is allowed to reference. The two off-diagonal
-*kinds* never mix within a single row because each vert owns exactly one row of
-exactly one type, not because an interior row is forbidden from touching a
-boundary column.
+Everything in this section describes the row of a **free boundary vert** — one
+that is in the `verts` slot *and* classified boundary. The cotangent off-diagonals
+and the length off-diagonals are **mutually exclusive per row**: an interior
+(non-boundary) free vert's row gets cotangent off-diagonals (§4.3); a free
+boundary vert's row gets length off-diagonals (possibly none, per the guard). The
+distinction is between **row types**, not between which *columns* a row may touch.
+An interior cotangent **row** lays an off-diagonal toward **all** of its
+corner-triangle neighbours — including boundary and zero-area ones — because the
+off-diagonal pass gates on the **row/pivot** vert's interior-eligibility alone
+(§4.3). But whether that off-diagonal **survives the solve** depends on the
+*column* vert's free/locked status (§3.2 / §4.3):
 
-The effect: the interior of the patch relaxes with curvature-aware cotangent
-weights at strength `lambda_factor`, while the rim relaxes (or, at
-`lambda_border = 0`, stays pinned) with a gentler uniform length weighting at
-strength `lambda_border`. Setting `lambda_border = 0` is the usual way to hold
-the patch boundary fixed while smoothing its interior — the boundary diagonal
-becomes `1`, the off-diagonals vanish, and each boundary row is the identity.
+- A **free** boundary vert appearing as a column of an interior row is a real
+  coupling. Its own (length-weighted) row holds it — at `lambda_border = 0`, an
+  identity row pinning it to its true position — and that true position feeds the
+  interior row. This is the held-boundary relaxation, and it requires the
+  boundary vert to be **free**.
+- A **locked** vert appearing as a column of an interior row is seen at the
+  **origin**: the off-diagonal folds to zero and the spoke is **dropped** (§3.2 /
+  §4.7). Its actual position never reaches the interior row.
+
+So the boundary classification decides which **row type** a *free* vert is
+assembled into — an interior cotangent row (§4.3 / §4.4) or a §6 length-weighted
+row. The free/locked split, separately, decides whether a *column* delivers a
+held position or the origin. The two off-diagonal *kinds* never mix within one
+row because each vert owns exactly one row of exactly one type.
+
+The effect, **with the whole region free** (§5): the interior relaxes with
+curvature-aware cotangent weights at strength `lambda_factor`, while the rim
+relaxes (or, at `lambda_border = 0`, stays pinned) with a gentler uniform length
+weighting at strength `lambda_border`. Setting `lambda_border = 0` while keeping
+the rim **free** is the way to hold the patch boundary fixed at its true position
+while smoothing the interior — the boundary diagonal becomes `1`, the
+off-diagonals vanish, and each boundary row is the identity, so the rim stays put
+*and* feeds its real position to the interior. Locking the rim instead (leaving it
+out of `verts`) does **not** achieve this: it feeds the interior the origin (§3.2).
 
 ```
    selected region (■) vs one unselected cell (□); the three vert classes:
@@ -675,15 +812,98 @@ After the solve succeeds, the solution is filtered and applied.
 
 ### 7.1 The edge-length sanity gate
 
-Before writing anything, every mesh edge's **solved** length is compared to its
-**original** length. If an endpoint's neighbourhood blew the edge up or
-collapsed it — solved length above a fixed maximum percentage of the original,
-or below a fixed minimum percentage — **both** endpoints are marked zero-area
-and excluded from write-back (they keep their input positions). This rejects the
-rare runaway the assembly can produce on pathological neighbourhoods (near-zero
-weights, extreme aspect triangles) without aborting the whole operator. It is a
-per-vert safety clamp, not a parameter; a parity implementation needs the same
-gate (with the same threshold ratios) to match BMesh on degenerate inputs.
+Before writing anything, the operator sweeps **every edge of the mesh** — *all*
+edges, independent of the region/selection (this sweep is not gated on `SELECT`
+or on incidence, unlike §6.2's narrower rim sweep) — and compares each edge's
+**solved** length to its **original** length. Define, per edge `(a, b)`:
+
+- `original_length` = distance between the two endpoints' **input** positions
+  (their live `co`, read *before* any write-back happens, so the comparison uses
+  the pre-smooth coordinates).
+- `solved_length` = distance between the two endpoints' **solver variable
+  values**. For a *free* endpoint that is its computed position; for a *locked*
+  endpoint it is the solver's default, the **origin** (§3.2) — its real `co` is
+  never consulted here.
+
+The gate trips when the edge is **too stretched** *or* **too collapsed**:
+
+```
+   ratio = solved_length / original_length
+
+   trip  if  ratio > 1.8           // stretched past 180% of the original
+         or  ratio < 0.15          // collapsed below 15% of the original
+```
+
+Equivalently, written without forming the ratio (the form the comparison
+actually uses, so a zero `original_length` never divides):
+
+```
+   trip  if  solved_length > original_length * 1.8
+         or  solved_length < original_length * 0.15
+```
+
+The two thresholds are **fixed constants** — the maximum allowed ratio is
+exactly **`1.8`** and the minimum exactly **`0.15`** — not parameters and not
+derived from `lambda_*`. When an edge trips, **both** of its endpoints are
+marked zero-area, which **excludes them from write-back**: they keep their
+**input** positions (§7.2 writes back only verts whose zero-area flag is still
+clear). Note the revert is *all-or-nothing per vert and across all axes* — a
+tripped vert keeps its entire input coordinate, the axis gate of §7.2 does not
+re-enter — and it is **symmetric**: a single blown-up edge reverts the verts at
+*both* ends, even the end whose own incident edges were all well-behaved. A vert
+can therefore be reverted because a *neighbour* dragged a shared edge out of
+range.
+
+This rejects the rare runaway the assembly can produce on pathological
+neighbourhoods (near-zero weights, extreme-aspect triangles) without aborting
+the whole operator. It is a per-vert safety clamp, not a tunable; a parity
+implementation needs the **same two constants** (`1.8` upper, `0.15` lower) and
+the **same comparison form** (solved-vs-original edge length, locked endpoints
+measured at the origin, revert both endpoints to input) to match BMesh on
+degenerate inputs *and* on the locked-surround case below.
+
+**Worked cross-check — the locked-surround bracket.** The constant is most
+visible on the §4.7 / §10 locked-rim case, where it is *not* catching numeric
+noise but the deliberate origin treatment of locked verts. Consider a domed grid
+whose interior is free and whose rim is **locked** (seen at the origin, §3.2).
+Each free interior vert that borders a locked rim vert owns an edge whose
+`solved_length` is measured as that free vert's **distance to the origin** (the
+locked end sits at `(0,0,0)`). Suppose the original interior edges all have
+length ≈ `1`. After the solve:
+
+- A free interior vert sitting ≈ `1.5`–`1.7` from the origin has `ratio ≈
+  1.5`–`1.7 < 1.8` on its origin-seen edge — **below** the cutoff, so it is
+  **kept** (its solved, origin-pulled position is written, §4.7).
+- A free interior vert sitting ≈ `3.3` from the origin has `ratio ≈ 3.3 > 1.8`
+  — **above** the cutoff, so **both** endpoints of that edge trip and the free
+  vert is **reverted to its input position**.
+
+So the `1.8` cutoff partitions the rim-adjacent free interior verts exactly at
+the `1.8`× boundary: everything with an origin-seen edge ratio under `1.8` moves,
+everything over `1.8` reverts. (The locked rim verts are never written regardless
+— they are not in the free set.) This is the mechanism §3.2's second consequence
+and §7.1's "load-bearing subtlety" below describe, now with the numeric cutoff
+pinned: a re-implementation using a looser upper bound would keep verts BMesh
+reverts, and one using a tighter bound would revert verts BMesh keeps.
+
+**Load-bearing subtlety — the gate reads a locked vert at the origin.** The
+"solved" length of an edge is computed from the **solver's variable values**, not
+from the mesh positions. For a free endpoint that value is its computed position;
+for a **locked** endpoint it is the solver's default, the **origin** (§3.2) — the
+locked vert's actual position is never consulted here, exactly as it is never
+consulted in the assembly. So an edge from a free vert to a **locked** vert is
+measured as the free vert's distance **to the origin**. Whenever that
+distance-to-origin exceeds **`1.8`×** the edge's original length, the upper
+threshold trips and the gate **reverts that free vert to its input position**;
+for a free vert any appreciable distance from the origin this is almost always
+the case. This is *why*
+locking a surround does not produce a clean held-boundary relaxation (§3.2 / §5):
+the free verts adjacent to the locked surround are routinely reverted, and those
+that survive carry the origin-pull of §4.7. A parity implementation must measure
+the locked endpoint at the origin too, or it will keep verts BMesh reverts (and
+revert none where BMesh reverts many). When the whole region is free (the §5
+idiom) there are no locked endpoints in the region and the gate only catches
+genuine numeric runaways, as intended.
 
 ### 7.2 Axis-gated write-back
 
@@ -763,8 +983,20 @@ Notes that bear on parity:
   implementation needs the **ring-area-non-zero** test (not just the zero-area
   flag) to reproduce this.
 
-- **Boundary vert with `lambda_border = 0`.** Identity row — the rim is pinned
-  (§6). The usual "smooth interior, hold boundary" setup.
+- **Free boundary vert with `lambda_border = 0`.** Identity row — the rim is
+  pinned at its **true** position (§6), and being free it feeds that position to
+  the interior. This (free rim + `lambda_border = 0`), **not** locking the rim, is
+  the parity-correct "smooth interior, hold boundary" setup (§3.2 / §5).
+
+- **Locked (non-free) vert as a neighbour.** A locked vert is seen by both the
+  assembly and the §7.1 gate at the **origin**, never at its own position (§3.2).
+  So a free vert adjacent to a locked vert (a) loses that spoke from its row —
+  shrinking toward the origin (§4.7) — and (b) is reverted to input by the gate
+  whenever its origin-seen edge stretches past `1.8`× its original length (§7.1).
+  This makes the operator's
+  output depend on the `verts` selection beyond merely "which verts move." Lock a
+  surround only if you intend this; to hold a boundary cleanly, free it with
+  `lambda_border = 0` instead (§5).
 
 - **`lambda_factor = 0`.** Every interior row is the identity; the interior is
   pinned (§3.2). With `lambda_border = 0` too, the whole call is a position
@@ -838,12 +1070,26 @@ What is **not** observable / not part of the contract:
 
 Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
 
-- **Headline cotangent relaxation.** Smooth the **interior** verts of a non-flat
-  surface (e.g. the domed grid) with the whole mesh as the region,
-  `lambda_factor > 0`, `lambda_border` chosen, all axes enabled. Pins the
-  cotangent assembly + solve (§4) — each interior vert moves to its solved
-  curvature-aware position. The dome makes it observable (a flat region is a
-  fixed point, §4.4).
+- **Headline cotangent relaxation (whole region free).** Smooth a non-flat
+  surface (e.g. the domed grid) with the whole mesh as the region **and every
+  vert free** (rim included), `lambda_factor > 0`, `lambda_border = 0`, all axes
+  enabled. This is the §5 idiom: the rim holds at its true position (identity
+  boundary rows) and the interior relaxes toward it. Pins the cotangent assembly +
+  solve (§4) against a genuinely held boundary, with **no** locked-vert origin
+  effects to confound the comparison. The dome makes it observable (a flat region
+  is a fixed point, §4.4).
+
+- **Locked-subset (origin-pull) case.** Free **only** the interior verts and
+  **lock** the rim, whole mesh as the region. This is the *selection-dependent*
+  path of §3.2 / §4.7: locked rim verts are seen at the origin, so interior→rim
+  spokes are dropped (interior verts shrink toward the origin) and the §7.1 gate
+  reverts each interior vert whose origin-seen edge to a locked rim neighbour
+  ends up longer than `1.8`× its original length (the upper-ratio cutoff). The
+  result differs from the whole-region-free run above by a selection-dependent
+  amount — it is **not** the reduced-Dirichlet relaxation a naive reading expects.
+  A parity implementation must reproduce the origin treatment *and* the gate to
+  match; this is the case the existing
+  `smooth_laplacian_cotangent_relaxes_domed_grid_interior` scaffold exercises.
 
 - **`lambda_factor = 0` no-op contrast.** Same fixture, `lambda_factor = 0`
   (and `lambda_border = 0`); nothing moves. The lower-bound contrast that makes
