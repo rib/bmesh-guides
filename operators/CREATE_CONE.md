@@ -50,7 +50,7 @@ The operator emits one output slot:
 
 | Output slot | Type | Meaning |
 |---|---|---|
-| `verts.out` | a vertex element buffer | **Every** surviving vertex the operator created and marked — the two centre vertices (when `cap_ends` is set and they survive), plus the ring vertices that survive the apex collapse. The created edges and faces are not surfaced; a caller iterates the verts' incidence for them. The slot order follows the mesh's vertex-creation order: the two centres first (when present), then the ring vertices in segment order, each segment contributing its bottom vertex then its top vertex (§8). |
+| `verts.out` | a vertex element buffer | **Every** surviving vertex the operator created and marked — the two centre vertices (when `cap_ends` is set and they survive), plus the ring vertices that survive the apex collapse. The created edges and faces are not surfaced; a caller iterates the verts' incidence for them. **For a frustum/cylinder (no ring collapses)** the slot order follows the mesh's vertex-creation order: the two centres first (when present), then the ring vertices in segment order, each segment contributing its bottom vertex then its top vertex (§8). **For a true cone (one ring collapses)** the order is *not* this clean segment order and the apex is *not* at slot 0 — the collapse permutes the surviving slots, see §8.2 for the exact rule. |
 
 Like the other primitive constructors, create-cone carries the framework's
 "calculate normals" and "flush selection" run flags; neither is part of the
@@ -343,7 +343,9 @@ fn create_cone(mesh: &mut Mesh, p: CreateConeParams) -> Vec<Vertex> {
         mesh.dissolve_faces(/* the surviving FACE_NEW cap faces */);
     }
 
-    // verts.out: surviving marked verts in creation order (§1, §8).
+    // verts.out: surviving marked verts in the mesh's internal vertex-storage
+    // order — creation order for the non-collapsed build, but a recycling-
+    // permuted order once a ring has been collapsed (§1, §8, §8.2).
     surviving_marked_verts(mesh)
 }
 ```
@@ -407,7 +409,8 @@ governs only the caps.)
   ring collapses to a single apex vertex; the side wall on that end becomes
   triangles and that end carries no cap (§2.3, §3). Use the cone count rows of
   §6, not the frustum rows. The apex lands at the transformed local axis point
-  (`(0, 0, ∓h)` through `matrix`).
+  (`(0, 0, ∓h)` through `matrix`). The collapse also permutes the `verts.out`
+  slot order — the apex is **not** at slot 0 — see §8.2 for the exact rule.
 
 - **`radius1 = 0` and `radius2 = 0` — doubly degenerate spindle.** Both rings
   collapse; both collapse passes run over the same side faces, leaving a
@@ -483,11 +486,15 @@ post-operator meshes are **isomorphic per
   must use a layer-aware canonical form (`from_*_with_layers`) — the same
   canonical-coverage caveat as create-circle §8 and create-grid §8.
 
-- **`verts.out` order** — the centre vertices first (when capped and surviving),
-  then the ring vertices in segment order (each segment's bottom then top), per
-  §1. This is *not* captured by an isomorphism comparison; pinning the slot
-  order needs an explicit index-by-index check against the slot-surfacing FFI
-  (the same `verts.out` caveat as create-circle §8 and create-cube §8).
+- **`verts.out` order** — for a frustum/cylinder (no ring collapses) the centre
+  vertices first (when capped and surviving), then the ring vertices in segment
+  order (each segment's bottom then top), per §1. For a **true cone** (one ring
+  collapses) the order is permuted by the collapse — the apex is *not* at slot 0
+  and the surviving ring is *not* in clean segment order — see §8.2 for the exact
+  rule. Either way this is *not* captured by an isomorphism comparison; pinning
+  the slot order needs an explicit index-by-index check against the slot-
+  surfacing FFI (the same `verts.out` caveat as create-circle §8 and
+  create-cube §8).
 
 ### 8.1 Strong A/B cases
 
@@ -534,6 +541,99 @@ post-operator meshes are **isomorphic per
   layer-aware canonical form: the wall strip and the two cap discs land on both
   sides. Pinned only when the canonical form captures the UV layer (§8); the
   natural UV-axis follow-up.
+
+### 8.2 Collapsed-cone `verts.out` slot order
+
+For a frustum or cylinder the `verts.out` order is the clean, intuitive one of
+§1 and §8: optional centres first, then each segment's bottom-then-top in
+segment order. **A true cone breaks that clean order.** It is worth being
+precise about *why*, because the resulting slot order is neither apex-first nor
+segment-ordered, and a naive "mint the apex, then fan the ring" implementation
+will *not* reproduce it.
+
+**Why it diverges.** The reference operator does not special-case a zero-radius
+ring during construction. It always lays down the **full `2n`-vertex double
+ring** (plus the two optional centres) in creation order — `b_0, t_0, b_1, t_1,
+…` — wires the whole wall and caps, and only *then* collapses a zero-radius ring
+by a run of edge-collapse Euler operations (§2.3), one per tracked side face,
+each merging one redundant ring vertex into a single survivor. The output slot
+is filled by scanning the mesh's surviving flagged vertices in its **internal
+vertex-storage order**. For a non-collapsed build that storage order *is*
+creation order, giving the clean §1 layout. But the collapse **frees** the
+`n − 1` redundant ring vertices, and the kernel's seam cleanup then frees and
+re-creates a handful of the *surviving* vertices as it resolves the degenerate
+closing face; those re-created vertices are handed **recycled** (lower) storage
+slots. The net effect is a deterministic but non-obvious permutation: a short
+**reversed prefix** of the surviving ring, the apex dropped into the interior
+(bottom collapse) or pushed to the very end (top collapse), and the rest of the
+ring trailing in ascending segment order.
+
+**The exact rule (uncapped or n-gon-capped, on a fresh mesh).** Let
+`n = segments`. An n-gon cap collapses its own centre away, so an n-gon-capped
+cone produces the *same* order as the uncapped cone (the collapsed end never
+keeps a centre; the open end's n-gon centre is dissolved).
+
+- **Bottom ring collapses (`radius1 = 0`).** The surviving ring is the top ring
+  `t_0 … t_{n−1}` and the apex is the single surviving collapsed-bottom vertex.
+  With `k = floor((n − 1) / 2)`:
+
+  ```
+  slot:   0        … k-1     k       k+1      … n
+  vert:   t_{k-1}  … t_0     APEX    t_k      … t_{n-1}
+          └─ first k tops, reversed ─┘ apex  └─ rest ascending ─┘
+  ```
+
+- **Top ring collapses (`radius2 = 0`).** The surviving ring is the bottom ring
+  `b_0 … b_{n−1}` and the apex is the surviving collapsed-top vertex. With
+  `k = floor(n / 2)`, the apex is pushed to the **last** slot:
+
+  ```
+  slot:   0        … k-1     k        … n-1      n
+  vert:   b_{k-1}  … b_0     b_k      … b_{n-1}  APEX
+          └─ first k bottoms, reversed ─┘        apex last
+  ```
+
+The two cases use a *different* `k` (`floor((n−1)/2)` vs `floor(n/2)`) and place
+the apex differently (interior vs last) because each ring's bottom vertex is
+created just before its paired top vertex, so a collapsed-bottom apex settles
+among the earlier storage slots while a collapsed-top apex settles at the end.
+
+Worked example, `n = 6`:
+
+```
+radius1 = 0:   [ t_1, t_0, APEX, t_2, t_3, t_4, t_5 ]   (k = 2, apex at slot 2)
+radius2 = 0:   [ b_2, b_1, b_0, b_3, b_4, b_5, APEX ]   (k = 3, apex at slot 6)
+```
+
+**Fan-capped variant (`cap_ends = true, cap_tris = true`).** The collapsed end's
+centre is killed, but the **open** end's fan centre survives and joins
+`verts.out`, slotting in next to the apex:
+
+- **Bottom collapse:** `k = floor(n / 2) − 1`; the surviving top centre lands
+  **immediately after** the apex:
+  `[ t_{k-1} … t_0, APEX, CENTRE_top, t_k … t_{n-1} ]`.
+- **Top collapse:** `k = floor(n / 2)`; the surviving bottom centre lands
+  **right after the reversed prefix**, the apex still last:
+  `[ b_{k-1} … b_0, CENTRE_bottom, b_k … b_{n-1}, APEX ]`.
+
+  Worked example, `n = 6` fan caps:
+  `radius1 = 0 → [ t_1, t_0, APEX, CENTRE_top, t_2, t_3, t_4, t_5 ]`;
+  `radius2 = 0 → [ b_2, b_1, b_0, CENTRE_bottom, b_3, b_4, b_5, APEX ]`.
+
+> **This slot order is an artifact, not a clean semantic contract.** It is a
+> deterministic *consequence* of BMesh's build-full-ring-then-collapse strategy
+> plus the storage recycling its Euler collapse triggers on a freshly built
+> mesh. The surviving **topology, positions, and winding are fully pinned by the
+> isomorphism comparison** (§8) and are the real contract; the precise
+> collapsed-ring slot permutation above is fragile (it depends on the
+> vertex-pool's free-slot recycling, hence on the mesh being freshly built) and
+> is not something a re-implementation should feel obliged to reproduce. An
+> implementation that mints the apex directly and emits a clean apex-then-ring
+> order is **topologically correct** and differs from the reference *only* on
+> this unpinned slot axis. Match the permutation above only if byte-identical
+> `verts.out` slot order is explicitly required; otherwise treat the collapsed
+> cone's slot order as a don't-care, exactly as the position/winding comparison
+> already does.
 
 ---
 
