@@ -1399,6 +1399,33 @@ its Euler-operator core:
     ([`BMESH_API.md`](BMESH_API.md) §3 "Creation and deletion") and, for the
     n-gon cap, the dissolve-faces region-merge.
 
+66. **[`CREATE_CONE.md`](operators/CREATE_CONE.md)** — the **create-cone**
+    operation: BMesh's cone / cylinder / truncated-cone primitive constructor,
+    which lays down **two** parallel rings of `segments` vertices — a bottom ring
+    of radius `radius1` at local `z = -depth/2` and a top ring of radius
+    `radius2` at `z = +depth/2` (each wound **clockwise** from `+z`, the opposite
+    sign convention to create-circle) — joins them with a wall of `n` outward-
+    wound side faces, and optionally fills each open ring with a cap (a single
+    **n-gon** or a **triangle fan**, per `cap_tris`). When a ring's radius is `0`
+    that ring **collapses to a single apex vertex** (a true cone) and its side
+    faces become triangles; equal non-zero radii give a cylinder, distinct
+    non-zero radii a frustum. Transforms every vertex by a 4×4 `matrix` and
+    optionally paints a default strip-plus-cap-disc UV unwrap (the wall is
+    unwrapped even when uncapped). Purely constructive — no preconditions, never
+    fails; **appends** to whatever the mesh holds. Covers the two-ring layout and
+    the sign twist (§2.1), the optional centre apexes (§2.2), the zero-radius
+    apex collapse (§2.3), the per-vertex transform (§2.4), the wall / fan / n-gon
+    construction and outward winding (§3), the strip + radial-disc `calc_uvs`
+    unwrap (§4), the cap/radius-dependent `ΔV/ΔE/ΔF/ΔLoops` count deltas split
+    into frustum and cone tables (§6), the edge-case taxonomy (`segments = 0`
+    no-op, single / double apex collapse, `depth = 0` coplanar rings, negative
+    `depth`, uncapped-but-UV'd wall, §7), and the equivalence / A/B contract
+    (§8). The solid, two-ring elaboration of the flat single-ring
+    [`CREATE_CIRCLE.md`](operators/CREATE_CIRCLE.md); stands on the face-create
+    primitive ([`BMESH_API.md`](BMESH_API.md) §3 "Creation and deletion"), the
+    edge-collapse Euler operation (apex collapse), and the dissolve-faces
+    region-merge (n-gon caps).
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
