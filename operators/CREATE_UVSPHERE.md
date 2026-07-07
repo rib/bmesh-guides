@@ -362,9 +362,12 @@ bicone), `ΔF = 2u` triangles, `ΔV = u + 2`, `ΔE = 3u`. The deltas are
 **additive** over the prior mesh: create-uvsphere never removes or modifies a
 pre-existing element.
 
-(The count formulas above hold for `u ≥ 2`; at `u = 1` the sweep's single rotation
-is a full turn that the merge collapses entirely, so `u = 1` is fully degenerate
-and the formulas do not describe it — §7.)
+(The count formulas above describe **only** the well-formed regime `u ≥ 3`,
+`v ≥ 2`. The degenerate regimes `u = 1`, `u = 2`, and `v = 1` each collapse to a
+*different* count triple than these formulas predict — the sweep lands
+distinct longitudes on top of one another and the merge welds the coincident
+elements — so §7 gives the actual `(V, E, F)` for each. Do not extrapolate the §6
+formulas below `u = 3` or `v = 2`.)
 
 ---
 
@@ -378,22 +381,42 @@ and the formulas do not describe it — §7.)
   create-circle's identical no-op — create-uvsphere clamps the way create-grid
   clamps. A parity implementation must clamp, not skip and not error.
 
-- **`u_segments = 1` — fully degenerate.** A single longitude means the sweep
-  rotates a full `−2π` in one step, landing the copy back on the original meridian,
-  which the merge then fuses away — collapsing the quad bands to zero-width and
-  leaving essentially just the meridian arc. Accepted but ill-formed; the §6
-  count formulas do not apply. The editor layer clamps `u` to ≥ 3; the kernel does
-  not.
+- **`u_segments = 1` — degenerate doubled meridian.** A single longitude means the
+  sweep rotates a full `−2π` in one step, landing the swept copy back on the
+  original meridian. The merge welds the seam but leaves a *doubled* arc: the
+  interior latitude rings carry **two** vertices each (the original arc vertex and
+  its swept image, coincident but not fused because the sweep produced a genuine
+  second element per interior station), and the poles collapse to one vertex each.
+  The empirically-pinned result is
+  **`(V, E, F) = (2v, 3v − 1, v)`** — e.g. `u = 1, v = 6 → (12, 17, 6)`. This is
+  the load-bearing count; note it is *not* "just the meridian arc" (`v + 1`
+  vertices) but roughly twice that. The `v` faces are ill-formed (each a zero-width
+  bigon/degenerate strip); their exact loop structure is a **don't-care** — only
+  the `(V, E, F)` triple is pinned. Accepted but geometrically degenerate; the §6
+  formulas do not apply. The editor layer clamps `u` to ≥ 3; the kernel does not.
 
-- **`u_segments = 2` — degenerate flat sphere.** Two longitudes at `θ = 0` and
-  `θ = π` form a flat "lens" (the bands have zero enclosed volume). The §6
-  formulas hold but the geometry is planar. Accepted, ill-formed.
+- **`u_segments = 2` — degenerate flat lens.** Two longitudes at `θ = 0` and
+  `θ = π` form a flat "lens" with zero enclosed volume: the two meridians lie in a
+  common plane, so the band quad on the `θ = 0` side and its partner on the
+  `θ = π` side are geometrically coincident and the merge **welds** them together.
+  The §6 formulas would predict `F = u·v = 2v`, but the weld halves that: the
+  empirically-pinned result is **`(V, E, F) = (2v, 3v − 1, v)`** — the *same*
+  triple as `u = 1`, e.g. `u = 2, v = 6 → (12, 17, 6)`. The load-bearing fact is
+  `F = v` (not `u·v`); the exact loop structure of the welded planar faces is a
+  **don't-care**. Accepted, ill-formed.
 
-- **`v_segments = 1` — degenerate bigon sphere.** With `v = 1` the meridian arc is
-  just the two poles joined by one edge; sweeping it produces `u` two-sided
-  (bigon) faces — an "orange with no thickness". `ΔV = 2, ΔE = u, ΔF = u`. The §6
-  formulas hold (no interior rings). Accepted, ill-formed; the well-formed minimum
-  is `v = 2`.
+- **`v_segments = 1` — full collapse to the polar axis.** With `v = 1` the meridian
+  arc is just the two poles joined by one edge, with **no interior rings**. Sweeping
+  that bare pole-to-pole edge produces `u` faces whose only vertices are the two
+  poles — every swept copy of the arc shares both endpoints, so the merge welds the
+  whole fan down onto a single polar-axis edge. The robust, empirically-pinned
+  result for `u ≥ 5` is **`(V, E, F) = (2, 1, 0)`**: two pole vertices, one edge
+  between them, and **zero** faces (the would-be bigon faces are all degenerate and
+  are discarded, not retained). This is the load-bearing count. At low `u` the merge
+  threshold does not fuse the fan completely, leaving a fragile partial survival
+  (`u = 3 → (5, 7, 3)`, `u = 4 → (6, 9, 4)`); these low-`u` triples are a
+  **don't-care** — a merge-threshold artifact not worth pinning. The §6 formulas do
+  not apply at any `u`. Accepted, ill-formed; the well-formed minimum is `v = 2`.
 
 - **`v_segments = 2` — the bicone (minimum well-formed sphere).** Exactly one
   interior ring (the equator); no quad bands, two triangle fans meeting at the
@@ -425,7 +448,10 @@ and the formulas do not describe it — §7.)
 - **No failure mode.** Any finite `radius`, `matrix`, and segment counts produce a
   valid (possibly degenerate) result; there is no input that makes the operator
   fail or build nothing (the clamp guarantees at least the `u = v = 1` degenerate
-  shell).
+  case, which still emits at minimum the two poles and the polar-axis edge joining
+  them — the `v = 1` collapse of §7 — never an empty mesh). Its exact
+  `(V, E, F)` in the fully-collapsed `u = v = 1` corner is a **don't-care**,
+  sharing the fragile low-`u`, `v = 1` merge-threshold sensitivity noted in §7.
 
 ---
 
