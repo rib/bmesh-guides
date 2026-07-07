@@ -4061,8 +4061,17 @@ flat chamfer / straight-line profile takes, `fullness = 0`). It is **not** solve
 per-vertex — it is a *fit constant* depending only on the profile exponent `r`
 (§8.6.2) and the segment count (separately for even and odd `segments`), chosen
 offline so the resulting cap best approximates the ideal rounded surface. For the
-**circular default** the small-`segments` values are tabulated (around
-`0.55`–`0.65`, rising with `segments`); for other exponents `fullness` is a linear
+**circular default** the small-`segments` values are tabulated, and the table does
+**not** rise monotonically — it *oscillates* with `segments` parity, even counts
+sitting lower than the odd counts that bracket them: `segments = 2 → 0.559`,
+`3 → 0.642`, `4 → 0.551`, `5 → 0.646`, `6 → 0.624`, settling toward ≈`0.647` for
+larger odd counts. The even/odd split is intrinsic (even and odd caps close on a
+welded apex vs a central polygon, §8.5.5.5(e), so their best-fit fullness
+differs), which is why a single monotone curve does not fit. The `segments = 2`
+entry `0.559` is the one the inner-miter apex of §8.9.5 consumes, and it is an
+**exact tabulated constant**, not an interpolated or per-corner value — every
+`segments = 2` circular ADJ cap (cube corner or general ring) seeds its centre
+with `fullness = 0.559`. For other exponents `fullness` is instead a linear
 function of `profile` (with a small even/odd offset). A **custom profile** instead
 measures the average sampled profile height and seeds the centre from `v` reflected
 through the centroid, then moves it back toward `v`: `centre = (2·centroid − v) +
@@ -4081,13 +4090,18 @@ this is a *finite, deterministic* relaxation, not an iterate-to-tolerance smooth
   `(i, 0, k)` is re-set directly from the [S] profile sampler (§8.6) at the doubled
   resolution, so the rim stays exactly on the profile curve and exactly coincident
   with the arriving edge strips (§8.3.0) — the fixed (Dirichlet) condition the
-  interior relaxes against. (For the *input* to the interior stencil a cubic
-  boundary mask `cur += +(1/6)·(prev − 2·cur + next)` lightly smooths the chain
-  copy. This is the positive discrete Laplacian: expanded, the three-tap weights
-  are `(1/6, 2/3, 1/6)` — the standard cubic B-spline smoothing mask, centre
-  coefficient `2/3 < 1` with non-negative neighbours, so it genuinely averages
-  toward its neighbours rather than amplifying curvature. The *output* rim is
-  still the exact profile sample. A custom profile is not smoothed at all.) The
+  interior relaxes against. (For the *input* to the interior stencil the chain
+  copy is passed through the three-tap mask
+  `cur += −(1/6)·(prev − 2·cur + next)`. Expanded, the three weights are
+  `(−1/6, +4/3, −1/6)` — the discrete Laplacian **subtracted** (coefficient
+  `−1/6`), a mild curvature *sharpening*, **not** the `(1/6, 2/3, 1/6)` B-spline
+  smoothing average. The weights sum to `1`, but the centre coefficient is
+  `4/3 > 1` with **negative** neighbour weights, so the tap pulls the sample a
+  sixth of the way *away* from the mean of its two chain neighbours (accentuating
+  the chain's curvature rather than flattening it). The sign is load-bearing: the
+  `+(1/6)` smoothing variant shifts the worked inner-miter apex of §8.9.5 off the
+  oracle (it lands `0.85378` instead of `0.85982`). The *output* rim is still the
+  exact profile sample. A custom profile is not masked at all.) The
   boundverts `(i, 0, 0)` never move — they are the
   segment-count-independent §7.6.2 meet-points.
 - **Interior face point:** the centroid of a coarse quad's four corners.
@@ -4128,9 +4142,23 @@ this is a *finite, deterministic* relaxation, not an iterate-to-tolerance smooth
 
   `γ_s` is chosen so the subdivision *limit* surface is tangent-plane
   continuous at the `s`-valent point — the Sabin / Levin coefficient for filling an
-  `s`-sided hole, the real root of a cubic in `cos(π/s)`. Small-valence values:
-  `s = 3 → ≈0.065`, `s = 4 → 0.25`, `s = 5 → ≈0.402`, `s = 6 → ≈0.523`. Where the
-  cube corner used a closed-form apex, the general centre uses this stencil.
+  `s`-sided hole. It is the real root `x` of `x³ + (4k² − 3)·x − 2k = 0` with
+  `k = cos(π/s)`, from which `γ_s = (k·x + 2k² − 1) / (x²·(k·x + 1))`. Evaluated
+  to the precision an implementation needs (these are the constants the fill
+  actually uses, not rounded placeholders):
+
+  ```text
+   s = 3 → γ_3 = 0.065247584
+   s = 4 → γ_4 = 0.25          (exact)
+   s = 5 → γ_5 = 0.401983447
+   s = 6 → γ_6 = 0.523423277
+  ```
+
+  The `s = 6` value is load-bearing for the inner-miter apex of §8.9.5; using the
+  rounded `0.523` instead of `0.523423277` moves that apex by ≈`4·10⁻⁵`
+  (`0.85978` vs `0.85982`), above the `10⁻⁵` position-bucket granularity and so
+  enough to break the A/B comparison. Where the cube corner used a closed-form
+  apex, the general centre uses this stencil.
 
   **Convergence.** The process is bounded: `⌈log₂(target / 2)⌉` doubling rounds
   (plus at most one resample), each a single linear pass — there is no fixed-point
@@ -5652,38 +5680,112 @@ two roles that the earlier text conflated are distinct:
 - **The stored corner feeds neither.** It is consumed entirely by the arc profile
   (it sets the bulge); it is never itself a fill input.
 
-*Worked apex (same cube corner).* The inner miter turns the three sharp meet-points
-into **six** boundverts (two per non-reflex sector), so the junction presents a
-six-boundvert ring and the fill runs the §8.5.5.5 general grid at valence `s = 6` —
-**not** the three-boundvert tri-corner snap (§8.5.2). The six spread arc ends are
-`(0.45, −1, −0.75)`, `(0.75, −1, −0.45)`, `(1, −0.75, −0.45)`, `(1, −0.45, −0.75)`,
-`(0.75, −0.45, −1)`, `(0.45, −0.75, −1)`; their centroid is
-`(0.73333, −0.73333, −0.73333)`. With the circular-profile fullness for
-`segments = 2` (`≈ 0.559`, the tabulated value of §8.5.5.5(b)) and the corner
-`v = (1, −1, −1)`, the seed centre is
+*Worked apex — the single self-consistent recipe (same cube corner).* The inner
+miter turns the three sharp meet-points into **six** boundverts (two per non-reflex
+sector), so the junction presents a six-boundvert ring and the fill runs the
+§8.5.5.5 general grid at valence `s = 6` — **not** the three-boundvert tri-corner
+snap (§8.5.2). Everything below uses exactly the constants pinned in §8.5.5.5, and
+the whole apex is reproduced to six digits from them; there is no separate
+inner-miter fit.
+
+The six spread arc ends (the ring boundverts, in ring order) are
+
+```text
+   B_0 = (0.45, −1, −0.75)     B_3 = (1, −0.45, −0.75)
+   B_1 = (0.75, −1, −0.45)     B_4 = (0.75, −0.45, −1)
+   B_2 = (1, −0.75, −0.45)     B_5 = (0.45, −0.75, −1)
+```
+
+Consecutive boundverts are joined by a `segments = 2` profile whose single interior
+sample `m_i` is the coarse-net mid-chain point `(i, 0, 1)` (§8.5.5.5(a)). Three of
+those profiles are the inner-miter **arcs** (bulge midpoint by §8.9.3's
+`(2−√2)·chord_mid + (√2−1)·corner`), three are ordinary beveled-edge **circular
+cross-sections**:
+
+```text
+   m_0 = (0.66213, −1, −0.66213)        (arc,  y-face)
+   m_1 = (0.92678, −0.92678, −0.45)     (edge, +z cross-section)
+   m_2 = (1, −0.66213, −0.66213)        (arc,  x-face)
+   m_3 = (0.92678, −0.45, −0.92678)     (edge, +y cross-section)
+   m_4 = (0.66213, −0.66213, −1)        (arc,  z-face)
+   m_5 = (0.45, −0.92678, −0.92678)     (edge, −x cross-section)
+```
+
+**Step 1 — seed the centre (fullness).** The boundvert centroid is
+`(0.73333, −0.73333, −0.73333)`. With the `segments = 2` circular fullness
+`0.559` (the exact tabulated constant of §8.5.5.5(b), **not** a range value and
+**not** a per-corner solve) and the corner `v = (1, −1, −1)`:
 
 ```text
 centre_0 = centroid + 0.559 · (v − centroid) = (0.88240, −0.88240, −0.88240)
 ```
 
-One §8.5.5.5(c) subdivision round then refines it. `segments = 2` is even, so the
-round doubles to four and the resample (§8.5.5.5(d)) keeps that subdivided centre as
-the welded apex. Feeding the smoothed profile chains — whose arc-start samples are
-the `(0.66213, …)` bulge vertices — together with the valence-6 Sabin weight
-`γ_6 ≈ 0.523` through the extraordinary-centre stencil pulls the seed *in* from
-`0.88240` to per-axis magnitude
+**Step 2 — one even-`segments = 2` subdivision round (§8.5.5.5(c)–(d)).** The
+general fill always doubles at least once: it subdivides the coarse `segments = 2`
+control net to `4`, then resamples back to `2`. For an *even* target the resample
+keeps the subdivided centre **verbatim** (§8.5.5.5(d)), so the apex is exactly the
+once-subdivided extraordinary centre — no further averaging. That single round is
+the whole apex computation, and it reduces to four small averages plus the
+extraordinary-centre stencil:
+
+- **Boundary sharpening.** Each mid-chain sample is passed through the
+  `(−1/6, +4/3, −1/6)` three-tap of §8.5.5.5(c) (the curvature-*sharpening* mask —
+  note the **negative** neighbour weight; this sign is load-bearing, see below):
+
+  ```text
+  m'_i = m_i − (1/6)·(B_i + B_{i+1} − 2·m_i)
+  ```
+
+- **New face point per sector** (the coarse quad's four corners average; the two
+  seam corners are the neighbouring sharpened mid-chain samples, and the fourth is
+  the seed centre):
+
+  ```text
+  face_i = ¼·(B_i + m'_i + m'_{i−1} + centre_0)
+  ```
+
+- **New innermost edge point per sector:**
+
+  ```text
+  edge_i = ¼·(m'_i + centre_0 + face_i + face_{i+1})
+  ```
+
+- **Extraordinary-centre stencil** (§8.5.5.5(c), valence `s = 6`), with
+  `E = mean_i edge_i`, `F = mean_i face_i`, and the exact Sabin weight
+  `γ_6 = 0.523423277`:
+
+  ```text
+  apex = E − γ_6·F + γ_6·centre_0
+  ```
+
+Carrying the arithmetic through gives
 
 ```text
 apex = (0.85982, −0.85982, −0.85982)
 ```
 
-The pull-in is the stencil's doing, not a sphere fit: had the bulge been wrongly
-pinned at the stored corner, the *same* fill would land the apex at `0.86912`
-instead — so the corrected §8.9.3 bulge placement is exactly what makes `0.85982`
-come out. (An earlier cycle quoted `0.85482` here; that figure came from a
-circumsphere fit this corner never performs. The inner-miter apex is the
-fullness-seeded, once-subdivided centre of the six-boundvert ring — never a
-circumsphere or body-diagonal sphere point.)
+matching the live oracle vertex `(0.859816, −0.859816, −0.859816)` to six digits.
+The seed `centre_0` magnitude `0.88240` is pulled *in* to `0.85982` entirely by
+this stencil — no sphere fit is involved.
+
+**Why this is now one recipe and not three loose knobs.** The same arithmetic,
+with only the arc bulges swapped, reproduces the guide's *second* calibration
+point too: pin the three arc mids at their stored corners `(0.75, −1, −0.75)` etc.
+instead of the §8.9.3 bulges, leave everything else identical, and the apex lands
+at `0.86912` — the wrong-bulge figure. So the corrected §8.9.3 bulge placement is
+exactly what turns `0.86912` into `0.85982`, and **both** calibration points fall
+out of the *single* constant set `(fullness = 0.559, γ_6 = 0.523423277,
+mask = (−1/6, +4/3, −1/6), one even-2 round)`. Two sign / rounding traps make this
+fragile — each was verified against the oracle:
+
+- **The boundary mask sign.** Using the `(1/6, 2/3, 1/6)` *smoothing* mask instead
+  of the `(−1/6, +4/3, −1/6)` *sharpening* mask lands the apex at `0.85378`.
+- **The Sabin weight precision.** Using rounded `γ_6 = 0.523` lands it at
+  `0.85978`, already outside the `10⁻⁵` position bucket.
+
+(An earlier cycle quoted `0.85482` here from a circumsphere fit this corner never
+performs. The inner-miter apex is the fullness-seeded, once-subdivided centre of
+the six-boundvert ring — never a circumsphere or body-diagonal sphere point.)
 
 **Which §8.5 case each miter rides.** The decisive fact is that **either miter
 raises the boundvert count**, and the §8.5 dispatch routes purely by that count. The
