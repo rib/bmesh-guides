@@ -1609,6 +1609,31 @@ its Euler-operator core:
     prepare and never invents a connecting edge): the two compose as a pipeline
     *prepare then fill* but are wholly separate operators.
 
+73. **[`CONTEXTUAL_CREATE.md`](operators/CONTEXTUAL_CREATE.md)** — the
+    **contextual-create** operation: the editor's *make edge/face* (**F** key)
+    kernel, a **dispatcher** that counts the selected verts / edges / faces and
+    routes to one of several sub-behaviours rather than running a single
+    algorithm. §1 gives the mixed `geom` slot and the `mat_nr` / `use_smooth`
+    knobs and the `faces.out` / `edges.out` outputs; §1.1 frames the operator as
+    a **cascade of `(totv, tote, totf)` guards** (each either returns or falls
+    through), which §3–§10 develop in priority order: two verts → **one edge**
+    (§4); an open chain plus one isolated vert (`totv == tote + 2`) → add two
+    edges to fold the free vert in, then fall through (§5); any edges →
+    [edge-net prepare](operators/EDGENET_PREPARE.md) then
+    [edge-net fill](operators/EDGENET_FILL.md) (§6, making contextual create a
+    **superset** of bare edge-net fill — it runs the prepare pre-pass); any
+    faces → [dissolve faces](operators/DISSOLVE_FACES.md), run **even on a
+    single face** so a lone face is a no-op (§7); more than two edges →
+    [edgeloop fill](operators/EDGELOOP_FILL.md) as the around-existing-geometry
+    fallback (§8); the **disabled, editor-history-only** select-line branch,
+    triaged-excluded (§9); and the last-resort **vert-cloud n-gon** — angular
+    sort about the centroid then cap, winding non-determinate (§10). Closes with
+    the §11 edge-case taxonomy (0/1 vert, already-edged pair, single face,
+    branched selection) and the §12 per-branch equivalence analysis (whole-mesh
+    canonical for the routing decision; orientation-tolerant on free caps;
+    `mat_nr` / `use_smooth` by read-back). It **invents almost no geometry
+    itself** — every fill delegates to an existing operator.
+
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 

@@ -1,0 +1,462 @@
+# Contextual Create
+
+This document describes the **contextual-create** operation: the "look at
+whatever the caller selected and make the single most-appropriate piece of
+geometry from it" tool. It is the kernel behind the editor's *make edge/face*
+command (the **F** key). Unlike every operator that has one job, contextual
+create is a **dispatcher**: it counts how many verts, edges, and faces the
+selection contains and routes to one of several sub-behaviours — make an edge,
+fill a loop or net with faces, dissolve a face region, or build an n-gon over a
+loose vert cloud. The routing rules, their priority order, and the fall-through
+between them are the whole substance of this chapter.
+
+```
+   two verts selected            a closed edge loop            a loose vert cloud
+   -> make one edge              -> fill with one n-gon        -> make one n-gon
+
+      o        o                    o___o                         o    o
+                                   /     \                       o      o
+      o - - - -o                  o       o     ===>  o###o        (sorted +
+                                   \     /                          capped)
+                                    o___o                       o      o
+                                                                  o    o
+```
+
+The operator itself invents almost no geometry directly. For all its
+face-making it **delegates** to existing fill operators —
+[edge-net prepare](EDGENET_PREPARE.md), [edge-net fill](EDGENET_FILL.md),
+[edgeloop fill](EDGELOOP_FILL.md), and [dissolve faces](DISSOLVE_FACES.md) —
+and only two of its branches (the two-vert edge and the last-resort vert cloud)
+touch the mesh with its own hands. This chapter documents the **dispatch logic
+and the branch preconditions**; where a branch runs another operator it
+cross-references that operator's chapter rather than re-deriving its internals.
+
+---
+
+## 1. Parameters
+
+Contextual create has one mixed input buffer, two knobs, and two output
+buffers:
+
+| Parameter | Type | Default | Meaning |
+|---|---|---|---|
+| `geom` | mixed vert/edge/face set | (required) | The selection to build from. The operator tags every element with an internal `NEW` flag and counts the three kinds separately into `totv` / `tote` / `totf` (§3). All routing decisions key off those three counts. |
+| `mat_nr` | int | `0` | Material index stamped on faces this call **creates directly** or via the edge-net fill (the vert-cloud n-gon §10 and the edge-net caps §6). Not applied on the dissolve (§7) or edgeloop-fill (§8) paths — those inherit or leave defaults. |
+| `use_smooth` | bool | `false` | Smooth header bit stamped on the same directly-created / edge-net-filled faces as `mat_nr`. |
+
+Outputs:
+
+| Output | Type | Contents |
+|---|---|---|
+| `faces.out` | face set | The face(s) the dispatch created — one n-gon for a filled loop / cloud, the merged face(s) for a dissolve, or empty when the dispatch only made an edge or was a no-op. |
+| `edges.out` | edge set | **Only** the stand-alone edge created by the two-vert branch (§4). Edges created *incidentally* as the sides of a new face are **not** reported here — they belong to the face, not to a bare-edge result. |
+
+The operator carries the `NORMALS_CALC` and `SELECT_FLUSH` type flags (it can
+make faces, which need a normal and a flushed selection), plus the multires and
+select-validate housekeeping flags common to the editing operators.
+
+### 1.1 Contextual create is a dispatcher, not an algorithm
+
+The single most important thing to internalise is that this operator has **no
+geometry algorithm of its own beyond the routing**. Its body is a cascade of
+`if` guards on `(totv, tote, totf)`; each guard either handles the selection and
+**returns**, or (in two cases) does a small preparatory edit and **falls
+through** to the next guard. A faithful implementation reproduces the *cascade*
+— the exact guard predicates and their order — and defers the actual surgery to
+the same sub-operators. Get the order wrong and a selection that should make a
+face instead makes an edge, or vice versa.
+
+The cascade, top to bottom (each is a full section below):
+
+1. **Two-vert edge** (§4) — exactly two verts, nothing else → one edge, return.
+2. **Isolated-vert closure** (§5) — an open edge chain plus one free vert →
+   add two edges to fold the free vert in, then **fall through** to §6.
+3. **Edge-net fill** (§6) — any edges present → prepare + fill; return if it
+   made a face.
+4. **Dissolve face region** (§7) — any faces present → dissolve; return if it
+   merged anything.
+5. **Edgeloop fill** (§8) — more than two edges present → edgeloop fill; return
+   if it made a face.
+6. **Select-history line** (§9) — **disabled** in the current source; an
+   editor-history feature, not part of the kernel dispatch.
+7. **Vert-cloud n-gon** (§10) — more than two verts and nothing earlier fired →
+   sort the verts into a plane and cap them with one n-gon.
+
+---
+
+## 2. Structural picture
+
+The operator's footprint depends entirely on which branch fires:
+
+- **Additive of one edge** (§4, §5): the two-vert and isolated-vert-closure
+  branches add edges between existing verts. No vert, no face. Every added edge
+  uses a **no-duplicate** guarantee — if the two endpoints already share an
+  edge, the existing one is reused rather than a parallel edge minted (the same
+  guarantee [`EDGENET_PREPARE.md`](EDGENET_PREPARE.md) §5.3 relies on).
+- **Additive of faces over a fixed vert set** (§6, §8, §10): the fill branches
+  add faces (and, for the vert cloud, the boundary edges those faces need). No
+  vert is ever created — every corner is an existing selected vert.
+- **Subtractive of edges** (§7): the dissolve branch *removes* the interior
+  edges between merged faces, replacing a face region with one larger face (see
+  [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §2).
+- **No-op**: a selection that matches no branch's precondition — zero or one
+  vert, or a single face that dissolves to nothing — leaves the mesh unchanged
+  (§11).
+
+Because the branches are mutually exclusive by the return-or-fall-through
+structure, at most one kind of footprint occurs per call.
+
+---
+
+## 3. Phase 0 — count and flag the selection
+
+Before any routing, the operator walks `geom` once, tags each element with an
+internal `NEW` flag, and tallies `totv`, `tote`, `totf` — the number of
+selected verts, edges, and faces respectively. Every downstream guard is a
+predicate over that triple; the `NEW` flag is what the sub-operators are handed
+(e.g. edge-net fill is run over "the `NEW`-flagged edges").
+
+```rust
+let (mut totv, mut tote, mut totf) = (0, 0, 0);
+for el in geom {
+    match el.kind() {
+        Vert => { el.set_flag(NEW); totv += 1; }
+        Edge => { el.set_flag(NEW); tote += 1; }
+        Face => { el.set_flag(NEW); totf += 1; }
+    }
+}
+```
+
+The counts are of the **selection only** — an edge that happens to be incident
+to two selected verts is *not* counted unless it, too, is in `geom`. This
+matters for the §5 predicate, which compares `totv` against `tote` directly.
+
+---
+
+## 4. Branch 1 — two verts make an edge
+
+**Precondition:** `totv == 2 && tote == 0 && totf == 0` — exactly two verts
+selected and nothing else.
+
+**Action:** create a single edge joining the two selected verts, with the
+no-duplicate guarantee (§2). Report it in `edges.out`. **Return** — this branch
+is terminal.
+
+```
+   before                after
+     o v_a               v_a o
+                              \
+                               \      <- new edge (v_a, v_b)
+     o v_b                       o v_b
+```
+
+This is the make-edge half of the F-key. Note the asymmetry with the output
+slots (§1): the new edge goes to `edges.out`, and `faces.out` stays empty. If
+the two verts already share an edge, the no-duplicate guarantee reuses it; the
+reused edge is still flagged into `edges.out`, so the slot names it even though
+the mesh gained nothing (the same slot-vs-mesh subtlety as
+[`EDGENET_PREPARE.md`](EDGENET_PREPARE.md) §6.1).
+
+---
+
+## 5. Branch 2 — an isolated vert closes an open chain
+
+**Precondition:** `totf == 0 && totv >= 4 && totv == tote + 2`. The
+"`totv == tote + 2`" count is the signature of *an open edge chain plus one
+free-standing vertex*: a simple open chain of `k` verts has `k − 1` edges
+(`totv == tote + 1`), and adding one isolated, edge-less vert bumps `totv` by
+one without touching `tote`, giving `totv == tote + 2`.
+
+This branch exists because the general edge-net path (§6, which runs edge-net
+prepare) can bridge open **chains** but cannot fold in a vertex that touches no
+selected edge — [edge-net prepare](EDGENET_PREPARE.md) only ever traces and
+bridges chains, and an isolated vert is part of no chain. So contextual create
+handles that one shape itself, *before* the edge-net path, by wiring the free
+vert to both ends of the chain.
+
+**The consistency scan.** The branch validates the shape by classifying each
+selected vert by how many **selected** (`NEW`-flagged) edges touch it:
+
+| Selected-edge count at vert | Role | Limit |
+|---|---|---|
+| `0` | the free-standing vert | at most **one** such vert |
+| `1` | an open chain endpoint | at most **two** such verts |
+| `2` | a chain interior vert | any number |
+| `3` or more | a branch — **cancel the branch** | — |
+
+If the scan finds more than one free vert, more than two endpoints, or any vert
+of selected-degree 3+, the branch **does nothing** (it does not return — it just
+skips its edit and lets the cascade continue to §6). Only when it finds exactly
+one free vert `v_free` and two endpoints `v_a`, `v_b` does it act.
+
+**Action:** create two edges, `v_free–v_a` and `v_free–v_b` (each no-duplicate),
+raising `tote` by two. This closes the open chain-plus-vert into a single closed
+loop. The branch then **falls through** — it does *not* return — so the now-closed
+net is picked up by the edge-net path (§6), which caps it with one face.
+
+```
+   open chain v0-v1-v2-v3 (3 edges,             after adding v4-v3 and v4-v0
+   left side v3-v0 absent) + free vert v4       (a closed pentagon net)
+
+     v3 --------- v2                             v3 --------- v2
+                  |                                /          |
+     v4 *         |            ===>          v4 *             |
+                  |                                \          |     (the two new
+     v0 --------- v1                             v0 --------- v1     edges close it)
+```
+
+The closure of a symmetric configuration is deterministic in *which* two edges
+are added (always `v_free` to each of the two endpoints), so there is no
+tie-breaking ambiguity here — contrast the two-chain pairing heuristic of
+[`EDGENET_PREPARE.md`](EDGENET_PREPARE.md) §5.2, which this branch does not use.
+
+---
+
+## 6. Branch 3 — edge-net prepare then fill
+
+**Precondition:** `tote != 0` — any selected edges present (including the two
+edges §5 may have just added).
+
+**Action, two delegated steps:**
+
+1. Run [edge-net prepare](EDGENET_PREPARE.md) over the `NEW`-flagged edges. This
+   bridges the free endpoints of one or two open chains with connecting edges,
+   turning an almost-closed net into a closed one; a branched net is left
+   unchanged (that operator's §3 rejection). Every edge prepare reports in its
+   `edges.out` is folded back into the `NEW` set so the fill sees it.
+2. Run [edge-net fill](EDGENET_FILL.md) over the (now possibly larger) `NEW`
+   edge set, passing the caller's `mat_nr` and `use_smooth` and an effectively
+   unbounded `sides` limit (so the inert-`sides` behaviour of
+   [`EDGENET_FILL.md`](EDGENET_FILL.md) §6.3 never trims anything). The fill
+   discovers the minimal closed cycles the net bounds and caps each with one
+   n-gon.
+
+If the fill produced **any** face, copy its `faces.out` to the operator's own
+`faces.out` and **return**. If it produced none (the net closed no cycle), fall
+through to §7.
+
+This is the workhorse branch: a closed edge loop caps to one n-gon; a
+multi-cell wire net caps each cell; a single open chain is first bridged by
+prepare and then capped. Contextual create is thus a **superset** of bare
+edge-net fill — it adds the prepare pre-pass (which bare edge-net fill does
+*not* run, [`EDGENET_FILL.md`](EDGENET_FILL.md) §1.2), so an open chain that
+edge-net fill alone would leave uncapped *does* get a face here.
+
+The material / smooth knobs are observable on the caps exactly as
+[`EDGENET_FILL.md`](EDGENET_FILL.md) §6.1 describes: a free-net cap keeps the
+caller's `mat_nr` / `use_smooth`; a cap that reaches an existing surface has
+them overwritten by the attribute flood.
+
+---
+
+## 7. Branch 4 — dissolve a face region
+
+**Precondition:** `totf != 0` — any selected faces present. (Reached only if the
+edge-net path §6 did not already return.)
+
+**Action:** run [dissolve faces](DISSOLVE_FACES.md) over the `NEW`-flagged faces.
+If dissolve reports a non-empty `region.out` (it merged at least one connected
+region into a larger face), copy that to `faces.out` and **return**. Otherwise
+fall through to §8.
+
+The deliberate subtlety: dissolve is run **even on a single selected face**.
+A single face has no edge-adjacent selected neighbour to merge with, so
+dissolve produces nothing and this branch falls through — which is the intended
+behaviour. Running dissolve unconditionally (rather than gating on `totf > 1`)
+means a lone selected face is treated as "nothing to build here" and the
+operator ends as a no-op on it, rather than, say, going on to make a spurious
+face from the face's own verts. See §11.
+
+---
+
+## 8. Branch 5 — edgeloop fill
+
+**Precondition:** `tote > 2` — more than two selected edges. (Reached only if
+neither §6 nor §7 returned.)
+
+**Action:** run [edgeloop fill](EDGELOOP_FILL.md) over the `NEW`-flagged edges;
+if it produced any face, copy `faces.out` and **return**; otherwise fall through
+to §10.
+
+This branch is a **fallback for the case edge-net fill (§6) fails on**. Edge-net
+fill discovers cycles by a two-front minimal-cycle walk and can fail to close a
+loop that lies *around* existing geometry (where the fronts get blocked by
+already-faced edges); the stricter "order this closed loop and cap it"
+[edgeloop fill](EDGELOOP_FILL.md) succeeds there. In the common case — a caller
+filling empty space — §6 already handled it and this branch never fires, which
+is why it sits after the edge-net path despite both being edge-driven.
+
+---
+
+## 9. Branch 6 — the select-history line (disabled)
+
+The current source carries, but **disables** (a compile-time `if (false)`
+guard), a branch that would make a chain of edges connecting the selected verts
+*in selection-history order* when five or more verts are selected. The idea:
+rather than jump straight to making a face, connect the verts in the order the
+user clicked them, leaving a face for a second F-key press.
+
+This branch is **editor-specific and not part of the mesh-kernel dispatch**:
+
+- It reads the mesh's **selection history** (the ordered record of which
+  elements the user picked, and in what order) — a piece of *editor interaction
+  state*, not mesh topology. The bare kernel dispatch is a pure function of the
+  `geom` selection set; ordering by click history has no meaning outside an
+  interactive session.
+- It is **disabled** in the shipping source, so it never affects the operator's
+  observable behaviour.
+
+For parity purposes this branch is **triaged-excluded**: it is not part of the
+kernel semantics loopmesh aims to match (per CLAUDE.md's carve-out for
+"features that are genuinely Blender-editor-specific and not part of mesh kernel
+semantics"), and it is invisible to any A/B gate because it never runs. A
+loopmesh implementation should **omit it**; the cascade goes straight from §8 to
+§10.
+
+---
+
+## 10. Branch 7 — the vert-cloud n-gon (last resort)
+
+**Precondition:** `totv > 2` — more than two selected verts, with every earlier
+branch having declined. In practice this is a **loose vert cloud**: three or
+more verts with no (or too few) edges to fill and no faces to dissolve.
+
+**Action, three steps:**
+
+1. **Sort the verts into a planar order.** Fit a plane through the verts'
+   centroid, project them onto it, and sort by angle around the centroid in that
+   plane. This produces a rotational order that traces a non-self-intersecting
+   polygon for a convex-ish cloud (and a best-effort order for a non-convex one
+   — there is no convex-hull or triangulation step, just an angular sort).
+2. **Build one n-gon** over the sorted verts, creating the boundary edges
+   between consecutive verts as it goes (no-duplicate, so any pre-existing edge
+   is reused). The winding is chosen for coherence with any faces already
+   attached to those edges; absent any, it follows the sorted order.
+3. **Stamp and inherit.** Set the new face's `mat_nr` and `use_smooth` from the
+   caller's knobs, then copy per-corner loop data (UVs, colours) from any
+   existing faces sharing the new face's edges — the same shared-corner copy
+   [`FACE_ATTRIBUTE_FILL.md`](FACE_ATTRIBUTE_FILL.md) performs. Report the face
+   in `faces.out`.
+
+```
+   loose cloud (angular sort about centroid)     one n-gon over the sorted ring
+
+       o   o                                          o___o
+     o       o           ===>                        /#####\
+       o   o                                        o#######o
+                                                     \#####/
+                                                      o___o
+```
+
+Because the polygon comes from an angular sort rather than a hull, the resulting
+n-gon's exact winding orientation is not geometrically determinate for a free
+cloud (it depends on the plane-normal sign the fit chose) — so a parity test of
+this branch must compare topology **orientation-tolerantly**, the same posture
+[`EDGENET_FILL.md`](EDGENET_FILL.md) §6.2 takes for a free-net cap. The
+`mat_nr` (and, by read-back, `use_smooth`) *are* determinate and can be pinned
+value-sensitively.
+
+This is genuinely the last resort: it fires only when the selection is a bare
+vert cloud that no fill or dissolve could consume. A cloud of exactly two verts
+is handled far earlier by §4; a cloud of one or zero verts matches nothing and
+is a no-op (§11).
+
+---
+
+## 11. Edge cases
+
+- **Zero or one selected vert, nothing else.** No branch precondition matches
+  (§4 needs two, §10 needs more than two, the edge/face branches need edges /
+  faces). No-op — the mesh is unchanged.
+- **Exactly two verts already joined by an edge.** §4 fires but the no-duplicate
+  guarantee reuses the existing edge; the mesh gains nothing, though `edges.out`
+  still names the reused edge (§4).
+- **Three or more verts, no edges, no faces.** Falls through to the vert-cloud
+  n-gon (§10) — the minimal cloud case makes a triangle.
+- **A closed edge loop.** §6 caps it with one n-gon (edge-net fill).
+- **A single open edge chain (no free vert).** §6's edge-net prepare bridges its
+  two ends, then edge-net fill caps the closed result — contextual create fills
+  it even though bare edge-net fill would not (§6).
+- **An open chain plus one isolated vert (`totv == tote + 2`).** §5 folds the
+  free vert in with two edges, then §6 caps the closed net (a pentagon in the
+  §5 example; the branch minimum of a 3-vert chain plus the free vert closes
+  into a quad).
+- **A single selected face.** §7's dissolve finds nothing to merge and produces
+  nothing; the cascade falls through and no later branch fires — a no-op (§7).
+- **Several edge-adjacent selected faces.** §7's dissolve merges each connected
+  region into one face (see [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md)).
+- **An edge loop around existing geometry that edge-net fill cannot close.** §6
+  produces no face and falls through to §8's edgeloop fill, which caps it (§8).
+- **A branched edge selection (a vertex of selected-degree 3+).** §5's scan
+  rejects the special-case closure; §6's edge-net prepare rejects the branch
+  ([`EDGENET_PREPARE.md`](EDGENET_PREPARE.md) §3), so no bridging happens, and
+  the fill acts only on whatever cycles already close.
+
+---
+
+## 12. Equivalence and testing
+
+Contextual create is **isomorphism-comparable** against BMesh, but the axis that
+matters is *which branch fired and what it produced* — the routing. Because each
+branch delegates to an operator with its own equivalence story, the comparison
+strictness is inherited per branch:
+
+- **The two-vert edge (§4)** and the **isolated-vert closure (§5)** are
+  gate-visible on the edge set: a whole-mesh topology canonical form
+  ([`MESH_COMPARISON.md`](../MESH_COMPARISON.md)) sees the new edge(s) directly
+  (edges are unordered, so no winding axis). The `edges.out` no-duplicate
+  wrinkle needs the capturing slot, as in [`EDGENET_PREPARE.md`](EDGENET_PREPARE.md)
+  §6.1.
+- **The fill branches (§6, §8, §10)** produce faces; compare topology by
+  incidence. Winding is determinate only where the fill made it coherent with an
+  existing surface; a **free** loop or cloud cap has walk/sort-order-dependent
+  winding and must be compared **orientation-tolerantly** (§10,
+  [`EDGENET_FILL.md`](EDGENET_FILL.md) §6.2).
+- **The `mat_nr` / `use_smooth` knobs** are observable on the §6 free-net caps
+  and the §10 vert-cloud n-gon; pin them by an explicit face read-back (the
+  smooth bit has no canonical-form bridge — the same gap
+  [`EDGENET_FILL.md`](EDGENET_FILL.md) §8 notes) and/or a material-layer-aware
+  canonical form.
+- **The dissolve branch (§7)** is compared as a face merge — see
+  [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §11 (equivalence and testing).
+- **No-op cases (§11)** are comparable as "identical mesh."
+
+The load-bearing thing an A/B suite must pin is the **dispatch decision** for
+each representative selection shape — two verts → edge, closed loop → n-gon,
+vert cloud → n-gon, single face → no-op, open-chain-plus-free-vert → closure
+then fill. Getting any one branch's precondition or fall-through wrong reroutes
+a selection to the wrong sub-operator, which a whole-mesh canonical comparison
+of the post-op mesh detects directly (the wrong branch makes different
+geometry).
+
+Strong cases to cover (built on fixtures from
+`bmesh-compat-tests/src/fixtures.rs`, adding new ones as needed):
+
+- **Two verts → one edge.** `Fixture::loose_verts(2)`, `geom` = both verts;
+  assert exactly one edge added, no face. The §4 pin.
+- **Closed edge loop → one n-gon.** `Fixture::convex_edge_loop(n, r)`,
+  `geom` = the loop edges; assert one n-gon over the loop, no vert / edge
+  created. The §6 pin.
+- **Loose vert cloud → one n-gon.** `Fixture::coplanar_vert_cloud(n, r)`,
+  `geom` = the verts; assert one n-gon and `n` boundary edges created,
+  orientation-tolerant on winding, `mat_nr` value-sensitive. The §10 pin, with a
+  `mat_nr` / `use_smooth` stamp/zero contrast.
+- **Isolated vert closes a chain → fill.** `Fixture::open_chain_with_free_vert`,
+  `geom` = the 5 verts + 3 chain edges; assert the two closure edges are added
+  and the closed pentagon caps to one face. The §5 → §6 pin.
+- **Single face → no-op.** `Fixture::quad()`, `geom` = the one face; assert the
+  mesh is unchanged (dissolve found nothing to merge). The §7 fall-through /
+  §11 no-op pin.
+
+### Self-test scaffold status
+
+**Landed (self-testing against `bmesh-sys`).** The `bms_contextual_create` /
+`bms_contextual_create_faces_out` bindings (over
+`contextual_create geom=%eb mat_nr=%i use_smooth=%b`) are in place, and the
+operator's A/B scaffolds run the BMesh-side dispatch on both the oracle and the
+(stubbed) candidate side, asserting canonical equality. They pass today (both
+sides run the same FFI) and become real `loopmesh`-vs-BMesh comparisons the
+moment each `STUB` block is swapped for a `LoopMesh::contextual_create` call.
+Coverage: the two-vert edge (§4), the closed-loop fill (§6), the vert-cloud
+n-gon with a `mat_nr` / `use_smooth` stamp/zero contrast (§10), the
+isolated-vert closure (§5 → §6), and the single-face no-op (§7 / §11).
