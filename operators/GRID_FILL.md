@@ -293,9 +293,11 @@ corner outward:
   **minimal single-scaffold expansions** this guide pins (a member grown by
   exactly one vertex, §3.4 worked checks), the scaffold collapses into its
   segment's **origin-ward (lower-index) endpoint** — the one reached first when
-  walking from `grid[0][0]`. (When a member must grow by more than one vertex the
-  per-scaffold target alternates along the walk, but it remains fully determined
-  by the count-driven schedule; it is still never a function of iteration order.)
+  walking from `grid[0][0]`. (When a member must grow by **more than one** vertex
+  the per-scaffold survivor follows an alternating rule along the walk and the
+  scaffold's *position* is not the segment midpoint; **§3.4a** pins that
+  non-minimal behaviour at implementable depth, including where it currently
+  diverges from an even-subdivision implementation.)
 
 A loopmesh implementation must therefore decide each collapse survivor from the
 fixed lattice index assigned by that schedule, *not* from the order in which it
@@ -399,6 +401,135 @@ vertices remain even though the mismatched axis's scaffold collapses.
 > oracle, `LoopMesh::grid_fill` as the candidate); no `STUB` block remains in
 > either. (For the current pass/fail state of each arm, consult the operator's
 > matrix file rather than this guide.)
+
+### 3.4a Non-minimal expansion: scaffold *position*, the alternating survivor, and the surviving interior vertex
+
+§3.4's worked checks are all **minimal**: a single scaffold, a single-edge
+opposite axis, and no interior vertex that survives the fill. Two facts only
+become observable once the mismatch is **non-minimal** — a member grows by more
+than one vertex, or the opposite axis is longer than a single edge so a genuine
+interior vertex is created (§2). Both are pinned here at implementable depth, and
+both are places where a naïve "subdivide each segment evenly, collapse toward the
+origin corner" implementation quietly departs from BMesh.
+
+**(a) Scaffold vertices are placed *coincident with an endpoint*, not at the
+segment midpoint.** When the shorter member is expanded, each scaffold is inserted
+by splitting one of the member's edges — but the split places the new vertex at
+**parameter 0 along the edge**, i.e. *exactly on top of* one of that edge's two
+existing endpoints, not at its middle. A scaffold therefore adds a **duplicate of
+an existing perimeter vertex's coordinate** to the member's polyline; it does not
+add a genuinely new intermediate point. The endpoint it coincides with is the same
+endpoint it will later collapse back into (below), so the collapse is a *geometric
+no-op* — it removes a coincident duplicate, moving no geometry.
+
+This matters because the expanded member's polyline is what feeds the interior
+interpolation (§5/§6). The boundary profile a faithful implementation must hand to
+the interior solver is therefore the original member's vertices with **an endpoint
+coordinate repeated** at each scaffold slot — *not* an evenly re-subdivided
+polyline. An even-subdivision profile places the scaffold at, say, the midpoint of
+its segment, which shifts every interior vertex interpolated from that side.
+
+```
+   member [P ---- Q] expanded to 3 slots (one scaffold S):
+
+   BMesh (split at parameter 0):     even-subdivision (WRONG for parity):
+      slot 0: P                         slot 0: P
+      slot 1: S at P's position         slot 1: S at midpoint(P, Q)
+      slot 2: Q                         slot 2: Q
+```
+
+**(b) Which segment is split, and which endpoint survives.** The expansion runs in
+two phases whose *counts* are a pure function of the two members' vertex counts
+(never of iteration order):
+
+- **Double until past half.** While the member has fewer than half the target
+  slots, one pass inserts a scaffold into *every* current segment, roughly
+  doubling the count. Each pass alternates a **swap flag** that decides, per
+  scaffold, which of the segment's two endpoints the split sits on (and hence
+  which endpoint the scaffold collapses into).
+- **Even-spread the remainder.** Once the member is at least half the target, the
+  still-missing `target − current` scaffolds are distributed across the current
+  slots by an **even-distribution schedule** (a Bresenham-style spread that picks
+  evenly spaced insertion indices), continuing to toggle the swap flag per split.
+
+The swap flag alternates the survivor between a segment's **origin-ward** and
+**destination-ward** endpoint as the walk proceeds. Two consequences:
+
+- For a **single-segment** member (a 2-vertex side or rail) grown by several
+  vertices, every scaffold lands in that one segment and *chains* back onto **one**
+  endpoint — the member's first vertex. The collapsed slot profile is
+  `[m0, m0, …, m0, m1]`: all scaffolds share the first corner as the fan apex, and
+  no non-adjacent duplicate is scattered into the middle. The swap flag still
+  toggles per split, but here it has nothing to alternate *between*: after the first
+  scaffold collapses onto `m0`, every later split subdivides a **zero-length**
+  sub-segment whose two endpoints are *both* `m0`, so whichever endpoint the flag
+  selects is `m0` either way and the toggle can never place a survivor anywhere but
+  the first corner. An implementor coding the alternation literally gets the same
+  single-apex profile — the toggle is a no-op once the segment has degenerated. A consecutive-duplicate
+  dedup over each cell's corners (§7) is therefore sufficient to degenerate the
+  right cells; the "alternation" never produces an interior duplicate here.
+- For a **multi-segment** member grown by more than one vertex, the swap
+  alternation *can* land a scaffold on a segment's destination-ward (higher-index)
+  endpoint, and the even-spread schedule can select *different* segments than a
+  per-segment "one-at-a-time from the origin" rule would. So a member of 4 vertices
+  grown to 6 lands scaffolds on its **first and last** segments collapsing to the
+  **outer** corners (`[m0, m0, m1, m2, m3, m3]`), whereas an even-per-segment
+  origin-ward rule would subdivide the **middle** segments toward their origin
+  endpoints (`[m0, m1, m1, m2, m2, m3]`). These are genuinely different partitions.
+
+**(c) The surviving interior vertex.** When the opposite axis is longer than a
+single edge, the fill creates a real interior vertex (§2). It is interpolated from
+the expanded boundary profiles (§5/§6) **before** the scaffolds collapse, and it
+**survives** the collapse at its computed position — only the boundary scaffold
+vertices are removed. Because those profiles carry the repeated-endpoint
+coordinate of (a), the interior vertex lands where the *coincident-endpoint*
+profile puts it, not where an even-subdivision profile would.
+
+> **Worked check (surviving interior, 3-vertex sides, 2-vs-3 rails).** Two
+> 3-vertex opposing sides (`cols = 3`) with a **2-vertex left rail** opposing a
+> **3-vertex right rail** fill a `3 × 3` lattice: the left rail is expanded to 3
+> (one scaffold), and `grid[1][1]` is a genuine interior vertex that survives.
+> Place the frame with `grid[0][0] = (0,0,0)`, bottom side
+> `(0,0,0),(1,0,0),(2,0,0)`, top side `(0,2,0),(1,2,0),(2,2,0)`, right-rail middle
+> `(2,1,0)`. The left rail's lone scaffold `grid[0][1]` is placed **coincident with
+> the origin corner `(0,0,0)`** (parameter-0 split), and collapses back into it.
+> In `use_interp_simple` mode the interior `grid[1][1]` (at `u = v = ½`, all four
+> §6.1 weights `¼`) blends its four boundary neighbours
+> `grid[1][0] = (1,0,0)`, `grid[0][1] = (0,0,0)`, `grid[1][2] = (1,2,0)`,
+> `grid[2][1]` right-rail `(2,1,0)`:
+> `¼·((1,0,0)+(0,0,0)+(1,2,0)+(2,1,0)) = (1.0, 0.75, 0)`. An even-subdivision
+> implementation that placed the scaffold at the rail midpoint `(0,1,0)` instead
+> would blend `¼·((1,0,0)+(0,1,0)+(1,2,0)+(2,1,0)) = (1.0, 1.0, 0)` — a `0.25`
+> error in `y`. The default transform mode reads the same expanded rail and
+> diverges in the same direction (a larger `y`-offset here: BMesh `(1, 0.5, 0)` vs
+> the midpoint form's `(1, 1.0, 0)`, a `0.5` error in `y`).
+> The final topology (3 quads + 1 triangle, one surviving interior vertex) is
+> identical either way; only the interior vertex's *position* distinguishes them.
+
+**Orientation is an iteration-order artifact (the mirror caveat).** Which physical
+corner is `grid[0][0]` — and therefore which corner a single-segment fan collapses
+onto — follows the member's discovery orientation (the endpoint the edge-loop walk
+labels "first"), exactly as with the §3.3 endpoint-flip and §4.2 winding-vote. On
+a **left–right symmetric** frame the two valid orientations are mirror images, so
+two faithful implementations can place the fan apex on **mirror-opposite** corners.
+Both are correct, but a position-keyed comparison (which a reflection *relabels*,
+and which orientation-tolerance does **not** collapse) reports them as
+non-isomorphic. So a single-segment multi-scaffold fan is **not** determinately
+pinnable on a symmetric frame — the observable invariant is the collapse *profile*
+(`[m0, m0, …, m1]`, a single-apex fan of the right quad/triangle counts), not which
+mirror-corner is the apex.
+
+> **Test status.** Two non-minimal A/B arms exercise §3.4a. Both are real
+> cross-backend arms currently held `#[ignore]`d on a **diagnosed divergence**:
+> `grid_fill_unequal_railed_interior_scaffold_position_diverges`
+> (`Fixture::unequal_railed_interior_wire_ring(3, 2, 3)`) pins the surviving
+> interior vertex — topology matches but the position diverges because the loopmesh
+> side currently subdivides scaffolds at the midpoint rather than the §3.4a
+> coincident endpoint; and
+> `grid_fill_unequal_sided_2v4_multi_scaffold_mirror_ambiguous`
+> (`Fixture::unequal_sided_wire_ring(2, 4)`) exercises the single-segment
+> multi-scaffold fan and diverges only in the mirror-orientation of the apex (the
+> collapse *profile* agrees). Consult the matrix file for the live state.
 
 ---
 
