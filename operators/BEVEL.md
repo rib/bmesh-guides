@@ -2696,7 +2696,84 @@ So the single-segment junction's structure is governed by `s` (boundvert count =
 `s`, patch face iff `s ≥ 3`); the endpoint **valence** only adds unbeveled legs
 that get absorbed, never new patch corners.
 
-#### 7.6.6 Out-of-scope this subsection (deferred stubs)
+#### 7.6.6 Reflex sectors — the base sharp junction still closes
+
+A sector is **reflex** when the angular gap between its two flanking beveled
+edges, measured *through the sector's own face(s)*, exceeds 180°. The minimal
+example is a valence-3 apex with all three incident edges beveled, whose two
+narrow triangles occupy convex (`< 180°`) sectors and whose single wide quad
+sweeps the remaining `> 180°` gap: exactly **one** of the three sectors is
+reflex, and it spans one face with no absorbed unbeveled legs.
+
+The single most important fact is that **a reflex sector is filled by the same
+machinery as a convex one, even in the base (sharp, no-miter) case.** It is
+*not* skipped and the junction does *not* leave the reflex gap open. The classic
+implementation mistake is to treat a `> 180°` sector as "un-cappable" — emitting
+no boundvert there, or no cap contribution — which leaves the junction with an
+unfilled hole. BMesh closes it, and the closure is verifiable by the **Euler
+characteristic**: the sharp bevel of the reflex fixture is a closed manifold
+(`V − E + F = 2`) at *every* segment count. A dropped reflex cap shows up
+immediately as `χ = 1` (one boundary loop) rather than as a subtle positional
+drift — the sharp reflex junction is a topology test, not a geometry test.
+
+**Boundvert placement is not reflex-special.** The reflex sector still
+contributes exactly **one** boundvert (§7.6.1), placed by the same §7.6.2
+pairwise meet. Because the sector's shared face is the wide reflex face, both
+offset lines are pushed *into that face's plane*, so their crossing lands on the
+**reflex (far) side** of `v` — out along the reflex bisector, opposite the
+near/convex bisector — with no branch, reflection, or sign flip: §7.6.2 case 1
+produces the far-side point directly from the reflex face's normal. On the
+minimal fixture (apex originally at `(0, 0, 1)`, offset `0.2`) the two flanking
+edges both lean toward `+y`; their meet lands on the `−y` side, into the wide
+quad, at the ordinary `|B − v| = t / sin(θ/2)` distance for the opening angle
+`θ ≈ 70.5°` (i.e. `0.2 / sin 35.26° = 0.346`) but on the reflex-side direction.
+Oracle-verified boundvert position: `(0, −0.245, 1.245)`.
+
+**What the reflex-ness *does* change is which cap fill runs.** The boundvert
+ring is now geometrically **oblique** — the reflex boundvert sits far out on the
+opposite side from the two convex boundverts, so the ring is neither equilateral
+nor right-angled. Two consequences, split by segment count:
+
+- **`segments == 1`.** The junction is capped by the single flat n-gon patch of
+  §7.6.3, unchanged. An oblique/reflex ring is still a valid polygon; the patch
+  adopts it in disk order. Oracle: the reflex fixture's `segments = 1` sharp
+  bevel is **10 V / 16 E / 8 F** (`χ = 2`), the `s = 3` ring closed by one
+  **triangular** patch `[B₀, B₁, B₂]`. There is *no* reflex-specific work at one
+  segment.
+
+- **`segments ≥ 2`.** The cap is the [V-ADJ] vertex-mesh of §8.5 rather than a
+  flat patch, and here the reflex-ness is *decisive for which sub-path fills the
+  cap*. The closed-form **tri-corner** snap (§8.5.1–§8.5.4) qualifies only for a
+  right-angle, equal-offset, near-planar 3-corner; a reflex sector's dihedral
+  fold always fails §8.5.1's non-degeneracy clause (the corner is neither the
+  convex right-angled octant nor the near-planar 3-corner that clause requires).
+  An oblique/reflex ring therefore **falls through to the general
+  adjacency grid of §8.5.5.5** — the fullness-seeded, subdivide-once-then-
+  resample cap that assumes no symmetry. That path fills the junction with a
+  **centre vertex plus one quad per sector** (the `s`-quad pinwheel of
+  §8.5.5.5(a)); nothing about the reflex sector suppresses a spoke or a face.
+  Oracle (offset `0.2`, `segments = 2`): the reflex fixture's sharp bevel is
+  **17 V / 28 E / 13 F** (`χ = 2`), the apex cap being three boundverts + three
+  mid-chain (spoke) samples + one centre vertex, closed by three quads meeting
+  at the centre. The centre is the §8.5.5.5(b) fullness-seeded point carried
+  through the **mandatory single subdivision round** (§8.5.5.5(c)/(d), the
+  "always subdivide once, even at `segments = 2`" rule) — oracle centre
+  `(0, 0.176, 0.863)`, distinct from the raw fullness seed `≈ (0, 0.102, 0.921)`
+  precisely *because* that one relaxation round moved it. Its exact position is
+  a Tier-2 interior (§8.5.5.7); the load-bearing invariant is the **topology** —
+  centre vertex present, three cap quads, junction closed.
+
+The rule for an implementor: route any junction whose boundvert ring carries a
+reflex (`> 180°`) sector through the **general** cap fill (§7.6.3 patch at one
+segment, §8.5.5.5 general grid at two or more), never through a convex-only fast
+path that assumes every sector caps on the near side of `v` or that the ring is
+the symmetric cube corner. The reflex sector is a full participant in the ring
+and the cap; only the closed-form symmetric snap is unavailable to it. This is
+independent of the `miter_outer` parameter: `miter_outer = SHARP` (the default)
+still closes the reflex junction as described here — the miter modes of §8.9
+*reshape* that closed cap, they do not *create* the closure.
+
+#### 7.6.7 Out-of-scope this subsection (deferred stubs)
 
 The following remain deferred and are tracked as ⏸ / 📝 rows (§8); they are *not*
 required to implement the single-segment junction above:
@@ -2719,7 +2796,7 @@ required to implement the single-segment junction above:
   on this same meet-point; only the per-side offset split remains an §8 concern.)
 
 Until those land, edge bevel is pinned for the isolated single edge (§7.1–§7.5)
-and the **single-segment** multi-edge junction (§7.6.1–§7.6.5); the general
+and the **single-segment** multi-edge junction (§7.6.1–§7.6.6); the general
 multi-segment junction and profiles stay ⏸ (§8), while miters are documented in
 §8.9 (riding the [V-ADJ] fill).
 
@@ -3587,11 +3664,12 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   implementable depth: boundvert interleaving in disk order (§7.6.1), the
   pairwise offset-line meet-point (§7.6.2), the single flat patch face and
   its count delta (§7.6.3), the width-reconciliation least-squares (§7.6.4), and
-  the endpoint-valence interaction (§7.6.5). What remains deferred is the
+  the endpoint-valence interaction (§7.6.5), and the reflex-sector closure
+  (§7.6.6). What remains deferred is the
   *general* **multi-segment** junction beyond the forced cube-corner fills now
   distilled (§8.3 cutoff, §8.5 ADJ): the higher-valence / larger-`segments`
   vertex-mesh patch, profile geometry, miters, and the per-side `offset_l` /
-  `offset_r` offset split (§7.6.6) — the pieces that only appear once `segments ≥ 2` at an
+  `offset_r` offset split (§7.6.7) — the pieces that only appear once `segments ≥ 2` at an
   irregular junction or a non-sharp miter is requested.
 - **Multiple segments (`segments ≥ 2`).** Replace the flat single chamfer with a
   rounded run of faces following the profile, including the even/odd central-cap
@@ -4026,7 +4104,10 @@ longer hold at a general junction: the **unit-octant control net** (§8.5.1, onl
 right-angle equal-offset 3-way corner maps onto it) and the **closed-form sphere
 snap** (§8.5.5.3, only an orthonormal corner has a sphere of radius `offset` to
 snap onto). A general corner — valence `s ≠ 3`, unequal boundvert spacing, oblique
-(non-right-angle) edge frame — has neither. This subsection distils the fill that
+(non-right-angle) edge frame, or a **reflex** ring whose one sector sweeps
+`> 180°` (§7.6.6; its dihedral fold always fails the §8.5.1 tri-corner test, so a
+reflex valence-3 ring routes here, not to the closed-form snap) — has neither.
+This subsection distils the fill that
 covers all of them: a **finite subdivision-relaxation stencil** seeded by a
 **centre-fullness blend**, with the profile-chain boundary pinned exactly as
 before. It is the *same* coarse-net → subdivide → resample skeleton as
