@@ -5658,8 +5658,8 @@ The outer miter only engages when **both** hold: the junction has `s ≥ 3`
 beveled edges, and it has a reflex sector **past the §8.9.1 firing margin** (a
 modestly-reflex `216°` gap will not fire it — see §8.9.1). With fewer than three
 beveled edges `miter_outer` is forced to `SHARP` regardless of the parameter —
-a two-edge junction's single sector is treated as a plain meet. Record the first
-beveled edge of the reflex sector as the **miter edge** `e_miter`; it anchors the
+a two-edge junction's single sector is treated as a plain meet. The reflex
+sector's **leading beveled edge** — the `g_k` of the meet pair below — anchors the
 repositioning below.
 
 Let `B_1` be the sector's existing meet-point boundvert (§7.6.2), placed where
@@ -5670,6 +5670,14 @@ Let `B_1` be the sector's existing meet-point boundvert (§7.6.2), placed where
   *middle* of the patch; any unbeveled legs the sector absorbed (§7.6.1) attach
   to `B_2` rather than to `B_1`. The patch is a short **flat quad strip** laid
   across the corner where the sharp V-join would have come to a point.
+  `B_2` is **not** repositioned: it stays at the stored §7.6.2 meet-point while
+  the reposition (below) slides only the two *ends* `B_1` and `B_3` back along
+  their beveled edges. So the flat strip is a shallow **tent** — its two ends
+  pulled back level with the neighbouring boundverts, its apex `B_2` still at the
+  original reflex corner — rather than a chord flush between the two repositioned
+  ends. This is the sole placement difference from `ARC`, which retains the
+  meet-point only as its profile's *control* corner (§8.9.5) and adds no ring
+  vertex there.
 - **`ARC` (a rounded fill).** Add **one** new boundvert, giving the pair
   `B_1 → B_3`. `B_1` is tagged an **arc start**, and the *original* meet-point
   position is stored as the arc's **midpoint** — the stored arc midpoint of the
@@ -5688,8 +5696,8 @@ plane its neighbouring boundvert occupies, so the miter fill meets the adjacent
 strips flush:
 
 - `B_1` moves to the intersection of *(the line through the stored midpoint
-  along `e_miter`'s direction)* with *(the plane through the boundvert that
-  precedes `B_1` in the ring, whose normal is `e_miter`'s direction)*. In words:
+  along `g_k`'s direction)* with *(the plane through the boundvert that
+  precedes `B_1` in the ring, whose normal is `g_k`'s direction)*. In words:
   slide `B_1` along the reflex edge until it is level (perpendicular-to-the-edge)
   with the boundvert before the miter.
 - `B_3` moves the same way using the **other** flanking beveled edge of the
@@ -5726,6 +5734,23 @@ of the apex edges — e.g. `(0.90964, 0.94068, 0)` and `(0, 1.35435, 0)` — are
 *separate* mechanism again: they are **terminal far-end** cross-section samples,
 flattened by the §8.2.2.1 terminal plane override, not outputs of this reflex
 reposition at all.)
+
+**Worked single-face `PATCH` on the same fixture.** `PATCH` reuses the *identical*
+end reposition — its `B_1` and `B_3` land at the same `(∓0.51500, 0.27005,
+0.72995)` the `ARC` arc-ends do, because the reposition slides the two flanking
+edges' ends the same way regardless of miter mode. What differs is the middle:
+`B_2` is left at the retained meet-point `(0, -0.24495, 1.24495)` (the §7.6.2
+reflex crossing, unmoved), so the ring gains a third boundvert there. The two
+flat chord profiles are then sampled at their straight segment-midpoints
+`½(B_1 + B_2) = (∓0.25750, 0.01255, 0.98745)` — no bulge. The contrast to `ARC`
+is exact and local: `ARC` keeps `(0, -0.24495, 1.24495)` only as its profile's
+*control* corner and emits a single **pulled-in** bulge sample at `(0, 0.05673,
+0.94327)` (a fraction `√2 − 1` off the chord toward that corner, §8.9.5), adding
+no ring vertex at the corner; `PATCH` promotes the corner itself to the ring
+boundvert `B_2` and emits two **un-pulled** flat samples flanking it. Feeding
+either enlarged ring through the §8.5.5.5 general grid (§8.9.5) yields the `+1`
+(ARC) / `+2` (PATCH) boundvert deltas of §8.9.6 and the distinct `V/E/F` totals
+the §9 A/B compare reads from the oracle.
 
 **Single-face vs multi-face reflex sectors.** The `B_1 → B_3` construction above
 is complete for a **single-face** reflex sector: one whose `> 180°` gap wraps a
@@ -5810,8 +5835,8 @@ original position stored as the arc midpoint, and one new boundvert `B_3` is
 added on the far flank.
 
 **Repositioning (the inner-miter reposition step).** After all sectors are built,
-each inner arc-start `B_1` (excepting the one belonging to the outer miter edge,
-if any) and its partner `B_3` are pushed **away from the junction along their
+each inner arc-start `B_1` (excepting the one belonging to the outer miter's
+leading beveled edge, if any) and its partner `B_3` are pushed **away from the junction along their
 respective beveled edges** by `spread`:
 
 - `B_1` moves `spread` along the direction of its first beveled edge (from `v`
@@ -5856,7 +5881,16 @@ distinct from the per-edge cross-section profile of [S] (§8.6):
   ends, bulging toward (but never reaching) the stored corner. Its intermediate
   vertices are spaced evenly along the arc by a separate spacing table built only
   when a non-sharp miter is in play.
-- A **patch start** spans `B_1 → B_2 → B_3` as a flat two-segment chord.
+- A **patch start** spans `B_1 → B_2 → B_3` as a flat two-segment chord. All
+  three are ordinary **ring boundverts** — `(i, 0, 0)` slots of §8.5.2 — so the
+  patch adds one *more* ring slot than the arc (which contributes only its two
+  ends). The two chord segments `B_1 → B_2` and `B_2 → B_3` carry **straight**
+  profiles: unlike the arc, the profile exponent is not forced to a circle and no
+  bulge is applied, so each segment's interior samples are evenly spaced along the
+  straight line between its two endpoints. At `segments = 2` that is the single
+  segment-midpoint of each chord — `½(B_1 + B_2)` and `½(B_2 + B_3)` — with **no**
+  pull toward the retained corner. Contrast the arc, whose one interior sample is
+  pulled a fraction `√2 − 1` off the chord toward the stored corner (below).
 
 **Sampling the arc (the unit-square map).** The interior arc vertices are placed
 by mapping the unit circle's quarter-arc onto the `(B_1, midpoint, B_3)` frame.
@@ -5909,7 +5943,7 @@ ordinary boundvert ring: each arc start and its spread partner are **two ring
 boundverts** (the `(i, 0, 0)` slots of §8.5.2), and the arc's samples — the bulge
 vertex among them — are that slot's **profile-chain boundary samples** `(i, 0, k)`,
 exactly as any edge cross-section supplies its own chain. A patch start likewise
-contributes its two flat chord slots. So the miter introduces no second fill
+contributes its two flat chord *segments* (three ring slots `B_1`/`B_2`/`B_3`). So the miter introduces no second fill
 algorithm: it only enlarges the boundvert ring the §8.5 fill already tiles.
 
 This settles, unambiguously, **which points position the welded central apex** — the
