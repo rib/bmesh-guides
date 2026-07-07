@@ -2215,17 +2215,41 @@ the in-between edges of each kind; the counts split the sector into **three
 cases**:
 
 1. **No edges between (`g_k` and `g_(k+1)` share one face).** Both counts are
-   zero. This is the common junction sector. The single shared face supplies the
-   sector normal. Build both offset lines in that face (using the shared face's
-   normal for both perpendiculars), then intersect them.
+   zero. This is the common junction sector. The sector normal is the **cross
+   product of the two flanking beveled-edge directions at `v`** — the normal of
+   the plane those two edges span — **not** the shared face's own supporting-plane
+   normal. The shared face enters only to **fix the sign**: flip the edge-span
+   cross product if it points against the face's normal (fall back to the junction
+   vertex normal `n_v` when there is no incident face). Build both perpendiculars
+   from that edge-span normal, offset both lines, and intersect them.
+
+   The distinction is invisible for a **planar** sector — there the two flanking
+   edges lie in the face, so their cross product *is* the face normal (up to
+   sign), and the two rules coincide. It becomes load-bearing for a **non-planar**
+   single-face sector, where the shared face's own normal (its Newell / area
+   normal, which is pulled around by vertices the two flanking edges do not touch)
+   tilts away from the edge-span plane. The reflex apex of §8.9.1 is exactly this
+   case: the wide reflex face wraps a far vertex that drags its Newell normal off
+   the plane the two apex edges span, so using the face normal here **collapses
+   the meet-point toward the face's rim** instead of leaving it at the true
+   two-line crossing. Concretely, at the single-face reflex junction of §8.9.2
+   (apex `(0,0,1)`, flanking apex edges toward `(1,1,0)` and `(-1,1,0)`, the wide
+   reflex face also touching `(0,-1.5,0)`, `offset = 0.2`), the correct edge-span
+   normal places the reflex meet-point at `(0, -0.24495, 1.24495)`, whereas
+   substituting the reflex face's Newell normal drops it to `(0, -0.21381,
+   0.94655)` — a `~0.3`-unit error along the edge that then propagates through the
+   §8.9.2 arc-end reposition into every downstream miter vertex. Use the edge-span
+   cross product.
 
 2. **In-between edges, but all of them in-plane (the out-of-plane count is
    zero).** Because every in-between face is coplanar with its neighbours, the
    whole sector still lies in one plane, so it is handled **exactly like case 1**:
-   take the first flanking face's normal as the single sector normal, build both
-   offset lines in that plane, and intersect them. The only difference from case 1
-   is that this sector *does* contain unbeveled legs (they are absorbed onto the
-   sector's boundvert per §7.6.1); the placement math is identical.
+   the single sector normal is again the **edge-span cross product** of the two
+   flanking beveled edges, sign-fixed by the first flanking face's normal (not the
+   face normal used directly). Build both offset lines from it and intersect them.
+   The only difference from case 1 is that this sector *does* contain unbeveled
+   legs (they are absorbed onto the sector's boundvert per §7.6.1); the placement
+   math is identical.
 
 3. **At least one out-of-plane edge between (a non-planar sector).** The two
    flanking faces are not coplanar, so there is no single sector plane. Each
@@ -3103,6 +3127,44 @@ at the arc's 45° point in the cell — `(u, v) = (sin 45°, cos 45°) ≈ (0.70
 0.707)` — mapped through `cell_to_3d` and projected, **not** at the straight
 chord midpoint.
 
+**The terminal-far-end plane override (`mid_plane_normal` snap).** The default
+`mid_plane_normal` above — the normal of the `start–mid–end` triangle — is the
+right plane at a *junction* beveled edge, but it is **wrong at a terminal far
+end** (the un-beveled endpoint of an edge whose other end is the junction, §7.5 /
+§8.3.0.1). There the beveled edge `E` tilts up out of the terminal vertex's rim,
+so its `mid` (the on-edge foot, which sits partway up `E`) lifts the `start–mid–
+end` plane out of the rim — and the projected samples float off the surface with
+it. A terminal whose disk has **three or more edges** (one beveled edge plus two
+or more legs) therefore **replaces** `mid_plane_normal` with the normal of the
+triangle formed by the **terminal vertex `v_term` itself and the two chain
+endpoints**:
+
+```text
+   mid_plane_normal := normalize( normalize(v_term − start) × normalize(v_term − end) )
+```
+
+(anchored, as before, at `plane_point = start`). Because `v_term` and both chain
+endpoints lie in — or very near — the plane of the terminal's un-beveled legs, this
+snaps the whole far-end cross-section flat into that rim plane, so the multi-segment
+strip curves cleanly in the plane a viewer expects rather than bulging off it. Apply
+the snap only when the triangle is well-formed (`v_term`, `start`, `end` not
+collinear, and the resulting normal not parallel to `edge_dir`); otherwise keep the
+default mid-plane. This is the terminal analogue of the junction's edge-span sector
+normal (§7.6.2 case 1): both replace a face-derived plane that a non-planar corner
+tilts with a plane pinned to the corner's own frame.
+
+*Worked check (the single-face reflex fixture's terminal far ends, `offset = 0.2`,
+`segments = 2`).* At the un-beveled end `v_term = (1, 1, 0)` of a beveled apex edge,
+the two chain endpoints (`start`, `end`) slide onto the terminal's two rim legs and
+land at `(0.88761, 0.71902, 0)` and `(0.80388, 1.07845, 0)` — both at `z = 0`. The
+on-edge `mid` sits up the tilted edge at `(0.91483, 0.91483, 0.08517)`, so the
+**default** `start–mid–end` mid-plane projects the single interior sample to
+`(0.87436, 0.90540, 0.03528)` — lifted `~0.035` off the rim. Snapping
+`mid_plane_normal` to the `v_term–start–end` triangle (here `(0, 0, ±1)`, the rim
+plane) instead lands that sample flat at `(0.90964, 0.94068, 0)`, and the
+symmetric far end over the apex's third edge lands at `(0, 1.35435, 0)` — matching
+the oracle's flat-on-rim placement exactly.
+
 With this frame the whole chain is placeable: endpoints from [P], each interior
 sample `k` from its cell coordinate `(u_k, v_k)` (the [S] arc spacing, §8.3.6)
 run through `cell_to_3d` and the projection. The cutoff fill (§8.3) consumes the
@@ -3268,6 +3330,19 @@ So the §7.4 "absorbed corner, grows one side" picture **does** carry into the
 multi-segment cube terminal — but generalised: instead of absorbing 2 strip verts,
 the surviving faces absorb the full `segments + 1` through-chain. The terminal
 adds chain verts but **zero fill faces**.
+
+**The through-chain's profile plane is snapped flat to the terminal's rim
+(§8.2.2.1).** The chain verts a valence-3 (or higher) terminal contributes are
+sampled with the **terminal-far-end plane override**: the profile plane is the
+triangle through the terminal vertex and the chain's two endpoints, not the
+default `start–mid–end` mid-plane. Because the terminal endpoints and vertex sit
+in the plane of the un-beveled legs, this keeps the whole far-end cross-section
+flat in that rim plane instead of bulging off along the tilted beveled edge. This
+override fires for **every** terminal whose disk has three or more edges, and it
+is a frequent silent divergence: skipping it leaves the far-end interior samples
+lifted a fraction of `offset` off the rim (see the §8.2.2.1 worked reflex-fixture
+numbers). It is independent of what fill (if any) the terminal gets — the
+valence-3 through-strip and the valence-≥4 fan-face terminal both snap.
 
 **The higher-valence terminal (valence ≥ 4) — one fan/poly face, *not* a cutoff.**
 When a third boundvert appears (an on-edge vert on a non-adjacent leg), the ring
@@ -5626,6 +5701,31 @@ of `offset / (segments / 2)` along the edge — the outer miter only fires when
 `segments ≥ 2` (it rides the [V-ADJ] grid, §8.9.5), so the divisor is `≥ 1` and
 this fallback never divides by zero. **`spread` is not used by the outer
 miter** — its placement is fully determined by the two neighbour planes.
+
+**The reposition inherits the §7.6.2 meet-point — get that meet-point right
+first.** The reposition above is a *relative* move: it slides `B_1`/`B_3` along
+their edges starting from the stored meet-point `B_1`'s original §7.6.2
+position (the reflex sector's boundvert). So the final arc-end positions are only
+as correct as that inherited meet-point. This is the subtle failure mode worth
+calling out explicitly, because a reflex sector is a **non-planar single-face
+sector** and so is exactly where the §7.6.2 case-1 sector-normal choice bites: if
+the meet-point was built with the reflex *face's* Newell normal instead of the
+**edge-span cross product** (§7.6.2 case 1), it starts `~0.3` unit off along the
+edge, and the reposition — though itself exact — faithfully carries that error
+into `B_1`, `B_3`, the arc bulge, and every fill vertex the arc feeds. On the
+single-face reflex fixture the correct chain is: §7.6.2 (edge-span normal) places
+the reflex meet-point at `(0, -0.24495, 1.24495)`; the reposition then slides the
+`ARC` arc-start back along its apex edge until level with the preceding
+narrow-sector boundvert `(0.19480, 0.46937, 0.60908)`, landing the arc end at
+`(0.51500, 0.27005, 0.72995)` — the live oracle value. Building the meet-point
+with the face normal instead starts it at `(0, -0.21381, 0.94655)` and the same
+reposition lands the arc end short. The reposition formula in this subsection is
+**not** the thing to change to fix that divergence — the fix is upstream in §7.6.2.
+(The flat-on-rim `z = 0` boundverts a reader may notice near the *un-beveled ends*
+of the apex edges — e.g. `(0.90964, 0.94068, 0)` and `(0, 1.35435, 0)` — are a
+*separate* mechanism again: they are **terminal far-end** cross-section samples,
+flattened by the §8.2.2.1 terminal plane override, not outputs of this reflex
+reposition at all.)
 
 **Single-face vs multi-face reflex sectors.** The `B_1 → B_3` construction above
 is complete for a **single-face** reflex sector: one whose `> 180°` gap wraps a
