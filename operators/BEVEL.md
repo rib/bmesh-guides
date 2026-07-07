@@ -5546,6 +5546,70 @@ of `offset / (segments / 2)` along the edge — the outer miter only fires when
 this fallback never divides by zero. **`spread` is not used by the outer
 miter** — its placement is fully determined by the two neighbour planes.
 
+**Single-face vs multi-face reflex sectors.** The `B_1 → B_3` construction above
+is complete for a **single-face** reflex sector: one whose `> 180°` gap wraps a
+*single* incident face with **no** absorbed unbeveled legs (§7.6.1) between its
+two flanking beveled edges. That is the case where the reflex sector's two
+flanks are consecutive beveled edges in the disk (nothing between them), so the
+arc's two ends `B_1` and `B_3` are the *only* new boundverts the reflex face
+needs, and the reflex face's boundary re-stitches to that pair exactly like a
+non-miter junction sector (§7.6.3). A closed solid whose reflex apex has *exactly*
+`s` beveled edges and no others (so the wide gap is one face) is single-face; this
+is the minimal outer-miter shape.
+
+A **multi-face** reflex sector is one whose `> 180°` gap **absorbs one or more
+unbeveled legs** (§7.6.1) — the flanking beveled edges are *not* disk-adjacent,
+and the run of unbeveled legs between them belongs to two or more faces that the
+sector wraps. The `PATCH` bullet above already routes those absorbed legs to its
+middle boundvert `B_2`. The `ARC` mode has no `B_2`, so the absorbed legs cannot
+all attach to one point; instead they are **distributed along the arc's
+profile samples**. Because the outer miter always rides `segments ≥ 2`
+(§8.9.5), the arc between `B_1` and `B_3` is realised as a chain of `segments + 1`
+profile-sample vertices indexed `0 … segments`: index `0` sits at the `B_1` end,
+index `segments` at the `B_3` end, and index `segments / 2` is the arc's bulge
+midpoint (§8.9.5) — for **odd** `segments` the integer index `segments / 2` is
+the nearest *interior* sample to the bulge, not the exact 45° bulge sample (which
+falls between two samples). Walk the absorbed legs in disk order across the reflex gap and
+assign each a **profile-sample index**:
+
+- the **first half** of the legs (the ones nearer the `B_1` flank) attach at
+  sample index `0`;
+- the **second half** (nearer the `B_3` flank) attach at sample index
+  `segments`;
+- if the leg count is **odd**, the single middle leg attaches at the bulge
+  sample index `segments / 2`.
+
+Each absorbed leg's far endpoint then re-stitches to the arc profile-sample
+vertex at its assigned index rather than to a boundvert. This is the
+**corner-opening** the reflex face needs: the multi-face reflex face that used to
+close at the single meet-point now closes along a *run* of the arc's sample
+vertices (from one leg's assigned sample, through the intervening samples,
+to the next), so its rebuilt boundary threads through the arc instead of pinching
+to a point. Note the two arc-end anchors — index `0` and index `segments` — are
+**not** interior samples: they coincide with the `B_1` / `B_3` ends of the arc.
+Only a leg landing on a strictly-**interior** sample (`0 < index < segments`, i.e.
+the odd middle leg) adds an interior arc vertex, splitting the arc run into two
+spans on either side of it.
+
+> **Not yet distilled to implementable depth: the multi-face reflex face
+> rebuild.** The profile-index *assignment* rule above is faithful and complete,
+> but the downstream step that consumes it — rebuilding each incident face's
+> boundary by walking the arc's sample-vertex run between two assigned indices —
+> is only sketched here. That walk is the general multi-segment adjacency-grid
+> face rebuild (it walks the `(i, 0, k)` boundary sample vertices for `k` in the
+> assigned index range), which rides the **general** [V-ADJ] grid whose own
+> distillation is still partial (§8.5.5, non-symmetric / general-valence grids).
+> Until that grid rebuild is distilled to sample-exact depth, an implementor
+> **cannot** reproduce the multi-face reflex ARC re-stitch from this guide alone.
+> The open question to pin: given a reflex face with absorbed legs carrying
+> profile indices `i_1 ≤ i_2 ≤ …`, what is the exact rebuilt face-boundary
+> vertex sequence through the arc samples, including which sample runs are shared
+> between adjacent absorbed-leg faces and how the arc-end samples (`0`,
+> `segments`) coincide with `B_1` / `B_3`? The single-face case sidesteps this
+> entirely (no absorbed legs ⇒ no interior-sample re-stitch), which is why the
+> landed single-face path is complete without it. See
+> [FOLLOWUPS "Bevel outer-miter `[M]` multi-face reflex re-stitch"](../../bmesh-parity/FOLLOWUPS.md).
+
 ##### 8.9.3 The inner miter (non-reflex sector)
 
 The inner miter engages on every **non-reflex** sector when `miter_inner` is not
