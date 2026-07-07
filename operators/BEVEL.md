@@ -102,8 +102,8 @@ mesh, and the parity comparison ignores them (§9).
 | `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
 | `material` | int | Material index assigned to the new bevel faces; `>= 0` stamps that slot on every new face, `-1` means "inherit from an adjacent original face". | single-segment documented (§6.6) |
 | `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | documented (§8.8); realised at `segments = 1` on the landed junction meet-point |
-| `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | single-segment documented (§6.7); multi-segment ⏸ (§8) |
-| `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment ⏸ (§8) |
+| `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); miter-crossing ⏸ (§6.7.5.4) |
+| `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); miter-crossing ⏸ (§6.7.5.4) |
 | `harden_normals` | bool | Adjust the custom split-normals of the loops around the bevel so the flat bevel faces read as a hard transition while the adjacent original faces keep their shading. A shading-only effect (no topology change). | ⏸ (§8) |
 | `face_strength_mode` | enum | Tag the new / affected / all faces with a "face strength" customdata value (`NONE` / `NEW` / `AFFECTED` / `ALL`), used downstream by the weighted-normal modifier. | ⏸ (§8) |
 | `miter_outer` | enum | At a junction where beveled edges meet at a **reflex** (convex outer) angle, how to shape the corner: `SHARP` (the default V-join), `PATCH` (a small flat fill), or `ARC` (a rounded fill). Only engages at a junction with `s ≥ 3` beveled edges and a reflex sector. | 🔬 (§8.9.2) |
@@ -1642,10 +1642,12 @@ direct ring sides across exactly those unseamed edges.
 gaps of non-sharp beveled edges). The two are independent: a junction can bridge a
 seam without bridging a sharp and vice-versa.
 
-This single-segment junction bridging is the whole of the parameters' effect that
-this guide pins. The multi-segment extension — where each bridged span is a *run*
-of profile segments rather than one flat segment, and the miter / terminal cases
-the in-source logic explicitly flags as unhandled — stays an §8 stub (§6.7.5).
+This single-segment junction bridging is the base case. The **multi-segment
+extension** — where each bridged span is a *run* of profile segments rather than
+one flat segment — is distilled in §6.7.5; the **miter** and **terminal**
+crossing cases the in-source logic explicitly leaves unhandled are scoped out
+there (§6.7.5.4) as not-yet-distilled, the same way §8.9.2's multi-face reflex
+note is.
 
 > **A note on the in-crate loopmesh test target.** The loopmesh in-crate test
 > `junction_mechanism_two_bridges_full_ring_with_mark_seam_on` (in the loopmesh
@@ -1657,25 +1659,174 @@ the in-source logic explicitly flags as unhandled — stays an §8 stub (§6.7.5
 > single-direct-segment result when the loopmesh `bridge_junction_flags` is fixed
 > (the correction belongs to the loopmesh implementor, not to this guide).
 
-#### 6.7.5 Scope
+#### 6.7.5 The multi-segment extension: bridging as a run of profile segments
 
-This is the seam / sharp propagation rule for the **single-segment** bevel:
+At `segments ≥ 2` a beveled edge is no longer replaced by a single flat chamfer
+strip; it sheds a **multi-segment strip** (§8.3.0) whose cross-section is the
+`segments`-long profile chain (§8.2.2). The seam / sharp propagation carries over
+from the single-segment rule of §6.7.1–§6.7.4 with exactly **one** structural
+change — a bridged span, which at `segments = 1` was a *single* patch edge, is now
+a **run of `segments` profile-segment edges** — plus one sharp scope restriction:
+the extension fires **only at a genuine multi-edge junction**, never at a terminal
+or across a miter (§6.7.5.4). Everything else (which mechanism, the gap criterion,
+the "bridge nothing but the gap" invariant) is unchanged. This subsection makes
+the "run of segments" precise by first naming the edge classes a multi-segment
+strip / junction fill introduces, then re-stating each mechanism over them.
 
-- **Vertex bevel** and **isolated single-edge bevel** — the parameters are inert
-  (§6.7.2 / §6.7.3); the flags appear only through the unconditional §6.5-style
-  attribute inheritance (§6.7.1 item 1).
-- **Single-segment multi-edge junction** — the parameters drive the
-  contiguity-bridging of seam / sharp across the junction's bridging segments
-  (§6.7.4).
+##### 6.7.5.1 The two edge classes a multi-segment strip introduces
 
-It does **not** cover: the multi-segment regime, where each bridged span is a
-run of profile segments (the same bridging rule applies per-segment, but the
-segment set is the multi-segment §8 stub); terminal-edge and miter junctions,
-whose bridging the in-source logic itself leaves unhandled; nor the
-`harden_normals` shading-only normal adjustment, which is a separate per-loop
-normal effect (§8), not an edge-flag propagation. The bare per-edge-CD copy of
-§6.5 is the foundation this builds on — seam / sharp ride that same copy, with
-the parameter adding only the junction-bridging layer on top.
+A beveled edge `E`'s multi-segment strip (§8.3.0) and the junction fills at its
+two ends contribute new edges of two structurally distinct classes, and the flag
+rules treat them differently:
+
+- **Longitudinal (strip-length) edges.** The strip is `segments` quads sharing
+  their long edges, so it has `segments + 1` longitudinal edge-lines running the
+  length of `E` from one endpoint's cross-section to the other's — one per profile
+  index `0 … segments` (§8.3.0). The two **outer** ones (index `0` and index
+  `segments`) lie on the boundary between the strip and each of `E`'s two original
+  adjacent faces; the `segments − 1` **interior** ones (index `1 … segments−1`) run
+  along the interior of the fillet between two new strip faces. A fillet is a
+  *ruled* sweep of the profile along the edge, so each longitudinal edge-line is a
+  **single** edge spanning the whole length — the strip is subdivided only *across*
+  the cross-section, never *along* the length (there are no intermediate rungs
+  between the two endpoints).
+- **Cross-section (ring) edges.** At each endpoint, `E`'s profile chain — the
+  `segments + 1` samples `P_0 … P_segments` on that endpoint's ring, spanning the
+  patch-boundary edge on `E`'s side (§8.2.2) — is a run of **`segments`** short
+  edges `(P_0,P_1), (P_1,P_2), …, (P_(segments−1),P_segments)`. These are the
+  multi-segment generalisation of the single-segment junction's direct patch edge
+  `(B_(k−1), B_k)` (§6.7.4): at `segments = 1` the chain collapses to that one
+  edge. The chains lie on the **outermost ring** of the junction's vertex-mesh fill
+  (the patch boundary); the fill's *interior* rings that close the corner (§8.5)
+  are a third class that **never** receives a seam / sharp flag under any
+  mechanism.
+
+##### 6.7.5.2 Mechanism (1) at `segments ≥ 2`: only the two outer longitudinal edges
+
+Mechanism (1) — the unconditional §6.5-style per-edge attribute copy (§6.7.1
+item 1) — flags, for a seamed / sharp beveled edge `E`, **exactly the two outer
+longitudinal edges** of `E`'s strip (index `0` and index `segments`), because those
+are the edges the re-stitched adjacent faces rebuild along `E`'s two original
+boundaries and thus the ones that inherit `E`'s per-edge attribute block. This is
+the direct generalisation of the single-segment "two long strip-arrival edges
+inherit `E`'s flag unconditionally" (§6.7.4): the count is still **two**, one per
+adjacent face side, independent of `segments`. It holds at a junction end, at a
+terminal end, and everywhere in between — it is a property of the attribute copy,
+not of the junction fill.
+
+The **interior** longitudinal edges (index `1 … segments−1`) and every interior
+vmesh-ring edge are **never** flagged by mechanism (1): they descend from no
+original flagged edge (they are freshly minted on the fillet interior), so the
+attribute copy hands them nothing to inherit. The corner-segment contiguity
+correction of §6.7.1.1 still governs any freshly-minted cross-section edge whose
+two endpoints trace to two *different* owning edges, exactly as at `segments = 1`;
+it does not touch the longitudinal class (whose two endpoints trace to the *same*
+edge `E`, §6.7.1.1(a)).
+
+##### 6.7.5.3 Mechanism (2) at `segments ≥ 2`: bridge a gap as a profile-segment run
+
+The parameter-gated junction bridging of §6.7.4 carries over with the gap
+criterion **verbatim** and only the bridged geometry generalised:
+
+1. **The gap criterion is unchanged.** Walk the junction's beveled edges in disk
+   order; a *gap* is a maximal run of consecutive **unseamed** beveled edges
+   flanked on both sides by a seamed beveled edge (§6.7.4 step 2). The run length is
+   counted in **beveled edges** (unbeveled legs interspersed at the junction are not
+   counted toward the gap length). A junction with all beveled edges seamed, none
+   seamed, or only one seamed has no gap and bridges nothing — identical to
+   `segments = 1`.
+2. **Each bridged span is now the outermost-ring profile chain, all `segments`
+   edges.** Where §6.7.4 flagged the *single* direct patch edge spanning each gap
+   beveled edge, the multi-segment rule flags **every one of the `segments`
+   cross-section edges** of that beveled edge's outermost-ring profile chain
+   (§6.7.5.1) — the whole run `(P_0,P_1) … (P_(segments−1),P_segments)` rides the
+   flag together, not just one edge of it. The bridge for a length-`m` gap is then
+   the contiguous chain of `m · segments` outermost-ring edges running across the
+   `m` gap beveled edges, the short arc directly across the gap (never the long way
+   round the ring, §6.7.4).
+3. **Only the outermost ring is touched.** The bridging walks the patch boundary
+   (ring index `0`) and no deeper; the interior vmesh rings that fill the corner
+   (§8.5) are never flagged. So even a large-`segments` junction fill with many
+   interior edges receives the seam only along its boundary profile chains.
+
+A seamed beveled edge's **own** cross-section chain is *not* flagged by mechanism
+(2) (only *gap* — i.e. unseamed — beveled edges' chains are), exactly as at
+`segments = 1` the seamed edges' own patch sides stayed unflagged (§6.7.4). The
+seam stays continuous around the ring because each seamed edge's two outer
+longitudinal edges (mechanism (1), §6.7.5.2) meet the neighbouring bridged chains
+at the shared boundverts.
+
+**Worked shape — the decorated cube corner at `segments = 2`.** Bevel the three
+edges of cube vertex `v0` (`g_0 = e04`, `g_1 = e03`, `g_2 = e01` in disk order),
+`segments = 2`, `vmesh_method = ADJ`, `offset = 0.25`, with `e01` and `e04` seamed
+and `e03` the unseamed gap edge between them. Under `mark_seam`:
+
+- Mechanism (1) flags the two outer longitudinal edges of each seamed strip
+  (`e01` and `e04`) — four longitudinal edges total, unconditional.
+- Mechanism (2) bridges the length-1 `e03` gap: the outermost-ring profile chain
+  spanning `e03` is a run of **two** cross-section edges (`segments = 2`), and
+  **both** are seamed — a two-edge bridge, versus the single-edge bridge of
+  §6.7.4's `segments = 1` worked example.
+- No interior fillet edge (longitudinal interior or interior vmesh ring) is
+  seamed. `mark_seam` OFF flags neither the two-edge bridge nor anything else, so
+  ON differs from OFF by exactly the two-edge gap chain — the non-vacuity contrast
+  the §9 / §6.7.5 A/B scaffold pins.
+
+`mark_sharp` runs the identical rule on the smooth bit.
+
+##### 6.7.5.4 The terminal far end and miter crossings — not distilled
+
+Two multi-segment sub-cases the mechanism (2) extension **does not** cover, and
+which this guide scopes out rather than distilling (the same treatment as the
+§8.9.2 multi-face reflex note):
+
+- **Terminal far ends.** At a terminal — an endpoint where only **one** beveled
+  edge arrives (§8.3.0.1) — mechanism (2) is inert, exactly as for the isolated
+  single edge at `segments = 1` (§6.7.3): its "two or more beveled edges meet"
+  precondition fails. At a valence-3 terminal there is no junction fill face at
+  all — the terminal resolves to exactly two boundverts and the through-strip is
+  simply capped by its own profile chain (the single fan/poly fill face appears
+  only at valence ≥ 4, §8.3.0.1) — so there is no patch for the extension to walk.
+  So at a valence-3 terminal only **mechanism (1)** applies — the
+  through-strip's two outer longitudinal edges (§6.7.5.2) carry `E`'s flag, and
+  the mirrored far-end cross-section chain (§8.3.0.1) is **not** bridged. The seam
+  therefore runs along the two outer longitudinal edges of the through-strip and
+  continues onto whatever the surviving absorbing faces provide, but no far-end
+  cross-section edge is added to the seam. This is the faithful multi-segment lift
+  of §6.7.3 and *is* implementable; what is **not** distilled is any hypothetical
+  bridging that would carry a seam *across* a terminal from one side of the disk to
+  another — the in-source logic does not attempt it, and neither does this guide.
+- **Miter crossings.** How a seam crosses a **reshaped miter corner** (the
+  `SHARP` / `PATCH` / `ARC` outer/inner miters of §8.9) is **not distilled**. The
+  in-source flag-extension explicitly does not handle miters: a miter adds and
+  repositions boundverts and reshapes the outermost ring (§8.9.2 / §8.9.6), so the
+  sector-to-beveled-edge correspondence the gap walk relies on no longer holds, and
+  the extension is not run in that configuration. Treat miter-crossing seam / sharp
+  propagation as an **open gap**, to be distilled only alongside a deeper reading of
+  the reshaped-ring geometry — mirroring the §8.9.2 multi-face reflex scope-out. An
+  implementor targeting §6.7.5 should implement the junction-run bridging
+  (§6.7.5.3) and the terminal inheritance (§6.7.5.2) and leave miter-crossing
+  bridging unimplemented behind the same boundary BMesh does.
+
+##### 6.7.5.5 Scope
+
+Combining §6.7.1–§6.7.5, the seam / sharp propagation this guide pins is:
+
+- **Vertex bevel** and **isolated single-edge / terminal bevel** — the parameters
+  are inert (§6.7.2 / §6.7.3 / §6.7.5.4); the flags appear only through the
+  unconditional §6.5-style attribute inheritance (§6.7.1 item 1 / §6.7.5.2).
+- **Multi-edge junction, single segment** — the parameters bridge the flag across
+  each unseamed-gap beveled edge's single direct patch edge (§6.7.4).
+- **Multi-edge junction, `segments ≥ 2`** — the same bridging, with each bridged
+  span the outermost-ring profile chain of `segments` edges and only the outermost
+  ring touched (§6.7.5.3).
+
+It does **not** cover: **miter-crossing** seam / sharp bridging (§6.7.5.4, an open
+gap); nor the `harden_normals` shading-only normal adjustment, which is a separate
+per-loop normal effect (§8.10), not an edge-flag propagation. The bare per-edge-CD
+copy of §6.5 is the foundation all of this builds on — seam / sharp ride that same
+copy, with the parameter adding only the junction-bridging layer (single- or
+multi-segment) on top.
 
 ---
 
@@ -3037,7 +3188,10 @@ sub-stages, in dependency order, are:
   §8.7.**
 - **[F] Multi-segment `mark_seam` / `mark_sharp`** — the §6.7 flag propagation
   extended so each bridged span becomes a *run* of profile-segment edges across
-  the [V-\*] fill and the [M] miter junctions.
+  the [V-\*] fill. **Distilled in §6.7.5** (the two strip edge classes, mechanism
+  (1) on the two outer longitudinal edges, and mechanism (2)'s outermost-ring gap
+  bridging over the profile chain); the **[M] miter-crossing** case is scoped out
+  there as not-yet-distilled (§6.7.5.4).
 
 These seven named sub-stages ([P], [S], [V-ADJ]/[V-CUT], [M], [L], [W], [F])
 are exactly the facets of the patch machine. The §8 stub list below is a
@@ -3067,7 +3221,9 @@ boundvert slide that is likewise realised at `segments = 1` on the landed
 junction meet-point). The larger-`segments` cube corner and the **general
 non-symmetric / general-valence [V-ADJ] relaxation grid** are now distilled too
 (§8.5.5.1–§8.5.5.5; pipe / square profile variants excepted). The remaining
-sub-stages — [M], [F] — stay forward stubs in the bullet list (§8.4).
+patch-machine sub-stage [M] stays a forward stub in the bullet list (§8.4); [F]
+multi-segment flag propagation is now distilled in §6.7.5 (its miter-crossing
+sub-case excepted, §6.7.5.4).
 
 ### 8.2 [P] Multi-segment boundvert placement
 
@@ -3957,10 +4113,12 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   unconditional §6.5-style attribute copy onto the new edges (so the parameters
   are inert for vertex bevel and isolated single-edge bevel, §6.7.2 / §6.7.3),
   and `mark_seam` / `mark_sharp` add the contiguity-bridging of the flag across
-  a multi-edge junction's bridging segments (§6.7.4). What remains an §8 stub is
-  the **multi-segment** extension (per-profile-segment bridging) and the
-  terminal-edge / miter junction bridging the in-source logic itself leaves
-  unhandled (§6.7.5).
+  a multi-edge junction's bridging segments (§6.7.4). The **multi-segment**
+  extension — each bridged span a run of `segments` outermost-ring profile-chain
+  edges, with mechanism (1) still on the two outer longitudinal edges and the
+  terminal far end inert — is now **documented in §6.7.5**. What remains an §8-style
+  open gap is only the **miter-crossing** bridging the in-source logic itself
+  leaves unhandled (§6.7.5.4).
 - **`harden_normals` / `face_strength_mode`.** Shading-only: adjust split-normals
   and tag a per-face strength value for the weighted-normal modifier. **Now
   documented to implementable depth in §8.10**: the shared new-face-kind taxonomy
@@ -6834,25 +6992,24 @@ piece. Until that read-back lands, the `material` row stays 📝 (guide complete
 scaffold blocked on the read-back FFI, not on the operator binding).
 
 **Seam / sharp read-back for the `mark_seam` / `mark_sharp` scaffold (§6.7 /
-§9).** Both flags are already part of the `bms_bevel` signature (the two bool
-slots between `loop_slide` and `harden_normals`), so *driving* a seam / sharp
-bevel needs no new binding. *Verifying* it does: the seam/sharp-aware canonical
-compare must read each edge's seam (`BM_ELEM_SEAM`) and sharp (cleared
+§6.7.5 / §9).** Both flags are already part of the `bms_bevel` signature (the two
+bool slots between `loop_slide` and `harden_normals`), so *driving* a seam / sharp
+bevel needs no new binding. *Verifying* it once needed one: the seam/sharp-aware
+canonical compare must read each edge's seam (`BM_ELEM_SEAM`) and sharp (cleared
 `BM_ELEM_SMOOTH`) header bits back, and on the BMesh side these live in the
-per-edge **`hflag` header field**, not a customdata layer — so the layer-keyed canonical
-read-back (which looks layers up by name) cannot see them. A single-element
-hflag getter exists, but mapping a *post-bevel snapshot edge* back to its
-element pointer (to call the per-element getter) is not possible through the
-existing snapshot surface — the snapshot returns edges as vertex-index pairs,
-and there is no snapshot-ordered edge-pointer table or index→pointer getter. So
-a seam/sharp scaffold needs a **bulk per-edge `hflag` read-back** that returns
-one `hflag` value per edge in the same `BM_ITER_MESH(BM_EDGES_OF_MESH)` order
-the topology snapshot uses (the exact analogue of the bulk per-face `mat_nr`
-read-back the `material` scaffold needed), so the canonical form can fold the
-seam / smooth bits in as per-edge boolean layers and line the two sides up.
-Until that bulk edge-hflag read-back lands, the `mark_seam` / `mark_sharp` row
-stays 📝 (guide complete, scaffold blocked on the read-back FFI, not on the
-operator binding).
+per-edge **`hflag` header field**, not a customdata layer. That gap is now
+**closed**: a bulk per-edge `hflag` read-back returns one `hflag` value per edge
+in the same `BM_ITER_MESH(BM_EDGES_OF_MESH)` order the topology snapshot uses (the
+analogue of the bulk per-face `mat_nr` read-back), and the canonical form folds
+the seam / smooth bits in as per-edge boolean layers keyed `seam` / `sharp` so the
+two sides line up. On the strength of that read-back the seam / sharp scaffolds are
+live: the single-segment junction bridging pin (§6.7.4), the vertex-bevel
+inertness pin (§6.7.2), and now the **multi-segment junction-run bridging** pin
+(§6.7.5) — a `segments = 2` 3-edge cube-corner junction with two seamed edges
+flanking an unseamed gap edge, whose seam bridges across the gap as a *two-edge*
+outermost-ring profile-chain run, contrasted ON-vs-OFF for non-vacuity. The
+multi-segment scaffold is a self-test today (both sides run `bms_bevel`) pending
+the loopmesh `segments ≥ 2` + `mark_seam` path.
 
 **Weight-honouring invocation for the per-element bevel weights scaffold (§8.7 /
 §9).** Unlike `material` and `mark_seam` (where *driving* the bevel needs no new
