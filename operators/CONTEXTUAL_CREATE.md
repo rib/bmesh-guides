@@ -459,4 +459,8 @@ sides run the same FFI) and become real `loopmesh`-vs-BMesh comparisons the
 moment each `STUB` block is swapped for a `LoopMesh::contextual_create` call.
 Coverage: the two-vert edge (§4), the closed-loop fill (§6), the vert-cloud
 n-gon with a `mat_nr` / `use_smooth` stamp/zero contrast (§10), the
-isolated-vert closure (§5 → §6), and the single-face no-op (§7 / §11).
+isolated-vert closure (§5 → §6), the single-face no-op (§7 / §11), and the §11
+edge cases — an empty selection and a single vert (no branch matches → no-op),
+an already-edged pair (§4's no-double reuses the edge, mesh unchanged), and a
+branched edge selection (edge-net prepare's §3 branch guard blocks any bridge
+and no cycle already closes → no fill).
