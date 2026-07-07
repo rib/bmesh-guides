@@ -581,11 +581,39 @@ a curved interior, not a flat bilinear sheet.
 > simple-mode result of §6 (`z = 0.6`), which is what makes the saddle frame a
 > valid discriminator for the `use_interp_simple` axis (§9).
 
-Interior **vertex attributes** (custom-data on the vertex domain), when present,
-are interpolated by the same bilinear boundary weights described in §6 — i.e.
-each interior vertex's attributes are a weighted blend of the four boundary
-vertices in its row and column. The face/loop attribute interpolation for the new
-quads is covered in §7.
+Interior **vertex attributes** (custom-data on the vertex domain — vertex
+colours, shape-key-adjacent vertex layers, and the like), when present, are
+interpolated by the **four-boundary reciprocal-distance weights of §6.1** — the
+same weights the `use_interp_simple` position blend uses. Concretely, an interior
+`grid[x][y]`'s attributes are the weighted blend
+
+```
+w = grid_weights(u, v);   // the §6.1 reciprocal-distance partition of unity
+grid[x][y].attrs =   w.bottom * grid[x][0].attrs        // bottom boundary vert
+                   + w.left   * grid[0][y].attrs        // left boundary vert
+                   + w.top    * grid[x][rows-1].attrs   // top boundary vert
+                   + w.right  * grid[cols-1][y].attrs;  // right boundary vert
+```
+
+with `u = x/(cols−1)`, `v = y/(rows−1)` exactly as in §6.1. The four sources are
+the boundary vertices sharing this interior vertex's column (`grid[x][0]`,
+`grid[x][rows-1]`) and row (`grid[0][y]`, `grid[cols-1][y]`).
+
+**This weighting is independent of `use_interp_simple`.** The flag chooses how the
+interior *position* is placed (§5 transform blend when clear, §6.1 reciprocal
+blend when set), but the interior *vertex-CD* blend **always** uses the §6.1
+reciprocal-distance weights — even in the default mode where the position came
+from the §5 transform construction. Position and vertex-CD therefore share one
+weighting only in simple mode; in default mode the position follows §5 while the
+vertex-CD still follows §6.1. A faithful implementation must not reuse a
+linear "side-weighting" of the form `(½(1−v), ½v, ½(1−u), ½u)` here: that
+matches the reciprocal-distance form only at a *centered* interior vertex
+(`u = v = ½`, where both collapse to `¼` each) and diverges for any off-center
+interior vertex (see the §6.1 off-center worked check — e.g. at `u = ⅓, v = ½`
+the reciprocal-distance bottom weight is `2/8.5 ≈ 0.235` while the linear form
+gives `¼`).
+
+The face/loop attribute interpolation for the new quads is covered in §7.
 
 ---
 
@@ -632,6 +660,18 @@ A side's weight grows as the vertex approaches it (small `v` ⇒ large
 `w_bottom`), which is what makes the blend track the boundary smoothly. Because
 each term is positive and the four are normalised, the result is the convex
 combination promised above.
+
+**These same four weights also drive the interior vertex-CD blend (§5.3), in
+*both* interpolation modes.** They serve two roles: (1) the interior *position*
+blend, but only when `use_interp_simple` is set — in the default mode the
+position comes from the §5 transform construction instead; and (2) the interior
+*vertex custom-data* blend (§5.3), **unconditionally** — vertex-CD is weighted by
+this reciprocal-distance partition of unity regardless of `use_interp_simple`.
+The single weight formula above is therefore the source of truth for both the
+simple-mode interior position and *all* interior vertex-CD; only the default-mode
+interior position departs from it (to §5). The loop/face attribute interpolation
+of §7 is a related but distinct construction (it interpolates per-corner loop
+data along the row or column, or over the four boundary corners when both apply).
 
 > **Geometric origin (optional reading).** These are the mean-value (generalised
 > barycentric) coordinates of the point `(u, v)` inside the diamond quad with
