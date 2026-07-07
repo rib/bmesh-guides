@@ -2340,8 +2340,28 @@ the sector**:
   `[0, π]` and replace it by `2π −` that angle when the cross product of its two
   directions points *against* the face normal (`cross(d1, d2)·n < 0`, and likewise
   for `cross(d1, dp)·n`), so reflex wedges are measured correctly. The point is
-  in-wedge when the `d1→dp` sweep does not exceed the `d1→d2` sweep (within an
-  angular epsilon). That projected point becomes `B_k`.
+  in-wedge when the `d1→dp` sweep overshoots the `d1→d2` sweep **by strictly less
+  than the angular tolerance `EPS_ANG = 2°` (≈ 0.0349 rad)** — i.e. accept when
+
+  ```text
+     wedge_sweep(d1→d2) − drop_sweep(d1→dp) > −EPS_ANG      // EPS_ANG = 2°
+  ```
+
+  That `2°` is **not** a numerical round-off guard; it is a genuine geometric
+  slack, and its exact magnitude is load-bearing. At `2°` it is wide enough to
+  **admit a first face whose drop overshoots its own wedge by a degree or so**,
+  which is precisely what a *marginal* case-3 sector produces: when the two
+  flanking offset lines both hug the sector's lone in-between silhouette edge, the
+  provisional midpoint sits right on the shared wedge boundary, and the first
+  face's drop sweeps only ~1–1.5° past its wedge (see the two-petal worked example
+  below, where `F1` overshoots `≈ 1.3°` and BMesh **accepts** it). Implementing
+  this test with a *tight* epsilon (e.g. `1e-4 rad`) is a real parity bug: it
+  wrongly **rejects** that marginally-overshooting first face and advances the
+  walk to the next forward face, landing the boundvert on the wrong drop. The same
+  `2°` must simultaneously **reject** an *egregiously* out-of-wedge first face
+  (the three-petal example below, where `F1` overshoots `≈ 47°`). One tolerance
+  covers both petal counts — do not special-case by petal count. That projected
+  point becomes `B_k`.
 - When an in-between edge has been flagged as the **in-plane reference** for a
   `loop_slide` placement (§8.8), skip any candidate face that is **coplanar with
   that reference edge's forward face** — i.e. whose normal is parallel or
@@ -2355,6 +2375,134 @@ If no face projection lands in-wedge, the provisional midpoint stands. This drop
 keeps the patch on the existing surface instead of floating off it, and it is the
 junction analogue of the §4.1 / §7.3.1 overshoot guard — but note it operates on
 the **two-line midpoint**, never on a global least-squares solution.
+
+##### Worked example: the 2° tolerance decides *both* a two-petal and a three-petal sector
+
+The `2°` in-wedge tolerance is what lets a **single** acceptance rule reproduce
+BMesh across petal counts. The number of candidate faces the walk can test is
+exactly `1 + (#in-between edges)`: the walk starts at `g_k`'s own forward face and
+adds one face per in-between edge. So a **two-petal** case-3 sector (one
+out-of-plane in-between edge) offers **two** candidate faces, and a **three-petal**
+sector (two out-of-plane in-between edges) offers **three**. The two petal counts
+put the *first* face's drop at opposite ends of the overshoot scale, and the same
+`2°` slack must get both right:
+
+- In a **two-petal** sector both flanking offset lines hug the sector's lone
+  in-between silhouette edge, so the provisional midpoint sits right on the
+  *shared boundary* between the first two candidate wedges. The first face's drop
+  therefore sweeps only **a degree or so past** its own wedge — a marginal
+  overshoot the `2°` slack **absorbs**, so `F1` is **accepted**. This is the case
+  a too-tight epsilon breaks: with a `1e-4 rad` threshold the ~1.3° overshoot
+  reads as out-of-wedge, `F1` is wrongly rejected, and the walk lands the
+  boundvert on `F2`'s drop instead.
+
+- In a **three-petal** sector the two in-between edges push the midpoint deep into
+  the sector interior (near the middle petal), so the first face's drop sweeps
+  **tens of degrees past** its wedge — an egregious overshoot the `2°` slack
+  cannot absorb, so `F1` is **rejected** and the walk advances to `F2`. Here the
+  accept-first-without-testing error grows to roughly the offset itself: getting
+  the rejection wrong shifts the boundvert by ~the offset along the surface
+  normal, and — because the wrong and right drops land near the same in-plane
+  `(x, y)` — the error shows up almost entirely as a spurious lift in the
+  out-of-plane coordinate.
+
+Both examples below run on the same fixture: an irregular four-spoke apex fan at
+the origin `v`, its four spokes running to `(2, 0, 0.5)`, `(0.5, 2, 0)`,
+`(-2, 0.3, 0.6)`, `(-0.5, -2, 0)` (two of them lifted, so every petal is
+non-planar and every spoke is a silhouette edge), closed by four quad petals at
+`offset = 0.3`, `segments = 1`. Label the four forward petal faces `A`, `B`, `C`,
+`D` (the face just CCW-forward of spokes 1, 2, 3, 4 respectively); their
+`v`-anchored plane normals are
+
+```text
+   A ≈ (-0.140, +0.140, 0.980)     C ≈ (+0.154, -0.154, 0.976)
+   B ≈ (+0.140, +0.140, 0.980)     D ≈ (-0.110, -0.110, 0.988)
+```
+
+###### Two-petal: the marginal accept the `2°` slack must let through
+
+Bevel two **opposite** spokes, `{0,1}` and `{0,3}`. The sector running from spoke
+3 to spoke 1 (CCW) wraps the single un-beveled silhouette spoke 4 — a two-petal
+case-3 sector with candidate faces `C` (spoke 3's forward face) then `D` (spoke
+4's forward face). Its two case-3 offset lines come out skew; their
+closest-points midpoint is
+
+```text
+   P_mid ≈ (-0.0706, -0.2961, +0.0001)
+```
+
+The face-drop walk tests `C` first:
+
+| Face | dropped point | `d1→d2` wedge | `d1→dp` sweep | overshoot | verdict |
+|---|---|---|---|---|---|
+| `C` | `(-0.07593, -0.29070, -0.03391)` | 84.7° | 86.0° | **+1.30°** | **accepted** — overshoot ≤ 2° slack |
+| `D` | `(-0.06613, -0.29164, -0.03975)` | 103.6° | 7.7° | −95.9° | (not reached) |
+
+`C`'s drop `(-0.07593, -0.29070, -0.03391)` is the boundvert `B_k`. Note that `C`
+does **not** land strictly inside its wedge — its drop sweeps `86.0°`, `1.30°`
+past the `84.7°` wedge — yet BMesh accepts it because the overshoot is within the
+`2°` tolerance. An implementation with a tight epsilon rejects `C`, advances to
+`D`, and lands the boundvert at `D`'s drop `(-0.06613, -0.29164, -0.03975)`
+instead — a small `≈ 0.011`-unit error that is **in-plane-dominated**: the
+displacement `C − D ≈ (−0.0098, +0.0009, +0.0058)` moves ≈ 0.0098 within the
+`(x, y)` plane against only ≈ 0.0058 in `z`, and decomposed along the forward
+face normal `C ≈ (0.154, −0.154, 0.976)` it is ≈ 0.0107 in-plane versus only
+≈ 0.004 out-of-plane. This marginal accept is invisible on a
+planar sector and only appears once the sector is non-planar, which is why it went
+unnoticed until an irregular junction exercised it. The complementary sector
+(spoke 1 → spoke 3, wrapping spoke 2) is the mirror of this one: its `F1` overshoots
+`≈ 1.17°` and is likewise accepted, landing `(0.07496, 0.29166, -0.03096)`.
+
+###### Three-petal: the egregious reject the same `2°` slack must still make
+
+Now bevel two **adjacent** spokes, `{0,1}` and `{0,2}` — the pair flanking the
+first petal (face `A`). That pair's own petal is a single-face case-1 sector; the
+**complementary** sector runs from spoke 2 to spoke 1 (CCW) and wraps the other
+three petals, with **two** out-of-plane in-between edges (the un-beveled
+silhouette spokes 3 and 4), so it is a three-petal case-3 sector. Build its two
+offset lines by the case-3 rule (each line's normal is the cross of its flanking
+beveled edge with the adjacent in-between edge, sign-fixed by the petal between
+them). They come out skew; their closest-points midpoint is
+
+```text
+   P_mid ≈ (-0.3501, -0.2948, +0.0108)
+```
+
+The face-drop walk visits `B` (spoke 2's forward face), then `C` (spoke 3's),
+then `D` (spoke 4's). Only the first two are reached before an acceptance:
+
+| Face | dropped point | `d1→d2` wedge | `d1→dp` sweep | overshoot | verdict |
+|---|---|---|---|---|---|
+| `B` | `(-0.3390, -0.2836, +0.0889)` | 95.3° | 142.5° | **+47.2°** | **rejected** — overshoot ≫ 2° slack |
+| `C` | `(-0.3504, -0.2945, +0.0088)` | 84.7° | 50.2° | −34.5° | **accepted** — in-wedge |
+
+The accepted drop `(-0.3504, -0.2945, +0.0088)` is the boundvert `B_k`. `B`'s drop
+is a perfectly good *projection* — it sits on `B`'s `v`-anchored plane — but its
+direction from `v` sweeps `142.5°`, `47.2°` past the `95.3°` wedge `B` occupies,
+far beyond the `2°` slack, so it lies on the far side of the fan and is discarded.
+The correct boundvert lifts only `+0.0088` off the base plane; taking `B`'s
+projection instead would lift it `+0.0889` — an error of `≈ 0.08` in the
+out-of-plane coordinate at `offset = 0.3`, with the in-plane `(x, y)` barely moved
+(`B` and `C`'s drops agree there to `~0.01`).
+
+Reading the two tables together fixes the tolerance. The two-petal `F1`
+(`+1.30°` over) and the three-petal `F1` (`+47.2°` over) sit on opposite sides of
+the `2°` threshold, so **any** tolerance in the open interval `(1.30°, 47.2°)`
+reproduces BMesh on this fixture; BMesh's actual value is `2°`. A threshold at or
+below `~1.3°` (such as `1e-4 rad`) wrongly rejects the two-petal marginal accept
+and regresses it; a threshold above `~47°` would wrongly accept the three-petal
+egregious overshoot. The in-wedge test is therefore neither a strict
+inside/outside test nor a free-floating "nearest face" pick — it is a
+**bounded-overshoot** first-in-walk accept with a fixed `2°` angular budget.
+
+An implementation that accepts the first face's projection **without** the
+in-wedge test — or that computes the wedge bounds from the wrong pair of edges, or
+that uses too tight a tolerance — lands the boundvert on the wrong drop. The
+in-wedge test is therefore not a corner-case guard: on the three-petal sector it
+must *reject* a boundvert whose correct forward face is not the first in the walk
+(a `≈ 0.08` error if it fires wrong), and on the two-petal sector it must *not*
+reject a first face that only marginally overshoots (a `≈ 0.011` error if it fires
+wrong). The `2°` budget is exactly what threads both.
 
 ##### Parallel and anti-parallel special cases
 
