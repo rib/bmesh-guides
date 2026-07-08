@@ -3729,29 +3729,84 @@ At `segments = 2` that is a 4-gon `[start, peak, end, leg]` split by the diagona
 leg)`. (A custom profile that leaves the leg vert coplanar with the chain may keep
 the fan as a single un-fanned n-gon; the default profile fans.)
 
-**Vmesh-independence — pinned by oracle.** The terminal builder never routes
-through the cutoff (§8.3) or adjacency-grid (§8.5) machinery; those apply **only**
-at a multi-beveled-edge junction. This is observable: beveling all six top-apex
-spokes of a hexagonal bipyramid (see below) at `segments = 2` produces **the same
-six terminal fans vert-for-vert and face-for-face under both `CUTOFF` and `ADJ`** —
-the only difference between the two whole-mesh results is the *apex junction* fill
-(cutoff cut-faces + hexagonal bottom face vs. one adjacency centre vertex). An
-implementation must gate the fan builder on "terminal (one beveled edge)", not on
-`vmesh_method`.
+**Vmesh-independence — pinned by oracle (the terminal peak does *not* depend on
+`vmesh_method`).** The terminal builder never routes through the cutoff (§8.3) or
+adjacency-grid (§8.5) machinery; those apply **only** at a multi-beveled-edge
+junction. This is directly observable on the hexagonal-bipyramid apex (see below):
+beveling all six top-apex spokes at `offset = 0.25`, `segments = 2`, the six rim
+**terminal fans come out vert-for-vert identical under `CUTOFF` and `ADJ`** — every
+flank, peak, and leg vert around each rim vertex lands at the same position on both
+paths. (The apex **junction** fill, by contrast, genuinely differs between the two
+methods: `CUTOFF` mints an extra ring of apex-region interior verts that `ADJ` never
+builds, so the *whole-mesh* counts diverge — `ADJ` yields `38 V / 78 E / 42 F`,
+`CUTOFF` yields `43 V / 84 E / 43 F`. The two methods coincide on the terminals, not
+on the junction — see the diagnostic below.) In particular **the interior peak of
+each terminal fan is at one single position regardless of `vmesh_method`**: for
+`P = (1, 0, 0)` that position is `(0.921721, 0, 0)`, flat in the rim plane
+(`z = 0`), under both `CUTOFF` and `ADJ`.
+
+A note on scope: the two methods coincide **only on the terminal fans**, not on the
+apex junction. Even at this fully-surrounded valence-6 apex the cutoff fill builds a
+different interior than the adjacency grid (the extra apex-region ring counted
+above), exactly as it does at the open cube corner of §8.3.5 — do **not** expect
+`CUTOFF` and `ADJ` to agree on a *junction* fill. What is universal, and what this
+subsection pins, is narrower: **the terminal fan is method-independent**. An
+implementation must gate the fan builder on "terminal (one beveled edge)", never on
+`vmesh_method`, and must place the terminal peak identically on both paths.
+
+**Terminal peak vs. CUTOFF junction ring (a diagnostic for implementers).** Because
+the terminal peak is method-independent, there is exactly one correct terminal peak
+— `(0.921721, 0, 0)`, in the rim plane — and a `CUTOFF` code path that computes a
+*different* terminal peak than its `ADJ` path is buggy. Keep that peak distinct from
+the `CUTOFF` **junction** interior verts, which legitimately differ from `ADJ`: on
+this apex the cutoff fill mints an apex-region ring at `r ≈ 0.39609`, `z ≈ 0.40761`
+(six verts, one per sector) that the adjacency grid never builds. Those are
+junction-fill verts lifted toward the apex; their non-zero `z` is expected and is
+*not* a terminal peak. A prior un-ignore attempt of the `CUTOFF` arm diverged from
+the oracle precisely in that cutoff junction ring (an under-placed `xy`-radius and
+`z` height on those apex-region verts), **not** in the terminal peak — so do not
+mistake a junction-fill divergence for a terminal-peak bug, and vice versa. The two
+loci must not be conflated: the terminal peak is a through-chain profile sample
+(§8.2.2.1) placed in the rim plane (`z = 0`), owning no cutoff height, cutoff scale
+factor, or down-direction; the apex-region ring is the ordinary cutoff-interior fill
+(§8.3.3), which is defined *only* for the junction. An implementation must place the
+terminal peak identically on both `CUTOFF` and `ADJ` (as the oracle does — the fan
+builder never routes a terminal through the cutoff-interior slide), and build the
+cutoff junction ring only for the junction, never for a terminal fan vert.
 
 **Worked oracle (hexagonal bipyramid, all six top-apex spokes, `offset = 0.25`,
 `segments = 2`).** Each rim vertex is a valence-4 terminal: its beveled edge `E` is
 the spoke to the top apex `(0, 0, 1)`; its two `E`-adjacent legs are the two rim
 edges; its one non-adjacent leg is the spoke to the *bottom* apex `(0, 0, −1)`.
 Take the rim vertex `P = (1, 0, 0)` (its two rim neighbours are
-`(0.5, ±0.866, 0)`). BMesh mints these four verts and deletes `P`:
+`(0.5, ±0.866, 0)`). BMesh mints these four verts and deletes `P`. The positions
+below are **oracle-measured** (BMesh oracle) and identical under `CUTOFF` and `ADJ`;
+they are the values a loopmesh terminal close is A/B-pinned against on *both* vmesh
+paths. They are given as the oracle emits them (`f32`). All four are **hand-derivable
+from this section's own recipes** — including the peak, which is the §8.2.2.1 45°
+cell sample of the *leg-meet* flanks projected through the `v_term`-snapped plane
+(it reproduces `0.921721` to full `f32`; see the peak row). This is precisely the
+terminal-fan sample the method-independent `ADJ` path already computes, so an
+implementer derives it the same way the `ADJ` path does — **not** by hardcoding an
+oracle constant, which would not generalise to other fixtures or offsets:
 
 | fan vert | position | recipe |
 |---|---|---|
-| `start` (rim-neighbour-`+` flank) | `(0.8664, +0.2315, 0)` | §7.5.1 leg-meet on the `+` rim leg (slid `0.2673` from `P`, on the leg line) |
-| `peak` (interior rung 1) | `(0.9217, 0, 0)` | §8.2.2.1 interior sample in the rim-snapped plane; bulges `+x` past the flank chord, flat at `z = 0` |
-| `end` (rim-neighbour-`−` flank) | `(0.8664, −0.2315, 0)` | §7.5.1 leg-meet on the `−` rim leg |
-| `leg` (non-adjacent leg vert) | `(0.8232, 0, −0.1768)` | `P + 0.25 ·` unit(bottom-apex spoke); exact plain-offset slide, `z < 0` |
+| `start` (rim-neighbour-`+` flank) | `(0.866369, +0.231455, 0)` | §7.5.1 leg-meet **meet-point** slide of `≈0.2673` from `P` along the `+` rim leg — the §7.5.1 line–line offset meet (the unbeveled `+` rim leg at offset 0 against `E`'s offset line, resolved as the closest-approach midpoint), **not** a plane–plane intersection; *longer* than the plain `0.25` offset because `E` climbs out of the rim plane at the terminal. Lands on the rim-leg line at `z = 0` |
+| `peak` (interior rung 1) | `(0.921721, 0, 0)` | the §8.2.2.1 45° cell sample of the **leg-meet** flanks (via the `+z` `v_term`-snapped plane, `mid = (0.933184, 0, 0.066816)`), projected to `z = 0` — reproduces `0.92172077` to full `f32`, identical to the terminal-fan sample the `ADJ` path computes; **derive it, do not hardcode**. Bulges `+x` past the flank chord (`x = 0.866369`) by `0.055352`, flat at `z = 0`; sits `0.078279` in from `P`. **Not** a fresh oracle constant: the earlier `≈0.9268` figure is the *same* §8.2.2.1 45° cell sample taken on the retracted plain-`0.25` flanks `(0.875, ±0.216506)` — it evaluates to `0.9267767`, off by `≈5.1e-3`; it is a fossil of the retracted flank error, not a property of any simplified recipe |
+| `end` (rim-neighbour-`−` flank) | `(0.866369, −0.231455, 0)` | mirror of `start` on the `−` rim leg |
+| `leg` (non-adjacent leg vert) | `(0.823223, 0, −0.176777)` | `P + 0.25 ·` unit(bottom-apex spoke); exact plain-offset slide, `z < 0` |
+
+(A note on the table's history, because these numbers have flip-flopped: an
+intermediate revision "corrected" the flanks to `(0.875, ±0.216506, 0)` (a plain
+`0.25` offset slide) and the peak to `(0.927807, 0, 0)`. That "correction" was
+itself **wrong** — neither figure is what the oracle emits. The oracle uses the
+longer §7.5.1 leg-meet slide (`≈0.2673`) for the flanks and places the peak at
+`x = 0.921721`, exactly as an earlier revision had (`(0.8664, ±0.2315, 0)` /
+`(0.9217, 0, 0)`) and as the oracle dump above confirms. The `leg` vert has been
+correct throughout. These numbers — reproduced by this section's own §7.5.1
+line–line leg-meet and §8.2.2.1 cell-sample recipes, and oracle-confirmed — are
+what a loopmesh terminal close is A/B-pinned against.)
 
 The fan is the two triangles `(start, peak, leg)` and `(peak, end, leg)` — i.e.
 fanned from `leg`, diagonal `leg–peak`. Six rim terminals × (+3 net verts) is the
@@ -3767,8 +3822,10 @@ stitches of §7.4 / §8.3.0.1 applied at the fan's boundary:
   `end`) are the terminal ends of `E`'s three longitudinal profile chains, so the
   beveled-edge strip's far rung closes onto them, bridging to the apex-junction
   boundverts at `E`'s other end. (In the worked mesh, the two outer strip quads at
-  `P`'s edge are `[apex-bv, end, peak, apex-bv]` and `[apex-bv, peak, start,
-  apex-bv]`.)
+  `P`'s edge are `[apex-bv_a, end, peak, apex-bv_b]` and `[apex-bv_b, peak, start,
+  apex-bv_c]`, where `apex-bv_a`, `apex-bv_b`, `apex-bv_c` are three **distinct**
+  boundverts at `E`'s apex-junction end — the two quads share the middle boundvert
+  `apex-bv_b` and the `peak` rung, so neither quad is degenerate.)
 - **Across the non-adjacent leg.** The two faces that shared the consumed
   terminal vertex along the non-adjacent leg re-stitch onto the `leg` vert — the
   §7.4 "surviving faces absorb" close, here re-routing the two bottom-cone faces
