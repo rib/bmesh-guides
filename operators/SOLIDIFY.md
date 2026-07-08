@@ -180,8 +180,14 @@ both of its endpoints' accumulators:
   direction scaled by the dihedral angle, so that sharper folds (larger
   `theta`) weigh more heavily into the endpoints than near-flat joins. If
   `theta` is zero (the two faces are exactly coplanar and co-oriented), the
-  edge contributes nothing and its endpoints are marked so they fall back to a
-  geometric normal (§4.4) if they get no other contribution.
+  bisector is undefined, so the edge contributes **nothing** to either
+  endpoint's accumulator, **and both endpoints are flagged as
+  coplanar-edge endpoints**. This per-vertex flag is load-bearing: it is the
+  single discriminator that later gates fallback-2 (§4.3, §4.4). Every vertex
+  starts *un-flagged*; the flag is *set* on the two endpoints of every
+  exactly-coplanar interior edge, and once set it is never cleared. (This is
+  the exact inverse of a "did this vertex receive a contribution?" tally —
+  do not conflate the two; see the note in §4.4.)
 
 - **Boundary edge** (one region face `f1`): there is no second face to bisect
   against, so the edge normal is simply `f1`'s normal scaled by a fixed weight
@@ -197,9 +203,28 @@ After all edges have contributed, each region vertex's accumulator holds a
 direction (sum of angle-weighted edge normals). Normalising it to unit length
 gives the smoothed region normal. Two corrections apply:
 
-- If the accumulator normalises to zero on a vertex that *was not* one of the
-  "exactly coplanar" boundary cases — i.e. a genuinely flat-but-marked vertex —
-  fall back to the normal of any one marked face around the vertex (§4.4).
+- A region vertex whose accumulator **normalises to zero** is resolved by the
+  coplanar-edge flag from §4.2 — and this gate is easy to get backwards:
+
+  - If the vertex **was** flagged a coplanar-edge endpoint (its accumulator
+    reached zero *because* one or more incident interior edges were exactly
+    coplanar and contributed nothing), fall back to the normal of any one
+    marked face around the vertex (§4.4 fallback 2). This is the ordinary
+    totally-flat interior patch — all its region faces share one normal, so any
+    of them serves.
+  - If the vertex was **not** flagged (its accumulator reached zero some *other*
+    way — only reachable when non-vanishing contributions exactly cancel, e.g.
+    an anti-parallel/degenerate configuration), it keeps the **zero normal** and
+    receives **no offset**: §5.3's `thickness · 0` leaves it coincident with the
+    kept shell. The operator does **not** substitute a face normal here.
+
+  The gate is thus "zero accumulator **and** coplanar-flagged ⇒ fallback-2;
+  zero accumulator **and** not coplanar-flagged ⇒ no offset". Applying
+  fallback-2 to *every* zero-accumulator vertex is **wider** than the contract
+  (it would offset the second case, which must stay put). The two gatings
+  coincide on all non-degenerate inputs — see the gate-coincidence note in §4.4
+  for why — so the over-wide form is observationally correct on every buildable
+  region, but the narrow gate is the faithful statement.
 - A region-non-manifold vertex (§4.1) ignores the accumulated estimate
   entirely and takes the ordinary angle-weighted geometric vertex normal over
   its *post-extrude* incident faces — duplicate region faces **and** walls
@@ -303,13 +328,67 @@ Two distinct fallbacks exist and must not be confused:
      residual is *not* a geometric signal; it is the order-dependent
      rounding of a sum that is zero in exact arithmetic. See §7.4 for the
      worked numbers on both fixtures.
-2. **Flat region vertex whose estimate cancelled to zero** → the normal of an
-   arbitrary single marked face incident to the vertex. This handles the
-   exceptional totally-flat patch where the angle-weighted sum vanishes; any
-   region face's normal is as good as any other there.
+2. **Coplanar-flagged region vertex whose estimate cancelled to zero** → the
+   normal of an arbitrary single marked face incident to the vertex. This is
+   **narrowly gated**: it fires only for a vertex that (a) is flagged a
+   coplanar-edge endpoint in §4.2 *and* (b) whose accumulator normalised to
+   zero. It handles the exceptional totally-flat interior patch where the
+   angle-weighted sum vanishes; there every incident region face shares one
+   normal, so any of them is as good as any other. A zero-accumulator vertex
+   that was *not* coplanar-flagged does **not** reach this fallback (§4.3): it
+   keeps a zero normal and does not move.
 
-The two fallbacks are gated differently (manifold-ness vs zero-length
-estimate), and a faithful implementation must apply each only in its own case.
+The two fallbacks are gated differently — fallback 1 on region-non-manifoldness
+(§4.1), fallback 2 on the conjunction *(zero-length estimate **and**
+coplanar-edge flag)* — and a faithful implementation must apply each only in its
+own case. Note the flag, not the mere absence of contributions, is the gate:
+a vertex may be coplanar-flagged yet still have a non-zero accumulator (some
+incident edges coplanar, others folded), in which case neither fallback fires
+and the accumulated estimate stands.
+
+**The `!had_contribution` trap.** A tempting but *wrong* implementation gates
+fallback-2 on "did this vertex receive no edge contribution at all?" That
+tally (call it `had_contribution`) is **not** the coplanar-edge flag. `!had_contribution`
+is the strict *subset* of coplanar-flagged verts whose incident region edges
+were *all* coplanar; it misses a vertex that has both a coplanar interior edge
+(which flags it and gates fallback-2) and a boundary or folded edge (which
+contributes). Track the flag from §4.2 directly — a boolean set on the two
+endpoints of each exactly-coplanar interior edge — not a contribution tally.
+
+### Gate-coincidence: why the narrow gate and "always fallback-2" agree
+
+The narrow fallback-2 gate (§4.3) and the over-wide "any zero-accumulator marked
+vertex ⇒ fallback-2" produce **identical** offsets on every non-degenerate
+input, because the only way a *manifold, marked* vertex's accumulator reaches
+exactly zero is the coplanar case that flags it:
+
+- If a vertex has **any** boundary edge or **any** folded (non-coplanar)
+  interior edge, that edge contributes a non-zero vector. For the total to
+  vanish, non-zero contributions must *exactly* cancel — which, on a real
+  (non-self-coincident) surface, cannot happen at a manifold vertex: two faces
+  meeting at a vertex with exactly opposite normals must share an edge and be
+  coplanar-overlapping (degenerate), or the vertex is non-manifold (and then
+  takes fallback 1, not 2). So a non-degenerate manifold vertex with a
+  contributing edge has a **non-zero** accumulator and never reaches either
+  branch.
+- The remaining way to reach a zero accumulator is a vertex whose incident
+  region edges are **all** exactly-coplanar interior edges — a fully-flat
+  interior patch. Every such edge flags the vertex, so it is coplanar-flagged;
+  both gatings therefore choose fallback-2, and because all its region faces are
+  mutually coplanar they share one normal, so the *arbitrary-face* choice inside
+  fallback-2 is immaterial too.
+
+Hence the two gatings differ **only** on a geometrically degenerate,
+self-coincident anti-parallel configuration (e.g. two identical faces of
+opposite winding sharing all their edges — a zero-volume "pillow"): there every
+edge is anti-parallel (dihedral `π`, so it contributes zero yet is *not*
+coplanar-co-oriented and does *not* flag its endpoints), each vertex reaches a
+zero accumulator while un-flagged, and the narrow gate correctly leaves it
+un-offset (coincident with the kept shell) whereas the over-wide form would
+offset it. That degenerate shape is not a legitimate solidify input — it is
+called out only to state the precise boundary of the equivalence. On every
+buildable region (flat patch, curved fold, closed shell, non-manifold fan) the
+two gatings are indistinguishable.
 
 ---
 
@@ -735,10 +814,17 @@ walls.
 ### 7.5 Degenerate / flat estimates
 
 A marked vertex whose angle-weighted edge-normal accumulator cancels to zero
-(an exactly flat patch where the bisector sum vanishes) falls back to an
-arbitrary incident marked face's normal (§4.4 fallback 2). A vertex with zero
-total corner angle is left in place (§5.2). These guards keep the offset finite
-and well-defined on degenerate inputs.
+splits on the §4.2 coplanar-edge flag (§4.3, §4.4 fallback 2): a
+**coplanar-flagged** such vertex — the exactly-flat interior patch where the
+bisector sum vanishes because its incident interior edges are all coplanar —
+falls back to an arbitrary incident marked face's normal; a vertex that reached
+zero *without* being coplanar-flagged keeps the zero normal and is left in place
+(no offset). A vertex with zero total corner angle is also left in place
+(§5.2). These guards keep the offset finite and well-defined on degenerate
+inputs. Per the gate-coincidence note in §4.4, the flagged/un-flagged
+distinction is observable only on a self-coincident anti-parallel configuration;
+on every buildable region the flat patch is always coplanar-flagged, so the
+fallback fires exactly where a naive "any zero estimate ⇒ fallback" would.
 
 ---
 
