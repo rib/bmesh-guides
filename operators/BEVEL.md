@@ -3602,9 +3602,17 @@ the disk so `E` is the beveled edge and walk the disk from `E`:
   chain's `end`.
 - **One on-edge vert per *additional* leg** — for each unbeveled leg that is **not
   adjacent to `E`** (i.e. legs strictly between the two `E`-flanking legs in disk
-  order), one vert slid the offset distance along that leg (§7.5), with an extra
-  `√2` slide for a flat/straight-line profile so the leg clears the full profile
-  cell.
+  order), one vert slid the plain offset distance along that leg (§7.5). This slide
+  is **profile-independent**: the leg vert lands at the same place whether the
+  cross-section is the round arc or the flat straight chord. (An earlier revision
+  claimed an extra `√2` slide for a flat/straight profile "so the leg clears the
+  profile cell"; that is a **category error** — no such profile-keyed leg slide
+  exists, and the oracle places the flat-profile leg vert at the identical
+  plain-offset point as the round profile. The `√2` that genuinely appears in
+  bevel is the **offset-meet** distance factor `1/sin(θ/2)` at a right-dihedral
+  boundvert — `offset·√2` at `θ = 90°` — a boundvert-geometry factor, not a
+  profile-dependent leg push. See §8.3.0.2's flat-profile subsection for the
+  worked oracle refutation.)
 
 The count of boundverts is therefore `2 + (number of legs not adjacent to E)`:
 
@@ -3708,9 +3716,11 @@ walked as:
     which fires for every terminal whose disk has ≥ 3 edges). It is the "peak"
     that bulges outward from the `start–end` chord, flat in the rim plane.
 - **One leg vert per non-adjacent leg.** For each un-beveled leg **not** adjacent
-  to `E` in disk order (there are `n − 3` of them), one vert slid the offset
-  distance along that leg from the terminal vertex (§7.5; an extra `√2` factor only
-  for a straight/flat profile — the default round profile uses the plain offset).
+  to `E` in disk order (there are `n − 3` of them), one vert slid the plain offset
+  distance along that leg from the terminal vertex (§7.5). The slide is
+  **profile-independent** — the leg vert lands at the identical point under the
+  round arc and the flat straight chord (there is **no** `√2` profile-keyed slide;
+  see the flat-profile subsection below for the oracle refutation).
 
 So the fan polygon has `(segments + 1) + (n − 3)` boundary verts. The original
 terminal vertex is **consumed** (removed): the leg verts sit on the legs where it
@@ -3726,8 +3736,13 @@ the leg vert** (the on-edge vert), not from a chain rung. For valence-4 the ring
 triangles `(leg, start, interior_1), (leg, interior_1, interior_2), …, (leg, end)`.
 At `segments = 2` that is a 4-gon `[start, peak, end, leg]` split by the diagonal
 `leg–peak` into exactly **two** triangles `(start, peak, leg)` and `(peak, end,
-leg)`. (A custom profile that leaves the leg vert coplanar with the chain may keep
-the fan as a single un-fanned n-gon; the default profile fans.)
+leg)`. **The fan is *always* two triangles at `segments = 2`, for every profile,
+including the flat straight chord.** (An earlier revision claimed a flat/coplanar
+profile "may keep the fan as a single un-fanned n-gon"; that is **wrong** — the
+oracle fans the flat profile into the same two triangles as the round profile, and
+keeps the `peak` rung as a distinct vertex even though at a flat profile `peak`
+lies *on* the `start–end` chord. The flat-profile subsection below dumps the oracle
+that refutes the un-fan claim.)
 
 **Vmesh-independence — pinned by oracle (the terminal peak does *not* depend on
 `vmesh_method`).** The terminal builder never routes through the cutoff (§8.3) or
@@ -3846,6 +3861,121 @@ polygon grows to `(segments + 1) + (n − 3)` verts and, as a fan of a `V`-gon,
 `V − 2 = segments + n − 4` triangles (2 for the valence-4 / `segments = 2` case).
 The `+3`-net-per-terminal figure is the valence-4 / `segments = 2`
 instance of `(segments + 1) + (n − 3) − 1`.
+
+##### 8.3.0.2.1 The flat/straight profile terminal — pinned by oracle (and two myths retracted)
+
+The default round profile (`profile = 0.5`) is the workhorse pinned above; the
+flat straight-chord profile (`profile = 0.25`, the straight-chord / flat-chamfer
+profile with exponent `r = 1` described in §8.6.2) drives the *same* terminal fan. This subsection pins the flat terminal to
+oracle depth **and retracts two claims** that earlier revisions of §8.3.0.1 /
+§8.3.0.2 carried, both of which the oracle refutes outright. They are called out
+because they are the exact "planted category-error number" trap this operator has
+a history of: a plausible-sounding √2 factor and a plausible-sounding un-fan, both
+of which produce *wrong* geometry.
+
+**Setup.** All numbers below are dumped from `bms_bevel` on
+`Fixture::hexagonal_bipyramid` (top apex at `(0, 0, 1)`, rim vertex `P = (1, 0, 0)`
+with rim neighbours `(0.5, ±0.866, 0)`, bottom apex at `(0, 0, −1)`), beveling all
+six top-apex spokes at `offset = 0.25`, `segments = 2`, `vmesh_method = ADJ`, and
+`profile = 0.25`. Each rim vertex is a **valence-4 terminal** exactly as in the
+round worked example: beveled edge `E` is the top-apex spoke, its two `E`-adjacent
+legs are the rim edges, and its one non-adjacent leg is the bottom-apex spoke.
+
+**The flat terminal fan (`P = (1, 0, 0)`), oracle-measured.** The `f32` positions
+BMesh emits, compared side-by-side with the round profile from the table above:
+
+| fan vert | round (`0.5`) | flat (`0.25`) | how the flat value is derived |
+|---|---|---|---|
+| `start` (rim-`+` flank) | `(0.866369, +0.231455, 0)` | `(0.866369, +0.231455, 0)` | **identical** — the §7.5.1 leg-meet slide is a boundvert-geometry solve against the two arriving edges; it owns no profile term |
+| `end` (rim-`−` flank) | `(0.866369, −0.231455, 0)` | `(0.866369, −0.231455, 0)` | **identical** — mirror of `start` |
+| `leg` (non-adjacent leg vert) | `(0.823223, 0, −0.176777)` | `(0.823223, 0, −0.176777)` | **identical** — `P + 0.25 · unit(bottom-apex spoke)`; plain offset, **no `√2`** |
+| `peak` (interior rung 1) | `(0.921721, 0, 0)` | `(0.866369, 0, 0)` | the §8.6.2 straight-chord profile's interior sample at profile-param `1/2` is the **exact midpoint of the chord** `start–end`; `(½)(0.866369 + 0.866369, 0.231455 − 0.231455, 0) = (0.866369, 0, 0)` |
+
+Read the table's own derivations:
+
+- **Myth 1 retracted — no `√2` leg slide.** The `leg` vert is byte-identical
+  between round and flat (`(0.823223, 0, −0.176777)` on both). `P + 0.25 ·
+  unit((0, 0, −1) − (1, 0, 0))`: `unit((0,0,−1) − (1,0,0)) = unit(−1, 0, −1) =
+  (−0.707107, 0, −0.707107)`; `P + 0.25·(−0.707107, 0, −0.707107) = (0.823223, 0,
+  −0.176777)`. That is a **plain `0.25` slide**, and it does not change with the
+  profile. There is no `offset·√2` anywhere in the terminal. (The genuine
+  bevel `√2` is the §7.5.1/§8.3.0.1 offset-meet factor `offset/sin(θ/2)` — for a
+  right-angle dihedral, `offset·√2` — a *boundvert* placement geometry factor
+  keyed on the **dihedral angle**, never on the profile. The straight-chord
+  spacing that the flat profile *does* use is **linear** — the interior sample of
+  a `segments`-chain sits at param `k/segments`, i.e. the plain chord subdivision;
+  the only place a `√2` corner-cut term enters the profile sampler at all is the
+  odd-segment corner-cut that only the *square* profiles use, not the straight-chord
+  profile, and never at `segments = 2`.)
+- **Myth 2 retracted — the flat profile still fans into two triangles.** The
+  oracle emits the same two terminal faces as the round profile — `(start, peak,
+  leg)` and `(peak, end, leg)`, fanned from `leg` on the diagonal `leg–peak` — and
+  keeps `peak` as a **distinct vertex**. This holds *even though* the flat `peak =
+  (0.866369, 0, 0)` is **collinear with** `start` and `end` (all three share `x =
+  0.866369`, `z = 0`, differing only in `y`): the flat peak sits exactly on the
+  segment `start–end`. Geometrically the 4-gon `[start, peak, end, leg]` is a
+  triangle `[start, end, leg]` with `peak` subdividing the `start–end` edge — but
+  BMesh does **not** collapse it. `peak` is a **through-chain rung**: it is the far
+  end of `E`'s middle longitudinal profile chain, and the two beveled-edge strip
+  quads at `P` (`[apex-bv, start, peak]`/`[apex-bv, peak, end]`-family, §8.3.0.2
+  re-stitch) bind to it. Dropping `peak` would orphan those strip faces. So the
+  "un-fan when the leg vert is coplanar" rule is false; the terminal fan is
+  structurally profile-invariant at `segments = 2`, and **only the `peak`'s
+  position moves** (bulged out to `x = 0.921721` for the arc, retracted to the
+  chord midpoint `x = 0.866369` for the flat chord).
+
+**Method-independence carries to the flat terminal (item 4).** Just as for the
+round profile, the flat terminal fan is **identical under `CUTOFF` and `ADJ`** —
+`start`, `end`, `leg`, and `peak` land at the same four positions on both paths
+(oracle-confirmed: the `FLAT-CUTOFF` dump reproduces `(0.866369, ±0.231455, 0)`,
+`(0.823223, 0, −0.176777)`, `(0.866369, 0, 0)` for the `+x` terminal). The
+terminal builder gates on "one beveled edge arrives", never on `vmesh_method`, for
+every profile. What `CUTOFF` vs `ADJ` *do* change at the flat profile is the
+**apex junction** fill (the next paragraph), exactly as they do at the round
+profile — the junction, never the terminal.
+
+**Where the flat-profile whole-solid A/B actually diverges — the ADJ junction
+centre, NOT the terminal.** This is the load-bearing correction for anyone trying
+to un-ignore the flat-profile apex test. Running the whole-solid flat bevel, the
+oracle emits **38 V / 42 F** and a stubbed loopmesh emits **37 V / 36 F** — one
+fewer vert and **six** fewer faces. Diffing the two canonical vertex sets, the
+single genuinely-missing vertex is **`(0, 0, 0.465478)`** — the **valence-6 apex
+junction's ADJ vertex-mesh centre vert**, together with the six vmesh quads that
+fan around it. It is **not** a terminal-fan vert: every terminal `start`/`peak`/
+`end`/`leg` matches between the two backends (the terminal is already correct). The
+divergence is entirely in the §8.5 adjacency-grid fill of the fully-surrounded
+apex, under the flat profile:
+
+- **Round apex centre** (passes today): `(0, 0, 0.703618)` (post-relaxation
+  fullness bulge, see §8.5.5.5) — bulged *up* off the boundvert ring plane
+  (`z = 0.465478`) by `0.238140`.
+- **Flat apex centre** (the gap): `(0, 0, 0.465478)` — the round centre with the
+  bulge removed, pinned flat **in the boundvert ring plane** (same `z` as the six
+  apex boundverts `(0, ±0.462910, 0.465478)` etc.). By the apex's 6-fold symmetry
+  its `xy` is the ring centroid `(0, 0)`.
+
+The full flat apex cap is a planar hexagonal ADJ grid at `z = 0.465478`:
+
+- 6 **outer boundverts** (the [P] ring), radius `0.462910`, already placed by the
+  edge strips;
+- 6 **sector-midpoint verts** (the [S] interior samples), each the **flat
+  chord-midpoint of an adjacent boundvert pair** — e.g. midpoint of `(0, 0.462910,
+  0.465478)` and `(−0.400892, 0.231455, 0.465478)` is `(−0.200446, 0.347183,
+  0.465478)`, matching the oracle rung; radius `0.400892`;
+- 1 **centre vert** `(0, 0, 0.465478)`;
+- 6 **vmesh quads**, one per outer boundvert `B`: `[B, midpoint_(left of B),
+  centre, midpoint_(right of B)]`, wound so each shares its rung edges with the
+  neighbouring quad and the arriving strips.
+
+A stub that skips this centre (treating the flat cap as "already planar, no
+interior needed") leaves an **open hexagonal hole** bounded by the six
+sector-midpoints — the `−1 V / −6 F` deficit above. **This is a §8.5 adjacency-grid
+concern** (the flat-profile handling of the fullness-seeded centre point of
+§8.5.5.5(b) — the centre is retained and pinned to the ring plane, not suppressed),
+**not** a terminal-fan concern. An implementer un-ignoring the flat-profile apex
+test must build the flat ADJ centre + cap; the terminal fan needs no change beyond
+what the round profile already exercises. See §8.5.5.5 for the adjacency-grid
+centre placement this flat case specialises.
 
 #### 8.3.1 The two vertex families
 
