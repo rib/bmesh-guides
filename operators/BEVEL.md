@@ -3659,7 +3659,10 @@ terminal's single fill polygon is
 the ring walk — the chain-owning boundvert, then the chain interior verts, then
 the chain's `end` boundvert, then the on-edge leg vert(s) — closed and fanned into
 triangles. (For the default profile this is the fan; a custom profile may keep it
-an un-fanned n-gon when the extra leg vert lies in the profile plane.)
+an un-fanned n-gon when the extra leg vert lies in the profile plane.) **§8.3.0.2
+pins this fan to implementable depth** — its exact vertex set and count, its fan
+centre, each vert's placement recipe, its winding, and the surrounding re-stitch —
+with worked oracle numbers; the paragraph here is only the shape.
 
 **Consequence for the cube-corner CUTOFF scaffold.** Only the junction vertex
 `v0` (three beveled edges meeting) is a cutoff fill: it alone builds the
@@ -3672,6 +3675,116 @@ An implementation that tries to build a cutoff (or any) fill at the terminals wi
 over-produce faces and fail the strict A/B; the terminals must be closed by the
 through-strip / absorb path. This is the single most consequential correction to
 the prior framing of this subsection.
+
+##### 8.3.0.2 The valence-≥4 terminal fan, pinned (the poly-fan builder)
+
+§8.3.0.1 established *that* a valence-≥4 terminal gets one fan/poly face and not a
+cutoff. This subsection pins the fan to the depth an implementer needs, because
+the count is the trap: the "one fan face" framing invites building a **single
+triangle** (three verts) when the real fan carries the beveled edge's whole
+`segments + 1`-wide through-chain plus the leg vert(s). Minting too few verts here
+is exactly the failure a stubbed terminal close produces — the fan is under-built
+and the strict A/B diverges by the missing chain samples.
+
+**What the terminal builder emits (the vertex set).** At a terminal of disk
+valence `n` (one beveled edge `E`, `n − 1` un-beveled legs), the fan's boundary is
+walked as:
+
+```text
+   [ chain rung 0, chain rung 1, …, chain rung segments,   // the E through-chain
+     leg vert for non-adjacent leg 1, …, leg vert for non-adjacent leg (n−3) ]
+```
+
+- **The `segments + 1` through-chain rungs.** These are the *far ends* of `E`'s
+  longitudinal profile chains — the same chain [P]/[S] place along `E`, sampled at
+  the terminal end. Rung `0` is the chain-owning boundvert (`start`), rung
+  `segments` is the other flanking boundvert (`end`), and rungs `1 … segments − 1`
+  are the interior profile samples. Their placement is **not** new machinery:
+  - `start` and `end` are the two `E`-flanking boundverts, placed by the terminal
+    leg-meet (§7.5.1) against `E`'s two disk-adjacent legs. At a **planar**
+    terminal they land exactly on those two legs' lines.
+  - each interior rung is the profile-cell sample of §8.2.2.1, taken **in the
+    terminal-far-end profile plane** (the §8.2.2.1 `v_term`-anchored plane snap,
+    which fires for every terminal whose disk has ≥ 3 edges). It is the "peak"
+    that bulges outward from the `start–end` chord, flat in the rim plane.
+- **One leg vert per non-adjacent leg.** For each un-beveled leg **not** adjacent
+  to `E` in disk order (there are `n − 3` of them), one vert slid the offset
+  distance along that leg from the terminal vertex (§7.5; an extra `√2` factor only
+  for a straight/flat profile — the default round profile uses the plain offset).
+
+So the fan polygon has `(segments + 1) + (n − 3)` boundary verts. The original
+terminal vertex is **consumed** (removed): the leg verts sit on the legs where it
+used to be, and the surrounding faces re-stitch onto the fan. The **net** vertex
+delta a valence-`n` terminal contributes is therefore
+`(segments + 1) + (n − 3) − 1` — for the workhorse **valence-4, `segments = 2`**
+case that is `3 + 1 − 1 = 3` new verts (two flanking + one interior + one leg,
+minus the one consumed terminal vertex): the "+3 per terminal" budget.
+
+**The fan centre and triangulation.** The polygon is triangulated as a fan **from
+the leg vert** (the on-edge vert), not from a chain rung. For valence-4 the ring is
+`[start, interior_1, …, interior_(segments−1), end, leg]` and the fan is the run of
+triangles `(leg, start, interior_1), (leg, interior_1, interior_2), …, (leg, end)`.
+At `segments = 2` that is a 4-gon `[start, peak, end, leg]` split by the diagonal
+`leg–peak` into exactly **two** triangles `(start, peak, leg)` and `(peak, end,
+leg)`. (A custom profile that leaves the leg vert coplanar with the chain may keep
+the fan as a single un-fanned n-gon; the default profile fans.)
+
+**Vmesh-independence — pinned by oracle.** The terminal builder never routes
+through the cutoff (§8.3) or adjacency-grid (§8.5) machinery; those apply **only**
+at a multi-beveled-edge junction. This is observable: beveling all six top-apex
+spokes of a hexagonal bipyramid (see below) at `segments = 2` produces **the same
+six terminal fans vert-for-vert and face-for-face under both `CUTOFF` and `ADJ`** —
+the only difference between the two whole-mesh results is the *apex junction* fill
+(cutoff cut-faces + hexagonal bottom face vs. one adjacency centre vertex). An
+implementation must gate the fan builder on "terminal (one beveled edge)", not on
+`vmesh_method`.
+
+**Worked oracle (hexagonal bipyramid, all six top-apex spokes, `offset = 0.25`,
+`segments = 2`).** Each rim vertex is a valence-4 terminal: its beveled edge `E` is
+the spoke to the top apex `(0, 0, 1)`; its two `E`-adjacent legs are the two rim
+edges; its one non-adjacent leg is the spoke to the *bottom* apex `(0, 0, −1)`.
+Take the rim vertex `P = (1, 0, 0)` (its two rim neighbours are
+`(0.5, ±0.866, 0)`). BMesh mints these four verts and deletes `P`:
+
+| fan vert | position | recipe |
+|---|---|---|
+| `start` (rim-neighbour-`+` flank) | `(0.8664, +0.2315, 0)` | §7.5.1 leg-meet on the `+` rim leg (slid `0.2673` from `P`, on the leg line) |
+| `peak` (interior rung 1) | `(0.9217, 0, 0)` | §8.2.2.1 interior sample in the rim-snapped plane; bulges `+x` past the flank chord, flat at `z = 0` |
+| `end` (rim-neighbour-`−` flank) | `(0.8664, −0.2315, 0)` | §7.5.1 leg-meet on the `−` rim leg |
+| `leg` (non-adjacent leg vert) | `(0.8232, 0, −0.1768)` | `P + 0.25 ·` unit(bottom-apex spoke); exact plain-offset slide, `z < 0` |
+
+The fan is the two triangles `(start, peak, leg)` and `(peak, end, leg)` — i.e.
+fanned from `leg`, diagonal `leg–peak`. Six rim terminals × (+3 net verts) is the
+`+18`-vert budget the whole-solid bevel adds beyond the apex junction; a terminal
+close that mints nothing (or only the single flank triangle) is short by exactly
+this much.
+
+**The surrounding re-stitch.** Three families of faces reconnect onto the fan
+verts, none of them new to this section — they are the ordinary strip/absorb
+stitches of §7.4 / §8.3.0.1 applied at the fan's boundary:
+
+- **Up the beveled-edge strip.** The three through-chain rungs (`start`, `peak`,
+  `end`) are the terminal ends of `E`'s three longitudinal profile chains, so the
+  beveled-edge strip's far rung closes onto them, bridging to the apex-junction
+  boundverts at `E`'s other end. (In the worked mesh, the two outer strip quads at
+  `P`'s edge are `[apex-bv, end, peak, apex-bv]` and `[apex-bv, peak, start,
+  apex-bv]`.)
+- **Across the non-adjacent leg.** The two faces that shared the consumed
+  terminal vertex along the non-adjacent leg re-stitch onto the `leg` vert — the
+  §7.4 "surviving faces absorb" close, here re-routing the two bottom-cone faces
+  onto `leg` instead of the deleted rim vertex.
+- **Along the two `E`-adjacent legs.** The faces flanking the two rim legs absorb
+  the two flank verts (`start`, `end`) at their corner, exactly as the
+  single-segment terminal grows one side (§7.4), widened here to the fan boundary.
+
+**Generalisation.** For valence `n > 4` the fan gains `n − 3` leg verts (one per
+non-adjacent leg) and the ring becomes `[start, interior…, end, leg_1, …,
+leg_(n−3)]`, still fanned from a leg vert; for `segments > 2` the through-chain
+contributes `segments − 1` interior peaks between `start` and `end`, so the fan
+polygon grows to `(segments + 1) + (n − 3)` verts and, as a fan of a `V`-gon,
+`V − 2 = segments + n − 4` triangles (2 for the valence-4 / `segments = 2` case).
+The `+3`-net-per-terminal figure is the valence-4 / `segments = 2`
+instance of `(segments + 1) + (n − 3) − 1`.
 
 #### 8.3.1 The two vertex families
 
