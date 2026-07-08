@@ -3769,7 +3769,11 @@ mistake a junction-fill divergence for a terminal-peak bug, and vice versa. The 
 loci must not be conflated: the terminal peak is a through-chain profile sample
 (§8.2.2.1) placed in the rim plane (`z = 0`), owning no cutoff height, cutoff scale
 factor, or down-direction; the apex-region ring is the ordinary cutoff-interior fill
-(§8.3.3), which is defined *only* for the junction. An implementation must place the
+(§8.3.3), which is defined *only* for the junction. The exact placement of that
+`r ≈ 0.39609`, `z ≈ 0.40761` ring — and the specific `1/sin θ` over-push that a
+normalise-the-down-direction implementation produces (yielding the `xy ×0.9137`,
+`z ×0.9273` under-placement seen in the diverging arm) — is derived vert-by-vert in
+§8.3.3.1. An implementation must place the
 terminal peak identically on both `CUTOFF` and `ADJ` (as the oracle does — the fan
 builder never routes a terminal through the cutoff-interior slide), and build the
 cutoff junction ring only for the junction, never for a terminal fan vert.
@@ -3928,6 +3932,19 @@ there is no separate continuous gating magnitude.
   outward surface normal is negative), i.e. downward into the corner rather than
   out of it.
 
+  **This cross product is used *raw*, not re-normalised to unit length — and that
+  is load-bearing, not an oversight.** Each mid-plane normal is already a unit
+  vector, so the cross product of the two has magnitude `sin θ`, where `θ` is the
+  dihedral angle between the two adjacent mid-planes (equivalently, the angle
+  between their normals). That `sin θ` factor is *part of the push distance*: the
+  height scalar computed below is multiplied by it. Re-normalising the down
+  direction to unit length silently drops the `sin θ` and **over-pushes** every
+  corner vert by a factor of `1 / sin θ` — the single most common way to get this
+  placement wrong (see the worked valence-6 apex example at the end of this
+  subsection, where `sin θ = 0.6614` and the erroneous unit-normalised push lands
+  the whole interior ring `~1.51×` too far down and in). Keep the direction vector
+  at its natural `sin θ` length; do **not** normalise it.
+
   The reason this works even though the arc strip is curved: each sector's chain
   was *projected onto its mid-plane* during sampling (§8.2.2.1), so every chain
   vert of that sector actually lies in that single plane — the strip is planar in
@@ -3976,14 +3993,26 @@ there is no separate continuous gating magnitude.
 ```text
    C_k = B_k + down_dir_k · ((push_before/√2 + push_after/√2) / 2)
 
-   down_dir_k = normalize( mid_plane_normal(sector_before)
-                           × mid_plane_normal(sector_after) )
-                flipped to point into the corner (dot with v's outward
-                surface normal < 0)
+   down_dir_k = mid_plane_normal(sector_before)
+                × mid_plane_normal(sector_after)
+                // RAW cross product — do NOT normalise. Because both operands
+                // are unit vectors, |down_dir_k| = sin θ (θ = angle between the
+                // two adjacent mid-plane normals); that sin θ is the factor that
+                // scales the push. Then flip its sign to point into the corner
+                // (dot with v's outward surface normal < 0).
 
    mid_plane_normal(sector) = normalize( normalize(mid − start)
                                          × normalize(mid − end) )
-                      // mid-plane normal of that sector's chain (§8.2.2.1)
+                      // mid-plane normal of that sector's chain (§8.2.2.1) — this
+                      // one IS unit-normalised; only down_dir_k is left raw
+
+   // equivalent explicit form, separating direction from magnitude:
+   //   n_dir  = normalize(down_dir_k)                    // unit fold-crease dir
+   //   sin_θ  = |mid_plane_normal(before) × mid_plane_normal(after)|
+   //   C_k    = B_k + n_dir · sin_θ · ((push_before/√2 + push_after/√2)/2)
+   // so the true displacement DISTANCE is
+   //   |C_k − B_k| = sin_θ · (push_before/√2 + push_after/√2)/2 ,
+   // NOT (push_before/√2 + push_after/√2)/2 on its own.
 
    // the single binary push height:
    push(sector) = | 2·mid − start − end |   if curved   (profile ≠ 0.25, r ≠ 1)
@@ -4003,14 +4032,136 @@ sectors that meet at it; the resulting `C_k` is shared between the cut face of
 `C_(k+1)`), §8.3.2.
 
 An implementor reads the curved-profile push directly off the cell corners
-`(start + end − mid)` and `mid` as fixed in §8.2.2.1, and uses zero for the
-straight chord. Because the magnitude is constant across all curved profiles, the
-pushed corners of a symmetric 3-way junction land on top of one another for *any*
-curved profile — which is exactly the coincidence the §8.3.4 collapse tests. For
-the straight chord the corners are never moved off the ring, so they stay distinct
-and the collapse cannot fire. That single chord-vs-curved branch is the only thing
+`(start + end − mid)` and `mid` as fixed in §8.2.2.1, scales it by the junction's
+own `sin θ` fold factor (above), and uses zero for the straight chord. The `sin θ`
+factor is a property of the junction's *geometry* (the dihedral between adjacent
+mid-planes), **not** of the profile, so it is the same for every curved profile at
+a given corner. Both the cell-diagonal magnitude and the `sin θ` factor are
+therefore profile-independent: at a given corner every curved profile shares the
+identical down-direction (the raw cross of the two mid-plane normals — pure
+geometry, no profile term) *and* the identical push distance (`sin θ · cell_diag/√2`,
+also pure geometry). The pushed corner `C_k` is thus the *same point* for every
+curved profile, so the corners of a symmetric 3-way junction land on top of one
+another (or fail to) identically across all curved profiles — exactly the
+profile-independent coincidence the §8.3.4 collapse tests. That profile-independence
+is the *only* invariance claimed here; it is **not** a claim that the push survives
+normalising the direction. It does not: §8.3.3.1 shows that dropping the `sin θ`
+magnitude (normalising `raw` to unit length) over-pushes by `1/sin θ`, which drives
+the corners past the shared apex so the coincidence test fails — the collapse would
+wrongly not fire. The over-push is on display at the valence-6 apex ring of
+§8.3.3.1, where `sin θ = 0.6614` and normalising the down-direction genuinely
+over-pushes by `1/sin θ ≈ 1.512×`, driving the whole corner ring past its shared
+apex. The symmetric cube corner, by contrast, is the one place where normalising
+happens to be harmless — and for a reason that does *not* generalise. Its three
+sector mid-planes lie in the coordinate planes `x = −d`, `y = −d`, `z = −d` at a
+uniform offset (§8.2.2.1), so the adjacent sector mid-plane normals are the
+mutually-orthogonal edge-axis directions `(±1,0,0)`, `(0,±1,0)`, `(0,0,±1)`. Any
+two of those are perpendicular: `cos θ = 0`, `sin θ = 1`, the `1/sin θ` factor is
+exactly 1, and normalising the down-direction there *is* a no-op — which is exactly
+why removing the normalisation shifts no cube-corner corner vert. (Do not conflate
+these mid-plane normals with the boundvert *radial* directions `v→B₀` and `v→B₁`.
+Those are the vectors like `(−1,−1,0)/√2` and `(0,−1,−1)/√2` that sit 60° apart
+because the cube-corner ring is equilateral; they are *not* the vectors the cross
+product folds across, and using them here is the mistake this parenthesis exists to
+head off.) So normalising is neither universally harmless — it over-pushes by
+`1/sin θ` wherever `sin θ ≠ 1`, as at the valence-6 ring — nor harmful at the cube
+corner, where `sin θ = 1`. Keeping the direction un-normalised is load-bearing for
+the collapse wherever `sin θ ≠ 1`; only the *profile choice* is never load-bearing.
+For the straight chord the
+corners are never moved off the ring, so they stay distinct and the collapse cannot
+fire. That single chord-vs-curved branch is the only thing
 that decides both *how far* a corner slides and *whether* the 3-way junction
 collapses.
+
+##### 8.3.3.1 Worked example — the valence-6 closed-apex ring (the `1/sin θ` over-push trap)
+
+This is the fixture that exposes the normalise-vs-raw error most cleanly: a
+regular hexagonal bipyramid (apex at `(0, 0, 1)`; six rim verts at radius 1 in the
+`z = 0` plane, at `0°, 60°, …, 300°`), all six apex spokes beveled at
+`offset = 0.25`, `segments = 2`, default round profile (`profile = 0.5`), cutoff
+fill. The apex junction is **valence 6**, so its cutoff patch has six sectors and
+six corner verts `C_k` forming one interior ring — and that ring is the *only*
+part of the whole beveled solid whose placement depends on this subsection (the
+terminal fans of §8.3.0.2 are method-independent and place identically under ADJ
+and cutoff). The corner ring sits at sector-bisector azimuths `±30°, ±90°, ±150°`.
+
+Take the boundvert `B_k` at azimuth `+30°`. After [P]/[S] have run, its ring
+position and the two flanking cell frames are (all oracle-confirmed to `f32`):
+
+```text
+   B_k   (+30° boundvert)         = (0.400892, 0.231455, 0.465478)   // r=0.462910, z=0.465478
+   sector_after  spans B_k → (edge @ +60°) → B_(k+1) at +90°
+   sector_before spans B_(k-1) at −30° → (edge @ 0°) → B_k
+```
+
+For `sector_after`, the cell corner `mid` (the foot on the `+60°` beveled edge of
+its closest approach to the `start–end` line, §8.2.2.1) and the resulting
+mid-plane normal and cell diagonal are:
+
+```text
+   mid_after            = (0.233853, 0.405046, 0.532293)
+   plane_no(after)      = (0.353553, 0.612372, −0.707107)          // unit
+   cell_diag(after)     = |2·mid − start − end| = 0.188982
+   // by the fixture's 6-fold symmetry, sector_before has the same cell_diag
+   plane_no(before)     = (0.707107, 0.000000, −0.707107)          // unit
+```
+
+The height scalar (the madd coefficient) is the two-sector average:
+
+```text
+   length = (cell_diag(after)/√2 + cell_diag(before)/√2) / 2
+          = 0.188982 / √2
+          = 0.133630
+```
+
+Now the fork. The **raw** cross product of the two unit mid-plane normals is
+
+```text
+   raw = plane_no(before) × plane_no(after) = (0.433013, 0.250000, 0.433013)
+   |raw| = sin θ = 0.661438        // cos θ = plane_no(before)·plane_no(after) = 0.75
+```
+
+Flip it to point into the solid (dot with the apex's outward `+z`-ish normal < 0)
+and apply it un-normalised:
+
+```text
+   C_k = B_k + raw_flipped · length
+       = (0.400892, 0.231455, 0.465478)
+         + (−0.433013, −0.250000, −0.433013) · 0.133630
+       = (0.343028, 0.198047, 0.407614)          // r = 0.396095, z = 0.407614
+```
+
+which is the oracle ring position exactly. The **true push distance** is
+`|C_k − B_k| = length · sin θ = 0.133630 · 0.661438 = 0.088388`.
+
+The bug an implementation falls into is normalising `raw` to unit length first:
+
+```text
+   n_dir = normalize(raw) = (0.654654, 0.377964, 0.654654)
+   C_k'  = B_k + n_dir_flipped · length
+         = (0.313410, 0.180948, 0.377997)         // r = 0.361895, z = 0.377997
+```
+
+This pushes by the full `length = 0.133630` instead of `length · sin θ`, i.e.
+`1/sin θ = 1.5118×` too far along the fold crease. Note the displacement error is
+**isotropic** — every component of `C_k' − B_k` is `1/sin θ` times the correct
+one, because both forms share the direction `n_dir`. What looks *anisotropic* is
+only the ratio of the final *coordinates*, because `C_k = B_k + displacement` adds
+the over-scaled displacement to a fixed `B_k` whose radius (0.4629) and height
+(0.4655) differ:
+
+```text
+   r(C_k')/r(C_k) = 0.361895 / 0.396095 = 0.9137     // xy-radius under by ×0.9137
+   z(C_k')/z(C_k) = 0.377997 / 0.407614 = 0.9273     // z-height  under by ×0.9273
+```
+
+So a report of "xy under by ×0.9137, z under by ×0.9273, identical across all six
+ring verts" is the exact fingerprint of the un-normalised-vs-normalised down
+direction — not a wrong reference plane and not a missing profile term. The
+direction (`raw` / `n_dir`) is identical in both; only the `sin θ` magnitude factor
+is dropped. The correction is a one-line change at the corner-vert placement: use
+the raw cross product's own length, or equivalently multiply the height scalar by
+`sin θ = |plane_no(before) × plane_no(after)|`, before the madd.
 
 #### 8.3.4 The 3-way collapse: when the bottom face vanishes — and when it must not
 
