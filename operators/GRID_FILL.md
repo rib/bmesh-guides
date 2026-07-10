@@ -443,22 +443,95 @@ its segment, which shifts every interior vertex interpolated from that side.
       slot 2: Q                         slot 2: Q
 ```
 
-**(b) Which segment is split, and which endpoint survives.** The expansion runs in
-two phases whose *counts* are a pure function of the two members' vertex counts
-(never of iteration order):
+**The split's element order — the scaffold is the split edge's *second* endpoint,
+the survivor its *first*.** Each scaffold is introduced by splitting one segment
+edge, and the split is *not* symmetric in its two endpoints. The operation names
+one of the segment's two existing endpoints the **survivor** and the other the
+**neighbour**, creates the scaffold vertex **coincident with the survivor** (the
+parameter-0 placement above), and inserts it into the slot *between* them. In
+element terms the freshly created scaffold vertex is the split edge's **second**
+endpoint and the survivor is its **first**; the later §3.4 Phase-2 collapse removes
+that second endpoint back into the first. Because the scaffold sits exactly on the
+survivor, that collapse moves no geometry — its only effect is to duplicate the
+survivor's coordinate into one member slot and then drop the duplicate. Which of a
+segment's two endpoints is the survivor is chosen by the **swap flag** of (b);
+naming the scaffold-vs-survivor order this way is what makes the collapse direction
+reproducible without inspecting geometry.
 
-- **Double until past half.** While the member has fewer than half the target
-  slots, one pass inserts a scaffold into *every* current segment, roughly
-  doubling the count. Each pass alternates a **swap flag** that decides, per
-  scaffold, which of the segment's two endpoints the split sits on (and hence
-  which endpoint the scaffold collapses into).
-- **Even-spread the remainder.** Once the member is at least half the target, the
-  still-missing `target − current` scaffolds are distributed across the current
-  slots by an **even-distribution schedule** (a Bresenham-style spread that picks
-  evenly spaced insertion indices), continuing to toggle the swap flag per split.
+**(b) The expand schedule: two passes, a running swap flag, and alternating collapse.**
+The shorter member is grown from its `count` vertices to the pair's `target` count
+by inserting `target − count` scaffolds. How many scaffolds each segment receives,
+*which* segment each lands in, and *which* endpoint each collapses to are all pure
+functions of `count` and `target` — never of iteration order, geometry, or the
+input edge ordering. Three ingredients drive it: a running swap flag, a **doubling
+pass**, and a **spread pass**. (These two passes are sub-steps *inside* §3.4's
+Phase 1 — the expand — and must not be confused with §3.4's Phase 2, the collapse.)
 
-The swap flag alternates the survivor between a segment's **origin-ward** and
-**destination-ward** endpoint as the walk proceeds. Two consequences:
+**The swap flag.** A single boolean — call it `survive_processed` — initialised
+**set** (`true`) before any scaffold is placed. Per scaffold it selects the
+survivor of the split segment: **set** → the survivor is the **slot currently being
+processed**; **clear** → the survivor is the **neighbour slot** whose shared segment
+is split. For the ordinary *forward* split (a slot splitting the segment to its
+follower) the processed slot is the segment's origin-ward (lower-index) endpoint, so
+**set → origin-ward survivor, clear → destination-ward survivor**. The flag's
+cadence has two parts:
+
+- it **toggles once after every scaffold placed** (in both phases), and
+- it **toggles one extra time at the end of each doubling pass** (doubling pass only).
+
+It is a *single running flag*: it is never reset, so its state **carries unbroken
+from the doubling pass into the spread pass**.
+
+**Doubling pass — double until past half.** While the member has fewer than half the
+target slots (`2·count < target`), run a *doubling pass*: walk the member's current
+slots front to back and insert one scaffold per slot, taking `count → 2·count`. A
+slot that has a follower splits the segment *ahead* of it (scaffold inserted just
+after the slot); the **final** slot, which has no segment ahead, splits the segment
+*behind* it instead (scaffold inserted just before it). Either way the survivor is
+read off `survive_processed`, the flag toggles after the split, and one extra toggle
+closes the pass. Repeat passes until `2·count ≥ target`. (For a genuinely short
+target — e.g. `count = 4, target = 6`, where `2·4 = 8` is not `< 6` — the doubling
+pass does **not run at all**, and the flag reaches the spread pass still in its
+initial **set** state.)
+
+**Spread pass — even-spread the remainder.** Once the member is at least half the
+target, `extra = target − count` scaffolds remain, and they must be scattered across
+the current `count` slots as evenly as possible. Frame this directly: partition the
+index range `0..count` into `extra` equal-width buckets, and drop one scaffold into
+each bucket, placed at the integer slot **just below the bucket's center**. Bucket
+`k` (for `k` in `0..extra`) spans the fractional half-open range
+`[k·count/extra, (k+1)·count/extra)`; its center is `c_k = (2k+1)·count / (2·extra)`.
+The chosen slot is the **largest integer strictly less than `c_k`** — a consistent
+low bias that also fixes the placement cleanly when `c_k` lands exactly on an integer
+slot (it then steps to the slot below). As an integer expression:
+
+```
+fn spread_indices(count: usize, extra: usize) -> Vec<usize> {
+    // One mark per equal-width bucket over 0..count, placed at the integer
+    // slot just below the bucket center c_k = (2k+1)*count / (2*extra).
+    // Equivalently: the largest integer strictly less than c_k.
+    //   spread_indices(4, 2) == [0, 2]
+    //   spread_indices(6, 1) == [2]
+    (0..extra)
+        // Numerator and denominator are both >= 0 (count >= 1, extra >= 1),
+        // so this is ordinary truncating integer division — no negative
+        // operands, hence no floored-vs-truncated-division subtlety.
+        .map(|k| ((2 * k + 1) * count - 1) / (2 * extra))
+        .collect()
+}
+```
+
+Equal buckets guarantee the marks are as evenly spaced as an integer grid allows;
+the "just below the center" tie rule is what makes the placement fully determinate
+(and matches BMesh's own low-biased distribution). One scaffold is inserted at each
+chosen slot — splitting the segment ahead of it (or behind it, for the final slot) —
+while `survive_processed` keeps toggling per scaffold. The indices returned by
+`spread_indices` refer to positions in the *pre-spread* slot sequence (as the walk
+inserts scaffolds it skips over them so the cursor still lands on the
+original-indexed slot).
+
+Two consequences follow, and they are the whole reason this schedule matters for
+parity:
 
 - For a **single-segment** member (a 2-vertex side or rail) grown by several
   vertices, every scaffold lands in that one segment and *chains* back onto **one**
@@ -467,20 +540,83 @@ The swap flag alternates the survivor between a segment's **origin-ward** and
   no non-adjacent duplicate is scattered into the middle. The swap flag still
   toggles per split, but here it has nothing to alternate *between*: after the first
   scaffold collapses onto `m0`, every later split subdivides a **zero-length**
-  sub-segment whose two endpoints are *both* `m0`, so whichever endpoint the flag
-  selects is `m0` either way and the toggle can never place a survivor anywhere but
-  the first corner. An implementor coding the alternation literally gets the same
-  single-apex profile — the toggle is a no-op once the segment has degenerated. A consecutive-duplicate
-  dedup over each cell's corners (§7) is therefore sufficient to degenerate the
-  right cells; the "alternation" never produces an interior duplicate here.
+  sub-segment whose two endpoints are *both* `m0` (the scaffold sits on `m0` too),
+  so whichever endpoint the flag selects is `m0` either way and the toggle can never
+  place a survivor anywhere but the first corner. An implementor coding the
+  alternation literally gets the same single-apex profile — the toggle is a no-op
+  once the segment has degenerated. A consecutive-duplicate dedup over each cell's
+  corners (§7) is therefore sufficient to degenerate the right cells; the
+  "alternation" never produces an interior duplicate here. (Worked: `2→5` — one
+  segment `m0 m1` grown by three scaffolds, all chaining onto `m0` — gives the
+  five-slot profile `[m0, m0, m0, m0, m1]`.)
 - For a **multi-segment** member grown by more than one vertex, the swap
-  alternation *can* land a scaffold on a segment's destination-ward (higher-index)
-  endpoint, and the even-spread schedule can select *different* segments than a
-  per-segment "one-at-a-time from the origin" rule would. So a member of 4 vertices
-  grown to 6 lands scaffolds on its **first and last** segments collapsing to the
-  **outer** corners (`[m0, m0, m1, m2, m3, m3]`), whereas an even-per-segment
-  origin-ward rule would subdivide the **middle** segments toward their origin
-  endpoints (`[m0, m1, m1, m2, m2, m3]`). These are genuinely different partitions.
+  alternation *does* land some scaffolds on a segment's destination-ward
+  (higher-index) endpoint, and the even-spread schedule selects *different* segments
+  than a per-segment "one-at-a-time from the origin" rule would. This is where a
+  naïve even-distribution implementation departs from BMesh.
+
+**Worked schedule (4→6 — the parity target).** Member `m0 m1 m2 m3` (4 vertices, 3
+segments) grown to 6.
+
+- *Doubling?* `2·4 = 8` is **not** `< 6`, so the doubling pass does not run; the flag
+  is untouched and stays **set**. Both scaffolds come from the spread pass.
+- *Spread.* `extra = 6 − 4 = 2`, and `spread_indices(4, 2) = [0, 2]` (trace below).
+  Two scaffolds, at slots 0 and 2:
+    - Slot 0 (forward) splits segment `[m0, m1]`. Flag **set** → survivor is the
+      origin-ward endpoint **m0**; scaffold placed on `m0`, inserted between `m0`
+      and `m1`. Flag toggles → **clear**.
+    - Slot 2 (forward) splits segment `[m2, m3]`. Flag **clear** → survivor is the
+      destination-ward endpoint **m3**; scaffold placed on `m3`, inserted between
+      `m2` and `m3`. Flag toggles → set.
+- *Slot sequence* (scaffold slots shown by survivor):
+  `[m0, (m0), m1, m2, (m3), m3]` → collapsed profile **`[m0, m0, m1, m2, m3, m3]`**.
+
+The two extra scaffolds land on the **first and last** segments and collapse
+**outward** — segment 0 toward its outer-left corner `m0`, segment 2 toward its
+outer-right corner `m3` — precisely because the flag is *set* for the first pick and
+*clear* for the second. An even-per-segment origin-ward rule (loopmesh's current
+`grid_expand_member`) instead puts one scaffold in each of the **middle** segments 1
+and 2, both collapsing to their lower endpoint, giving `[m0, m1, m1, m2, m2, m3]`.
+Both are valid `min−1`-quad + `|Δ|`-triangle fans with the *same face-length
+multiset*, but the triangles sit on **different cells** (BMesh: the two outer cells;
+the origin-ward rule: two inner cells), so the meshes are genuinely non-isomorphic —
+a different interior partition, not a relabeling.
+
+```
+spread_indices(4, 2):  extra = 2 buckets over slots 0..4, each width 4/2 = 2
+  k = 0:  c_0 = (2·0+1)·4 / (2·2) = 4/4  = 1.0  → largest int < 1.0 = 0  → pick 0
+  k = 1:  c_1 = (2·1+1)·4 / (2·2) = 12/4 = 3.0  → largest int < 3.0 = 2  → pick 2
+  → [0, 2]      (integer form: ((2k+1)·4 − 1) / 4  = 3/4=0, 11/4=2)
+```
+
+**Worked schedule (3→7 — exercising both phases).** Member `m0 m1 m2` (3 vertices, 2
+segments) grown to 7.
+
+- *Doubling pass (one pass).* `2·3 = 6 < 7`. Flag starts **set**; walk slots
+  `m0, m1, m2`:
+    - `m0` (has follower): split `[m0, m1]`, flag **set** → survivor **m0**. Insert
+      scaffold `a` (on `m0`) after `m0`. Toggle → clear. `[m0, a, m1, m2]`.
+    - `m1` (has follower): split `[m1, m2]`, flag **clear** → survivor **m2**.
+      Insert scaffold `b` (on `m2`) after `m1`. Toggle → set. `[m0, a, m1, b, m2]`.
+    - `m2` (**final** slot, no follower): split the segment *behind* it, now
+      `[b, m2]`; flag **set** → survivor is the processed slot, i.e. **m2**. Insert
+      scaffold `c` (on `m2`) before `m2`. Toggle → clear. `[m0, a, m1, b, c, m2]`.
+  - End-of-pass extra toggle → **set**. Count is now 6.
+- *Doubling again?* `2·6 = 12` is not `< 7` → the doubling pass stops.
+- *Spread pass.* `extra = 7 − 6 = 1`, `spread_indices(6, 1) = [2]`. One scaffold at slot
+  2 = `m1`: split the segment ahead `[m1, b]`, flag **set** → survivor **m1**.
+  Insert scaffold `d` (on `m1`) after `m1`. `[m0, a, m1, d, b, c, m2]`.
+- *Survivors* `a→m0, b→m2, c→m2, d→m1` → collapsed profile
+  **`[m0, m0, m1, m1, m2, m2, m2]`**.
+
+Two things the reader can check here: the flag's cadence (set → clear → set across
+the three doubling splits, then the *end-of-pass* toggle restores **set** so the
+lone spread split collapses origin-ward onto `m1`), and the **final slot's backward
+split** — an open member's last vertex has no segment ahead, so its doubling
+scaffold subdivides the segment *behind* it, which is why `m2` accrues two scaffolds
+while `m0` and `m1` accrue one each. (`spread_indices(6, 1)`: one bucket over slots
+`0..6`, center `c_0 = 1·6/(2·1) = 3.0`; the largest integer strictly below `3.0` is
+`2`, so `[2]`. Integer form: `(1·6 − 1)/2 = 5/2 = 2`.)
 
 **(c) The surviving interior vertex.** When the opposite axis is longer than a
 single edge, the fill creates a real interior vertex (§2). It is interpolated from
