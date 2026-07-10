@@ -241,12 +241,17 @@ overlap").
 > and both backends are pinned to the same clean grid (orientation-tolerant, the
 > positions distinguishing clean from twisted). As with the §4.2 winding-vote
 > rim case, a flip-vs-no-flip *determinate* contrast is **not** coverable on a
-> single fixture: which endpoint each loop's discovery walk labels "first" is an
-> arbitrary walk-order artifact, so for any rail connectivity a relabeling makes
-> the other pairing branch fire — and both branches produce the identical clean
-> grid by construction. The counter-wound test therefore pins the observable
-> invariant (counter-wound input still fills to the agreed clean grid), not which
-> branch fired.
+> single fixture — but this is because the two branches are indistinguishable in
+> the output, **not** because the branch choice is arbitrary. Which endpoint each
+> loop's discovery walk labels "first" is *determined by, but not observable
+> through*, the discovery labeling of §3.4a (the loop owning the lowest-indexed
+> marked edge, walked from that seed edge's stored endpoint order). That labeling
+> fixes which pairing branch fires, but **both** branches produce the identical
+> clean grid by construction, so no observable output distinguishes them: the flip
+> is a locked function of discovery that never leaks discovery into the result. The
+> counter-wound test therefore pins the observable invariant (counter-wound input
+> still fills to the agreed clean grid); the branch that fired is pinned upstream by
+> §3.4a's rule, not left free.
 
 ### 3.4 Span equalisation
 
@@ -506,30 +511,87 @@ profile puts it, not where an even-subdivision profile would.
 > The final topology (3 quads + 1 triangle, one surviving interior vertex) is
 > identical either way; only the interior vertex's *position* distinguishes them.
 
-**Orientation is an iteration-order artifact (the mirror caveat).** Which physical
-corner is `grid[0][0]` — and therefore which corner a single-segment fan collapses
-onto — follows the member's discovery orientation (the endpoint the edge-loop walk
-labels "first"), exactly as with the §3.3 endpoint-flip and §4.2 winding-vote. On
-a **left–right symmetric** frame the two valid orientations are mirror images, so
-two faithful implementations can place the fan apex on **mirror-opposite** corners.
-Both are correct, but a position-keyed comparison (which a reflection *relabels*,
-and which orientation-tolerance does **not** collapse) reports them as
-non-isomorphic. So a single-segment multi-scaffold fan is **not** determinately
-pinnable on a symmetric frame — the observable invariant is the collapse *profile*
-(`[m0, m0, …, m1]`, a single-apex fan of the right quad/triangle counts), not which
-mirror-corner is the apex.
+**The orientation is determined by loop discovery — it is *not* arbitrary.** Which
+physical corner is `grid[0][0]` — and therefore which corner a single-segment fan
+collapses onto — is a **determinate function of how the two side loops are
+discovered**, fixed by quantities any implementation owns. The rule:
 
-> **Test status.** Two non-minimal A/B arms exercise §3.4a. Both are real
-> cross-backend arms currently held `#[ignore]`d on a **diagnosed divergence**:
-> `grid_fill_unequal_railed_interior_scaffold_position_diverges`
+> `grid[0][0] = a_first`, where `a_first` is the far terminus of the side loop that
+> contains the **lowest-indexed marked input edge**, reached by walking that loop
+> from the seed edge's **stored-first endpoint toward its stored-second endpoint**.
+
+Three facts make this rule implementable from this guide alone, and together they
+show why it once *looked* arbitrary but is not:
+
+- **(i) The input edge set's order is inert.** The operator consumes the input
+  edges as a *membership set*: it stamps a mark on each of them, then discards the
+  incoming order and **rediscovers** the two loops by scanning the mesh in
+  element-index order (§3.1). The array that delimits the fill is never walked, so
+  reversing or permuting it changes the output **not at all**. This is exactly why
+  the orientation looked like a free artifact from the call site — the one input a
+  caller might perturb has no effect on the result.
+- **(ii) Loop A is the loop that owns the lowest-indexed marked edge.** Discovery
+  collects the marked edges in ascending mesh-edge-index order and seeds the first
+  loop from the lowest-indexed one. Building that loop *consumes* its edges, so the
+  lowest-indexed *remaining* marked edge then seeds loop B. Loop A — the loop
+  owning the global-lowest marked edge — is the one whose far terminus supplies the
+  origin corner.
+- **(iii) The walk direction is the seed edge's stored endpoint order.** Every edge
+  stores its two endpoints as an ordered pair `[first, second]`, fixed when the
+  edge is created — never a hash-, pointer-, or tag-array order. Loop A's discovery
+  walk crosses its seed edge in the direction `first → second`, and `a_first` is
+  the terminus reached at the *far* end of that walk. Swapping *only* the seed
+  edge's stored endpoint order flips `a_first` to the opposite terminus and mirrors
+  the entire grid — the decisive fact that makes (iii) the pinning quantity.
+
+There is exactly **one** upstream free quantity here — the discovery labeling — not
+four. The four things that once each looked independently arbitrary are all the
+*same* labeling seen from different angles: the fan-apex corner (this section), the
+§3.3 endpoint-flip branch, the §4.2 winding vote, and the §3.4 collapse-survivor
+direction. The last three are each *locked deterministic functions* of the discovery
+labeling and none leaks it into observable output (both §3.3 flip branches build the
+identical clean grid by construction; the §4.2 vote self-corrects to surface
+coherence on a rim and is all-zero on a free frame; the §3.4 survivor is keyed to
+`grid[0][0] = a_first`). So **fixing discovery fixes all of it**: pin `a_first` by
+the rule above and the apex corner, the flip branch, the winding, and the collapse
+survivor are all determined together.
+
+On a **left–right symmetric** frame the two possible discovery labelings are mirror
+images, so an implementation that adopts the *other* labeling places the fan apex on
+the mirror-opposite corner. Both are internally valid grids, but they are **not** the
+same physical mesh: a position-keyed comparison (which a reflection *relabels*, and
+which orientation-tolerance does **not** collapse) reports them as distinct. The apex
+corner is therefore **determinately pinnable** — the rule above pins it — provided the
+two backends agree on the discovery labeling, which is the harness dependency below.
+
+**Harness dependency (for A/B comparison).** Landing the *same physical apex* on a
+given A/B fixture takes more than each backend obeying the rule: it needs the two
+backends to assign element indices and store edge-endpoint pairs *in the same order
+the fixture feeds them*. Concretely, an implementation must assign its vertex/edge
+keys in the fixture's creation order and store each edge's endpoints as `[a, b]` in
+the order created — matching how the same fixture populates the oracle backend. When
+those line up (a shared fixture builds both backends in one creation order, as the
+A/B harness does today), the rule lands the apex on the same corner in both; and
+because both backends run the same fixture through the A/B arm, any future drift in
+key assignment or endpoint storage would surface there as a mismatch. A **current,
+concrete** divergence shows the stakes: on a 2-vs-4-sided wire ring, the oracle —
+obeying the rule — lands the fan apex at the bottom-**right** corner, while a
+loopmesh side that overrides discovery with a lowest-vertex-key origin choice lands
+it at the bottom-**left**. That override — not the rule — is the source of the
+mismatch, and adopting the seed-oriented far terminus of this section removes it.
+
+> **Test status.** Two non-minimal A/B arms exercise §3.4a.
+> `grid_fill_unequal_railed_interior_scaffold_position_matches_oracle`
 > (`Fixture::unequal_railed_interior_wire_ring(3, 2, 3)`) pins the surviving
-> interior vertex — topology matches but the position diverges because the loopmesh
-> side currently subdivides scaffolds at the midpoint rather than the §3.4a
-> coincident endpoint; and
+> interior vertex (§3.4a(c)) — the §3.4a coincident-endpoint scaffold profile lands
+> it at the oracle's position — and is a real cross-backend arm.
 > `grid_fill_unequal_sided_2v4_multi_scaffold_mirror_ambiguous`
 > (`Fixture::unequal_sided_wire_ring(2, 4)`) exercises the single-segment
-> multi-scaffold fan and diverges only in the mirror-orientation of the apex (the
-> collapse *profile* agrees). Consult the matrix file for the live state.
+> multi-scaffold fan and pins the apex corner. Its divergence is **not** an inherent
+> ambiguity: it is the concrete lowest-vertex-key override described above, and the
+> arm is held `#[ignore]`d pending the loopmesh side adopting this section's
+> seed-oriented discovery rule (after which it un-ignores and is renamed off
+> `_mirror_ambiguous`). Consult the matrix file for the live state.
 
 ---
 
@@ -569,11 +631,20 @@ coherence rule as the rest of the fill family
   of every quad so the whole grid agrees with the surrounding surface.
 
 For a **free wire frame** (no side edge borders any face) every vote is zero, so
-the tally is zero and the build orientation is the operator's default — i.e. the
-winding is *not geometrically determined* in that case; it follows the lattice
-build order. As with edgeloop-fill's free loops (§8), this means a free-frame A/B
-comparison must be **orientation-tolerant**, while a rim-of-an-existing-surface
-fill has a determinate winding that can be pinned orientation-sensitively.
+the tally is zero and the winding falls to the lattice build order. This is *not
+geometrically determined* — no surrounding surface constrains it — but it is not
+arbitrary either: the lattice build order is itself a locked function of the §3.4a
+discovery labeling (the loop owning the lowest-indexed marked edge, walked from its
+seed edge's stored endpoint order), so the free-frame winding is **determined by,
+but not observable through**, that same discovery labeling. It is unobservable
+because the free-frame comparison is **orientation-tolerant** (a face and its
+reverse compare equal), which collapses exactly the axis the winding lives on. On a
+rim of an existing surface the vote is non-zero and *self-corrects* the winding to
+surface coherence, making it a determinate, geometrically-anchored quantity that
+can be pinned orientation-sensitively. As with edgeloop-fill's free loops (§8), the
+free-frame A/B comparison must therefore be orientation-tolerant while the
+rim-of-a-surface fill is pinned orientation-sensitively — one upstream quantity, the
+discovery labeling, underlies both, exactly as in §3.4a.
 
 > **Scaffold status.** The determinate-winding branch is now exercised by a
 > winding-sensitive A/B test
