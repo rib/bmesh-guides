@@ -3545,6 +3545,135 @@ run through `cell_to_3d` and the projection. The cutoff fill (§8.3) consumes th
 resulting 3-D chain verts directly, and the cutoff height (§8.3.3) is read off
 the same cell corners.
 
+###### 8.2.2.1.1 The `segments = 2` boundary resample — unequal-offset cells only
+
+The placement above — interior sample `k` at the cell coordinate `(u_k, v_k)`
+mapped through `cell_to_3d` — is the position the **[V-ADJ] adjacency fill**
+(§8.5.5) wants at its *coarse* control resolution. For the round-over vmesh the
+boundary is not always frozen at exactly those coarse samples: the adjacency fill
+reaches its final `segments` by starting from a 2-segment control cage,
+**doubling** it one cubic-subdivision step at a time until it is at least
+`segments` wide, and, if that overshoots, **resampling back down** to `segments`.
+Each subdivision step re-pins the boundary ring to the *exact* profile samples at
+the finer (doubled) resolution; the down-resample then reads the coarse sample
+back off that finer polyline **by chord fraction**, not by cell angle.
+
+For most `segments` this is invisible in the interior sample's final position,
+because the cell is **symmetric** (the two cell legs `mid − start` and
+`mid − end` are equal length — every strip whose two ends are plain offset-line
+meets) and the chord fraction of a symmetric cell's sample is exactly the same as
+its arc fraction, so the resample returns the sample unchanged. It also vanishes
+whenever `segments` is a power of two `≥ 4`, because then the doubling lands on
+`segments` exactly and no down-resample runs. The one case where it **moves** the
+sample is:
+
+- `segments == 2` (the doubling always overshoots `2 → 4` and resamples `4 → 2`),
+  **and**
+- the cell is **skewed** — its two legs have unequal length.
+
+The load-bearing skewed-cell case is the **outer-miter arc-flanking
+cross-section** (§8.9.2 / §8.9.2.2): the cross-section of a reflex sector's
+flanking beveled edge runs from a plain shoulder meet (`start`) to the sector's
+**inward-repositioned arc-start boundvert** `B_1` (`end`). The reposition
+(§8.9.2) slides `B_1` along the beveled edge *toward* the junction, so the
+`end`-side leg `|mid − end|` is shorter than the offset-length `start`-side leg
+`|mid − start|`. That inequality is exactly what makes the chord fraction of the
+45° sample differ from `0.5`, so the resample shifts the sample off the naive
+45° point — by a fraction of a degree of arc, but well past the isomorphism
+quantum. Placing the sample at the raw 45° cell point (correct for every
+symmetric strip) is the mistake this subsection corrects for the skewed cell.
+
+**The rule (`segments = 2`, skewed cross-section cell).** Given the cell of
+§8.2.2.1 — `start`, `end`, the on-edge `mid` (the closest-approach foot on `E`
+of §8.2.2.1), the `mid_plane_normal`, and `edge_dir` — let `cell(u, v)` denote the fully-projected
+3-D cell map (`cell_to_3d` followed by the edge-direction projection onto the
+mid-plane). Write `S(θ) = cell(sin θ, cos θ)` for the projected point at
+cross-section arc angle `θ` (so `S(0°) = start`, `S(90°) = end`, and `S(45°)` is
+the naive sample). Then the interior sample is **not** `S(45°)`; it is:
+
+1. **Materialise the cross-section at the doubled (4-segment) resolution.** Build
+   the five projected polyline points
+   ```text
+   Q_0 = start
+   Q_m = S(22.5° · m)   for m = 1, 2, 3
+   Q_4 = end
+   ```
+   (`Q_2 = S(45°)` is the naive sample.) These are the exact even-arc-length
+   circular samples of the *4-segment* profile, each mapped and projected through
+   the same skewed cell.
+2. **Take the chord fraction of the naive sample along the 2-segment chord
+   polyline.** With `P_1 = S(45°)`,
+   ```text
+   f = |P_1 − start| / ( |P_1 − start| + |end − P_1| )
+   ```
+   using Euclidean (chord) lengths of the projected points. For a symmetric cell
+   `f = 0.5`; the skew pushes `f` toward the shorter leg.
+3. **Resample the 4-segment polyline at chord fraction `f`.** Accumulate the
+   4-segment polyline's own normalised chord lengths
+   ```text
+   g_0 = 0 ,   g_m = g_{m-1} + |Q_m − Q_{m-1}| ,   then divide all g by g_4
+   ```
+   find the span `[Q_j, Q_{j+1}]` with `g_j ≤ f ≤ g_{j+1}`, and linearly
+   interpolate:
+   ```text
+   sample = Q_j + ( (f − g_j) / (g_{j+1} − g_j) ) · (Q_{j+1} − Q_j) .
+   ```
+
+Every quantity here — the two shoulder points, `B_1`, the beveled-edge line, and
+hence the whole cell — is already in hand at re-stitch time; the rule adds only
+the two extra cell evaluations at 22.5° and 67.5° and a one-dimensional chord
+resample. For a symmetric cell it is the identity (`f = 0.5` lands exactly on
+`Q_2`), so applying it unconditionally at `segments = 2` leaves every equal-offset
+strip untouched while fixing the skewed arc-flanking cross-section.
+
+**Worked trace — `octagonal_bipyramid`, outer `ARC`, four beveled edges
+`A–R1 … A–R4`, `offset = 0.2`, `segments = 2` (oracle-verified to f32
+precision; displayed coordinates are truncated toward zero at five decimals,
+not rounded).** The reflex sector's leading flanking beveled edge is `A–R4` (apex
+`A = (0, 0, 1)`, rim `R4 = (−0.70711, 0.70711, 0)`). Its cross-section runs from
+the shoulder meet of `A–R3`/`A–R4`,
+```text
+start = (-0.19194,  0.46338,  0.45712)
+```
+to the inward-repositioned arc start
+```text
+end = B_1 = (-0.36871,  0.24371,  0.42679) .
+```
+The on-edge foot is `mid = (-0.35577, 0.35577, 0.49687)`, giving legs
+`|mid − start| = 0.200` (the offset) and `|mid − end| = 0.133` — a genuinely
+**unequal-offset** cell. The naive 45° sample is
+```text
+P_1 = S(45°) = (-0.31157,  0.35446,  0.46470)     (the wrong, symmetric-cell value)
+```
+Its chord fraction along `[start, P_1, end]` is `f = 0.5542` (not `0.5` — the
+skew). The 4-segment polyline is
+```text
+Q_0 = (-0.19194,  0.46338,  0.45712) = start
+Q_1 = S(22.5°)
+Q_2 = S(45°)  = P_1
+Q_3 = S(67.5°)
+Q_4 = (-0.36871,  0.24371,  0.42679) = end
+```
+whose normalised chord fractions are `g = (0, 0.276, 0.552, 0.800, 1)`. Since
+`f = 0.5542` falls just past `g_2 = 0.552`, it lands in the span `[Q_2, Q_3]` at
+sub-fraction `0.0079`, and the resample yields
+```text
+sample = (-0.31188,  0.35399,  0.46459)
+```
+which matches BMesh's flanking cross-section vertex to f32 precision (the naive
+`P_1` misses it by ~0.0005 world-units, ~50 quanta — the exact residual that had
+held row **B2** below parity). The symmetric trailing flank (`A–R1`, `end = B_3`)
+resolves by the identical rule to `(0.47085, 0.02978, 0.46459)`.
+
+> **Scope.** This resample is a `segments = 2` phenomenon of the [V-ADJ] round-
+> over fill and is the identity on symmetric cells. It is **not** part of the
+> cutoff fill (§8.3), which consumes the coarse chain verts directly, nor of the
+> single-segment strip (§7.6). At `segments` that are powers of two `≥ 4` the
+> boundary is pinned to the exact profile samples with no down-resample; other
+> non-power-of-two `segments` resample analogously (build the profile at the
+> next power of two `≥ segments`, take chord fractions at the target resolution),
+> but only the `segments = 2` skewed-cell case has been oracle-pinned here.
+
 #### 8.2.3 The even/odd central-vertex parity (a [P]-adjacent note)
 
 §4.2 flagged that multi-segment **vertex** bevel introduces a central cap vertex
@@ -6922,6 +7051,22 @@ beveled side. The interior samples are always emitted; a face that crosses them
 threads them. This is the run-walk over the general multi-segment adjacency-grid
 boundary (§8.5.5) applied to the miter arc — the mechanism §8.9.2.1 correctly noted
 `PATCH` does *not* use.
+
+**Positioning the flanking beveled edges' cross-section interior samples
+(`segments = 2`).** The two flanking beveled edges (`A–R_lead`, `A–R_trail`) each
+carry an ordinary cross-section profile chain (§8.2.2.1) running from a plain
+shoulder meet to the repositioned arc-start boundvert (`B_1` on the leading side,
+`B_3` on the trailing). Because the reposition slides `B_1`/`B_3` inward along the
+beveled edge, that cross-section cell is **skewed** — its two legs have unequal
+length — and at `segments = 2` its single interior sample is **not** the naive 45°
+cell point. It is the [V-ADJ] boundary resample of **§8.2.2.1.1**: build the
+cross-section at the doubled (4-segment) resolution and read the sample back off
+that finer polyline at the 2-segment *chord* fraction of the 45° point. The naive
+45° placement is exact for every *symmetric* (equal-offset) cross-section — the
+interior sector edges `A–R2 …`, and every non-miter strip — but off by ~0.0005
+world-units (≈50 quanta) on the skewed arc-flanking pair, which is precisely the
+residual that had held row **B2** below full parity. Apply §8.2.2.1.1's resample
+unconditionally at `segments = 2`; it is the identity on the symmetric cells.
 
 > **Residual — odd `segments`.** The rule above is pinned and oracle-verified for
 > **even** `segments` (2 and 4), across odd (3, 5) and even (4) absorbed-leg counts.
