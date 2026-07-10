@@ -6627,22 +6627,152 @@ Only a leg landing on a strictly-**interior** sample (`0 < index < segments`, i.
 the odd middle leg) adds an interior arc vertex, splitting the arc run into two
 spans on either side of it.
 
-> **Not yet distilled to implementable depth: the multi-face reflex face
-> rebuild.** The profile-index *assignment* rule above is faithful and complete,
-> but the downstream step that consumes it — rebuilding each incident face's
-> boundary by walking the arc's sample-vertex run between two assigned indices —
-> is only sketched here. That walk is the general multi-segment adjacency-grid
-> face rebuild (it walks the `(i, 0, k)` boundary sample vertices for `k` in the
-> assigned index range), which rides the **general** [V-ADJ] grid whose own
-> distillation is still partial (§8.5.5, non-symmetric / general-valence grids).
-> Until that grid rebuild is distilled to sample-exact depth, an implementor
-> **cannot** reproduce the multi-face reflex ARC re-stitch from this guide alone.
-> The open question to pin: given a reflex face with absorbed legs carrying
-> profile indices `i_1 ≤ i_2 ≤ …`, what is the exact rebuilt face-boundary
-> vertex sequence through the arc samples, including which sample runs are shared
-> between adjacent absorbed-leg faces and how the arc-end samples (`0`,
-> `segments`) coincide with `B_1` / `B_3`? The single-face case sidesteps this
-> entirely (no absorbed legs ⇒ no interior-sample re-stitch), which is why the
+###### 8.9.2.1 Multi-face reflex PATCH closure
+
+The multi-face paragraph above fixes *where* each absorbed leg lands: for `PATCH`,
+**every** absorbed leg attaches to the single middle boundvert `B_2` (§8.9.2). The
+remaining piece is the **face-boundary rebuild** it implies — what vertex sequence
+bounds each reflex face once its shared apex corner is opened. For `PATCH` this is
+a bounded rule, pinned here to implementable depth. (For `ARC` it is not; see the
+narrowed caveat that follows.)
+
+**`PATCH` closes the reflex hole by a fan to a single hub — it does *not* tile a
+run.** This is the load-bearing correction: an earlier reading of this section had
+the reflex faces distributed across the `B_1 → B_2 → B_3` ring run by a monotonic
+per-leg index assignment, with two faces growing to quads at the index steps. A
+fresh oracle read-back (face→vertex incidence, not just positions) **refutes**
+that. What BMesh actually does:
+
+- `B_2` — the retained meet-point promoted to a real ring vertex (§8.9.2) — is the
+  reflex sector's **SHARP V-join crossing** (§7.6.2), lifted to where the two
+  flanking beveled edges' offset planes meet, a point that sits *above* the
+  vanished apex. `B_2` becomes a **fan hub**.
+- **Every** reflex face that used to close at the apex now closes at `B_2`: its
+  apex corner is simply **relabeled to `B_2`**. The absorbed rim vertices between
+  the two flanks are unbeveled and untouched, so each interior reflex face keeps
+  its two rim vertices and gains `B_2` as its third corner — it stays a
+  **triangle** `[B_2, R_k, R_{k+1}]`. The interior faces do **not** grow to quads,
+  and they do **not** attach to `B_1` / `B_3`.
+
+This interior fan is **identical to what the default `SHARP` outer join does at the
+same junction**: `SHARP` relabels the apex to the very same lifted crossing and
+fans the whole reflex rim to it. `PATCH` reuses that mechanism wholesale; its only
+departure from `SHARP` is at the two flank faces, below. (Distributing the rim
+faces across a *sampled* run is the **`ARC`** behavior — `ARC`'s middle sample is
+an interior arc vertex, not a ring hub — which is exactly why `ARC` is still open
+and `PATCH` is not.)
+
+**The two flank faces open into pentagons.** `PATCH`'s sole departure from `SHARP`
+is at the reflex sector's two flanking faces — the faces bounded by a flanking
+*beveled* edge (`A–R_lead`, `A–R_trail`). Where `SHARP` leaves these as triangles
+fanning to `B_2`, `PATCH` opens the sharp corner into the small flat patch. Each
+flanking beveled edge already carries a **reflex-side boundvert** at the boundvert
+plane — `B_1` for the leading edge, `B_3` for the trailing. The patch leg from that
+boundvert up to the hub `B_2` is subdivided by the general grid (§8.9.5): at
+`segments = 2` it gains one interior **shoulder** sample at the leg's midpoint. The
+flank face's apex corner is replaced by the *whole* patch leg — hub, shoulder(s),
+flank reflex boundvert — and its beveled rim vertex is replaced by that edge's
+reflex-side **terminal boundvert** (ordinary beveled-edge termination, §8.3.0.2,
+not a miter-specific step).
+
+**Face rebuild summary.** For a reflex sector whose flanks are the beveled edges
+`A–R_lead … A–R_trail`, wrapping absorbed rim vertices `R_a … R_b`:
+
+- **interior faces** (both bounding legs unbeveled): each `[apex, R_k, R_{k+1}]` →
+  triangle `[B_2, R_k, R_{k+1}]`.
+- **the two flank faces** (one bounding leg the flanking beveled edge): →
+  a face threading `B_2 → shoulder(s) → B_flank → T_flank → R_rim`. At
+  `segments = s` the leg carries `s − 1` shoulder samples, so the flank face has
+  `s + 3` vertices — a **pentagon** at `s = 2`.
+
+The rim side of the interior faces is never subdivided (both rim vertices are kept
+unbeveled and joined by a single unbeveled edge), so the interior faces stay
+triangles at every `segments`; only the flank legs subdivide. There is **no**
+per-leg index assignment and **no** quad-growth: the hub `B_2` absorbs the whole
+interior fan.
+
+**Worked trace — `octagonal_bipyramid`, `segments = 2`, `offset = 0.2`
+(oracle-verified, fresh `bms_bevel` face→vertex read-back).** Bevel the three apex
+legs `A–R1`, `A–R2`, `A–R3` of the eight-fan apex `A`. The rim octagon `R1 … R8`
+sits at radius 1 in `z = 0` (`R_k` at `45·(k−1)°`); the beveled legs span
+`R1 (0°) … R3 (90°)`, leaving the `270°` reflex gap `R3 → R4 → … → R8 → R1`. Five
+absorbed legs `A–R4 … A–R8` and **six** reflex faces `[A,R3,R4]`, `[A,R4,R5]`,
+`[A,R5,R6]`, `[A,R6,R7]`, `[A,R7,R8]`, `[A,R8,R1]` wrap the gap. `PATCH` builds:
+
+```
+B_1      = (-0.19194,  0.46338, 0.45712)   reflex boundvert of leading edge A–R3
+B_2      = (-0.19194, -0.19194, 1.11243)   retained lifted meet-point — the fan hub
+B_3      = ( 0.46338, -0.19194, 0.45712)   reflex boundvert of trailing edge A–R1
+SH_lead  = (-0.19194,  0.13572, 0.78478)   grid midpoint of leg B_1 → B_2
+SH_trail = ( 0.13572, -0.19194, 0.78478)   grid midpoint of leg B_3 → B_2
+```
+
+`B_2` sits on the reflex-side bisector column `x = y = −0.19194` (offset *into* the
+reflex sector, away from the `+x,+y` bevel span) and is lifted to `z = 1.11243`,
+**above** the apex `A = (0,0,1)` — not at `(0, 0, 0.72856)`, which is the pulled-in
+`ARC` arc-mid sample, a different mechanism (§8.9.5). `B_1`, `SH_lead`, `B_2` are
+evenly spaced along the leading edge's reflex offset line (`z`: `0.457 → 0.785 →
+1.112`, equal `0.328` steps — the `segments = 2` subdivision of the patch leg);
+`B_3`, `SH_trail`, `B_2` likewise along the trailing. The six reflex faces rebuild
+as (`T3`, `T1` the reflex-side terminal boundverts of `A–R3`, `A–R1`):
+
+```
+old face      bounding legs              rebuilt boundary                    shape
+[A,R3,R4]   flank A–R3, absorbed A–R4  → [B_2, SH_lead, B_1, T3, R4]       pentagon
+[A,R4,R5]   absorbed A–R4, A–R5        → [B_2, R4, R5]                     triangle
+[A,R5,R6]   absorbed A–R5, A–R6        → [B_2, R5, R6]                     triangle
+[A,R6,R7]   absorbed A–R6, A–R7        → [B_2, R6, R7]                     triangle
+[A,R7,R8]   absorbed A–R7, A–R8        → [B_2, R7, R8]                     triangle
+[A,R8,R1]   absorbed A–R8, flank A–R1  → [B_3, SH_trail, B_2, R8, T1]     pentagon
+```
+
+with `R4 = (-0.70711, 0.70711, 0)`, `R5 = (-1, 0, 0)`, `R6 = (-0.70711, -0.70711,
+0)`, `R7 = (0, -1, 0)`, `R8 = (0.70711, -0.70711, 0)`, `T3 = (-0.19194, 0.92050,
+0)`, `T1 = (0.92050, -0.19194, 0)`. **All six faces carry the hub `B_2`.** The four
+interior faces are bare triangles fanning to `B_2`; the two flank faces are
+pentagons that thread the subdivided patch leg. `B_2` is therefore a **degree-7
+hub**: it joins the five rim vertices `R4 … R8` plus the two shoulder samples
+`SH_lead`, `SH_trail`. No interior face is a quad, and no rim face attaches to
+`B_1` or `B_3`.
+
+*(Contrast with the falsified rule this section replaces: it rebuilt `[A,R4,R5]`
+as `[B_1, R4, R5]` and grew `[A,R5,R6]` / `[A,R6,R7]` to quads across a
+`B_1 → B_2 → B_3` index step. The oracle does neither — `[A,R4,R5]` closes at the
+hub as `[B_2, R4, R5]`, and every interior face is a triangle. The face-size
+histogram still matches — `16` tri / `13` quad / `4` pent — because the four
+interior triangles and the two flank pentagons balance against the cap-side quads;
+the divergence the falsified rule produced was purely in the reflex-hole closure
+*topology* (the hub's degree), not the counts.)*
+
+**Implementability.** The multi-face `PATCH` closure needs **no new fill
+mechanism**: the interior rim fan *is* the `SHARP` reflex fan (relabel the apex to
+the retained lifted meet-point and fan the rim to it), and the two flank pentagons
+are that same fan with the sharp corner opened by the already-materialised patch
+leg (`B_flank`, its grid shoulder samples, `B_2`) plus ordinary beveled-edge
+terminal boundverts (§8.3.0.2). An implementer builds this by: (1) reusing the
+`SHARP` reflex-hole closure to fan every reflex face to `B_2`; then (2) at the two
+flank faces only, splicing the leading/trailing patch leg between `B_2` and the
+flank rim, growing those two triangles to `(s + 3)`-gons. If the `SHARP` multi-face
+reflex fan is not yet correct on the loopmesh side, that fan is the prerequisite to
+fix first — `PATCH` is a thin delta on top of it, not an independent construction.
+
+> **Not yet distilled to implementable depth: the multi-face reflex *`ARC`*
+> re-stitch.** The `PATCH` closure is covered in §8.9.2.1 above; this caveat now
+> applies **only to `ARC`**. `ARC` has no `B_2` ring hub — its middle sample
+> is an *interior* arc-bulge vertex — so the reflex faces genuinely **do** tile a
+> sampled run (they are *not* fanned to a single hub the way `PATCH`'s are), and
+> the rebuild must walk the arc's `(i, 0, k)` boundary sample-vertex run between
+> two assigned indices, riding the general multi-segment adjacency-grid boundary
+> (§8.5.5). The profile-index *assignment* rule above (first half → index `0`, odd
+> middle → index `segments / 2`, second half → index `segments`) is faithful and
+> complete for `ARC`; what is still open is the exact rebuilt face-boundary vertex
+> sequence **through the interior arc samples**, including which sample runs are
+> shared between adjacent absorbed-leg faces and how the arc-end samples (`0`,
+> `segments`) coincide with `B_1` / `B_3`. Unlike `PATCH` — whose interior faces
+> simply fan to the hub `B_2` — this is not a bounded fan:
+> it is the interior-sample walk, still to be pinned (even `segments` first,
+> then the odd-middle interior-sample split). The single-face `ARC` case sidesteps
+> it entirely (no absorbed legs ⇒ no interior-sample re-stitch), which is why the
 > landed single-face path is complete without it. See
 > [FOLLOWUPS "Bevel outer-miter `[M]` multi-face reflex re-stitch"](../../bmesh-parity/FOLLOWUPS.md).
 
