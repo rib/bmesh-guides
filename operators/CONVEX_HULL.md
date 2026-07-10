@@ -74,8 +74,9 @@ There is no `delete_unused`, `make_holes`, or `make_ngons` parameter on the
 BMOP itself. Those are **editor-tool** decisions layered *on top* of the
 operator: the interactive convex-hull tool runs this BMOP and then, per its own
 UI toggles, deletes the elements named in `geom_unused.out` and/or applies a
-limited-dissolve to the faces named in `geom_holes.out` to merge coplanar hull
-triangles into n-gons. The BMOP's contract is to *classify and report*; the
+limited-dissolve to the faces named in `geom_holes.out` ∪ `geom.out` to merge
+coplanar hull triangles into n-gons. The BMOP's contract is to *classify and
+report*; the
 *acting on* that classification belongs to the caller. A loopmesh consumer that
 wants the editor's "delete unused" behaviour composes this operator with
 [`DELETE.md`](DELETE.md) over the `geom_unused.out` set; one that wants n-gon
@@ -135,9 +136,9 @@ cloud), the hull is the cube's surface:
 
    the six facets, each split along a diagonal:
 
-     0─1        1─5        4─5        0─4        3─2        7─6
+     7─6        1─5        4─5        0─4        3─2        7─6
      │╲│   →    │╲│        │╲│        │╲│        │╲│        │╲│
-     3─2        2─6        7─6        7─3        0─1        4─5
+     3─2        2─6        0─1        3─7        0─1        4─5
     (front)   (right)    (back)    (left)    (bottom)    (top)
 ```
 
@@ -154,9 +155,19 @@ The headline structural facts:
   rather than duplicated. So a hull built over a point cloud that already has
   some of its hull edges wired up will reuse those edges.
 - **Faces are created (or reused) per hull facet.** Each facet of the computed
-  hull becomes one or more faces in the mesh. Whether a facet maps to a single
-  n-gon face or several triangles depends on the hull-math output and the
-  triangulation the operator applies to it (see §3.1).
+  hull becomes one or more faces in the mesh. The BMesh operator always
+  **fan-triangulates** each facet before building faces, so a newly-created hull
+  face is always a triangle (a cube hull is 12 triangles, not 6 quads); a facet
+  maps to a single face only when a coincident face is *reused* rather than built.
+  Fanning every facet to triangles is therefore the **parity-safe default**;
+  building a coplanar facet directly as one n-gon is a deliberate parity
+  *divergence* — it yields a strictly coarser face set than BMesh over that
+  facet, so the two outputs are no longer isomorphism-comparable — **not** a free
+  back-end choice (see §3.1). This is a separate axis from the harmless
+  triangulation freedom noted there: *which* diagonal or fan apex a facet is split
+  along is parity-neutral-but-non-isomorphic, whereas *whether* the facet is split
+  at all is what breaks parity. The coplanar n-gon merge a user sees in the editor
+  is a downstream post-pass (§1), not part of the operator's contract.
 - **Input geometry survives, reclassified.** Input verts that aren't extremal,
   input edges that aren't hull edges, and (almost) all input faces remain in the
   mesh and are reported in the interior/unused/holes slots.
@@ -208,8 +219,8 @@ Two things follow from triangulating at this stage:
 
 - **The materialised hull is a triangle mesh by default.** A cube hull comes out
   as 12 triangles (6 quad facets × 2), not 6 quads, *unless* a downstream
-  limited-dissolve over `geom_holes.out` merges the coplanar pairs back into
-  quads (§1). This is the BMesh operator's actual behaviour: its hull-math
+  limited-dissolve over `geom_holes.out` ∪ `geom.out` merges the coplanar pairs
+  back into quads (§1). This is the BMesh operator's actual behaviour: its hull-math
   back-end may emit n-gon facets, but the operator triangulates them before
   building faces, and the n-gon merge is an editor-level post-pass, not part of
   the BMOP.
@@ -228,9 +239,15 @@ Two things follow from triangulating at this stage:
 > therefore *either* fan each n-gon into triangles to mirror BMesh's
 > triangulated output, *or* build the n-gon facet directly as a single face.
 > The two differ only in the facet's interior triangulation, never in the hull
-> surface or the on-hull vertex set; which one the operator picks is governed by
-> whether the consumer wants triangulated or n-gon output, and is the natural
-> follow-up axis to pin once a comparison strategy exists (§9).
+> surface or the on-hull vertex set. **The parity-safe default is to fan to
+> match BMesh.** BMesh's BMOP *always* triangulates every built facet (§3.1);
+> an n-gon-direct loopmesh output would therefore have a strictly coarser face
+> set than BMesh over the same facet, so the two are **not** isomorphism-
+> comparable — the §9 strategy-1 gate needs both sides on an identical
+> triangulation. Building n-gons directly is thus a deliberate parity
+> *divergence*, not a parity-neutral choice: it remains an unresolved back-end
+> option (a consumer that never A/B-compares against BMesh might prefer it), but
+> it must not be selected for any output that is meant to match BMesh's.
 
 ### 3.2 Outward winding is load-bearing
 
@@ -485,8 +502,10 @@ selection and buried by the hull.
   degenerate (segment) hull with no facet; the operator builds no faces.
 - **All-coplanar input (e.g. a flat grid of points).** The hull is a flat
   polygon. The hull-math back-end returns a single planar facet over the 2D
-  boundary, interior points culled. The operator materialises that facet
-  (triangulated, or as one n-gon — §3.1) and tags every culled interior point
+  boundary, interior points culled. The operator fans that facet into triangles
+  (§3.1) before face creation, so the materialised output is triangles by
+  default; the coplanar-merge back into an n-gon is a downstream limited-dissolve,
+  not part of this operator. It tags every culled interior point
   interior/unused. This is the *commonest* mesh-input case (any planar selection)
   and must be handled correctly, not as an error.
 - **Collinear input.** The hull is a 1D segment (two extreme endpoints, no
@@ -553,7 +572,10 @@ modes" — see [`../../bmesh-parity/prerequisites/convex_hull.md`](../../bmesh-p
 2. **Full-stack invariants (always available).** Run loopmesh's own operator and
    assert hull *invariants* on the result rather than isomorphism: the output is
    globally convex, contains every input point, every hull face is planar /
-   convex / outward-wound, coplanar facets merge as expected, and the on-hull
+   convex / outward-wound, adjacent coplanar facets appear as separate fanned
+   triangles (the operator does *not* merge them — that merge only happens under
+   a downstream `make_ngons` / limited-dissolve, which this strategy does not
+   run), and the on-hull
    vertex set equals the extremal subset of the input positions (an exact,
    free check — hull verts are input copies). This needs the invariant /
    property mesh-comparison layer described in `bmesh-parity/FOLLOWUPS.md`, which
