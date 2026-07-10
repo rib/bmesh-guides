@@ -6623,9 +6623,13 @@ vertices (from one leg's assigned sample, through the intervening samples,
 to the next), so its rebuilt boundary threads through the arc instead of pinching
 to a point. Note the two arc-end anchors — index `0` and index `segments` — are
 **not** interior samples: they coincide with the `B_1` / `B_3` ends of the arc.
-Only a leg landing on a strictly-**interior** sample (`0 < index < segments`, i.e.
-the odd middle leg) adds an interior arc vertex, splitting the arc run into two
-spans on either side of it.
+The interior samples (`0 < index < segments`) are **always** materialised as part
+of the arc profile (§8.9.5) — they exist whether or not a leg is assigned to one.
+What a leg *landing* on an interior sample changes is only where a face boundary
+falls: a leg pinned to `s_i` splits the run there (two faces each stop at `s_i`),
+whereas an interior sample no leg lands on is *threaded* by the single face that
+straddles it. The precise per-face boundary sequence this produces is pinned for
+`ARC` in §8.9.2.2 (even `segments`).
 
 ###### 8.9.2.1 Multi-face reflex PATCH closure
 
@@ -6633,8 +6637,10 @@ The multi-face paragraph above fixes *where* each absorbed leg lands: for `PATCH
 **every** absorbed leg attaches to the single middle boundvert `B_2` (§8.9.2). The
 remaining piece is the **face-boundary rebuild** it implies — what vertex sequence
 bounds each reflex face once its shared apex corner is opened. For `PATCH` this is
-a bounded rule, pinned here to implementable depth. (For `ARC` it is not; see the
-narrowed caveat that follows.)
+a bounded rule, pinned here to implementable depth. (For `ARC` — which tiles a
+sampled run instead of fanning to a hub — the analogous rule is pinned in §8.9.2.2
+for even `segments`; odd `segments` is the remaining residual, see the caveat that
+follows §8.9.2.2.)
 
 **`PATCH` closes the reflex hole by a fan to a single hub — it does *not* tile a
 run.** This is the load-bearing correction: an earlier reading of this section had
@@ -6756,24 +6762,177 @@ flank rim, growing those two triangles to `(s + 3)`-gons. If the `SHARP` multi-f
 reflex fan is not yet correct on the loopmesh side, that fan is the prerequisite to
 fix first — `PATCH` is a thin delta on top of it, not an independent construction.
 
-> **Not yet distilled to implementable depth: the multi-face reflex *`ARC`*
-> re-stitch.** The `PATCH` closure is covered in §8.9.2.1 above; this caveat now
-> applies **only to `ARC`**. `ARC` has no `B_2` ring hub — its middle sample
-> is an *interior* arc-bulge vertex — so the reflex faces genuinely **do** tile a
-> sampled run (they are *not* fanned to a single hub the way `PATCH`'s are), and
-> the rebuild must walk the arc's `(i, 0, k)` boundary sample-vertex run between
-> two assigned indices, riding the general multi-segment adjacency-grid boundary
-> (§8.5.5). The profile-index *assignment* rule above (first half → index `0`, odd
-> middle → index `segments / 2`, second half → index `segments`) is faithful and
-> complete for `ARC`; what is still open is the exact rebuilt face-boundary vertex
-> sequence **through the interior arc samples**, including which sample runs are
-> shared between adjacent absorbed-leg faces and how the arc-end samples (`0`,
-> `segments`) coincide with `B_1` / `B_3`. Unlike `PATCH` — whose interior faces
-> simply fan to the hub `B_2` — this is not a bounded fan:
-> it is the interior-sample walk, still to be pinned (even `segments` first,
-> then the odd-middle interior-sample split). The single-face `ARC` case sidesteps
-> it entirely (no absorbed legs ⇒ no interior-sample re-stitch), which is why the
-> landed single-face path is complete without it. See
+###### 8.9.2.2 Multi-face reflex ARC closure (even `segments`)
+
+The multi-face paragraph of §8.9.2 fixes *where* each absorbed leg lands (its
+profile-sample index); §8.9.2.1 pinned the `PATCH` face-boundary rebuild that
+those indices imply. This subsection pins the `ARC` face-boundary rebuild — what
+vertex sequence bounds each reflex face once its shared apex corner is opened
+along the arc — to implementable depth for **even `segments`** (worked at
+`segments = 2` and cross-checked at `segments = 4`). It is the `ARC` analogue of
+§8.9.2.1, and it differs from `PATCH` in one structural way: `ARC` has **no** `B_2`
+ring hub, so the reflex faces are **not** fanned to a single point — they **tile a
+run of the arc's sample vertices**.
+
+**Load-bearing correction: the interior arc sample is *always* materialised — even
+when no leg lands on it.** An earlier reading of §8.9.2 inferred that for an
+**even** number of absorbed legs the closure is "arc-end-only" — every leg maps to
+index `0` or index `segments`, so *no interior arc vertex is added*. A fresh oracle
+read-back (face→vertex incidence, not positions) **refutes** that, in the same way
+§8.9.2.1's read-back refuted the run-tiling reading of `PATCH`. What BMesh actually
+does: the arc between `B_1` and `B_3` is realised as its full profile — a chain of
+`segments + 1` sample vertices `s_0 … s_segments`, **all** materialised as part of
+the miter's [V-ADJ] grid (§8.9.5), *independent of how many legs the sector
+absorbed*. The two ends coincide with the repositioned boundverts, `s_0 = B_1` and
+`s_segments = B_3`; every interior `s_i` (`0 < i < segments`) is a real arc-profile
+vertex whether or not any leg is assigned to it. The reflex faces then close along
+**contiguous runs** of this sample chain — and a face whose two bounding legs
+straddle an interior sample **threads through it** rather than skipping it. So the
+even-leg case is *not* arc-end-only: it simply has one wide face that walks the
+whole `s_0 → … → s_segments` run instead of two faces that each stop at the
+interior sample.
+
+**The rebuild rule.** Label the arc samples `s_0 … s_segments` with `s_0 = B_1`
+(arc start on the leading beveled edge `A–R_lead`) and `s_segments = B_3` (arc end
+on the trailing beveled edge `A–R_trail`). Give every absorbed leg its
+profile-sample index by the §8.9.2 assignment (first half of the legs → `0`, second
+half → `segments`, and — for an **odd** leg count — the single middle leg →
+`segments / 2`). Then each reflex face `[apex, R_k, R_{k+1}]`, bounded by the two
+legs `A–R_k` and `A–R_{k+1}` with assigned indices `i ≤ j`, rebuilds as the polygon
+that keeps its two rim vertices and threads the **whole inclusive sample run**
+`s_i, s_{i+1}, …, s_j` between them. The per-leg indices are non-decreasing in disk
+order, so within a face `R_k` (the earlier leg in disk order) carries the lower
+index `i` and `R_{k+1}` (the later leg) carries the higher index `j` — that pairing
+is what fixes the winding below:
+
+```text
+[apex, R_k, R_{k+1}]  →  [ s_j, s_{j-1}, …, s_i, R_k, R_{k+1} ]
+```
+
+with face size `(j − i + 1) + 2 = (j − i + 3)`-gon. When both bounding legs share
+one index (`i = j`) the run is the single sample `s_i` and the face is a triangle
+`[s_i, R_k, R_{k+1}]`; when the indices differ the face grows by one vertex per
+interior sample crossed. The rim edge `R_k–R_{k+1}` is never subdivided (both rim
+verts are unbeveled and joined by one unbeveled edge), exactly as for `PATCH`.
+
+**The two flank faces** — bounded by a flanking *beveled* edge rather than an
+absorbed leg — substitute that edge's reflex-side **terminal boundvert** (`T_lead`
+/ `T_trail`, the ordinary beveled-edge termination of §8.3.0.2, not a miter-specific
+vertex) for the rim vertex on the beveled side, and use the edge's own arc end
+(`s_0 = B_1` for the leading flank, `s_segments = B_3` for the trailing flank) as
+its single sample. Because the first absorbed leg is assigned index `0` and the last
+index `segments`, each flank face shares its sample with the adjacent interior face
+and stays a triangle: `[B_1, T_lead, R_first]` and `[B_3, R_last, T_trail]`.
+
+**Face rebuild summary** (reflex sector flanked by beveled edges `A–R_lead …
+A–R_trail`, wrapping absorbed rim verts `R_a … R_b`):
+
+- **leading flank** `[apex, R_lead, R_a]` → triangle `[B_1, T_lead, R_a]`.
+- **interior faces** `[apex, R_k, R_{k+1}]` → `(j − i + 3)`-gon threading the
+  sample run `s_i … s_j` given the two legs' indices `i, j`.
+- **trailing flank** `[apex, R_b, R_trail]` → triangle `[B_3, R_b, T_trail]`.
+
+Unlike `PATCH`, the interior faces do **not** all collapse to a hub triangle: the
+sector's total interior-face vertex budget grows with `segments` because the wide
+straddle face threads every interior sample. There is **no** `B_2` and **no** fan.
+
+**Worked trace — `octagonal_bipyramid`, `segments = 2`, `offset = 0.2`
+(oracle-verified, fresh `bms_bevel` face→vertex read-back).** Bevel the three apex
+legs `A–R1`, `A–R2`, `A–R3` of the eight-fan apex. The rim octagon `R1 … R8` sits at
+radius 1 in `z = 0` (`R_k` at `45·(k−1)°`); the beveled legs span `R1 (0°) …
+R3 (90°)`, leaving the `270°` reflex gap `R3 → R4 → … → R8 → R1`. Five absorbed
+legs `A–R4 … A–R8` (an **odd** count) and six reflex faces `[A,R3,R4] … [A,R8,R1]`
+wrap the gap. Result **V/E/F = 27 / 57 / 32**, face histogram **16 tri / 14 quad /
+2 pent** (Euler `27 − 57 + 32 = 2`; the SHARP baseline on the same input is
+`25 / 54 / 31`, `18 tri / 11 quad / 2 pent`). `ARC` builds the three arc samples
+
+```
+s_0 = B_1  = (-0.19194,  0.46338, 0.45712)   arc start, leading edge A–R3
+s_1 = mid  = ( 0.00000,  0.00000, 0.72856)   interior bulge sample (pulled in, §8.9.5)
+s_2 = B_3  = ( 0.46338, -0.19194, 0.45712)   arc end, trailing edge A–R1
+```
+
+with `s_1` the single interior sample. Five legs, odd, so the middle leg `A–R6`
+pins `s_1`; the assignment is `A–R4→0, A–R5→0, A–R6→1, A–R7→2, A–R8→2`. The six
+reflex faces rebuild as (`T3`, `T1` the reflex-side terminal boundverts of `A–R3`,
+`A–R1`):
+
+```
+old face      legs → indices          rebuilt boundary               shape
+[A,R3,R4]   flank / A–R4→0          → [B_1, T3, R4]                 triangle
+[A,R4,R5]   A–R4→0,  A–R5→0         → [B_1, R4, R5]                 triangle
+[A,R5,R6]   A–R5→0,  A–R6→1         → [s_1, B_1, R5, R6]            quad  (run 0→1)
+[A,R6,R7]   A–R6→1,  A–R7→2         → [B_3, s_1, R6, R7]            quad  (run 1→2)
+[A,R7,R8]   A–R7→2,  A–R8→2         → [B_3, R7, R8]                 triangle
+[A,R8,R1]   A–R8→2 / flank          → [B_3, R8, T1]                 triangle
+```
+
+with `R4 = (-0.70711, 0.70711, 0)`, `R5 = (-1, 0, 0)`, `R6 = (-0.70711, -0.70711,
+0)`, `R7 = (0, -1, 0)`, `R8 = (0.70711, -0.70711, 0)`, `T3 = (-0.19194, 0.92050,
+0)`, `T1 = (0.92050, -0.19194, 0)`. The two quads straddle the interior sample
+`s_1` — one on each side of the odd middle leg — so on the reflex-hole side `s_1`
+is a **degree-3** interior arc vertex (it joins `B_1`, `B_3`, `R6`): walking
+`[s_1, B_1, R5, R6]` puts `s_1` between `B_1` and `R6` — *not* `R5`, which sits
+between `B_1` and `R6` — and walking `[B_3, s_1, R6, R7]` puts it between `B_3` and
+`R6`, so the shared middle-leg rim vertex `R6` (rim of the odd middle leg `A–R6`
+that pins `s_1`) is the third neighbour. No reflex face is a pentagon here;
+the two pentagons in the histogram are cap-side faces of the beveled edges, not
+reflex-hole faces.
+
+*(Contrast with `PATCH` on the identical input, §8.9.2.1: `PATCH` promotes the
+retained lifted meet-point to a ring **hub** `B_2` and fans all six reflex faces to
+it — four bare triangles `[B_2, R_k, R_{k+1}]` and two flank pentagons — giving a
+degree-7 hub. `ARC` has no such hub: its middle sample `s_1` is an *interior arc
+vertex* the two step-faces thread, and every interior face is a triangle or a quad,
+never fanned to one point. This is the exact behavioural split §8.9.2.1 flagged —
+"distributing the rim faces across a sampled run is the `ARC` behavior".)*
+
+**Cross-check — even leg count (`octagonal_bipyramid`, four beveled edges,
+`segments = 2`).** Beveling `A–R1 … A–R4` (spanning `135°`) leaves the `225°`
+reflex gap with **four** absorbed legs `A–R5 … A–R8` (an **even** count) and five
+reflex faces. This is the case the falsified "arc-end-only" reading claimed adds no
+interior vertex. The oracle (V/E/F `32 / 67 / 37`, `18 tri / 15 quad / 4 pent`)
+**does** materialise the interior sample `s_1` and threads one face through it:
+with the even assignment `A–R5→0, A–R6→0, A–R7→2, A–R8→2` (no leg on `s_1`), the
+face `[A,R6,R7]` straddles the full `0→2` run and rebuilds as the **pentagon**
+`[B_3, s_1, B_1, R6, R7]`, while `[A,R5,R6]` and `[A,R7,R8]` stay triangles at the
+two ends. So the even-leg case is one pentagon plus four triangles — *not*
+arc-end-only, and `s_1` is real.
+
+**Cross-check — even `segments` beyond 2 (`octagonal_bipyramid`, three beveled
+edges, `segments = 4`).** The arc now carries five samples `s_0 … s_4`; the odd
+five-leg assignment is `A–R4→0, A–R5→0, A–R6→2, A–R7→4, A–R8→4`. The two step-faces
+each thread the two-index run through their **un-pinned** intermediate samples and
+become **pentagons**: `[A,R5,R6]` rebuilds as `[s_2, s_1, B_1, R5, R6]` (run `0→2`,
+threading `s_1`) and `[A,R6,R7]` as `[B_3, s_3, s_2, R6, R7]` (run `2→4`, threading
+`s_3`). The flank and both-ends faces stay triangles. This confirms the run-tiling
+rule generalises across even `segments`: a face spanning an index run of length
+`d = j − i` grows to a `(d + 3)`-gon, threading every interior sample the run
+crosses.
+
+**Implementability.** The even-`segments` multi-face `ARC` closure needs no new
+fill primitive beyond the arc profile the single-face `ARC` path already builds
+(§8.9.5): (1) build the arc's `segments + 1` sample vertices `s_0 … s_segments`
+with `s_0 = B_1`, `s_segments = B_3` (§8.9.2 reposition, §8.9.5 bulge sampling);
+(2) assign each absorbed leg its index by the §8.9.2 first-half / middle / second-
+half rule; then (3) walk the reflex faces in disk order and rebuild each
+`[apex, R_k, R_{k+1}]` as `[s_j … s_i, R_k, R_{k+1}]` over the inclusive sample run
+between the two legs' indices, substituting the terminal boundvert on a flank face's
+beveled side. The interior samples are always emitted; a face that crosses them
+threads them. This is the run-walk over the general multi-segment adjacency-grid
+boundary (§8.5.5) applied to the miter arc — the mechanism §8.9.2.1 correctly noted
+`PATCH` does *not* use.
+
+> **Residual — odd `segments`.** The rule above is pinned and oracle-verified for
+> **even** `segments` (2 and 4), across odd (3, 5) and even (4) absorbed-leg counts.
+> Odd `segments` (`3, 5, …`) is a distinct, still-open sub-facet: the arc then has
+> an **even** sample count `segments + 1` with no exact midpoint sample, the 45°
+> bulge falls *between* two samples, and the odd-middle-leg index `segments / 2`
+> uses integer floor division — so the leg→sample coincidence and the resulting
+> face runs need their own oracle read-back before they can be pinned to this
+> depth. The even-`segments` rule is expected to carry over unchanged (it makes no
+> appeal to an exact midpoint), but that must be **verified against the oracle, not
+> assumed**. See
 > [FOLLOWUPS "Bevel outer-miter `[M]` multi-face reflex re-stitch"](../../bmesh-parity/FOLLOWUPS.md).
 
 ##### 8.9.3 The inner miter (non-reflex sector)
