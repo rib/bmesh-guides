@@ -7215,6 +7215,16 @@ inclusive-run face walk, the flank-face terminal-boundvert substitution — is
 identical. No new fill primitive, no exact-midpoint sample, and no per-side
 special case beyond the floor.
 
+This subsection pins the reflex-hole **face-boundary combinatorics** (which face
+threads which arc-sample run). The **positional / fill substrate** those samples
+live in — how the `segments + 1` arc samples `s_0 … s_segments` are *placed*
+(§8.9.5.1), how the two flanking beveled edges' skewed cross-sections supply their
+`segments − 1` interior samples (§8.9.5.2), and how the enlarged `(s + 1)`-boundvert
+ring is capped by the general valence-`(s + 1)` grid whose **odd** parity closes on
+a central `(s + 1)`-gon (§8.9.5.3) — is pinned separately in §8.9.5. Together those
+give the odd-`segments` outer miter to implementable depth: the reflex-hole tiling
+here plus the arc-build and odd-parity cap fill there.
+
 ##### 8.9.3 The inner miter (non-reflex sector)
 
 The inner miter engages on every **non-reflex** sector when `miter_inner` is not
@@ -7491,6 +7501,146 @@ remaining gap is that grid's loopmesh implementation, not a missing algorithm.
 the sharp outer miter; when `vmesh_method = CUTOFF` the operator forces both
 `miter_outer` and `miter_inner` to `SHARP`. So an implementation pins miters
 against `vmesh_method = ADJ` (the default) only.
+
+###### 8.9.5.1 Segments-general outer-miter arc sampling
+
+The seg = 2 form above emits a **single** interior bulge sample at the 45° circle
+point. At larger `segments` the outer `ARC` miter's reflex sector is a chain of
+`segments + 1` samples `s_0 … s_segments` along the *same* inscribed circular
+profile, and this is the direct generalisation of the one-bulge case — no new
+profile, only more samples on it. The sampling is fully determined by the §8.9.5
+unit-square map:
+
+- **Frame.** The arc lives in the (generally **non-orthonormal**) frame of the
+  §8.9.5 map: `s_0 = B_1` at unit coords `(u, v) = (0, 1)`, `s_segments = B_3` at
+  `(1, 0)`, the stored midpoint at `(1, 1)`, and the inner corner
+  `B_1 + B_3 − midpoint` at `(0, 0)`. The profile is the quarter circle **centred
+  at the inner corner `(0, 0)`, radius 1**, running from `(0, 1)` to `(1, 0)` — the
+  same circle whose 45° point is the seg = 2 bulge. (The two frame vectors
+  `midpoint − B_1` and `midpoint − B_3` are equal-length but *not* perpendicular —
+  at a symmetric reflex fan they meet at 60° — so `P` maps that circle to an
+  **ellipse** in world space. That is intended; the samples are `P` of the circle
+  points, not of a world-space circle.)
+- **Even-arc-length spacing.** Because the profile is circular, even arc length is
+  even *angle*. Sample `k` sits at `θ_k = 90°·(1 − k / segments)` measured from the
+  `u`-axis, i.e. `(u_k, v_k) = (cos θ_k, sin θ_k)`, and its world position is the
+  §8.9.5 map applied to that point:
+
+  ```text
+  s_k = P(cos θ_k, sin θ_k)
+      = (midpoint − B_1)·cos θ_k + (midpoint − B_3)·sin θ_k + (B_1 + B_3 − midpoint)
+  ```
+
+  `k = 0` (θ = 90°) recovers `B_1`; `k = segments` (θ = 0°) recovers `B_3`; and the
+  seg = 2 interior sample (`k = 1`, θ = 45°) reduces to the §8.9.5 bulge
+  `(2 − √2)·½(B_1 + B_3) + (√2 − 1)·midpoint`. So this rule *is* §8.9.5's bulge,
+  generalised.
+- **Mirror symmetry.** Samples come in mirror pairs `s_k`, `s_{segments − k}`
+  reflected across the reflex sector's bisector (the `u ↔ v` swap that exchanges the
+  two flanking edges). For **even** `segments` the central sample
+  `s_{segments/2}` sits *on* the bisector at the 45° bulge; for **odd** `segments`
+  the two central samples straddle it and **no** sample lands on the bulge — the
+  parity §8.9.2.3 leans on.
+- **Power-of-two exactness vs Tier-2 resample.** For `segments ∈ {2, 4, 8, …}` the
+  samples land **exactly** on the mapped arc as above — a power-of-two count is
+  reached by pure doubling (§8.5.5.1), which never resamples. For a non-power-of-two
+  count (`3, 5, …`) the [V-ADJ] boundary is reached by doubling to the next power of
+  two and **resampling** (§8.5.5.2), which pulls the interior samples a fraction
+  *off* the raw arc toward the chord. So at those counts the exact interior
+  positions are **Tier-2** (§8.5.5.7), not the raw `P(cos θ_k, sin θ_k)` — a
+  correct fill may round them differently.
+
+**Oracle-verified worked values** (`octagonal_bipyramid`, three beveled apex edges,
+`offset = 0.2`, `midpoint = (−0.19194, −0.19194, 1.11243)`, `B_1 = (−0.19194,
+0.46338, 0.45712)`, `B_3 = (0.46338, −0.19194, 0.45712)`), by fresh `bms_bevel`
+vertex read-back:
+
+- **`segments = 4`** (power of two — exact): `s_1 = P(cos 67.5°, sin 67.5°) =
+  (−0.14205, 0.21260, 0.65802)`, `s_2 = P(cos 45°, sin 45°) = (0, 0, 0.72856)`
+  (the on-bisector bulge — **identical** to the seg = 2 bulge, confirming the 45°
+  sample is segment-count-independent), `s_3 = (0.21260, −0.14205, 0.65802)` (the
+  mirror of `s_1`). All three match the oracle to five digits.
+- **`segments = 3`** (non-power-of-two — Tier-2): the *raw* arc would place
+  `s_1 = P(cos 60°, sin 60°) = (−0.10415, 0.13572, 0.69698)`; the resampled oracle lands
+  `s_1 = (−0.09167, 0.13719, 0.68304)` (`s_2` its mirror `(0.13719, −0.09167,
+  0.68304)`), a total displacement of ≈ 0.019 toward the chord — a legitimate Tier-2 rounding
+  (§8.5.5.7). The two ends `B_1`, `B_3` are the seg-independent reposition values,
+  identical across `segments` (§8.9.2.3).
+
+###### 8.9.5.2 Flanking cross-section chains at general `segments`
+
+Every *non-reflex* ring edge of the outer-miter cap crosses a **beveled** edge and
+carries that edge's ordinary cross-section chain (§8.2.2.1): `segments + 1` samples,
+its two ends the ring boundverts. §8.9.2.2 pinned the single interior sample of the
+reflex sector's two **flanking** beveled edges at `segments = 2`: because the
+arc-end reposition (§8.9.2) slides `B_1` / `B_3` inward, the flanking cross-section
+cell is **skewed** (its two legs have unequal length), so its interior sample is the
+§8.2.2.1.1 chord-fraction resample of the doubled profile, *not* the naive 45° cell
+point (the ~50-quanta B2 residual).
+
+This generalises with no new mechanism: at general `segments` each flanking cross-section
+carries `segments − 1` interior samples, and **each** is read off the doubled
+(`2·segments`-segment) profile polyline at that sample's chord fraction of the
+even-arc-length parametrisation — the §8.2.2.1.1 resample applied once per interior
+index rather than once total. The non-flanking (interior-sector) beveled edges — e.g.
+the middle `A–R2` of a three-edge fan — are **symmetric** equal-offset cells where
+the resample is the identity and the plain even-arc-length samples are already exact.
+Apply the §8.2.2.1.1 resample unconditionally on the two flanking edges at every
+`segments`; it perturbs only the skewed pair and is the identity everywhere else.
+
+###### 8.9.5.3 The outer-miter cap as the general valence-`(s+1)` grid
+
+The pieces combine into one fill, not a family of special cases. The outer `ARC`
+miter presents the junction with an **`(s + 1)`-boundvert ring**: the `s − 1`
+unmitred sharp meet-points of the non-reflex sectors, plus the reflex sector's two
+repositioned arc ends `B_1`, `B_3`. Around that ring **exactly one** ring edge
+(`B_1 → B_3`) is the reflex **arc**, and its chain is the §8.9.5.1 arc samples;
+every other ring edge crosses a beveled edge and its chain is that edge's
+cross-section (§8.9.5.2). The two chain kinds are **interchangeable** `chain_of`
+inputs — each is `segments + 1` samples whose ends are the two ring boundverts — so
+this heterogeneous ring feeds the **general valence-`(s + 1)` adjacency grid of
+§8.5.5.5 with no miter-specific step**: the centre-fullness seed (§8.5.5.5(b)) and
+the subdivision-relaxation interior (§8.5.5.5(c)) run over the `(s + 1)`-gon ring
+exactly as for any general junction, and the parity of `segments` decides the centre
+by **§8.5.5.5(e)**, not by any outer-miter rule:
+
+- **Even `segments`** → the `s + 1` sub-patches weld at one shared
+  extraordinary-centre apex (the §8.9.5 worked pull-in), **no central face**.
+- **Odd `segments`** → no sample lands on the centre; the innermost ring is `s + 1`
+  seam verts closed by **one central `(s + 1)`-gon** (a triangle for a valence-3
+  ring, a **quad** for valence-4, a pentagon for valence-5, …), each seam vert
+  bilinearly blended from its sub-patch's boundvert, the two flanking chains' inner
+  ends, and a fullness-tilted central control vert `G_i` (§8.5.5.5(e); the tilt
+  magnitude is a Tier-2 free choice).
+
+**Oracle-verified worked cap** (`octagonal_bipyramid`, three beveled apex edges,
+`offset = 0.2`, `miter_outer = ARC`, fresh `bms_bevel` face→vertex read-back). The
+three-edge fan gives `s = 3` sectors, so the outer-`ARC` ring is **4 boundverts** —
+`[B_3, meet(R1,R2), meet(R2,R3), B_1]`, valence 4 — and the four ring-edge chains are
+the reflex arc `B_1 → B_3` plus the three strip cross-sections across `A–R1`,
+`A–R2`, `A–R3`:
+
+- At **`segments = 2`** (even) the cap welds a **single apex** `(0.14539, 0.14539,
+  0.66793)` with **4 quads** fanning to it — the plain even valence-4 weld (the
+  case an implementation may already special-case).
+- At **`segments = 3`** (odd) the cap closes with **one central quad**
+  `G_0 … G_3 = (0.14623, 0.28517, 0.59351)`, `(0.02381, 0.19835, 0.66273)`,
+  `(0.19835, 0.02381, 0.66273)`, `(0.28517, 0.14623, 0.59351)`, and **9 cap faces**
+  total: 4 sub-patch quads + 4 seam-bridge quads + the 1 central quad — exactly the
+  §8.5.5.5(e) odd-parity grid at valence 4. The reflex ring edge's interior arc
+  samples `s_1 = (−0.09167, 0.13719, 0.68304)`, `s_2 = (0.13719, −0.09167,
+  0.68304)` (§8.9.5.1) feed two of the four sub-patches; the flanking strip chains
+  (§8.9.5.2) feed the rest.
+
+So the seg = 2 outer-miter cap is **not** a distinct algorithm from the seg = 3
+one: both are the §8.5.5.5 general grid over the `(s + 1)`-boundvert ring, and the
+only things that change with `segments` are (i) the arc chain length (§8.9.5.1),
+(ii) the flanking cross-section chain length (§8.9.5.2), and (iii) the even/odd
+centre parity (§8.5.5.5(e)) the grid **already** dispatches on. An implementation
+that hardcodes the reflex cap to even / `segments = 2` (welded apex only) closes the
+odd-`segments` gap by lifting exactly those three to the general forms above — the
+odd cap routes through the *same* grid emitter as the even one, with the parity flag
+flipped and the central `(s + 1)`-gon closed; no new fill primitive is introduced.
 
 ##### 8.9.6 Element-count deltas
 
