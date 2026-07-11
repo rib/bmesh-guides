@@ -3645,16 +3645,57 @@ back off that finer polyline **by chord fraction**, not by cell angle.
 from its raw value, and the *first* part is about `segments` alone — cell geometry
 has nothing to say about it:
 
-- **(i) Does a down-resample run at all?** The fill's coarse net is always
-  `segments = 2` and it always doubles at least once (§8.5.5.5(d)), so the
-  **source** resolution is
+- **(i) Does a down-resample run at all?** The part **both** fills share is the
+  *ceiling*:
   ```text
-  N = next power of two ≥ max(4, segments)
+  N = next power of two ≥ segments          // both fills
   ```
-  and a down-resample runs exactly when `N ≠ segments` — i.e. when `segments == 2`
-  (source `4`), or when `segments` is **not a power of two** (`3, 5, 6, 7, 9, …`).
-  It does **not** run for `segments ∈ {4, 8, 16, …}`: there the doubling lands on
-  the target exactly and the emitted chain **is** the raw chain.
+  The fills differ in one place only — whether there is additionally a **floor** of
+  `4` — and the difference bites at exactly one segment count:
+  - **General cap:** its coarse net is always `segments = 2` and it **always doubles
+    at least once** before testing (§8.5.5.5(d)'s blockquote — which scopes itself
+    to the general fill and to nothing else). So the general fill, and *only* the
+    general fill, carries the floor: `N = next pow2 ≥ max(4, segments)`, i.e.
+    `N = 4` even when `segments = 2`, and the seg-2 general cap therefore *does*
+    resample (4 → 2). The floor is a **general-fill fact**, not a shared one.
+  - **Tri-corner cap:** it does **not** inherit that "always doubles once" rule; it
+    reaches its target by **§8.5.5.1 / §8.5.5.2** — `r = ⌈log₂(target / 2)⌉`
+    doubling rounds, i.e. "refine to the nearest power of two **at or above** the
+    target, then resample down". That is the bare ceiling with **no** floor. At
+    `segments = 2` it rounds to `r = 0`: the seg-2 control grid **is** the final
+    grid (§8.5.2, §8.5.5.5(d)'s blockquote), so **neither the doubling nor the
+    down-resample stage runs at all** — only step 4's snap, which runs
+    unconditionally. For every `segments ≥ 3` the ceiling already delivers `N ≥ 4`
+    unaided, so the floor would be inert there anyway: at `segments = 3` the
+    tri-corner cap does materialise `N = 4` and does resample, and the oracle
+    resamples the cube corner at `segments = 3` from exactly that `N = 4` polyline.
+
+  **Why writing `max(4, ·)` on both fills is nevertheless harmless — and why you
+  must not "unify" the two by deleting the general fill's forced first doubling.**
+  The `4` floor is only ever load-bearing at `segments = 2`, and at `segments = 2`
+  the tri-corner cap is *unobservably* indifferent to it: the §8.5.1 trigger
+  (three boundverts, equal offsets, right-angled octant) **forces a symmetric
+  cell**, and gate part (ii)'s `segments = 2` corollary says a symmetric cell's
+  single interior sample has chord fraction `0.5` on both polylines — so the
+  4 → 2 resample the floor would invent is the **identity**, and the snap that
+  follows lands on the same curve point either way. Both readings emit the same
+  vertex. The *converse* edit is a real bug: an implementor who instead deletes
+  the general fill's "always doubles once" rule so that one formula (`N = next
+  pow2 ≥ segments`, no floor) fits both fills will **break the general fill's
+  `segments = 2` apex** — that forced round is precisely what relaxes the
+  fullness-seeded centre off its seed (§8.5.5.5(d), the inner-miter apex of
+  §8.9.5). Keep the two round-count rules distinct; only their *emitted rim*
+  coincides.
+
+  With that settled, a down-resample runs exactly when `N ≠ segments` — i.e. when
+  `segments` is **not a power of two** (`3, 5, 6, 7, 9, …`), and, **on the general
+  fill only**, when `segments == 2` (source `4`; the tri-corner cap at
+  `segments = 2` resamples nothing, to the same effect). It does **not** run for
+  `segments ∈ {4, 8, 16, …}` on either fill: there the doubling lands on the target
+  exactly and the emitted chain **is** the raw chain. (Step 4's grid-level snap
+  still *runs* on the tri-corner cap there — it is merely the identity on the rim,
+  because a raw power-of-two sample is already on the curve. It is not skipped; see
+  step 1.)
 - **(ii) Given it runs, does it move anything?** The resample is the identity at a
   target index `k` only when the raw sample `T_k` both *lies on the source
   polyline* and *carries the same chord fraction* on the source polyline as it does
@@ -3716,8 +3757,16 @@ below is unchanged). Then:
    Q_m = S( 90°·m / N )      m = 0 … N       (Q_0 = start ,  Q_N = end)
    ```
    These are the exact even-arc-length samples of the *`N`-segment* profile, each
-   mapped and projected through the same cell. If `N == segments` **stop** — the
-   emitted chain is this chain (part (i) of the gate).
+   mapped and projected through the same cell. If `N == segments`, **skip to step
+   4** — no chord resample runs (part (i) of the gate), and the chain entering
+   step 4 is this raw chain. (**Do not return here.** Step 4 is a *grid-level*
+   step that this rule merely invokes, not a fourth step of the chord resample: on
+   the tri-corner cap it snaps the **whole grid**, interior and apex included, and
+   the interior/apex snap is what §8.5.5.6 invariants (2) and (4) rest on. At
+   `segments ∈ {4, 8, 16, …}` the snap happens to be the **identity on the rim** —
+   an even-angle sample of the raw power-of-two polyline is already on the curve —
+   which is what the §8.5.5.5 summary table's third row means by "snap: identity".
+   It means *identity*, not *skipped*.)
 2. **Build the raw target chain and take its chord fractions.** The raw samples are
    ```text
    T_k = S( 90°·k / segments )      k = 0 … segments
@@ -3741,13 +3790,98 @@ below is unchanged). Then:
    ```
    The two ends are fixed (`f_0 = 0`, `f_segments = 1`), so only the
    `segments − 1` interior samples can move.
+4. **Snap back onto the profile curve — but only on the closed-form tri-corner
+   cap.** This step is **not a fourth step of the chord resample**: it is the
+   fill's own *grid-level* snap (§8.5.5.3), which the boundary rule merely
+   **invokes** on the rim it just emitted. The same snap independently covers the
+   grid **interior and apex** — that is what §8.5.5.6 invariants (2) and (4) rest
+   on — so it must be hooked at the grid, and it runs whether or not a chord
+   resample ran. Step 3's output lies on a *chord* of the source polyline, hence
+   strictly **inside** the profile curve; whether it stays there depends on which
+   [V-ADJ] fill owns the cap:
+   - **Tri-corner closed-form cap** (the §8.5.1 trigger: `s = 3`, equal offsets,
+     right-angled corner, `affect == EDGES`, default superellipse). The fill
+     finishes with the **superellipsoid snap** of §8.5.5.3, and that snap covers
+     the *emitted boundary chain* as well as the interior. So the chord point is
+     projected radially back out onto the corner superellipsoid:
+     ```text
+     emitted_k := snap( emitted_k )        // §8.5.5.3, c and R of the corner frame
+     ```
+     Equivalently, in the cell frame of step 1: renormalise the sample's cell
+     coordinates onto the profile curve, `(u, v) := (u, v) / (u² + v²)^(1/2)` for
+     the circular default. The net effect is that the emitted sample stays on the
+     profile curve but at a **shifted arc angle** — the chord-fraction
+     reparametrisation is *angular*, not radial.
+   - **General cap** (§8.5.5.5 — any other valence, oblique frame, unequal
+     offsets, reflex ring, and every outer-miter cap). There is **no**
+     superellipsoid, hence **no snap**: the emitted sample is step 3's chord point
+     verbatim, sitting inside the profile curve.
+
+   This is the *only* place the two fills differ on the boundary. Both resample;
+   only the tri-corner one re-projects.
 
 Every quantity here is already in hand at re-stitch time; the rule adds only the
-extra cell evaluations at the source resolution and a one-dimensional chord
-resample. It is **safe to run unconditionally** — where the gate above says it
-should not move a sample, the arithmetic returns that sample unchanged — so an
-implementation should just always run it and never predicate it on chain *kind*,
-nor on cell skew alone.
+extra cell evaluations at the source resolution, a one-dimensional chord
+resample, and (on the tri-corner path) a radial projection. Steps 1–3 are **safe
+to run unconditionally** — where the gate above says they should not move a
+sample, the arithmetic returns that sample unchanged — so an implementation
+should always run them and never predicate them on chain *kind*, nor on cell skew
+alone. Step 4 is the one genuinely conditional part, and its condition is exactly
+the §8.5.1 tri-corner trigger — **not** "is this an outer-miter cap", and **not**
+"is this chain an arc".
+
+**Oracle read-out (2026-07-11) — the three candidate rules, discriminated.** Both
+halves of the scoping rule are pinned against `bms_bevel` by
+`bevel_adj_boundary_resample.rs`
+(`adj_cap_rim_tri_corner_resamples_then_snaps_onto_superellipsoid`,
+`adj_cap_rim_general_ring_emits_the_bare_resample_unsnapped`, and the
+power-of-two contrast `adj_cap_rim_power_of_two_segments_emits_the_raw_profile_chain`).
+The numbers, so no later cycle re-derives them.
+
+**Read the table with three definitions in hand.**
+
+- **Every figure below is the *first* interior sample, `k = 1`** — the sample one
+  step in from `start`. The other interior samples of the same chain sit on
+  *different spans* of the `N`-point source polyline and carry **different**
+  residuals, so do not calibrate a regression check against these numbers at any
+  other `k`. Two concrete counter-examples: at `segments = 5` the cube corner's
+  `k = 2` sample is ≈`3.08e-5` from its raw even-angle point — **twice** the
+  `1.52e-5` in the `k = 1` row; and the pyramid apex's `k = 2` cell radius is
+  ≈`0.99692`, not the `0.99537` quoted for `k = 1`. (The scaffolds themselves
+  assert over **all** interior samples; only this table is indexed.)
+- **"Cell radius"** means the radius `√(u² + v²)` of the sample's coordinates in
+  the §8.2.2.1 cross-section cell — the cell whose origin is the on-edge `mid` and
+  whose axes run to `start` and `end`. For the circular default the profile curve
+  is the **unit** superellipse of §8.6 in exactly that frame, so *cell radius `= 1`
+  ⟺ on the profile curve*, and cell radius `< 1` ⟺ strictly inside it.
+- **"resample+snap" in the last column is a *rival rule*, evaluated even where the
+  oracle does not take it.** On the tri-corner rows the snap surface is the real
+  §8.5.5.3 corner sphere. On the **general** rows there *is* no superellipsoid
+  (§8.5.5.3) — so the column is scored by the only closed form available there, the
+  cell-frame renormalisation of step 4 (`(u, v) := (u, v)/√(u² + v²)`, i.e. push the
+  chord point back out to cell radius `1`). It is scored purely to show the oracle
+  does **not** do it.
+
+| cap | `segments` | emitted interior sample (`k = 1`) is… | `d` to raw even-angle | `d` to bare resample | `d` to resample+snap |
+|---|---|---|---|---|---|
+| cube corner (tri-corner, `offset = 0.25`) | 3 | **resample + snap**, at arc angle `29.95660°` (not `30°`), on the sphere to `1.5e-8` | `1.894e-4` (≈19 quanta) | `4.265e-3` | **`2.18e-8`** |
+| cube corner | 5 | same | `1.52e-5` | `1.156e-3` | **`4.3e-8`** |
+| cube corner | 6 | same (the on-bisector `45°` sample is the symmetry-exempt fixed point) | `2.34e-5` | `1.070e-3` | **`2.0e-8`** |
+| valence-4 pyramid apex (general, `offset = 0.3`) | 3 | **bare resample**, at cell radius `0.98299` — *inside* the profile curve | `4.877e-3` | **`1.56e-7`** | `4.878e-3` |
+| valence-4 pyramid apex | 5 | same, cell radius `0.99537` | `1.343e-3` | **`2.2e-7`** | `1.348e-3` |
+| either cap | 4 | **raw** (source `N = 4 = segments`; no chord resample runs, gate part (i); step 4's snap runs but is the identity on the rim) | `≈0` | `≈0` | `≈0` |
+
+(The pyramid row's `4.878e-3 > 4.877e-3` is **not** a transcription slip: the
+cell-frame renormalisation is radial in the *cell*'s frame, whose axes at that apex
+are **non-orthogonal**, so cell-radial motion is not world-radial motion and the
+snap can push the sample marginally *further* from the raw even-angle point than the
+bare chord point already was.)
+
+The tri-corner rows are what reconcile this subsection with §8.5.5.6 invariant (2):
+the resample *does* fire on the cube corner, and the sample still lands on the
+superellipsoid, because step 4 puts it back. The general rows are what tell an
+implementor that a raw rim there is not a Tier-2 rounding but a ≈490-quantum
+error.
 
 **Worked trace — `octagonal_bipyramid`, outer `ARC`, four beveled edges
 `A–R1 … A–R4`, `offset = 0.2`, `segments = 2` (oracle-verified to f32
@@ -3790,14 +3924,42 @@ held row **B2** below parity). The **mirror-image** trailing flank (`A–R1`,
 identical rule to `(0.47085, 0.02978, 0.46459)`.
 
 > **Scope.** This resample is a property of the [V-ADJ] round-over fill's
-> **boundary emission**. It is **not** part of the cutoff fill (§8.3), which
-> consumes the coarse chain verts directly, nor of the single-segment strip (§7.6).
+> **boundary emission** — it applies to the ring-edge chains **of a cap**, and to
+> nothing else. Three chain kinds are therefore **out of scope** and emit their raw
+> §8.2.2.1 samples verbatim:
+>
+> - the **cutoff** fill (§8.3), which consumes the coarse chain verts directly;
+> - the **single-segment** strip (§7.6), which has no interior sample to move;
+> - the **terminal far-end cross-section chain** (§8.2.2.1's `mid_plane_normal`
+>   snap) — the cross-section at the *un-beveled* end of a beveled edge. It belongs
+>   to no cap and has no boundvert ring, so there is no [V-ADJ] fill to own its
+>   emission and no source grid to resample it against. (Honest state: **not
+>   oracle-discriminated by any current fixture** — the worked terminal trace is
+>   `segments = 2` on a *symmetric* cell, where the gate's `segments = 2` corollary
+>   makes resample and raw agree anyway. Emitting it raw is what the "cap-owned
+>   chains only" scoping implies and what the fixtures are consistent with; a
+>   skewed-cell terminal at `segments = 2`, or any terminal at `segments = 3`, would
+>   discriminate it and is the natural follow-up.)
+>
 > Its `segments` dependence is entirely part (i) of the gate above: at
 > `segments ∈ {4, 8, 16, …}` no down-resample runs at all and the boundary is the
 > exact raw profile chain; at `segments = 2` and at every non-power-of-two count the
 > profile is materialised at the next power of two `≥ max(4, segments)` and read back
 > by chord fraction. The `segments = 2` and `segments = 3` cases are both
 > oracle-pinned (here and in §8.9.5.1).
+>
+> **The snap (step 4) is gated on the *fill*, never on the chain.** The one
+> conditional in the whole rule is "does this cap take the §8.5.1 closed-form
+> tri-corner path?". If yes, the emitted rim is snapped back onto the corner
+> superellipsoid and every rim vert satisfies §8.5.5.6 invariant (2). If no —
+> valence `≠ 3`, unequal offsets, oblique corner, reflex ring, or *any*
+> outer-miter cap (§8.9.5.3 builds those as general valence-`(s+1)` grids) — the
+> rim is emitted as the bare chord point and sits inside the profile curve. A gate
+> keyed on "is this an outer-miter cap" instead is **over-broad in one direction
+> and under-broad in the other**: it skips the resample on the tri-corner cap
+> (≈19 quanta of rim error at `segments = 3`, invisible to the §8.5.5.6
+> invariants-only comparison) *and* on the general cap (≈490 quanta, likewise
+> invisible to §8.5.5.7's).
 >
 > **It is never gated on chain *kind* — and *skew* alone is the gate only at
 > `segments = 2`.** The rule above is written around a strip cross-section cell
@@ -3814,8 +3976,9 @@ identical rule to `(0.47085, 0.02978, 0.46459)`.
 >
 > **The resample governs the *emitted* rim only.** The coarse `(i, 0, 1)` control
 > point that the adjacency fill's extraordinary-centre stencil consumes is the
-> **raw** (un-resampled) sample — see §8.5.5.5(d) and §8.9.5.3. Both roles read the
-> same cell; they must not be collapsed into one value in either direction.
+> **raw** (un-resampled) sample — see §8.5.5.5(a), the "the centre stencil consumes
+> the raw coarse profile mids" paragraph of §8.5.5.5, and §8.9.5.3. Both roles read
+> the same cell; they must not be collapsed into one value in either direction.
 
 #### 8.2.3 The even/odd central-vertex parity (a [P]-adjacent note)
 
@@ -4986,23 +5149,38 @@ by the construction, independent of the corner's precise geometry.
 **The unit frame.** Build the grid first for the **unit sphere octant** — the
 corner with its three boundverts at the axis points `(1,0,0)`, `(0,1,0)`,
 `(0,0,1)` and its profile arcs the quarter-circles on the three coordinate
-planes. Then map that unit grid into the real corner by the affine map that sends
-the unit octant's three axis points to the three real boundverts `B_0, B_1, B_2`
-and the unit origin to the junction vertex `v`:
+planes. The unit octant's sphere is centred at the **unit origin**, so the origin
+is the frame's *sphere centre*, not its corner: the corner of the unit frame — the
+point the three axis points "round off" — is the unit body-corner `(1,1,1)`. The
+map into the real corner must respect that. It sends the three axis points to the
+three real boundverts `B_0, B_1, B_2`, the unit origin to the **corner sphere's
+centre `c`** (§8.5.5.3), and hence the unit body-corner to the junction vertex `v`:
 
 ```text
    unit_to_corner : (1,0,0) -> B_0
                     (0,1,0) -> B_1
                     (0,0,1) -> B_2
-                    (0,0,0) -> v
+                    (0,0,0) -> c        // the corner sphere's CENTRE, not v
+                    (1,1,1) -> v        // implied by the three above
 ```
 
 This is a single 3-D affine map (a "unit-cube map": the three axis directions map
-to the three `v→B_k` directions, composed with the translation taking the unit
-origin to `v`). Every grid vert is placed in the unit octant and then run through
-this one map. Because the map is shared by all grid verts, the grid's
-*connectivity* never depends on the corner's exact shape — only its *positions*
-do.
+to the three `c→B_k` directions, composed with the translation taking the unit
+origin to `c`). The `(1,1,1) -> v` row is not an extra condition — it *follows*
+from the other four for the equal-offset right-angled corner, because
+`c = v + offset·(d_a + d_b + d_c)` and each `B_k − c` is `−offset` times one of the
+inward edge directions, so the three axis images sum back to `v − c`. Keeping this
+row in view is the cheapest way to catch the natural mis-statement
+`(0,0,0) -> v`, which would put the unit sphere's centre *at the corner* and so
+place every grid vert (the apex included) at twice its true distance from `v`.
+
+Every grid vert is placed in the unit octant and then run through this one map.
+Because the map is shared by all grid verts, the grid's *connectivity* never
+depends on the corner's exact shape — only its *positions* do. And because the map
+carries the unit sphere onto the corner sphere of §8.5.5.3, every unit-octant point
+that lies on the unit sphere lands, exactly, on the surface §8.5.5.3 snaps to —
+which is what makes §8.5.5.6's invariant (2) (superellipsoid membership) *true* of
+this construction rather than merely asserted alongside it.
 
 #### 8.5.2 The unit-octant grid at `segments = 2`
 
@@ -5025,10 +5203,20 @@ Index `(i, 1, 1)` is the **interior / apex** vert at the centre of the octant. I
 the unit frame it starts at the symmetric body-diagonal point
 `(1/√3, 1/√3, 1/√3)` and is then **snapped onto the superellipsoid** (the
 unit-octant surface for the active profile `r`; for the default `profile = 0.5`,
-`r = 2`, that surface is the unit sphere, so the apex sits on the sphere along the
-body diagonal). At `segments = 2` no Catmull-Clark subdivision is needed — the
-`segments = 2` control grid **is** the final grid — so this apex placement is
-closed-form, not the output of a relaxation loop.
+`r = 2`, that surface is the unit sphere, and `(1/√3, 1/√3, 1/√3)` already has unit
+norm, so the apex sits on the sphere along the body diagonal). At `segments = 2` no
+Catmull-Clark subdivision is needed — the `segments = 2` control grid **is** the
+final grid — so this apex placement is closed-form, not the output of a relaxation
+loop.
+
+*Cross-check against §8.5.1's map.* Running the unit body-diagonal point through
+`unit_to_corner` (origin → `c`, body-corner `(1,1,1)` → `v`) puts the apex at
+`c + (1/√3)·((B_0 − c) + (B_1 − c) + (B_2 − c))` = `c + R·normalize(v − c)`, which
+is precisely §8.5.5.3's closed form for the apex — the two derivations agree
+because the map carries the unit sphere onto the corner sphere. (Had the map sent
+the origin to `v` instead of to `c`, this would land the apex at `2·offset` from
+`v` along the diagonal instead of the correct `(√3 − 1)·offset ≈ 0.732·offset`;
+see §8.5.1.)
 
 **The forced equivalences.** The three sectors' grids **share** verts along their
 seams, and this sharing is what makes the interior a single welded apex rather
@@ -5174,13 +5362,20 @@ Two boundaries are treated specially, because the patch boundary is shared with
 structure outside the corner grid and must not be smoothed away from it:
 
 - **The three profile-chain arcs** (the `(i, 0, k)` boundary, §8.5.2) are *not*
-  refined by the generic boundary stencil. Instead the boundary of the refined
-  grid is **re-sampled directly from the [S] profile sampler** (§8.6) at the
-  refined resolution: `segments + 1` even-arc-length samples along each sector's
-  cross-section (i.e. `2^(r+1) + 1` after `r` rounds). This keeps every boundary
-  vert exactly on the profile arc and
-  exactly coincident with the arriving multi-segment strip (§8.3.0), so the corner
-  grid and the edge strips share their boundary verts with no drift.
+  refined by the generic boundary stencil. Instead, **after each doubling round**
+  the boundary of the refined grid is **re-set directly from the [S] profile
+  sampler** (§8.6) at the round's own *doubled* resolution `N = 2^(r+1)`:
+  `N + 1` even-arc-length samples along each sector's cross-section. So the
+  boundary the grid *carries while it is being subdivided* is exactly on the
+  profile arc, at the resolution `N` of the round that just ran.
+
+  **This is a statement about the grid's working resolution `N`, not about the
+  chain the fill finally emits.** When `N` overshoots the target `segments`, the
+  emitted rim is read back off this `N`-resolution polyline **by chord fraction**
+  (§8.2.2.1.1 step 3), which lands it on a *chord* — strictly inside the curve —
+  and only the closed-form tri-corner cap projects it back out (§8.2.2.1.1
+  step 4). See §8.2.2.1.1 for what the emitted rim actually is; the pinning
+  described here is what supplies that rule's *source* polyline `Q_m`.
 - **The three boundverts** (the ring corners) are fixed points: the §7.6.2
   meet-points, segment-count-independent (§8.2.1). Subdivision never moves them.
 
@@ -5193,10 +5388,10 @@ boundary re-sampling pins its rim. After `r` rounds the grid has `2 · 2^r =
 
 Pure doubling only reaches `segments ∈ {2, 4, 8, …}`. For any other target (e.g.
 `segments = 3`), refine to the nearest power-of-two resolution **at or above** the
-target, then **resample** the dense grid to exactly `segments + 1` samples along
-each of the grid's two parametric directions. The resample reads the fine grid at
-fractional `(j, k)` grid coordinates and interpolates — linearly or cubically
-(Catmull-Rom) along each direction.
+target — call it `N` — then **resample** the dense grid to exactly `segments + 1`
+samples along each of the grid's two parametric directions. The resample reads the
+fine grid at fractional `(j, k)` grid coordinates and interpolates — linearly or
+cubically (Catmull-Rom) along each direction.
 
 The interpolation kernel is the **implementation freedom** that makes the interior
 non-unique: linear and cubic resampling place the interior grid verts at slightly
@@ -5204,12 +5399,37 @@ different points, both valid roundings of the same corner. This is precisely why
 the larger-`segments` interior is Tier-2 (§8.5.5.6) rather than strictly
 isomorphic.
 
+> **Carve-out: the `j = 0` boundary row is *not* part of this free resample.** The
+> paragraph above is about the grid's **interior**. The `k` parametric direction *is*
+> the profile-chain boundary chain, and the boundary row of the grid is emitted by the
+> **deterministic** chord-fraction read-back of §8.2.2.1.1 (steps 1–3, off the same
+> `N`-resolution source polyline), followed on this tri-corner path by the §8.5.5.3
+> snap (step 4). There is **no kernel freedom on the rim**: a bilinear / Catmull-Rom
+> free-choice read-back of the `j = 0` row is a **hard A/B failure**, not Tier-2 noise
+> (§8.5.5.7's "two different things are called 'the resample'"). Apply the free kernel
+> to `j ≥ 1` only.
+
 ##### 8.5.5.3 The superellipsoid snap
 
 Subdivision and resampling both *shrink* the surface inward (a smoothing pass
-pulls verts toward the centroid), so the rounded shape is restored by a final
-**snap**: every interior grid vert is projected back onto the corner's
+pulls verts toward the centroid; a chord-fraction read-back lands on a chord, not
+on the curve), so the rounded shape is restored by a final **snap**: every grid
+vert — **interior *and* emitted boundary** — is projected back onto the corner's
 superellipsoid.
+
+Two scope facts about this step, both load-bearing and both oracle-pinned
+(§8.2.2.1.1's read-out table):
+
+- **It runs last.** The snap is applied *after* the boundary down-resample of
+  §8.2.2.1.1 step 3, and it is what step 4 of that rule invokes. Order matters:
+  resample-then-snap and snap-then-resample give different rim positions, and the
+  oracle emits the former.
+- **It exists only on this path.** The closed-form centre `c` and radius `R`
+  below are available only to the §8.5.1 **tri-corner** corner (three mutually
+  perpendicular equal-offset edges). The general fill (§8.5.5.5) has no such
+  surface and performs **no** snap at all — see §8.5.5.5 ("The emitted boundary"). So "is there a
+  superellipsoid to snap onto?" and "did we take the tri-corner path?" are the
+  same question, and that question is the gate.
 
 For the default circular profile (`r = 2`, §8.6.2) the superellipsoid is the
 **sphere** of the §8.5.2 corner frame — centre `c` and radius `R`. For the
@@ -5345,11 +5565,22 @@ by repeated **cubic (Catmull–Clark-style, Sabin-modified) subdivision**, doubl
 finished by one resample pass (d). Each round is a single local averaging pass —
 this is a *finite, deterministic* relaxation, not an iterate-to-tolerance smooth:
 
-- **Boundary (the profile chains): pinned.** After each round the chain boundary
-  `(i, 0, k)` is re-set directly from the [S] profile sampler (§8.6) at the doubled
-  resolution, so the rim stays exactly on the profile curve and exactly coincident
-  with the arriving edge strips (§8.3.0) — the fixed (Dirichlet) condition the
-  interior relaxes against. (For the *input* to the interior stencil the chain
+- **Boundary (the profile chains): pinned *at the round's own resolution*.** After
+  each round the chain boundary `(i, 0, k)` is re-set directly from the [S] profile
+  sampler (§8.6) at that round's **doubled** resolution `N` — so the boundary the
+  grid carries *while subdividing* is exactly on the profile curve at resolution
+  `N`, the fixed (Dirichlet) condition the interior relaxes against.
+
+  **This pins the grid's working rim at `N`; it does not describe the chain the
+  fill emits.** When `N` overshoots the target `segments` (i.e. always, except at
+  `segments ∈ {4, 8, 16, …}`), the *emitted* rim is read back off this
+  `N`-resolution polyline **by chord fraction** — landing on a chord, strictly
+  inside the curve — and on *this* (general) fill nothing projects it back out.
+  The emission rule is §8.2.2.1.1 (step 4 and "The emitted boundary" below); what
+  the pinning here supplies is that rule's **source polyline** `Q_m`. Do not read
+  this bullet as "the emitted rim is the raw profile sample at `segments`".
+
+  (For the *input* to the interior stencil the chain
   copy is passed through the three-tap mask
   `cur += −(1/6)·(prev − 2·cur + next)`. Expanded, the three weights are
   `(−1/6, +4/3, −1/6)` — the discrete Laplacian **subtracted** (coefficient
@@ -5359,8 +5590,10 @@ this is a *finite, deterministic* relaxation, not an iterate-to-tolerance smooth
   sixth of the way *away* from the mean of its two chain neighbours (accentuating
   the chain's curvature rather than flattening it). The sign is load-bearing: the
   `+(1/6)` smoothing variant shifts the worked inner-miter apex of §8.9.5 off the
-  oracle (it lands `0.85378` instead of `0.85982`). The *output* rim is still the
-  exact profile sample. A custom profile is not masked at all.) The
+  oracle (it lands `0.85378` instead of `0.85982`). The mask changes only the
+  **stencil input** — the boundary row the interior relaxes against — and never
+  the boundary row the grid stores; it therefore has no bearing on what the rim is
+  emitted as. A custom profile is not masked at all.) The
   boundverts `(i, 0, 0)` never move — they are the
   segment-count-independent §7.6.2 meet-points.
 - **Interior face point:** the centroid of a coarse quad's four corners.
@@ -5434,6 +5667,15 @@ against per-ring arc-length fractions on one axis and profile-arc fractions on t
 other. The interpolation kernel is the **interior non-uniqueness** (§8.5.5.2): this
 is why the general grid is Tier-2, not strictly isomorphic.
 
+> **Carve-out: the `j = 0` boundary row is *not* part of this free resample.** The
+> free kernel applies to the grid's **interior** rows (`j ≥ 1`) only. The `k`
+> direction *is* the profile-chain boundary, and the emitted rim is fixed by the
+> **deterministic** chord-fraction read-back of §8.2.2.1.1 (steps 1–3), with **no**
+> snap on this fill ("The emitted boundary", below). Reading the rim back off the
+> dense grid with the bilinear kernel above is a **hard A/B failure**, not Tier-2
+> noise (§8.5.5.7). The two things called "the resample" are different rules with
+> different licences; keep them apart.
+
 > **The general fill always subdivides at least once, even at `segments = 2`.** The
 > round count of §8.5.5.1 (`target 2 → 0 rounds`) is the **closed-form tri-corner**
 > count — the three-boundvert symmetric corner whose `segments = 2` grid is the
@@ -5447,6 +5689,18 @@ is why the general grid is Tier-2, not strictly isomorphic.
 > mechanism behind the inner-miter apex pull-in worked in §8.9.5. (At the even base
 > resolution the resample keeps the subdivided centre vertex verbatim, so the apex is
 > exactly the once-subdivided centre.)
+
+> **Editor's note — do not re-letter this subsection.** The two bold-titled
+> paragraphs that follow ("The centre stencil consumes the *raw coarse* profile
+> mids…", immediately below, and "The emitted boundary — resampled, and *not*
+> snapped", after (e)) sit **deliberately unlabelled** inside the `(a)`–`(f)`
+> sequence, and are cited from §8.2.2.1.1, §8.5.5.3, §8.9.5.1 and §8.9.5.3 **by
+> quoted title** (anchors `#raw-coarse-mids` and `#emitted-boundary` below).
+> Promoting either to a letter would shift `(f)`, which the `profile` row of the
+> parameter table (§4) and the [V-ADJ] rows of `bevel_vmesh.md` cite by letter.
+> Cite them by title; leave the letters alone.
+
+<a id="raw-coarse-mids"></a>
 
 **The centre stencil consumes the *raw coarse* profile mids — never the emitted
 boundary resample.** The mid-chain samples that feed the single subdivision round —
@@ -5518,6 +5772,50 @@ differs. Unlike the cube corner, the welded apex / central polygon position is
 *not* a sphere point — it descends from the fullness centre and the subdivision
 limit (and, on the even resample path, from the input grid's centre).
 
+<a id="emitted-boundary"></a>
+
+**The emitted boundary — resampled, and *not* snapped.** The general fill
+runs the §8.2.2.1.1 chord-fraction boundary resample on **every** ring-edge chain,
+exactly as the tri-corner fill does — the resample is a property of the [V-ADJ]
+boundary emission, not of any one corner shape. What the general fill does **not**
+have is the §8.5.5.3 superellipsoid snap: there is no closed-form sphere here (that
+is the whole reason (b)'s fullness blend exists). So step 4 of §8.2.2.1.1 is
+skipped and the emitted rim is the **bare chord point** — it lies on a chord of the
+source polyline and therefore sits *strictly inside* the profile curve, at cell
+radius `< 1`.
+
+That inward offset is **not** a defect and **not** a Tier-2 free choice: it is the
+oracle's own emission, and it is what makes the rim of the general cap coincide
+with the arriving edge strips, which are resampled by the same rule. Concretely,
+on the valence-4 `square_pyramid_tall` apex at `offset = 0.3` (a symmetric,
+equal-offset, non-tri-corner ring — it fails §8.5.1 on **valence alone**):
+
+```text
+   segments = 3   emitted interior sample: cell radius 0.98299  (inside the curve)
+                  distance to the raw even-angle sample ....... 4.877e-3
+                  distance to the bare chord resample ......... 1.56e-7   <- the oracle
+                  distance to resample-then-curve-snap ........ 4.878e-3
+   segments = 5   emitted interior sample: cell radius 0.99537
+                  distance to the bare chord resample ......... 2.2e-7    <- the oracle
+   segments = 4   no resample runs at all (gate part (i)): emitted == raw
+```
+
+So an implementation that emits the **raw** even-angle chain on a general cap at
+`segments = 3` is ≈490 position quanta off the oracle on every interior rim
+sample — **≈61×** the ≤8-quantum Tier-2 interior band of
+§8.5.5.7, and *invisible* to the invariants-only comparison that section licenses
+(the raw sample and the resampled one are both plausible rim points; only their
+arc position differs). Pinned by
+`adj_cap_rim_general_ring_emits_the_bare_resample_unsnapped`.
+
+The three-way summary an implementor should code the gate from:
+
+| cap | resample (§8.2.2.1.1 steps 1–3) | snap (§8.5.5.3 / step 4) | emitted rim lies… |
+|---|---|---|---|
+| §8.5.1 closed-form tri-corner | yes | **yes** | on the superellipsoid, at a shifted arc angle |
+| §8.5.5.5 general ring (incl. every outer-miter cap, §8.9.5.3) | yes | **no** | inside the profile curve, on a source chord |
+| either, at `segments ∈ {4, 8, 16, …}` | identity (source == target): no chord resample runs | **tri-corner: identity on the rim.** The snap still *runs* (it is a grid-level step and still moves the interior); it merely leaves the rim where it is, because a raw power-of-two sample is already on the curve. Read "identity", **not** "skipped". **General: no snap exists** — there is nothing to run (no superellipsoid), so this is genuinely "skipped", not an identity | on the profile curve, at the raw even-angle sample |
+
 **(f) Still deferred after this subsection.** Two facets keep a dedicated
 construction the general smooth grid does not cover:
 
@@ -5555,6 +5853,21 @@ implementation-independent:
    verts all sit at `R = offset` from `c`, while the nearest strip cross-section is
    several `offset` away, so a simple "within a few `offset` of `c`" test isolates
    the patch unambiguously.
+
+   **This invariant does *not* mean the rim carries the raw even-angle samples.**
+   It is easy to read "every chain sample is on the sphere" as "the resample of
+   §8.2.2.1.1 must not run on the cube corner" — that inference is **wrong**, and
+   it was a live contradiction in this guide until the oracle settled it. The
+   resample *does* run here; it lands the sample on a chord, *inside* the sphere;
+   and §8.5.5.3's snap — which covers the emitted boundary, not just the interior
+   — projects it radially back **out** onto the sphere. What survives the round
+   trip is a sample that satisfies this invariant while sitting at a **shifted arc
+   angle**: at `segments = 3`, `29.95660°` rather than `30°`, some `1.894e-4`
+   world-units (≈19 quanta) from the raw sample. This invariant is blind to that
+   shift by construction — both points are at radius `R` — which is precisely why
+   §8.2.2.1.1's read-out table and the oracle-side pin
+   `adj_cap_rim_tri_corner_resamples_then_snaps_onto_superellipsoid` exist. Do not
+   treat "my rim is on the sphere" as evidence the rim is right.
 3. **Grid vert / face counts.** The corner-grid vert count, face count, and
    per-face corner-count histogram follow the `segments` / valence construction
    (and agree across backends for the deterministic doubling path; the resampling
@@ -5591,7 +5904,12 @@ it assumed symmetry.
 > chord fraction off the source polyline) is the opposite: it is **deterministic and
 > strictly pinnable**, a fixed chord-length reparametrisation of a fixed polyline with
 > no free choice in it, and a wrong boundary is a **hard A/B failure**, not Tier-2
-> noise. Nothing in this subsection licenses deviation on the emitted boundary.
+> noise. Nothing in this subsection licenses deviation on the emitted boundary. On
+> *this* fill it is also the **last** word on the rim: there is no superellipsoid,
+> so §8.2.2.1.1 step 4's snap does not run and the emitted rim is the bare chord
+> point (§8.5.5.5, "The emitted boundary"). Emitting the raw even-angle chain here
+> instead is ≈490 quanta off at `segments = 3` — **≈61×** the Tier-2 band below,
+> and invisible to every invariant in this subsection.
 >
 > **The Tier-2 band, defined once.** The canonical form buckets positions at `10⁻⁵`
 > world-units (§9, [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)); one such bucket
@@ -5612,7 +5930,9 @@ determined and strictly pinnable: seed the coarse (`segments = 2`) centre by the
 fullness blend (§8.5.5.5(b)), run **one** cubic-subdivision round (§8.5.5.5(c)/(d))
 over the coarse control net, and — for an even target — copy that once-subdivided
 extraordinary centre down verbatim. Every input to that round is nameable and
-reproducible: the raw coarse profile mids (§8.5.5.5(d), *not* the emitted resample),
+reproducible: the raw coarse profile mids (§8.5.5.5(a), and the "the centre stencil
+consumes the raw coarse profile mids" paragraph that follows (d) — *not* the emitted
+resample),
 the tabulated fullness constant, the Sabin weight `γ_s`, and the true coarse-net
 ring adjacency. There is no offline fit and no tolerance in the centre — it is the
 Sabin extraordinary-point rule evaluated exactly once, so it matches the oracle apex
@@ -7889,8 +8209,10 @@ unit-square map:
 
   Crucially, the resample governs only what is **emitted**. The coarse
   `(i, 0, 1)` control point the extraordinary-centre stencil consumes stays the
-  **raw** 45° arc sample (§8.5.5.5(d) / §8.9.5.3) — the arc chain feeds the
-  centre raw and the rim resampled, exactly like the flank chains.
+  **raw** 45° arc sample (§8.5.5.5(a), and the "the centre stencil consumes the
+  *raw coarse* profile mids" paragraph of §8.5.5.5 — *not* (d), which is the
+  interior-grid resample; and §8.9.5.3) — the arc chain feeds the centre raw and
+  the rim resampled, exactly like the flank chains.
 
 **Oracle-verified worked values** (`octagonal_bipyramid`, three beveled apex edges,
 `offset = 0.2`, `midpoint = (−0.19194, −0.19194, 1.11243)`, `B_1 = (−0.19194,
@@ -8058,13 +8380,15 @@ by **§8.5.5.5(e)**, not by any outer-miter rule:
 emitted resampled chain samples.** When the even-`segments` weld computes its shared
 apex (§8.5.5.5(b)/(c)), the mid-chain samples it consumes are the coarse `(i, 0, 1)`
 control points of each ring edge — the sector's single **raw** profile point at the
-coarse `segments = 2` resolution (§8.5.5.5(d)). Each ring edge supplies its *own*
+coarse `segments = 2` resolution (§8.5.5.5(a), and the "the centre stencil consumes
+the *raw coarse* profile mids" paragraph of §8.5.5.5). Each ring edge supplies its *own*
 profile's raw mid: the reflex **arc** ring edge (`B_1 → B_3`) contributes the raw
 45° arc profile point (§8.9.5.1 at its coarse `k = 1`), and each **flank** ring edge
 contributes the cross-section profile point (§8.9.5.2 / §8.6 at coarse `k = 1`).
 These are the *pre-resample* mids. The §8.2.2.1.1 chord-fraction resample touches
 only the **emitted** boundary chains and runs strictly *after* the centre is fixed
-(§8.5.5.5(d)); its resampled mids must **never** feed the centre stencil.
+(the "the centre stencil consumes the *raw coarse* profile mids" paragraph of
+§8.5.5.5); its resampled mids must **never** feed the centre stencil.
 Substituting the emitted resampled mids for the raw coarse mids displaces the apex
 (≈102 quanta on the absorbed-leg driver) — a coarse-net input error, not a Tier-2
 free choice (§8.5.5.7).
