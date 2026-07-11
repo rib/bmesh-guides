@@ -4050,6 +4050,13 @@ single chamfer that bends around the vertex — distinct from beveling the two
 edges in isolation, which would close each end separately. This is the smallest
 junction and the natural first scaffold (§9).
 
+The "no patch face" rule for `s == 2` is **not** a single-segment convenience that
+the multi-segment vmesh machine later overrides: it survives to every `segments`,
+under **both** `vmesh_method`s. At `segments >= 2` the two boundverts are joined by
+a **welded profile chain** — one chain of `segments + 1` verts, shared by both
+arriving strips — and still no fill face. See **§8.3.0.3**, which is the full spec
+(weld-plane override, merge rule, and the two ways to get it wrong).
+
 #### 7.6.4 Width reconciliation around the junction
 
 Before the boundverts are placed, the per-edge offsets are **reconciled** so that
@@ -4286,7 +4293,10 @@ how many beveled edges arrive:
   local normal, not a sector-face normal (§7.5.1).
 - **`s == 2` (through junction).** Two beveled edges reach `v`. Their two strips
   **meet** at the two shared boundverts (the §7.6.2 solve), but no patch face is
-  created (§7.6.3). This is the first case where the meet-point solve fires.
+  created (§7.6.3). This is the first case where the meet-point solve fires. At
+  `segments >= 2` the two strips meet along a **welded chain** of `segments + 1`
+  shared verts and *still* take no fill face, under either `vmesh_method` —
+  **§8.3.0.3**.
 - **`s ≥ 3` (true junction).** Three or more strips meet; the boundverts form a
   ring closed by the single patch face (§7.6.3). The cube corner with all three
   incident edges beveled is the canonical `s == 3` case.
@@ -4654,11 +4664,15 @@ points — two of them already placed by [P], one derived:
     the `start–mid–end` triangle whose two legs the arc rounds. (Computed as the
     `E`-side result of a line/line nearest-point solve, not a midpoint
     projection — the two are equal only when `start–end` is perpendicular to `E`.)
-  - **Degenerate fallback** — when `start`, `mid`, `end` come out collinear (the
-    triangle has no area, e.g. `start–end` already lies along `E`), there is no
-    bulge to round and the chain collapses to a straight chord; the interior is
-    then the even straight subdivision of `start–end` (the flat-profile branch),
-    and the cell map below is not used.
+  - **Degenerate `mid` — the two-tier rescue.** When `start`, `mid`, `end` come
+    out collinear (the triangle has no area, e.g. `start–end` already lies along
+    `E`), the closest-approach `mid` supplies no bulge. This does **not** mean
+    the chain collapses: collapse is the *last* resort, and two rescues are
+    tried first. See **"The degenerate-`mid` rescue"** below in this same
+    subsection — get this wrong and a whole class of sectors (every planar
+    corner, i.e. every zero-area `start`–`mid`–`end` triangle, which is the
+    common case and not an exotic one) emits straight chords where BMesh emits
+    a curved profile.
 
 **The cell's origin and axes.** With the three control points in hand, build the
 in-plane frame directly from them. Let
@@ -4709,23 +4723,154 @@ the in-plane (planar-corner) case this is already the final position. When the
 sampled chain should additionally be **projected along the beveled edge's
 direction onto a fixed profile plane** — so that all of `E`'s cross-sections line
 up cleanly along the edge — the sample is finished by casting a ray from
-`cell_to_3d(u, v)` along the edge direction `edge_dir` until it meets the profile
-plane (the `mid_plane_normal` through a chosen plane point, typically `start`).
-Concretely:
+`cell_to_3d(u, v)` along the profile's **projection direction** until it meets the
+profile plane (the `mid_plane_normal` through a chosen plane point, typically
+`start`). Concretely:
 
 ```text
    raw       = cell_to_3d(u, v)
-   sample_3d = intersect_line_plane(raw, raw + edge_dir, plane_point, mid_plane_normal)
+   sample_3d = intersect_line_plane(raw, raw + projection_dir, plane_point, mid_plane_normal)
 ```
 
-where `edge_dir` is the unit direction of `E` and `plane_point`/`mid_plane_normal`
-define the profile plane. When `edge_dir` is zero (no projection requested — the
-pure in-plane corner) the sample is just `raw`. For the default-profile cube-corner
+Name that casting direction `projection_dir`, the profile's **projection direction**. It
+is a quantity of the profile in its own right, *initialised* to `edge_dir` (the unit
+direction of `E`) but **not synonymous with it** — the degenerate-`mid` rescue below
+re-points it, and downstream tests that mean "the direction we project along" must
+read `projection_dir`, not `edge_dir`. Together with `plane_point`/`mid_plane_normal` it is
+the whole of the profile's projection setup. When `projection_dir` is **zero** the profile
+is not projected at all and the sample is just `raw`. For the default-profile cube-corner
 junction the projection is along the edge and the plane is the start-anchored
 mid-plane; the net effect is that the single `segments = 2` interior sample lands
 at the arc's 45° point in the cell — `(u, v) = (sin 45°, cos 45°) ≈ (0.707,
 0.707)` — mapped through `cell_to_3d` and projected, **not** at the straight
 chord midpoint.
+
+**The degenerate-`mid` rescue — two tiers, then collapse.** Everything above rests
+on the `start`–`mid`–`end` triangle having **area**. The cell's two axes are that
+triangle's legs (`a_axis = mid − start`, `b_axis = mid − end`) and its normal is
+their cross product. So if `mid` lands *on* the line through `start` and `end`, the
+two axes are parallel: the cell has no basis, `mid_plane_normal` is the zero vector,
+and there is nothing to sample a bulge in. That is the **collinear** case, and the
+closest-approach `mid` of §8.2.2 produces it routinely — it is a planar corner's
+normal state, not a pathology.
+
+Recovering a frame therefore means one thing: find a **replacement bulge point off
+the `start`–`end` line**. Which point is not arbitrary. The cross-section is the
+blend the strip has to land in, so it has to stay in the plane the corner's own
+un-beveled **legs** (§7.6.1) already define — that is where the surface on either
+side of the bevel lives, and a bulge out of it would lift the strip off the model.
+Now note where the boundverts sit in exactly this configuration: a boundvert
+against an unbeveled leg is a **zero-offset** meet, so it lands *on* that leg
+(§7.5.1). `start` and `end` are therefore points on the two legs, both legs run out
+of `v`, and so the plane through `start`, `v`, `end` **is** the plane the legs span.
+And `v` is off the `start`–`end` chord not because the boundverts "moved away from
+it" — sliding puts them *on* the legs — but because **the two legs are not
+collinear**: `start` and `end` sit on two distinct rays out of `v`, so `v` is the
+apex of a genuine triangle over the chord. (Collinear legs are exactly the condition
+under which even this rescue degenerates — the tier-3 collapse below.) `v` is
+therefore the point the frame is missing: in the plane the cross-section must lie in,
+and off the chord. That is tier 1, and it is why a planar corner still bevels as a
+*curve* rather than a facet.
+
+**The derivation's precondition, and what happens outside it.** The argument above
+reads `start` and `end` as **leg points**, which is exact only when **both** edges
+flanking `E` in `v`'s disk are **unbeveled**. Three cases, and the spec is
+unconditional even where the derivation is not:
+
+- **Both flanking edges unbeveled.** The argument holds exactly: `v` is the leg-plane
+  apex, tier 1 is the right bulge point, and tier 2's gate (below) does not fire.
+- **Exactly one flanking edge beveled** (the *mixed* sector — and note this is the
+  common case, e.g. the `s == 2` cube junction of §8.3.0.3, where `B_0` is the in-face
+  meet of the two beveled edges' offset lines and lies on *no* leg). Tier 2's gate
+  needs **both** flanking edges beveled, so it does not fire either — **tier 1 still
+  applies, unconditionally**, and `v` is used as the bulge point anyway. The
+  leg-plane derivation does not justify it here (one endpoint is an offset-line meet,
+  not a leg point), but it remains a well-defined off-chord point in the corner's own
+  frame, and at a weld it is moot: the weld-plane override re-planes the profile onto
+  plane(`v`, `B_0`, `B_1`) regardless (§8.3.0.3).
+- **Both flanking edges beveled** (and `s ≥ 3`). Now *neither* endpoint is a leg
+  point, no leg plane is in play at all, and `v` has no claim to being the bulge
+  point. This is tier 2's scope: the bulge follows the two neighbours' own offset
+  lines instead, to wherever those two would meet.
+
+A straight chord is the *last* resort, reached only when a rescue is attempted and
+itself comes out degenerate. The order matters, and each tier has a different scope:
+
+```rust
+// Reached only when start, mid, end are collinear. `E` is the beveled edge the
+// chain runs across; `v` is the original vertex. `prev_edge_in_disk` and
+// `next_edge_in_disk` are E's disk-PREDECESSOR and disk-SUCCESSOR edge-halves at
+// `v` — they belong to E, not to the sector, and they are NOT "legs": a leg is by
+// definition unbeveled (§7.6.1), and tier 2 fires only when these two ARE beveled.
+fn rescue_degenerate_mid(E, v, start, end) -> Mid {
+    // Tier 1 — UNCONDITIONAL. Any beveled-edge sector, any number of beveled
+    // edges `s` at the vertex, any `segments`. The bulge control point is taken
+    // from the ORIGINAL VERTEX itself.
+    let mut mid = v.position;
+
+    // Tier 2 — only when BOTH disk-neighbour edge-halves of `E` are themselves
+    // beveled AND the vertex has `s >= 3` beveled edges. Then the bulge is
+    // instead the meet of the two neighbours' offset lines: the line from
+    // `start` along the disk-predecessor's direction, and the line from `end`
+    // along the disk-successor's direction.
+    if E.prev_edge_in_disk.is_beveled
+        && E.next_edge_in_disk.is_beveled
+        && v.beveled_edge_count >= 3
+    {
+        let d_prev = direction_of(E.prev_edge_in_disk);
+        let d_next = direction_of(E.next_edge_in_disk);
+        if parallel(d_prev, d_next) {
+            return Mid::Collapsed;              // tier 3
+        }
+        match nearest_meet(line(start, d_prev), line(end, d_next)) {
+            Some(meet) => mid = meet,
+            None       => return Mid::Collapsed, // tier 3
+        }
+    }
+
+    // Tier 3 — LAST RESORT. Even the re-derived triangle can be degenerate
+    // (`start`, `mid`, `end` still collinear, e.g. `v` itself lies on the
+    // start–end line). Only then does the profile become a straight chord.
+    if collinear(start, mid, end) { return Mid::Collapsed; }
+
+    Mid::At(mid)
+}
+```
+
+Three consequences an implementor must carry:
+
+- **Tier 1 is the general case, not an `s == 2` special case.** Every collinear
+  beveled-edge sector gets a vertex-derived `mid` first, whatever `s` is. The
+  cross-section it produces bulges through the original vertex and stays in the
+  leg plane — a curve, in the plane the strip has to blend into, rather than a
+  flat chord cutting the corner off.
+- **Tier 2 is the narrow one.** It needs *both* disk-neighbour edge-halves of `E`
+  beveled **and** `s >= 3`. It is the case the tier-1 argument does not cover: with
+  both neighbours beveled there is no leg plane to stay in, so the bulge tracks the
+  neighbours' offset lines rather than the raw vertex.
+- **Collapse (`Mid::Collapsed`) means a straight chord**: `mid` becomes the plain
+  midpoint of `start–end`, the profile is flagged **linear**, the interior is the
+  even straight subdivision of `start–end`, and the cell map above is not used.
+  It is reached only from a *failed* tier-2 meet (parallel or non-intersecting
+  offset lines) or from a re-derived triangle that is *still* collinear — never
+  directly from the initial collinearity.
+
+When a rescue *succeeds*, the frame is rebuilt from the new `mid` — `a_axis`,
+`b_axis`, `origin` and `mid_plane_normal` all recomputed by the formulas above —
+and one more thing changes: the **projection direction is switched from the edge
+direction to the plane normal itself** (`projection_dir := mid_plane_normal`), so the
+samples drop orthogonally into the rescued plane instead of being cast along `E`.
+The plane's **anchor stays `start`**. (The tempting alternative — anchoring the
+rescued plane at `v` — is *not* what happens; only the normal and the projection
+direction change.) This is the split that makes `projection_dir` worth naming separately:
+after a rescue `projection_dir ≠ edge_dir`, and every later test phrased against "the
+projection direction" — the terminal snap below, the weld override's gate
+(§8.3.0.3) — means `projection_dir`.
+
+A **collapse** (tier 3) goes further: the chord profile has *no* projection setup at
+all. `plane_point`, `mid_plane_normal` and `projection_dir` are all **zeroed**. "`projection_dir`
+is zero" is thus the machine-checkable signature of a collapsed profile, and both
+downstream overrides key on it.
 
 **The terminal-far-end plane override (`mid_plane_normal` snap).** The default
 `mid_plane_normal` above — the normal of the `start–mid–end` triangle — is the
@@ -4745,13 +4890,105 @@ endpoints**:
 
 (anchored, as before, at `plane_point = start`). Because `v_term` and both chain
 endpoints lie in — or very near — the plane of the terminal's un-beveled legs, this
-snaps the whole far-end cross-section flat into that rim plane, so the multi-segment
-strip curves cleanly in the plane a viewer expects rather than bulging off it. Apply
-the snap only when the triangle is well-formed (`v_term`, `start`, `end` not
-collinear, and the resulting normal not parallel to `edge_dir`); otherwise keep the
-default mid-plane. This is the terminal analogue of the junction's edge-span sector
-normal (§7.6.2 case 1): both replace a face-derived plane that a non-planar corner
-tilts with a plane pinned to the corner's own frame.
+snaps the whole far-end cross-section flat into that rim plane, which is the surface
+the strip has to blend into; the default mid-plane instead floats it off. This is the
+terminal analogue of the junction's edge-span sector normal (§7.6.2 case 1): both
+replace a face-derived plane that a non-planar corner tilts with a plane pinned to
+the corner's own frame.
+
+**The snap's three preconditions** — and note that *none* of them is "is the normal
+parallel to `edge_dir`":
+
+1. **A collapsed profile is skipped outright.** If the profile's `projection_dir` is zero
+   (the tier-3 chord above), the snap **returns immediately, changing nothing** —
+   not even the stickiness mark of (3). There is no projection to re-plane. This is
+   the same precondition the weld override's all-or-nothing gate rests on (§8.3.0.3),
+   and for the same reason.
+2. **The candidate plane must be well-formed *and must not contain the profile's
+   own projection direction*.** The second half is the part that is easy to state
+   wrongly. The referent is **`projection_dir`, not `edge_dir`** — for a *rescued* profile
+   those differ (`projection_dir` is then the rescued plane's normal), and it is `projection_dir`
+   the samples are cast along. The reason the test exists is geometric: if `projection_dir`
+   lay *in* the candidate plane, the projection rays would run parallel to the very
+   plane they are supposed to meet, and the projection would be ill-defined. It is
+   checked against **both** triangle legs independently:
+
+   ```text
+      d_s     = normalize(v_term − start)          d_e  = normalize(v_term − end)
+      n_cand  = normalize(d_s × d_e)               // the candidate plane's normal
+      n_s     = normalize(d_s × projection_dir)
+      n_e     = normalize(d_e × projection_dir)
+
+      apply the snap  iff  n_cand, n_s and n_e are all non-degenerate  (each cross
+                           product has length > ε before normalising — this is what
+                           rules out collinear v_term/start/end)
+                      and  |dot(n_cand, n_s)| < 1 − ε
+                      and  |dot(n_cand, n_e)| < 1 − ε
+   ```
+
+   `|dot(n_cand, n_s)| ≈ 1` says the candidate plane and the plane spanned by
+   `(d_s, projection_dir)` coincide — i.e. `projection_dir` lies in the candidate plane. Either
+   test failing keeps the default mid-plane.
+3. **The snap is sticky, and stickiness is *not* conditional on (2) passing.**
+   Any profile the snap was *attempted* on — i.e. any profile that got past (1) —
+   is marked as carrying **custom parameters**, whether or not its normal was
+   actually replaced. That mark is what makes the snap survive the recompute
+   described next; an implementation that snaps the plane but omits the mark will
+   see the recompute silently restore the default mid-plane and undo the snap — the
+   samples float back off the rim, with nothing in the topology to show for it.
+
+**The recompute, and why any override needs a mark — derive → override → mark, per
+site.** Frame derivation (`start`/`end`/`mid` + rescue, the cell axes, `plane_point`,
+`mid_plane_normal`, `projection_dir`) is a **pure function of the boundvert** and can
+be run at any time, as often as you like. That is what makes the following three-beat
+discipline work, and getting the beats in the wrong order is a silent-misplacement
+bug:
+
+1. **Derive, at the override site.** An override *reads* frame fields — the terminal
+   snap reads `projection_dir` and both chain endpoints; the weld override (§8.3.0.3)
+   reads both profiles' `projection_dir_k` for its all-or-nothing gate, plus both
+   anchors. So the site must **derive the affected profile's frame from scratch first,
+   right there**, immediately before overriding. The terminal snap derives the
+   terminal's single beveled boundvert's frame (it fires only at disk valence ≥ 3);
+   the weld override derives **both** welded profiles' frames back-to-back, at the
+   moment the weld pair is identified during the vmesh build.
+2. **Override.** Replace the normal (only the normal — §8.3.0.3), having just
+   computed the frame the gates are tested against.
+3. **Mark.** Set the boundvert's **custom-parameters** flag, unconditionally, once
+   past the site's zero-`projection_dir` guard.
+
+Then, after *all* boundary building is finished, a **single blanket pass over every
+boundvert of the vertex** finalises the profiles. The pass is a catch-all: for each
+boundvert it derives the frame from scratch **unless the boundvert is marked**, then
+samples the chain through whatever frame is now in place.
+
+```rust
+for boundvert in vertex.boundverts_in_ring_order() {
+    if !boundvert.profile.has_custom_params {
+        derive_profile_frame(&mut boundvert.profile);   // §8.2.2.1, rescue included
+    }
+    sample_profile_chain(&mut boundvert.profile);       // §8.3.6 spacing
+}
+```
+
+Two consequences an implementor must carry:
+
+- **An override that skips beat 1 does nothing at all.** With no frame derived yet,
+  `projection_dir` is still zero, the zero-`projection_dir` guard fires, and both
+  overrides return immediately — the terminal snap changing nothing, the weld
+  override not even setting its mark. The blanket pass then derives the *default*
+  frame and the samples land in the wrong plane, with nothing in the topology to show
+  for it.
+- **An override that skips beat 3 is a no-op with extra steps.** The mark is the only
+  thing standing between an override and its own erasure by the blanket pass; the
+  symptom is, again, purely positional.
+
+A corollary worth naming, because it is what makes §8.3.0.3's gate well-posed: the
+**degenerate-`mid` rescue runs for the two welded profiles at the weld site**, as part
+of beat 1. So by the time the weld override tests `projection_dir_k`, that field is
+already in its final tri-state — the edge direction (no rescue), the rescued plane's
+normal (rescue succeeded), or **zero** (tier-3 collapse) — which is exactly the
+distinction the weld's all-or-nothing gate keys on.
 
 *Worked check (the single-face reflex fixture's terminal far ends, `offset = 0.2`,
 `segments = 2`).* At the un-beveled end `v_term = (1, 1, 0)` of a beveled apex edge,
@@ -4881,9 +5118,10 @@ mistake this subsection corrects.
 
 **The rule (general `segments`).** Given the cell of §8.2.2.1 — `start`, `end`,
 the on-edge `mid` (the closest-approach foot on `E` of §8.2.2.1), the
-`mid_plane_normal`, and `edge_dir` — let `cell(u, v)` denote the fully-projected
-3-D cell map (`cell_to_3d` followed by the edge-direction projection onto the
-mid-plane). Write
+`mid_plane_normal`, and the projection direction `projection_dir` (§8.2.2.1 — `edge_dir`
+by default, but *not* after a degenerate-`mid` rescue) — let `cell(u, v)` denote the
+fully-projected 3-D cell map (`cell_to_3d` followed by the `projection_dir` projection
+onto the mid-plane). Write
 
 ```text
 S(θ) = cell(sin θ, cos θ)          S(0°) = start ,  S(90°) = end
@@ -5239,6 +5477,12 @@ exactly two — so it gets no fill face at all, even at `segments ≥ 2`.**
 This must be stated carefully because the earlier framing of this subsection was
 wrong. It claimed every multi-segment terminal builds a full cutoff fill. It does
 not. The accurate rule has three cases, keyed on the terminal's disk valence.
+
+(The **junction** with a two-boundvert ring — a vertex where exactly *two* beveled
+edges arrive — obeys the same "two boundverts ⇒ no fill" rule, but resolves its
+two boundary arcs by a **weld** rather than by the mirror-copy this subsection
+describes, because it has two profiles to reconcile instead of one. That case is
+§8.3.0.3.)
 
 **The boundvert ring at a terminal (the single-beveled-edge builder).** Number
 the disk so `E` is the beveled edge and walk the disk from `E`:
@@ -5626,6 +5870,361 @@ test must build the flat ADJ centre + cap; the terminal fan needs no change beyo
 what the round profile already exercises. See §8.5.5.5 for the adjacency-grid
 centre placement this flat case specialises.
 
+##### 8.3.0.3 The two-sector junction (`s == 2`) at `segments ≥ 2` — the welded chain, and **no fill under either method**
+
+§8.3.0.1 established the rule for terminals: *what fill a corner gets is decided
+by how many boundverts its ring ends up with*, and a two-boundvert ring gets
+none. That rule is not a terminal special case — it is **the** rule, and it
+applies verbatim to a **junction** whose ring has two boundverts. This subsection
+pins that case, because it is the one corner in the whole multi-segment machine
+where **both** `vmesh_method`s do the same thing: **nothing**.
+
+**The dispatch, stated once and for all.** After [P] has placed the ring
+(§7.6.1 / §7.6.2), the corner's fill kind is chosen by the ring's boundvert
+count `n` — *not* by the number of beveled edges `s`, and *not* by
+`vmesh_method`:
+
+```text
+   n == 2                     -> NO fill face. The two boundary arcs are WELDED
+                                 into a single chain (this subsection). Applies to
+                                 CUTOFF and ADJ alike, at every `segments`.
+   n >= 3, segments == 1      -> the single flat patch n-gon (§7.6.3)
+   n >= 3, segments >= 2      -> the vmesh fill: CUTOFF (§8.3.1–§8.3.4)
+                                 or ADJ (§8.5), per `vmesh_method`
+```
+
+A **terminal** (`s == 1`) reaches `n == 2` when its disk is valence-3 (§8.3.0.1).
+A **junction** reaches `n == 2` exactly when `s == 2` — two beveled edges arrive,
+so disk-splitting yields two sectors, so [P] places two boundverts — *regardless
+of the vertex's valence*: the unbeveled legs in each sector are absorbed into that
+sector's single boundvert (§7.6.1 / §7.6.5) and never add a ring corner. A
+valence-3 vertex with two beveled edges, a valence-4 vertex with two beveled
+edges adjacent in the disk, and a valence-4 vertex with two beveled edges
+*opposite* in the disk (the "cross", see the attribute note at the end) all give
+`n == 2` and all take this path.
+
+> **The single exception is a miter.** The dispatch keys on the *ring count*,
+> and an **inner miter** (`miter_inner != SHARP`, §8.9) inserts extra boundverts
+> into a sector's ring. A two-beveled-edge junction with a firing inner miter can
+> therefore end up with `n == 3` or `n == 4` and *does* get a real vmesh fill. The
+> outer miter cannot do this here: outer mitering is only considered when `s >= 3`
+> (§8.9), so it never lifts a two-sector ring above `n == 2`. With the default
+> sharp miters, `s == 2` always means `n == 2`. And the exception cannot arise at
+> all under `CUTOFF`: that fill method **forces both miter modes to `SHARP`** up
+> front (§8.9.5), so under `CUTOFF` the implication `s == 2 ⇒ n == 2 ⇒` this
+> subsection is **exact, with no exception**. The inner-miter escape hatch exists
+> only under `ADJ`.
+
+**Why the two-boundvert ring is degenerate.** Each boundvert `B_k` owns the
+profile chain of the beveled edge that *closes* its sector — the chain is that
+edge's cross-section, and it runs from `B_k` to `B_(k+1)` (§8.2.2). At a general
+junction the `s` chains form a closed necklace `B_0 → B_1 → … → B_(s-1) → B_0`
+bounding a genuine `s`-sided region, and the fill spans that region. At `s == 2`
+there are only two boundverts, so **both** chains span the *same* boundvert pair,
+in opposite directions:
+
+```
+   s = 3 (a real ring — the fill spans the enclosed region)
+
+                   B_0
+                  /   \
+        chain(E_2)     chain(E_0)      chain(E_k) runs B_k → B_(k+1)
+                /       \              (the chain OWNED by B_k, §8.2.2)
+             B_2 ------- B_1           <- region to fill (CUTOFF or ADJ)
+                chain(E_1)
+
+
+   s = 2 (no region — the two chains are the SAME curve, twice)
+
+        chain(E_a):  B_0 → w_1 → … → w_(seg-1) → B_1
+        chain(E_b):  B_1 → w'_(seg-1) → … → w'_1 → B_0
+
+        B_0 =====================================> B_1
+             (the two chains lie on top of one another)
+```
+
+There is no enclosed region: a "ring" of two arcs sharing both endpoints bounds a
+2-gon of zero area. So there is nothing to fill, and BMesh fills nothing.
+
+**The weld: one chain, not two.** The degenerate 2-gon is not left as a slit
+either. The two chains are **identified vertex-for-vertex, in reverse**:
+
+```text
+   chain(E_b)[t]  IS  chain(E_a)[segments − t]        for t = 0 … segments
+```
+
+— endpoints included, which they already were (`B_1` and `B_0`). So the junction
+mints exactly **`segments − 1` interior verts, not `2 · (segments − 1)`**, and the
+single welded chain
+
+```text
+   C = [ B_0, w_1, w_2, …, w_(segments−1), B_1 ]
+```
+
+is the **shared terminal rung of both arriving strips**. `E_a`'s strip (§8.3.0)
+walks `C` from `B_0` to `B_1`; `E_b`'s strip walks the same verts from `B_1` back
+to `B_0`. Every chain edge `w_t–w_(t+1)` therefore ends up on exactly two faces —
+one quad from each strip — which is the manifold condition (radial count 2, §5.1).
+The corner is **closed**, with no fill face and no boundary.
+
+```
+   the welded junction, segments = 2 (chain drawn horizontally, both strips
+   terminating on it from OPPOSITE sides, each spanning the WHOLE chain)
+
+                       ↑ E_a's strip continues to E_a's far end ↑
+                       |             |             |
+             · · · · · a_0 · · · · · a_1 · · · · · a_2 · · · ·  E_a's other-end rung
+                       |    Qa_1     |    Qa_2     |
+  sector-0 originals   |             |             |   sector-1 originals
+     (v corner) -------B_0 ========= w_1 ========= B_1------- (v corner)
+                       |    Qb_2     |    Qb_1     |
+             · · · · · b_2 · · · · · b_1 · · · · · b_0 · · · ·  E_b's other-end rung
+                       |             |             |
+                       ↓ E_b's strip continues to E_b's far end ↓
+
+   ===== is the ONE welded chain C = [B_0, w_1, B_1], shared by both strips.
+   E_a walks it B_0 → B_1 (quads Qa_1, Qa_2); E_b walks the same verts
+   B_1 → B_0 (quads Qb_1, Qb_2) — so each strip terminates on BOTH chain
+   edges, two quads each, and the two strips lie on opposite sides of C.
+   The ------- stubs are the re-stitched original faces arriving from each
+   sector; they meet the chain AT ITS ENDPOINTS B_0 / B_1 only (see below).
+   The · · · rungs are each strip's OTHER-end chain: a strip has exactly two
+   rungs, one per endpoint of its edge — nothing is subdivided along the edge.
+   Columns are load-bearing: a_0 / B_0 / b_2 share a column (and likewise
+   a_1 / w_1 / b_1, a_2 / B_1 / b_0), because the | bars are the longitudinal
+   rung edges joining them.
+
+   Counts to check an implementation against:
+     - chain edge B_0–w_1 : faces {Qa_1, Qb_2}  -> radial 2  (one quad per strip)
+     - chain edge w_1–B_1 : faces {Qa_2, Qb_1}  -> radial 2  (one quad per strip)
+     - w_1: 4 faces (Qa_1, Qa_2, Qb_1, Qb_2); 4 edges — the two chain edges
+       plus one longitudinal rung edge into each strip (w_1–a_1, w_1–b_1).
+     - the re-stitched original faces touch the chain ONLY at its endpoints
+       B_0 / B_1 — no original face gains an interior chain vert.
+```
+
+**Which faces adopt what.** Nothing else absorbs the welded chain at a junction.
+Each sector's original faces re-stitch their `v` corner to that sector's **single
+boundvert** (`B_0` or `B_1`) exactly as at single segment (§7.6.1) — a 1-for-1
+corner substitution, no chain insertion. The interior chain verts `w_t` are
+therefore incident **only** to strip faces. (This is the opposite of the
+*terminal* two-boundvert case, §8.3.0.1, where the surviving unbeveled face
+*does* absorb the whole through-chain along its boundary, because there is only
+one strip to take it.)
+
+**Placing the welded chain — the weld-plane override.** The two edges' chains
+must be identified, so they must be *sampled to the same points*. They are not,
+by default: `E_a`'s cross-section is sampled in `E_a`'s own mid-plane and
+projected along `E_a`, while `E_b`'s is sampled in `E_b`'s mid-plane and projected
+along `E_b` (§8.2.2.1) — two different planes, two different points. The weld
+resolves this with a **profile-plane override**, the exact analogue of the
+terminal-far-end snap (§8.2.2.1):
+
+```text
+   weld_plane_normal = normalize( (v − B_0) × (v − B_1) )
+```
+
+i.e. **the normal** of both profiles' planes is replaced by the normal of the
+single plane through the original vertex `v` and the two boundverts.
+
+**When it runs — derive → override → mark, at the weld site.** The override is not a
+pre-pass followed by a derivation. At the point the weld pair is identified during the
+vmesh build, the site **first derives both welded profiles' frames from scratch,
+back-to-back** (§8.2.2.1, rescue included), *then* installs the weld normal, *then*
+marks both profiles as carrying custom parameters. The later blanket profile recompute
+(§8.2.2.1, "The recompute…") is the catch-all for everything **un**marked and skips
+these two. Deriving first is not optional: every gate below reads a field that only
+exists once the frame has been derived, so an implementation that overrides before
+deriving finds `projection_dir_k` still zero, trips its own all-or-nothing gate, and
+silently does nothing.
+
+Write `k ∈ {0, 1}` for the two profiles and `projection_dir_k` for profile `k`'s
+projection direction, in the tri-state the just-run derivation left it in (§8.2.2.1 —
+its edge direction by default, the **rescued plane's normal** if the degenerate-`mid`
+rescue fired for it, **zero** if it collapsed to a chord). That the rescue runs *here*,
+at the weld site, is what makes the tri-state meaningful at the moment it is tested.
+Then
+
+```text
+   n_k = normalize( (v − B_k) × projection_dir_k )      // profile k's existing projection plane
+```
+
+Four things about the override's scope are easy to get wrong, and each one moves
+`w_t`:
+
+- **Only the normal is replaced.** Each profile keeps its **own plane anchor** —
+  its own chain `start` (`B_0` for one profile, `B_1` for the other) — and its
+  **own `projection_dir_k`**. The override never touches the anchor or the projection
+  direction.
+- **"No projection direction" is an all-or-nothing gate on the whole weld, not a
+  per-profile skip.** A profile that collapsed to a straight chord has no projection
+  direction at all (§8.2.2.1's tier-3 collapse zeroes it). If **either** profile is
+  in that state — `projection_dir_0 == 0` **or** `projection_dir_1 == 0` — the override is
+  **abandoned entirely**: *neither* profile is re-planed, and the merge rule below
+  then does real work. Re-planing only the surviving profile in this mixed case is a
+  bug — it lands a different `w_t`.
+- **Two further abandonment arms, and they are not symmetric.** The override is
+  *also* abandoned outright when the **weld plane itself degenerates** (`v`, `B_0`,
+  `B_1` collinear, so `(v − B_0) × (v − B_1)` vanishes and there is no
+  `weld_plane_normal` to install), **and** when **both** `n_0` and `n_1` degenerate
+  (each `(v − B_k) × projection_dir_k` vanishing — profile `k` projects straight along
+  `v − B_k`). But with **exactly one** of `n_0`/`n_1` degenerate the override
+  **proceeds**, and the profile with the degenerate `n_k` **is re-planed** — a zero
+  `n_k` cannot be (anti)parallel to anything, so it fails the coplanarity skip below
+  and takes the new normal. The gate is: `weld_plane_normal` well-formed **and**
+  (`n_0` well-formed **or** `n_1` well-formed).
+
+  What these two arms abandon is the **re-planing, not the mark**: both profiles are
+  still marked custom (only the zero-`projection_dir` arm above returns before
+  marking). The frames they keep are therefore not stale leftovers — they are the
+  frames the site *just* derived, one beat earlier, and the blanket recompute leaves
+  them alone.
+- **"Already coplanar" *is* a per-profile skip.** A profile whose existing
+  projection plane already *is* the weld plane keeps its own normal; the other
+  profile is still re-planed. Stated as a formula rather than as "plane vs normal":
+
+  ```text
+     skip profile k  iff  | dot( weld_plane_normal, n_k ) |  ≈  1
+  ```
+
+  (each side a unit normal, so this is the (anti)parallel test on the two **normals**
+  — a plane is never "parallel to a normal".) One-re-planed/one-not is a legitimate
+  outcome *of this test*, unlike the gates above.
+
+The override is also **sticky**, on exactly the same terms as the terminal snap
+(§8.2.2.1, precondition 3): **both** profiles are marked as carrying custom
+parameters whenever the override is *attempted* — i.e. whenever it gets past the
+zero-`projection_dir` gate — whether or not either normal actually changed, and including
+a profile the coplanarity test just skipped. The blanket profile recompute
+(§8.2.2.1, "The recompute, and why any override needs a mark") re-derives every
+*unmarked* profile's frame from scratch, so without the mark it would overwrite the
+weld plane and the two chains would stop coinciding — the weld would silently fall
+back on the merge rule below to paper over the difference.
+
+The payoff is that the two samples then **coincide** — the override is what makes
+the weld well-defined rather than an averaging fudge. BMesh still merges them,
+defensively:
+
+> **The merge rule.** For each interior index `t = 1 … segments−1`, take `p_a` =
+> `E_a`'s profile sample at index `t` and `p_b` = `E_b`'s profile sample at index
+> `segments − t` (both post-override). Then **`w_t` is the midpoint of `p_a` and
+> `p_b`** — *except* that for a **non-custom** profile in which **exactly one** of
+> the two has degenerated to a straight chord (§8.2.2.1's tier-3 collapse), `w_t`
+> is the **curved** one's sample instead. A custom profile always takes the
+> midpoint, chord or not.
+
+**When the exception can actually fire.** It is *not* true that `s == 2` is where
+profiles collapse to chords — the degenerate-`mid` rescue is **not** gated on
+`s >= 3`. Re-reading §8.2.2.1: on collinear `start`/`mid`/`end` the bulge point is
+**first** re-derived from the **original vertex `v`** (tier 1, unconditional, every
+beveled-edge sector at every `s` and every `segments`), and only the *second* tier
+— the meet of the neighbouring beveled edges' offset lines — carries the
+`s >= 3` gate. So what a two-sector junction loses is **the offset-line tier, not
+the rescue**: a collinear profile here falls back to the vertex-derived `mid` and
+stays **curved**. It collapses to a chord only when even *that* triangle is
+degenerate (`v` itself on the `start–end` line).
+
+The exception is therefore a genuine defensive case rather than the common path —
+and note it is *linked to the gate above*: a chord-collapsed profile is exactly a
+profile with no projection direction, so the very situation in which the merge
+rule has to choose the curved sample is the situation in which the weld-plane
+override was abandoned and the two samples were never made to coincide. The two
+rules are two halves of the same fallback.
+
+*Worked check (cube of side 2, `offset = 0.25`, `segments = 2`, default profile).*
+Bevel two edges meeting at the corner `v = (1, −1, −1)`: one running in `−x`, one
+running in `+y`, leaving the `+z` edge as the sector's unbeveled leg. [P] places
+`B_0 = (0.75, −0.75, −1)` (the in-face meet in the sector holding both beveled
+edges) and `B_1 = (1, −1, −0.75)` (the meet in the sector holding the leg, which
+lands on the leg). The weld plane through `v`, `B_0`, `B_1` is `x + y = 0`.
+Sampling `E_a`'s cell at the arc's 45° point and projecting along `E_a` (the `x`
+axis) gives `(0.9268, −0.9268, −0.9268)`; sampling `E_b`'s cell and projecting
+along `E_b` (the `y` axis) gives **the same point**. (Without the override the two
+land at `(0.875, −0.9268, −0.9268)` and `(0.9268, −0.875, −0.9268)` — and their
+midpoint, `(0.9009, −0.9009, −0.9268)`, is *not* the oracle's answer. The override
+is load-bearing; averaging un-overridden samples is wrong.) The single welded
+interior vert is `w_1 = (0.9268, −0.9268, −0.9268)`.
+
+**The oracle numbers for that fixture** (the whole cube, both endpoints of the two
+beveled edges being valence-3 terminals):
+
+| `segments` | V | E | F | face sizes | boundary edges |
+|---|---|---|---|---|---|
+| 1 | 11 | 17 | 8 | 6 quads + 2 pentagons | 0 |
+| 2 | 14 | 22 | 10 | 8 quads + 2 hexagons | 0 |
+| 3 | 17 | 27 | 12 | 10 quads + 2 heptagons | 0 |
+
+and — the discriminating fact — **`CUTOFF` and `ADJ` produce identical meshes
+here, vertex for vertex, at every `segments`**. That identity is the cheapest
+possible test of this subsection, and it is exactly what a `s == 3` junction does
+*not* do (there the two methods differ: §8.5's rounded apex at `(0.894, −0.894,
+−0.894)` versus §8.3's flat cut corner at `(0.75, −0.75, −0.75)`). The two
+`segments = 2` hexagons are *not* at the junction: they are the two surviving
+unbeveled faces at the two **terminal** far ends absorbing their through-chains
+(§8.3.0.1). The junction contributes no face at all — only its three chain verts,
+`B_0`, `w_1`, `B_1`.
+
+**The two ways to get this wrong.** Both are silent under a topology+position A/B
+gate that only checks winding or signed volume, so they are worth naming:
+
+1. **Building two chains and no fill.** If the junction mints a *separate*
+   interior chain per beveled edge (the natural thing to do when the chain builder
+   is driven by "one chain per consecutive boundvert pair" and `s == 2` yields two
+   such pairs), the two strips terminate on **different** vertex chains and the
+   corner is left with a `2 × segments`-edge **hole**. A hole disturbs neither
+   winding consistency nor signed volume, so only an explicit closedness check
+   (every edge on exactly two faces) catches it. **A hole is never correct.**
+2. **Building a fill face anyway.** Filling the degenerate 2-gon — or, worse,
+   resolving a per-sector fill by the *unordered boundvert pair* (which at `s == 2`
+   maps both sectors onto the same chain, emitting one sector's fill twice, mirrored,
+   and the other's not at all) — produces coincident/reflected faces and conflicting
+   windings on the chain edges. **No fill face is ever correct at `n == 2`**, under
+   either method.
+
+The correct construction is exactly one chain of `segments + 1` verts, zero fill
+faces, and both strips bound to it.
+
+**Attribute note — the "cross" weld.** One sub-case carries an extra rule. When
+the welded junction has **valence 4** and its two beveled edges are **opposite**
+each other in the disk, the two unbeveled legs are also opposite: the beveled edges
+run *through* the vertex and the legs cross them. The welded chain then reads as
+the continuation of the two crossing legs, and BMesh gives its edges the crossing
+legs' edge attributes rather than fresh ones.
+
+The copy is *per beveled edge*: it runs **once as each of the two beveled edges'
+strips is built**, and each run donates from **that edge's own disk-predecessor
+leg** — the leg immediately before it in disk order. So the two runs have
+**different donors** (the two crossing legs, one each) and both write the **same**
+welded chain edges. There is no unique donor, and the resolution is simply that
+**the later run prevails**:
+
+```text
+   disk order at v:  L_0 , E_a , L_1 , E_b        (beveled E_a, E_b opposite;
+                                                   legs L_0, L_1 opposite)
+
+   strip build of E_a  ->  chain edges := copy of L_0 's attributes
+   strip build of E_b  ->  chain edges := copy of L_1 's attributes   (overwrites)
+
+   => whichever beveled edge's strip is built LAST supplies the surviving
+      per-edge customdata (crease, bevel weight, custom edge layers).
+```
+
+Each run then applies the **same two reconciliations**, computed from *both*
+crossing legs and therefore **order-independent**: the SEAM flag is **cleared** if
+the two legs disagree on it, and the SMOOTH flag is **set** if they disagree on it.
+("Cross only if it crosses on both sides" for seams; "stay smooth unless both sides
+are sharp" for shading.) That symmetry is why the ordering is invisible whenever the
+two legs differ **only** in these flags — the reconciliation lands on the same
+answer either way. It becomes visible the moment the legs differ in any *other*
+per-edge attribute: then the chain edges carry the last-built edge's donor values.
+Do not model this as "the" preceding leg — model it as two writes with a
+last-writer-wins outcome and a symmetric flag fix-up.
+
+This is a flag/customdata rule only — it changes no topology and no position — and
+it fires *only* for the opposite-in-disk valence-4 weld, not for a valence-3 weld or
+a valence-4 weld whose beveled edges are adjacent. It is the weld's analogue of the
+§6.5.1 chamfer-edge inheritance rule.
+
 #### 8.3.1 The two vertex families
 
 Cutoff introduces exactly one new family of verts beyond the ring + profile
@@ -5644,6 +6243,14 @@ There is no graded interior grid: between the top profile chains and the bottom
 ring there is nothing but the flat cut faces themselves.
 
 #### 8.3.2 The faces: one cut face per sector, plus one bottom face
+
+**Precondition: the ring has three or more boundverts.** Everything in this
+subsection presupposes `n >= 3`. A **two-boundvert** ring — a valence-3 terminal
+(§8.3.0.1) or a two-beveled-edge junction (§8.3.0.3) — gets **no cut face and no
+bottom face**, at any `segments`; its two boundary arcs are welded into one shared
+chain instead. Cutoff never fires there, and neither does ADJ. Read §8.3.0.3
+before implementing the loop below, because the loop's "one cut face per sector"
+is precisely what must *not* run at `s == 2`.
 
 Cutoff builds two kinds of face:
 
@@ -5878,11 +6485,11 @@ its closest approach to the `start–end` line, §8.2.2.1) and the resulting
 mid-plane normal and cell diagonal are:
 
 ```text
-   mid_after            = (0.233853, 0.405046, 0.532293)
-   plane_no(after)      = (0.353553, 0.612372, −0.707107)          // unit
-   cell_diag(after)     = |2·mid − start − end| = 0.188982
+   mid_after                = (0.233853, 0.405046, 0.532293)
+   mid_plane_normal(after)  = (0.353553, 0.612372, −0.707107)      // unit
+   cell_diag(after)         = |2·mid − start − end| = 0.188982
    // by the fixture's 6-fold symmetry, sector_before has the same cell_diag
-   plane_no(before)     = (0.707107, 0.000000, −0.707107)          // unit
+   mid_plane_normal(before) = (0.707107, 0.000000, −0.707107)      // unit
 ```
 
 The height scalar (the madd coefficient) is the two-sector average:
@@ -5896,8 +6503,10 @@ The height scalar (the madd coefficient) is the two-sector average:
 Now the fork. The **raw** cross product of the two unit mid-plane normals is
 
 ```text
-   raw = plane_no(before) × plane_no(after) = (0.433013, 0.250000, 0.433013)
-   |raw| = sin θ = 0.661438        // cos θ = plane_no(before)·plane_no(after) = 0.75
+   raw = mid_plane_normal(before) × mid_plane_normal(after)
+       = (0.433013, 0.250000, 0.433013)
+   |raw| = sin θ = 0.661438
+   // cos θ = mid_plane_normal(before) · mid_plane_normal(after) = 0.75
 ```
 
 Flip it to point into the solid (dot with the apex's outward `+z`-ish normal < 0)
@@ -5940,7 +6549,7 @@ direction — not a wrong reference plane and not a missing profile term. The
 direction (`raw` / `n_dir`) is identical in both; only the `sin θ` magnitude factor
 is dropped. The correction is a one-line change at the corner-vert placement: use
 the raw cross product's own length, or equivalently multiply the height scalar by
-`sin θ = |plane_no(before) × plane_no(after)|`, before the madd.
+`sin θ = |mid_plane_normal(before) × mid_plane_normal(after)|`, before the madd.
 
 #### 8.3.4 The 3-way collapse: when the bottom face vanishes — and when it must not
 
@@ -6268,6 +6877,16 @@ rounded fillet most users expect from a bevel. Over the *same* [P] boundvert rin
 (§8.2.1) and the *same* [S] profile chains (§8.2.2 / §8.3.6) the cutoff consumes,
 ADJ tiles the corner *interior* with a quad grid that blends the arriving profile
 strips into a smooth dome.
+
+**Precondition, shared with cutoff: the ring has three or more boundverts.** ADJ
+fills a corner only when `n >= 3`. A **two-boundvert** ring — a valence-3 terminal
+(§8.3.0.1) or a **two-beveled-edge junction** (`s == 2`, §8.3.0.3) — gets **no
+grid, no centre vert, and no fill face** at any `segments`; its two boundary arcs
+are **welded** into one shared chain that both arriving strips terminate on, and
+the corner closes with no interior. Declining to fill there is correct — but
+declining *without welding* leaves a `2 × segments`-edge hole, which is not.
+§8.3.0.3 is the spec for that case, and it is the same spec cutoff obeys: `n == 2`
+is the one corner where `ADJ` and `CUTOFF` are **bit-for-bit identical**.
 
 This subsection distils ADJ to implementable depth **only for the simplest forced
 case**: the **default-profile, `segments = 2`, 3-way junction** (the cube corner,
