@@ -102,8 +102,8 @@ mesh, and the parity comparison ignores them (§9).
 | `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
 | `material` | int | Material index assigned to the new bevel faces; `>= 0` stamps that slot on every new face, `-1` means "inherit from an adjacent original face". | single-segment documented (§6.6) |
 | `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | documented (§8.8); realised at `segments = 1` on the landed junction meet-point |
-| `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented for single-face (§6.7.5.4 cases (1)–(3)) and multi-face (case (4): no new rule — reduces to the same two mechanisms on the bunch-side ring, miter fill inert) |
-| `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented for single-face (§6.7.5.4 cases (1)–(3)) and multi-face (case (4): no new rule — reduces to the same two mechanisms on the bunch-side ring, miter fill inert) |
+| `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented (§6.7.5.4): the miter's **fill chain is a corner run**, so it inherits the flag under the *unconditional* §6.7.1.1 AND (both of the reflex face's beveled-vertex-incident edges flagged), **not** under this parameter — it fires with the parameter off. Single-face reflex: fill flagged when both flanks are (case (3)). Multi-face reflex: **unflagged** absorbed legs partition the corner run and break the AND, fill inert (case (4)). The AND keys on the **boundvert split**, not on which miter split it — the **inner** miter behaves identically (case (6)). What this parameter *does* gate is the gap-bridging walk, which counts in beveled edges but steps in ring boundverts and so **can** desync at a split sector (case (5)) — and which **records nothing** for a junction with only one flagged edge (the termination clause, case (5)). |
+| `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented (§6.7.5.4): the miter's **fill chain is a corner run**, so it inherits the flag under the *unconditional* §6.7.1.1 AND (both of the reflex face's beveled-vertex-incident edges flagged), **not** under this parameter — it fires with the parameter off. Single-face reflex: fill flagged when both flanks are (case (3)). Multi-face reflex: **unflagged** absorbed legs partition the corner run and break the AND, fill inert (case (4)). The AND keys on the **boundvert split**, not on which miter split it — the **inner** miter behaves identically (case (6)). What this parameter *does* gate is the gap-bridging walk, which counts in beveled edges but steps in ring boundverts and so **can** desync at a split sector (case (5)) — and which **records nothing** for a junction with only one flagged edge (the termination clause, case (5)). |
 | `harden_normals` | bool | Adjust the custom split-normals of the loops around the bevel so the flat bevel faces read as a hard transition while the adjacent original faces keep their shading. A shading-only effect (no topology change). | ⏸ (§8) |
 | `face_strength_mode` | enum | Tag the new / affected / all faces with a "face strength" customdata value (`NONE` / `NEW` / `AFFECTED` / `ALL`), used downstream by the weighted-normal modifier. | ⏸ (§8) |
 | `miter_outer` | enum | At a junction where beveled edges meet at a **reflex** (convex outer) angle, how to shape the corner: `SHARP` (the default V-join), `PATCH` (a small flat fill), or `ARC` (a rounded fill). Only engages at a junction with `s ≥ 3` beveled edges and a reflex sector. | 🔬 (§8.9.2) |
@@ -1068,7 +1068,7 @@ the §8 surface); the multi-segment vmesh edges (where one chamfer edge becomes 
 run of profile edges and the owning-edge association is per-segment, §8); the
 edge-bevel strip edges (§7, whose own per-edge inheritance is the §7.3 analogue
 noted there); or the seam / sharp **flag** propagation (`mark_seam` /
-`mark_sharp`, §8), which is a *contiguity-aware* variant of this copy — the same
+`mark_sharp`, §6.7), which is a *contiguity-aware* variant of this copy — the same
 owning-edge source, but with the flag suppressed where it would not be
 continuous around the rebuilt face. The bare per-edge-CD copy here is the
 foundational case those build on.
@@ -1374,17 +1374,135 @@ not gated by `mark_seam` / `mark_sharp`.
 
 Three things make the rule concrete.
 
-**(a) Which segment is "the corner segment".** A *corner segment* is any
-freshly-minted edge whose **two** endpoints are each ring verts owned by **two
-different** original incident edges of the beveled corner. In the single-segment
-vertex cap these are exactly the chamfer edges `(r_i, r_(i+1))` (§6.1): each runs
-between the ring vert of incident edge `e_i` and the ring vert of the *next*
-incident edge `e_(i+1)` in the disk fan, so its two endpoints have two distinct
-owning edges (§6.5.1). A *non*-corner segment is one whose two endpoints trace
-back to the **same** original edge (a surviving re-pointed edge `e_i`, or — in
-edge bevel — the two strip edges that descend from a single beveled edge's two
-re-stitched faces); those are not subject to the correction and keep whatever
-§6.5.1 / §6.5 item 1 assigned them.
+**(a) Which segment is "the corner segment".** A *corner segment* is a
+freshly-minted edge that satisfies **both** of these:
+
+- it is an edge **of a rebuilt original face** — one of the boundary edges the
+  re-stitch (§6.1) lays down while replacing a surviving face's corner at the
+  beveled vertex; **and**
+- its **two** endpoints are each ring verts owned by **two different** original
+  incident edges of the beveled corner.
+
+The first clause is not a technicality and is the easiest thing to lose. Mechanism
+(1) *is* the face-rebuild's attribute copy, so it only ever runs while a face that
+existed before the bevel is being re-laid. **Every edge whose two faces are *both*
+new is not a corner segment** however its endpoints happen to trace back: it is
+never touched by the AND of (b) and is governed by mechanism (2) alone. That
+face-provenance test is the whole criterion — the examples below are only there to
+show it biting, and none of them may be promoted to a rule of its own:
+
+- a **junction patch side** (§6.7.4) lies between the patch fill and a strip, both
+  new ⇒ not a corner segment;
+- a **cross-section chain at a junction end** (§6.7.5.1) lies between the strip's
+  end quads and the junction fill, both new ⇒ not a corner segment;
+- an **interior vmesh ring edge** (§8.5) lies between two fill faces ⇒ not a corner
+  segment;
+- a **cap's own closing edge** (§6.2) likewise.
+
+The **terminal far end is the instructive counter-example**, and shows why the
+test must be run on faces and not on edge *class*. A beveled edge's cross-section
+chain at a *terminal* endpoint is the same structural class of edge — a run of
+outermost-ring cross-section edges — yet at a valence-3 terminal there is no
+junction fill at all: on one side of the chain lies the strip's end (new), on the
+**other** lies the original face that absorbs the terminal (§6.7.5.4). That face
+is *rebuilt*, not new, so the far-end chain **is** its corner run and **is**
+subject to the AND. Same edge class, opposite answer, decided entirely by
+"is one of my two faces a rebuilt original?".
+
+Without the face-provenance clause the literal endpoint test would sweep in a
+junction's patch sides `(B_(k−1), B_k)` (whose two boundverts *do* sit in two
+different sectors) and would flag every patch side of an all-flagged junction —
+contradicting §6.7.4, which says such a junction flags **no** patch edge at all.
+
+In the single-segment vertex cap the corner segments are exactly the chamfer edges
+`(r_i, r_(i+1))` (§6.1): each is a boundary edge of a rebuilt incident face, and
+each runs between the ring vert of incident edge `e_i` and the ring vert of the
+*next* incident edge `e_(i+1)` in the disk fan, so its two endpoints have two
+distinct owning edges (§6.5.1). A *non*-corner segment of a rebuilt face is one
+whose two endpoints trace back to the **same** original edge (a surviving
+re-pointed edge `e_i`, or — in edge bevel — the two strip edges that descend from
+a single beveled edge's two re-stitched faces); those are not subject to the
+correction and keep whatever §6.5.1 / §6.5 item 1 assigned them.
+
+**(a′) The corner is a *run* of segments, not always a single segment.** State
+(a) in its general form, because the single-chamfer picture is only the vertex-
+bevel special case. Re-stitching a face `f` that touched the beveled vertex `v`
+replaces `v`'s corner in `f` by the **run of outermost-ring verts of `v`'s
+boundary that lie inside `f`** — the ring verts spanning from `f`'s incoming
+`v`-incident original edge round to `f`'s outgoing one, in `f`'s winding order.
+Every new edge joining two **consecutive verts of that run** is a corner segment,
+and the AND of (b) applies to all of them alike, with the "two flanking owners"
+being **`f`'s two original edges incident to `v`** (its incoming and outgoing
+ones). The run's *terminal* edges — from the run's first / last ring vert out to
+`f`'s neighbouring original vertices — are **not** corner segments: each descends
+from a single original edge (they are the re-pointed / longitudinal edges of
+mechanism (1)) and inherits **unconditionally**.
+
+**This is the universal gate — run it, and nothing else.** For **every** face that
+existed before the bevel and is being rebuilt, take its corner run at `v`, of
+whatever length, and flag every edge of it iff **both** of that face's two
+`v`-incident original edges are flagged. A run of length `0` (no edges — the face's
+corner collapsed to a single ring vert) simply has nothing to flag; the gate still
+"runs", it just does no work. Do **not** gate the pass on anything narrower —
+not on `mark_seam` / `mark_sharp` (mechanism (1) ignores them), not on the miter
+kind, and **not** on "did this sector's boundvert get split". A boundvert split is
+the usual *reason* a junction sector's run is non-empty (§6.7.5.4), but it is not
+the gate: a **terminal**'s absorbing face has a non-empty corner run — the far-end
+cross-section chain — with no miter and no split anywhere in sight (§6.7.5.4,
+terminal bullet). An implementation that keys the pass on "split" silently drops
+the terminal.
+
+The "edge of a rebuilt original face" clause of (a) carries over unchanged and is
+what keeps the run bounded: the corner run is a run of edges **inside `f`'s new
+boundary**, so an edge whose two faces are *both* new is outside every corner run
+by construction. Concretely, a miter's fill chain *is* a corner run (it is a reflex
+face's rebuilt boundary across the split sector, §6.7.5.4) while a junction patch
+side *is not* (it belongs to the fill and the strip, both new).
+An implementation that tests only the endpoint-ownership half of (a) will over-flag
+every patch side of an all-flagged junction; test the face-provenance half first.
+
+How long the run is depends entirely on how many ring verts of `v`'s boundary fall
+inside `f`, and that differs by regime:
+
+- **Vertex bevel.** Each incident edge contributes its own ring vert, so `f`'s run
+  is exactly the two ring verts of `f`'s two `v`-incident edges — **one** corner
+  segment, the chamfer edge of §6.1. That is the case (b) and the worked example
+  below describe.
+- **Edge bevel at a fully-beveled junction, no miter.** A sector's boundvert is the
+  *meet point of the two flanking beveled edges inside the shared face* (§7.6.1):
+  **one** boundvert per sector, lying inside that sector's face. So `f`'s run is a
+  **single** ring vert and contributes **zero** corner segments — there is nothing
+  for the AND to bite on. That is exactly why mechanism (1) at a miter-free junction
+  reduces to "the two outer longitudinal edges and nothing else" (§6.7.5.2).
+  Unbeveled legs absorbed into a sector change nothing: they are re-pointed onto the
+  sector's *same* boundvert (§7.6.1) and add no ring vert of their own — so they
+  split the sector into several rebuilt faces, each of which still has a run of a
+  single ring vert and so still contributes zero corner segments.
+- **Edge bevel with a miter.** A miter **splits** a sector's single boundvert into
+  two (`ARC`) or three (`PATCH`), and the outermost ring runs a profile chain of
+  `segments` edges between each consecutive pair (§8.9.2 / §8.9.6). Now the sector's
+  ring carries a genuine chain of ring verts and **every edge of the miter fill
+  chain is a corner segment** of whichever rebuilt face owns it — so it inherits the
+  seam / sharp bit under exactly the AND of (b), unconditionally, with no reference
+  to `mark_seam` / `mark_sharp`. This is the rule §6.7.5.4 case (3) turns on. It is
+  easy to miss precisely because at a miter-free junction the corner-segment class is
+  *empty*. **Which** rebuilt face owns which part of the chain is decided by the
+  miter mode's own face partition (§8.9.2.1 for `PATCH`, §8.9.2.2 / §8.9.2.3 for
+  `ARC`) — absorbed legs still add no ring vert, but they *do* determine where the
+  face boundaries fall along the chain, which is what makes §6.7.5.4 case (4) come
+  out the opposite way from case (3).
+- **Terminal.** The absorbing face's corner run is the beveled edge's **far-end
+  cross-section chain** — `segments` edges — and its two `v`-incident originals are
+  the terminal's two unbeveled legs (§6.7.5.4). No miter, no split, a non-empty run:
+  the case that makes "split" the wrong gate.
+
+  **This is a property of the boundvert split, not of *which* miter did the
+  splitting.** A non-sharp **inner** miter splits its (non-reflex) sector's
+  boundvert too — an arc start plus a far-flank partner, §8.9.3 — so an inner-mitered
+  sector's face acquires a corner run on exactly the same footing as an outer-mitered
+  one, and its fill chain is subject to the same AND. §6.7.5.4 works the rule out on
+  the **outer** miter only because that is where the pinned fixtures sit; the
+  outer-ness is **incidental**, not load-bearing (§6.7.5.4 case (6)).
 
 **(b) What "predecessor" means.** Walk the rebuilt cap boundary in the §6.5.1
 leading-endpoint walk order — the disk fan order `r_0, r_1, …, r_(n-1)` that
@@ -1402,6 +1520,12 @@ carry it.** A single seamed incident edge therefore flags **no** chamfer edge
 (every chamfer has exactly one seamed owner); two seamed incident edges flag the
 **one** chamfer that runs directly between their two ring verts; all incident
 edges seamed flags every chamfer.
+
+In the general (a′) form the same test reads: **every edge of a rebuilt face `f`'s
+corner run carries the flag iff `f`'s two `v`-incident original edges *both* carry
+it** — the run is stamped from one of them and then suppressed unless the other
+agrees. A run of length `> 1` (a miter fill chain) is therefore flagged **all or
+nothing**: the AND is evaluated once per face, not once per segment.
 
 **(c) Before or after the §6.5.1 owning-edge assignment.** The suppression is
 evaluated **after** §6.5.1 has assigned each corner segment its leading-owner
@@ -1532,10 +1656,28 @@ the shared boundvert with no extra patch edge needed). The precise rule:
    (the same sector order that produced the boundverts, §7.6.1).
 2. **Identify the gaps.** A *gap* is a maximal run of consecutive **unseamed**
    beveled edges `g_i, g_(i+1), …, g_j` that is **flanked on both sides by a
-   seamed beveled edge** — i.e. `g_(i-1)` and `g_(j+1)` are both seamed. (A run of
-   unseamed edges that is *not* closed off by a seamed edge on both sides — for
-   instance every edge unseamed, or a junction with only one seamed edge — is not
-   a gap and bridges nothing.)
+   seamed disk edge** — i.e. the walk leaves the run and immediately meets a seamed
+   edge at each end. (A run of unseamed edges that is *not* closed off by a seamed
+   edge on both sides — for instance every edge unseamed, or a junction with only
+   one seamed edge — is not a gap and bridges nothing.)
+
+   **The delimiter is any seamed disk edge; the *count* is over beveled edges
+   only.** Stated in full generality, because a junction may carry **unbeveled
+   legs** (§7.6.1) as well as beveled edges and the two tests treat them
+   differently:
+
+   - **Delimiting.** *Every* edge of `v`'s disk is asked "are you seamed?". A
+     seamed edge ends the run it reaches and anchors the next span — **whether or
+     not it is beveled**. A seamed unbeveled leg is therefore a genuine delimiter.
+   - **Counting.** Only **beveled** edges add to the gap's length `m`. An
+     **unseamed** unbeveled leg is simply skipped: it neither ends the run nor
+     lengthens it.
+
+   Every fixture this guide pins leaves the legs unseamed, so on those the two
+   tests coincide with the naive reading ("a gap is flanked by seamed *beveled*
+   edges") and legs are invisible. They are invisible only while unseamed —
+   flagging a leg restructures the junction's gaps. The general form above is
+   restated, and its consequences worked out, in §6.7.5.3 step 1.
 3. **Bridge each gap by its direct patch edges.** For a gap `g_i … g_j`, set the
    flag on the patch edge spanning **each** beveled edge in the gap: the edges
    `(B_(i-1), B_i)`, `(B_i, B_(i+1))`, …, `(B_(j-1), B_j)` — that is, the
@@ -1647,18 +1789,11 @@ extension** — where each bridged span is a *run* of profile segments rather th
 one flat segment — is distilled in §6.7.5; the **terminal** crossing case is
 distilled there too (§6.7.5.4), and the **miter** crossing cases are distilled
 to implementable depth for both the single-face reflex miter (§6.7.5.4 cases
-(1)–(3)) and the multi-face reflex miter (case (4), which adds no new rule — the
-feared re-stitch desync does not occur, worked out and oracle-pinned there).
-
-> **A note on the in-crate loopmesh test target.** The loopmesh in-crate test
-> `junction_mechanism_two_bridges_full_ring_with_mark_seam_on` (in the loopmesh
-> bevel implementation's own unit tests) encodes the **wrong** expected result:
-> it asserts the *full boundvert ring* is flagged (all three patch sides of the
-> 3-edge junction), which is the over-bridging this section corrects. Per the rule
-> above, only the **single direct patch edge spanning the unseamed gap edge**
-> should be flagged. That in-crate test must be corrected to expect the
-> single-direct-segment result when the loopmesh `bridge_junction_flags` is fixed
-> (the correction belongs to the loopmesh implementor, not to this guide).
+(1)–(3)) and the multi-face reflex miter (case (4)), with the mechanism-(2) ring
+walk's exact form (and its termination clause) in case (5) and the inner miter in
+case (6). The load-bearing result there:
+a miter's **fill chain is a corner run**, so it inherits the flag under mechanism
+(1)'s unconditional §6.7.1.1 AND rather than under `mark_seam` / `mark_sharp`.
 
 #### 6.7.5 The multi-segment extension: bridging as a run of profile segments
 
@@ -1671,9 +1806,16 @@ a **run of `segments` profile-segment edges** — plus one scope restriction:
 the parameter-gated bridging fires **only at a genuine multi-edge junction**,
 never at a terminal (§6.7.5.4). At a miter junction the bridging still fires for a
 gap on the bunch side, regardless of whether the reflex sector is one wide face
-(§6.7.5.4 case (3)) or a multi-face fan of absorbed legs (case (4)) — a bridge's
-short arc never crosses the `> 180°` reflex sector, so the outer miter's inserted
-boundverts never disturb it. Everything else (which mechanism, the gap criterion,
+(§6.7.5.4 case (3)) or a multi-face fan of absorbed legs (case (4)); what the miter
+*does* change is mechanism (1), because splitting a sector's boundvert gives that
+sector's **rebuilt faces** a **corner run** whose edges — the miter's fill chain —
+inherit the flag under the unconditional §6.7.1.1 AND (§6.7.5.4 cases (2)–(4)).
+*Which* of those faces owns which fill edges is decided by the miter mode's own face
+partition, and that is what makes case (4) come out the other way from case (3).
+The miter *can*
+also perturb mechanism (2), but only when a bridge span's ring path actually enters
+the split sector — which no pinned fixture does (§6.7.5.4 case (5)).
+Everything else (which mechanism, the gap criterion,
 the "bridge nothing but the gap" invariant) is unchanged. This subsection makes
 the "run of segments" precise by first naming the edge classes a multi-segment
 strip / junction fill introduces, then re-stating each mechanism over them.
@@ -1701,16 +1843,33 @@ rules treat them differently:
   edges `(P_0,P_1), (P_1,P_2), …, (P_(segments−1),P_segments)`. These are the
   multi-segment generalisation of the single-segment junction's direct patch edge
   `(B_(k−1), B_k)` (§6.7.4): at `segments = 1` the chain collapses to that one
-  edge. The chains lie on the **outermost ring** of the junction's vertex-mesh fill
-  (the patch boundary); the fill's *interior* rings that close the corner (§8.5)
-  are a third class that **never** receives a seam / sharp flag under any
-  mechanism.
+  edge. At a **junction** end the chains lie on the **outermost ring** of the
+  junction's vertex-mesh fill (the patch boundary), with a *new* fill face on their
+  inner side; at a **terminal** end (§8.3.0.1) there is no fill and the chain's
+  inner side is the **rebuilt original face that absorbs the terminal** — which is
+  why the same edge class is inert under mechanism (1)'s AND at a junction and
+  *subject* to it at a terminal (§6.7.1.1(a), §6.7.5.4). The fill's *interior* rings
+  that close the corner (§8.5) are a third class that **never** receives a seam /
+  sharp flag under any mechanism.
 
-##### 6.7.5.2 Mechanism (1) at `segments ≥ 2`: only the two outer longitudinal edges
+##### 6.7.5.2 Mechanism (1) at `segments ≥ 2`: the two outer longitudinal edges, plus any corner run
 
-Mechanism (1) — the unconditional §6.5-style per-edge attribute copy (§6.7.1
-item 1) — flags, for a seamed / sharp beveled edge `E`, **exactly the two outer
-longitudinal edges** of `E`'s strip (index `0` and index `segments`), because those
+Mechanism (1) has two halves at `segments ≥ 2`, and they are worth naming
+separately because the first is unconditional-per-edge and the second is the
+per-face AND of §6.7.1.1. The **longitudinal** half is the subject of most of this
+subsection. The **corner-run** half runs over **every rebuilt original face's corner
+run, whatever its length** (§6.7.1.1(a′)) — that is the universal gate, and it is
+the only one. What varies by regime is merely *how long* the runs are: at a
+miter-free junction they are single ring verts (zero edges, so the gate does no
+work), at a **mitered** sector they are the miter's fill chain, and at a **terminal**
+they are the beveled edge's far-end cross-section chain. The last of those has no
+miter and no boundvert split in it, which is why "did this sector's boundvert get
+split" is a **reason** and not a gate — see the closing paragraph and §6.7.5.4.
+
+Mechanism (1)'s longitudinal half — the unconditional §6.5-style per-edge attribute
+copy (§6.7.1 item 1) — flags, for a seamed / sharp beveled edge `E`, **exactly the
+two outer longitudinal edges** of `E`'s strip (index `0` and index `segments`),
+because those
 are the edges the re-stitched adjacent faces rebuild along `E`'s two original
 boundaries and thus the ones that inherit `E`'s per-edge attribute block. This is
 the direct generalisation of the single-segment "two long strip-arrival edges
@@ -1723,23 +1882,65 @@ The **interior** longitudinal edges (index `1 … segments−1`) and every inter
 vmesh-ring edge are **never** flagged by mechanism (1): they descend from no
 original flagged edge (they are freshly minted on the fillet interior), so the
 attribute copy hands them nothing to inherit. The corner-segment contiguity
-correction of §6.7.1.1 still governs any freshly-minted cross-section edge whose
-two endpoints trace to two *different* owning edges, exactly as at `segments = 1`;
-it does not touch the longitudinal class (whose two endpoints trace to the *same*
-edge `E`, §6.7.1.1(a)).
+correction of §6.7.1.1 still governs every edge of a rebuilt face's **corner run**
+(§6.7.1.1(a′)), exactly as at `segments = 1`; it does not touch the longitudinal
+class (whose two endpoints trace to the *same* edge `E`, §6.7.1.1(a)).
+
+At a **miter-free** junction the corner run inside each rebuilt face is a *single*
+boundvert, so the corner-segment class is empty and mechanism (1) really does stop
+at the two outer longitudinal edges. A **miter** splits a sector's boundvert and
+gives the rebuilt faces of that sector a corner run with real edges in it — the
+miter's fill chain (§6.7.5.4 cases (3)–(4)). At a **terminal** the absorbing face's
+corner run is the far-end cross-section chain (§6.7.5.4, terminal bullet). Those are
+the only two places a non-empty corner run arises at `segments ≥ 2`, but the pass an
+implementor writes should not know that: it should walk every rebuilt face, take its
+corner run, and AND its two `v`-incident originals.
 
 ##### 6.7.5.3 Mechanism (2) at `segments ≥ 2`: bridge a gap as a profile-segment run
 
 The parameter-gated junction bridging of §6.7.4 carries over with the gap
-criterion **verbatim** and only the bridged geometry generalised:
+criterion unchanged (in the **general** form §6.7.4 step 2 states it: delimit on any
+flagged disk edge, count only beveled ones) and only the bridged geometry
+generalised:
 
-1. **The gap criterion is unchanged.** Walk the junction's beveled edges in disk
-   order; a *gap* is a maximal run of consecutive **unseamed** beveled edges
-   flanked on both sides by a seamed beveled edge (§6.7.4 step 2). The run length is
-   counted in **beveled edges** (unbeveled legs interspersed at the junction are not
-   counted toward the gap length). A junction with all beveled edges seamed, none
+1. **The gap criterion is unchanged — but only against §6.7.4 step 2's general
+   form.** Walk `v`'s disk; a *gap* is a maximal run of consecutive **unseamed**
+   beveled edges flanked on both sides by a seamed **disk** edge. Its length `m` is
+   counted in **beveled edges** only. A junction with all beveled edges seamed, none
    seamed, or only one seamed has no gap and bridges nothing — identical to
    `segments = 1`.
+
+   **Counting and delimiting are two different tests, and unbeveled legs are only
+   exempt from the first.** The walk visits **every** edge around `v`'s disk, beveled
+   or not, and asks two separate questions of each:
+
+   - *Is it flagged?* — the **delimiter** test. It applies to **every** disk edge.
+     A flagged edge **ends** the current run and **starts** a span of its own,
+     whether or not it is beveled. So a seamed **unbeveled leg** is a genuine
+     delimiter: it terminates the gap that reaches it and becomes the anchor of the
+     next span, exactly as a seamed beveled edge would.
+   - *Is it beveled?* — the **counting** test. Only beveled edges increment the run
+     length `m`. An **unflagged** unbeveled leg is therefore simply *skipped*: it
+     neither ends the run nor lengthens it.
+
+   **Beware the shorthand.** It is tempting — and this guide's own §6.7.4 worked
+   examples invite it, because every fixture there leaves the legs unseamed — to
+   read the criterion as "a gap is flanked by seamed **beveled** edges". On a
+   junction with legs that reading is *wrong*, and the two readings disagree
+   precisely at a **flagged leg**: the narrow reading walks straight past it (it is
+   not beveled, so it neither delimits nor counts), merging two gaps that the
+   general rule keeps separate. The general form above is the one to implement; the
+   narrow one is only its restriction to leg-free junctions.
+
+   The common misreading, then, is that legs are invisible to mechanism (2)
+   altogether. They are invisible only while **unflagged**. Flagging a leg
+   restructures the junction's gaps — it can split one gap into two, or shorten one
+   — quite apart from whatever it does to mechanism (1)'s per-face AND. Every
+   fixture this guide pins leaves the legs unflagged, so the flagged-leg branch is
+   **un-pinned** (see the matrix note): an implementor who keeps the two tests
+   separate, and who resolves a flagged leg's span start per case (5)'s walk, gets a
+   **well-defined** answer, but this guide does not certify that answer against the
+   oracle.
 2. **Each bridged span is now the outermost-ring profile chain, all `segments`
    edges.** Where §6.7.4 flagged the *single* direct patch edge spanning each gap
    beveled edge, the multi-segment rule flags **every one of the `segments`
@@ -1783,12 +1984,18 @@ and `e03` the unseamed gap edge between them. Under `mark_seam`:
 
 Two multi-segment sub-cases sit at the boundary of the mechanism (2) extension.
 The **terminal far end** is fully distilled (below) and *is* implementable; the
-**miter crossing** is distilled to implementable depth for both the single-face
-reflex miter (cases (1)–(3)) and the **multi-face** reflex miter (case (4)) —
-the case where the reflex sector absorbs several unbeveled legs and the outer
-miter inserts extra boundverts across the wide arc. Case (4) turns out to add no
-new flag-propagation rule (the feared desync does not occur); the reasoning is
-worked below and pinned by oracle read-back.
+**miter crossing** is distilled to implementable depth for the single-face reflex
+miter (cases (1)–(3)) and the **multi-face** reflex miter (case (4)) — the case
+where the reflex sector absorbs several unbeveled legs and the outer miter splits
+the sector's boundvert across the wide arc. The headline result, and the one an
+implementor most often gets wrong: **a miter's fill chain is a corner run, so it
+inherits the seam / sharp bit under the unconditional §6.7.1.1 AND — not under
+`mark_seam` / `mark_sharp`.** At a single-face reflex sector that AND passes
+whenever both flanking beveled edges are flagged (case (3)); at a multi-face one the
+(unflagged) absorbed legs break it (case (4)). Case (5) states separately what the
+miter does to mechanism (2)'s ring walk — and gives that walk's **termination
+clause**, without which a junction with a single flagged edge over-flags its whole
+ring. Case (6) notes that none of this depends on the miter being the *outer* one.
 
 - **Terminal far ends.** At a terminal — an endpoint where only **one** beveled
   edge arrives (§8.3.0.1) — mechanism (2) is inert, exactly as for the isolated
@@ -1799,145 +2006,327 @@ worked below and pinned by oracle read-back.
   only at valence ≥ 4, §8.3.0.1) — so there is no patch for the extension to walk.
   So at a valence-3 terminal only **mechanism (1)** applies — the
   through-strip's two outer longitudinal edges (§6.7.5.2) carry `E`'s flag, and
-  the mirrored far-end cross-section chain (§8.3.0.1) is **not** bridged. The seam
-  therefore runs along the two outer longitudinal edges of the through-strip and
-  continues onto whatever the surviving absorbing faces provide, but no far-end
-  cross-section edge is added to the seam. This is the faithful multi-segment lift
-  of §6.7.3 and *is* implementable; what is **not** distilled is any hypothetical
-  bridging that would carry a seam *across* a terminal from one side of the disk to
-  another — the in-source logic does not attempt it, and neither does this guide.
+  the mirrored far-end cross-section chain (§8.3.0.1) is **not** bridged by
+  mechanism (2), which never runs here.
+
+  Mechanism (1)'s *corner-run* half, however, is **not** vacuous at a terminal, and
+  the earlier flat claim that "no far-end cross-section edge is ever added to the
+  seam" over-stated it. The far-end chain is the rebuilt boundary of the face that
+  **absorbs** the terminal — the surviving face lying between the terminal's two
+  unbeveled legs — so by §6.7.1.1(a′) it **is** that face's corner run, and it
+  carries the flag exactly when **both** of that face's `v`-incident original edges
+  carry it. At a valence-3 terminal those two edges are the terminal's **two
+  unbeveled legs** (the beveled edge `E` is not incident to the absorbing face at
+  all), so the correct statement is conditional:
+
+  > **The terminal's far-end cross-section chain is flagged iff both of the
+  > terminal's unbeveled legs are flagged.** It stays clean in every fixture this
+  > guide pins only because those legs are unflagged there — which is the *usual*
+  > case (a seam typically arrives along the beveled edge, not along the legs), but
+  > not a rule. `E`'s own flag can never reach the far-end chain, because `E` is not
+  > one of the absorbing face's two `v`-incident edges: the AND it is not part of
+  > cannot pass on its account.
+
+  This is the faithful multi-segment lift of §6.7.3 and *is* implementable; what is
+  **not** distilled is any hypothetical *bridging* that would carry a seam *across* a
+  terminal from one side of the disk to another — that would be mechanism (2), and
+  mechanism (2) does not fire at a terminal. The flagged-leg branch of the rule above
+  is likewise **un-pinned** by any A/B arm (see the matrix note); it follows from the
+  same corner-run AND as cases (2)–(4) and is stated so an implementor who runs the
+  AND per rebuilt face — which is the only correct way to run it — is not surprised
+  by it.
 - **Miter crossings.** How the seam / sharp flags behave when a beveled run meets
   a **reshaped miter corner** (the `SHARP` / `PATCH` / `ARC` outer/inner miters of
-  §8.9) is the subtlest case, and the key to it is *where* each mechanism lives
-  relative to the miter's ring perturbation. Recall the mechanism (2) bridging
-  (§6.7.5.3) works by walking the junction's **outermost boundvert ring** and, for
-  each gap, stepping forward a number of ring boundverts equal to the gap length
-  *counted in beveled edges*. That step count is a beveled-edge count applied as a
-  boundvert count — the two agree only while the ring carries **exactly one
-  boundvert per beveled-edge sector**. A miter breaks that identity: it **inserts
-  extra boundverts** into the ring within its own sector (the arc-end boundvert for
-  `ARC`; the patch-middle plus the patch-end boundverts for `PATCH`, §8.9.2 / §8.9.6) and
-  repositions that sector's ends. Whether this desynchronises a given bridge
-  depends entirely on **whether the miter's inserted boundverts fall inside the
-  boundvert span that bridge steps across.** The observable, implementable rule
-  splits along exactly that line — and for a **reflex outer miter** the four cases
-  below all fall on the same side of it: the inserted boundverts always land
-  **outside** every bridge span, so no bridge is ever desynchronised. Walking the
-  cases is about showing *why* the answer is always "outside":
+  §8.9) is the subtlest case, and it splits into **two independent questions**,
+  which earlier drafts of this section conflated. Keep them apart:
 
-  1. **Mechanism (1) is never affected by any miter.** The unconditional per-edge
-     attribute copy onto each seamed / sharp strip's **two outer longitudinal
-     edges** (§6.7.5.2) is a property of the rebuilt adjacent faces, not of the
-     junction ring, so it fires identically with or without a miter. A seam
-     therefore always runs up each flanking seamed strip's two outer longitudinal
-     edges and arrives at the junction's boundverts, miter or no miter.
+  - **(i) Does the miter's own fill chain inherit the flag?** This is a
+    **mechanism (1)** question, and the answer is **yes, under the §6.7.1.1(a′)
+    corner-run AND** — the miter splits a sector's boundvert, so that sector's
+    rebuilt face acquires a corner *run* whose edges are the fill chain, and a
+    corner run is flagged exactly when both of the face's `v`-incident original
+    edges are flagged. Being mechanism (1), it fires **whether `mark_seam` /
+    `mark_sharp` are on or off**. This is the point the guide previously got
+    wrong (it claimed the fill "descends from no flagged edge" and stays inert);
+    the fill chain descends from the reflex face's own `v`-incident original
+    edges, which at a *single-face* reflex sector are precisely the two flanking
+    **beveled** edges.
+  - **(ii) Does the miter desynchronise mechanism (2)'s ring walk?** This is a
+    **mechanism (2)** question and is entirely separate. The bridging (§6.7.5.3)
+    walks the junction's **outermost boundvert ring**, and for each flagged edge
+    steps forward a number of ring boundverts equal to the following gap's length
+    *counted in beveled edges*. That is a beveled-edge count applied as a
+    boundvert count; the two agree only while the ring carries **exactly one
+    boundvert per sector**. Absorbed unbeveled legs preserve that identity: they
+    add **no ring vertex of their own** — at a miter-free sector they re-point onto
+    that sector's single existing boundvert (§7.6.1); at a *mitered* sector they
+    re-point onto whichever ring vertex the miter mode assigns them (the hub `B_2`
+    under `PATCH`, an arc sample under `ARC` — §8.9.2), which the miter had already
+    created. Either way the leg contributes nothing to the ring's vertex count. A
+    **miter breaks the identity**: it inserts one extra boundvert (`ARC`) or two
+    (`PATCH`) into its sector (§8.9.2 / §8.9.6). Whether that desynchronises a given
+    bridge depends on **whether the split sector's boundverts fall inside the
+    boundvert span that bridge steps across** — see case (5).
 
-  2. **A single seamed edge into a miter junction leaves the parameter inert.**
-     With only one seamed beveled edge there is no gap (no unseamed beveled edge
-     flanked on both sides by seamed ones), so mechanism (2) never runs — exactly
-     as for the isolated single edge (§6.7.3). The flag appears solely through
-     mechanism (1), and the miter's own fill edges (the arc / patch geometry)
-     descend from no originally-flagged edge, so they stay **unflagged**. The seam
-     does **not** cross the miter corner; it stops at the miter boundverts. This
-     holds regardless of `miter_outer` / `miter_inner`.
+  Cases (1)–(4) below work question (i) out; case (5) states the answer to (ii);
+  case (6) says which of the two miters (outer / inner) any of it depends on
+  (answer: neither — it depends only on the boundvert **split**).
 
-  3. **A gap whose short bridging arc lies entirely outside the reshaped sector
-     still bridges correctly.** For a **single-face reflex outer miter** — a reflex
-     sector that is one wide face with no absorbed unbeveled legs (§8.9.2) — the
-     miter's inserted boundvert sits
-     *inside the reflex sector*, on the wide arc. A gap on the **opposite (narrow)
-     side** of the ring is bridged by stepping across boundverts none of which are
-     the miter's inserted one, so the beveled-edge step count still matches the
-     boundvert count over that span and the bridge lands correctly: the gap's
-     outermost-ring chain of `segments` edges is flagged, exactly as at a miter-free
-     junction (§6.7.5.3). The reflex sector itself is **never** a bridging gap (it
-     contains no beveled edge), and its fill edges descend from no flagged edge, so
-     the miter fill stays **unflagged** — a seam runs up to the reflex corner along
-     each flanking strip's longitudinal edges but does not continue across the arc /
-     patch fill. This is the case the paired A/B scaffolds
-     (`bevel_edge_mark_seam_single_edge_into_reflex_miter_is_inert_single_face_junction`
-     and `bevel_edge_mark_seam_gap_bridge_with_reflex_miter_single_face_junction`)
-     pin.
+  1. **Mechanism (1)'s *longitudinal* half is never affected by any miter.** The
+     unconditional per-edge attribute copy onto each seamed / sharp strip's **two
+     outer longitudinal edges** (§6.7.5.2) is a property of the rebuilt adjacent
+     faces, not of the junction ring, so it fires identically with or without a
+     miter. A seam therefore always runs up each flanking seamed strip's two outer
+     longitudinal edges and arrives at the junction's boundverts, miter or no miter.
+     (Mechanism (1)'s *corner-run* half — §6.7.1.1(a′) — **is** affected: a miter
+     is precisely what gives a sector's face a non-empty corner run. That is cases
+     (2)–(4).)
 
-  4. **The multi-face reflex miter: same rule, no desync.** A **multi-face reflex
-     miter** is the richer reflex configuration where the `> 180°` sector is not
-     one wide face but a fan of **absorbed unbeveled legs** — the outer miter
-     (`ARC` / `PATCH`) reshapes that wide arc, *inserting extra boundverts across
-     it* and repositioning the two flanking beveled edges' reflex-side boundverts
-     (§8.9.2 / §8.9.6). The worry this case was carved out for is that those
-     inserted boundverts could **desynchronise** the mechanism-(2) walk: the walk
-     counts a gap length in **beveled edges** but steps that count as **boundverts**
-     on the outermost ring, and inserted boundverts break the one-boundvert-per-
-     beveled-edge identity the two rely on. **Oracle read-back shows the desync
-     does not happen**, for a structural reason that holds on every reflex
-     junction:
+  2. **A single seamed edge into a miter junction leaves the *parameter* inert —
+     and the fill inert too, but for the corner-run reason.** With only one seamed
+     beveled edge there is no gap (no unseamed beveled edge flanked on both sides
+     by seamed ones), so mechanism (2) never runs — exactly as for the isolated
+     single edge (§6.7.3). The flag appears solely through mechanism (1). The
+     miter's fill chain **is** a corner run (§6.7.1.1(a′)) and so *is* a candidate
+     for inheritance — but the reflex face's two `v`-incident original edges are
+     the two flanking beveled edges, and only **one** of them is seamed, so the
+     corner-run AND fails and the fill chain stays **unflagged**. The seam runs up
+     the seamed strip's two outer longitudinal edges to the miter boundvert and
+     stops there. This holds for every `miter_outer` / `miter_inner` setting — with
+     one flagged flank there is nothing for the AND to pass. Pinned by
+     `bevel_edge_mark_seam_single_edge_into_reflex_miter_is_inert_single_face_junction`.
 
-     - **A bridge's short arc never crosses the reflex arc.** A gap is by
-       definition a run of unseamed **beveled** edges flanked by seamed beveled
-       edges (§6.7.5.3 step 1); the reflex sector contains **no beveled edge**, so
-       it is never itself a gap — and, the load-bearing step, **both** of a gap's
-       flanking (seamed, beveled) edges therefore lie in the **bunch**, never in
-       the reflex sector. The parameter-gated bridge takes the **short arc**
-       between those two flanking edges' boundverts (§6.7.5.3). Now the reflex
-       sector spans `> 180°` of the disk — **more than half of it** — so the bunch,
-       its complement, spans `< 180°`; the shorter of the two arcs between two
-       boundverts that **both** sit inside that `< 180°` bunch is the arc *through
-       the bunch*, not the long way round through the reflex sector. So that short
-       arc stays entirely within the bunch and cannot reach the `> 180°` reflex arc
-       or any boundvert the miter inserted on it. The bridge therefore always runs
-       on the **bunch side** (the `< 180°` complement where the beveled edges are
-       clustered), and the outer miter's inserted boundverts — all on the wide
-       reflex arc — are never inside any bridge's span. The premise of the desync
-       ("a bridge whose arc runs through the miter's inserted boundverts") is
-       *vacuous* for a reflex outer miter.
+  **The picture cases (3) and (4) turn on.** The whole difference between them is
+  *how the reflex sector's rebuilt faces divide up the ring*, because the corner-run
+  AND is evaluated **once per rebuilt face**. Both pictures below are the **same
+  producible configuration** — `miter_outer = ARC`, `segments = 2`, which is the
+  smallest setting the outer miter fires at (it only engages at `segments ≥ 2`,
+  §8.9.2) — drawn with the mitered sector's outermost ring flattened out, from the
+  reflex sector's leading beveled flank `g_L` round to its trailing flank `g_R`.
+  Under `ARC` the sector's ring is the arc's three samples `s_0 = B_1`, `s_1`,
+  `s_2 = B_3` (§8.9.2.2's names), so the **fill chain is the two edges**
+  `(B_1, s_1)` and `(s_1, B_3)` — the `ARC` row of case (3)'s table below. `✔` marks
+  a flagged original edge, `✘` an unflagged one; `═` a flagged new edge, `─` an
+  unflagged one, `║` a flagged **outer longitudinal** edge of a flanking strip
+  (mechanism (1)'s longitudinal half — flagged unconditionally in *both* pictures,
+  §6.7.5.2).
 
-     - **The walk steps beveled-edge to beveled-edge, skipping absorbed legs.**
-       Even when the bunch itself is *non-contiguous* — an unbeveled leg absorbed
-       between two beveled edges of the bunch, inside a convex sector (not the
-       reflex one) — the bridge is unaffected. Mechanism (2) flags **each gap
-       beveled edge's own outermost-ring `segments`-run** and nothing else; an
-       absorbed unbeveled leg in the span contributes no bridgeable profile chain
-       and is simply not counted toward the gap length (§6.7.5.3 step 1, verbatim).
-       The flag run is therefore keyed entirely on the beveled-edge disk, not on
-       the raw boundvert count, so inserted or absorbed boundverts in the span
-       change nothing.
+```
+  (3) SINGLE-FACE reflex sector — no absorbed legs; ONE rebuilt face f
+      spans the whole arc.   [miter_outer = ARC, segments = 2]
 
-     - **The miter fill stays inert.** The outer miter's own boundverts and edges
-       (the arc samples for `ARC`; the patch-middle / patch-end boundverts and
-       their edges for `PATCH`, §8.9.2 / §8.9.6) descend from **no** originally-
-       flagged edge, so — exactly as in case (3) — **none of them carry the flag**.
-       There is no tie or ordering convention to resolve because no inserted
-       boundvert is ever a candidate to be flagged.
+        g_L(✔) ║                   ║ g_R(✔)
+               ║                   ║
+              B_1 ═════ s_1 ═════ B_3
+               └──────── f ────────┘
 
-     So the multi-face reflex miter-crossing carries **no new rule**: it reduces to
-     mechanism (1) on each seamed / sharp flanking strip's two outer longitudinal
-     edges (§6.7.5.2, untouched by the re-stitch) plus mechanism (2)'s bunch-side
-     `segments`-run bridge across each interior gap (§6.7.5.3), with the miter fill
-     left inert — structurally identical to the single-face case (3). The **only**
-     element beyond case (3) is the explicit confirmation that the bunch-side walk
-     stays in registration *even though* the wide arc has been re-stitched, and
-     that absorbed legs in a bunch-side gap span are skipped rather than bridged.
-     An implementor who has cases (1)–(3) needs to add nothing for case (4) beyond
-     ensuring the gap walk is indexed on beveled edges (skipping absorbed unbeveled
-     legs), not on raw ring boundverts.
+      f's two v-incident originals = { g_L , g_R }   → AND(✔,✔) = TRUE
+      f's corner run = (B_1,s_1), (s_1,B_3)          → BOTH flagged (═)
 
-     **Oracle-pinned.** Verified by reading the seam / sharp `hflag` state back
+  (4) MULTI-FACE reflex sector — the SAME arc, but the sector absorbs two
+      unbeveled legs L_1, L_2.  Under ARC the legs take profile-sample
+      indices 0 and `segments` (§8.9.2), i.e. they re-point onto the arc's
+      ENDS B_1 and B_3.  They insert no ring vertex and subdivide no chain.
+
+        g_L(✔) ║                   ║ g_R(✔)
+               ║                   ║
+              B_1 ───── s_1 ───── B_3
+              ╱                     ╲
+        L_1(✘)         f_mid         L_2(✘)
+        (f_lead is pinched to B_1; f_trail is pinched to B_3)
+
+      f_lead   originals = { g_L , L_1 } → AND(✔,✘) = FALSE
+               corner run = { B_1 } alone — ZERO edges: nothing to flag
+      f_mid    originals = { L_1 , L_2 } → AND(✘,✘) = FALSE
+               corner run = (B_1,s_1), (s_1,B_3) — the WHOLE fill chain
+      f_trail  originals = { L_2 , g_R } → AND(✘,✔) = FALSE
+               corner run = { B_3 } alone — ZERO edges: nothing to flag
+
+      ⇒ the one face that OWNS the fill chain is flanked by two unflagged
+        legs; the two faces that touch a flagged beveled edge own NO fill
+        edge at all.  The whole fill stays unflagged (all ─).
+```
+
+  The arc, its three ring verts, its two fill edges and the two flagged flanks are
+  *identical* in both pictures — and so are the four `║` longitudinal edges. The
+  **only** thing that changed is the **face partition** of the reflex sector: where
+  (3) has one face owning the whole run, (4) has three, and the absorbed legs decide
+  which of them owns what. Read off the real `ARC` rebuild (§8.9.2.2): a face's
+  boundary threads the inclusive run of arc samples between its two bounding legs'
+  assigned indices. With two legs the assignment is `L_1 → 0`, `L_2 → segments`, so
+  `f_mid` (bounded by `L_1` and `L_2`) threads the **whole** run `s_0 … s_2` while
+  each flank face (bounded by a beveled flank and one leg, whose indices coincide at
+  a single end sample) threads a **single** sample and therefore has an **empty**
+  corner run. The legs do **not** cut the chain into sub-chains — they cut the
+  *sector* into faces, and the chain lands, entire, in the one face whose two
+  originals are both unflagged.
+
+  **The conclusion is mode-independent — check it against the other constructions.**
+
+  - **`ARC`, odd leg count.** The single middle leg takes the bulge index
+    `segments / 2` (§8.9.2), so it *does* fall on an interior sample and the run
+    *is* cut in two — e.g. at `segments = 2` the two straddling faces own
+    `(B_1, s_1)` and `(s_1, B_3)` respectively. But their bounding originals are
+    legs on both sides (`{L_k, L_mid}` and `{L_mid, L_(k+1)}`), so both ANDs are
+    still FALSE. Fill inert.
+  - **`PATCH`.** There is no run to tile at all: every absorbed leg attaches to the
+    single hub `B_2` and each interior reflex face is the bare triangle
+    `[B_2, R_k, R_(k+1)]` (§8.9.2.1) — a corner run of **one vertex, zero edges**.
+    The only non-empty corner runs in the sector are the two flank faces' **patch
+    legs** (`B_1 → SH_lead → B_2` and `B_3 → SH_trail → B_2`), and their bounding
+    originals are `{g_L, L_first}` and `{L_last, g_R}` — one flagged, one not. Both
+    ANDs FALSE. Fill inert.
+  - **`SHARP`.** No split, no fill chain, nothing to flag either way.
+
+  In all three the reason is the same and it is *not* "the fill descends from
+  nothing": it is that the multi-face partition puts an **unflagged leg on at least
+  one side of every face that owns a fill edge**, while every face flanked by a
+  flagged beveled edge owns no fill edge. That is the whole of case (4).
+
+  3. **Two seamed flanks at a single-face reflex miter: the fill chain *is*
+     flagged.** For a **single-face reflex outer miter** — a reflex sector that is
+     one wide face with no absorbed unbeveled legs (§8.9.2) — that one wide face's
+     two `v`-incident original edges *are* the two beveled edges flanking the reflex
+     sector. When **both** of them are flagged, the corner-run AND of §6.7.1.1(b)
+     passes and **every edge of the miter fill chain is flagged**. Concretely, for
+     a sector split into `p` miter boundverts (`p = 2` for `ARC`, `p = 3` for
+     `PATCH`, `p = 1` for `SHARP`), the chain has `(p − 1) · segments` edges and
+     **all** of them carry the flag:
+
+     | `miter_outer` | boundverts in the reflex sector | fill-chain edges at `segments = 2` | flagged when both flanks flagged |
+     |---|---|---|---|
+     | `SHARP` | 1 (no split) | 0 — there *is* no fill chain | — (nothing to flag) |
+     | `ARC`   | 2            | 2                                  | both |
+     | `PATCH` | 3            | 4                                  | all four |
+
+     Because this is mechanism (1), it fires **with `mark_seam` / `mark_sharp` off
+     as well as on** — the parameter does not gate it. So a seam runs up one
+     flanking strip's longitudinal edges, **continues across the arc / patch fill**,
+     and runs back down the other flanking strip: the seam *does* cross the reflex
+     miter corner. This is orthogonal to whatever mechanism (2) is doing on the
+     narrow (bunch) side of the ring: a gap there is bridged by its own
+     `segments`-run exactly as at a miter-free junction (§6.7.5.3) — but *only*
+     because in this configuration the split sector's boundverts happen to lie
+     outside every bridge's span. That is a property of the configuration, not a
+     theorem; case (5) says when it fails.
+
+     **Worked shape.** Apex `v0` of a solid whose disk at `v0` is two narrow
+     triangles plus one wide quad; bevel all three apex edges, `segments = 2`,
+     `miter_outer = ARC`, with the two edges flanking the wide quad seamed and the
+     middle (narrow-side) edge unseamed. The result carries **8** seam edges:
+     `2 × 2 = 4` outer longitudinal edges (mechanism (1), §6.7.5.2), `1 × segments
+     = 2` gap-bridge edges across the unseamed middle edge (mechanism (2),
+     §6.7.5.3), and `(2 − 1) × segments = 2` arc-fill edges across the reflex sector
+     (mechanism (1) via the corner-run AND). Turning `mark_seam` **off** removes only
+     the 2 gap-bridge edges — the 4 longitudinal and the 2 arc-fill edges remain,
+     which is the sharpest available demonstration that the fill chain is *not*
+     parameter-gated.
+
+     **Pin status.** The A/B arm for this case,
+     `bevel_edge_mark_seam_gap_bridge_with_reflex_miter_single_face_junction`, is a
+     real cross-backend test but is currently **`#[ignore]`d**: the *oracle* side
+     matches this section exactly (the 8-seam-edge shape above is read straight off
+     it), and the divergence is on the **implementation** side, which does not yet
+     run the corner-run AND per rebuilt face and so leaves the fill chain clean. The
+     rule stated here is oracle-pinned; the arm un-ignores when the implementation
+     lands it.
+
+  4. **The multi-face reflex miter: the fill chain stays inert — because the
+     absorbed legs break the AND, not because the fill "descends from nothing".**
+     A **multi-face reflex miter** is the richer reflex configuration where the
+     `> 180°` sector is not one wide face but a **fan of faces separated by absorbed
+     unbeveled legs**; the outer miter reshapes that wide arc and splits the sector's
+     boundvert exactly as in case (3) (§8.9.2 / §8.9.6). The observed outcome — **no
+     fill edge is ever flagged, even with both flanking beveled edges flagged** —
+     looks like the opposite of case (3), and the reason is the **face split**, not
+     the miter:
+
+     - The corner-run AND of §6.7.1.1(b) is evaluated **once per rebuilt face**, over
+       *that face's* two `v`-incident original edges. In the single-face reflex
+       sector there is one face and its two `v`-incident edges are the two flanking
+       **beveled** edges — flag both and the AND passes (case (3)).
+     - In the multi-face reflex sector the sector is rebuilt as **several** faces —
+       two **flank** faces (each bounded by one beveled flank and the nearest absorbed
+       leg) and one or more **interior** faces (bounded by two absorbed legs). The
+       fill chain does not vanish; it is **distributed over those faces** by the miter
+       mode's own face-boundary rule (§8.9.2.1 for `PATCH`, §8.9.2.2 / §8.9.2.3 for
+       `ARC`), and every rebuilt face's corner run is whatever part of the ring it
+       owns — **possibly none**. That last possibility is the crux, and it is why the
+       "each fan face gets a sub-chain" picture is wrong: under `PATCH` every interior
+       face is the bare triangle `[B_2, R_k, R_(k+1)]` fanning to the hub and so has a
+       corner run of **one vertex, zero edges**; under `ARC` the faces tile *runs* of
+       arc samples whose lengths follow the leg-index assignment, and most runs are a
+       **single** sample (again zero edges).
+     - Wherever a fill edge *does* land, the face that owns it is flanked by an
+       absorbed **unbeveled leg** on at least one side — an interior face by legs on
+       both sides, a flank face by its beveled flank on one side and a leg on the
+       other. Unbeveled legs are, in every fixture pinned here, **unflagged**, so
+       every such AND fails. And the faces that *do* touch a flagged beveled edge —
+       the two flank faces — own either an empty corner run (`ARC`, where the flank
+       face's run collapses to the single end sample `B_1` / `B_3`) or a patch leg
+       whose *other* bounding original is an unflagged leg (`PATCH`). Either way:
+       **no flagged fill edge anywhere.**
+     - So case (4) is not a different rule; it is the **same** rule (the corner-run
+       AND) evaluated on the sector's **real face partition**, which happens to put an
+       unflagged leg on at least one side of every face that owns a fill edge. See the
+       flattened-arc figure above and the mode-by-mode check that follows it.
+
+     **Scope: this case assumes the absorbed legs are unflagged.** Every fixture
+     pinned here leaves them so, and the result above ("the whole fill stays inert")
+     is stated **for that configuration**. A *flagged* absorbed leg changes **both**
+     mechanisms at once, and the guide does not pin the combined outcome:
+
+     - It feeds mechanism (1)'s AND — a rebuilt face whose *two* `v`-incident
+       originals are both flagged (e.g. `g_L` and `L_1` in the figure, or `L_1` and
+       `L_2`) has **whatever part of the fill chain it owns** flagged, while its
+       neighbours' corner runs stay clean. So the fill would light up **in patches**,
+       not wholesale — and *which* patches depends on the miter mode's face partition
+       (§8.9.2.1 / §8.9.2.2), since that is what decides which face owns which fill
+       edges. Note that under `ARC` with two legs (the figure) the flank faces own no
+       fill edge at all, so flagging `L_1` alone would change **nothing** on the fill;
+       flagging both `L_1` and `L_2` would flag the entire chain via `f_mid`.
+     - It *also* restructures mechanism (2)'s gaps, because a flagged leg is a
+       **delimiter** in the gap walk (§6.7.5.3 step 1): it terminates the run that
+       reaches it and anchors a span of its own. So the bunch-side bridges can move
+       as well — and the span it anchors starts at the ring vertex the leg re-points
+       onto (case (5)).
+
+     Because the two effects compound, the flagged-leg configuration is left
+     **out of scope** here rather than half-predicted; it is recorded as an un-pinned
+     edge case in the matrix note. An implementor who runs the AND **per rebuilt
+     face** and keeps the gap walk's two tests **separate** (delimit on every edge,
+     count only beveled ones) will produce *some* consistent answer for it, but this
+     guide does not certify that answer against the oracle.
+
+     **What the legs do *not* do to mechanism (2).** An absorbed leg — flagged or not
+     — **inserts no ring vertex**: it re-points onto a ring vertex the sector already
+     has (its single boundvert at a miter-free sector, §7.6.1; the hub `B_2` or an arc
+     sample at a mitered one, §8.9.2). So the legs are *not* what puts mechanism (2)'s
+     ring walk out of registration — **the miter's boundvert split is**, and it does so
+     at a mitered sector whether or not any leg was absorbed. Case (5)'s criterion
+     therefore applies to case (4)'s junction exactly as it applies to case (3)'s, and
+     must be evaluated there too; do **not** read this paragraph as licence to skip it.
+     What is true is the narrower statement: an *unflagged* absorbed leg is skipped by
+     the gap count (§6.7.5.3 step 1) and adds no step to any span, so a gap whose span
+     steps over one bridges its own `segments`-run and nothing more. An implementor who
+     has cases (1)–(3) needs to add nothing for case (4) beyond keeping the gap count
+     indexed on **beveled edges** and evaluating the corner-run AND **per rebuilt
+     face**, over the miter mode's real face partition.
+
+     **Oracle-pinned.** Verified by reading the seam / sharp flag state back off the
+     result edges (the read-back path is §9's)
      after beveling bunched apex edges of a valence-8 reflex junction (the
      octagonal-bipyramid multi-face reflex driver, §8.9.2) with `miter_outer` set
-     to each of `SHARP` (no boundvert inserted on the reflex arc), `ARC` (one
-     arc-end boundvert on it), and `PATCH` (the **most** — a patch-middle plus a
-     patch-end boundvert, §8.9.6): mechanism (1) flags exactly the two outer
-     longitudinal edges of every flanking flagged strip; each interior gap of
-     length `m` (beveled edges) adds exactly `m · segments` outermost-ring seam /
-     sharp edges when the parameter is on (and zero when off); no arc / patch fill
-     edge is ever flagged; and a gap whose span steps over an absorbed unbeveled
-     leg bridges its own `segments`-run and nothing more. All three miter modes are
-     scaffold-pinned; the `PATCH` and `SHARP` arms additionally read the seam-edge
-     count back directly and assert the on−off delta is exactly `m · segments`
-     (`= 4` for the contiguous length-2 gap at `segments = 2`) — the numeric form
-     of "the inserted boundverts fall outside the bridge span and no fill edge is
-     flagged", and `PATCH`, with the most inserted boundverts, is the strongest
-     such check. The scaffolds
+     to each of `SHARP` (no boundvert split), `ARC` (one extra boundvert), and
+     `PATCH` (two): mechanism (1) flags exactly the two outer longitudinal edges of
+     every flanking flagged strip; each interior gap of length `m` (beveled edges)
+     adds exactly `m · segments` outermost-ring seam / sharp edges when the parameter
+     is on (and zero when off); **no arc / patch fill edge is flagged** (the fan's
+     unflagged absorbed legs break every corner-run AND); and a gap whose span steps
+     over an absorbed unbeveled leg bridges its own `segments`-run and nothing more.
+     The `PATCH` and `SHARP` arms additionally read the seam-edge count back directly
+     and assert the on−off delta is exactly `m · segments` (`= 4` for the contiguous
+     length-2 gap at `segments = 2`). The scaffolds
      `bevel_edge_mark_seam_multi_face_reflex_miter_gap_bridge_octagonal` (`ARC`,
      contiguous length-2 gap),
      `bevel_edge_mark_sharp_multi_face_reflex_miter_gap_bridge_octagonal` (`ARC`,
@@ -1949,28 +2338,181 @@ worked below and pinned by oracle read-back.
      `bevel_edge_mark_seam_multi_face_reflex_miter_gap_bridge_octagonal_sharp`
      (`SHARP`, the zero-boundvert baseline, with the same read-back) pin this.
 
+  5. **Does the miter desynchronise mechanism (2)? Sometimes — and the pinned
+     fixtures deliberately do not.** Mechanism (2)'s walk (§6.7.5.3) is, faithfully
+     stated, *count in beveled edges, step in boundverts*. The full walk, with the
+     termination condition that the "idealised" reading of §6.7.5.3 leaves implicit:
+
+     > **The operational walk.** Find any flagged edge around `v`'s disk; call it the
+     > **start anchor** `a` and begin there. From the current flagged edge `e`, scan
+     > forward in disk order, counting `m` = the number of **beveled** edges among the
+     > unflagged edges you pass, and stop as soon as you reach a **flagged** edge `e'`
+     > — *any* flagged edge, beveled or not (§6.7.5.3 step 1's delimiter test). Two
+     > outcomes:
+     >
+     > - **You reached a flagged edge `e' ≠ e`.** Record `m` against `e`'s **span-start
+     >   ring vertex** (defined below), then set `e := e'` and repeat — **stopping when
+     >   `e'` is the start anchor `a`**, at which point every span has been recorded
+     >   exactly once and the walk is complete. (Without that outer-loop stop the walk
+     >   circles the disk forever: the disk is a *cycle*.)
+     > - **You came all the way back round to `e` itself without meeting a different
+     >   flagged edge.** Record **nothing** and stop. `e` is the disk's *only* flagged
+     >   edge; there is nothing to bridge.
+     >
+     > **A flagged edge's span-start ring vertex.** For a flagged **beveled** edge this
+     > is its trailing boundvert — the boundvert in the sector the walk is about to
+     > enter (§7.6.1: `g_k`'s trailing boundvert is `B_k`). A flagged **unbeveled leg**
+     > has no boundvert of its own, so "trailing boundvert" is undefined for it; use
+     > instead **the ring vertex the leg re-points onto** (§7.6.1 at a miter-free
+     > sector; the hub `B_2` or the leg's assigned arc sample at a mitered one,
+     > §8.9.2). That vertex is on the outermost ring and is where the leg's span
+     > begins. The walk is thereby total — every flagged disk edge has a span-start —
+     > though what the oracle does with a flagged leg's span is **un-pinned**
+     > (§6.7.5.3 step 1).
+     >
+     > Then, separately, for each span-start ring vertex carrying a recorded `m > 0`:
+     > starting at that vertex, flag the next `m` **outermost-ring chains** in ring
+     > order.
+
+     **The termination clause is load-bearing.** Without it, a junction with exactly
+     **one** flagged beveled edge and `s` beveled edges in total would record
+     `m = s − 1` (every other beveled edge is unflagged) and flag nearly the whole
+     ring. That is exactly case (2), and §6.7.4 already says it: *"a junction with
+     only one seamed edge … is not a gap and bridges nothing."* The walk aborts
+     without recording, and case (2)'s inertness — pinned, cross-backend, by
+     `bevel_edge_mark_seam_single_edge_into_reflex_miter_is_inert_single_face_junction`
+     — is exactly that abort. An implementation that omits the clause over-flags
+     catastrophically on the single-flagged-edge junction.
+
+     Given the walk, the desynchronisation question is: *does the recorded `m` (a
+     count of **beveled edges**) equal the number of ring chains the span **should**
+     cover?* The two agree exactly while the ring carries **one boundvert per
+     sector**. A miter's split sector carries two (`ARC`) or three (`PATCH`), so:
+
+     - **Any bridge span whose ring path enters a split sector desynchronises.** The
+       span starts at its anchor's trailing boundvert and steps `m` chains forward; if
+       the split sector's extra boundverts fall anywhere inside those `m` chains, the
+       span burns steps on the **miter fill chain** and comes up short at the far end,
+       leaving the last gap edge's own chain unflagged. Operationally, that happens
+       whenever the beveled edge immediately **preceding** the split sector in disk
+       order (the sector's **leading flank**) is either the span's anchor *or* one of
+       the gap's unflagged beveled edges.
+     - **The earlier "only the immediately-preceding anchor can do it" claim was too
+       narrow.** Counter-configuration inside this guide's own model: four beveled
+       edges `g_1 … g_4` in disk order, the reflex sector between `g_4` and `g_1`, and
+       the two **interior** edges `g_2`, `g_3` flagged. Then `{g_4, g_1}` is a
+       legitimate length-2 gap; the span's anchor is `g_3` — **not** the sector's
+       leading flank `g_4` — and its two-chain ring path runs `g_4`'s chain, then the
+       miter fill chain, missing `g_1`'s chain entirely. The anchor need not touch the
+       split sector; only the **span** need cross it.
+     - **Every fixture this guide pins dodges the configuration** — but not all for
+       the same reason, and it is worth being precise about which clause saves which:
+
+       - The **two-flagged-flank** fixtures (case (3) and case (4)'s octagonal arms)
+         dodge it *structurally*: the reflex sector's two flanking beveled edges are
+         **both** flagged, so the gap following the leading flank has length `0`
+         (`m = 0`, no run to step) and no span's ring path ever enters the split
+         sector. That is why the fill chain's flagged state in case (3) is *entirely*
+         a mechanism (1) effect, and why turning `mark_seam` off leaves it flagged.
+       - The **single-flagged-edge** fixture (case (2)) has only **one** flagged flank
+         and so does *not* dodge it structurally — it dodges it because the walk's
+         **termination clause** fires first: the lone flagged edge finds no second
+         flagged edge, records nothing, and no span is ever laid down to cross
+         anything. Different clause, same outcome.
+     - **The desynchronised configuration is reachable** and is a known un-pinned edge
+       case (matrix note). An implementor who reproduces the walk **operationally**
+       (delimit on every flagged disk edge, terminate on return to the anchor, count in
+       beveled edges, step in ring boundverts) gets it right for free; one who
+       reproduces the *idealised* "flag each gap edge's own chain" reading will diverge
+       there. **Implement the operational form** — with the termination clause.
+
+  6. **The inner miter follows the same rule; only the fixtures are outer.** Cases
+     (2)–(5) are worked on the **outer** (reflex-sector) miter because that is where
+     the pinned fixtures sit — every scaffold this guide cites sets
+     `miter_inner = SHARP`. The outer-ness is **incidental**. A non-sharp **inner**
+     miter splits its non-reflex sector's boundvert too (an arc start plus a far-flank
+     partner, §8.9.3), so by §6.7.1.1(a′):
+
+     - that sector's rebuilt face acquires a **corner run** — the inner miter's own
+       fill chain — and that chain carries the flag **iff both of the face's
+       `v`-incident original edges carry it**, unconditionally, exactly as in case
+       (3) / case (4). If the inner-mitered sector is one face flanked by two beveled
+       edges, "both flanks flagged" passes the AND; if absorbed legs partition it,
+       the same partition argument as case (4) applies;
+     - and the inner miter's extra boundvert **desynchronises mechanism (2)'s ring
+       walk** under exactly the criterion of case (5) — a split sector is a split
+       sector, and the walk cannot tell which miter split it. An inner-mitered sector
+       is *non*-reflex, so it sits on the same side of the disk as the bunch and a
+       bridge span is rather **more** likely to cross it than to cross the reflex one.
+
+     Both statements follow from the mechanisms and neither is **pinned** by any A/B
+     arm (matrix note): the inner miter's flag behaviour is stated here so an
+     implementor does not read cases (2)–(5) as an outer-only special rule and gate
+     the corner-run AND on `miter_outer`.
+
+     **Do not gate the corner-run AND on the miter kind — and do not gate it on the
+     boundvert split either.** The split is what *makes a junction sector's corner run
+     non-empty*; it is a **reason**, not a gate. The gate is §6.7.1.1(a′)'s and it is
+     unconditional: **for every rebuilt original face, AND its two `v`-incident
+     originals over its corner run, whatever that run's length** (length `0` ⇒ nothing
+     to do). Gating on "was this sector's boundvert split" gets cases (2)–(6) right by
+     luck and then silently drops the **terminal**, whose absorbing face has a
+     perfectly ordinary non-empty corner run — the far-end cross-section chain — with
+     no miter and no split anywhere near it (§6.7.5.4, terminal bullet). A single
+     unconditional per-face pass covers the terminal, both miters, the fan, and the
+     miter-free junction (where it does no work) with no case analysis at all.
+
 ##### 6.7.5.5 Scope
 
 Combining §6.7.1–§6.7.5, the seam / sharp propagation this guide pins is:
 
 - **Vertex bevel** and **isolated single-edge / terminal bevel** — the parameters
   are inert (§6.7.2 / §6.7.3 / §6.7.5.4); the flags appear only through the
-  unconditional §6.5-style attribute inheritance (§6.7.1 item 1 / §6.7.5.2).
+  unconditional §6.5-style attribute inheritance (§6.7.1 item 1 / §6.7.5.2),
+  including the corner-run AND, which at a terminal makes the far-end cross-section
+  chain flagged **iff both of the terminal's unbeveled legs are flagged** (unflagged
+  in every pinned fixture, hence the chain's usual cleanliness — §6.7.5.4).
 - **Multi-edge junction, single segment** — the parameters bridge the flag across
   each unseamed-gap beveled edge's single direct patch edge (§6.7.4).
 - **Multi-edge junction, `segments ≥ 2`** — the same bridging, with each bridged
   span the outermost-ring profile chain of `segments` edges and only the outermost
   ring touched (§6.7.5.3).
-- **Miter junction (single-face reflex miter)** — mechanism (1) is unaffected; a
-  single seamed edge leaves the parameter inert; a gap whose short arc lies outside
-  the reshaped reflex sector still bridges correctly; the miter fill itself stays
-  unflagged (§6.7.5.4 cases (1)–(3)).
-- **Miter junction (multi-face reflex miter)** — no new rule: the same two
-  mechanisms applied to the bunch-side outermost ring, with the outer miter's
-  inserted boundverts and fill edges left inert. A bridge's short arc never crosses
-  the `> 180°` reflex arc, and the gap walk is indexed on beveled edges (absorbed
-  unbeveled legs are skipped), so the re-stitch's inserted boundverts never
-  desynchronise it (§6.7.5.4 case (4)).
+- **Miter junction (single-face reflex miter)** — the miter splits the reflex
+  sector's boundvert, so the reflex face acquires a **corner run** and the miter's
+  fill chain is subject to the §6.7.1.1 AND. With **one** flanking beveled edge
+  flagged the AND fails and the fill stays inert (case (2)); with **both** flagged
+  it passes and **every** fill-chain edge is flagged — `0` edges for `SHARP`,
+  `segments` for `ARC`, `2 · segments` for `PATCH` — **independently of `mark_seam`
+  / `mark_sharp`** (case (3)). Mechanism (2) meanwhile bridges the narrow-side gaps
+  exactly as at a miter-free junction.
+- **Miter junction (multi-face reflex miter)** — the *same* corner-run AND, evaluated
+  per rebuilt face over the **miter mode's real face partition** (§8.9.2.1 `PATCH`
+  hub-fan, §8.9.2.2 / §8.9.2.3 `ARC` run-tiling). With the absorbed legs **unflagged**
+  (the pinned configuration) every face that owns a fill edge has an unflagged leg on
+  at least one side, and every face that touches a flagged beveled flank owns either
+  no fill edge (`ARC`) or a patch leg whose other original is a leg (`PATCH`) — so the
+  AND fails everywhere and the fill stays inert (§6.7.5.4 case (4)). Absorbed legs
+  insert **no ring vertex**, so they add nothing to mechanism (2)'s ring walk — but
+  the sector is still *mitered*, so case (5)'s desynchronisation criterion applies
+  here exactly as at a single-face miter.
+- **Miter ring-walk desynchronisation** — mechanism (2) counts in beveled edges and
+  steps in ring boundverts; a split (mitered) sector **inside a bridge's span**
+  shifts the run. Not reachable in the pinned fixtures (either both reflex flanks are
+  flagged ⇒ the gap after the leading flank is empty, or only one disk edge is flagged
+  ⇒ the walk's termination clause aborts before laying any span), but reachable in
+  general; implement the walk **operationally**, including its **termination clause**
+  (a lone flagged edge records nothing and bridges nothing) and its **outer-loop stop**
+  (halt on returning to the start anchor) — §6.7.5.4 case (5).
+
+Three configurations are **stated but not pinned** by any A/B arm, and are called
+out so an implementor recognises them rather than discovering them:
+
+- a **flagged unbeveled leg** — it delimits mechanism (2)'s gap walk *and* feeds
+  mechanism (1)'s per-face AND, so it perturbs both (§6.7.5.3 step 1, §6.7.5.4
+  case (4), and the terminal bullet);
+- the **inner** miter's fill chain and its ring-walk contribution — the same rules
+  as the outer miter, since only the boundvert **split** matters (§6.7.5.4 case (6));
+- the **desynchronised** bridge span itself (§6.7.5.4 case (5)).
 
 It does **not** cover the `harden_normals` shading-only normal adjustment, which
 is a separate per-loop normal effect (§8.10), not an edge-flag propagation. The
@@ -3342,7 +3884,9 @@ sub-stages, in dependency order, are:
   (1) on the two outer longitudinal edges, and mechanism (2)'s outermost-ring gap
   bridging over the profile chain); the **[M] miter-crossing** case is distilled
   to implementable depth for the single-face reflex miter (§6.7.5.4 cases (1)–(3))
-  and the multi-face reflex miter (§6.7.5.4 case (4), which adds no new rule).
+  and the multi-face reflex miter (§6.7.5.4 case (4)) — the key result being that a
+  miter's fill chain is a **corner run** and inherits the flag under the
+  unconditional §6.7.1.1 AND, not under `mark_seam` / `mark_sharp`.
 
 These seven named sub-stages ([P], [S], [V-ADJ]/[V-CUT], [M], [L], [W], [F])
 are exactly the facets of the patch machine. The §8 stub list below is a
@@ -3375,7 +3919,8 @@ non-symmetric / general-valence [V-ADJ] relaxation grid** are now distilled too
 patch-machine sub-stage [M] stays a forward stub in the bullet list (§8.4); [F]
 multi-segment flag propagation is now distilled in §6.7.5, including both the
 single-face reflex miter-crossing (§6.7.5.4 cases (1)–(3)) and the multi-face
-reflex miter-crossing (§6.7.5.4 case (4), which adds no new rule).
+reflex miter-crossing (§6.7.5.4 case (4)) — with the miter fill chain's
+corner-run inheritance (§6.7.1.1(a′)) as the load-bearing rule.
 
 ### 8.2 [P] Multi-segment boundvert placement
 
@@ -5073,12 +5618,17 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   extension — each bridged span a run of `segments` outermost-ring profile-chain
   edges, with mechanism (1) still on the two outer longitudinal edges and the
   terminal far end inert — is now **documented in §6.7.5**, including the
-  **miter-crossing** for both single-face (§6.7.5.4 cases (1)–(3): mechanism (1)
-  untouched by miters, single-edge inertness, and the gap bridge whose arc stays
-  clear of the reshaped sector) and multi-face reflex miters (§6.7.5.4 case (4),
-  which adds no new rule — a bridge's short arc never crosses the `> 180°` reflex
-  arc, so the outer miter's inserted boundverts never desynchronise the bunch-side
-  gap walk; oracle-pinned). This closes the last §6.7 miter-crossing gap.
+  **miter-crossing** for both single-face (§6.7.5.4 cases (1)–(3)) and multi-face
+  (case (4)) reflex miters. The rule there: a miter **splits** its sector's
+  boundvert, so the sector's rebuilt face gains a **corner run** whose edges are
+  the miter's fill chain, and that chain inherits the seam / sharp bit under
+  mechanism (1)'s unconditional §6.7.1.1 AND — flagged when both of the face's
+  beveled-vertex-incident original edges are flagged, **with the parameter off as
+  well as on**. Single-face reflex ⇒ both flanks are the beveled edges, so two
+  flagged flanks light the fill; multi-face reflex ⇒ the unflagged absorbed legs
+  break the AND and the fill stays inert. Case (5) states the one place a miter can
+  desynchronise mechanism (2)'s ring walk. This closes the last §6.7 miter-crossing
+  gap.
 - **`harden_normals` / `face_strength_mode`.** Shading-only: adjust split-normals
   and tag a per-face strength value for the weighted-normal modifier. **Now
   documented to implementable depth in §8.10**: the shared new-face-kind taxonomy
