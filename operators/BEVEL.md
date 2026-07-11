@@ -3627,86 +3627,127 @@ run through `cell_to_3d` and the projection. The cutoff fill (§8.3) consumes th
 resulting 3-D chain verts directly, and the cutoff height (§8.3.3) is read off
 the same cell corners.
 
-###### 8.2.2.1.1 The `segments = 2` boundary resample — unequal-offset cells only
+###### 8.2.2.1.1 The [V-ADJ] boundary resample — the emitted chain is not the raw profile
 
 The placement above — interior sample `k` at the cell coordinate `(u_k, v_k)`
-mapped through `cell_to_3d` — is the position the **[V-ADJ] adjacency fill**
-(§8.5.5) wants at its *coarse* control resolution. For the round-over vmesh the
-boundary is not always frozen at exactly those coarse samples: the adjacency fill
-reaches its final `segments` by starting from a 2-segment control cage,
-**doubling** it one cubic-subdivision step at a time until it is at least
+mapped through `cell_to_3d` — is the **raw** profile chain. It is the position the
+**[V-ADJ] adjacency fill** (§8.5.5) wants at its *coarse* control resolution, and
+it is **not**, in general, the position the fill **emits**. For the round-over
+vmesh the boundary is not frozen at the raw samples of the target resolution: the
+adjacency fill reaches its final `segments` by starting from a 2-segment control
+cage, **doubling** it one cubic-subdivision step at a time until it is at least
 `segments` wide, and, if that overshoots, **resampling back down** to `segments`.
 Each subdivision step re-pins the boundary ring to the *exact* profile samples at
-the finer (doubled) resolution; the down-resample then reads the coarse sample
+the finer (doubled) resolution; the down-resample then reads each target sample
 back off that finer polyline **by chord fraction**, not by cell angle.
 
-For most `segments` this is invisible in the interior sample's final position,
-because the cell is **symmetric** (the two cell legs `mid − start` and
-`mid − end` are equal length — every strip whose two ends are plain offset-line
-meets) and the chord fraction of a symmetric cell's sample is exactly the same as
-its arc fraction, so the resample returns the sample unchanged. It also vanishes
-whenever `segments` is a power of two `≥ 4`, because then the doubling lands on
-`segments` exactly and no down-resample runs. The one case where it **moves** the
-sample is:
+**The gate is two-part.** Both parts must hold for an emitted sample to differ
+from its raw value, and the *first* part is about `segments` alone — cell geometry
+has nothing to say about it:
 
-- `segments == 2` (the doubling always overshoots `2 → 4` and resamples `4 → 2`),
-  **and**
-- the cell is **skewed** — its two legs have unequal length.
+- **(i) Does a down-resample run at all?** The fill's coarse net is always
+  `segments = 2` and it always doubles at least once (§8.5.5.5(d)), so the
+  **source** resolution is
+  ```text
+  N = next power of two ≥ max(4, segments)
+  ```
+  and a down-resample runs exactly when `N ≠ segments` — i.e. when `segments == 2`
+  (source `4`), or when `segments` is **not a power of two** (`3, 5, 6, 7, 9, …`).
+  It does **not** run for `segments ∈ {4, 8, 16, …}`: there the doubling lands on
+  the target exactly and the emitted chain **is** the raw chain.
+- **(ii) Given it runs, does it move anything?** The resample is the identity at a
+  target index `k` only when the raw sample `T_k` both *lies on the source
+  polyline* and *carries the same chord fraction* on the source polyline as it does
+  on the target polyline. Because `N` is a power of two, a non-power-of-two
+  `segments` never divides `N`, so at `segments = 3, 5, 6, 7, …` the raw interior
+  samples are generically **not even vertices of the source polyline** — they sit
+  on the profile curve *between* source vertices, off its chords. **Those chains
+  move regardless of cell symmetry.** The only structural exemption is a
+  mirror-symmetric cell's on-bisector central sample at **even** `segments` (chord
+  fraction `0.5` on both polylines, and a source vertex whenever `segments | N`),
+  which is pinned by symmetry alone.
 
-The load-bearing skewed-cell case is the **outer-miter arc-flanking
-cross-section** (§8.9.2 / §8.9.2.2): the cross-section of a reflex sector's
-flanking beveled edge runs from a plain shoulder meet (`start`) to the sector's
-**inward-repositioned arc-start boundvert** `B_1` (`end`). The reposition
+Two corollaries an implementor must not get backwards:
+
+- **At `segments == 2`, and only there, cell symmetry alone decides.** The target
+  polyline is `[start, S(45°), end]`, whose single interior sample **is** the
+  source vertex `Q_2`, so the resample is the identity iff the naive sample's chord
+  fraction is `0.5` — iff the cell's two legs `|mid − start|` and `|mid − end|` are
+  equal (a **symmetric** cell). A **skewed** cell (unequal legs) is displaced.
+- **At non-power-of-two `segments` the resample moves the interior samples of
+  *every* chain — symmetric cells included.** "Symmetric ⇒ exact" is a
+  `segments = 2` fact, not a general one. The `segments = 3` congruent
+  three-edge fan of §8.9.5.1 has a perfectly **symmetric** arc cell
+  (`|mid − B_1| = |mid − B_3| = 0.92676`) and its emitted interior samples still
+  land ≈1900 quanta off the raw ones.
+
+The historically load-bearing **skewed**-cell case is the **outer-miter
+arc-flanking cross-section** (§8.9.2 / §8.9.2.2): the cross-section of a reflex
+sector's flanking beveled edge runs from a plain shoulder meet (`start`) to the
+sector's **inward-repositioned arc-start boundvert** `B_1` (`end`). The reposition
 (§8.9.2) slides `B_1` along the beveled edge *toward* the junction, so the
 `end`-side leg `|mid − end|` is shorter than the offset-length `start`-side leg
-`|mid − start|`. That inequality is exactly what makes the chord fraction of the
-45° sample differ from `0.5`, so the resample shifts the sample off the naive
-45° point — by a fraction of a degree of arc, but well past the isomorphism
-quantum. Placing the sample at the raw 45° cell point (correct for every
-symmetric strip) is the mistake this subsection corrects for the skewed cell.
+`|mid − start|`. That inequality is what makes the chord fraction of the 45°
+sample differ from `0.5`, so even at `segments = 2` the resample shifts the sample
+off the naive 45° point — by a fraction of a degree of arc, but well past the
+isomorphism quantum (§8.5.5.7). Placing the sample at the raw 45° cell point
+(correct for a *symmetric* strip at `segments = 2`, and **only** there) is the
+mistake this subsection corrects.
 
-**The rule (`segments = 2`, skewed cross-section cell).** Given the cell of
-§8.2.2.1 — `start`, `end`, the on-edge `mid` (the closest-approach foot on `E`
-of §8.2.2.1), the `mid_plane_normal`, and `edge_dir` — let `cell(u, v)` denote the fully-projected
+**The rule (general `segments`).** Given the cell of §8.2.2.1 — `start`, `end`,
+the on-edge `mid` (the closest-approach foot on `E` of §8.2.2.1), the
+`mid_plane_normal`, and `edge_dir` — let `cell(u, v)` denote the fully-projected
 3-D cell map (`cell_to_3d` followed by the edge-direction projection onto the
-mid-plane). Write `S(θ) = cell(sin θ, cos θ)` for the projected point at
-cross-section arc angle `θ` (so `S(0°) = start`, `S(90°) = end`, and `S(45°)` is
-the naive sample). Then the interior sample is **not** `S(45°)`; it is:
+mid-plane). Write
 
-1. **Materialise the cross-section at the doubled (4-segment) resolution.** Build
-   the five projected polyline points
-   ```text
-   Q_0 = start
-   Q_m = S(22.5° · m)   for m = 1, 2, 3
-   Q_4 = end
-   ```
-   (`Q_2 = S(45°)` is the naive sample.) These are the exact even-arc-length
-   circular samples of the *4-segment* profile, each mapped and projected through
-   the same skewed cell.
-2. **Take the chord fraction of the naive sample along the 2-segment chord
-   polyline.** With `P_1 = S(45°)`,
-   ```text
-   f = |P_1 − start| / ( |P_1 − start| + |end − P_1| )
-   ```
-   using Euclidean (chord) lengths of the projected points. For a symmetric cell
-   `f = 0.5`; the skew pushes `f` toward the shorter leg.
-3. **Resample the 4-segment polyline at chord fraction `f`.** Accumulate the
-   4-segment polyline's own normalised chord lengths
-   ```text
-   g_0 = 0 ,   g_m = g_{m-1} + |Q_m − Q_{m-1}| ,   then divide all g by g_4
-   ```
-   find the span `[Q_j, Q_{j+1}]` with `g_j ≤ f ≤ g_{j+1}`, and linearly
-   interpolate:
-   ```text
-   sample = Q_j + ( (f − g_j) / (g_{j+1} − g_j) ) · (Q_{j+1} − Q_j) .
-   ```
+```text
+S(θ) = cell(sin θ, cos θ)          S(0°) = start ,  S(90°) = end
+```
 
-Every quantity here — the two shoulder points, `B_1`, the beveled-edge line, and
-hence the whole cell — is already in hand at re-stitch time; the rule adds only
-the two extra cell evaluations at 22.5° and 67.5° and a one-dimensional chord
-resample. For a symmetric cell it is the identity (`f = 0.5` lands exactly on
-`Q_2`), so applying it unconditionally at `segments = 2` leaves every equal-offset
-strip untouched while fixing the skewed arc-flanking cross-section.
+for the projected point at cross-section arc angle `θ`, measured **from the
+`start` end** (the circular default's even-arc-length parametrisation, §8.6.4; a
+non-circular profile substitutes its own even-chord parametrisation and everything
+below is unchanged). Then:
+
+1. **Materialise the profile at the source resolution `N`.** With
+   `N = next power of two ≥ max(4, segments)`, build the `N + 1` projected
+   polyline points
+   ```text
+   Q_m = S( 90°·m / N )      m = 0 … N       (Q_0 = start ,  Q_N = end)
+   ```
+   These are the exact even-arc-length samples of the *`N`-segment* profile, each
+   mapped and projected through the same cell. If `N == segments` **stop** — the
+   emitted chain is this chain (part (i) of the gate).
+2. **Build the raw target chain and take its chord fractions.** The raw samples are
+   ```text
+   T_k = S( 90°·k / segments )      k = 0 … segments
+   ```
+   and their normalised chord fractions along their **own** polyline are
+   ```text
+   f_0 = 0 ,  f_k = f_{k-1} + |T_k − T_{k-1}| ,   then divide all f by f_segments .
+   ```
+   (At `segments = 2` this is the single number
+   `f_1 = |T_1 − start| / (|T_1 − start| + |end − T_1|)`, which is `0.5` for a
+   symmetric cell and pushed toward the shorter leg by skew.)
+3. **Read each target sample back off the source polyline at its chord fraction.**
+   Accumulate the source polyline's own normalised chord lengths
+   ```text
+   g_0 = 0 ,  g_m = g_{m-1} + |Q_m − Q_{m-1}| ,   then divide all g by g_N ,
+   ```
+   and for each `k`, find the span `[Q_j, Q_{j+1}]` with `g_j ≤ f_k ≤ g_{j+1}` and
+   linearly interpolate:
+   ```text
+   emitted_k = Q_j + ( (f_k − g_j) / (g_{j+1} − g_j) ) · (Q_{j+1} − Q_j) .
+   ```
+   The two ends are fixed (`f_0 = 0`, `f_segments = 1`), so only the
+   `segments − 1` interior samples can move.
+
+Every quantity here is already in hand at re-stitch time; the rule adds only the
+extra cell evaluations at the source resolution and a one-dimensional chord
+resample. It is **safe to run unconditionally** — where the gate above says it
+should not move a sample, the arithmetic returns that sample unchanged — so an
+implementation should just always run it and never predicate it on chain *kind*,
+nor on cell skew alone.
 
 **Worked trace — `octagonal_bipyramid`, outer `ARC`, four beveled edges
 `A–R1 … A–R4`, `offset = 0.2`, `segments = 2` (oracle-verified to f32
@@ -3744,17 +3785,37 @@ sample = (-0.31188,  0.35399,  0.46459)
 ```
 which matches BMesh's flanking cross-section vertex to f32 precision (the naive
 `P_1` misses it by ~0.0005 world-units, ~50 quanta — the exact residual that had
-held row **B2** below parity). The symmetric trailing flank (`A–R1`, `end = B_3`)
-resolves by the identical rule to `(0.47085, 0.02978, 0.46459)`.
+held row **B2** below parity). The **mirror-image** trailing flank (`A–R1`,
+`end = B_3` — an equally skewed cell, the reflection of this one) resolves by the
+identical rule to `(0.47085, 0.02978, 0.46459)`.
 
-> **Scope.** This resample is a `segments = 2` phenomenon of the [V-ADJ] round-
-> over fill and is the identity on symmetric cells. It is **not** part of the
-> cutoff fill (§8.3), which consumes the coarse chain verts directly, nor of the
-> single-segment strip (§7.6). At `segments` that are powers of two `≥ 4` the
-> boundary is pinned to the exact profile samples with no down-resample; other
-> non-power-of-two `segments` resample analogously (build the profile at the
-> next power of two `≥ segments`, take chord fractions at the target resolution),
-> but only the `segments = 2` skewed-cell case has been oracle-pinned here.
+> **Scope.** This resample is a property of the [V-ADJ] round-over fill's
+> **boundary emission**. It is **not** part of the cutoff fill (§8.3), which
+> consumes the coarse chain verts directly, nor of the single-segment strip (§7.6).
+> Its `segments` dependence is entirely part (i) of the gate above: at
+> `segments ∈ {4, 8, 16, …}` no down-resample runs at all and the boundary is the
+> exact raw profile chain; at `segments = 2` and at every non-power-of-two count the
+> profile is materialised at the next power of two `≥ max(4, segments)` and read back
+> by chord fraction. The `segments = 2` and `segments = 3` cases are both
+> oracle-pinned (here and in §8.9.5.1).
+>
+> **It is never gated on chain *kind* — and *skew* alone is the gate only at
+> `segments = 2`.** The rule above is written around a strip cross-section cell
+> because that is where it was first observed, but the fill applies it to **every
+> ring-edge chain of the cap**, including the reflex outer-miter **arc** chain
+> (§8.9.5.1) and a patch chord. At `segments = 2` a skewed cell is displaced and a
+> symmetric one is untouched; at `3, 5, 6, 7, …` **every** interior sample of
+> **every** chain is displaced, symmetric cells included (§8.9.5.1's `segments = 3`
+> congruent-fan trace is exactly that). An implementation that special-cases
+> "internal / non-strip chains are emitted raw" will reproduce every symmetric
+> `segments = 2` driver and then miss the asymmetric-reflex-fan arc bulge by
+> ~803 quanta (§8.9.5.1's absorbed-leg trace); one that gates on skew alone will
+> additionally miss every non-power-of-two chain.
+>
+> **The resample governs the *emitted* rim only.** The coarse `(i, 0, 1)` control
+> point that the adjacency fill's extraordinary-centre stencil consumes is the
+> **raw** (un-resampled) sample — see §8.5.5.5(d) and §8.9.5.3. Both roles read the
+> same cell; they must not be collapsed into one value in either direction.
 
 #### 8.2.3 The even/odd central-vertex parity (a [P]-adjacent note)
 
@@ -5400,19 +5461,35 @@ exactly them.
 
 The §8.2.2.1.1 chord-fraction resample is a **strictly later, emitted-boundary-only**
 step. It runs when the *final* boundary ring is written out — so the emitted rim
-coincides with the arriving edge strips at unequal-offset (skewed) cells — and that
-emission happens **after** the centre has already been fixed by (c). The resampled
+coincides with the arriving edge strips (at `segments = 2` this shows up only on
+unequal-offset / skewed cells; at any non-power-of-two `segments` it moves *every*
+chain, §8.2.2.1.1's two-part gate) — and that emission happens **after** the centre
+has already been fixed by (c). The resampled
 *emitted* mids therefore never re-enter the centre computation. Feeding them back in
 is a **correctness bug, not a Tier-2 rounding**: on the multiface reflex
-absorbed-leg driver it displaces the interior-fill apex from the oracle
-`(−0.06892, 0.00524, 0.70273)` to `(−0.07582, 0.00888, 0.70083)` — ≈690 buckets on
-the dominant axis, roughly **86×** the ≤8-quantum boundary band that §8.5.5.7 licenses as free.
-The ordering is the load-bearing rule: **raw coarse mids fix the centre; the boundary
-resample only reshapes the emitted rim, and only afterward.** (See §8.9.5.3 for the
-stencil expanded in these two inputs, which shows why a faithful transcription lands
-within ~20 quanta even from imperfect mids, so a 690-quantum miss can only be an
-*input-selection* infidelity — the emitted mids in place of the raw ones — not a
-free interior choice.)
+absorbed-leg driver it displaces the cap apex from the oracle
+`(−0.03309, 0.12983, 0.73551)` to `(−0.03228, 0.12925, 0.73572)` — ≈102 quanta,
+an order of magnitude past the ≤8-quantum **Tier-2 interior band** that §8.5.5.7
+defines and licenses as free. The ordering is the load-bearing rule: **raw coarse mids fix the centre; the
+boundary resample only reshapes the emitted rim, and only afterward.**
+
+The converse mistake is just as real and *larger*, so keep the two directions apart:
+
+| what is being written | which mid it takes |
+|---|---|
+| the cap **centre** (the (c) stencil) | the **raw** coarse `(i, 0, 1)` sample — every ring edge, arc included |
+| the emitted **rim** vertex | the **§8.2.2.1.1-resampled** sample — every ring edge, arc included |
+
+Swapping the first row's input for the second's moves the apex ≈102 quanta (above);
+swapping the second row's for the first's — i.e. emitting a chain's raw sample
+because it "isn't a strip cross-section" — moves the emitted reflex-arc bulge
+**≈803 quanta** on the same driver (§8.9.5.1's absorbed-leg trace, and §8.9.5.2's
+note). Both are input-selection bugs, not free interior choices. (See §8.9.5.3 for
+the stencil expanded in its coarse inputs. Note which way that expansion cuts: the
+coefficient on the *mean* of the ring chains' mids is exactly `0.5`, so **half** of
+any mid-selection error survives into the apex — the stencil does not damp a wrong
+input, it halves its mean. That is precisely how ≈803 quanta of error on one of the
+valence-4 cap's four mids becomes the ≈102 quanta of apex error above.)
 
 **(e) Even/odd centre parity, generalised to valence `s`.** §8.5.5.4's cube-corner
 parity generalises by the *same* mechanism across `s` sectors:
@@ -5499,14 +5576,38 @@ them.
 
 The general non-symmetric / general-valence fill (§8.5.5.5) is **even more**
 non-unique than the cube corner: the fullness centre is a fit constant, the
-subdivision interior is a smoothing, and the resample kernel is a free choice. So
-it too is pinned by **invariants, not isomorphism** — but the cube-corner property
-list of §8.5.5.6 must be relaxed where it assumed symmetry.
+subdivision interior is a smoothing, and the **interior grid resample kernel**
+(§8.5.5.5(d) — the bilinear read-back of the *dense interior grid* at a
+non-power-of-two target) is a free choice. So it too is pinned by **invariants, not
+isomorphism** — but the cube-corner property list of §8.5.5.6 must be relaxed where
+it assumed symmetry.
+
+> **Two different things are called "the resample" — keep them apart.** The
+> §8.5.5.5(d) **interior grid** resample (dense grid → target grid, bilinear within
+> each source quad) is a genuine **free choice**: a different interpolation kernel
+> moves interior samples inside the Tier-2 band defined below, and that is what makes
+> this subsection's invariants-not-isomorphism framing necessary. The §8.2.2.1.1
+> **boundary** resample (each ring-edge chain's profile → its emitted rim samples, by
+> chord fraction off the source polyline) is the opposite: it is **deterministic and
+> strictly pinnable**, a fixed chord-length reparametrisation of a fixed polyline with
+> no free choice in it, and a wrong boundary is a **hard A/B failure**, not Tier-2
+> noise. Nothing in this subsection licenses deviation on the emitted boundary.
+>
+> **The Tier-2 band, defined once.** The canonical form buckets positions at `10⁻⁵`
+> world-units (§9, [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)); one such bucket
+> is a **quantum**. The **Tier-2 interior band** is `≤ 8` quanta (`≈ 8·10⁻⁵` world
+> units): the observed spread between admissible interior kernels on a symmetric /
+> near-congruent ring at the offsets these fixtures use. An interior vertex within
+> that band of the oracle is accepted (`assert_approx_isomorphic`); anything beyond it
+> is a real divergence to be diagnosed, not tolerated. This is the band §8.5.5.5(d)
+> and §8.9.5.1 cite; it applies to the **interior** only, and only to a symmetric /
+> near-congruent ring (see below).
 
 **The centre apex is *not* a free choice — it is a deterministic once-subdivided
-Sabin extraordinary centre.** The "free resample kernel" framing above applies to
-the *emitted interior triangulation's* fine sample positions (the Tier-2 boundary
-noise pinned below), **not** to the welded centre apex. The apex is fully
+Sabin extraordinary centre.** The free-kernel framing above applies to the
+*emitted interior triangulation's* fine sample positions (the Tier-2 band just
+defined), **not** to the welded centre apex — and **not** to the emitted boundary
+chains (§8.2.2.1.1), which are pinned exactly. The apex is fully
 determined and strictly pinnable: seed the coarse (`segments = 2`) centre by the
 fullness blend (§8.5.5.5(b)), run **one** cubic-subdivision round (§8.5.5.5(c)/(d))
 over the coarse control net, and — for an even target — copy that once-subdivided
@@ -5519,8 +5620,8 @@ to the position-bucket granularity (the §8.9.5 valence-6 inner-miter apex is
 reproduced to six digits this way; §8.9.5.3 expands the same rule into an affine
 blend of the raw coarse inputs for the valence-4 outer-miter cap).
 
-**On an *asymmetric* ring the centre residual is *not* boundary-noise Tier-2.** The
-≤8-quantum "free interior" licence below is real, but it is a statement about a
+**On an *asymmetric* ring the centre residual is *not* Tier-2 interior noise.** The
+≤8-quantum "free interior" licence is real, but it is a statement about a
 **symmetric / near-congruent** ring — one whose sectors are congruent enough that
 each shared radial spoke of the coarse net may be modelled as the previous sector's
 *sharpened boundary mid* (an identity that holds only *between congruent sectors*).
@@ -5528,15 +5629,16 @@ A closed form built on that symmetry short-cut mis-reconstructs the coarse net t
 moment the ring stops being congruent — e.g. the multiface reflex driver's mix of
 **non-contiguous** beveled edges, a convex-side **absorbed leg**, and a wide reflex
 arc. There the symmetry-only apex diverges by ≈690 buckets on the dominant axis, ≈**86×** the
-≤8-quantum boundary band — proof that the miss is a *coarse-net reconstruction*
+≤8-quantum Tier-2 interior band — proof that the miss is a *coarse-net reconstruction*
 error, not free interior noise. **Exact parity on an asymmetric ring requires
 faithfully reproducing the coarse-net cubic subdivision's spoke / edge / face
 reconstruction over the true (non-congruent) ring adjacency** — the per-sector face
 points, innermost edge points, and extraordinary-centre stencil of §8.5.5.5(c), each
 built from the *actual* neighbouring sectors — not a symmetry-only closed form. The
 Tier-2 licence stays intact for the symmetric / near-congruent case where ≤8-quantum
-boundary noise really is free; it simply does **not** extend to the centre of an
-asymmetric ring.
+interior noise really is free; it simply does **not** extend to the centre of an
+asymmetric ring — and it never extended to the emitted **boundary** at all
+(§8.2.2.1.1).
 
 Beyond the centre, the two properties that *do* generalise verbatim, and are the
 load-bearing topology pins:
@@ -5810,6 +5912,18 @@ shape is a fixed-point chord-equalisation, exploiting the curve's symmetry about
 The output is the full `(u_0, v_0) … (u_segments, v_segments)` chain, ends pinned
 to the ring corners, interior evenly chord-spaced. It feeds §8.2.2.1's
 `cell_to_3d` + projection with no further work.
+
+**[S] produces the *raw* chain — it is not always the emitted one.** This sampler
+is the profile's ground truth, and the **cutoff** fill (§8.3) and the
+single-segment strip (§7.6) consume its output verbatim. The **[V-ADJ] round-over
+fill does not**: it re-reads each ring-edge chain's samples off the *same* profile
+materialised at a finer (power-of-two) resolution, by chord fraction — the boundary
+resample of **§8.2.2.1.1**. So an implementor working from §8.6 alone will place
+the strip cross-sections correctly and still emit the [V-ADJ] cap's rim in the
+wrong bucket at `segments = 2` (skewed cells) and at every non-power-of-two
+`segments` (all cells). Read §8.2.2.1.1 before emitting a [V-ADJ] boundary vertex;
+the raw chain here is what feeds the fill's *coarse control net*, not what it
+writes out.
 
 **Reduction to the §8.3.6 default.** At `profile = 0.5` the exponent snaps to
 `r = 2`, the circle shortcut fires, and the chain is `(sin θ_k, cos θ_k)` at
@@ -6853,7 +6967,14 @@ is exact and local: `ARC` keeps `(0, -0.24495, 1.24495)` only as its profile's
 *control* corner and emits a single **pulled-in** bulge sample at `(0, 0.05673,
 0.94327)` (a fraction `√2 − 1` off the chord toward that corner, §8.9.5), adding
 no ring vertex at the corner; `PATCH` promotes the corner itself to the ring
-boundvert `B_2` and emits two **un-pulled** flat samples flanking it. Feeding
+boundvert `B_2` and emits two **un-pulled** flat samples flanking it.
+*(Both quoted sample values are exact **as emitted** here only because this
+fixture's chains are `segments = 2` **symmetric** cells — the arc's legs
+`|midpoint − B_1| = |midpoint − B_3| = 0.892` — so the §8.2.2.1.1 boundary resample
+is the identity on them. In general the raw profile point is the fill's **coarse
+control point** and the emitted rim vertex is its §8.2.2.1.1 chord-fraction
+resample; on a skewed cell, or at any non-power-of-two `segments`, the two differ.
+See §8.9.5.1.)* Feeding
 either enlarged ring through the §8.5.5.5 general grid (§8.9.5) yields the `+1`
 (ARC) / `+2` (PATCH) boundvert deltas of §8.9.6 and the distinct `V/E/F` totals
 the §9 A/B compare reads from the oracle.
@@ -7128,7 +7249,11 @@ s_1 = mid  = ( 0.00000,  0.00000, 0.72856)   interior bulge sample (pulled in, �
 s_2 = B_3  = ( 0.46338, -0.19194, 0.45712)   arc end, trailing edge A–R1
 ```
 
-with `s_1` the single interior sample. Five legs, odd, so the middle leg `A–R6`
+with `s_1` the single interior sample. (`s_1` is quoted as *emitted* — this
+three-edge fan's arc cell is **symmetric** (`|midpoint − B_1| = |midpoint − B_3| =
+0.92676`), so at `segments = 2` the §8.2.2.1.1 boundary resample is the identity and
+the emitted bulge coincides with the raw 45° arc point. Skew that cell — or move off
+`segments ∈ {2, 4, 8, …}` — and they part company; see §8.9.5.1.) Five legs, odd, so the middle leg `A–R6`
 pins `s_1`; the assignment is `A–R4→0, A–R5→0, A–R6→1, A–R7→2, A–R8→2`. The six
 reflex faces rebuild as (`T3`, `T1` the reflex-side terminal boundverts of `A–R3`,
 `A–R1`):
@@ -7189,7 +7314,10 @@ crosses.
 **Implementability.** The even-`segments` multi-face `ARC` closure needs no new
 fill primitive beyond the arc profile the single-face `ARC` path already builds
 (§8.9.5): (1) build the arc's `segments + 1` sample vertices `s_0 … s_segments`
-with `s_0 = B_1`, `s_segments = B_3` (§8.9.2 reposition, §8.9.5 bulge sampling);
+with `s_0 = B_1`, `s_segments = B_3` (§8.9.2 reposition, §8.9.5 bulge sampling —
+and note that the *emitted* interior samples are the §8.2.2.1.1 chord-fraction
+resample of those raw arc points, §8.9.5.1, which is the identity here only because
+this driver's arc cell is symmetric and `segments` is 2 or a power of two);
 (2) assign each absorbed leg its index by the §8.9.2 first-half / middle / second-
 half rule; then (3) walk the reflex faces in disk order and rebuild each
 `[apex, R_k, R_{k+1}]` as `[s_j … s_i, R_k, R_{k+1}]` over the inclusive sample run
@@ -7208,12 +7336,16 @@ beveled edge, that cross-section cell is **skewed** — its two legs have unequa
 length — and at `segments = 2` its single interior sample is **not** the naive 45°
 cell point. It is the [V-ADJ] boundary resample of **§8.2.2.1.1**: build the
 cross-section at the doubled (4-segment) resolution and read the sample back off
-that finer polyline at the 2-segment *chord* fraction of the 45° point. The naive
-45° placement is exact for every *symmetric* (equal-offset) cross-section — the
-interior sector edges `A–R2 …`, and every non-miter strip — but off by ~0.0005
-world-units (≈50 quanta) on the skewed arc-flanking pair, which is precisely the
-residual that had held row **B2** below full parity. Apply §8.2.2.1.1's resample
-unconditionally at `segments = 2`; it is the identity on the symmetric cells.
+that finer polyline at the 2-segment *chord* fraction of the 45° point. **At
+`segments = 2`** the naive 45° placement is exact for every *symmetric*
+(equal-offset) cross-section — the interior sector edges `A–R2 …`, and every
+non-miter strip — but off by ~0.0005 world-units (≈50 quanta) on the skewed
+arc-flanking pair, which is precisely the residual that had held row **B2** below
+full parity. Apply §8.2.2.1.1's resample unconditionally; at `segments = 2` it is
+the identity on the symmetric cells. (That "symmetric ⇒ exact" exemption is a
+`segments = 2` fact only — at non-power-of-two `segments` the symmetric chains move
+too, §8.9.5.2. Running the resample unconditionally is correct at every count; a
+skew *test* is not.)
 
 > **Odd `segments`.** The rule above is pinned and oracle-verified for **even**
 > `segments` (2 and 4). Odd `segments` (`3, 5, …`) is the same run-tiling rebuild
@@ -7461,8 +7593,9 @@ P(u, v) = (midpoint − B_1)·u + (midpoint − B_3)·v + (B_1 + B_3 − midpoin
 
 so `(1,1)` recovers the stored midpoint and `(0,0)` the inner corner. The circular
 profile places the sample *halfway around the arc* at the 45° circle point
-`(u, v) = (1/√2, 1/√2)`. At `segments = 2` that single interior sample **is** the
-visible bulge vertex, and `P(1/√2, 1/√2)` reduces to
+`(u, v) = (1/√2, 1/√2)`. At `segments = 2` that single interior sample is the
+chain's lone **raw** profile point — the coarse `(i, 0, 1)` control point the fill
+consumes — and `P(1/√2, 1/√2)` reduces to
 
 ```text
 bulge_mid = (2 − √2)·½(B_1 + B_3) + (√2 − 1)·midpoint
@@ -7473,6 +7606,18 @@ bulge_mid = (2 − √2)·½(B_1 + B_3) + (√2 − 1)·midpoint
 stored corner, not coincident with it. (Geometrically, the corner sits a full
 radius·√2 out along the bisector while the inscribed arc only reaches one radius;
 the `√2 − 1` factor is that sagitta deficit.)
+
+> **Raw ≠ emitted.** `bulge_mid` is the **raw** control point, *not* automatically
+> the rim vertex the fill writes out. The [V-ADJ] fill emits every ring-edge chain —
+> the arc included — through the §8.2.2.1.1 chord-fraction boundary resample. That
+> resample is the identity on the arc *only* when the arc cell is symmetric
+> (`|midpoint − B_1| = |midpoint − B_3|`) **and** `segments = 2` (or a power of two
+> `≥ 4`, where no resample runs at all). Every worked value in this subsection is on
+> a symmetric arc cell at `segments = 2`, so raw and emitted coincide and the
+> distinction is invisible here — it is *not* invisible on an asymmetric
+> (absorbed-leg) reflex fan, where they differ by ≈803 quanta (§8.9.5.1), nor at odd
+> `segments` (§8.9.5.1's `segments = 3` trace). Feed the centre raw; emit the rim
+> resampled (§8.9.5.3).
 
 *Worked check (the non-reflex cube corner).* Bevel the three edges at a cube corner
 (`offset = 0.25`, `segments = 2`, `miter_inner = ARC`, `spread = 0.3`). Take the
@@ -7651,9 +7796,10 @@ against `vmesh_method = ADJ` (the default) only.
 
 ###### 8.9.5.1 Segments-general outer-miter arc sampling
 
-The seg = 2 form above emits a **single** interior bulge sample at the 45° circle
-point. At larger `segments` the outer `ARC` miter's reflex sector is a chain of
-`segments + 1` samples `s_0 … s_segments` along the *same* inscribed circular
+The seg = 2 form above builds a **single** interior bulge sample at the 45° circle
+point (its *raw* value — see the raw-vs-emitted split at the end of this
+subsection). At larger `segments` the outer `ARC` miter's reflex sector is a chain
+of `segments + 1` samples `s_0 … s_segments` along the *same* inscribed circular
 profile, and this is the direct generalisation of the one-bulge case — no new
 profile, only more samples on it. The sampling is fully determined by the §8.9.5
 unit-square map:
@@ -7682,20 +7828,69 @@ unit-square map:
   seg = 2 interior sample (`k = 1`, θ = 45°) reduces to the §8.9.5 bulge
   `(2 − √2)·½(B_1 + B_3) + (√2 − 1)·midpoint`. So this rule *is* §8.9.5's bulge,
   generalised.
+
+  > **Angle-convention warning — `P(θ)` here runs *opposite* to `S(θ)` in
+  > §8.2.2.1.1.** This subsection's shorthand `P(θ)` means `P(cos θ, sin θ)`, with
+  > `θ` measured from the `u`-axis, so it **decreases** from `90°` at the chain's
+  > start `s_0 = B_1` to `0°` at its end `s_segments = B_3`. §8.2.2.1.1's `S(θ)`
+  > means `cell(sin θ, cos θ)`, which **increases** from `0°` at that chain's `start`
+  > to `90°` at its `end`. The two are related by `P(θ) = S(90° − θ)`. Walking the
+  > arc polyline from `B_1` therefore visits **descending** angles —
+  > `[B_1, P(67.5°), P(45°), P(22.5°), B_3]` at four segments, **not** ascending.
+  > Building the polyline in ascending order produces a zig-zag whose chord
+  > fractions are meaningless; every chord number below is computed in the
+  > descending (from-`B_1`) order.
 - **Mirror symmetry.** Samples come in mirror pairs `s_k`, `s_{segments − k}`
   reflected across the reflex sector's bisector (the `u ↔ v` swap that exchanges the
   two flanking edges). For **even** `segments` the central sample
   `s_{segments/2}` sits *on* the bisector at the 45° bulge; for **odd** `segments`
   the two central samples straddle it and **no** sample lands on the bulge — the
   parity §8.9.2.3 leans on.
-- **Power-of-two exactness vs Tier-2 resample.** For `segments ∈ {2, 4, 8, …}` the
-  samples land **exactly** on the mapped arc as above — a power-of-two count is
-  reached by pure doubling (§8.5.5.1), which never resamples. For a non-power-of-two
-  count (`3, 5, …`) the [V-ADJ] boundary is reached by doubling to the next power of
-  two and **resampling** (§8.5.5.2), which pulls the interior samples a fraction
-  *off* the raw arc toward the chord. So at those counts the exact interior
-  positions are **Tier-2** (§8.5.5.7), not the raw `P(cos θ_k, sin θ_k)` — a
-  correct fill may round them differently.
+- **The emitted samples are the chord-fraction resample, not the raw arc points —
+  and this bites at `segments = 2` too.** The arc chain is a ring-edge chain of
+  the [V-ADJ] cap like any other, so it goes through the §8.2.2.1.1 boundary
+  resample **unconditionally**: the fill materialises the profile at
+  `N = next power of two ≥ max(4, segments)` and reads each target sample back off
+  *that* polyline **by chord fraction**. §8.2.2.1.1's two-part gate then decides
+  what actually moves, and it splits the arc into three regimes — only the **first**
+  of which emits raw samples:
+
+  - `segments ∈ {4, 8, 16, …}` — `N = segments`, **no down-resample runs at all**,
+    and the emitted samples **are** the raw `P(cos θ_k, sin θ_k)`. (This is the only
+    unconditionally-raw regime, and it is why the `segments = 4` worked values below
+    match the raw formula exactly.)
+  - `segments = 2` — the general fill *always* doubles `2 → 4` and resamples back
+    (§8.5.5.5(d)), so the bulge is emitted at the chord fraction. Here — and **only**
+    here — **cell symmetry** is the whole of gate part (ii): the emitted bulge
+    coincides with the raw 45° point **iff** `|midpoint − B_1| = |midpoint − B_3|`,
+    which is exactly what a *congruent* reflex fan gives — hence every symmetric-fan
+    worked value (§8.9.5, §8.9.2.2) showing no displacement. On an **asymmetric**
+    reflex fan (an absorbed-leg fan, whose two arc ends sit at wildly different
+    distances from the stored midpoint) the displacement is large: see the worked
+    absorbed-leg trace below.
+  - **non-power-of-two (`3, 5, 6, 7, …`) — the samples move *whatever* the cell
+    looks like.** `segments` never divides a power of two here, so the raw interior
+    samples are not even vertices of the `N`-segment source polyline; the resample
+    displaces them on a **symmetric** cell just as surely as on a skewed one. The
+    `segments = 3` congruent three-edge fan below is exactly that case — a symmetric
+    arc cell (`|midpoint − B_1| = |midpoint − B_3| = 0.92676`) whose emitted samples
+    still sit ≈1900 quanta off the raw ones. **Do not gate this regime on skew.**
+    (The one sample symmetry does pin is the *on-bisector central* one at even
+    `segments` with `segments | N` — e.g. `k = 3` of `segments = 6` — which is fixed
+    by mirror symmetry; every off-centre sample still moves.)
+
+  The resample is **deterministic and strictly pinnable** in all three regimes —
+  it is a fixed chord-length reparametrisation of a fixed polyline, with no free
+  choice in it. (This is *not* the fill's **interior**-grid resample, which
+  genuinely is Tier-2 — §8.5.5.7 separates the two. The earlier framing of the
+  odd-`segments` arc samples as a "Tier-2 rounding a correct fill may do
+  differently" was too weak: the boundary is pinned, and the seg = 3 samples below
+  are reproduced exactly by the §8.2.2.1.1 rule.)
+
+  Crucially, the resample governs only what is **emitted**. The coarse
+  `(i, 0, 1)` control point the extraordinary-centre stencil consumes stays the
+  **raw** 45° arc sample (§8.5.5.5(d) / §8.9.5.3) — the arc chain feeds the
+  centre raw and the rim resampled, exactly like the flank chains.
 
 **Oracle-verified worked values** (`octagonal_bipyramid`, three beveled apex edges,
 `offset = 0.2`, `midpoint = (−0.19194, −0.19194, 1.11243)`, `B_1 = (−0.19194,
@@ -7707,12 +7902,69 @@ vertex read-back:
   (the on-bisector bulge — **identical** to the seg = 2 bulge, confirming the 45°
   sample is segment-count-independent), `s_3 = (0.21260, −0.14205, 0.65802)` (the
   mirror of `s_1`). All three match the oracle to five digits.
-- **`segments = 3`** (non-power-of-two — Tier-2): the *raw* arc would place
-  `s_1 = P(cos 60°, sin 60°) = (−0.10415, 0.13572, 0.69698)`; the resampled oracle lands
-  `s_1 = (−0.09167, 0.13719, 0.68304)` (`s_2` its mirror `(0.13719, −0.09167,
-  0.68304)`), a total displacement of ≈ 0.019 toward the chord — a legitimate Tier-2 rounding
-  (§8.5.5.7). The two ends `B_1`, `B_3` are the seg-independent reposition values,
-  identical across `segments` (§8.9.2.3).
+- **`segments = 3`** (non-power-of-two — **the symmetric-cell counter-example**):
+  this fan's arc cell is **symmetric** (`|midpoint − B_1| = |midpoint − B_3| =
+  0.92676`), and the samples move anyway. The *raw* arc would place
+  `s_1 = P(cos 60°, sin 60°) = (−0.10415, 0.13572, 0.69698)`; the resampled oracle
+  lands `s_1 = (−0.09167, 0.13719, 0.68304)` (`s_2` its mirror `(0.13719, −0.09167,
+  0.68304)`), a displacement of ≈ 0.019 world-units — **≈1900 quanta**, ~240× the
+  §8.5.5.7 Tier-2 band. That displacement is the §8.2.2.1.1 chord-fraction resample
+  read off the **4**-segment polyline (`N = next pow2 ≥ max(4, 3) = 4`, *not* six),
+  it is **reproducible exactly** — not a free rounding — and it is the standing
+  refutation of any "symmetric cells are exact" or "skew gates the resample" rule at
+  non-power-of-two `segments`.
+
+**Oracle-verified worked trace — the *asymmetric* (absorbed-leg) reflex fan at
+`segments = 2`, where the arc resample is load-bearing.** Same fixture, but the
+three beveled apex edges are `{0,1}`, `{0,3}`, `{0,4}` (leg `{0,2}` unbeveled and
+absorbed into the convex sector; the 225° reflex sector absorbs legs 5–8), so the
+arc's two ends sit at very different distances from the stored midpoint:
+
+```text
+B_1      = (-0.36871,  0.24371,  0.42679)      (arc end on the {0,4} flank)
+B_3      = ( 0.16161, -0.08839,  0.69823)      (arc end on the {0,1} flank)
+midpoint = (-0.03661, -0.08839,  0.89645)      (the sector's un-mitered meet-point)
+
+cell legs:  |midpoint − B_1| = 0.664     |midpoint − B_3| = 0.280     (grossly skewed)
+```
+
+The raw 45° bulge — the value a "the arc is never resampled" reading emits — is
+
+```text
+   P(45°) = (-0.07582,  0.00888,  0.70083)          ← WRONG as an emitted vertex
+```
+
+Its chord fraction along `[B_1, P(45°), B_3]` is `f = 0.6443` (not `0.5` — the
+skew). The 4-segment arc polyline, walked **from `B_1` in descending angle** (the
+convention warning above — `P(90°) = B_1`, `P(0°) = B_3`), is
+
+```text
+   Q_0 = B_1        Q_1 = P(67.5°)    Q_2 = P(45°)    Q_3 = P(22.5°)    Q_4 = B_3
+```
+
+with normalised chord fractions `g = (0, 0.3416, 0.6334, 0.8485, 1)` — decreasing
+chord lengths, as they must be when walking from the long-leg (`B_1`) end toward the
+short-leg (`B_3`) one. `f = 0.6443` falls in the span `[Q_2, Q_3] = [P(45°),
+P(22.5°)]` at sub-fraction `0.0506`, and the resample yields
+
+```text
+   s_1 = (-0.06892,  0.00524,  0.70273)             ← the oracle's emitted vertex
+```
+
+The raw bulge misses it by `0.00803` world-units — **≈ 803 position quanta**, ≈100×
+the ≤8-quantum §8.5.5.7 Tier-2 band, so it is a hard A/B failure, not a rounding. The same
+driver's `segments = 3` arc samples fall out of the identical rule
+(`s_1 = (−0.17137, 0.07719, 0.63148)`, `s_2 = (0.02278, −0.04320, 0.72796)`,
+against raw values `(−0.17610, 0.07766, 0.63506)` / `(0.01801, −0.04390, 0.73442)`).
+Meanwhile the **raw** bulge `P(45°)` is still exactly what the cap centre consumes
+as its coarse `(i, 0, 1)` control point (§8.9.5.3) — the two roles must not be
+conflated. Both facts are pinned oracle-side by
+`adj_cap_rim_mids_are_chord_fraction_resamples_including_the_arc_chain` and
+`adj_cap_apex_is_the_extraordinary_centre_of_the_raw_coarse_mids`
+(`bevel_adj_boundary_resample.rs`).
+
+The two ends `B_1`, `B_3` are the seg-independent reposition values,
+identical across `segments` (§8.9.2.3).
 
 ###### 8.9.5.2 Flanking cross-section chains at general `segments`
 
@@ -7725,17 +7977,59 @@ cell is **skewed** (its two legs have unequal length), so its interior sample is
 §8.2.2.1.1 chord-fraction resample of the doubled profile, *not* the naive 45° cell
 point (the ~50-quanta B2 residual).
 
-This generalises with no new mechanism: at general `segments` each flanking cross-section
-carries `segments − 1` interior samples, and **each** is read off the doubled
-(`2·segments`-segment) profile polyline at that sample's chord fraction of the
-even-arc-length parametrisation — the §8.2.2.1.1 resample applied once per interior
-index rather than once total. The non-flanking (interior-sector) beveled edges — e.g.
-the middle `A–R2` of a three-edge fan — are **symmetric** equal-offset cells where
-the resample is the identity and the plain even-arc-length samples are already exact.
-Apply the §8.2.2.1.1 resample unconditionally on the two flanking edges at every
-`segments`; it perturbs only the skewed pair and is the identity everywhere else.
+This generalises with no new mechanism: at general `segments` each flanking
+cross-section carries `segments − 1` interior samples, and **each** is read off the
+source polyline — the profile materialised at `N = next power of two ≥
+max(4, segments)`, **not** at `2·segments` — at that sample's chord fraction of the
+even-arc-length parametrisation. It is the §8.2.2.1.1 resample applied once per
+interior index rather than once total. (At `segments = 3` the source is the
+**4**-segment profile, not a 6-segment one; at `segments = 5, 6, 7` it is the
+8-segment profile; at `segments ∈ {4, 8, …}` there is no source-vs-target gap and no
+resample at all.)
+
+The non-flanking (interior-sector) beveled edges — e.g. the middle `A–R2` of a
+three-edge fan — are **symmetric** equal-offset cells. That buys them exactness
+**only where symmetry is the gate**: at `segments = 2` (and, vacuously, at the
+power-of-two counts where nothing resamples). At `segments = 3, 5, 6, 7, …` their
+interior samples are resampled and displaced just like everyone else's — symmetry
+does not exempt a chain from part (i) of the gate (§8.2.2.1.1).
+
+> **Apply the resample to *every* ring-edge chain of the cap — including the reflex
+> `ARC` chain — and never gate it on chain *kind* or on skew alone.** The fill does
+> not know or care what kind of chain a ring edge carries: it materialises each
+> chain's own profile at the source resolution `N` and reads the target samples back
+> by chord fraction (§8.2.2.1.1). Two failure modes, both real:
+>
+> - **Gating on chain kind.** Treating the arc (or a patch chord) as "internal,
+>   therefore never resampled" is a bug: the arc cell of an **asymmetric**
+>   (absorbed-leg) reflex fan is the most skewed cell in the whole cap (legs `0.664`
+>   vs `0.280` on the §8.9.5.1 worked driver), and skipping its resample misplaces the
+>   emitted bulge by ≈803 position quanta — far more than the ≈50-quanta flanking
+>   cross-section residual this subsection was originally written about. It is
+>   invisible on a *congruent* seg-2 reflex fan, whose arc cell is symmetric and
+>   therefore resamples to the identity — which is exactly why the symmetric worked
+>   examples never caught it.
+> - **Gating on skew.** Skipping the resample for symmetric cells is correct **only
+>   at `segments = 2`**. At any non-power-of-two `segments` a symmetric cell's interior
+>   samples move too — §8.9.5.1's `segments = 3` congruent-fan arc (symmetric legs,
+>   ≈1900 quanta of displacement) is the counter-example. A skew-gated implementation
+>   reproduces every seg-2 driver and then fails the entire odd-`segments` family.
+
+Applied unconditionally — at every `segments`, on every ring chain — the resample
+returns each sample unchanged wherever the two-part gate says it should, and moves it
+wherever the gate says it must. So it is always safe to run, and it needs neither a
+chain-kind test nor a skew test: **just always run it.**
 
 ###### 8.9.5.3 The outer-miter cap as the general valence-`(s+1)` grid
+
+> **Notation — `s` means two different things in this guide; here it is the *sector*
+> count.** In this subsection `s` is the number of **sectors** of the *un-mitered*
+> junction (= its beveled-edge count), and the outer-`ARC` cap's **ring valence** is
+> `s + 1`. §8.5.5.5(e) uses `s` for the **ring valence itself**. So "the valence-`s`
+> grid of §8.5.5.5" is instantiated here at valence `s + 1`, and every degree /
+> face-count statement below is in terms of the **ring valence `s + 1`**, never `s`.
+> The three-beveled-edge driver worked at the end has `s = 3` sectors and a
+> **valence-4** ring.
 
 The pieces combine into one fill, not a family of special cases. The outer `ARC`
 miter presents the junction with an **`(s + 1)`-boundvert ring**: the `s − 1`
@@ -7765,16 +8059,26 @@ emitted resampled chain samples.** When the even-`segments` weld computes its sh
 apex (§8.5.5.5(b)/(c)), the mid-chain samples it consumes are the coarse `(i, 0, 1)`
 control points of each ring edge — the sector's single **raw** profile point at the
 coarse `segments = 2` resolution (§8.5.5.5(d)). Each ring edge supplies its *own*
-profile's raw mid: the reflex **arc** ring edge (`B_1 → B_3`) contributes the
-**miter-spacing** arc profile point (§8.9.5.1 at its coarse `k = 1`), and each
-**flank** ring edge contributes the **default-spacing** cross-section profile point
-(§8.9.5.2 / §8.6 at coarse `k = 1`). These are the *pre-resample* mids. The
-§8.2.2.1.1 chord-fraction resample that skews the two arc-flanking cross-sections
-(§8.9.5.2) touches only the **emitted** boundary chains and runs strictly *after*
-the centre is fixed (§8.5.5.5(d)); its resampled mids must **never** feed the centre
-stencil. Substituting the emitted resampled mids for the raw coarse mids is the
-diagnosed multiface-reflex apex bug — a coarse-net input error, not a Tier-2 free
-choice (§8.5.5.7).
+profile's raw mid: the reflex **arc** ring edge (`B_1 → B_3`) contributes the raw
+45° arc profile point (§8.9.5.1 at its coarse `k = 1`), and each **flank** ring edge
+contributes the cross-section profile point (§8.9.5.2 / §8.6 at coarse `k = 1`).
+These are the *pre-resample* mids. The §8.2.2.1.1 chord-fraction resample touches
+only the **emitted** boundary chains and runs strictly *after* the centre is fixed
+(§8.5.5.5(d)); its resampled mids must **never** feed the centre stencil.
+Substituting the emitted resampled mids for the raw coarse mids displaces the apex
+(≈102 quanta on the absorbed-leg driver) — a coarse-net input error, not a Tier-2
+free choice (§8.5.5.7).
+
+> **The mirror-image error is the one that bites hardest here.** The resample is
+> emitted-boundary-only, but it is emitted-boundary-**universal**: it applies to the
+> reflex arc chain exactly as it does to the flank cross-sections (§8.9.5.2). So the
+> arc's raw 45° bulge is *both* the coarse `(i, 0, 1)` control point that feeds this
+> centre stencil *and* the value that must **not** be emitted as the rim vertex —
+> the emitted bulge is its chord-fraction resample. On an absorbed-leg (asymmetric)
+> fan the two differ by ≈803 quanta (§8.9.5.1), so an implementation that reuses the
+> emitted arc sample as the coarse mid, *or* emits the coarse mid as the rim vertex,
+> fails — in opposite places. Feed the centre raw; emit the rim resampled; do both
+> for every ring chain.
 
 *Worked centre stencil — the input, not a free kernel, sets the apex.* For the
 valence-4 outer-miter cap (`s = 3` sectors + one reflex arc split →
@@ -7790,15 +8094,72 @@ the fullness seed fold into the `mean_b` and `v` coefficients):
 where `mean_mid` is the mean of the four ring chains' **raw coarse mids**, `mean_b`
 the mean of the four boundverts, and `v` the original corner (the three coefficients
 sum to 1). The `mean_mid` coefficient is exactly `0.5`, so half of any mid-selection
-error passes straight to the apex. On the multiface-reflex absorbed-leg driver a
-faithful transcription — fed even loopmesh's own boundverts and coarse mids, which
-themselves sit ≤13 quanta off — lands the apex within ≲20 position buckets of the
-oracle `(−0.06892, 0.00524, 0.70273)`. loopmesh's buggy apex
-`(−0.07582, 0.00888, 0.70083)` misses by ≈690 buckets on the dominant axis: far beyond the ≲20-quantum
-transcription residual and far beyond any Tier-2 licence (§8.5.5.7), and exactly the
-signature of feeding the §8.2.2.1.1-resampled *emitted* mids into `mean_mid` in
-place of the raw coarse mids. The fix is **input selection** — supply the raw coarse
-control-net mids — not a different interior kernel.
+error passes straight to the apex. On the multiface-reflex **absorbed-leg** driver
+(apex edges `{0,1}`, `{0,3}`, `{0,4}`; ring `s + 1 = 4`) the full stencil, fed the
+four raw coarse mids, reproduces the oracle apex
+
+```text
+   apex = (-0.03309,  0.12983,  0.73551)
+```
+
+to f32 precision — so this apex is **strictly pinnable**, not a Tier-2 free centre.
+Feeding it the §8.2.2.1.1-resampled *emitted* mids instead lands
+`(−0.03228, 0.12925, 0.73572)`, ≈102 quanta out: small, but an order of magnitude
+past the ≤8-quantum §8.5.5.7 Tier-2 interior band, and pure input-selection
+infidelity. The fix is
+**input selection** — supply the raw coarse control-net mids — not a different
+interior kernel. (Pinned by
+`adj_cap_apex_is_the_extraordinary_centre_of_the_raw_coarse_mids` in
+`bevel_adj_boundary_resample.rs`, which also asserts the emitted-mid variant misses,
+so the distinction stays falsifiable.)
+
+**The cap, drawn.** At `segments = 2` (even) the valence-4 outer-`ARC` cap of the
+three-beveled-edge driver is exactly nine vertices and four quads — and the whole of
+this cycle's confusion is one vertex away from another in it:
+
+```text
+  outer-miter cap: s = 3 sectors  →  ring valence s + 1 = 4      (segments = 2, even)
+
+        B_1 ○──────────● m_arc ──────────○ B_3    ring edge  B_1→B_3 : the reflex ARC chain
+            │          ·                 │        (m_arc EMITTED = §8.2.2.1.1
+            │   quad   ·      quad       │         resample of the RAW 45° bulge;
+            │          ·                 │         the RAW bulge is what the centre
+   m_A3     ●· · · · · ◆ · · · · · · · · ●   m_A1  stencil eats — never the emitted one)
+            │        APEX                │
+            │   quad   ·      quad       │         ○  boundvert  (4: B_1, B_3, M_12, M_23)
+            │          ·                 │         ●  rim mid    (4: DEGREE 3 — boundary)
+       M_23 ○──────────● m_A2 ───────────○ M_12    ◆  APEX       (1: DEGREE 4 = s + 1 — interior)
+
+   ring edges:  B_1→B_3  reflex ARC        (mid m_arc)
+                B_3→M_12  A–R1 cross-section (mid m_A1)     ── the three flank chains,
+                M_12→M_23 A–R2 cross-section (mid m_A2)        each an ordinary §8.2.2.1
+                M_23→B_1  A–R3 cross-section (mid m_A3)        strip profile
+
+   4 quads, each  [boundvert, mid, APEX, mid] — they fan to the APEX, so
+   deg(APEX) = 4 = the ring valence (s + 1);  deg(each rim mid) = 3.
+```
+
+At odd `segments` the `◆` is replaced by the central `(s + 1)`-gon of §8.5.5.5(e)
+(a **quad** at this valence), and each ring edge carries `segments − 1` rim mids
+instead of one — but the raw/emitted split and the degrees are unchanged.
+
+> **Do not confuse the apex with the arc rim vertex.** The topology above is shared by
+> every valence-4 outer-miter cap, so read the note against the **absorbed-leg** driver
+> of §8.9.5.1 (same ring valence, same nine-vertex cap, only the ring's flank chains are
+> `A–R1`, `A–R3`, `A–R4` there instead of `A–R1`, `A–R2`, `A–R3`). On *that* driver the
+> cap's four ring-edge rim mids and its single apex all sit within a tenth of a unit of
+> one another, and the *rim* vertex on the reflex arc — oracle `(−0.06892, 0.00524,
+> 0.70273)`, raw-arc value `(−0.07582, 0.00888, 0.70083)` — is a **degree-3 boundary**
+> vertex, while the apex `(−0.03309, 0.12983, 0.73551)` is the **degree-4 interior**
+> one (four cap quads fan to it). The ≈803-quantum residual that the absorbed-leg driver
+> is notorious for lives on the *rim* vertex (the missing arc resample, §8.9.5.1), not on
+> the apex. (The three-beveled-edge driver drawn above has a **symmetric** arc cell, so
+> at `segments = 2` its `m_arc` is emitted raw and carries no residual at all — its apex
+> is the `(0.14539, 0.14539, 0.66793)` of the worked cap below. The two drivers' numbers
+> are not interchangeable; only their topology is.) **Identify the apex by its degree,
+> which is the ring valence `s + 1` (= 4 here), *not* `s`** — the sector count `s` (= 3)
+> is the degree of a *rim mid*, so "degree `s`" points at exactly the vertex this note
+> exists to distinguish the apex from. Never identify it by proximity.
 
 **Oracle-verified worked cap** (`octagonal_bipyramid`, three beveled apex edges,
 `offset = 0.2`, `miter_outer = ARC`, fresh `bms_bevel` face→vertex read-back). The
