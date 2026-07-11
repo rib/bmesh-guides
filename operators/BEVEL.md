@@ -6173,8 +6173,10 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   to the §8.3.6 circular default. The profile-consuming [V-ADJ] relaxation grid
   that turns the sampled chain into faces is now documented through the general
   non-symmetric corner (§8.5.5.5) and every profile-grid variant (§8.5.5.5(f) —
-  the curved exponent, square, square-in and pipe); what remains is its loopmesh
-  *implementation*, plus one documented facet of the square grid (its arc- and
+  the curved exponent, square, square-in and pipe). The **curved-exponent
+  tri-corner cap** ((f.2), worked in §8.5.5.8) has since been implemented and is
+  strictly A/B-pinned to BMesh; what remains is the loopmesh *implementation* of
+  the other variants, plus one documented facet of the square grid (its arc- and
   patch-sector centreline seeds, (f.5)).
 - **Miters (`miter_outer`, `miter_inner`, `spread`).** The corner treatment
   where beveled edges meet at reflex / non-reflex angles: `SHARP` / `PATCH` /
@@ -7098,6 +7100,14 @@ Four subtleties, all easy to get backwards:
   is (f.4)'s chain layout. An implementation that codes step 3 as "build the octant
   grid" silently builds a *smooth* cap at `r = 1e4` — a different object from three
   flat squares, and one whose numerics are dubious besides (see (f.2)'s snap).
+- **…but the flat chamfer is not one of the exceptions.** `r == 1.0` is *not* a
+  closed-form arm of step 3: it falls through to `otherwise` and builds the smooth
+  octant grid like any other curved exponent, merely with a degenerate target
+  surface (the plane `u_x + u_y + u_z = 1`). Only the two *square* sentinels leave
+  the grid. This is A/B-verified against BMesh at the cube corner — the
+  `flat_chamfer` arms of §8.5.5.8 — so resist the symmetry argument that a flat
+  profile "obviously" deserves a planar closed form here the way it does in the
+  general ring's `fullness` law (F2, (f.3)).
 - **Square-in routes *through* the tri-corner branch, and what it builds is the
   weld, not a discarded grid.** The chain layout of (f.4) is what step 3 constructs
   for it (in octant coordinates, then affinely mapped to the corner like any other
@@ -7279,6 +7289,13 @@ at `segments ≥ 3` pre-scales by `1.4` too**. A circular implementation that ne
 noticed the pre-scale has been silently absorbing its interior error into the
 cube corner's Tier-2 band (§8.5.5.6 — the *general ring*'s band is §8.5.5.7); at a
 curved exponent the same omission is larger and no longer free.
+
+The whole rule — the two scales, the two thresholds, and the `segments ≤ 2` guard —
+is **A/B-verified against BMesh at the cube corner**, by the strict cross-backend
+arms listed at the end of §8.5.5.8 (the `profile = 0.7` family straddles the
+bulging band, `profile = 0.3` and `profile = 0.25` the near-linear one, and each
+family's `segments = 2` arm the guard). Code it as written; it is not a conjecture
+about what the oracle does.
 
 <a id="superellipsoid-snap"></a>
 
@@ -8221,11 +8238,51 @@ points, three closed-form mids, and one body-diagonal centre — hand-checkable 
 to end. Only once that reproduces should the `segments = 3` driver's stages 2–3 be
 attempted.
 
-Pinned by
-`bevel_edge_multisegment_adj_cube_corner_curved_profile_declines_segments_3` (the
-`segments = 3` driver above; currently `#[ignore]`d against the loopmesh decline it
-documents) and by the oracle-side property pin
-`adj_cap_curved_profile_cube_corner_lies_on_superellipsoid`.
+**Pinned, strictly and cross-backend.** This oracle is no longer a
+documentation-only prediction: the whole curved-exponent cube-corner cap is held
+to BMesh element-for-element by twelve passing arms in
+`bmesh-compat-tests/tests/op_bevel.rs`, three exponent bands × three segment
+counts plus the two even/odd contrasts —
+
+```text
+   bevel_edge_multisegment_adj_cube_corner_curved_profile_segments_{2,3,4}
+       profile = 0.7   (r = 3.886716 — the bulging band; the driver worked above)
+   bevel_edge_multisegment_adj_cube_corner_flattened_profile_segments_{2,3,4}
+       profile = 0.3   (r = 1.151433 — the near-linear band, PRESCALE = 1.0)
+   bevel_edge_multisegment_adj_cube_corner_flat_chamfer_profile_segments_{2,3,4}
+       profile = 0.25  (r = 1 exactly — the flat chamfer, still routed through the
+                        octant grid by (f.1) step 3's `otherwise` arm)
+```
+
+— plus the two oracle-side property pins in
+`bmesh-compat-tests/tests/bevel_adj_boundary_resample.rs`
+(`adj_cap_curved_profile_cube_corner_lies_on_superellipsoid`, the
+`u_x^r + u_y^r + u_z^r = 1` membership self-check named above, and
+`adj_cap_curved_profile_cube_corner_worked_oracle_segments_3`, which pins the
+`segments = 3` coordinate table itself).
+
+Two claims this suite **promotes from distilled-but-unverified to A/B-verified
+against BMesh at the cube corner**, and which an implementor may therefore now
+take as fact rather than as this guide's reading of the construction:
+
+- **The `PRESCALE` of (f.2) step 1 is real and its bands are right.** `1.4` above
+  `r = 1.5`, `0.6` below `r = 0.75`, `1.0` in between, and `1.0` unconditionally at
+  `segments ≤ 2`. The `profile = 0.7` arms exercise the bulging band, the
+  `profile = 0.3` and `profile = 0.25` arms the near-linear band, and each family's
+  `segments = 2` arm the guard; the interior ring of the `segments = 3` and
+  `segments = 4` arms is where a wrong scale shows up (it never shows up in the
+  apex — see [(f.2)'s pre-scale](#prescale)).
+- **The flat chamfer (`r == 1`) tri-corner is *not* a special-cased plane.** It
+  routes through the same unit-octant grid as any other smooth exponent, snapping
+  onto the degenerate "superellipsoid" `u_x + u_y + u_z = 1` — which is the plane
+  through the three boundverts, arrived at by the general construction rather than
+  by a closed form. (Contrast the general *ring*'s `fullness` law, whose F2 branch
+  does special-case `r == 1`; the tri-corner path never consults it — (f.3).) The
+  `flat_chamfer` arms are what fix this: an implementation that shortcuts `r == 1`
+  at a tri-corner to a closed-form planar fill lands the apex on the boundvert
+  centroid and is still free to place the *interior* verts wrong, because the
+  octant path places them by running the same subdivide-and-resample rounds every
+  smooth exponent runs and only then projecting radially onto the plane.
 
 ### 8.6 [S] Profile sampling — the general cross-section and sampler
 
