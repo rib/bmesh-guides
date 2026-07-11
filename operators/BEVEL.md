@@ -102,8 +102,8 @@ mesh, and the parity comparison ignores them (§9).
 | `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
 | `material` | int | Material index assigned to the new bevel faces; `>= 0` stamps that slot on every new face, `-1` means "inherit from an adjacent original face". | single-segment documented (§6.6) |
 | `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | documented (§8.8); realised at `segments = 1` on the landed junction meet-point |
-| `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented (§6.7.5.4): the miter's **fill chain is a corner run**, so it inherits the flag under the *unconditional* §6.7.1.1 AND (both of the reflex face's beveled-vertex-incident edges flagged), **not** under this parameter — it fires with the parameter off. Single-face reflex: fill flagged when both flanks are (case (3)). Multi-face reflex: **unflagged** absorbed legs partition the corner run and break the AND, fill inert (case (4)). The AND keys on the **boundvert split**, not on which miter split it — the **inner** miter behaves identically (case (6)). What this parameter *does* gate is the gap-bridging walk, which counts in beveled edges but steps in ring boundverts and so **can** desync at a split sector (case (5)) — and which **records nothing** for a junction with only one flagged edge (the termination clause, case (5)). |
-| `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented (§6.7.5.4): the miter's **fill chain is a corner run**, so it inherits the flag under the *unconditional* §6.7.1.1 AND (both of the reflex face's beveled-vertex-incident edges flagged), **not** under this parameter — it fires with the parameter off. Single-face reflex: fill flagged when both flanks are (case (3)). Multi-face reflex: **unflagged** absorbed legs partition the corner run and break the AND, fill inert (case (4)). The AND keys on the **boundvert split**, not on which miter split it — the **inner** miter behaves identically (case (6)). What this parameter *does* gate is the gap-bridging walk, which counts in beveled edges but steps in ring boundverts and so **can** desync at a split sector (case (5)) — and which **records nothing** for a junction with only one flagged edge (the termination clause, case (5)). |
+| `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented (§6.7.5.4): the miter's **fill chain is a corner run**, so it inherits the flag under the *unconditional* §6.7.1.1 AND (both of the reflex face's beveled-vertex-incident edges flagged), **not** under this parameter — it fires with the parameter off. Single-face reflex: fill flagged when both flanks are (case (3)). Multi-face reflex: **unflagged** absorbed legs partition the corner run and break the AND, fill inert (case (4)); **flagged** legs are first-class disk edges in both mechanisms and light the fill in patches (case (4b)). The AND keys on the **per-rebuilt-face corner run** — which a boundvert split is merely a *reason* for being non-empty — not on the miter kind: the **inner** miter behaves identically (case (6)). What this parameter *does* gate is the gap-bridging walk, which counts in beveled edges but steps in ring boundverts and so **can** desync at a split sector (case (5)) — and which **records nothing** for a junction with only one flagged edge (the termination clause, case (5)). |
+| `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented (§6.7.5.4): the miter's **fill chain is a corner run**, so it inherits the flag under the *unconditional* §6.7.1.1 AND (both of the reflex face's beveled-vertex-incident edges flagged), **not** under this parameter — it fires with the parameter off. Single-face reflex: fill flagged when both flanks are (case (3)). Multi-face reflex: **unflagged** absorbed legs partition the corner run and break the AND, fill inert (case (4)); **flagged** legs are first-class disk edges in both mechanisms and light the fill in patches (case (4b)). The AND keys on the **per-rebuilt-face corner run** — which a boundvert split is merely a *reason* for being non-empty — not on the miter kind: the **inner** miter behaves identically (case (6)). What this parameter *does* gate is the gap-bridging walk, which counts in beveled edges but steps in ring boundverts and so **can** desync at a split sector (case (5)) — and which **records nothing** for a junction with only one flagged edge (the termination clause, case (5)). |
 | `harden_normals` | bool | Adjust the custom split-normals of the loops around the bevel so the flat bevel faces read as a hard transition while the adjacent original faces keep their shading. A shading-only effect (no topology change). | ⏸ (§8) |
 | `face_strength_mode` | enum | Tag the new / affected / all faces with a "face strength" customdata value (`NONE` / `NEW` / `AFFECTED` / `ALL`), used downstream by the weighted-normal modifier. | ⏸ (§8) |
 | `miter_outer` | enum | At a junction where beveled edges meet at a **reflex** (convex outer) angle, how to shape the corner: `SHARP` (the default V-join), `PATCH` (a small flat fill), or `ARC` (a rounded fill). Only engages at a junction with `s ≥ 3` beveled edges and a reflex sector. | 🔬 (§8.9.2) |
@@ -1872,10 +1872,13 @@ rules treat them differently:
   `(B_(k−1), B_k)` (§6.7.4): at `segments = 1` the chain collapses to that one
   edge. At a **junction** end the chains lie on the **outermost ring** of the
   junction's vertex-mesh fill (the patch boundary), with a *new* fill face on their
-  inner side; at a **terminal** end (§8.3.0.1) there is no fill and the chain's
-  inner side is the **rebuilt original face that absorbs the terminal** — which is
-  why the same edge class is inert under mechanism (1)'s AND at a junction and
-  *subject* to it at a terminal (§6.7.1.1(a), §6.7.5.4). The fill's *interior* rings
+  inner side; at a **valence-3 terminal** end (§8.3.0.1) there is no fill at all and
+  the chain's inner side is the **rebuilt original face that absorbs the terminal** —
+  which is why the same edge class is inert under mechanism (1)'s AND at a junction and
+  *subject* to it at a valence-3 terminal (§6.7.1.1(a), §6.7.5.4). (At a terminal of
+  valence `≥ 4` a fan / poly fill face *does* appear (§8.3.0.1 / §8.3.0.2) and the
+  chain's inner side is that **new** face, not a rebuilt original — so the AND has no
+  rebuilt face to run on; that case is stated-but-unpinned, §6.7.5.5.) The fill's *interior* rings
   that close the corner (§8.5) are a third class that **never** receives a seam /
   sharp flag under any mechanism.
 
@@ -1962,12 +1965,27 @@ generalised:
    The common misreading, then, is that legs are invisible to mechanism (2)
    altogether. They are invisible only while **unflagged**. Flagging a leg
    restructures the junction's gaps — it can split one gap into two, or shorten one
-   — quite apart from whatever it does to mechanism (1)'s per-face AND. Every
-   fixture this guide pins leaves the legs unflagged, so the flagged-leg branch is
-   **un-pinned** (see the matrix note): an implementor who keeps the two tests
-   separate, and who resolves a flagged leg's span start per case (5)'s walk, gets a
-   **well-defined** answer, but this guide does not certify that answer against the
-   oracle.
+   — quite apart from whatever it does to mechanism (1)'s per-face AND.
+
+   **A flagged leg is a full participant in the walk, and the oracle now says so.**
+   Earlier drafts of this section left the flagged-leg branch un-certified: the two
+   separate tests gave a *well-defined* answer, but no fixture pinned it. It is
+   pinned now (§6.7.5.4 case (4b)), and the answer is the one the two tests predict,
+   with **no** extra clause:
+
+   - the leg **delimits** — it ends the run that reaches it, exactly as a flagged
+     beveled edge would;
+   - the leg **anchors** a span of its own, recorded at its **ring vertex** (defined
+     once in §6.7.5.4 case (4b): the outermost-ring vertex the leg re-points onto). The span
+     is then laid down from that vertex like any other, and it desynchronises under
+     case (5)'s criterion like any other.
+
+   The consequence worth internalising: at a junction whose *beveled* edges carry
+   only **one** flag, the walk's termination clause would normally abort and bridge
+   nothing (case (2)). Flag a **leg** as well and it no longer aborts — the leg is
+   the second flagged disk edge, and a bridge appears where the leg-blind reading
+   predicts none. That is the sharpest observable difference between the two
+   readings, and it is what §6.7.5.4 case (4b)'s arms pin.
 2. **Each bridged span is now the outermost-ring profile chain, all `segments`
    edges.** Where §6.7.4 flagged the *single* direct patch edge spanning each gap
    beveled edge, the multi-segment rule flags **every one of the `segments`
@@ -2014,8 +2032,9 @@ The **terminal far end** is fully distilled (below) and *is* implementable; the
 **miter crossing** is distilled to implementable depth for the single-face reflex
 **outer** miter (cases (1)–(3)), the **multi-face** reflex outer miter (case (4)) —
 the case where the reflex sector absorbs several unbeveled legs and the outer miter
-splits the sector's boundvert across the wide arc — and the **inner** miter (case
-(6)). The headline result, and the one an implementor most often gets wrong: **a
+splits the sector's boundvert across the wide arc — the **flagged absorbed leg**
+(case (4b), which lifts case (4) off its "legs are unflagged" assumption) — and the
+**inner** miter (case (6)). The headline result, and the one an implementor most often gets wrong: **a
 miter's fill chain is a corner run, so it inherits the seam / sharp bit under the
 unconditional §6.7.1.1 AND — not under `mark_seam` / `mark_sharp`.** At a
 single-face reflex sector that AND passes whenever both flanking beveled edges are
@@ -2066,22 +2085,64 @@ Read (5) and (6) together.
   unbeveled legs** (the beveled edge `E` is not incident to the absorbing face at
   all), so the correct statement is conditional:
 
-  > **The terminal's far-end cross-section chain is flagged iff both of the
-  > terminal's unbeveled legs are flagged.** It stays clean in every fixture this
-  > guide pins only because those legs are unflagged there — which is the *usual*
-  > case (a seam typically arrives along the beveled edge, not along the legs), but
-  > not a rule. `E`'s own flag can never reach the far-end chain, because `E` is not
-  > one of the absorbing face's two `v`-incident edges: the AND it is not part of
-  > cannot pass on its account.
+  > **At a valence-3 terminal, the far-end cross-section chain is flagged iff both of
+  > that terminal's two unbeveled legs are flagged** — and when it is, **all `segments`
+  > edges of it** are, not just one. It stays clean in the fixtures whose legs are
+  > unflagged — which is the *usual* case (a seam typically arrives along the beveled
+  > edge, not along the legs), but not a rule. `E`'s own flag can never reach the
+  > far-end chain, because `E` is not one of the absorbing face's two `v`-incident
+  > edges: the AND it is not part of cannot pass on its account.
+
+  **The valence-3 qualifier is load-bearing, not decorative.** The rule above is a
+  *derived* statement of §6.7.1.1(a′), and the derivation uses valence 3 twice: it is
+  what makes the far-end chain the corner run **of a rebuilt original face** (the
+  single absorbing face), and it is what makes "the terminal's unbeveled legs" a
+  **pair**, so that "both" names a two-input AND. At a terminal of valence `≥ 4`
+  neither step survives: there are `≥ 3` unbeveled legs, so "both legs" is undefined,
+  and per §8.3.0.2 the far-end chain bounds the **new fan / poly fill face** rather
+  than a rebuilt original — the corner-run AND has no rebuilt face to run on there.
+  The `≥ 4` case is therefore **stated but not pinned**; see the list at the end of
+  §6.7.5.5. Do not lift the "both legs" phrasing out of its valence-3 context.
 
   This is the faithful multi-segment lift of §6.7.3 and *is* implementable; what is
   **not** distilled is any hypothetical *bridging* that would carry a seam *across* a
   terminal from one side of the disk to another — that would be mechanism (2), and
-  mechanism (2) does not fire at a terminal. The flagged-leg branch of the rule above
-  is likewise **un-pinned** by any A/B arm (see the matrix note); it follows from the
-  same corner-run AND as cases (2)–(4) and is stated so an implementor who runs the
-  AND per rebuilt face — which is the only correct way to run it — is not surprised
-  by it.
+  mechanism (2) does not fire at a terminal.
+
+  **The flagged-leg branch is oracle-established at valence 3** (it was un-pinned in
+  earlier drafts). Bevel one edge of a cube, whose both endpoints are valence-3
+  terminals, and read the flag count back off the result — the whole rule is visible in
+  three rows, and it is **unconditional**: identical with `mark_seam` / `mark_sharp` on
+  and off, as mechanism (1) must be.
+
+  | terminal's legs flagged | flagged edges attributable to that terminal |
+  |---|---|
+  | neither | 0 |
+  | one | 1 — the surviving leg only; the far-end chain stays **clean** |
+  | both | `2 + segments` — the two surviving legs **plus every edge of the far-end chain** |
+
+  The jump from one leg to two is **non-linear** (`1 + 1 = 2 + segments`, not `2`),
+  which is the signature of an AND rather than an OR, and it is what the contrast arm
+  exists to pin: an implementation that flagged the chain whenever *any* incident
+  original was flagged, and one that never flagged it at all, each satisfy one row and
+  fail the other. At `segments = 1` the "chain" is the single cross edge joining the
+  strip's two terminal boundverts (`2 + 1 = 3` — the reduced instance already pinned
+  cross-backend); at `segments ≥ 2` it is the full `segments`-edge profile chain, and
+  **every** edge of it rides the flag together, exactly as a corner run does anywhere
+  else (§6.7.1.1(a′)). Each terminal is judged independently: flag both legs at *both*
+  ends of the beveled edge and the counts simply add.
+
+  **Oracle-pinned** by
+  `bevel_edge_mark_seam_terminal_far_end_chain_flagged_when_both_legs_seamed_multisegment_cube`
+  (`segments = 2` and `3`, with the on/off unconditionality read-back), its
+  `mark_sharp` companion
+  `bevel_edge_mark_sharp_terminal_far_end_chain_flagged_when_both_legs_sharp_multisegment_cube`,
+  and the mandatory contrast
+  `bevel_edge_mark_seam_terminal_far_end_chain_clean_when_one_leg_seamed_multisegment_cube`.
+  These three are **runnable self-test scaffolds** (both sides run the BMesh FFI inside
+  a `STUB` block), so they pin the **oracle**; the `segments = 1` reduced instance is a
+  real cross-backend arm and passes un-ignored
+  (`bevel_edge_terminal_absorbed_corner_flags_cross_edge_when_both_legs_seamed_cube`).
 - **Miter crossings.** How the seam / sharp flags behave when a beveled run meets
   a **reshaped miter corner** (the `SHARP` / `PATCH` / `ARC` outer/inner miters of
   §8.9) is the subtlest case, and it splits into **two independent questions**,
@@ -2332,31 +2393,13 @@ Read (5) and (6) together.
        flattened-arc figure above and the mode-by-mode check that follows it.
 
      **Scope: this case assumes the absorbed legs are unflagged.** Every fixture
-     pinned here leaves them so, and the result above ("the whole fill stays inert")
-     is stated **for that configuration**. A *flagged* absorbed leg changes **both**
-     mechanisms at once, and the guide does not pin the combined outcome:
-
-     - It feeds mechanism (1)'s AND — a rebuilt face whose *two* `v`-incident
-       originals are both flagged (e.g. `g_L` and `L_1` in the figure, or `L_1` and
-       `L_2`) has **whatever part of the fill chain it owns** flagged, while its
-       neighbours' corner runs stay clean. So the fill would light up **in patches**,
-       not wholesale — and *which* patches depends on the miter mode's face partition
-       (§8.9.2.1 / §8.9.2.2), since that is what decides which face owns which fill
-       edges. Note that under `ARC` with two legs (the figure) the flank faces own no
-       fill edge at all, so flagging `L_1` alone would change **nothing** on the fill;
-       flagging both `L_1` and `L_2` would flag the entire chain via `f_mid`.
-     - It *also* restructures mechanism (2)'s gaps, because a flagged leg is a
-       **delimiter** in the gap walk (§6.7.5.3 step 1): it terminates the run that
-       reaches it and anchors a span of its own. So the bunch-side bridges can move
-       as well — and the span it anchors starts at the ring vertex the leg re-points
-       onto (case (5)).
-
-     Because the two effects compound, the flagged-leg configuration is left
-     **out of scope** here rather than half-predicted; it is recorded as an un-pinned
-     edge case in the matrix note. An implementor who runs the AND **per rebuilt
-     face** and keeps the gap walk's two tests **separate** (delimit on every edge,
-     count only beveled ones) will produce *some* consistent answer for it, but this
-     guide does not certify that answer against the oracle.
+     pinned *in this case* leaves them so, and the result above ("the whole fill stays
+     inert") is stated **for that configuration**. A *flagged* absorbed leg changes
+     **both** mechanisms at once — it feeds mechanism (1)'s AND *and* it delimits and
+     anchors in mechanism (2)'s walk. Earlier drafts declined to predict the combined
+     outcome. **They no longer need to: it is worked out and oracle-established in
+     case (4b) below, and it required no new rule — only the two existing rules,
+     applied to legs as first-class disk edges.**
 
      **What the legs do *not* do to mechanism (2).** An absorbed leg — flagged or not
      — **inserts no ring vertex**: it re-points onto a ring vertex the sector already
@@ -2398,6 +2441,164 @@ Read (5) and (6) together.
      `bevel_edge_mark_seam_multi_face_reflex_miter_gap_bridge_octagonal_sharp`
      (`SHARP`, the zero-boundvert baseline, with the same read-back) pin this.
 
+     ---
+
+     **Case (4b) — a *flagged* absorbed leg. The established rule.** This is the
+     configuration case (4) used to decline to predict. It is now driven against the
+     oracle on case (4)'s own octagonal apex, and the outcome is **exactly** what the
+     two mechanisms give when a leg is treated as a **first-class disk edge**. No new
+     clause is needed; what *is* needed is one definition, which both mechanisms then
+     share:
+
+     > **A leg's ring vertex — the canonical definition.** An unbeveled leg has no
+     > boundvert of its own. It **re-points** onto exactly one vertex of the outermost
+     > ring — its sector's single boundvert at a miter-free sector (§7.6.1), the hub
+     > `B_2` under `PATCH`, its assigned arc sample under `ARC` (§8.9.2). Call that its
+     > **ring vertex**. It is the leg's stand-in in **both** mechanisms: it terminates
+     > the leg's side of a rebuilt face's **corner run** (mechanism (1),
+     > §6.7.1.1(a′)), and it is the leg's **span-start** (mechanism (2), case (5)'s
+     > walk, which cites this definition rather than restating it). One definition, two
+     > uses — and the oracle honours both.
+
+     Everything below is read off the octagonal multi-face reflex apex: four adjacent
+     beveled edges `g_1 … g_4` in disk order, the `> 180°` reflex sector between `g_4`
+     and `g_1` absorbing four unbeveled legs `L_5 … L_8` (in disk order after `g_4`),
+     `segments = 2`. **Boundvert naming follows §8.9.2.1 / §8.9.2.2 throughout**: the
+     sector's two flanking boundverts are `B_1` (on the leading flank `g_4`) and `B_3`
+     (on the trailing flank `g_1`); `B_2` exists **only** under `PATCH`, where it is the
+     promoted **hub** — under `ARC` there is no `B_2`, the arc simply runs from `B_1` to
+     `B_3` through its interior samples. The sector's ring, per outer-miter mode, and
+     where the legs land (`·` marks an interior fill sample):
+
+     ```
+     SHARP   g_4 ── B ── g_1
+             fill chain: none (no split; B_1, B_2, B_3 all collapse to B)
+             legs: L_5, L_6, L_7, L_8  → B
+
+     ARC     g_4 ── B_1 ──·── B_3 ── g_1
+             fill chain: B_1 ──·── B_3      (segments = 2 edges, 1 interior sample)
+             legs: L_5, L_6 → B_1           L_7, L_8 → B_3
+
+     PATCH   g_4 ── B_1 ──·── B_2 ──·── B_3 ── g_1
+             patch leg A: B_1 ──·── B_2     (segments edges)
+             patch leg B: B_2 ──·── B_3     (segments edges)
+             legs: L_5, L_6, L_7, L_8  → B_2  (the hub)
+     ```
+
+     **(1) Mechanism (1): the fill lights up in *patches*, and the patch is a face's
+     corner run.** The AND is unchanged — for every rebuilt face, AND its two
+     `v`-incident originals over the ring run between their **ring vertices** — but a
+     flagged leg can now make it pass. Which fill edges that reaches is decided
+     entirely by the miter mode's face partition, i.e. by *which face owns which run*:
+
+     | mode | face | its two originals | its corner run | flagging both ⇒ |
+     |---|---|---|---|---|
+     | `ARC` | the fan face between `L_6` and `L_7` | two legs | `B_1 → B_3` — the **whole** fill chain | the entire fill chain, `segments` edges |
+     | `ARC` | fan faces `(L_5,L_6)`, `(L_7,L_8)` | two legs | **empty** (both legs share a ring vertex) | nothing |
+     | `ARC` | the two flank faces `(g_4,L_5)`, `(L_8,g_1)` | one beveled, one leg | **empty** (flank and leg share `B_1` / `B_3` respectively) | nothing |
+     | `PATCH` | every interior fan face | two legs | **empty** (all legs share the hub `B_2`) | nothing |
+     | `PATCH` | leading flank face `(g_4,L_5)` | one beveled, one leg | patch leg A, `B_1 → B_2` | that patch leg, `segments` edges |
+     | `PATCH` | trailing flank face `(L_8,g_1)` | one leg, one beveled | patch leg B, `B_2 → B_3` | that patch leg, `segments` edges |
+     | `SHARP` | any | — | **empty** (no split, no fill) | nothing |
+
+     So the two modes light up under **opposite** flag patterns, which is the cleanest
+     possible statement that the rule is the partition and not the fill: under `ARC` it
+     takes the **two legs that bound the fill run** (`L_6` and `L_7` — the pair whose
+     ring vertices are the sector's two boundverts) and the flanks are irrelevant;
+     under `PATCH` it takes a **beveled flank plus its nearest leg** and the interior
+     legs are irrelevant. A non-adjacent leg pair (`L_5`, `L_7`) flags nothing under
+     either — no single face is bounded by both. Read against case (4): the fill was
+     inert there not because the fill is unflaggable but because *every* face owning a
+     fill edge had an unflagged leg on one side. Flag the right legs and the same AND
+     fires. As always this is mechanism (1), so it fires with `mark_seam` /
+     `mark_sharp` **off** as well as on.
+
+     **(2) Mechanism (2): a flagged leg delimits *and* anchors.** Both halves of case
+     (5)'s walk apply to it verbatim. The delimiting half is observable in its purest
+     form at a junction with only **one** flagged beveled edge — where the leg-blind
+     reading predicts the walk **aborts** (case (2)'s termination clause) and bridges
+     nothing:
+
+     - flag `g_1` and the leg `L_6`. The run from `g_1` counts `g_2, g_3, g_4`
+       (`m = 3`) and is terminated by `L_6`; the bridge lays `m · segments = 6`
+       outermost-ring edges across those three chains. `L_6`'s own span then counts
+       `m = 0` (the next flagged edge is the anchor `g_1`) and records nothing. With
+       `L_6` **unflagged**, the identical input bridges **nothing at all** — one
+       flagged beveled edge, walk aborts. `6` versus `0`: the leg is doing all the
+       work, and the leg-blind reading cannot produce it. All three outer-miter modes
+       agree here (the span runs entirely on the *bunch* side and never enters the
+       sector).
+
+     The anchoring half needs the flags placed so that the **leg** is the only edge
+     with a non-empty run after it, and it brings case (5)'s desync with it:
+
+     - flag `g_4` and the leg `L_6`. The run from `g_4` hits `L_6` at once
+       (`m = 0`, nothing recorded); the **leg** anchors the junction's only span,
+       `m = 3` (`g_1, g_2, g_3`), laid from `L_6`'s ring vertex.
+       - `SHARP` — `L_6`'s ring vertex is the sector's single boundvert `B`, the ring
+         is in registration, and all three chains are flagged: `+6`.
+       - `ARC` — `L_6`'s ring vertex is `B_1`, the boundvert on the sector's **leading**
+         side, so the span's **first** step is spent crossing the fill chain
+         `B_1 → B_3`. That chain is the fan face `(L_6,L_7)`'s corner run, and *that*
+         face's AND is FALSE here (`L_7` is unflagged), so mechanism (1)'s later assign
+         **clears** it. Two chains survive, `g_3`'s is never reached: `+4`, not `+6`.
+       - `PATCH` — same shape: `L_6`'s ring vertex is the hub `B_2`, so the first step is
+         burnt on **patch leg B**, `B_2 → B_3` — the corner run of the *trailing* flank
+         face `(L_8, g_1)`, whose AND is FALSE (`L_8` is unflagged), so it too is cleared:
+         `+4`.
+
+       The desync criterion of case (5) is therefore **agnostic to what anchored the
+       span**. A leg-anchored span crossing a split sector comes up short exactly as a
+       beveled-anchored one does, and the shortfall is again an *absence*, never a
+       misplaced flag.
+
+     Summary of the read-backs (seam-edge counts on the whole result mesh; `OFF` is
+     mechanism (1) alone, and every leg that survives keeps its own flag, so it
+     contributes 1 each). **Every row here is *asserted* by an arm** — a count read back
+     off the oracle inside the scaffold named in the last column, not a number this
+     guide derived and left unchecked:
+
+     | flags | `miter_outer` | OFF | ON | ON − OFF | asserted by |
+     |---|---|---|---|---|---|
+     | `g_1` only (leg-unflagged contrast) | any | 2 | 2 | 0 — walk aborts | `…unflagged_absorbed_leg_leaves_lone_flagged_edge_inert…` |
+     | `g_1`, `L_6` | `SHARP` / `ARC` / `PATCH` | 3 | 9 | **6** = `m · segments`, `m = 3` | `…flagged_absorbed_leg_anchors_bridge_span…` |
+     | `g_4` only (leg-unflagged contrast) | any | 2 | 2 | 0 — walk aborts | `…unflagged_absorbed_leg_leaves_lone_flagged_edge_inert…` |
+     | `g_4`, `L_6` | `SHARP` | 3 | 9 | **6** — leg-anchored, in registration | `…flagged_leg_anchored_span_desyncs_at_split_sector…` |
+     | `g_4`, `L_6` | `ARC` / `PATCH` | 3 | 7 | **4** — leg-anchored, **desynced** | `…flagged_leg_anchored_span_desyncs_at_split_sector…` |
+     | `g_1`, `g_4`, `L_6`, `L_7` | `ARC` | 8 | 12 | 4 — and the OFF baseline of 8 *contains the 2 fill-chain edges* (mechanism (1)) | `…flagged_leg_pair_flags_arc_fill_run…` |
+     | `g_1`, `g_4`, `L_6`, `L_7` | `PATCH` | 6 | 10 | 4 — no fill edge: both legs share the hub `B_2`, so their fan face's run is empty | `…flagged_leg_pair_flags_arc_fill_run…` (the `PATCH` mirror-negative) |
+     | `g_1`, `g_4`, `L_5` | `PATCH` | 7 | 11 | 4 — the OFF baseline of 7 *contains the 2 patch-leg edges* | `…flagged_leg_and_flank_flags_patch_leg…` |
+     | `g_1`, `g_4`, `L_5` | `ARC` | 5 | 9 | 4 — no fill edge: the flank face's run is empty (flank and leg share `B_1`) | `…flagged_leg_and_flank_flags_patch_leg…` (the `ARC` negative) |
+
+     **Implementor consequence — and it is a small one.** Do **not** special-case
+     flagged legs. Give every leg its ring vertex, feed legs to the corner-run AND like
+     any other `v`-incident original, and let the gap walk delimit on **every** flagged
+     disk edge while counting only beveled ones. Both mechanisms then produce the
+     oracle's answer with no branch on "is this edge beveled". The failure modes to
+     watch for are the two readings this case forecloses: a walk that skips unbeveled
+     edges entirely (it will bridge nothing in the `g_1 + L_6` row, where the oracle
+     bridges six edges), and an AND that keys on boundverts rather than **ring
+     vertices** (it will find no run to flag for a face bounded by two legs, and miss
+     the entire `ARC` fill chain in the `L_6, L_7` row).
+
+     **Oracle-pinned** by `bevel_edge_mark_seam_flagged_absorbed_leg_anchors_bridge_span_octagonal`
+     (the `g_1 + L_6` delimit/bridge row, all three miter modes), its `mark_sharp`
+     companion `bevel_edge_mark_sharp_flagged_absorbed_leg_anchors_bridge_span_octagonal`,
+     `bevel_edge_mark_seam_unflagged_absorbed_leg_leaves_lone_flagged_edge_inert_octagonal`
+     (the shared leg-unflagged contrast for both `g_1`-only and `g_4`-only — without it
+     the bridge rows above are attributable to the fixture rather than to the leg),
+     `bevel_edge_mark_seam_flagged_leg_anchored_span_desyncs_at_split_sector_octagonal`
+     (the `g_4 + L_6` leg-anchored span, `SHARP` `+6` against `ARC` / `PATCH` `+4`),
+     `bevel_edge_mark_seam_flagged_leg_pair_flags_arc_fill_run_octagonal` (mechanism
+     (1) under `ARC`: the `L_6, L_7` fan face's run, with the single-leg and
+     non-adjacent-pair negatives), and
+     `bevel_edge_mark_seam_flagged_leg_and_flank_flags_patch_leg_octagonal` (mechanism
+     (1) under `PATCH`: the flank face's patch leg, with the `ARC` negative on the same
+     input). All six are **runnable self-test scaffolds** — both sides run the BMesh
+     FFI inside a `STUB` block — so they pin the **oracle**, not cross-backend
+     agreement; the oracle-side read-backs inside them are real pins today and survive
+     the stub swap unchanged.
+
   5. **Does the miter desynchronise mechanism (2)? Sometimes — and the criterion is
      the *span's ring path*, not the miter's presence.** The criterion is pinned in
      **two** instantiations, one on each kind of miter: a **narrow** (single-step)
@@ -2431,12 +2632,12 @@ Read (5) and (6) together.
      > is its trailing boundvert — the boundvert in the sector the walk is about to
      > enter (§7.6.1: `g_k`'s trailing boundvert is `B_k`). A flagged **unbeveled leg**
      > has no boundvert of its own, so "trailing boundvert" is undefined for it; use
-     > instead **the ring vertex the leg re-points onto** (§7.6.1 at a miter-free
-     > sector; the hub `B_2` or the leg's assigned arc sample at a mitered one,
-     > §8.9.2). That vertex is on the outermost ring and is where the leg's span
-     > begins. The walk is thereby total — every flagged disk edge has a span-start —
-     > though what the oracle does with a flagged leg's span is **un-pinned**
-     > (§6.7.5.3 step 1).
+     > instead its **ring vertex** — case (4b)'s canonical definition, not restated
+     > here. That vertex is on the outermost ring and is where the leg's span begins.
+     > The walk is thereby total — every flagged disk edge has a span-start — and a
+     > flagged leg's span is laid down like any other, from that vertex, at the `m` it
+     > recorded. **Oracle-established** (case (4b)); it is no longer a convention this
+     > guide adopts for want of a pin.
      >
      > Then, separately, for each span-start ring vertex carrying a recorded `m > 0`:
      > starting at that vertex, flag the next `m` **outermost-ring chains** in ring
@@ -2772,9 +2973,16 @@ Combining §6.7.1–§6.7.5, the seam / sharp propagation this guide pins is:
 - **Vertex bevel** and **isolated single-edge / terminal bevel** — the parameters
   are inert (§6.7.2 / §6.7.3 / §6.7.5.4); the flags appear only through the
   unconditional §6.5-style attribute inheritance (§6.7.1 item 1 / §6.7.5.2),
-  including the corner-run AND, which at a terminal makes the far-end cross-section
-  chain flagged **iff both of the terminal's unbeveled legs are flagged** (unflagged
-  in every pinned fixture, hence the chain's usual cleanliness — §6.7.5.4).
+  including the corner-run AND, which at a **valence-3** terminal makes the far-end
+  cross-section chain flagged **iff both of that terminal's two unbeveled legs are
+  flagged** — oracle-established at every `segments`, and when it fires **all
+  `segments` edges** of the chain carry the flag (§6.7.5.4, terminal bullet). Most
+  fixtures leave the legs unflagged, which is why the chain is usually clean; that is a
+  property of the input, not of the operator. **The `iff` is scoped to valence 3**: at
+  a terminal of valence `≥ 4` there are `≥ 3` legs (so "both" names nothing) and the
+  far-end chain bounds the *new* fan / poly fill face rather than a rebuilt original
+  (§8.3.0.2), so the AND has no rebuilt face to run on — that case is on the
+  stated-but-unpinned list below.
 - **Multi-edge junction, single segment** — the parameters bridge the flag across
   each unseamed-gap beveled edge's single direct patch edge (§6.7.4).
 - **Multi-edge junction, `segments ≥ 2`** — the same bridging, with each bridged
@@ -2800,6 +3008,17 @@ Combining §6.7.1–§6.7.5, the seam / sharp propagation this guide pins is:
   insert **no ring vertex**, so they add nothing to mechanism (2)'s ring walk — but
   the sector is still *mitered*, so case (5)'s desynchronisation criterion applies
   here exactly as at a single-face miter.
+- **Flagged unbeveled legs** (§6.7.5.4 case (4b), oracle-established) — a leg is a
+  **first-class disk edge** in both mechanisms, standing in via its **ring vertex**
+  (the outermost-ring vertex it re-points onto). Mechanism (1): a rebuilt face bounded
+  by two flagged originals — legs included — has its corner run flagged, so the miter
+  fill lights up **in patches** decided by the mode's face partition (under `ARC`, the
+  two legs bounding the fill run; under `PATCH`, a beveled flank plus its nearest leg,
+  whose run is that flank face's patch leg; under `SHARP`, never). Mechanism (2): a
+  flagged leg **delimits** a gap *and* **anchors** a span from its ring vertex — so a
+  junction with a single flagged *beveled* edge, which would otherwise abort on the
+  termination clause, bridges after all; and a leg-anchored span desynchronises across
+  a split sector under case (5)'s criterion exactly as a beveled-anchored one does.
 - **Miter ring-walk desynchronisation** — mechanism (2) counts in beveled edges and
   steps in ring boundverts; a split (mitered) sector **inside a bridge's span**
   shifts the run. Not reached by the outer-miter arms *predating the long-span pair*,
@@ -2826,53 +3045,71 @@ Combining §6.7.1–§6.7.5, the seam / sharp propagation this guide pins is:
   desynced span's marks land on a miter fill chain, which is a corner run, and the
   later per-face pass clears it whenever its AND is FALSE (§6.7.5.4 case (5)).
 
-**Two** configurations remain **stated but not pinned** by any arm. The criterion for
-membership of this list is a **new input class**: both entries turn on a **flagged
-unbeveled leg**, and *no* arm on this operator flags a leg — every fixture pinned here
-leaves the junction's and the terminal's legs unflagged. So the rules below are stated
-on an input the oracle has never been asked about, whatever confidence the guide has in
-them. It is *not* a list of every sub-case that lacks its own arm: an outcome the guide
+**Stated but not pinned.** One configuration in this section is asserted by the text
+above without an arm behind it, and it is named here so no reader mistakes it for a
+measured rule:
+
+- **A flagged unbeveled leg at a terminal of valence `≥ 4`.** The terminal rule
+  (§6.7.5.4, terminal bullet) is pinned only at **valence 3**, where the far-end
+  cross-section chain is the corner run of the single **rebuilt original** face that
+  absorbs the terminal, and where the terminal has exactly **two** unbeveled legs so
+  that "flagged iff *both* legs are" names a two-input AND. Neither premise holds at
+  valence `≥ 4`: there are `≥ 3` legs, and per §8.3.0.2 the far-end chain bounds the
+  **new fan / poly fill face**, not a rebuilt original — so §6.7.1.1(a′)'s per-rebuilt-
+  face AND has nothing to run on there, and the guide does **not** predict which (if
+  any) far-end edges a flagged leg reaches. All three landed terminal arms run on the
+  cube's valence-3 terminal. Pinning this needs one arm on a high-valence terminal
+  (bevel a *single* edge at the octagonal bipyramid's valence-8 apex and flag legs
+  around it) plus whatever rule the read-back reveals; it is the natural next
+  flagged-leg cycle.
+
+The **two** entries this list previously carried — both turning on a flagged unbeveled
+leg, an input class no arm on this operator then exercised — were put to the oracle on
+2026-07-11 and are now armed (§6.7.5.4 **case (4b)** for the junction, the **terminal
+bullet** for the valence-3 terminal; nine runnable self-test scaffolds between them),
+and the rules they state are the *measured* ones, not the guide's extrapolation. What
+they said, and what became of them, is worth keeping in view:
+
+- a **flagged unbeveled leg at a junction** — the guide once declined to predict this,
+  because the leg perturbs **both** mechanisms at once. The measured rule needed no new
+  clause, only the **ring vertex** definition that lets a leg act as a first-class disk
+  edge in each (case (4b));
+- the **flagged-leg branch of the terminal's far-end rule** — predicted flatly (an
+  **iff**), but only ever exercised on its FALSE branch. Its TRUE branch is now read
+  back at every `segments`, **at valence 3**, and the multi-segment lift is exact: the
+  *whole* `segments`-edge chain rides the flag (terminal bullet). What that cycle did
+  *not* settle is the high-valence terminal, which is why the list above is not empty.
+
+Note what did **not** belong on that list, and still does not: an outcome the guide
 **derives** from sub-rules that *are* pinned, on an input class the arms *do* exercise,
-does not belong here even when no single arm runs that exact configuration. Case (4)'s
+is not "unpinned" merely because no single arm runs that exact configuration. Case (4)'s
 **odd**-legged `ARC` reflex sector is the example to keep in mind — its legs are
 unflagged like every other pinned fixture's, its geometry is oracle-pinned (§8.9.2.2's
 five-leg trace), and its seam outcome (every face owning a fill edge has an unflagged
 leg on at least one side ⇒ every AND FALSE ⇒ fill inert) follows from the same per-face
 corner-run AND that case (4)'s even-legged arms pin. It is therefore *derived*, not
 un-armed in this list's sense — even though every landed seam arm leaves the reflex
-sector absorbing an even number of legs. The two entries below are called out so an
-implementor recognises them rather than discovering them. (The long-span desync, which
-this list previously carried as a third entry, was pinned on 2026-07-11 — see the end
-of case (5).)
+sector absorbing an even number of legs. (The long-span desync, which this list once
+carried as an entry, was pinned on 2026-07-11 — see the end of case (5).)
 
-- a **flagged unbeveled leg** at a junction — it delimits mechanism (2)'s gap walk
-  *and* feeds mechanism (1)'s per-face AND, so it perturbs both (§6.7.5.3 step 1,
-  §6.7.5.4 case (4)). Here the guide additionally **declines to predict** the combined
-  outcome: the two perturbations compound, and which fill edges light up depends on the
-  miter mode's face partition;
-- the **flagged-leg branch of the terminal's far-end rule** — both of a terminal's
-  unbeveled legs flagged ⇒ its far-end cross-section chain is flagged. Same per-face
-  AND, on the terminal's absorbing face (§6.7.5.4, terminal bullet). Unlike the entry
-  above, this outcome *is* predicted, and flatly (an **iff**: flagged iff both legs are
-  — mechanism (2) does not run at a terminal at all, so nothing compounds with it). It
-  is listed because only the FALSE branch has ever been put to the oracle: every pinned
-  fixture leaves the legs unflagged.
-
-A note on what "pinned" means for the two configurations this section once listed as
-un-pinned — the **inner** miter's fill chain and the **desynchronised** bridge span
-(in both its narrow and its long-span form). All are now settled, by the three
-inner-miter arms of §6.7.5.4 case (6) and the three long-span arms of case (5) — but
-those six arms are **runnable self-test scaffolds** (both sides run the BMesh FFI,
-inside a `STUB` block), so they pin the **oracle's** behaviour, not cross-backend
-agreement. That is *weaker* standing than case (3)'s rule, whose arm is a real
+A note on what "pinned" means for the configurations this section once listed as
+un-pinned — the **inner** miter's fill chain, the **desynchronised** bridge span (in
+both its narrow and its long-span form), and now the **flagged leg** (junction and
+terminal). All are settled, by the three inner-miter arms of §6.7.5.4 case (6), the
+three long-span arms of case (5), and the nine flagged-leg arms of case (4b) / the
+terminal bullet — but the inner-miter and flagged-leg arms are **runnable self-test
+scaffolds** (both sides run the BMesh FFI, inside a `STUB` block), so they pin the
+**oracle's** behaviour, not cross-backend agreement. That is *weaker* standing than case (3)'s rule, whose arm is a real
 cross-backend A/B test and passes **un-ignored** — there, both backends are held to
-the rule; in the scaffolded arms, only the oracle is. The two families are blocked
-differently, and the difference matters: the **inner**-miter arms are blocked on
-missing loopmesh capability (`loopmesh` declines the inner miter at any junction
-carrying a reflex sector), whereas the **long-span** arms are not blocked at all —
-loopmesh runs this exact driver and parameter set cross-backend already (case (4)'s
-arms), and only the *flag placement* differs, so those three are a mechanical
-un-stub whose outcome is an open question about loopmesh's walk.
+the rule; in the scaffolded arms, only the oracle is. The scaffolded families are
+blocked differently, and the difference matters: the **inner**-miter arms are blocked
+on missing loopmesh capability (`loopmesh` declines the inner miter at any junction
+carrying a reflex sector), whereas the **flagged-leg** arms are blocked on a *rule*
+loopmesh has not implemented rather than a construct it cannot build — its gap walk is
+leg-blind and its corner-run AND keys on boundverts rather than on **ring vertices**
+(case (4b)), so un-stubbing them is a question of extending two rules, on drivers it
+already runs cross-backend. (The **long-span** arms of case (5) were un-stubbed and are
+real cross-backend tests now.)
 
 It does **not** cover the `harden_normals` shading-only normal adjustment, which
 is a separate per-loop normal effect (§8.10), not an edge-flag propagation. The
