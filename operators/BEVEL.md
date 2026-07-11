@@ -1834,10 +1834,14 @@ inherit the flag under the unconditional §6.7.1.1 AND (§6.7.5.4 cases (2)–(4
 partition, and that is what makes case (4) come out the other way from case (3).
 The miter *can*
 also perturb mechanism (2), but only when a bridge span's ring path actually enters
-the split sector. That configuration is **reachable and pinned**: the outer-miter
-fixtures all dodge it (for two different reasons, §6.7.5.4 case (5)), but at an
-**inner** miter the split sector sits on the bunch side, right where the spans run,
-and the oracle-side arms of case (6) drive it head-on (§6.7.5.4 cases (5) and (6)).
+the split sector. That configuration is **reachable and pinned on both kinds of
+miter** (§6.7.5.4 case (5)): at an **inner** miter the split sector sits on the bunch
+side, right where the spans run, so case (6)'s arms drive it head-on with a *narrow*
+(single-step) span; at an **outer** miter it is reached by a *long* (`m = 2`) span
+whose anchor never touches the split sector, which case (5)'s long-span arm pair
+drives on case (4)'s own octagonal driver. The outer-miter arms that predate that
+pair dodge the configuration — by where they place the flags, not by any limit of the
+fixtures, and for two different reasons (§6.7.5.4 case (5)).
 Everything else (which mechanism, the gap criterion,
 the "bridge nothing but the gap" invariant) is unchanged. This subsection makes
 the "run of segments" precise by first naming the edge classes a multi-segment
@@ -2022,13 +2026,23 @@ a single flagged edge over-flags its whole ring.
 
 **Case (6) is not a footnote to the outer cases.** It states that none of the rule
 depends on the miter being the *outer* one — but it is also the section's **only
-oracle-pinned inner-miter treatment**, and the junction it works is the one that
-*reaches* the desynchronised ring walk of case (5): its split sectors sit on the
-bunch side, exactly where the bridge spans run, which no outer-miter fixture here
-does. The desync **contrast pair** — one arm whose span enters a split sector and
-where the parameter is therefore wholly inert, against one whose span does not and
-where it bridges normally — lives on that inner-miter junction, and case (5) leans
-on it throughout. Read (5) and (6) together.
+oracle-pinned inner-miter treatment**, and the junction it works reaches the
+desynchronised ring walk of case (5) *for free*: its split sectors sit on the bunch
+side, exactly where the bridge spans run, so no special flag placement is needed to
+drive the desync there.
+
+Case (5)'s criterion is pinned by **two** contrast pairs, one per miter kind, and it
+takes both to show that the criterion is the **span's ring path** and not the miter's
+kind or presence:
+
+- the **narrow** pair, on case (6)'s **inner**-miter junction: a single-step span
+  whose anchor sits right beside the split sector (parameter wholly inert) against
+  one whose anchor is followed by the *unsplit* sector (parameter bridges normally);
+- the **long-span** pair, on case (4)'s **outer**-miter octagonal driver: an `m = 2`
+  span that crosses a split sector its anchor never touches (`ARC`, half the bridge
+  erased) against the same input with the sector unsplit (`SHARP`, full bridge).
+
+Read (5) and (6) together.
 
 - **Terminal far ends.** At a terminal — an endpoint where only **one** beveled
   edge arrives (§8.3.0.1) — mechanism (2) is inert, exactly as for the isolated
@@ -2140,15 +2154,16 @@ on it throughout. Read (5) and (6) together.
   `s_2 = B_3` (§8.9.2.2's names), so the **fill chain is the two edges**
   `(B_1, s_1)` and `(s_1, B_3)` — the `ARC` row of case (3)'s table below. `✔` marks
   a flagged original edge, `✘` an unflagged one; `═` a flagged new edge, `─` an
-  unflagged one, `║` a flagged **outer longitudinal** edge of a flanking strip
-  (mechanism (1)'s longitudinal half — flagged unconditionally in *both* pictures,
-  §6.7.5.2).
+  unflagged one, and each `║` **column** stands for a flanking strip's **two** flagged
+  outer longitudinal edges (one per side of the strip, §6.7.5.2 — drawn as a single
+  visual line, hence the `║×2` annotation), which mechanism (1)'s longitudinal half
+  flags unconditionally in *both* pictures.
 
 ```
   (3) SINGLE-FACE reflex sector — no absorbed legs; ONE rebuilt face f
       spans the whole arc.   [miter_outer = ARC, segments = 2]
 
-        g_L(✔) ║                   ║ g_R(✔)
+        g_L(✔) ║×2               ║×2 g_R(✔)
                ║                   ║
               B_1 ═════ s_1 ═════ B_3
                └──────── f ────────┘
@@ -2156,12 +2171,17 @@ on it throughout. Read (5) and (6) together.
       f's two v-incident originals = { g_L , g_R }   → AND(✔,✔) = TRUE
       f's corner run = (B_1,s_1), (s_1,B_3)          → BOTH flagged (═)
 
-  (4) MULTI-FACE reflex sector — the SAME arc, but the sector absorbs two
-      unbeveled legs L_1, L_2.  Under ARC the legs take profile-sample
-      indices 0 and `segments` (§8.9.2), i.e. they re-point onto the arc's
-      ENDS B_1 and B_3.  They insert no ring vertex and subdivide no chain.
+  (4) MULTI-FACE reflex sector — MINIMAL SCHEMATIC of the same partition:
+      the SAME arc, but the sector absorbs two unbeveled legs L_1, L_2.
+      (The oracle-pinned octagonal driver absorbs FOUR legs and rebuilds the
+      sector as FIVE faces, §8.9.2.2; the extra faces are further pinched
+      flank/leg triangles with EMPTY corner runs, so the conclusion below is
+      unchanged — two legs is simply the smallest partition that shows it.)
+      Under ARC the two outermost legs take profile-sample indices 0 and
+      `segments` (§8.9.2), i.e. they re-point onto the arc's ENDS B_1 and
+      B_3.  They insert no ring vertex and subdivide no chain.
 
-        g_L(✔) ║                   ║ g_R(✔)
+        g_L(✔) ║×2               ║×2 g_R(✔)
                ║                   ║
               B_1 ───── s_1 ───── B_3
               ╱                     ╲
@@ -2183,8 +2203,10 @@ on it throughout. Read (5) and (6) together.
   The arc, its three ring verts, its two fill edges and the two flagged flanks are
   *identical* in both pictures — and so are the four `║` longitudinal edges. The
   **only** thing that changed is the **face partition** of the reflex sector: where
-  (3) has one face owning the whole run, (4) has three, and the absorbed legs decide
-  which of them owns what. Read off the real `ARC` rebuild (§8.9.2.2): a face's
+  (3) has one face owning the whole run, (4) has three in the schematic (five on the
+  four-legged octagonal driver the arms actually run, §8.9.2.2 — the surplus faces are
+  empty-corner-run triangles, so the accounting below is the same), and the absorbed
+  legs decide which of them owns what. Read off the real `ARC` rebuild (§8.9.2.2): a face's
   boundary threads the inclusive run of arc samples between its two bounding legs'
   assigned indices. With two legs the assignment is `L_1 → 0`, `L_2 → segments`, so
   `f_mid` (bounded by `L_1` and `L_2`) threads the **whole** run `s_0 … s_2` while
@@ -2199,9 +2221,12 @@ on it throughout. Read (5) and (6) together.
   - **`ARC`, odd leg count.** The single middle leg takes the bulge index
     `segments / 2` (§8.9.2), so it *does* fall on an interior sample and the run
     *is* cut in two — e.g. at `segments = 2` the two straddling faces own
-    `(B_1, s_1)` and `(s_1, B_3)` respectively. But their bounding originals are
-    legs on both sides (`{L_k, L_mid}` and `{L_mid, L_(k+1)}`), so both ANDs are
-    still FALSE. Fill inert.
+    `(B_1, s_1)` and `(s_1, B_3)` respectively. But each straddling face still has an
+    **unflagged leg on at least one side**: `L_mid` bounds both of them, and their
+    other bounding original is either a further leg (three or more legs:
+    `{L_k, L_mid}` / `{L_mid, L_(k+1)}`) or a flagged beveled flank (exactly one leg,
+    which is also odd: `{g_L, L_mid}` / `{L_mid, g_R}`). Either way `L_mid` is
+    unflagged, so both ANDs are still FALSE. Fill inert.
   - **`PATCH`.** There is no run to tile at all: every absorbed leg attaches to the
     single hub `B_2` and each interior reflex face is the bare triangle
     `[B_2, R_k, R_(k+1)]` (§8.9.2.1) — a corner run of **one vertex, zero edges**.
@@ -2373,8 +2398,16 @@ on it throughout. Read (5) and (6) together.
      `bevel_edge_mark_seam_multi_face_reflex_miter_gap_bridge_octagonal_sharp`
      (`SHARP`, the zero-boundvert baseline, with the same read-back) pin this.
 
-  5. **Does the miter desynchronise mechanism (2)? Sometimes — the outer-miter
-     fixtures dodge it, the inner-miter one drives it.** Mechanism (2)'s walk (§6.7.5.3) is, faithfully
+  5. **Does the miter desynchronise mechanism (2)? Sometimes — and the criterion is
+     the *span's ring path*, not the miter's presence.** The criterion is pinned in
+     **two** instantiations, one on each kind of miter: a **narrow** (single-step)
+     span at an **inner** miter (case (6)'s arms), and a **long** (`m = 2`) span at
+     an **outer** miter (the long-span pair at the end of this case, which drives the
+     desync on case (4)'s own octagonal driver simply by moving the flags to the
+     interior pair). The outer-miter arms that **predate** that pair — case (3)'s and
+     case (4)'s two-flagged-flank arms, case (2)'s single-flagged-edge arm — all
+     *dodge* the configuration, for two different reasons, and the bullets below say
+     which reason saves which. Mechanism (2)'s walk (§6.7.5.3) is, faithfully
      stated, *count in beveled edges, step in boundverts*. The full walk, with the
      termination condition that the "idealised" reading of §6.7.5.3 leaves implicit:
 
@@ -2539,18 +2572,19 @@ on it throughout. Read (5) and (6) together.
        miter fill chain, missing `g_1`'s chain entirely. The anchor need not touch the
        split sector; only the **span** need cross it.
 
-       **This four-edge counter-configuration is *not* pinned by any arm** — for want
-       of an arm, **not** for want of a driver. It is deliberately kept distinct from
-       the worked example above: the arms of case (6) drive the desync on a
-       **three**-beveled-edge apex, where the split sector *immediately follows the
-       anchor* and the span is a single step — the narrow form. They confirm the
-       **criterion** ("does the span's ring path enter a split sector?") but not the
-       *general* form of it, in which a **longer** span crosses a split sector the
-       anchor never touches.
+       **This four-edge counter-configuration is now pinned by its own arms**
+       (landed 2026-07-11 — see the three arms named at the end of this case). It is
+       deliberately kept distinct from the worked example above: the arms of case (6)
+       drive the desync on a **three**-beveled-edge apex, where the split sector
+       *immediately follows the anchor* and the span is a single step — the narrow
+       form. They confirm the **criterion** ("does the span's ring path enter a split
+       sector?") but not the *general* form of it, in which a **longer** span crosses
+       a split sector the anchor never touches. That general form is what the arms
+       below add.
 
        **The general form is reachable on a driver this guide already uses**, and the
-       oracle behaves exactly as the model above predicts. The recipe, for whoever
-       lands the arm:
+       oracle behaves exactly as the model above predicts. The recipe (executed
+       verbatim by the arms; every number below reproduced first run):
 
        > Take case (4)'s multi-face reflex apex — the octagonal-bipyramid apex its own
        > arms already drive — with the **four adjacent** apex edges `g_1 … g_4`
@@ -2591,16 +2625,31 @@ on it throughout. Read (5) and (6) together.
        else. And the same absorbed legs force the fill chain's AND to FALSE, so the
        desynced marks are certain to be cleared rather than coincidentally re-flagged.
 
-       So: treat the general form as **oracle-observed but not arm-pinned**, and
-       implement the walk operationally so both forms fall out together. Landing the
-       pair above (an `ARC` arm asserting `4 → 6` and a `SHARP` contrast asserting
-       `4 → 8`, both on the interior-flagged four-edge apex) closes the last gap in
-       §6.7.5.4.
-     - **Every *outer*-miter arm this guide pins dodges the configuration — by where it
-       puts the flags, not by what the fixture can express.** (The recipe above is the
-       proof: the same case-(4) driver reaches the desync the moment the flags move to
-       the interior pair.) The dodges are not all the same clause, and it is worth being
-       precise about which one saves which:
+       So: implement the walk **operationally** — count in beveled edges, step in ring
+       boundverts — so both the narrow and the general form fall out together. An
+       implementation that flags "one chain per gap edge" reproduces the `SHARP` row
+       and misses the `ARC` row by two edges.
+
+       **The long-span arms (landed 2026-07-11).** The pair above is pinned by
+       `bevel_edge_mark_seam_multi_face_reflex_miter_arc_desyncs_long_span_octagonal`
+       (asserts the OFF baseline of 4 and the desynced `4 → 6`, i.e. ON − OFF = 2
+       against the idealised `m · segments = 4`) and its contrast
+       `bevel_edge_mark_seam_multi_face_reflex_miter_sharp_bridges_long_span_octagonal`
+       (same input, sector unsplit, the full `4 → 8`; it also asserts the two runs'
+       OFF baselines *agree*, so the ON delta is attributable to the boundvert split
+       and to nothing else). `bevel_edge_mark_sharp_multi_face_reflex_miter_arc_desyncs_long_span_octagonal`
+       is the `mark_sharp` companion and reads back the same counts on the sharp bit —
+       the desync is a property of the ring walk, not of the flag it carries. With
+       these, §6.7.5.4's criterion is pinned in **both** its forms: the narrow one
+       (case (6)'s arms, anchor adjacent to the split sector, single-step span) and
+       the general one (here, `m = 2` span crossing a split sector the anchor never
+       touches).
+     - **Every outer-miter arm *predating the long-span pair* dodges the configuration
+       — by where it puts the flags, not by what the fixture can express.** (The
+       long-span arms just named are the proof of the second half: the same case-(4)
+       driver reaches the desync the moment the flags move to the interior pair, with no
+       change to the fixture at all.) The dodges are not all the same clause, and it is
+       worth being precise about which one saves which:
 
        - The **two-flagged-flank** fixtures (case (3) and case (4)'s octagonal arms)
          dodge it *structurally*: the reflex sector's two flanking beveled edges are
@@ -2738,7 +2787,9 @@ Combining §6.7.1–§6.7.5, the seam / sharp propagation this guide pins is:
   it passes and **every** fill-chain edge is flagged — `0` edges for `SHARP`,
   `segments` for `ARC`, `2 · segments` for `PATCH` — **independently of `mark_seam`
   / `mark_sharp`** (case (3)). Mechanism (2) meanwhile bridges the narrow-side gaps
-  exactly as at a miter-free junction.
+  exactly as at a miter-free junction — **in this flag placement**; that is a property
+  of the configuration (the split sector's boundverts fall outside every bridge's span),
+  not a theorem, and case (5)'s criterion applies here too.
 - **Miter junction (multi-face reflex miter)** — the *same* corner-run AND, evaluated
   per rebuilt face over the **miter mode's real face partition** (§8.9.2.1 `PATCH`
   hub-fan, §8.9.2.2 / §8.9.2.3 `ARC` run-tiling). With the absorbed legs **unflagged**
@@ -2751,20 +2802,21 @@ Combining §6.7.1–§6.7.5, the seam / sharp propagation this guide pins is:
   here exactly as at a single-face miter.
 - **Miter ring-walk desynchronisation** — mechanism (2) counts in beveled edges and
   steps in ring boundverts; a split (mitered) sector **inside a bridge's span**
-  shifts the run. Not reached by the **outer**-miter arms *as they flag their fixtures*
-  (either both reflex flanks are flagged ⇒ the gap after the leading flank is empty, or
-  only one disk edge is flagged ⇒ the walk's termination clause aborts before laying any
-  span) — a property of the flag placement, not of the fixtures, which *can* express it
-  (case (5)'s recipe). It is also readily reachable at an **inner** miter, and is pinned
-  there as a **contrast pair**
+  shifts the run. Not reached by the outer-miter arms *predating the long-span pair*,
+  *as they flag their fixtures* (either both reflex flanks are flagged ⇒ the gap after
+  the leading flank is empty, or only one disk edge is flagged ⇒ the walk's termination
+  clause aborts before laying any span) — a property of the flag placement, not of the
+  fixtures, which *can* express it (case (5)'s recipe). The criterion is pinned as
+  **two contrast pairs**, one per miter kind. **Narrow form**, at an **inner** miter
   (§6.7.5.4 case (5) / case (6)): one arm whose span's anchor is followed by a *split*
   sector, where the parameter is fully inert (ON ≡ OFF), against one whose anchor is
-  followed by the *unsplit* reflex sector, where it bridges normally (`6 → 8`). The
-  pair is what establishes that the criterion is the **span's ring path**, not the
-  miter's presence. What remains *un*-pinned is the general form in which a **longer**
-  span crosses a split sector its anchor never touches (case (5)'s four-beveled-edge
-  counter-configuration): **oracle-observed but not arm-pinned**, on a driver that
-  already exists — case (5) carries the recipe and the numbers. Implement the walk
+  followed by the *unsplit* reflex sector, where it bridges normally (`6 → 8`).
+  **General form**, at an **outer** miter — a **longer** (`m = 2`) span crossing a
+  split sector its anchor never touches, on case (4)'s own octagonal driver with the
+  flags moved to the interior pair — pinned as of 2026-07-11 by its own `ARC` /
+  `SHARP` arm pair (`4 → 6` against `4 → 8`; see the end of case (5)). Together the
+  two pairs establish that the criterion is the **span's ring path**, not the miter's
+  kind or presence. Implement the walk
   **operationally**, including its
   **termination clause** (a lone flagged edge records nothing and bridges nothing) and
   its **outer-loop stop** (halt on returning to the start anchor) — and run the two
@@ -2774,38 +2826,53 @@ Combining §6.7.1–§6.7.5, the seam / sharp propagation this guide pins is:
   desynced span's marks land on a miter fill chain, which is a corner run, and the
   later per-face pass clears it whenever its AND is FALSE (§6.7.5.4 case (5)).
 
-**Three** configurations remain **stated but not pinned** by any arm. They follow from
-the mechanisms above; no landed arm holds either backend to them, and they are called
-out so an implementor recognises them rather than discovering them. (The third has
-since been *checked* against the oracle by hand — see below — so what it lacks is the
-arm, not the evidence.)
+**Two** configurations remain **stated but not pinned** by any arm. The criterion for
+membership of this list is a **new input class**: both entries turn on a **flagged
+unbeveled leg**, and *no* arm on this operator flags a leg — every fixture pinned here
+leaves the junction's and the terminal's legs unflagged. So the rules below are stated
+on an input the oracle has never been asked about, whatever confidence the guide has in
+them. It is *not* a list of every sub-case that lacks its own arm: an outcome the guide
+**derives** from sub-rules that *are* pinned, on an input class the arms *do* exercise,
+does not belong here even when no single arm runs that exact configuration. Case (4)'s
+**odd**-legged `ARC` reflex sector is the example to keep in mind — its legs are
+unflagged like every other pinned fixture's, its geometry is oracle-pinned (§8.9.2.2's
+five-leg trace), and its seam outcome (every face owning a fill edge has an unflagged
+leg on at least one side ⇒ every AND FALSE ⇒ fill inert) follows from the same per-face
+corner-run AND that case (4)'s even-legged arms pin. It is therefore *derived*, not
+un-armed in this list's sense — even though every landed seam arm leaves the reflex
+sector absorbing an even number of legs. The two entries below are called out so an
+implementor recognises them rather than discovering them. (The long-span desync, which
+this list previously carried as a third entry, was pinned on 2026-07-11 — see the end
+of case (5).)
 
 - a **flagged unbeveled leg** at a junction — it delimits mechanism (2)'s gap walk
   *and* feeds mechanism (1)'s per-face AND, so it perturbs both (§6.7.5.3 step 1,
-  §6.7.5.4 case (4));
+  §6.7.5.4 case (4)). Here the guide additionally **declines to predict** the combined
+  outcome: the two perturbations compound, and which fill edges light up depends on the
+  miter mode's face partition;
 - the **flagged-leg branch of the terminal's far-end rule** — both of a terminal's
   unbeveled legs flagged ⇒ its far-end cross-section chain is flagged. Same per-face
-  AND, on the terminal's absorbing face (§6.7.5.4, terminal bullet); every pinned
-  fixture leaves the legs unflagged, so only the FALSE branch is observed;
-- the **long-span desync** — a bridge span of length ≥ 2 crossing a split sector its
-  *anchor* never touches (§6.7.5.4 case (5)'s four-beveled-edge counter-configuration).
-  The *criterion* is pinned by case (6)'s arm pair; this general form of it is not —
-  **for want of an arm, not for want of a driver.** The driver exists: it is case (4)'s
-  own octagonal four-beveled-edge apex, with the flags moved from the two outer flanks
-  to the two **interior** beveled edges. Case (5) gives the recipe and the oracle
-  numbers it produces (`miter_outer = ARC`: `4 → 6` on−off, half the bridge missing;
-  `miter_outer = SHARP` on the identical input: `4 → 8`, the full bridge). A future
-  cycle can land the pair from that recipe alone.
+  AND, on the terminal's absorbing face (§6.7.5.4, terminal bullet). Unlike the entry
+  above, this outcome *is* predicted, and flatly (an **iff**: flagged iff both legs are
+  — mechanism (2) does not run at a terminal at all, so nothing compounds with it). It
+  is listed because only the FALSE branch has ever been put to the oracle: every pinned
+  fixture leaves the legs unflagged.
 
 A note on what "pinned" means for the two configurations this section once listed as
-un-pinned — the **inner** miter's fill chain and the **desynchronised** bridge span.
-Both are now settled, by the three inner-miter arms of §6.7.5.4 case (6) — but those
-arms are **runnable self-test scaffolds** (both sides run the BMesh FFI, inside a
-`STUB` block), so they pin the **oracle's** behaviour, not cross-backend agreement.
-`loopmesh` does not build this inner miter yet. That is *weaker* standing than case
-(3)'s rule, whose arm is a real cross-backend A/B test and passes **un-ignored** —
-there, both backends are held to the rule; in the inner-miter arms, only the oracle
-is, and the implementation has yet to catch up.
+un-pinned — the **inner** miter's fill chain and the **desynchronised** bridge span
+(in both its narrow and its long-span form). All are now settled, by the three
+inner-miter arms of §6.7.5.4 case (6) and the three long-span arms of case (5) — but
+those six arms are **runnable self-test scaffolds** (both sides run the BMesh FFI,
+inside a `STUB` block), so they pin the **oracle's** behaviour, not cross-backend
+agreement. That is *weaker* standing than case (3)'s rule, whose arm is a real
+cross-backend A/B test and passes **un-ignored** — there, both backends are held to
+the rule; in the scaffolded arms, only the oracle is. The two families are blocked
+differently, and the difference matters: the **inner**-miter arms are blocked on
+missing loopmesh capability (`loopmesh` declines the inner miter at any junction
+carrying a reflex sector), whereas the **long-span** arms are not blocked at all —
+loopmesh runs this exact driver and parameter set cross-backend already (case (4)'s
+arms), and only the *flag placement* differs, so those three are a mechanical
+un-stub whose outcome is an open question about loopmesh's walk.
 
 It does **not** cover the `harden_normals` shading-only normal adjustment, which
 is a separate per-loop normal effect (§8.10), not an edge-flag propagation. The
@@ -5909,8 +5976,11 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   and `mark_seam` / `mark_sharp` add the contiguity-bridging of the flag across
   a multi-edge junction's bridging segments (§6.7.4). The **multi-segment**
   extension — each bridged span a run of `segments` outermost-ring profile-chain
-  edges, with mechanism (1) still on the two outer longitudinal edges and the
-  terminal far end inert — is now **documented in §6.7.5**, including the
+  edges, with mechanism (1) still on the two outer longitudinal edges and, at a
+  terminal, on the far-end cross-section chain, which is the absorbing face's corner
+  run and is therefore flagged **iff both of the terminal's unbeveled legs are
+  flagged** (inert in the usual, and in every pinned, configuration — §6.7.5.4's
+  terminal bullet) — is now **documented in §6.7.5**, including the
   **miter-crossing** for both single-face (§6.7.5.4 cases (1)–(3)) and multi-face
   (case (4)) reflex miters. The rule there: a miter **splits** its sector's
   boundvert, so the sector's rebuilt face gains a **corner run** whose edges are
@@ -5919,9 +5989,11 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   beveled-vertex-incident original edges are flagged, **with the parameter off as
   well as on**. Single-face reflex ⇒ both flanks are the beveled edges, so two
   flagged flanks light the fill; multi-face reflex ⇒ the unflagged absorbed legs
-  break the AND and the fill stays inert. Case (5) states the one place a miter can
-  desynchronise mechanism (2)'s ring walk. This closes the last §6.7 miter-crossing
-  gap.
+  break the AND and the fill stays inert. Case (5) states the **criterion** under
+  which a miter desynchronises mechanism (2)'s ring walk — a bridge span whose ring
+  path enters a split sector — and pins it in **two** instantiations: a narrow span
+  at an inner miter (case (6)) and a long span at an outer miter. This closes the
+  last §6.7 miter-crossing gap.
 - **`harden_normals` / `face_strength_mode`.** Shading-only: adjust split-normals
   and tag a per-face strength value for the weighted-normal modifier. **Now
   documented to implementable depth in §8.10**: the shared new-face-kind taxonomy
