@@ -3233,7 +3233,7 @@ nor right-angled. Two consequences, split by segment count:
   "always subdivide once, even at `segments = 2`" rule) — oracle centre
   `(0, 0.176, 0.863)`, distinct from the raw fullness seed `≈ (0, 0.102, 0.921)`
   precisely *because* that one relaxation round moved it. Its exact position is
-  a Tier-2 interior (§8.5.5.7); the load-bearing invariant is the **topology** —
+  the deterministic once-subdivided Sabin centre of §8.5.5.7; the load-bearing invariant remains the **topology** —
   centre vertex present, three cap quads, junction closed.
 
 The rule for an implementor: route any junction whose boundvert ring carries a
@@ -5387,6 +5387,33 @@ is why the general grid is Tier-2, not strictly isomorphic.
 > resolution the resample keeps the subdivided centre vertex verbatim, so the apex is
 > exactly the once-subdivided centre.)
 
+**The centre stencil consumes the *raw coarse* profile mids — never the emitted
+boundary resample.** The mid-chain samples that feed the single subdivision round —
+the `m_i` of the §8.9.5 worked apex, i.e. the coarse `(i, 0, 1)` control points of
+(a) — are the **raw** profile points sampled at the coarse `segments = 2`
+resolution: one per sector, the sector's single interior profile point (§8.6),
+read straight off *that sector's own* profile curve. For a flank sector this is the
+**default**-spacing profile point; for an outer-miter arc sector it is the
+**miter**-spacing profile point (§8.9.5). Those raw mids are written into the coarse
+net *before* any subdivision runs, and the extraordinary-centre stencil (c) sees
+exactly them.
+
+The §8.2.2.1.1 chord-fraction resample is a **strictly later, emitted-boundary-only**
+step. It runs when the *final* boundary ring is written out — so the emitted rim
+coincides with the arriving edge strips at unequal-offset (skewed) cells — and that
+emission happens **after** the centre has already been fixed by (c). The resampled
+*emitted* mids therefore never re-enter the centre computation. Feeding them back in
+is a **correctness bug, not a Tier-2 rounding**: on the multiface reflex
+absorbed-leg driver it displaces the interior-fill apex from the oracle
+`(−0.06892, 0.00524, 0.70273)` to `(−0.07582, 0.00888, 0.70083)` — ≈690 buckets on
+the dominant axis, roughly **86×** the ≤8-quantum boundary band that §8.5.5.7 licenses as free.
+The ordering is the load-bearing rule: **raw coarse mids fix the centre; the boundary
+resample only reshapes the emitted rim, and only afterward.** (See §8.9.5.3 for the
+stencil expanded in these two inputs, which shows why a faithful transcription lands
+within ~20 quanta even from imperfect mids, so a 690-quantum miss can only be an
+*input-selection* infidelity — the emitted mids in place of the raw ones — not a
+free interior choice.)
+
 **(e) Even/odd centre parity, generalised to valence `s`.** §8.5.5.4's cube-corner
 parity generalises by the *same* mechanism across `s` sectors:
 
@@ -5474,8 +5501,45 @@ The general non-symmetric / general-valence fill (§8.5.5.5) is **even more**
 non-unique than the cube corner: the fullness centre is a fit constant, the
 subdivision interior is a smoothing, and the resample kernel is a free choice. So
 it too is pinned by **invariants, not isomorphism** — but the cube-corner property
-list of §8.5.5.6 must be relaxed where it assumed symmetry. The two properties that
-*do* generalise verbatim, and are the load-bearing pins:
+list of §8.5.5.6 must be relaxed where it assumed symmetry.
+
+**The centre apex is *not* a free choice — it is a deterministic once-subdivided
+Sabin extraordinary centre.** The "free resample kernel" framing above applies to
+the *emitted interior triangulation's* fine sample positions (the Tier-2 boundary
+noise pinned below), **not** to the welded centre apex. The apex is fully
+determined and strictly pinnable: seed the coarse (`segments = 2`) centre by the
+fullness blend (§8.5.5.5(b)), run **one** cubic-subdivision round (§8.5.5.5(c)/(d))
+over the coarse control net, and — for an even target — copy that once-subdivided
+extraordinary centre down verbatim. Every input to that round is nameable and
+reproducible: the raw coarse profile mids (§8.5.5.5(d), *not* the emitted resample),
+the tabulated fullness constant, the Sabin weight `γ_s`, and the true coarse-net
+ring adjacency. There is no offline fit and no tolerance in the centre — it is the
+Sabin extraordinary-point rule evaluated exactly once, so it matches the oracle apex
+to the position-bucket granularity (the §8.9.5 valence-6 inner-miter apex is
+reproduced to six digits this way; §8.9.5.3 expands the same rule into an affine
+blend of the raw coarse inputs for the valence-4 outer-miter cap).
+
+**On an *asymmetric* ring the centre residual is *not* boundary-noise Tier-2.** The
+≤8-quantum "free interior" licence below is real, but it is a statement about a
+**symmetric / near-congruent** ring — one whose sectors are congruent enough that
+each shared radial spoke of the coarse net may be modelled as the previous sector's
+*sharpened boundary mid* (an identity that holds only *between congruent sectors*).
+A closed form built on that symmetry short-cut mis-reconstructs the coarse net the
+moment the ring stops being congruent — e.g. the multiface reflex driver's mix of
+**non-contiguous** beveled edges, a convex-side **absorbed leg**, and a wide reflex
+arc. There the symmetry-only apex diverges by ≈690 buckets on the dominant axis, ≈**86×** the
+≤8-quantum boundary band — proof that the miss is a *coarse-net reconstruction*
+error, not free interior noise. **Exact parity on an asymmetric ring requires
+faithfully reproducing the coarse-net cubic subdivision's spoke / edge / face
+reconstruction over the true (non-congruent) ring adjacency** — the per-sector face
+points, innermost edge points, and extraordinary-centre stencil of §8.5.5.5(c), each
+built from the *actual* neighbouring sectors — not a symmetry-only closed form. The
+Tier-2 licence stays intact for the symmetric / near-congruent case where ≤8-quantum
+boundary noise really is free; it simply does **not** extend to the centre of an
+asymmetric ring.
+
+Beyond the centre, the two properties that *do* generalise verbatim, and are the
+load-bearing topology pins:
 
 1. **Grid vert / face counts and histogram.** The corner-grid vert count, face
    count, and per-face corner-count histogram follow the `segments` / valence-`s`
@@ -7695,6 +7759,46 @@ by **§8.5.5.5(e)**, not by any outer-miter rule:
   bilinearly blended from its sub-patch's boundvert, the two flanking chains' inner
   ends, and a fullness-tilted central control vert `G_i` (§8.5.5.5(e); the tilt
   magnitude is a Tier-2 free choice).
+
+**The cap centre is fed each ring chain's *raw coarse control-net mid*, not the
+emitted resampled chain samples.** When the even-`segments` weld computes its shared
+apex (§8.5.5.5(b)/(c)), the mid-chain samples it consumes are the coarse `(i, 0, 1)`
+control points of each ring edge — the sector's single **raw** profile point at the
+coarse `segments = 2` resolution (§8.5.5.5(d)). Each ring edge supplies its *own*
+profile's raw mid: the reflex **arc** ring edge (`B_1 → B_3`) contributes the
+**miter-spacing** arc profile point (§8.9.5.1 at its coarse `k = 1`), and each
+**flank** ring edge contributes the **default-spacing** cross-section profile point
+(§8.9.5.2 / §8.6 at coarse `k = 1`). These are the *pre-resample* mids. The
+§8.2.2.1.1 chord-fraction resample that skews the two arc-flanking cross-sections
+(§8.9.5.2) touches only the **emitted** boundary chains and runs strictly *after*
+the centre is fixed (§8.5.5.5(d)); its resampled mids must **never** feed the centre
+stencil. Substituting the emitted resampled mids for the raw coarse mids is the
+diagnosed multiface-reflex apex bug — a coarse-net input error, not a Tier-2 free
+choice (§8.5.5.7).
+
+*Worked centre stencil — the input, not a free kernel, sets the apex.* For the
+valence-4 outer-miter cap (`s = 3` sectors + one reflex arc split →
+`(s + 1) = 4` boundverts, Sabin weight `γ_4 = 0.25`, fullness `0.559`), expanding
+the once-subdivided extraordinary-centre stencil of §8.5.5.5(c) into its coarse
+inputs collapses to a fixed affine blend (the sharpening mask's boundvert terms and
+the fullness seed fold into the `mean_b` and `v` coefficients):
+
+```text
+   apex = 0.5·mean_mid + 0.186·mean_b + 0.314·v
+```
+
+where `mean_mid` is the mean of the four ring chains' **raw coarse mids**, `mean_b`
+the mean of the four boundverts, and `v` the original corner (the three coefficients
+sum to 1). The `mean_mid` coefficient is exactly `0.5`, so half of any mid-selection
+error passes straight to the apex. On the multiface-reflex absorbed-leg driver a
+faithful transcription — fed even loopmesh's own boundverts and coarse mids, which
+themselves sit ≤13 quanta off — lands the apex within ≲20 position buckets of the
+oracle `(−0.06892, 0.00524, 0.70273)`. loopmesh's buggy apex
+`(−0.07582, 0.00888, 0.70083)` misses by ≈690 buckets on the dominant axis: far beyond the ≲20-quantum
+transcription residual and far beyond any Tier-2 licence (§8.5.5.7), and exactly the
+signature of feeding the §8.2.2.1.1-resampled *emitted* mids into `mean_mid` in
+place of the raw coarse mids. The fix is **input selection** — supply the raw coarse
+control-net mids — not a different interior kernel.
 
 **Oracle-verified worked cap** (`octagonal_bipyramid`, three beveled apex edges,
 `offset = 0.2`, `miter_outer = ARC`, fresh `bms_bevel` face→vertex read-back). The
