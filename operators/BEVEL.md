@@ -95,7 +95,7 @@ mesh, and the parity comparison ignores them (§9).
 | `offset` | float | How much material the bevel consumes, measured per `offset_type`. The operator is a no-op when `offset <= 0`. | foundational (§4) |
 | `offset_type` | enum | How `offset` is interpreted: `OFFSET` (distance slid back along each adjacent edge), `WIDTH` (the straight-line width of the chamfer face), `DEPTH` (perpendicular distance from the original crease to the new surface), `PERCENT` (a fraction of each adjacent edge's length), `ABSOLUTE` (a fixed distance along the adjacent edge regardless of angle). `OFFSET` is the foundational slide (§4); all five — including how each non-`OFFSET` mode re-measures that slide for single-segment vertex bevel — are documented in §4.3. | foundational (§4 / §4.3) |
 | `segments` | int | Number of faces across the bevel's cross-section. `1` is the foundational single-chamfer case (§3–§6). `≥ 2` produces a rounded multi-face fillet and pulls in the profile-spacing and intersection-patch solver (§8). | `segments == 1` foundational; `≥ 2` ⏸ |
-| `profile` | float | Cross-section shape for `SUPERELLIPSE` profiles, `0..1`: `0.5` is a circular arc, `< 0.5` flattens toward a chamfer, `> 0.5` bulges. Only observable when `segments ≥ 2` (a single segment is a straight chamfer regardless of `profile`). | sampler documented (§8.6); consuming ADJ fill documented through the general corner (§8.5.5.5), pipe / square profile grids deferred (§8.5.5.5(f)) |
+| `profile` | float | Cross-section shape for `SUPERELLIPSE` profiles, `0..1`: `0.5` is a circular arc, `< 0.5` flattens toward a chamfer, `> 0.5` bulges. Only observable when `segments ≥ 2` (a single segment is a straight chamfer regardless of `profile`). | sampler documented (§8.6); consuming ADJ fill documented for **every** exponent — the general corner (§8.5.5.5) plus the curved / square / square-in / pipe profile grids and the full `fullness` law (§8.5.5.5(f), worked oracle §8.5.5.8) |
 | `profile_type` | enum | `SUPERELLIPSE` (the analytic family controlled by `profile`) or `CUSTOM` (a user-supplied curve in `custom_profile`). | documented (§8.6.3) |
 | `custom_profile` | pointer | The user-defined profile curve, consulted when `profile_type == CUSTOM`. | documented (§8.6.3) |
 | `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` isolated single edge foundational (§7) and **single-segment multi-edge junction documented** (§7.6); multi-segment junction ⏸ (§8); miters documented (§8.9) |
@@ -4456,8 +4456,10 @@ sub-stages, in dependency order, are:
   profile. **[V-CUT] distilled in §8.3; [V-ADJ] distilled for the forced
   `segments = 2` 3-way (cube-corner) case in §8.5, the larger-`segments` cube
   corner in §8.5.5.1–§8.5.5.4, and the general non-symmetric / general-valence
-  relaxation grid in §8.5.5.5** — only the pipe and square / square-in profile grid
-  variants remain stubs.
+  relaxation grid in §8.5.5.5, and the curved / square / square-in / pipe profile
+  grid variants in §8.5.5.5(f)** — the [V-ADJ] fill is distilled bar **one** named
+  facet: the square (parallel-offset) grid's arc- and patch-sector centreline seeds,
+  i.e. its interaction with the outer miter (the scope note in §8.5.5.5(f.5)).
 - **[M] Miters (`miter_outer` / `miter_inner` / `spread`)** — reshape the
   boundverts and patch at reflex / non-reflex junctions (`SHARP` / `PATCH` /
   `ARC`). Reuses the [P] meet-point; reshapes the [V-\*] fill. **Distilled in
@@ -4512,7 +4514,7 @@ independent of the fill), and **[L] `loop_slide`** (§8.8, the silhouette-leg
 boundvert slide that is likewise realised at `segments = 1` on the landed
 junction meet-point). The larger-`segments` cube corner and the **general
 non-symmetric / general-valence [V-ADJ] relaxation grid** are now distilled too
-(§8.5.5.1–§8.5.5.5; pipe / square profile variants excepted). The remaining
+(§8.5.5.1–§8.5.5.5, profile-grid variants included, §8.5.5.5(f)). The remaining
 patch-machine sub-stage [M] stays a forward stub in the bullet list (§8.4); [F]
 multi-segment flag propagation is now distilled in §6.7.5, including both the
 single-face reflex miter-crossing (§6.7.5.4 cases (1)–(3)) and the multi-face
@@ -6153,8 +6155,8 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   parity (§4.2) and, for edge bevel at a junction, the vertex-mesh patch fill
   (`vmesh_method`). The forced `segments = 2` 3-way cube-corner case is distilled
   for both fills (§8.3 cutoff, §8.5 ADJ); the larger-`segments` cube corner and the
-  general non-symmetric / general-valence ADJ grid are distilled in §8.5.5, with
-  only the pipe / square profile grid variants left as stubs.
+  general non-symmetric / general-valence ADJ grid are distilled in §8.5.5, and the
+  curved / square / square-in / pipe profile-grid variants in §8.5.5.5(f).
 - **Offset interpretation (`offset_type` ≠ `OFFSET`).** `WIDTH`, `DEPTH`,
   `PERCENT`, `ABSOLUTE` — each re-measures the slide distance per §4 from a
   different target quantity. **Documented for the single-segment vertex-bevel
@@ -6170,9 +6172,10 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   `profile = 0.5` special case) — is now **documented in §8.6**, reducing cleanly
   to the §8.3.6 circular default. The profile-consuming [V-ADJ] relaxation grid
   that turns the sampled chain into faces is now documented through the general
-  non-symmetric corner (§8.5.5.5); what remains is its loopmesh *implementation*
-  beyond the cube corner, plus the square / square-in profile grid variants
-  (§8.5.5.5(f)).
+  non-symmetric corner (§8.5.5.5) and every profile-grid variant (§8.5.5.5(f) —
+  the curved exponent, square, square-in and pipe); what remains is its loopmesh
+  *implementation*, plus one documented facet of the square grid (its arc- and
+  patch-sector centreline seeds, (f.5)).
 - **Miters (`miter_outer`, `miter_inner`, `spread`).** The corner treatment
   where beveled edges meet at reflex / non-reflex angles: `SHARP` / `PATCH` /
   `ARC`, spread by `spread`. **Now documented to implementable depth in §8.9**:
@@ -6183,8 +6186,10 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   circular miter profile and how the [V-ADJ] grid spans it (§8.9.5), and the
   per-sector count deltas (§8.9.6). It rides the [V-ADJ] fill (the `CUTOFF` fill
   forces sharp miters); the general non-symmetric / general-valence grid it
-  inherits is now distilled (§8.5.5.5), with only its loopmesh implementation (and
-  the pipe / square profile variants) outstanding.
+  inherits is now distilled (§8.5.5.5), profile-grid variants included
+  (§8.5.5.5(f)); what is outstanding is its loopmesh implementation, and — the one
+  place [M] and the profile grids genuinely still meet — the square grid's arc- and
+  patch-sector centreline seeds ((f.5)'s scope note).
 - **`clamp_overlap`.** Reduce the effective offset so adjacent bevels (or the two
   ends of one bevel) never collide. **Documented for the single-segment
   vertex-bevel regime in §4.4** (the global collision-offset clamp and its
@@ -6271,8 +6276,8 @@ distilled in §8.5.5: **larger `segments` at the same symmetric cube corner** (t
 cubic subdivision-then-snap, §8.5.5.1–§8.5.5.4) and then the **general
 non-symmetric / general-valence corner** (the centre-fullness + subdivision
 relaxation stencil, §8.5.5.5). Both have non-unique interiors ⇒ Tier-2 invariants
-(§8.5.5.6 / §8.5.5.7). Only the pipe and square / square-in profile grid variants
-remain documented follow-ons there.
+(§8.5.5.6 / §8.5.5.7). The profile-grid variants — curved exponent, square,
+square-in and pipe — are §8.5.5.5(f), with a worked numeric oracle at §8.5.5.8.
 
 **The `seg = 1` degenerate.** The single flat patch face of §7.6.3 is the
 `segments = 1` collapse of this machine: at one segment the chains are just their
@@ -6386,6 +6391,42 @@ than three separate centres. The equivalences for `segments = 2`, `s = 3` are:
 So the distinct new verts the grid mints, beyond the [P]/[S] ring + chain verts,
 are exactly **one**: the central apex.
 
+<a id="index-canonical"></a>
+
+**The general equivalence, and the index-canonical representative.** The three
+bullets above are the `s = 3`, `segments = 2` instance of a rule that holds for every
+valence and every segment count, and later sections ((f.6), and the relaxation
+stencil of §8.5.5.5) need it in general. Write `h = ⌊segments/2⌋` and let the index
+range be `i ∈ [0, s)`, `j ∈ [0, h]`, `k ∈ [0, segments]`. Then:
+
+```text
+   (i, j, k)  ==  (i+1, segments - k, j)          when  k > h        // seam forward
+   (i, h, k)  ==  (i-1, k, h)                     when  segments even, k < h
+   (i, h, h)  ==  (0, h, h)   for every i         when  segments even  // the apex
+```
+
+The first rule is the sector seam: past the halfway point of sector `i`'s chain, the
+index is really a *ring* index of sector `i+1`. The second is the same seam read from
+the other side, at the one row (`j = h`) an even segment count puts exactly on it.
+The third welds the apex.
+
+A triple that is not rewritten by any of these is **index-canonical** — the unique
+representative of its equivalence class:
+
+```text
+   segments odd:    j <= h  and  k <= h
+   segments even:  (j <  h  and  k <= h)   or   (i == 0 and j == h and k == h)
+```
+
+Every construction in §8.5.5 computes positions **only at index-canonical triples**
+and then copies each value out to the rest of its class; a rule that writes a
+non-canonical triple directly is a rule that will be overwritten, and a post-pass
+that visits every triple rather than only the canonical ones applies itself twice to
+some verts and once to others. Both are silent divergences, and both are easy to
+write. (This sense of "canonical" is about the *index*, not about mesh isomorphism —
+compare the "combinatorially canonical" of §8.3.5 / §8.5.4, and the canonical form of
+§9, which are unrelated.)
+
 #### 8.5.3 The faces: one quad per sector, meeting at the apex
 
 With `segments = 2` (`floor(segments/2) = 1`, even, no centre n-gon), each sector
@@ -6480,12 +6521,14 @@ sphere), where the corner admits the closed-form sphere snap (§8.5.5.3). §8.5.
 then lifts the same machine to the **general non-symmetric / general-valence
 corner** — irregular boundvert rings, valence `s` other than 3, and corners with
 no orthonormal frame — by replacing the closed-form sphere with a *centre-fullness
-blend* and a *finite subdivision-relaxation stencil*. The only facets that remain
-**forward stubs** after §8.5.5.5 are the **pipe** (two collinear beveled edges) and
-the **square / square-in** (`profile = 1.0` / `profile = 0`) profile grid variants,
-which take dedicated non-smooth constructions, plus the **per-offset numeric refit**
-of the fullness constants for genuinely unequal offsets (the topology and stencil
-of which §8.5.5.5 *does* cover).
+blend* and a *finite subdivision-relaxation stencil*. §8.5.5.5(f) then covers the
+**profile-grid variants** that a non-circular exponent selects: the general-`r`
+**unit-octant** cube-corner grid (which is what a *curved* `profile` actually
+runs — the circular sphere-snap is a special case of it, not the other way round),
+the **square** and **square-in** grids, the **pipe**, and the full `fullness` law
+with its coefficients. §8.5.5.8 works the curved cube corner numerically end to
+end. One named facet of the [V-ADJ] fill is still open — the square grid's arc- and
+patch-sector centreline seeds (§8.5.5.5(f.5)'s scope note) — and nothing else.
 
 ##### 8.5.5.1 The control net and refinement by subdivision
 
@@ -6603,8 +6646,11 @@ is the corner vertex pushed in by `offset` along each axis and `R` is exactly
 
 For a general profile exponent `r` the same step projects onto the superellipsoid
 `|x|^r + |y|^r + |z|^r = R^r` in the corner frame (the radial projection in the
-superellipsoid metric); only the default circular case is distilled and
-scaffolded here.
+superellipsoid metric) — but the projection **branches on `r`**, and the branches are
+not each other's special cases: the circular one above is an *unclamped* normalise,
+the general one clamps first, and the square exponents don't use a norm at all. The
+full rule, and the unit-octant construction it belongs to, is §8.5.5.5(f.2); this
+section stays with the circular case, which is what the rest of §8.5 builds on.
 
 The apex of §8.5.2 is this snap applied to the body-diagonal point:
 `apex = c + R · normalize(v − c)` (the §8.5.2 formula), which bulges outward
@@ -6685,31 +6731,50 @@ snap onto, the central control vertex is placed by blending between the
    centre   = centroid + fullness · (v − centroid)
 ```
 
-`fullness` is a single scalar in roughly `[0, 1]` that controls how far the cap
-bulges out toward the original corner: `fullness → 1` reaches `v` (a full, sharp
-cap), `fullness → 0` flattens the cap across the boundvert centroid (the limit a
-flat chamfer / straight-line profile takes, `fullness = 0`). It is **not** solved
-per-vertex — it is a *fit constant* depending only on the profile exponent `r`
-(§8.6.2) and the segment count (separately for even and odd `segments`), chosen
-offline so the resulting cap best approximates the ideal rounded surface. For the
-**circular default** the small-`segments` values are tabulated, and the table does
-**not** rise monotonically — it *oscillates* with `segments` parity, even counts
-sitting lower than the odd counts that bracket them: `segments = 2 → 0.559`,
-`3 → 0.642`, `4 → 0.551`, `5 → 0.646`, `6 → 0.624`, settling toward ≈`0.647` for
-larger odd counts. The even/odd split is intrinsic (even and odd caps close on a
-welded apex vs a central polygon, §8.5.5.5(e), so their best-fit fullness
-differs), which is why a single monotone curve does not fit. The `segments = 2`
-entry `0.559` is the one the inner-miter apex of §8.9.5 consumes, and it is an
-**exact tabulated constant**, not an interpolated or per-corner value — every
-`segments = 2` circular ADJ cap (cube corner or general ring) seeds its centre
-with `fullness = 0.559`. For other exponents `fullness` is instead a linear
-function of `profile` (with a small even/odd offset). A **custom profile** instead
-measures the average sampled profile height and seeds the centre from `v` reflected
-through the centroid, then moves it back toward `v`: `centre = (2·centroid − v) +
-2·fullness·(v − centroid)`, because a tabulated curve has no analytic sphere to
-fit. The fullness centre is the *only* extra degree of freedom the
-general fill introduces over the cube corner; everything else is the boundary plus
-the stencil.
+`fullness` is a single scalar that controls how far the cap bulges out toward the
+original corner: `fullness → 1` reaches `v` (a full, sharp cap), `fullness → 0`
+flattens the cap across the boundvert centroid (the limit a flat chamfer /
+straight-line profile takes, `fullness = 0`). It is **not** solved per-vertex — it
+is a *fit constant* depending only on the profile exponent `r` (§8.6.2), the raw
+`profile` scalar, and the segment count (separately for even and odd `segments`),
+chosen offline so the resulting cap best approximates the ideal rounded surface.
+It is **not** confined to `[0, 1]`: on a bulging profile (`profile > 0.5`) the fit
+runs past `1`, seeding the centre *beyond* `v` (§8.5.5.5(f), law **F3**).
+
+For the **circular default** the values are tabulated, and the table does **not**
+rise monotonically — it *oscillates* with `segments` parity, even counts sitting
+lower than the odd counts that bracket them: `segments = 2 → 0.559`, `3 → 0.642`,
+`4 → 0.551`, `5 → 0.646`, `6 → 0.624`. The even/odd split is intrinsic (even and
+odd caps close on a welded apex vs a central polygon, §8.5.5.5(e), so their
+best-fit fullness differs), which is why a single monotone curve does not fit. The
+`segments = 2` entry `0.559` is the one the inner-miter apex of §8.9.5 consumes,
+and it is an **exact tabulated constant**, not an interpolated or per-corner
+value — every `segments = 2` circular ADJ cap (cube corner or general ring) seeds
+its centre with `fullness = 0.559`.
+
+> **The circular table is finite, and it does *not* asymptote.** It runs to
+> `segments = 11` and stops (the full eleven entries are in §8.5.5.5(f), law
+> **F2**). At `segments ≥ 12` **even the circular profile** falls through to the
+> general linear-regression law **F3** — which lands near `0.5987` (even) /
+> `0.5777` (odd), *below* every table entry from `segments = 5` up. An
+> implementation that extrapolates the table's trend past its end (e.g. "large odd
+> counts settle toward ≈`0.647`") diverges from the oracle at `segments ≥ 12` by
+> ≈`0.07` of fullness — a real cap-position error, not Tier-2 noise. Evaluate
+> **F2** on `1..=11` and **F3** everywhere else; do not interpolate, do not
+> extrapolate.
+
+For **every other exponent** — including a curved `r ∉ {1, 2}`, the square and
+square-in exponents, and the circular exponent past `segments = 11` — `fullness`
+is a linear function of the raw `profile` scalar with a small segment-count term
+and a separate even/odd fit. The exact coefficients are §8.5.5.5(f), law **F3**;
+they are not reproduced here so there is one place to correct them.
+
+A **custom profile** instead measures the average sampled profile height and seeds
+the centre from `v` reflected through the centroid, then moves it back toward `v`:
+`centre = (2·centroid − v) + 2·fullness·(v − centroid)`, because a tabulated curve
+has no analytic sphere to fit (law **F1**). The fullness centre is the *only* extra
+degree of freedom the general fill introduces over the cube corner; everything else
+is the boundary plus the stencil.
 
 **(c) The subdivision-relaxation stencil.** From the coarse net, reach the target
 by repeated **cubic (Catmull–Clark-style, Sabin-modified) subdivision**, doubling
@@ -6968,25 +7033,872 @@ The three-way summary an implementor should code the gate from:
 | §8.5.5.5 general ring (incl. every outer-miter cap, §8.9.5.3) | yes | **no** | inside the profile curve, on a source chord |
 | either, at `segments ∈ {4, 8, 16, …}` | identity (source == target): no chord resample runs | **tri-corner: identity on the rim.** The snap still *runs* (it is a grid-level step and still moves the interior); it merely leaves the rim where it is, because a raw power-of-two sample is already on the curve. Read "identity", **not** "skipped". **General: no snap exists** — there is nothing to run (no superellipsoid), so this is genuinely "skipped", not an identity | on the profile curve, at the raw even-angle sample |
 
-**(f) Still deferred after this subsection.** Two facets keep a dedicated
-construction the general smooth grid does not cover:
+**(f) The profile-grid variants — non-circular exponents, square / square-in, and
+the pipe.** Everything above assumed the *smooth* cap: a subdivision grid whose rim
+is a superellipse arc and whose interior relaxes. Three things that assumption
+hides, and this part pins all three:
 
-- **Square / square-in / pipe profiles.** `profile = 1.0` (square), `profile = 0`
-  (square-in), and the *pipe* corner (two collinear beveled edges) replace the
-  smooth subdivision cap with a planar-square map or a pipe sweep; these are future
-  sub-rows on the [V-ADJ] stage in `bevel_vmesh.md`.
-- **Per-offset numeric refit for unequal offsets.** The control-net topology and
-  the stencil above already cover unequal offsets and oblique frames (they never
-  assumed a sphere — only the fullness scalar and the smooth limit). What is *not*
-  yet pinned is a re-fit of the `fullness` constants away from the equal-offset
-  circular regime they were tuned for; that is numeric tuning, not new topology.
-  (Driving genuinely per-edge unequal offsets into BMesh at all also needs the
-  per-element weight path — an orthogonal FFI matter, §8.7.)
+1. the exponent `r` is a **dispatch key**, not just a curve shape — four exponent
+   values (`line`, `circle`, `square`, `square-in`) are *snapped to exactly* and
+   then compared for **equality** downstream, so getting the snap wrong silently
+   routes the whole junction to the wrong fill;
+2. at a **cube corner**, the grid is not built in world space at all — every member
+   of the tri-corner family (smooth, square, square-in alike) is built in the **unit
+   octant** and mapped to the corner once, at the end. For the smooth member that
+   means a coarse-centre pre-scale the circular case never reveals (its pre-scale is
+   invisible to a radial projection) and a *superellipsoid* snap whose form depends on
+   `r`; the two square members skip both and are closed-form;
+3. `fullness` — the general ring's only free scalar — has a **piecewise law** with
+   four branches and hard-coded regression coefficients (§8.5.5.5(b) states its
+   *role*; this part states its *value*).
 
-The forced `segments = 2` cube corner (§8.5.4), the larger-`segments` cube corner
-(§8.5.5.1–§8.5.5.4), and this general stencil together cover the rounded-fillet
-path to implementable depth, with only the two non-smooth profile variants above
-left as documented follow-ons.
+<a id="adj-dispatch"></a>
+
+**(f.1) The [V-ADJ] fill dispatch — which grid runs.** Every variant shares the
+`(i, j, k)` sector indexing of (a) and the boundvert ring of §8.2.1; they differ
+only in how the interior is placed. Test **in this order** — the order is
+load-bearing, because a junction can satisfy more than one predicate (a square
+profile at a pipe corner satisfies both the square and pipe tests, and the square
+grid wins):
+
+```text
+   1. r == EXP_SQUARE  and  beveled-edge count >= 3  and  segments EVEN
+      and  not a custom profile
+        -> the planar parallel-offset grid                     (f.5, general ring)
+
+   2. the junction passes the PIPE test
+        -> the grid step 4 would have built, post-snapped to the pipe profile  (f.6)
+
+   3. valence 3  and  the tri-corner test FIRES (§8.5.1)
+        -> the tri-corner family, itself dispatched on the exponent:
+               r == EXP_SQUARE     -> the closed-form three-square grid  (f.5)
+               r == EXP_SQUARE_IN  -> the square-in chain layout, which the
+                                      degenerate weld then consumes      (f.4)
+               otherwise           -> the smooth unit-octant grid        (f.2)
+
+   4. otherwise
+        -> the general fullness grid of (a)-(e), seeded by fullness      (f.3)
+           ...but this branch is NOT unconditionally the (a)-(e) grid: it re-tests
+           the corner first, and
+               valence 3  and  tri-corner test NOT REFUSED  and  r != EXP_SQUARE_IN
+                 -> back into the tri-corner family above (same exponent dispatch,
+                    minus the square-in case, which this shortcut excludes)
+```
+
+The **exponent is a dispatch key here, not just a curve shape** — step 3 is a
+three-way branch on `r`, and steps 1 and 4 gate on it as well. All of these compare
+`r` for **exact float equality** against the snapped values of §8.6.2, which is what
+that snap exists for; see (f.1a).
+
+Four subtleties, all easy to get backwards:
+
+- **The tri-corner family is not one grid.** Reaching step 3 does *not* mean the
+  smooth octant grid of (f.2) runs: at a square exponent the construction is (f.5)'s
+  three closed-form flat unit squares (no subdivision, no snap), and at square-in it
+  is (f.4)'s chain layout. An implementation that codes step 3 as "build the octant
+  grid" silently builds a *smooth* cap at `r = 1e4` — a different object from three
+  flat squares, and one whose numerics are dubious besides (see (f.2)'s snap).
+- **Square-in routes *through* the tri-corner branch, and what it builds is the
+  weld, not a discarded grid.** The chain layout of (f.4) is what step 3 constructs
+  for it (in octant coordinates, then affinely mapped to the corner like any other
+  tri-corner grid); the weld then reads that layout and emits the corner's faces
+  directly. Nothing smooth is built and thrown away. Do not "fix" this by routing
+  square-in to the general fullness grid: a square-in corner has **no interior grid
+  at all**, and the general grid would invent one.
+- **The tri-corner predicate is three-valued** — *fires* / *doesn't apply* /
+  *refused* — and the two negative answers are **not** interchangeable.
+  *Refused* means any of: unequal offsets among the beveled edges; an edge whose
+  signed face angle folds past roughly `3π/4` (**135°**, not a right angle — the
+  corner is allowed to be a good deal sharper than orthonormal before the
+  construction gives up); an **in-plane edge count mismatch** — counting an edge as
+  in-plane when its signed face angle is within `π/4` of flat, the count must come to
+  exactly `edge count − 3`, so a junction with four edges must have exactly one flat
+  passenger, and a junction whose non-corner edges are *not* flat is refused; or a
+  total-angle deficit (the signed dihedral angles must sum to within `π/4` of `3π/2`
+  — `π/16` at a square exponent). A refusal sends the junction to the general grid —
+  and, crucially, is the one answer step 4's internal shortcut also honours.
+  *Doesn't apply* means the ring is a valid three-sector octant but the junction
+  carries extra unbeveled in-plane edges, so the *edge* count exceeds three. That
+  answer still lands on the **tri-corner** family, via step 4's shortcut: the
+  construction only ever reads the three boundverts and `v`, and an in-plane
+  passenger edge changes neither. Collapsing the two negatives into one boolean and
+  sending "doesn't apply" to the general grid is a silent divergence on exactly the
+  fixtures that carry an in-plane edge through the corner.
+- **A custom profile never takes the tri-corner family at all.** The predicate
+  refuses it outright (the superellipsoid snap has no meaning for a hand-drawn
+  curve), and step 1 excludes it too — so a custom profile always lands on the
+  general fullness grid, or on the pipe post-pass over it.
+
+Also: the square-profile tri-corner test tightens its own total-angle tolerance (the
+sum of the junction's signed dihedral angles must sit within `π/16` of the `3·π/2`
+an orthonormal corner carries, versus `π/4` for every other exponent). A square
+profile is far less forgiving of a corner that is only *approximately* orthonormal,
+because its grid is three flat planes that would visibly kink.
+
+<a id="exponent-dispatch-key"></a>
+
+**(f.1a) Why the exponent snap has to be exact.** The snap itself — its four
+distinguished exponents, its gates, and its tolerance windows — is stated once, in
+§8.6.2 ("Discrete snapping near the special exponents"), and is not restated here.
+What (f) adds is the **consequence**:
+
+- the [V-ADJ] dispatch above compares `r` for **equality** at four gates spread over
+  three of its steps (`== EXP_SQUARE` in steps 1 and 3, `== EXP_SQUARE_IN` in steps 3
+  and 4);
+- the `fullness` law of (f.3) keys two of its four branches on `r == 1.0` and
+  `r == 2.0`, again by equality;
+- the snap of (f.2) branches on `r == 2.0` versus the square exponents versus
+  everything else.
+
+So the snap is not a cosmetic tidy-up of a float — it is the **only** thing that
+makes those equalities reachable, and an implementation that keeps `r` as the raw
+logarithm silently routes every junction down the "genuinely curved" path, losing
+the circular fast path, the flat-chamfer `fullness = 0`, and both square grids at
+once. Snap once, at parameter-resolution time; compare with `==` thereafter.
+
+Everything *between* the snapped values — `profile ∈ (0.25, 0.5)` and
+`(0.5, 0.95)` — is a genuinely curved exponent, and is exactly the case (f.2)
+covers. The worked driver of §8.5.5.8 sits at `profile = 0.7`, i.e.
+`r = 3.886716…`.
+
+<a id="octant-grid"></a>
+
+**(f.2) The cube-corner grid at a general exponent — build in the unit octant.**
+§8.5.5.3 gave the circular cube corner a world-space sphere to snap onto and a
+closed-form apex. Neither survives a general `r`: there is no sphere, and fitting
+one through the ring is meaningless. The construction the oracle actually runs
+never needed the sphere — **it builds the entire grid in the unit octant**, in the
+canonical frame where the three boundverts are the unit axis points, and maps the
+finished grid to the corner **once**, at the end, by the affine `unit_to_corner`
+map §8.5.2 already defines. Everything in between — profile chains, control net,
+subdivision, resample, and the snap — happens in octant coordinates, where the
+target surface is the *unit* superellipsoid `u_x^r + u_y^r + u_z^r = 1`.
+
+That reframing is the whole trick, and it is worth stating as a rule: **the
+circular sphere-fit is an optimisation of a special case, not the algorithm.** A
+`loopmesh` implementation that fits a circumsphere through the ring + chain verts
+and projects onto it reproduces the circular corner, but has no generalisation; the
+octant construction below reproduces every *smooth* exponent, circular included.
+
+**Scope.** This is the tri-corner family's *smooth* member — the `otherwise` arm of
+(f.1) step 3, i.e. every `r` that is neither `EXP_SQUARE` nor `EXP_SQUARE_IN`
+(circle and the genuinely curved band). The two square exponents take (f.5)'s and
+(f.4)'s closed forms from the same branch and never build this grid; don't read the
+steps below as running at `r = 1e4`.
+
+The map (from §8.5.2, restated in the form this part needs):
+
+```text
+   unit_to_corner : R³ -> R³        affine, sends
+       (1,0,0) -> B_0        (0,1,0) -> B_1        (0,0,1) -> B_2
+       (1,1,1) -> v                                            (the original corner)
+
+   // its linear columns and translation, from the three boundverts and v:
+   col_0 = ( B_0 - B_1 - B_2 + v) / 2
+   col_1 = (-B_0 + B_1 - B_2 + v) / 2
+   col_2 = (-B_0 - B_1 + B_2 + v) / 2
+   t     = ( B_0 + B_1 + B_2 - v) / 2
+```
+
+For the orthonormal equal-offset cube corner this is a similarity — a permutation
+of the world axes scaled by `offset`, with `t = c` (the §8.5.5.3 sphere centre). So
+octant coordinates and "world coordinates measured from `c` in units of `offset`"
+coincide up to an axis relabelling, which is why the worked oracle of §8.5.5.8 can
+quote both.
+
+The four construction steps, all in octant coordinates:
+
+```text
+   1. COARSE NET (segments = 2, three sectors)
+        corners (i,0,0)  = e_0, e_1, e_2                 // the unit axis points
+        mids    (i,0,1)  = the sector's seg-2 profile sample
+        centre  (0,1,1)  = sqrt(1/3)·(1,1,1) · PRESCALE(r, segments)
+
+   2. SUBDIVIDE   — the (c) stencil, doubling until segments >= target
+   3. RESAMPLE    — the (d) kernel, if the doubled resolution overshoots
+   4. SNAP        — EVERY grid vert (interior AND rim) onto the unit superellipsoid
+```
+
+**Step 1's sector mids.** Each sector is one quarter of the octant boundary — the
+plane arc from `e_i` to `e_{i+1}` bulging toward the unit-square corner
+`e_i + e_{i+1}` (that corner is the arc's `middle` control point, and it is the
+image of `v` under the sector's own unit-square map). The mid is the **`segments = 2`
+sample** of that quarter-superellipse. For the symmetric superellipse this has a
+closed form and needs no sampler:
+
+```text
+   mid_i  =  m · (e_i + e_{i+1}),        m = 2^(-1/r)
+```
+
+— the point where the two in-plane coordinates are equal, which is the halfway
+sample of an even-chord parametrisation by symmetry. (`r = 2` gives
+`m = 1/√2 = 0.70711`, the 45° arc point §8.5.2 already names; `r = 3.886716` gives
+`m = 0.83666`.) Note that this is the **raw coarse mid** of the "the centre stencil
+consumes the *raw coarse* profile mids" paragraph above — it feeds the stencil, and
+is not what the rim is emitted as.
+
+<a id="prescale"></a>
+
+**Step 1's PRESCALE — the coarse centre is not on the surface.** The coarse centre
+starts at the octant body-diagonal unit vector `√⅓·(1,1,1) ≈ (0.57735, 0.57735,
+0.57735)` and is then multiplied by a **scalar that depends on the exponent band**:
+
+```text
+   PRESCALE(r, segments):
+       if segments <= 2:   return 1.0        // no subdivision runs; see below
+       if r > 1.5:         return 1.4        // "bulging" band  (circle, curved-out, square)
+       if r < 0.75:        return 0.6        // "hollow"  band  (curved-in, square-in)
+       otherwise:          return 1.0        // the near-linear band, 0.75 <= r <= 1.5
+```
+
+Three things about this constant, each of which an implementation gets wrong by
+default:
+
+- **It is a *seed* scale, not a position.** The coarse centre is deliberately
+  pushed *off* the superellipsoid — `1.4·√⅓ ≈ 0.808` per axis, well outside the
+  unit surface for `r = 2`. Its job is to bias the **subdivision** (step 2), whose
+  smoothing would otherwise pull the whole cap in too far; the final snap (step 4)
+  puts the centre itself back on the surface regardless. So the pre-scale is
+  *invisible in the apex* and *visible in the ring of interior verts around it*.
+  That is exactly why it is easy to miss: a circular-corner implementation that
+  omits it still lands the apex on the sphere and still passes an
+  apex-and-membership check, while every interior vert one ring out is displaced.
+- **Its effect on the apex is nil, by construction.** Step 4's snap is a *radial*
+  projection (below), and radial projection is scale-invariant: `snap(1.4·u) =
+  snap(u)`. So the welded apex has the closed form of (f.2's apex rule) whatever the
+  pre-scale is. Do not "verify" the pre-scale by checking the apex.
+- **The `segments ≤ 2` guard is not cosmetic.** At `segments = 2` the coarse net
+  *is* the target grid — no subdivision round runs at all on this path (contrast the
+  *general* ring, which always subdivides at least once, per the blockquote after
+  (d)) — so the centre is snapped straight from its seed and the scale would be a
+  pure no-op. The guard makes that explicit rather than accidental.
+
+The band thresholds `1.5` and `0.75` are **not** `r = 2` and `r = 1`: the circular
+exponent sits comfortably inside the "bulging" band, so **the circular cube corner
+at `segments ≥ 3` pre-scales by `1.4` too**. A circular implementation that never
+noticed the pre-scale has been silently absorbing its interior error into the
+cube corner's Tier-2 band (§8.5.5.6 — the *general ring*'s band is §8.5.5.7); at a
+curved exponent the same omission is larger and no longer free.
+
+<a id="superellipsoid-snap"></a>
+
+**Step 4's SNAP — a projection with three branches, not one formula.** Every grid
+vert, interior and rim alike, is projected onto the target surface **along its own
+ray from the octant origin**. It is tempting to write that as a single `r`-norm
+normalisation and be done; **do not** — the rule genuinely branches on the exponent,
+and the branches are not each other's special cases:
+
+```text
+   snap_to_profile_surface(u, r, land_on_corner):
+
+     BRANCH C   r == EXP_CIRCLE (== 2.0 exactly)
+                return u / ‖u‖₂                       // plain normalise. NO clamp.
+
+     BRANCH S   r == EXP_SQUARE  or  r == EXP_SQUARE_IN        // 2-D only; u_z == 0
+                a = (min(1, max(0, u_x)), min(1, max(0, u_y)))
+                square:     push a onto the nearer of the walls x == 1, y == 1
+                            (and onto BOTH — the square's corner — if `land_on_corner`)
+                square-in:  push a onto the nearer of the walls x == 0, y == 0
+                            (and onto BOTH if `land_on_corner`)
+                return a
+
+     BRANCH R   everything else (the genuinely curved band)
+                a = (max(u_x, 0), max(u_y, 0), max(u_z, 0))    // clamp into the octant
+                return a / ‖a‖_r ,   ‖a‖_r = (a_x^r + a_y^r + a_z^r)^(1/r)
+```
+
+Why each branch is load-bearing, in the order an implementation gets them wrong:
+
+- **Branch C is *unclamped*, and that is observable.** Subdivision can push an
+  interior vert slightly negative in one octant coordinate (the smoothing overshoots
+  past a sector seam). Branch R must fold such a vert onto the seam plane — a
+  negative number raised to a fractional power is `NaN`, so the clamp there is a
+  *necessity of the general exponent*, not a shared step. Branch C has no such
+  necessity: a plain normalise handles a small negative component fine, and it
+  **keeps the sign**, leaving the vert a hair outside its sector rather than exactly
+  on the seam. Unifying the two — clamping before the `r = 2` normalise — moves those
+  verts, and the circular corner's positions are already A/B-pinned against BMesh.
+  Branch C *is* §8.5.5.3's `c + R·normalize(p − c)` read in octant coordinates; branch
+  R is *not* its generalisation at `r = 2` down to the last bit, only in the interior
+  of the octant where the clamp is inert.
+- **Branch S is not a limit of branch R.** At `EXP_SQUARE` the exponent is the
+  sentinel `1e4`: `a_x^r` overflows or flushes to zero in `f32` for essentially every
+  argument, so the closed form of branch R is numerically dead there — which is why
+  the square case is an **axis snap**, expressed in the *clamped unit square*, not a
+  norm at all. It is also strictly **2-D**: the only caller that reaches it is the
+  pipe post-pass (f.6), which snaps in a plane, and (f.1) step 3 keeps a square
+  exponent away from this 3-D path entirely by handing it to (f.5)/(f.4).
+- **`land_on_corner` only exists for branch S.** It is the "land on the corner of the
+  square, not on the nearer wall" override that (f.6) needs; branches C and R ignore
+  it. See (f.6) for exactly which verts set it.
+- **A vert already on the surface is a fixed point** in every branch, so the snap is
+  safe to apply to the boundverts and to any rim sample that happens to be exact. On
+  this path it is applied to all of them unconditionally.
+
+Branch R is still worth recognising for what it is — **the superellipsoid is the
+unit ball of the `r`-norm**, and the snap is normalisation in that norm — as long as
+the recognition doesn't tempt you into collapsing the three branches into one.
+(Evaluating it as written also loses precision when one coordinate dominates;
+dividing through by the leading coordinate before taking the powers, i.e. computing
+`u_x' = (1 + (u_y/u_x)^r + (u_z/u_x)^r)^(-1/r)` and scaling the other two by
+`u_x'/u_x`, keeps the intermediate magnitudes near `1`. The two agree in exact
+arithmetic; only the second survives `f32` at large `r`.)
+
+**The welded apex, in closed form for any `r`.** The apex sits on the body diagonal,
+so `snap(√⅓·(1,1,1)·anything)` collapses to a single number:
+
+```text
+   apex_octant = 3^(-1/r) · (1, 1, 1)              // even `segments`, cube corner
+
+     r = 1.000000  -> 0.333333 · (1,1,1)           // profile = 0.25, the flat chamfer plane
+     r = 1.151433  -> 0.385147 · (1,1,1)           // profile = 0.3
+     r = 2.000000  -> 0.577350 · (1,1,1)           // = 1/√3, the §8.5.5.3 sphere apex
+     r = 3.886716  -> 0.753778 · (1,1,1)           // profile = 0.7
+     r -> infinity -> 1.000000 · (1,1,1)           // the LIMIT: the apex tends to v
+                                                   //   (a continuity check, not a path
+                                                   //    -- see the note below)
+```
+
+The apex is a pure function of `r`, rising monotonically from `1/3` (the flat
+chamfer's plane through the three boundverts) toward `1` — the original vertex `v`
+itself — as `r` grows. This **generalises §8.5.5.3's apex rule**: that rule's
+`c + R·normalize(v − c)` is `3^(-1/2)` in disguise.
+
+> **The `r → ∞` row is a *limit*, not a path.** `3^(-1/r) → 1` says the smooth grid's
+> apex tends to `v` as the profile squares off, and both square constructions do put
+> a vert exactly at `v`: (f.5)'s three flat unit squares weld there on even `n`, and
+> (f.5)'s parallel-offset ring grid's innermost vert on even `n` is `v` exactly. But
+> the smooth grid **never actually runs at `EXP_SQUARE`** ((f.1) step 3 diverts it),
+> and the three-flat-squares weld is itself *unreachable* on even `n` — (f.1) step 1
+> claims every square junction with `≥ 3` beveled edges and even `segments` for the
+> parallel-offset grid, and every tri-corner ring has exactly three beveled edges (see
+> the blockquote in (f.5)). So read the last row as a continuity check on the family —
+> the constructions agree in the limit — and **not** as "here is what the square cube
+> corner does": the square cube corner takes step 1.
+
+The **odd**-`segments` cube corner has no apex vertex — the innermost ring is three
+seam verts closed by a central triangle (§8.5.5.4), and their positions come out of
+the resample, not a closed form. §8.5.5.8 tabulates them for the worked driver.
+
+<a id="fullness-law"></a>
+
+**(f.3) The `fullness` law, in full.** §8.5.5.5(b) fixed what `fullness` *does*.
+This is what it *is*. It is computed **once per bevel operation** (not per junction:
+it depends only on the profile and the global segment count), and only when
+`segments > 1`. Four branches, tested in this order:
+
+```text
+   fullness(profile_type, r, profile, n = segments):
+
+     F1.  profile_type == CUSTOM:
+              fullness = (1 / (2·n)) · SUM over i in 0 ..= n-1  of  (x_i + y_i)
+
+     F2.  r == 1.0 (LINE):                fullness = 0.0                  // exact
+          r == 2.0 (CIRCLE) and 1 <= n <= 11:
+              fullness = CIRCLE_TABLE[n]
+
+     F3.  otherwise:                      // curved r, square, square-in,
+                                          // AND circle at n >= 12
+              n even:  fullness = 2.4506 · profile - 0.0000030 · n - 0.6266
+              n odd:   fullness = 2.3635 · profile + 0.000152  · n - 0.6060
+```
+
+with
+
+```text
+   CIRCLE_TABLE =  n:  1      2      3      4      5      6
+                       0.0    0.559  0.642  0.551  0.646  0.624
+
+                   n:  7      8      9      10     11
+                       0.646  0.619  0.647  0.639  0.647
+```
+
+Each branch, and what it costs to get wrong:
+
+- **F1 (custom).** `(x_i, y_i)` are the custom profile's 2-D samples at the target
+  segment count `n` (§8.6.3) — the same `n + 1` samples the chains are built from.
+  The sum runs over `i = 0 ..= n-1`: it **includes** the `i = 0` endpoint `(0, 1)`
+  and **excludes** the `i = n` endpoint `(1, 0)`, and the divisor is `2·n`, not
+  `2·(n+1)`. That asymmetric range is not a typo to be tidied up — it is the value
+  the oracle computes, and "the average height of the profile's samples" is only a
+  description of it, not a definition. A custom `fullness` is also consumed
+  *differently* (doubled, and blended from the reflected point `2·centroid − v`) —
+  see §8.5.5.5(b).
+- **F2 (the two closed-form exponents).** `r == 1.0` is the straight chamfer: the
+  cap is planar and the centre sits exactly on the boundvert centroid. `r == 2.0` is
+  the circular default, tabulated for `1 ≤ n ≤ 11` **and no further**. Both tests are
+  float **equality** against the snapped exponents of §8.6.2 — one of the equality
+  gates (f.1a) is about.
+- **F3 (everything else).** Two empirical linear-regression fits, one per parity,
+  in the **raw `profile` scalar** — *not* in `r`. This is the single most
+  commonly-mistaken part of the law: `profile` is the `0..1` UI parameter, and
+  substituting the superellipse exponent for it produces garbage (at
+  `profile = 0.7`, `r = 3.887`, and `2.4506·r` is an order of magnitude off).
+  The `n` coefficients are almost nil (`−3.0·10⁻⁶` even, `+1.52·10⁻⁴` odd) — they
+  matter only in the last couple of decimal places, but they are *there*, and the
+  even one is **negative**.
+
+Worked values of F3 an implementation can self-check against:
+
+```text
+   profile = 0.7,  n = 3 (odd)   ->  2.3635·0.7 + 0.000152·3  - 0.6060  = 1.048906
+   profile = 0.7,  n = 4 (even)  ->  2.4506·0.7 - 0.0000030·4 - 0.6266  = 1.088808
+   profile = 0.3,  n = 3 (odd)   ->  2.3635·0.3 + 0.000152·3  - 0.6060  = 0.103506
+   profile = 0.5,  n = 13 (odd)  ->  2.3635·0.5 + 0.000152·13 - 0.6060  = 0.577726
+   profile = 0.5,  n = 12 (even) ->  2.4506·0.5 - 0.0000030·12- 0.6266  = 0.598664
+```
+
+Two facts those numbers make unavoidable:
+
+- **`fullness > 1` is normal.** At `profile = 0.7` the fit exceeds `1`, which by
+  §8.5.5.5(b)'s blend places the coarse centre *past* the original corner `v`, on
+  the far side. That is correct and intended — a bulging profile wants a cap that
+  overshoots — and an implementation that clamps `fullness` to `[0, 1]` "for safety"
+  silently flattens every bulging cap.
+- **The last two rows are the discontinuity at the table's end.** `n = 11` (circle)
+  is `0.647` from F2; `n = 13` (circle) is `0.5777` from F3. The law genuinely steps
+  down. Do not smooth it.
+
+**(f.4) `square-in` (`profile = 0`) — the degenerate weld, not a grid.** At
+`r = 0` the profile is not a curve at all: the cross-section runs *in* along one
+axis to the corner's interior and back *out* along the other, so the "arc" between
+two boundverts is a pair of straight legs meeting at the sector's inner point. The
+consequence at a corner is that the fill has **no interior grid whatsoever** — the
+sectors' chains meet each other and are welded, and the only face the corner
+contributes (if any) is a single central `s`-gon on odd `segments`.
+
+The chain, in octant coordinates (the tri-corner case; the general ring is the same
+weld run over `s` sectors):
+
+```text
+   step b  =  2 / n                                  (n even)
+           =  2 / (2·⌊n/2⌋ + √2)                     (n odd)
+
+   sector i, first half   (0 <= k <= ⌊n/2⌋):   (i, 0, k)     = (1 - k·b) · e_i
+   sector i, second half:                      (i, 0, n - k) = (1 - k·b) · e_{i+1}
+```
+
+so each sector's chain walks *down* its own axis toward the octant origin, turns,
+and walks back *up* the next axis. The odd-`n` step `b` is smaller than the even one
+(`√2 > 2·½`), which is what leaves room for the single corner-cutting chord across
+the turn — the same `√2` correction the square-in *sampler* applies (§8.6.4).
+
+The two halves of sector `i`'s chain therefore lie on the **two axes bounding that
+sector**, not on an arc between them. Taking `n = 4` (`⌊n/2⌋ = 2`, `b = 0.5`), so the
+innermost sample of each half is the octant origin itself:
+
+```text
+     e_1 axis                    sector i = 0, chain k = 0 … 4:
+        ^
+        |                          k=0  (1.0, 0,   0)  = e_0 = B_0   ]  first half:
+   B_1  *   k = 4  (0, 1,   0)     k=1  (0.5, 0,   0)                ]  down the e_0 axis
+        |                          k=2  (0,   0,   0)  = origin      ]
+        *   k = 3  (0, 0.5, 0)     k=3  (0,   0.5, 0)                ]  second half:
+        |                          k=4  (0,   1,   0)  = e_1 = B_1   ]  up the e_1 axis
+        *---*---*----> e_0 axis
+      k=2  k=1  k=0
+   (0,0,0)     (1,0,0) = B_0     sector i = 1 spans e_1 -> e_2, and its FIRST half
+                                 walks back down the e_1 axis — over exactly the
+                                 points sector 0's second half already occupies:
+
+                                     (1, 0, 0) == (0, 0, 4)   [both are e_1     ]
+                                     (1, 0, 1) == (0, 0, 3)   [both are (0,.5,0)]
+                                     (1, 0, 2) == (0, 0, 2)   [both are the origin]
+
+                                 one vertex each, not two coincident ones.
+```
+
+The welding rule, which is the whole topological content:
+
+```text
+   (i, 0, k)   IS THE SAME VERTEX AS   (i-1, 0, n - k)        for k <= ⌊n/2⌋
+```
+
+(Read it in either direction: sector `i`'s *first* half, walking down the `e_i`
+axis, is sector `i−1`'s *second* half, walking up that same axis. The example above
+is this rule at `i = 1`.)
+
+Consecutive sectors' chains are not merely coincident — they are **identified**.
+So the corner emits **no ring quads at all**: the `s` chains collapse pairwise onto
+`s` shared legs. On **even** `n` the innermost point of every leg is the octant
+origin and the corner closes with nothing (the legs meet at a point and the fill is
+complete). On **odd** `n` the innermost points are `s` distinct verts (one per
+sector, since no sample lands on the origin) and exactly **one central `s`-gon**
+closes the hole — a triangle at the cube corner. That single face is the *entire*
+face output of a square-in corner.
+
+**(f.5) `square` (`profile ≥ 0.95`).** Two constructions, picked by (f.1).
+
+*The tri-corner square grid* (valence 3) is three flat unit squares — literally the
+three faces of the unit cube that meet at `(1,1,1)`, restricted to the sub-square
+the segment count reaches. In octant coordinates it is closed-form, with **no
+subdivision and no snap**:
+
+```text
+   (i, j, k)  =  the point with
+                    coordinate  i          =  1
+                    coordinate  (i+1) mod 3 =  2k / n
+                    coordinate  (i+2) mod 3 =  2j / n
+                                                   for  0 <= j, k <= ⌊n/2⌋
+```
+
+On **even** `n` the sub-square's far corner is `2·(n/2)/n = 1`, so the three squares
+each reach `(1,1,1)` — the original corner `v` — and weld there into a single apex.
+On **odd** `n` they stop at `(n−1)/n < 1`, leaving the familiar central-triangle
+hole.
+
+> **The even-`n` weld is UNREACHABLE. It is a limit cross-check, not a path.** Follow
+> the dispatch. The tri-corner family is entered on a **three-boundvert ring**, and
+> **§7.6.1's ring-size identity** turns that into a statement about *beveled edges*: a
+> junction of `s` beveled edges produces exactly `s` boundverts, one per disk sector,
+> and outer miters (§8.9.2) only ever *add* boundverts to that base — and are
+> themselves gated on `s ≥ 3`. So a ring of size three can only have come from
+> `s = 3` with no miter insertion: **a three-boundvert ring has exactly three beveled
+> edges, full stop.** (Do *not* try to derive this from (f.1)'s in-plane count
+> instead: that condition counts edges whose flanking faces are near-coplanar, which
+> is a different set from the beveled edges — a beveled edge may be near-coplanar and
+> an unbeveled one may not. The two coincide only by accident.)
+>
+> Three is `≥ 3`. So at a square exponent with **even** `segments`, (f.1) step 1
+> claims *every* such ring for the parallel-offset grid below — including via step 4's
+> shortcut, which cannot smuggle a ring past step 1 because step 1 is tested first.
+> **No ring survives to build three flat unit squares on even `n`.** The construction
+> is therefore reached only on **odd** `n`, where it stops at `(n−1)/n < 1` and leaves
+> the central-triangle hole.
+>
+> The even-`n` apex-at-`v` is still worth writing down, because it is a genuine
+> cross-check on (f.2)'s `3^(-1/r) → 1` limit: two independent constructions agree
+> that the square profile's apex is `v` itself. But it is a statement about the
+> *family*, not about any junction the oracle will ever hand you — do not implement it
+> as a case, and do not expect a fixture to reach it.
+
+*The general-ring square grid* (valence `s`, `≥ 3` beveled edges, **even**
+`segments` only) is a genuinely different object: not a smooth cap but the
+intersection pattern of **parallel offset lines**. Its shape:
+
+```text
+   h = ⌊n/2⌋                                          // steps in each direction
+
+   for each sector i:
+       C_i = the sector's CENTRELINE START            // the four seed cases below
+       CL_i[t] = C_i + (t/h)·(v - C_i),  t = 0 .. h   // swept toward v in h steps,
+                                                      //   so CL_i[h] = v for every i
+
+   for each sector i:                                 // the patch's two straight sides
+       (i, 0, k) = B_i + (k/h)·(C_i     - B_i)        k = 0 .. h
+       (i, j, 0) = B_i + (j/h)·(C_{i-1} - B_i)        j = 0 .. h
+
+   for each interior (i, j, k),  j, k >= 1:
+       line_k = through (i, 0, k)  and  CL_{i-1}[k]   // the k-th offset line
+       line_j = through (i, j, 0)  and  CL_i[j]       // the j-th offset line
+       (i, j, k) = line_k  ∩  line_j
+                     skew     -> midpoint of the two closest points
+                     parallel -> interpolate (i,0,k) toward CL_{i-1}[k] by j/h
+```
+
+So sector `i`'s patch is the **quad spanned by `B_i`, `C_i`, `v`, `C_{i−1}`**: two of
+its sides are the straight rows above, the far two are the ends of the two
+centrelines, and its interior is a lattice of line meets. Both centrelines terminate
+at `v`, which is why on even `n` the innermost vert `(0, n/2, n/2)` **is `v`
+exactly** — the original corner survives, un-rounded, at the centre of the cap. That
+is the whole point of the square profile.
+
+```text
+   sector i's patch,  n = 4  =>  h = 2 steps each way
+
+              k=0          k=1          k=2
+     j=0      B_i ----------o----------- C_i  = CL_i[0]
+               |            |             |
+               |            |             |
+     j=1       o - - - - - -X- - - - - - -o    = CL_i[1]
+               |            |             |
+               |            |             |
+     j=2    C_{i-1} --------o------------ v    = CL_i[2] = CL_{i-1}[2]
+          = CL_{i-1}[0]     |
+                        CL_{i-1}[1]
+
+     the k-row (j = 0):      B_i -> C_i,      straight
+     the j-column (k = 0):   B_i -> C_{i-1},  straight
+     o : lattice points        X : the one interior vert (i,1,1)
+```
+
+**The patch's two far sides *are* the two centrelines** — that is the content of the
+labels above, and it is what makes the construction closed-form. The `k = h` column is
+`CL_i` walked from `C_i` to `v`; the `j = h` row is `CL_{i−1}` walked from `C_{i−1}` to
+`v`; they meet at `v`, which is the innermost vert. And by §8.5.2's index-canonical
+rules, sector `i`'s `j = h` row *is* sector `i−1`'s `k = h` column — the same verts,
+reached from either side — which is exactly why `CL_{i−1}` is shared between the two
+sectors and why the seeding pass below is indexed by the spoke, not by the patch.
+
+```text
+   X is the meet of the two offset lines through it:
+       line_1 (constant k = 1):  (i, 0, 1) --- CL_{i-1}[1]     [ down the figure ]
+       line_1 (constant j = 1):  (i, 1, 0) --- CL_i[1]         [ across the figure ]
+
+   Each family is a set of NESTED lines marching in toward v -- hence "parallel
+   offsets". Nothing here is smoothed, subdivided, or snapped.
+```
+
+It is **not** reached on odd `segments` at all (the dispatch of (f.1) requires even
+`n`), so the question "what does the centreline sweep do when `h` steps don't divide
+the run to `v` evenly?" never arises on this path. The oracle does carry an odd-`n`
+shortening rule for the last centreline step, but it is unreachable from the square
+dispatch and is **not** part of the contract; it is named here only so that nobody
+goes hunting for a rule that has no observable consequence.
+
+<a id="centreline-seeds"></a>
+
+**The centreline seeds — a pass over boundverts, not over sectors.** The centrelines
+are indexed *per sector* (`CL_i` is the spoke shared by sector `i` and sector `i+1`,
+per §8.5.2's index-canonical rules), but they are **seeded by a pass that iterates
+boundverts**, and one boundvert can propose for **two** centrelines. Getting this
+granularity backwards is the single easiest way to build a grid that is subtly wrong
+everywhere, so start from the geometry.
+
+First, the fact that makes the pass make sense — it is just **§7.6.1's boundvert
+model** (each beveled edge `g_k` connects `B_{k−1}` to `B_k`, so `s` beveled edges
+give `s` boundverts, one per disk sector) read from the boundvert's side rather than
+the edge's:
+
+```text
+   B_i sits at the offset-meet of TWO CONSECUTIVE EDGES at v.  Name them
+
+        edge_in(i)    the edge B_i shares with B_{i-1}
+        edge_out(i)   the edge B_i shares with B_{i+1}
+
+   and consecutive boundverts share one:      edge_out(i) == edge_in(i+1)
+
+   So sector i (the span B_i -> B_{i+1}) is the sector ACROSS that shared edge, and
+   CL_i — the spoke from that sector in to v — rides that same edge.  That is why
+   BOTH of the boundverts bounding sector i have something to say about CL_i:
+   each of them touches the edge CL_i rides.
+```
+
+> **"Sector" here means the *grid* sector, not §7.6.1's *disk* sector.** §7.6.1's
+> sector is the angular gap between two consecutive beveled edges in the disk, and it
+> holds **one** boundvert. (f.5)'s sector `i` is the **grid patch** spanning
+> `B_i → B_{i+1}`, so it is bounded by **two** boundverts and straddles the beveled
+> edge between them. The two indexings are dual (grid sector `i` sits across the
+> beveled edge shared by disk sectors `i` and `i+1`), and this section always means
+> the grid one.
+
+**Pass 1 — iterate boundverts, classify, propose.** For each boundvert `B_i`, take
+the *first* case that applies. Two of the cases consume more than one boundvert, and
+the pass then skips over the ones they consumed (so a boundvert swallowed by a patch
+or an arc never gets a sharp evaluation):
+
+1. **Patch start** (§8.9.2.1) — `B_i` opens a patch. Seeds **two** centrelines in one
+   step, each the plain midpoint of its sector's two boundverts:
+   `C_i = mid(B_i, B_{i+1})` and `C_{i+1} = mid(B_{i+1}, B_{i+2})`. The pass then
+   resumes at `B_{i+3}`; `C_{i+2}` is left unseeded for pass 2.
+2. **Arc start** (§8.9.2) — `B_i` opens an outer-miter arc running to `B_{i+1}`. Seeds
+   **one** centreline: `C_i = ` the arc's profile *middle* control point. The pass
+   resumes at `B_{i+2}`; `C_{i+1}` is left unseeded for pass 2.
+3. **Sharp boundvert** — the angle at `v` between `edge_in(i)` and `edge_out(i)` is
+   convex. Proposes a candidate for **both** adjacent centrelines, one per bounding
+   edge, and this is the case the name "parallel offset" is about:
+
+   ```text
+      candidate for CL_i        (the sector AFTER B_i):
+          line of edge_out(i)   ∩   line through B_i parallel to edge_in(i)
+
+      candidate for CL_{i-1}    (the sector BEFORE B_i):
+          line of edge_in(i)    ∩   line through B_i parallel to edge_out(i)
+   ```
+
+   Each candidate is the point **on the bounding edge's own line** — when the two
+   lines are skew, take the foot on the edge line, not the midpoint of the closest
+   pair. If a pair is parallel and does not meet at all, that candidate is simply not
+   proposed (the other one still is).
+4. **Anything else** — a straight or reflex boundvert, or one that does not have two
+   bounding edges. It proposes nothing; its centrelines are left to pass 2.
+
+**Arbitration: closer to `v` wins.** `CL_i` can receive proposals from *both* of the
+boundverts that bound sector `i` — from `B_i` via its `edge_out`, and from `B_{i+1}`
+via its `edge_in` — and those are two points on **the same edge line**. It can also
+have been seeded already by a patch or an arc. Whenever a proposal lands on a
+centreline that is already set, the surviving seed is whichever of the two is
+**closer to `v`**. This rule is uniform: it does not care whether the incumbent came
+from a patch, an arc, or the other sharp neighbour.
+
+**Pass 2 — fill the centrelines still unseeded.** Every centreline `CL_i` that pass 1
+left untouched (straight/reflex sectors, and the sectors that patch and arc starts
+skipped past) is seeded here, from sector `i`'s shared edge `E = edge_out(i)`. There
+is no arbitration in this pass — it only fires where nothing was set:
+
+```text
+   if sector i has no shared beveled edge E:
+       C_i = mid(B_i, B_{i+1})                            // nothing to project onto
+
+   else if B_{i-1} and B_{i+1} are BOTH arc starts:
+       C_i = the point on E's LINE where it meets the LINE through B_i and B_{i+1}
+             (if those lines do not meet: C_i = mid(B_i, B_{i+1}))
+
+   else if B_{i-1} alone is an arc start:
+       C_i = the point of SEGMENT E closest to B_i        // the EARLIER boundvert
+
+   else:                                                  // includes the whole no-arc case
+       C_i = the point of SEGMENT E closest to B_{i+1}    // the LATER boundvert
+```
+
+The last branch is the one a first implementation lives in, and it is worth reading
+twice: with no arcs anywhere on the ring, a straight or reflex sector seeds its
+centreline by projecting **the later of its two boundverts** onto the **segment** of
+the edge between them — clamped to the segment, not to the infinite line.
+
+> **Scope note — what is and is not pinned.** The **seeding machinery** above is
+> pinned in full: the boundvert-granularity pass, the sharp boundvert's two
+> candidates and which centreline each lands on, the closer-to-`v` arbitration, the
+> skip-ahead, and every branch of pass 2. What is **not** pinned here is the input
+> that cases 1 and 2 read: **what makes a boundvert a patch start or an arc start, and
+> what an arc's profile *middle* control point is.** Both come out of the outer-miter
+> construction of §8.9.2 / §8.9.2.1, which this section does not distil. So:
+>
+> - **A ring with no arc starts and no patch starts** — every boundvert sharp,
+>   straight, or reflex — is buildable end-to-end from this section alone: pass 1's
+>   case 3 and case 4, pass 2's last branch, and the patch lattice above. That is the
+>   case a first `loopmesh` implementation should target, and it is *not* a
+>   toy: straight and reflex sectors occur routinely in such a ring and are fully
+>   covered.
+> - **A ring carrying an arc or a patch** is **not** buildable from this section: the
+>   two seed formulas are stated, but their inputs (the classification, and the miter
+>   profile's middle point) are the §8.9.2 gap. Pass 2's first two branches are
+>   likewise unreachable without that classification. This is tracked as its own row
+>   in `bevel_vmesh.md`.
+>
+> (Note that "straight sector" is a specific angle classification — the sector whose
+> two bounding edges are collinear through `v` — not a synonym for "unmitered".)
+
+**(f.6) The pipe.** A *pipe* junction is one where the bevel runs **straight
+through** the vertex: two of the beveled edges are collinear (they continue each
+other), so the corner is not a corner at all but a section of tube with one or two
+branches hanging off it. The predicate:
+
+```text
+   PIPE TEST at junction v:
+       boundvert count in {3, 4}   and   beveled-edge count in {3, 4}
+       and  there exist three consecutive boundverts whose edges are all beveled,
+            with the FIRST and THIRD edges COLLINEAR through v
+       and  every face at the junction has its normal PERPENDICULAR to that
+            collinear (pipe) direction
+   returns the first of those three boundverts (the "pipe boundvert"); else: no pipe
+```
+
+The face-normal condition is what makes the pipe well-posed: the whole junction lies
+in a prism along the pipe axis, so the bevel's cross-section is *constant* along the
+pipe, and the corner fill's job is to reproduce that constant cross-section rather
+than to round anything.
+
+The construction is a **post-pass on the base grid**:
+
+```text
+   1. build the base grid for this junction, exactly as the dispatch would have
+      built it had the pipe test not fired;
+   2. for every INTERIOR vert (j >= 1, k <= ⌊n/2⌋, and only at INDEX-CANONICAL
+      triples — §8.5.2):
+        snap it onto the pipe's profile, in the plane through that vert whose
+        normal is the pipe direction.
+```
+
+Step 1 is where a plausible-sounding shortcut goes wrong. It is tempting to read it
+as "the (a)–(e) fullness grid" — but the base grid is built by the *same* fallback
+branch as (f.1) step 4, **including that branch's internal tri-corner shortcut**. So
+at a valence-3 pipe junction whose tri-corner test is not *refused*, the base grid is
+the octant grid of (f.2) (or (f.5)'s three squares at a square exponent), not the
+fullness grid at all — and the post-pass then runs over *that*. Hard-coding "build
+the fullness grid, then snap" diverges on exactly the valence-3 pipes.
+
+Step 2's per-vert placement — call it the **cross-section replant** — re-uses the
+profile machinery the chains already have, lifted into a plane that **moves with the
+vert**. That is the whole content of "the cross-section is constant along the pipe":
+every interior vert is placed on *the same* profile curve, merely re-planted at its
+own station along the tube.
+
+The replant of an interior vert `p`, as a sequence of conditions on the result rather
+than a control-flow recipe:
+
+1. **The shape being replanted** is the pipe boundvert's own profile — its three
+   control points `start`, `middle`, `end` (§8.2.2.1). Every interior vert of the
+   junction reads the *same* three points; nothing about `p` selects a different
+   profile.
+2. **The station** is the plane through `p` whose normal is the pipe direction. The
+   three control points are carried into that plane by orthogonal projection along
+   the pipe axis, giving a planar copy of the cross-section positioned at `p`'s
+   station. (This is where "constant along the pipe" becomes a computation: a
+   projection along the axis is exactly the operation that forgets which station you
+   are at.)
+3. **The placement** is `p`'s image under the profile curve determined by that planar
+   copy: build §8.2.2.1's unit-square cell map from the three projected control
+   points, carry `p` into cell coordinates, apply the three-branch surface snap of
+   (f.2) there (the cell is planar, so the third octant coordinate is zero and only
+   branches C, S, R's 2-D behaviour is exercised), and carry the result back out of
+   the cell. The post-condition is the useful statement: **the replanted vert lies on
+   the profile curve of `p`'s station**, and its position within that curve is the one
+   the cell map assigns to `p`.
+4. **Two shapes admit no curve, and both collapse to a nearest-point rule.** If the
+   profile's `start` and `end` coincide the cross-section is a single point and every
+   vert replants onto it. If the projected control points are collinear (or otherwise
+   fail to span a cell), the cross-section has degenerated to the straight chord
+   `start'–end'` and the vert replants onto the point of that *segment* nearest it.
+   These are not error paths — a pipe through a flat-chamfer profile takes the second
+   one routinely — so an implementation must produce the same fallbacks, not assert.
+
+Two details that are not optional:
+
+- **The square-profile corner rule.** (f.2)'s `land_on_corner` flag is set — for
+  **even** `segments` — on the verts with `k = ⌊n/2⌋` that either sit in one of the
+  two pipe boundverts' sectors, or sit at `(i = 0, j = ⌊n/2⌋)`. It is computed for
+  every exponent but **consumed only by BRANCH S**: at a square exponent those verts
+  must land on the square's *corner* (both walls), not on the nearer wall, or the
+  pipe's square cross-section collapses into a wedge. At a circle or curved exponent
+  the flag is inert, so an implementation may compute it unconditionally, as the
+  oracle does, or only under BRANCH S — the results agree.
+- **A custom profile does not snap at all.** Instead each interior vert is placed by
+  **interpolating between the two ring-profile points that correspond to it**, with
+  the fraction depending on where the vert sits:
+  - a vert in one of the **two pipe sectors** of a 4-boundvert junction interpolates
+    between `(i, 0, k)` and the *opposite* pipe sector's `(·, 0, n − k)`, at fraction
+    `j / n` (the ring index walks across the tube);
+  - a vert in the **triangular corner between the two pipe profiles** (the
+    3-boundvert junction's pipe sector) interpolates between `(i, ring, 0)` and
+    `(i, 0, ring)` where `ring = max(j, k)`, at fraction
+    `(k < j ? min(j,k) : 2·ring − j) / (2·ring)` — first-named endpoint is the
+    `fraction = 0` end, as in the sibling bullets, and the boundary check confirms
+    it: at `k = 0, j = ring` the fraction is `0` and the vert must stay put on
+    `(i, ring, 0)`, which is itself;
+  - every **other** sector interpolates along its ring, between `(i, j, 0)` and
+    `(i, j, n)`, at fraction `k / n`.
+
+**Still deferred after this part.** Exactly one facet:
+
+- **The parallel-offset square grid's arc-start and patch-start centreline seeds** —
+  cases 1 and 2 of (f.5)'s seeding pass, and pass 2's two arc-dependent branches. The
+  *seeding machinery* is pinned in full (boundvert-granularity pass, both sharp
+  candidates and their centreline indices, the closer-to-`v` arbitration, the
+  skip-ahead, and pass 2's no-arc branch); what is missing is the **input** those two
+  cases read — the arc/patch classification and the miter profile's middle control
+  point, both of which belong to the outer miter of §8.9.2 / §8.9.2.1. Consequence, in
+  plain terms: **a ring with no arcs and no patches is buildable from (f.5) alone; a
+  ring carrying either is not.**
+
+A second facet that *looks* like a deferral is not one, and is recorded here so it
+isn't re-opened. **Unequal offsets need no `fullness` re-fit.** The control-net
+topology, the stencil, and the full `fullness` law all cover unequal offsets and
+oblique frames already (they never assumed a sphere), and the constants of (f.3) —
+fitted offline against the **equal-offset** cube corner — are simply *not* re-fitted
+by the oracle away from that regime: F1–F3 read only `profile_type`, `r`, `profile`
+and `segments`, and know nothing about the junction's offsets, so an unequal-offset
+ring is seeded with the *same* `fullness` an equal-offset one gets. There is nothing
+to implement — only a caveat to record: the seed is a best-fit-for-the-symmetric-case
+on a ring that is not symmetric, and the cap it produces is correspondingly
+approximate **in the oracle too**. Match the oracle; do not "improve" it. (Driving
+genuinely per-edge unequal offsets into BMesh at all also needs the per-element
+weight path — an orthogonal FFI matter, §8.7.)
+
+With (f) in place, the forced `segments = 2` cube corner (§8.5.4), the
+larger-`segments` cube corner (§8.5.5.1–§8.5.5.4), the general stencil
+(§8.5.5.5(a)–(e)), and the profile variants here cover the whole [V-ADJ] fill for
+every exponent, with the one narrow follow-on above.
 
 ##### 8.5.5.6 Tier-2 invariants and the A/B comparison (cube corner)
 
@@ -7160,6 +8072,161 @@ These are scaffolded by
 all over an oblique non-orthonormal 3-way junction that takes the general
 fullness-relaxation path rather than the §8.5.1 cube-corner snap.
 
+##### 8.5.5.8 Worked oracle — the curved-profile cube corner
+
+A fully-worked numeric driver for §8.5.5.5(f.2), of the same kind as the
+inner-miter apex of §8.9.5: every number below is the oracle's own output, so an
+implementation can check itself stage by stage without an A/B run.
+
+**The driver.** The unit cube's `+x −y −z` corner, its three incident edges beveled:
+
+```text
+   v          = ( 1, -1, -1)                       the junction vertex
+   neighbours = (-1, -1, -1), ( 1,  1, -1), ( 1, -1,  1)
+   d_a, d_b, d_c = (-1, 0, 0), (0, 1, 0), (0, 0, 1)      unit inward edge directions
+
+   offset   = 0.25          segments = 3          profile = 0.7
+   affect   = EDGES         vmesh    = ADJ        miters = SHARP
+```
+
+`profile = 0.7` sits strictly between the circle and square gates of the exponent
+snap (§8.6.2; why the gates are exact equalities is (f.1a)), so the exponent is
+genuinely curved and no closed form applies:
+
+```text
+   r = -2·ln(2) / ln(0.7) = 3.886716…
+```
+
+**The frame.** The corner is orthonormal and equal-offset, so the tri-corner test
+fires and the octant grid of (f.2) runs. Its corner frame:
+
+```text
+   c = v + offset·(d_a + d_b + d_c) = (0.75, -0.75, -0.75)          (the §8.5.5.3 centre)
+
+   octant coordinates of a world point p, for THIS driver:
+       u_x = (c_z - p_z) / offset
+       u_y = (p_x - c_x) / offset
+       u_z = (c_y - p_y) / offset
+```
+
+(the axis relabelling is just which boundvert the ring happens to start at; any
+relabelling that sends the three boundverts to `e_0, e_1, e_2` and `v` to `(1,1,1)`
+gives the same grid up to a permutation).
+
+**Stage 1 — the coarse net (octant).** By (f.2):
+
+```text
+   corners (i,0,0):   (1,0,0)   (0,1,0)   (0,0,1)
+   mids    (i,0,1):   m·(e_i + e_{i+1}),   m = 2^(-1/r) = 2^(-0.257287…) = 0.836660
+                      -> (0.836660, 0.836660, 0), and its two cyclic images
+   centre  (0,1,1):   √⅓·(1,1,1) · PRESCALE
+                      PRESCALE = 1.4   (segments = 3 > 2, and r = 3.8867 > 1.5)
+                      -> (0.808290, 0.808290, 0.808290)
+```
+
+**Stage 2/3 — one doubling round to `segments = 4`, then the (d) resample back to
+`3`.** Both run in octant coordinates; neither has a closed form worth quoting.
+
+**Stage 4 — the surface snap.** This driver sits at `r = 3.886716`, a genuinely
+curved exponent, so the snap of (f.2) takes **BRANCH R** — *clamp each octant
+coordinate to be non-negative, then normalise in the `r`-norm*:
+
+```text
+   a = (max(u_x, 0), max(u_y, 0), max(u_z, 0))
+   snapped = a / ‖a‖_r ,      ‖a‖_r = (a_x^r + a_y^r + a_z^r)^(1/r)
+```
+
+Do **not** simplify this to a bare `u / ‖u‖_r`. The clamp is a *necessity* of the
+general exponent, not a tidy-up: subdivision can push an interior vert a hair negative
+across a sector seam, and a negative base raised to a fractional power is `NaN`. It
+happens to be inert for *this* driver's twelve verts — every one of them lands in the
+open octant — which is exactly why a `loopmesh` implementation that codes Stage 4 from
+this worked example alone will reproduce the table below and still blow up on the first
+fixture whose smoothing overshoots. The three-branch rule (C / S / R, and the reasons
+none of them is a special case of another) is [(f.2)'s snap](#superellipsoid-snap);
+code from there, and use this stage as the numeric check on Branch R.
+
+The snap's signature is checkable on *every* emitted vert without reproducing stages
+2–3: **all twelve corner-grid verts satisfy `u_x^r + u_y^r + u_z^r = 1` to float
+precision.** That is the single strongest self-check available on this path — a grid
+that skips or mis-orders the snap fails it on the interior verts even when its rim
+looks right.
+
+**The oracle output.** Twelve corner-grid verts, seven faces (one central triangle
++ six quads — the odd-`segments` parity of §8.5.5.4):
+
+```text
+   BOUNDVERTS (3)              octant                       world
+     B_0                (1.000000, 0.000000, 0.000000)   (0.750000, -0.750000, -1.000000)
+     B_1                (0.000000, 1.000000, 0.000000)   (1.000000, -0.750000, -0.750000)
+     B_2                (0.000000, 0.000000, 1.000000)   (0.750000, -1.000000, -0.750000)
+
+   CHAIN INTERIORS (6)  — the six permutations of (0, 0.583876, 0.966646)
+                        (0.583876, 0.966646, 0.000000)   (0.991662, -0.750000, -0.895969)
+                        (0.966646, 0.583876, 0.000000)   (0.895969, -0.750000, -0.991662)
+                        (0.000000, 0.966646, 0.583876)   (0.991662, -0.895969, -0.750000)
+                        (0.000000, 0.583876, 0.966646)   (0.895969, -0.991662, -0.750000)
+                        (0.583876, 0.000000, 0.966646)   (0.750000, -0.991662, -0.895969)
+                        (0.966646, 0.000000, 0.583876)   (0.750000, -0.895969, -0.991662)
+
+   CENTRAL TRIANGLE (3) — the three cyclic images of (0.923438, 0.595228, 0.595228)
+                        (0.923438, 0.595228, 0.595228)   (0.898807, -0.898807, -0.980859)
+                        (0.595228, 0.923438, 0.595228)   (0.980859, -0.898807, -0.898807)
+                        (0.595228, 0.595228, 0.923438)   (0.898807, -0.980859, -0.898807)
+
+   FACES: 1 triangle (the three central verts) + 6 quads
+```
+
+Three readings of that table an implementor should take:
+
+- **The rim is *not* the raw even-chord sample.** The chain interiors sit at
+  `(0.583876, 0.966646)` in their sector plane. The *raw* `segments = 3` even-chord
+  superellipse samples for `r = 3.886716` are **not** these — the emitted rim is the
+  chord-fraction read-back off the `segments = 4` polyline (§8.2.2.1.1 steps 1–3),
+  *then* pushed back out by the snap (step 4). The check that it lands on the curve
+  (`0.583876^r + 0.966646^r = 1`) is satisfied by both candidates and therefore
+  proves nothing (§8.5.5.6, invariant 2's warning); the *arc position* is what
+  differs, and it is what this table pins.
+- **The `1.4` pre-scale is invisible here and visible one ring in.** The central
+  triangle's verts are the only place stages 1–3 are observable at all: the
+  boundverts are seed-independent and the chain is boundary-pinned. Reproduce the
+  triangle and the pre-scale is right; get `(0.9234…, 0.5952…, 0.5952…)` wrong and
+  the pre-scale (or the Sabin weight `γ_3 = 0.065247584`, §8.5.5.5(c)) is the first
+  suspect.
+- **Parity.** `segments = 3` is odd, so there is **no** apex vertex. The even
+  contrast is `segments = 4`, whose welded apex is the closed form of (f.2):
+  `3^(-1/r)·(1,1,1) = (0.753778, 0.753778, 0.753778)` in octant coordinates —
+  world `(0.938444, -0.938444, -0.938444)`. Both are the oracle's output.
+
+**Two companion drivers**, same fixture and offset, for bracketing the exponent
+bands of the `PRESCALE` rule:
+
+```text
+   profile = 0.7, segments = 2   (r = 3.886716, PRESCALE = 1.0 — the `segments <= 2` guard)
+       apex (octant) = 3^(-1/r)·(1,1,1) = (0.753778, 0.753778, 0.753778)
+       chain mid     = (0.836660, 0.836660, 0) and cyclic images   [snap is the identity here]
+       7 verts, 3 quads
+
+   profile = 0.3, segments = 3   (r = 1.151433 — the middle band, PRESCALE = 1.0)
+       boundverts        = e_0, e_1, e_2
+       chain interiors   = the six permutations of (0, 0.375476, 0.711987)
+       central triangle  = the cyclic images of (0.517127, 0.316617, 0.316617)
+       12 verts, 1 triangle + 6 quads
+```
+
+The `profile = 0.7, segments = 2` driver is the one to build **first**: no
+subdivision round runs on the cube-corner path at `segments = 2`, so the coarse net
+of stage 1 *is* the output, and the whole grid is the snap of three unit axis
+points, three closed-form mids, and one body-diagonal centre — hand-checkable end
+to end. Only once that reproduces should the `segments = 3` driver's stages 2–3 be
+attempted.
+
+Pinned by
+`bevel_edge_multisegment_adj_cube_corner_curved_profile_declines_segments_3` (the
+`segments = 3` driver above; currently `#[ignore]`d against the loopmesh decline it
+documents) and by the oracle-side property pin
+`adj_cap_curved_profile_cube_corner_lies_on_superellipsoid`.
+
 ### 8.6 [S] Profile sampling — the general cross-section and sampler
 
 This section distils the full **[S] profile-sampling stage**: the cross-section
@@ -7255,21 +8322,45 @@ The function is monotonic in `profile` across `(0, 1)`, so the slider sweeps
 flat → round → square as `profile` rises from `0.25` through `0.5` toward `1`,
 and into the concave notch below `0.25`.
 
+<a id="exponent-snap"></a>
+
 **Discrete snapping near the special exponents.** Because the closed-form spacing
 shortcuts (§8.6.4) only apply at the *exact* special exponents, the computed `r`
 is snapped to the nearest special value when it lands within a small tolerance,
 and clamped to a finite "square" sentinel at the top so the family stays
-bounded:
+bounded. This subsection is the **only** home of the snap rule; everything
+downstream (the [V-ADJ] dispatch of §8.5.5.5(f.1), the `fullness` law of (f.3),
+the samplers here) reads its output.
 
-- `profile ≥ ~0.95` → treat as the **square** exponent (a large finite sentinel
-  ~`1e4`, since true `∞` is impractical; `profile = 0.95` maps to `r ≈ 27`
-  under §8.6.2's exponent map, already square enough to snap at sampling
-  resolution).
-- `|r − 2| < ε` → snap to the **circle** exponent `2` (use the angle-spacing
-  shortcut).
-- `|r − 1| < ε` → snap to the **line** exponent `1` (use the even linear
-  shortcut).
-- `r < ε` → snap to the **square-in** sentinel `0`.
+```text
+   r_raw = 2·ln(2) / ln(1 / profile)              // the map above
+
+   profile >= 0.95        ->  r := EXP_SQUARE       (a large finite sentinel, 1e4)
+   |r_raw - 2| < 1e-4     ->  r := 2.0              (EXP_CIRCLE, exact)
+   |r_raw - 1| < 1e-4     ->  r := 1.0              (EXP_LINE,   exact)
+   r_raw    < 1e-4        ->  r := 0.0              (EXP_SQUARE_IN)
+   otherwise              ->  r := r_raw            (a genuinely curved exponent)
+```
+
+(`EXP_*` are this guide's names for the four distinguished exponents; the
+sentinel `1e4` stands in for a true `∞`, which is impractical.)
+
+The four cases in words, and why their tolerances are *not* symmetric:
+
+- **`profile ≥ 0.95` is a wide gate**, and it is tested on `profile`, not on `r`:
+  `profile = 0.95` is already `r_raw ≈ 27` under the map above, square enough at
+  sampling resolution, and everything above it is flattened onto the same
+  sentinel. So `profile = 0.96`, `0.99` and `1.0` are **the same corner**. An
+  implementation that gates on `profile == 1.0` misses most of the band.
+- **`r_raw < 1e-4` is a razor**, not a band: `r_raw` approaches zero only as
+  `profile → 0`, and it decays far too slowly for any representable positive
+  `profile` to trip the test. Square-in is in practice reached at `profile = 0`
+  **exactly**.
+- The **circle** and **line** gates are `1e-4` windows *on `r`*, which pull back
+  to windows on `profile` of a few parts in `10⁵` around `0.5` and `0.25`. Their
+  purpose is to make `r == 2.0` and `r == 1.0` reachable as **exact float
+  equalities** despite the logarithm, so the closed-form samplers and the
+  branches keyed on them can compare with `==`.
 
 Outside those tolerance bands the general even-arc-length solver (§8.6.4) runs on
 the exact `r`.
@@ -9722,8 +10813,9 @@ the reflex sector — in both cases the junction is filled by the **general
 non-symmetric / general-valence adjacency grid of §8.5.5.5** (centre-fullness seed +
 subdivision-relaxation stencil), *not* the forced tri-corner fill (§8.9.5 works the
 inner-miter apex through it). So both miters are implementable against documented
-fills; the remaining gap is the loopmesh implementation of that general grid (and
-the pipe / square profile variants, §8.5.5.5(f)), not a missing algorithm.
+fills; the remaining gap is the loopmesh implementation of that general grid and of
+the profile-grid variants (§8.5.5.5(f) — distilled bar the square grid's arc- and
+patch-sector centreline seeds, (f.5)), not a missing algorithm.
 
 ---
 
