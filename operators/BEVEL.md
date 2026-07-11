@@ -102,8 +102,8 @@ mesh, and the parity comparison ignores them (§9).
 | `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
 | `material` | int | Material index assigned to the new bevel faces; `>= 0` stamps that slot on every new face, `-1` means "inherit from an adjacent original face". | single-segment documented (§6.6) |
 | `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | documented (§8.8); realised at `segments = 1` on the landed junction meet-point |
-| `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); single-face reflex miter-crossing documented (§6.7.5.4 cases (1)–(3)); residual multi-face miter desync open (§6.7.5.4 case (4)) |
-| `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); single-face reflex miter-crossing documented (§6.7.5.4 cases (1)–(3)); residual multi-face miter desync open (§6.7.5.4 case (4)) |
+| `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented for single-face (§6.7.5.4 cases (1)–(3)) and multi-face (case (4): no new rule — reduces to the same two mechanisms on the bunch-side ring, miter fill inert) |
+| `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented for single-face (§6.7.5.4 cases (1)–(3)) and multi-face (case (4): no new rule — reduces to the same two mechanisms on the bunch-side ring, miter fill inert) |
 | `harden_normals` | bool | Adjust the custom split-normals of the loops around the bevel so the flat bevel faces read as a hard transition while the adjacent original faces keep their shading. A shading-only effect (no topology change). | ⏸ (§8) |
 | `face_strength_mode` | enum | Tag the new / affected / all faces with a "face strength" customdata value (`NONE` / `NEW` / `AFFECTED` / `ALL`), used downstream by the weighted-normal modifier. | ⏸ (§8) |
 | `miter_outer` | enum | At a junction where beveled edges meet at a **reflex** (convex outer) angle, how to shape the corner: `SHARP` (the default V-join), `PATCH` (a small flat fill), or `ARC` (a rounded fill). Only engages at a junction with `s ≥ 3` beveled edges and a reflex sector. | 🔬 (§8.9.2) |
@@ -1646,9 +1646,9 @@ This single-segment junction bridging is the base case. The **multi-segment
 extension** — where each bridged span is a *run* of profile segments rather than
 one flat segment — is distilled in §6.7.5; the **terminal** crossing case is
 distilled there too (§6.7.5.4), and the **miter** crossing cases are distilled
-to implementable depth for a single-face reflex miter (§6.7.5.4 cases (1)–(3)),
-with only the multi-face reflex re-stitch's flag desynchronisation left scoped
-out (§6.7.5.4 case (4)), on the same footing as §8.9.2's multi-face reflex note.
+to implementable depth for both the single-face reflex miter (§6.7.5.4 cases
+(1)–(3)) and the multi-face reflex miter (case (4), which adds no new rule — the
+feared re-stitch desync does not occur, worked out and oracle-pinned there).
 
 > **A note on the in-crate loopmesh test target.** The loopmesh in-crate test
 > `junction_mechanism_two_bridges_full_ring_with_mark_seam_on` (in the loopmesh
@@ -1670,9 +1670,10 @@ change — a bridged span, which at `segments = 1` was a *single* patch edge, is
 a **run of `segments` profile-segment edges** — plus one scope restriction:
 the parameter-gated bridging fires **only at a genuine multi-edge junction**,
 never at a terminal (§6.7.5.4). At a miter junction the bridging still fires for a
-gap whose short arc lies outside the reshaped sector (§6.7.5.4 case (3)); only a
-gap whose arc runs through the miter's inserted boundverts is undefined (case
-(4)). Everything else (which mechanism, the gap criterion,
+gap on the bunch side, regardless of whether the reflex sector is one wide face
+(§6.7.5.4 case (3)) or a multi-face fan of absorbed legs (case (4)) — a bridge's
+short arc never crosses the `> 180°` reflex sector, so the outer miter's inserted
+boundverts never disturb it. Everything else (which mechanism, the gap criterion,
 the "bridge nothing but the gap" invariant) is unchanged. This subsection makes
 the "run of segments" precise by first naming the edge classes a multi-segment
 strip / junction fill introduces, then re-stating each mechanism over them.
@@ -1782,10 +1783,12 @@ and `e03` the unseamed gap edge between them. Under `mark_seam`:
 
 Two multi-segment sub-cases sit at the boundary of the mechanism (2) extension.
 The **terminal far end** is fully distilled (below) and *is* implementable; the
-**miter crossing** is distilled to implementable depth for the single-face reflex
-miter, with only a narrow residual (a bridge whose arc runs through a miter's
-inserted boundverts) left scoped out on the same footing as the §8.9.2 multi-face
-reflex note.
+**miter crossing** is distilled to implementable depth for both the single-face
+reflex miter (cases (1)–(3)) and the **multi-face** reflex miter (case (4)) —
+the case where the reflex sector absorbs several unbeveled legs and the outer
+miter inserts extra boundverts across the wide arc. Case (4) turns out to add no
+new flag-propagation rule (the feared desync does not occur); the reasoning is
+worked below and pinned by oracle read-back.
 
 - **Terminal far ends.** At a terminal — an endpoint where only **one** beveled
   edge arrives (§8.3.0.1) — mechanism (2) is inert, exactly as for the isolated
@@ -1817,7 +1820,10 @@ reflex note.
   repositions that sector's ends. Whether this desynchronises a given bridge
   depends entirely on **whether the miter's inserted boundverts fall inside the
   boundvert span that bridge steps across.** The observable, implementable rule
-  splits along exactly that line:
+  splits along exactly that line — and for a **reflex outer miter** the four cases
+  below all fall on the same side of it: the inserted boundverts always land
+  **outside** every bridge span, so no bridge is ever desynchronised. Walking the
+  cases is about showing *why* the answer is always "outside":
 
   1. **Mechanism (1) is never affected by any miter.** The unconditional per-edge
      attribute copy onto each seamed / sharp strip's **two outer longitudinal
@@ -1853,22 +1859,95 @@ reflex note.
      and `bevel_edge_mark_seam_gap_bridge_with_reflex_miter_single_face_junction`)
      pin.
 
-  4. **The residual open case: a bridge whose span crosses the miter's inserted
-     boundverts.** When a gap's short bridging arc *does* run through the sector a
-     miter has reshaped — most notably a **multi-face reflex miter** that absorbs
-     unbeveled legs and threads extra boundverts *between* the beveled-edge
-     boundverts a bridge steps over, or any junction where a miter and a
-     to-be-bridged gap share the same arc — the beveled-edge step count no longer
-     equals the boundvert count over that span, and the walk over- or under-runs.
-     BMesh does not correct for this (the ring-vs-disk registration is simply
-     assumed), so the emitted flags in that configuration are a **by-product of the
-     desynchronised walk**, not a designed short-arc bridge. This narrow residue
-     stays scoped out here, on the same footing as the §8.9.2 multi-face reflex
-     re-stitch it rides on: it should be distilled only alongside that deeper
-     reading of the multi-face reshaped-ring geometry. An implementor targeting
-     §6.7.5 gets cases (1)–(3) — mechanism (1), the single-edge inertness, and the
-     single-face reflex-miter gap bridge — to implementable depth, and leaves (4)
-     behind the same boundary the multi-face reflex re-stitch already draws.
+  4. **The multi-face reflex miter: same rule, no desync.** A **multi-face reflex
+     miter** is the richer reflex configuration where the `> 180°` sector is not
+     one wide face but a fan of **absorbed unbeveled legs** — the outer miter
+     (`ARC` / `PATCH`) reshapes that wide arc, *inserting extra boundverts across
+     it* and repositioning the two flanking beveled edges' reflex-side boundverts
+     (§8.9.2 / §8.9.6). The worry this case was carved out for is that those
+     inserted boundverts could **desynchronise** the mechanism-(2) walk: the walk
+     counts a gap length in **beveled edges** but steps that count as **boundverts**
+     on the outermost ring, and inserted boundverts break the one-boundvert-per-
+     beveled-edge identity the two rely on. **Oracle read-back shows the desync
+     does not happen**, for a structural reason that holds on every reflex
+     junction:
+
+     - **A bridge's short arc never crosses the reflex arc.** A gap is by
+       definition a run of unseamed **beveled** edges flanked by seamed beveled
+       edges (§6.7.5.3 step 1); the reflex sector contains **no beveled edge**, so
+       it is never itself a gap — and, the load-bearing step, **both** of a gap's
+       flanking (seamed, beveled) edges therefore lie in the **bunch**, never in
+       the reflex sector. The parameter-gated bridge takes the **short arc**
+       between those two flanking edges' boundverts (§6.7.5.3). Now the reflex
+       sector spans `> 180°` of the disk — **more than half of it** — so the bunch,
+       its complement, spans `< 180°`; the shorter of the two arcs between two
+       boundverts that **both** sit inside that `< 180°` bunch is the arc *through
+       the bunch*, not the long way round through the reflex sector. So that short
+       arc stays entirely within the bunch and cannot reach the `> 180°` reflex arc
+       or any boundvert the miter inserted on it. The bridge therefore always runs
+       on the **bunch side** (the `< 180°` complement where the beveled edges are
+       clustered), and the outer miter's inserted boundverts — all on the wide
+       reflex arc — are never inside any bridge's span. The premise of the desync
+       ("a bridge whose arc runs through the miter's inserted boundverts") is
+       *vacuous* for a reflex outer miter.
+
+     - **The walk steps beveled-edge to beveled-edge, skipping absorbed legs.**
+       Even when the bunch itself is *non-contiguous* — an unbeveled leg absorbed
+       between two beveled edges of the bunch, inside a convex sector (not the
+       reflex one) — the bridge is unaffected. Mechanism (2) flags **each gap
+       beveled edge's own outermost-ring `segments`-run** and nothing else; an
+       absorbed unbeveled leg in the span contributes no bridgeable profile chain
+       and is simply not counted toward the gap length (§6.7.5.3 step 1, verbatim).
+       The flag run is therefore keyed entirely on the beveled-edge disk, not on
+       the raw boundvert count, so inserted or absorbed boundverts in the span
+       change nothing.
+
+     - **The miter fill stays inert.** The outer miter's own boundverts and edges
+       (the arc samples for `ARC`; the patch-middle / patch-end boundverts and
+       their edges for `PATCH`, §8.9.2 / §8.9.6) descend from **no** originally-
+       flagged edge, so — exactly as in case (3) — **none of them carry the flag**.
+       There is no tie or ordering convention to resolve because no inserted
+       boundvert is ever a candidate to be flagged.
+
+     So the multi-face reflex miter-crossing carries **no new rule**: it reduces to
+     mechanism (1) on each seamed / sharp flanking strip's two outer longitudinal
+     edges (§6.7.5.2, untouched by the re-stitch) plus mechanism (2)'s bunch-side
+     `segments`-run bridge across each interior gap (§6.7.5.3), with the miter fill
+     left inert — structurally identical to the single-face case (3). The **only**
+     element beyond case (3) is the explicit confirmation that the bunch-side walk
+     stays in registration *even though* the wide arc has been re-stitched, and
+     that absorbed legs in a bunch-side gap span are skipped rather than bridged.
+     An implementor who has cases (1)–(3) needs to add nothing for case (4) beyond
+     ensuring the gap walk is indexed on beveled edges (skipping absorbed unbeveled
+     legs), not on raw ring boundverts.
+
+     **Oracle-pinned.** Verified by reading the seam / sharp `hflag` state back
+     after beveling bunched apex edges of a valence-8 reflex junction (the
+     octagonal-bipyramid multi-face reflex driver, §8.9.2) with `miter_outer` set
+     to each of `SHARP` (no boundvert inserted on the reflex arc), `ARC` (one
+     arc-end boundvert on it), and `PATCH` (the **most** — a patch-middle plus a
+     patch-end boundvert, §8.9.6): mechanism (1) flags exactly the two outer
+     longitudinal edges of every flanking flagged strip; each interior gap of
+     length `m` (beveled edges) adds exactly `m · segments` outermost-ring seam /
+     sharp edges when the parameter is on (and zero when off); no arc / patch fill
+     edge is ever flagged; and a gap whose span steps over an absorbed unbeveled
+     leg bridges its own `segments`-run and nothing more. All three miter modes are
+     scaffold-pinned; the `PATCH` and `SHARP` arms additionally read the seam-edge
+     count back directly and assert the on−off delta is exactly `m · segments`
+     (`= 4` for the contiguous length-2 gap at `segments = 2`) — the numeric form
+     of "the inserted boundverts fall outside the bridge span and no fill edge is
+     flagged", and `PATCH`, with the most inserted boundverts, is the strongest
+     such check. The scaffolds
+     `bevel_edge_mark_seam_multi_face_reflex_miter_gap_bridge_octagonal` (`ARC`,
+     contiguous length-2 gap),
+     `bevel_edge_mark_sharp_multi_face_reflex_miter_gap_bridge_octagonal` (`ARC`,
+     its sharp companion),
+     `bevel_edge_mark_seam_multi_face_reflex_miter_absorbed_leg_gap_octagonal`
+     (`ARC`, absorbed-leg-in-gap length-1 case),
+     `bevel_edge_mark_seam_multi_face_reflex_miter_gap_bridge_octagonal_patch`
+     (`PATCH`, the maximal-boundvert case, with the `= 4` seam-delta read-back), and
+     `bevel_edge_mark_seam_multi_face_reflex_miter_gap_bridge_octagonal_sharp`
+     (`SHARP`, the zero-boundvert baseline, with the same read-back) pin this.
 
 ##### 6.7.5.5 Scope
 
@@ -1886,15 +1965,18 @@ Combining §6.7.1–§6.7.5, the seam / sharp propagation this guide pins is:
   single seamed edge leaves the parameter inert; a gap whose short arc lies outside
   the reshaped reflex sector still bridges correctly; the miter fill itself stays
   unflagged (§6.7.5.4 cases (1)–(3)).
+- **Miter junction (multi-face reflex miter)** — no new rule: the same two
+  mechanisms applied to the bunch-side outermost ring, with the outer miter's
+  inserted boundverts and fill edges left inert. A bridge's short arc never crosses
+  the `> 180°` reflex arc, and the gap walk is indexed on beveled edges (absorbed
+  unbeveled legs are skipped), so the re-stitch's inserted boundverts never
+  desynchronise it (§6.7.5.4 case (4)).
 
-It does **not** cover: the **residual miter-crossing** case where a bridge's arc
-runs through a miter's inserted boundverts (§6.7.5.4 case (4), an open gap shared
-with the §8.9.2 multi-face reflex re-stitch); nor the `harden_normals`
-shading-only normal adjustment, which is a separate per-loop normal effect
-(§8.10), not an edge-flag propagation. The bare per-edge-CD copy of §6.5 is the
-foundation all of this builds on — seam / sharp ride that same copy, with the
-parameter adding only the junction-bridging layer (single- or multi-segment) on
-top.
+It does **not** cover the `harden_normals` shading-only normal adjustment, which
+is a separate per-loop normal effect (§8.10), not an edge-flag propagation. The
+bare per-edge-CD copy of §6.5 is the foundation all of this builds on — seam /
+sharp ride that same copy, with the parameter adding only the junction-bridging
+layer (single- or multi-segment) on top.
 
 ---
 
@@ -3259,8 +3341,8 @@ sub-stages, in dependency order, are:
   the [V-\*] fill. **Distilled in §6.7.5** (the two strip edge classes, mechanism
   (1) on the two outer longitudinal edges, and mechanism (2)'s outermost-ring gap
   bridging over the profile chain); the **[M] miter-crossing** case is distilled
-  to implementable depth for the single-face reflex miter (§6.7.5.4 cases (1)–(3)),
-  with only the multi-face reflex desync left scoped out (§6.7.5.4 case (4)).
+  to implementable depth for the single-face reflex miter (§6.7.5.4 cases (1)–(3))
+  and the multi-face reflex miter (§6.7.5.4 case (4), which adds no new rule).
 
 These seven named sub-stages ([P], [S], [V-ADJ]/[V-CUT], [M], [L], [W], [F])
 are exactly the facets of the patch machine. The §8 stub list below is a
@@ -3291,9 +3373,9 @@ junction meet-point). The larger-`segments` cube corner and the **general
 non-symmetric / general-valence [V-ADJ] relaxation grid** are now distilled too
 (§8.5.5.1–§8.5.5.5; pipe / square profile variants excepted). The remaining
 patch-machine sub-stage [M] stays a forward stub in the bullet list (§8.4); [F]
-multi-segment flag propagation is now distilled in §6.7.5, including the
-single-face reflex miter-crossing (§6.7.5.4 cases (1)–(3)), with only the
-multi-face reflex desync residue excepted (§6.7.5.4 case (4)).
+multi-segment flag propagation is now distilled in §6.7.5, including both the
+single-face reflex miter-crossing (§6.7.5.4 cases (1)–(3)) and the multi-face
+reflex miter-crossing (§6.7.5.4 case (4), which adds no new rule).
 
 ### 8.2 [P] Multi-segment boundvert placement
 
@@ -4767,11 +4849,12 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   extension — each bridged span a run of `segments` outermost-ring profile-chain
   edges, with mechanism (1) still on the two outer longitudinal edges and the
   terminal far end inert — is now **documented in §6.7.5**, including the
-  single-face reflex **miter-crossing** (§6.7.5.4 cases (1)–(3): mechanism (1)
+  **miter-crossing** for both single-face (§6.7.5.4 cases (1)–(3): mechanism (1)
   untouched by miters, single-edge inertness, and the gap bridge whose arc stays
-  clear of the reshaped sector). What remains an §8-style open gap is only the
-  residual multi-face reflex desync — a bridge whose arc runs through a miter's
-  inserted boundverts (§6.7.5.4 case (4)).
+  clear of the reshaped sector) and multi-face reflex miters (§6.7.5.4 case (4),
+  which adds no new rule — a bridge's short arc never crosses the `> 180°` reflex
+  arc, so the outer miter's inserted boundverts never desynchronise the bunch-side
+  gap walk; oracle-pinned). This closes the last §6.7 miter-crossing gap.
 - **`harden_normals` / `face_strength_mode`.** Shading-only: adjust split-normals
   and tag a per-face strength value for the weighted-normal modifier. **Now
   documented to implementable depth in §8.10**: the shared new-face-kind taxonomy
