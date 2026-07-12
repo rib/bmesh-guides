@@ -82,8 +82,8 @@ plus a per-face pattern dispatcher.
 | `along_normal` | float | `0.0` | Fraction of the fractal displacement constrained to the surface normal (§9.2). No effect when `fractal = 0`. |
 | `seed` | int | `0` | RNG seed for the fractal displacement (§9.2). No effect when `fractal = 0`. |
 | `quad_corner_type` | enum | `STRAIGHT_CUT` | Pattern strategy for the **quad-with-two-adjacent-cut-edges** case only (§5.2). One of `INNERVERT`, `PATH`, `FAN`, `STRAIGHT_CUT`. The core single-cut quad cases (1, 4 cut edges) and every triangle case are unaffected. Separate parity row (§9.3). |
-| `use_grid_fill` | bool | `false` (BMOP) / on for standard subdivide | Drives the **all-edges-cut** patterns: the §5.4 quad plus-split and the §6.3 tri 1-to-4 split. For `cuts = 1` the four-edge quad fill is the one-inner-vert "plus"; the flag's grid-vs-fan distinction only matters for `cuts ≥ 2`. Part of the core (the §5.4 / §6.3 patterns this guide develops). |
-| `use_single_edge` | bool | `false` (BMOP) / on for standard subdivide | Drives the **one-edge-cut** patterns (§5.1 / §6.1): a quad with one cut edge re-splits into three fragments, a triangle into two. With it off, the one-edge case is left as a dangling-midpoint n-gon. Part of the core (the §5.1 / §6.1 patterns this guide develops). |
+| `use_grid_fill` | bool | `false` (BMOP) / on for standard subdivide | Drives the **all-edges-cut** patterns: the §5.4 quad plus-split and the §6.3 tri 1-to-4 split. With the flag **on**, the four-edge quad fill is the one-inner-vert "plus" at `cuts = 1` and the regular `(N+1) × (N+1)` grid at `cuts = N` (§9.5.1); with it **off**, the fully-cut face is not filled at all at any `cuts` — it stands as a flat-cornered n-gon. Part of the core (the §5.4 / §6.3 patterns this guide develops). |
+| `use_single_edge` | bool | `false` (BMOP) / on for standard subdivide | Drives the **one-edge-cut** patterns (§5.1 / §6.1): at `cuts = 1` a quad with one cut edge re-splits into three fragments, a triangle into two (at `cuts = N` both fan deeper — §9.5.3.1 / §9.5.3.2, and the quad's fragment count is **not** `N + 1`). With it off, the one-edge case is left as a dangling-midpoint n-gon. Only quads and triangles have a one-edge pattern at all; a one-edge n-gon is never re-split (§4.3). Part of the core (the §5.1 / §6.1 patterns this guide develops). |
 | `use_only_quads` | bool | `false` | Only re-split quad faces; skip triangles and n-gons. Used by loop-cut. Separate parity row (§9.3). |
 | `use_sphere` | bool | `false` | Project each new midpoint onto the unit sphere (for spherical primitive construction). Separate parity row (§9.4). |
 | `use_smooth_even` | bool | `false` | Maintain an even offset when smoothing (§9.1). No effect when `smooth = 0`. |
@@ -107,8 +107,7 @@ worked cardinalities in §1.1 pin them.
   verts and `cuts + 1` edges per cut edge, zero faces. This buffer is the
   one the §8 A/B `geom_split.out` arm matches today.
 
-- **Inner mark → `geom_inner.out`.** Stamped on two distinct populations,
-  which is the fact the old prose missed:
+- **Inner mark → `geom_inner.out`.** Stamped on three distinct populations:
 
   1. **Every inserted midpoint vert**, marked inner at creation in §3 — so
      *all* rim midpoints land in `geom_inner.out`, not just interior
@@ -116,28 +115,43 @@ worked cardinalities in §1.1 pin them.
      rim midpoint, yields `geom_inner.out = {1 vert, 0 edges, 0 faces}`:
      the midpoint is inner, and the §5.1 connecting edges/fragments are
      **not** marked inner (see below).
-  2. **The interior geometry a *grid-style* pattern lays down** — the
-     connecting edges, the interior lattice verts (themselves created by
-     the same midpoint-insertion path of §3, hence inner), and the new
-     interior faces. Only the **four-edge quad fill (§5.4)** and the
-     **three-edge tri fill (§6.3)** stamp their interior edges and faces
-     inner; so does the connecting edge of the **no-template two-edge
-     fallback (§4.3 / §7.1)**. The corner-cut / fan patterns (§5.1, §5.2,
-     §5.3, §6.1, §6.2) do **not** mark their connecting edges or fragment
-     faces inner at all — their only inner contribution is the rim
-     midpoints from rule 1.
+  2. **The interior geometry a *grid-style fill* lays down** — its
+     connecting edges, its interior lattice verts (themselves created by
+     the same midpoint-insertion path of §3, hence inner), and its new
+     interior faces. Exactly two patterns are grid fills: the **four-edge
+     quad fill (§5.4)** and the **three-edge tri fill (§6.3)**, together
+     with their multi-cut lattices (§9.5.1 / §9.5.2). They are the only
+     patterns that stamp a fragment **face** inner.
 
-  Concretely: a pattern's connecting edges and fragment faces are in
-  `geom_inner.out` **iff** that pattern is one of the grid fills (§5.4,
-  §6.3) or the two-edge fallback; the inner verts a grid fill subdivides
-  into its lattice are always inner (they are §3 midpoints by another
-  name), and so is the lone non-grid interior vert — the §5.2.2 INNERVERT
-  vert `c` — which is born on the same §3 midpoint-insertion path and is
-  therefore inner even though INNERVERT's connecting edges and fragment
-  faces are not (see the §5.1 note). When mapping a pattern's created
-  elements to slots, consult the
-  per-pattern note in its §5 / §6 subsection (and §9.5 for the multi-cut
-  lattices) — the inner-marking is pattern-dependent, not uniform.
+  3. **Each connecting edge the generic two-edge fallback (§4.3 / §7.1)
+     lays down** — its **edges only**, never its fragment faces. Be
+     careful about *which* cases this covers, because the fallback is not
+     an exotic n-gon-only path: it is the re-split for **every**
+     template-less two-cut face, and that set includes the
+     two-**opposite**-edge quad (§5.2), the `STRAIGHT_CUT`
+     two-**adjacent**-edge quad (§5.2.1 — the *default* corner strategy),
+     and the two-edge triangle (§6.2). All of those inner-mark their
+     connecting cut(s).
+
+  The patterns that lay down **no inner-marked edge or face** are precisely
+  the *non-grid templates*: the one-edge quad fan (§5.1 / §9.5.3.1), the
+  three non-default `quad_corner_type` strategies (§5.2.2 INNERVERT,
+  §5.2.3 PATH, §5.2.4 FAN), the three-edge quad (§5.3 / §9.5.3.4), and the
+  one-edge triangle (§6.1 / §9.5.3.2). Their connecting edges *and* their
+  fragment faces appear in no slot at all. They still contribute **verts**:
+  every vert the §3 insertion path creates is inner by rule 1, so their rim
+  cut verts are in `geom_inner.out` — and so is INNERVERT's interior vert
+  `c`, which is born on that same insertion path. The line these templates
+  do not cross is the *edge/face* one, not the vert one.
+
+  Concretely, the whole partition in three clauses. A connecting **edge**
+  is in `geom_inner.out` iff a grid fill or the two-edge fallback laid it.
+  A fragment **face** is in `geom_inner.out` iff a grid fill laid it. Every
+  vert the §3 insertion path creates — rim cut vert, grid lattice vert,
+  INNERVERT's `c` — is inner unconditionally. When mapping a pattern's
+  created elements to slots, consult the per-pattern note in its §5 / §6
+  subsection (and §9.5 for the multi-cut forms) — the inner-marking is
+  pattern-dependent, not uniform.
 
 - **`geom.out`** — the **union** of three mark-sets: the split mark, the
   inner mark, **and a third per-face "re-split" mark** stamped on every
@@ -161,8 +175,11 @@ sets, not ordered lists (per
 
 ### 1.1 Worked slot cardinalities (the pinned oracle)
 
-The two configurations below are pinned cross-backend in §8; their slot
-counts are the load-bearing check on the partition rules above.
+The three configurations below are pinned cross-backend in §8; their slot
+counts are the load-bearing check on the partition rules above. Between
+them they cover all three inner populations: a template that marks nothing
+(the first), a grid fill that marks everything (the second), and the
+two-edge fallback that marks its connect and nothing else (the third).
 
 **Single-edge cut of a quad** (`cuts = 1`, one perimeter edge,
 standard-subdivide flags, §5.1 fires):
@@ -188,6 +205,24 @@ cut, `use_grid_fill` on:
 Here the grid fill marks its interior verts/edges/faces inner, so
 `geom_inner.out` is rich; the `+1` face in `geom.out` over
 `geom_inner.out` is the single original face carrying the re-split mark.
+
+**Two adjacent edges of a quad, `STRAIGHT_CUT`** (`cuts = 1`, the default
+corner strategy — so no template matches and the §7.1 two-edge fallback
+fires, §5.2.1):
+
+| Slot | Verts | Edges | Faces | Why |
+|---|---|---|---|---|
+| `geom_split.out` | 2 | 4 | 0 | 1 midpoint × 2 edges; 2 edge-halves × 2 edges (§3) |
+| `geom_inner.out` | 2 | **1** | 0 | the two rim midpoints, plus the fallback's single `m01–m12` connect — the fallback inner-marks its **edge**, not its fragments |
+| `geom.out` | 2 | 5 | 1 | split ∪ inner ∪ {the one re-split-marked face}: 4 split edges + the 1 inner connect |
+
+This is the row that discriminates the fallback from a template. Under a
+*template* strategy (INNERVERT / PATH / FAN, §5.2.2–§5.2.4) the same
+fixture and the same two cut edges yield `geom_inner.out` with **zero**
+edges; under `STRAIGHT_CUT` — the default, which installs no template —
+the connect is inner. An implementation that treats `STRAIGHT_CUT` as
+"just another corner template" gets the topology right and this slot
+wrong.
 
 For the **core** this guide develops, the relevant parameters are `edges`,
 `cuts` (held at `1`), the pattern gates `use_grid_fill` and
@@ -246,10 +281,16 @@ Cutting one edge or all three of a triangle:
 The common thread: **the midpoint insertion is per-edge and
 shape-agnostic**; the **face re-split is per-face, pattern-keyed** by how
 many of that face's edges carry a fresh midpoint. The pattern is chosen by
-cut count: a face with one cut edge becomes two or three fragments (§5.1 /
-§6.1, driven by `use_single_edge`), a fully-cut quad becomes four (§5.4,
-driven by `use_grid_fill`), a fully-cut triangle becomes four (§6.3). A
-face whose edges were *not* cut is always untouched.
+cut count: at `cuts = 1`, a face with one cut edge becomes two or three
+fragments (§5.1 / §6.1, driven by `use_single_edge`), a fully-cut quad
+becomes four (§5.4, driven by `use_grid_fill`), a fully-cut triangle
+becomes four (§6.3). A face whose edges were *not* cut is always untouched.
+(At `cuts = N` the same pattern is selected but scales in depth, and the
+fragment count is *not* simply the single-cut count times `N` — the
+one-edge quad in particular has an odd/even asymmetry, §9.5.3.1. A face
+that matches no pattern is re-split only if exactly two of its edges were
+cut **and** those two edges are not collinear at a shared corner — the
+flat-corner guard, §4.3.)
 
 For a selection that cuts a *shared* interior edge of two faces, the
 midpoint vert is created **once** (by the single kernel edge-split) and is
@@ -359,7 +400,13 @@ input to the per-face multi-cut re-split (§9.5): the patterns walk each
 cut edge's midpoint run *in segment order* to build the `(N+1) × (N+1)`
 lattice, so an implementation must record the midpoints per edge in the
 `v_a → v_b` order the cuts were placed (or recover that order by sorting
-on `t_i`).
+on `t_i`). The run's *index* — not the cut vert's position in space — is
+what the per-face patterns key on: the one-edge quad fan picks each cut
+vert's hub from its index `i` within the run (§9.5.3.1), and the two-edge
+strip pairs by index (§7.1). A face reads the run in **its own** loop
+direction, which for the second face on a shared edge is the reverse of
+the first's; both patterns are symmetric under that reversal, so no face
+needs to agree with any other on the run's orientation.
 
 ---
 
@@ -385,24 +432,55 @@ corners are freshly-inserted midpoint verts, tagged in §3.1). Call this
 count `cut_count`, and record the **rotation** — *which* of the face's
 edges were cut, and in what cyclic positions.
 
-The pattern is then keyed by the pair **(face corner count, cut_count)**
-plus, for the ambiguous quad-two-edge case, the cut edges' relative
-positions (adjacent vs opposite) and the `quad_corner_type` strategy:
+The **template** dispatch is then keyed by the pair **(face corner count,
+cut_count)** plus, for the ambiguous quad-two-edge case, the cut edges'
+relative positions (adjacent vs opposite) and the `quad_corner_type`
+strategy. This much is purely topological. The **fallback** dispatch — what
+happens to a face no template claims — is *not*: it carries one geometric
+side-condition, the flat-corner guard of §4.3, which can suppress the
+re-split of a two-cut face entirely. Read the table below as the template
+key, and §4.3 as the rest of the rule:
 
 | Face | `cut_count` | Pattern | Section |
 |---|---|---|---|
-| Triangle | 1 | connect midpoint → opposite apex | §6.1 |
-| Triangle | 2 | single corner cut (connect the two midpoints) | §6.2 |
+| Triangle | 1 | connect midpoint → opposite apex (single-hub fan) | §6.1 |
+| Triangle | 2 | *no template* → generic two-edge strip | §6.2 / §7.1 |
 | Triangle | 3 | inner triangle (4-way split) | §6.3 |
-| Quad | 1 | connect midpoint → two opposite corners (3 fragments) | §5.1 |
-| Quad | 2 (opposite edges) | connect the two midpoints straight across | §5.2 |
-| Quad | 2 (adjacent edges) | INNERVERT / PATH / FAN / STRAIGHT_CUT | §5.2 |
-| Quad | 3 | mixed path (two fragments + a corner split) | §5.3 |
+| Quad | 1 | connect midpoint → **both** far corners (3 fragments) | §5.1 |
+| Quad | 2 (opposite edges) | *no template* → generic two-edge strip | §5.2 / §7.1 |
+| Quad | 2 (adjacent edges) | INNERVERT / PATH / FAN template; under `STRAIGHT_CUT`, *no template* → generic two-edge strip | §5.2 / §5.2.1 |
+| Quad | 3 | template: middle-run fan + strip pass (the three midpoints connect pairwise at `cuts = 1`) | §5.3 / §9.5.3.4 |
 | Quad | 4 | one inner vert, "plus" 4-way split | §5.4 |
-| n-gon | any | generic: connect each midpoint pair across the interior | §7 |
+| n-gon | 2 | *no template* → generic two-edge strip | §7.1 |
+| n-gon | 1, 3, 4, … | **no re-split at all** — the face is left flat | §4.3 |
 
 A face with `cut_count = 0` is never visited — it has no midpoint and
 needs no re-split.
+
+Note the three things the table is *not* saying. First, the dedicated
+templates exist **only** for triangles and quads; an n-gon never matches
+one, at any `cut_count`. Second, the generic fallback is **not** a
+catch-all: it fires at `cut_count = 2` and nowhere else (§4.3). So a
+pentagon with a single cut edge simply keeps its cut vert as a flat rim
+corner and is never re-split — a fact worth internalising, because it is
+the opposite of what "generic connect" suggests. Third, every row that
+routes to the *fallback* — the `*no template*` rows, **including the
+`STRAIGHT_CUT` half of the quad-two-adjacent row**, which is the guard's
+most reachable case (§4.3.1, §5.2.1) — is additionally subject to the
+**flat-corner guard** (§4.3): if that face's two cut edges meet at a corner
+whose interior angle is ~180°, the fallback is suppressed and the face is
+left flat. Only the `quad_corner_type` templates (INNERVERT / PATH / FAN)
+take the quad-two-adjacent row off the fallback path; the *default*
+strategy leaves it on it. The guard never touches a template row.
+
+The fallback carries a second, **topological** side-condition as well — a
+connect is dropped when the face's two cut edges have a *second* common
+face — but that one lives with the fallback itself (§7.1) rather than in
+the dispatch, because it is decided per connect rather than per face.
+
+At `cuts = N` the dispatch key is unchanged; only the *depth* of the
+matched pattern scales (§9.5). The quad-one-edge row in particular is not
+a fixed 3-way split at `N > 1` — see §9.5.3.1.
 
 ### 4.2 The pattern is matched by rotation, not by a fixed corner
 
@@ -419,16 +497,84 @@ reshuffling either way.
 
 ### 4.3 The fallback when no template matches
 
-Some cut configurations have no dedicated template — e.g. an n-gon with
-a scattered subset of edges cut, or a quad-two-adjacent case when the
-strategy params disable the dedicated patterns. For those, the operator
-falls back to a **generic connect** (§7): pair up the midpoints around
-the rim and connect each pair (or each midpoint to the nearest suitable
-corner) with face-split Euler operators, accepting whatever fragments
-result. The generic path never *fails* to consume the cuts — it always
-produces a valid (if less regular) re-split — but its fragment count and
-shape are less predictable than the dedicated patterns', so A/B tests
-prefer the dedicated-pattern fixtures (§8).
+Some cut configurations have no dedicated template — an n-gon (which has
+no template at *any* cut count), or a quad/tri whose cut mask no template
+covers, or a quad-two-adjacent case when the strategy params disable the
+dedicated patterns (`STRAIGHT_CUT` is exactly this: it is the *absence* of
+a corner template, §5.2.1). For those the operator has **one** fallback,
+and it is narrow:
+
+> **The fallback fires iff `cut_count = 2` *and* the flat-corner guard
+> passes.** A template-less face with exactly two cut edges is re-split by
+> the **generic two-edge strip** (§7.1) — the two runs of cut verts are
+> zipped and joined with `cuts` connecting cuts — **unless** its two cut
+> edges *share a corner* and are **collinear** at that corner, in which
+> case the face is not re-split either. A template-less face with any
+> *other* cut count — one, three, four, … — is **not re-split at all**.
+> Its cut verts were already inserted on the rim by §3; a face the
+> fallback declines simply keeps them as flat (180°) corners and stays a
+> single (larger) n-gon.
+
+So "generic connect" is not a universal safety net. A pentagon with one cut
+edge, or with three, comes out of the operator as a single flat-cornered
+6-gon / 8-gon, at every `cuts` value. That is BMesh's behaviour, not a
+degradation to work around: an implementation that "helpfully" fans such a
+face diverges. When the fallback fires *and its connects survive the
+topological precondition of §7.1*, its fragment count is exactly `cuts + 1`
+(§9.5.3.3), so it is as predictable as the dedicated patterns — but its
+*fragment shapes* depend on the rim, so A/B fixtures still prefer the
+dedicated-pattern shapes for shape-sensitive assertions (§8). (The two
+side-conditions are independent and both must clear: the flat-corner guard
+below decides whether the face is re-split *at all*, the §7.1 precondition
+decides whether the connects it would lay are actually laid.)
+
+#### 4.3.1 The flat-corner guard (the one geometric side-condition)
+
+Everything else in the dispatch is topology. This is not, and it is the
+single place where the *positions* of a face's verts change **which**
+faces get re-split. State it precisely:
+
+> **Flat-corner guard.** Take a face with `cut_count = 2` whose two cut
+> edges **share a vertex**. Let `u` and `w` be the two edges' direction
+> vectors (either orientation — the test is on the *unsigned* cosine). If
+>
+> ```text
+>     |cos θ| = |normalize(u) · normalize(w)|  >  1 − 5·10⁻⁵
+> ```
+>
+> — i.e. the two cut edges are **collinear** to within about half a degree
+> — then the face is treated as though it had **no cut edges at all** for
+> the purposes of the fallback: it is not re-split, contributes no
+> re-split mark to `geom.out`, and keeps its cut verts as flat rim
+> corners. The guard is evaluated **before** the cut edges are split, on
+> the input geometry.
+
+Three properties of the guard that matter for parity:
+
+- **It only bites the fallback.** The guard's verdict is consulted only on
+  the "no template matched" path. A face that *did* match a template — a
+  quad under INNERVERT / PATH / FAN, a one-edge quad, a three-edge quad, a
+  fully-cut face — re-splits normally even if its two cut edges are
+  collinear. So the guard is not "skip degenerate faces"; it is
+  specifically "don't lay a generic strip across a straight corner".
+- **`|cos θ|`, not `cos θ`.** Because the sign is taken away, the guard
+  catches both the **straight** corner (interior angle ~180°, the two cut
+  edges continue each other) and the **spike** corner (interior angle ~0°,
+  the two cut edges fold back onto one another). Both are configurations
+  where the connect the strip would lay is degenerate or zero-length.
+- **It is reachable on perfectly ordinary input.** A quad or n-gon with a
+  180° rim corner is a legal, positive-area, non-self-intersecting face —
+  it is exactly what a T-junction or a previously-subdivided neighbour
+  leaves behind. Cutting the two edges that meet at that corner takes the
+  guard's branch. Opposite cut edges never trip it (they share no vertex),
+  and a non-degenerate triangle never trips it (its corners are never
+  straight), so the reachable cases are: a **flat-cornered quad** under
+  `STRAIGHT_CUT`, and a **flat-cornered n-gon**, each with the two edges
+  flanking the flat corner selected.
+
+The §8 case list pins the guard with a flat-cornered quad, against the
+contrast of the same quad with two *opposite* edges cut (which is not
+guarded and re-splits normally).
 
 ---
 
@@ -439,6 +585,18 @@ Every quad pattern below is phrased relative to the **start corner** the
 loop order starting at that corner, and write `m01` for the midpoint on
 edge `{v0, v1}`, `m12` on `{v1, v2}`, and so on. A pattern only names the
 midpoints that actually exist for its `cut_count`.
+
+**Read [§7.0](#70-how-a-template-lays-a-connect) first.** Every template in
+this section and in §6 and §9.5 is given as a **list of vertex pairs to
+connect**, laid one after another. The pairs are named against the face's
+*pre-split* corner ring, but by the time the second or third pair is laid
+the original face has already been carved into fragments — so "connect
+`a` to `b`" does not mean "split *the face*". §7.0 states the targeting
+rule that makes the pair lists well-defined (and order-insensitive); it is
+normative for every **template** below, and the pseudocode in §9.5 leans on
+it directly. It is *not* the rule the **fallback** uses — §5.2.1 and §6.2
+are the fallback wearing a template's clothes, and §7.1 explains why they
+bypass §7.0 and what they substitute for it.
 
 ### 5.1 Quad, one edge cut
 
@@ -471,6 +629,13 @@ separate parity row.) The pinned contract is "the dangling midpoint `m01`
 is connected into the interior to `v3` and to `v2`, re-splitting the quad
 into three fragments with no flat-corner n-gon".
 
+The second connect is laid *after* the first, so by then the pentagon has
+already become two fragments and only one of them still carries both
+`m01` and `v2`. That is not an accident of ordering to be reasoned about
+per-pattern: it is the general **connect-targeting rule** of §7.0 — a
+connect is applied to the smallest face holding both of its endpoints —
+and every pair list in §5 / §6 / §9.5 relies on it.
+
 This is Euler-consistent with **5V / 7E / 3F**: the §3 edge-split adds the
 midpoint vert and one edge half (`+1V / +1E`), then the two interior
 connecting edges are the two face-splits (split-face-make-edge, `+2E`,
@@ -479,21 +644,45 @@ each turning one face into two), taking the lone quad to three fragments.
 This is the single-cut quad case A/B tests pin with the `quad` fixture
 and one selected edge (§8): 1 quad → 3 faces.
 
+**Why *two* connecting edges, and not one.** The one-edge quad fan has two
+candidate hubs — the two corners off the cut edge — and each cut vert
+connects to the hub on **its own half** of the cut edge (§9.5.3.1). At
+`cuts = 1` the lone midpoint sits exactly *on* the midline, so it is on
+neither half and connects to **both** hubs. §5.1 is therefore not a special
+case at all: it is the `N = 1` instance of the §9.5.3.1 half-split rule,
+and its three fragments are that rule's `2·⌈N/2⌉ + 1` evaluated at `N = 1`.
+Do **not** read this section as "the fan produces `N + 1` fragments" — at
+`cuts ≥ 3` the odd-`N` median vert makes that count wrong (5 fragments at
+`N = 3`, not 4). See §9.5.3.1 for the general rule and the `N = 1..5` table.
+The one-edge **triangle** (§6.1) is the one that fans to a single hub, and
+whose count genuinely is `N + 1` (§9.5.3.2).
+
 **Output-slot note (§1).** This pattern marks **none** of its connecting
 edges or fragment faces inner — its only contribution to `geom_inner.out`
 is the rim midpoint `m01` (marked inner at insertion in §3). So in
 `geom.out` this re-split face appears as the **single** re-split-marked
-original face, not as three fragments. (Same rule for §5.2's corner-cut /
-PATH / FAN strategies and §5.3: connecting edges and fragment faces are
-un-marked; only their rim midpoints are inner. The §5.2 **INNERVERT**
-strategy is the one exception among the non-grid quad patterns: its
-interior vert `c` is born by the same midpoint-insertion path of §3, so
-`c` **is** inner — but INNERVERT's connecting edges and fragment faces are
-still un-marked, exactly like the others. So INNERVERT's
-`geom_inner.out` is `{3 verts, 0 edges, 0 faces}`: the two rim midpoints
-`m01`, `m12` plus the inner vert `c` — all three of its `ΔV = +3` verts,
-and none of its `+5E / +2F` of edge/face geometry — cross-check the
-§5.2.2 table.)
+original face, not as three fragments.
+
+The same "nothing inner" rule holds for the other **templates**: the three
+non-default `quad_corner_type` strategies (§5.2.2 INNERVERT, §5.2.3 PATH,
+§5.2.4 FAN), the three-edge quad (§5.3), and the one-edge triangle (§6.1).
+It does **not** hold for the two-edge cases that reach the §7.1 fallback —
+the two-**opposite**-edge quad (§5.2), the `STRAIGHT_CUT` two-adjacent
+quad (§5.2.1), and the two-edge triangle (§6.2) — each of which
+inner-marks its connecting **edge(s)**. Do not generalise this note from
+"corner cut" to "any non-grid pattern"; the dividing line is *template vs
+fallback*, not *fan vs cut*.
+
+The **INNERVERT** strategy is the one place a non-grid pattern contributes
+an inner *vert*: its interior vert `c` is born by the same
+midpoint-insertion path of §3, so `c` **is** inner — while INNERVERT's
+connecting edges and fragment faces stay un-marked, exactly like §5.1's.
+So INNERVERT's `geom_inner.out` is `{3 verts, 0 edges, 0 faces}`: the two
+rim midpoints `m01`, `m12` plus the inner vert `c` — all three of its
+`ΔV = +3` verts, and none of its `+5E / +2F` of edge/face geometry —
+cross-check the §5.2.2 table. Contrast the *default* `STRAIGHT_CUT` on the
+same fixture, whose `geom_inner.out` is `{2 verts, 1 edge, 0 faces}`
+(§1.1).
 
 ### 5.2 Quad, two edges cut
 
@@ -571,6 +760,14 @@ This is the default-parameter outcome for the two-adjacent-edge quad, and
 the only adjacent-case strategy the core develops. It is a **single
 corner cut**, not a fan or grid: exactly one connecting edge is laid down,
 straight across the corner the two cut edges share.
+
+Mechanically, `STRAIGHT_CUT` is not a *template* at all — it is the
+strategy value that installs **no** adjacent-case template, so the face
+falls through to the generic two-edge strip (§4.3 / §7.1). At `cuts = 1`
+that strip is a single connecting cut, which is what this section
+describes; at `cuts = N` it is `N` cuts and `N + 1` fragments (§9.5.3.3).
+The other three strategies (§5.2.2–§5.2.4) *do* install a template and so
+never reach the fallback.
 
 Setup. Label the quad's corners `v0, v1, v2, v3` in loop order from the
 §4.2 start corner, with the two cut edges being `{v0,v1}` and `{v1,v2}`
@@ -650,6 +847,21 @@ opposite-edge mask there is no rotation tiebreak: both backends pick the
 same `v1` and produce congruent fragments. The §8 canonical comparison is
 tolerant of which fragment keeps the original face's identity.
 
+**The flat-corner guard applies here (§4.3).** Because `STRAIGHT_CUT` is
+the fallback and not a template, a quad whose two cut edges meet at a
+~180° corner `v1` is **not re-split at all** under this strategy: the
+midpoints are inserted on the rim and the face stays a flat-cornered
+hexagon. The same quad under INNERVERT / PATH / FAN *is* re-split, because
+those install templates and the guard never reaches them. This is the one
+behaviour of §5.2.1 that is not derivable from the cut mask.
+
+**Output-slot note (§1).** Unlike every template in §5, `STRAIGHT_CUT`
+**does** mark its connecting edge inner — it is the §7.1 fallback, and the
+fallback inner-marks each connect it lays (its fragment faces stay
+un-marked). At `cuts = 1` that is `geom_inner.out = {2 verts, 1 edge, 0
+faces}` (§1.1's third worked config); at `cuts = N` it is `{2N verts, N
+edges, 0 faces}` (§9.5.3.3).
+
 #### 5.2.2 Adjacent edges, `INNERVERT`
 
 The only adjacent-case strategy that adds a vertex *interior* to the
@@ -661,7 +873,9 @@ Setup. The same post-§3 hexagon as §5.2.1, loop cycle
 `v0 → m01 → v1 → m12 → v2 → v3`, shared corner `v1` between the two rim
 midpoints, far corner `v3` two steps from `v1`.
 
-Surgery, in order:
+Surgery, in order (each connect targeted per §7.0 — the smallest fragment
+holding both endpoints; the `c → v3` spoke in particular is laid after the
+corner cut has already carved the hexagon in two):
 
 1. **Corner cut.** Face-split `m01` → `m12`, the shared-corner diagonal.
    This carves the corner triangle `{m01, v1, m12}` off the hexagon and
@@ -724,7 +938,9 @@ remaining pentagon** to its far diagonal.
 
 Setup. Same post-§3 hexagon, shared corner `v1`, far corner `v3`.
 
-Surgery, in order:
+Surgery, in order (targeting per §7.0 — the chained cut lands on the
+pentagon because that is the smallest fragment still holding both `v0` and
+`v2`):
 
 1. **Corner cut.** Face-split `m01` → `m12` — the shared-corner
    diagonal, carving off the corner triangle `{m01, v1, m12}` and
@@ -772,7 +988,9 @@ shared corner, FAN spokes **both** rim midpoints to the far corner `v3`.
 Setup. Same post-§3 hexagon, shared corner `v1`, far corner `v3` (two
 steps from `v1`).
 
-Surgery — two spokes, no shared-corner diagonal:
+Surgery — two spokes, no shared-corner diagonal (targeting per §7.0: the
+second spoke lands on the fragment the first spoke left holding both `m12`
+and `v3`):
 
 1. **First spoke.** Face-split `m01` → `v3`. This carves the triangle
    `{v3, v0, m01}` off the hexagon (the wedge between the far corner and
@@ -819,19 +1037,51 @@ becomes a degree-4 hub after the fan.
 
 ### 5.3 Quad, three edges cut
 
-Three of the four edges carry a midpoint (say `m01`, `m12`, `m23`; edge
-`{v3,v0}` uncut). The pattern lays down a small path: connect the two
-"end" midpoints to interior targets and the "middle" midpoint across, so
-the quad splits into a triangle and two quads (or three fragments,
-depending on rotation). The uncut edge stays whole on one side:
+Three of the four edges carry a midpoint (`m01` on `{v0,v1}`, `m12` on
+`{v1,v2}`, `m23` on `{v2,v3}`; edge `{v3,v0}` uncut). The template lays
+**three** connects, so the quad becomes **four** fragments (not three — see
+§9.5.3.4, whose closed form gives `F = 4` at `cuts = 1`, and which pins it
+against the BMOP).
+
+The three connects are, verbatim, the three pairs
+
+```text
+   m12 — m01        (peels the v1 corner)
+   m12 — m23        (peels the v2 corner)
+   m01 — m23        (the strip cut against the uncut edge {v3,v0})
+```
+
+laid in that order, each targeted per §7.0. Note what they are **not**: no
+connect goes to a *corner* of the quad. The three midpoints connect only to
+each other, and the middle midpoint `m12` — the one on the edge flanked by
+the two other cut edges — is the one that connects **twice**. (That "middle
+run double-connects to its two flanking runs" shape is the whole of the
+general template, §9.5.3.4; at `cuts = 1` each run is a single vert and the
+three pairs above are what it degenerates to.)
 
 ```
-   v3 ---- m23 ----- v2
-   |        |    \    |
-   |        |     m12        ({v3,v0} uncut; m01, m12, m23 connected
-   |        |    /    |        into the interior)
-   v0 ---- m01 ----- v1
+   v3----m23----v2
+   |      |\\    |
+   |      |  \\  |
+   |      |    \\|
+   |      |      m12          ({v3,v0} uncut. The three midpoints
+   |      |    //|             connect pairwise: m12–m01, m12–m23,
+   |      |  //  |             and m01–m23. No connect reaches a
+   |      |//    |             corner of the quad.)
+   v0----m01----v1
 ```
+
+The four fragments are the two peeled corner triangles `{m01, v1, m12}` and
+`{m12, v2, m23}`, the **midpoint triangle** `{m01, m12, m23}` they leave
+between them, and the quad `{v0, m01, m23, v3}` against the uncut edge.
+`V 7 / E 10 / F 4`, Euler-consistent: `7 − 10 + 4 = 1`.
+
+At `cuts ≥ 2` this template keeps firing but grows a strip region against
+the uncut edge and a fanned region on the middle run; the fanned region
+reuses the *shape* of the §9.5.3.1 half-split rule (including its median
+double-connect), so it inherits that rule's odd/even asymmetry — but its
+two targets are the flanking **runs**, not corners. See §9.5.3.4 for the
+surgery and the pinned counts.
 
 ### 5.4 Quad, four edges cut
 
@@ -849,8 +1099,9 @@ the quad's centre and connects each of the four rim midpoints to it — the
 ```
 
 For `cuts = 1`, this single-inner-vert plus is the pattern `use_grid_fill`
-produces; the flag's grid-vs-fan distinction only becomes a genuinely
-finer grid for `cuts ≥ 2`. The inner vert `c` lands at the quad's
+produces; the same flag produces a genuinely finer `(N+1) × (N+1)` grid for
+`cuts ≥ 2` (§9.5.1). With the flag off, the fully-cut quad is not filled at
+any `cuts` — it is left as a flat-cornered n-gon. The inner vert `c` lands at the quad's
 centroid; its attributes are interpolated from the four corners (§7.2). The
 A/B scaffold for the `quad`-all-four-edges case pins this plus-split (1
 quad → 2×2 grid, +5 V, 4 faces) directly against the BMOP (§8).
@@ -897,7 +1148,9 @@ The A/B scaffold for the `tri`-one-edge case pins the apex-connect split
 **Output-slot note (§1).** Like §5.1, this pattern marks **no** connecting
 edge or fragment face inner; only the rim midpoint `m01` is inner. The
 single re-split-marked original face is the face this re-split contributes
-to `geom.out`. (Same for the §6.2 two-edge corner cut.)
+to `geom.out`. This is a *template*, so the "nothing inner" rule applies.
+It does **not** carry over to §6.2, which is the §7.1 fallback and *does*
+inner-mark its corner cut.
 
 ### 6.2 Triangle, two edges cut
 
@@ -905,7 +1158,11 @@ Two of the triangle's three edges carry a midpoint (say `m01` on `{v0,v1}`
 and `m12` on `{v1,v2}`; edge `{v2,v0}` uncut). The two cut edges meet at the
 **shared corner `v1`**. This is the direct triangle analogue of the
 quad-adjacent `STRAIGHT_CUT` case (§5.2.1): a **single** corner cut, one
-connecting edge, no inner vert and no second diagonal.
+connecting edge, no inner vert and no second diagonal. Like that case, it
+is not a template — the triangle has no two-edge template, so it reaches
+the generic two-edge strip (§4.3 / §7.1), of which the single corner cut
+is the `cuts = 1` instance. At `cuts = N` it becomes `N` cuts and `N + 1`
+fragments (§9.5.3.3).
 
 After the §3 per-edge split the face is momentarily a pentagon whose loop
 cycle reads
@@ -969,6 +1226,18 @@ shared corner is unambiguous — only one corner is flanked by two cut edges
 §8 canonical comparison is tolerant of which fragment keeps the original
 face's identity.
 
+The §4.3 **flat-corner guard** formally applies here too (this is the
+fallback, and the two cut edges always share `v1`), but it is unreachable
+on a non-degenerate triangle: a triangle's corner is never straight. Only a
+zero-area (collinear) triangle trips it.
+
+**Output-slot note (§1).** This is the §7.1 fallback, not a template, so it
+**does** inner-mark its connecting edge: `geom_inner.out = {2 verts, 1
+edge, 0 faces}` at `cuts = 1` (the two rim midpoints plus the `m01–m12`
+cut), and `{2N verts, N edges, 0 faces}` at `cuts = N` (§9.5.3.3). Its
+fragment faces are *not* inner, and `geom.out` carries the one
+re-split-marked original face.
+
 ### 6.3 Triangle, three edges cut
 
 All three edges carry a midpoint. With `use_grid_fill` on (the standard
@@ -988,7 +1257,9 @@ splits the original triangle into **four** congruent triangles (the classic
    1 tri -> 4 tris (centre tri + 3 corner tris).
 ```
 
-The three connecting splits are `m01`→`m12`, `m12`→`m20`, `m20`→`m01`.
+The three connecting splits are `m01`→`m12`, `m12`→`m20`, `m20`→`m01`,
+each targeted per §7.0 — the third in particular lands on the region the
+first two left holding both `m20` and `m01`, not on the original triangle.
 This is the triangle analogue of the quad four-edge case but produces a
 *flat* 4-way split with no inner vert (the centre triangle's corners are
 the three midpoints). The A/B scaffold for the `tri`-all-three-edges case
@@ -1006,25 +1277,169 @@ lattice (§9.5.2) and marks all its interior verts/edges/faces inner.
 
 ---
 
-## 7. The generic fallback and attribute interpolation
+## 7. Connect targeting, the generic fallback, and attribute interpolation
 
-### 7.1 Generic connect
+§7.0 is **normative for every pattern in §5, §6 and §9.5** — it is where the
+pair lists those sections give are turned into actual face-splits. It lives
+here, rather than ahead of §5, only because §7.1 (the fallback) is the one
+re-split path that *departs* from it, and the two are best read together.
 
-When the §4.1 dispatch finds no dedicated template (an n-gon, or a
-strategy-disabled case), the operator connects the rim midpoints into the
-interior with whatever face-split sequence consumes them validly — pairing
-opposite midpoints where it can and connecting odd midpoints to the
-nearest corner otherwise. The result is topologically valid but its
-fragment count is configuration-dependent; §8 steers A/B fixtures to the
-dedicated-pattern shapes (tri / quad) to keep the comparison crisp.
+### 7.0 How a template lays a connect
 
-**Output-slot note (§1).** The specific **two-edge no-template fallback**
-(a face with exactly two cut edges that matched no dedicated pattern —
-e.g. an n-gon with two cuts) marks each connecting edge it lays down
-inner, so those edges enter `geom_inner.out`. This is the one non-grid
-path that inner-marks a connecting *edge*; it does not mark fragment faces
-inner. The broader generic connect for other cut counts marks nothing
-inner beyond the rim midpoints.
+Every template in §5, §6 and §9.5 is expressed as a list of vertex **pairs**
+to connect; the surgery underneath each pair is one face-split
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8). But the
+pairs are named against the face's *pre-split* corner ring, while the splits
+happen one after another and progressively carve that face up. So a connect
+cannot simply target "the face": by the time the third pair is laid, the
+original face has already become several fragments, and only one of them
+still has both endpoints on its rim.
+
+> **Connect targeting.** A connect between two verts is applied to the face
+> with the **fewest corners** among those that carry *both* verts in their
+> loop cycle. If no face carries both, the connect is a **no-op** — no edge
+> is created and no fragment is split.
+
+The fewest-corners rule is what makes the pair lists order-insensitive
+*within* one face's re-split: as the face is carved up, the fragment still
+holding both endpoints is the smallest face that does, so the connect lands
+where the template intended.
+
+Across faces it is a **heuristic, not a theorem**. When several *distinct*
+faces carry the pair, the rule just takes the smallest, with no appeal to
+convexity, orientation, or to which face the template was dispatched for —
+and that state **is reachable on manifold input**. It needs only a
+neighbouring face that carries both endpoints of a connect, which happens
+as soon as two faces share *two* edges (§7.1 spells out why that is
+manifold-legal). Concretely, in §7.1's own quad-and-pentagon example, cut
+only the shared edge `{a,b}`: the quad takes the §5.1 one-edge template,
+whose first connect is `m_ab — c` — and the pentagon carries both `m_ab`
+*and* `c`. So the pair is held by two faces, and which one gets split is
+decided purely by corner count (the 5-corner quad wins over the 6-corner
+pentagon, so the template happens to land where it meant to — an accident of
+size, not a theorem). Reproduce the rule as stated (smallest wins); do
+not "improve" it by preferring the dispatched face, and do not assume the
+ambiguity cannot arise. The one thing that *is* guaranteed: when no face
+carries the pair the connect is a silent no-op, never an error.
+
+The §7.1 fallback below is the one re-split path that does **not** go through
+this primitive: it splits the parent face directly and carries its own
+precondition instead.
+
+### 7.1 The generic two-edge strip
+
+When the §4.1 dispatch finds no dedicated template, the operator has
+exactly one fallback and it applies **only** to faces with `cut_count = 2`
+that also pass the flat-corner guard (§4.3). Everything else template-less
+is left flat.
+
+The fallback zips the two cut-vert runs together. Walk the face's loop
+cycle; let `a_1 … a_N` be the cut verts of the first cut edge in loop
+order, and `b_1 … b_N` those of the second. The runs face each other
+*antiparallel* around the rim, so they are paired **outside-in**:
+
+```text
+   connect  a_1 ── b_N
+            a_2 ── b_{N-1}
+            ...
+            a_N ── b_1          (N connecting cuts)
+```
+
+giving exactly **`N + 1` fragments** for every `N` and every face size
+(§9.5.3.3) — *provided the connects are actually laid; see the precondition
+below, which can take all `N` of them away*. The pairing is what makes the
+cuts *not* cross: the strip fragments are the bands between consecutive
+connects.
+
+**The fallback does not use the §7.0 primitive.** Every one of its `N`
+connects is a face-split of the **parent face handle itself** — the pairs are
+resolved once, up-front, against the parent's loop cycle, and each split is
+then applied to the parent. There is no "which fragment holds both
+endpoints?" question to answer here, and no smallest-face search.
+
+That is sound, but only under a convention worth stating, because the guide
+elsewhere warns you *not* to rely on which fragment keeps a parent's handle
+(§8's fragment-face identity reshuffling; §9.5.3.1). The two conditions are:
+
+1. Split-face-make-edge **retains the input face handle on the side carrying
+   the boundary from `l_a` forward to `l_b`**
+   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3,
+   "Returns / identity"), and
+2. each connect is issued with **`a_i`'s loop as `l_a`** (the run walked
+   forward, `b`'s walked backward).
+
+Under those two, the side the parent keeps after the split at
+`a_i — b_{N+1−i}` is the **inner band** — the side that still carries every
+remaining pair — so the next split can again target the parent handle.
+Reverse the two arguments and the parent keeps the *outer* band instead, and
+the remaining pairs are no longer on it. If you would rather not depend on
+the retention rule at all, the convention-free phrasing is: *each connect
+lands on whichever fragment still carries both of its endpoints, which is
+always the inner band* — the outside-in pairing is what guarantees such a
+fragment exists and is unique, and no search is needed to find it.
+
+The reason the distinction from §7.0 matters at all: the fallback substitutes
+its own precondition, below, for the §7.0 no-op-when-absent rule. An
+implementation that routes the fallback through §7.0 will silently lose the
+precondition and lay a connect BMesh drops.
+
+At `cuts = 1` this degenerates to the single connect the two-edge cases
+describe — the two-opposite-edge quad's straight loop cut (§5.2), the
+`STRAIGHT_CUT` corner cut (§5.2.1), and the two-edge triangle's corner cut
+(§6.2) are all this same fallback, not three separate templates.
+
+**Precondition on each connect.** A connect `a_i — b_{N+1−i}` is laid only
+when its two endpoints are corners of **no face other than the one being
+re-split**. If any other face already carries both of them, that connect is
+dropped: no edge is created, and the two strip fragments it would have
+separated survive as one merged fragment.
+
+**What the precondition reduces to.** A cut vert on edge `e` is a corner of
+exactly the faces in `e`'s radial cycle — nothing else can carry it. The two
+endpoints of a candidate connect are cut verts of the face's two *cut edges*
+`e_a` and `e_b`. So "some other face carries both endpoints" is equivalent to:
+
+> **`e_a` and `e_b` have a common face other than the one being re-split.**
+
+Two consequences follow, and both matter:
+
+- **It is not vacuous on manifold input.** Two distinct faces *can* be bounded
+  by a common pair of edges while the mesh stays edge- and vertex-manifold:
+  take a quad `(a, b, c, d)` and a pentagon `(a, b, c, e, f)`. They share
+  `{a,b}` and `{b,c}`; every edge still has radial length ≤ 2, and every
+  vertex still has one well-formed disk — `b` simply has **valence 2**, its
+  only two edges being the shared ones, and the two faces close around it like
+  the corner of a pillow. Nothing about this is degenerate or exotic. Cut
+  `{a,b}` and `{b,c}` and *both* faces reach the fallback (the quad as a
+  `STRAIGHT_CUT` two-adjacent case, the pentagon as an n-gon two-cut case),
+  both pass the flat-corner guard, and **both drop their connect** — the mesh
+  gains two rim midpoints and not one connecting edge. An implementation that
+  skips the check re-splits one or both faces and diverges here, on ordinary
+  input. §8 pins exactly this.
+
+- **The verdict is uniform across a face's `N` connects.** The check is
+  *written* per connect, but every candidate pair of one face has one endpoint
+  on `e_a` and one on `e_b` — always the same two edges — so by the reduction
+  above the answer cannot differ between `i`s. A face therefore lays **all `N`
+  connects or none**: its fragment count is `N + 1` or `1`, never anything
+  between. (A "partially stripped" face is not a reachable outcome of *this*
+  rule. Don't model it as one; and note the flat-corner guard of §4.3 is the
+  other, independent way a two-cut face can end up un-split.)
+
+Both faces of such a pair drop, symmetrically — the rule is deliberately not
+a tiebreak. Which of two faces "should" own a cut they both see is genuinely
+ambiguous, and the operator declines rather than guessing. §7.0's
+fewest-corners heuristic, by contrast, *does* guess (it takes the smallest) —
+which is why the two paths are kept apart, and why routing the fallback
+through §7.0 quietly changes behaviour.
+
+**Output-slot note (§1).** The **two-edge no-template fallback** marks each
+connecting edge it lays down inner, so those edges enter `geom_inner.out`.
+This is the one non-grid path that inner-marks a connecting *edge*; it does
+not mark fragment faces inner. A connect the precondition drops is not laid,
+so it contributes nothing to any slot. (There is no "generic connect" at any
+other cut count to say anything about — the fallback fires at `cut_count = 2`
+and nowhere else, §4.3.)
 
 ### 7.2 Attribute interpolation at the new verts
 
@@ -1128,6 +1543,22 @@ deltas below are the **observed** BMOP outcomes, pinned cross-backend:
   fragments (1 small triangle `{m01,v1,m12}` + 1 quad `{v0,m01,m12,v2}`)**
   via the single `m01`→`m12` corner cut, no inner vert.
 
+- **Quad, three edges cut.** `quad` fixture, three of the four perimeter
+  edges selected. Pins §3 over three edges + the §5.3 template: the three
+  midpoints connect **pairwise** (`m12–m01`, `m12–m23`, `m01–m23`) and
+  never to a corner — +3 midpoints (7 V), 10 E, 1 quad → **4 fragments**
+  (2 corner triangles + the midpoint triangle + the quad against the uncut
+  edge). At `cuts = 2` → **V 10 / E 14 / F 5**; at `cuts = 3` → **V 13 /
+  E 19 / F 7** (§9.5.3.4). The `cuts = 3` row is the one that discriminates
+  the median double-connect on the middle run; the face-shape multiset
+  (3 tris + 4 quads) is what says *where*, since a corner-hubbed
+  mis-transplant of §9.5.3.1 reproduces the same V/E/F. Counts alone
+  **cannot** discriminate that mis-transplant, so the closed-form pin
+  (`subdivide_edges_quad_three_edges_multicut_closed_form`) is paired with a
+  **fragment-set** pin, `subdivide_edges_quad_three_edges_cuts2_fragment_set`,
+  which asserts the five fragments' corner-position sets at `cuts = 2`
+  directly — that is the assertion the guide's pair list actually stands on.
+
 - **Triangle, all three edges cut.** `tri` fixture, all three edges
   selected. Pins §3 + the §6.3 1-to-4 split: +3 midpoints (6 V), 9 E, 1
   tri → 4 tris.
@@ -1161,6 +1592,97 @@ deltas below are the **observed** BMOP outcomes, pinned cross-backend:
     **V 6 / E 8 / F 3** and **V 5 / E 7 / F 3**.
   - Shared interior edge of two quads at `cuts = 2` (§9.5.4 crack-free):
     `two_quads_shared_edge`, shared edge, **V 8 / E 13 / F 6**.
+
+- **The one-edge quad fan's odd/even asymmetry (§9.5.3.1) — the
+  discriminating multi-cut case.** `cuts = 2` is *not* enough: it agrees
+  with the (wrong) "`N + 1` fragments" reading. Pin the odd rows, where the
+  median cut vert double-hubs:
+  - `cuts = 3` → **V 7 / E 11 / F 5**, five *triangles*. An implementation
+    that gives each cut vert one hub lays one connect fewer, so it produces
+    **V 7 / E 10 / F 4** (the missing element is the median's second connect,
+    an *edge*, and its absence merges two triangles into one un-fanned quad).
+    The vertex set agrees; the **edge count discriminates** (11 vs 10), and so
+    does the face count and the face-shape multiset (`[3,3,3,3,3]` vs
+    `[3,3,3,4]`). Assert all three: the edge count is the cheapest witness that
+    the *connect* is missing, the face-shape multiset is the one that says
+    *where*.
+  - `cuts = 4` → **V 8 / E 12 / F 5** (4 tris + 1 middle quad) and
+    `cuts = 5` → **V 9 / E 15 / F 7** (7 tris) pin the alternation.
+  - Contrast: the one-edge **triangle** at `cuts = 3` → **V 6 / E 9 / F 4**,
+    which *is* `N + 1` (single hub, §9.5.3.2). The pair of scaffolds is what
+    stops the quad's rule from being over-generalised to the triangle, and
+    vice-versa.
+
+- **Template-less faces are left flat (§4.3).** `pentagon` fixture, one
+  edge cut, `cuts = 3` → **V 8 / E 8 / F 1**: an n-gon has no template at
+  `cut_count = 1`, so it keeps its cut verts as flat rim corners and is
+  never re-split. Same with three edges cut. This is the pin that stops an
+  implementation from "helpfully" fanning an n-gon. Contrast the same
+  pentagon with **two** edges cut, which *is* re-split by the §7.1 strip
+  into `cuts + 1` fragments.
+
+- **The flat-corner guard suppresses the fallback (§4.3).** A quad with a
+  **180° rim corner** (`flat_corner_quad`: `(0,0)`, `(1,0)`, `(2,0)`,
+  `(1,1)` — the corner at vertex `1` is straight), with the two edges
+  *flanking* that corner cut, at the default `STRAIGHT_CUT`. The
+  cut mask is `{1,1,0,0}` and no template installs, so the §7.1 strip would
+  fire — but the guard sees two collinear cut edges sharing a corner and
+  suppresses the re-split: **V 6 / E 6 / F 1**, one flat-cornered hexagon,
+  no connect. The **contrast** is the same fixture with two *opposite*
+  edges cut (`{0,1}` and `{2,3}`), which share no vertex, so the guard
+  cannot apply and the strip fires normally: **V 6 / E 7 / F 2**. The
+  contrast is what makes the pin meaningful — without it, "no re-split"
+  could be explained by the fixture rather than by the guard.
+
+- **The two-edge fallback inner-marks its connect (§1 / §7.1).** `quad`
+  fixture, two *adjacent* edges, default `STRAIGHT_CUT`,
+  `geom_inner.out` → **{2 verts, 1 edge, 0 faces}** (§1.1). This is the
+  slot arm that distinguishes fallback from template: the same fixture and
+  the same cut edges under `INNERVERT` give **{3 verts, 0 edges, 0
+  faces}**. An implementation that models `STRAIGHT_CUT` as a corner
+  template passes every topology assertion and fails exactly here.
+
+- **The §7.1 dropped-connect precondition, on manifold input.**
+  `quad_pentagon_shared_two_edges` — a quad `(0,1,2,3)` and a pentagon
+  `(1,0,5,4,2)` sharing the bent two-edge path `0–1–2`. It is edge- **and**
+  vertex-manifold (every edge has radial length ≤ 2; the shared corner `1`
+  simply has valence 2), which is the point: two faces bounded by a common
+  *pair* of edges is not a non-manifold configuration, and the precondition
+  is therefore **not** vacuous on manifold meshes.
+  - Both shared edges cut → **V 8 / E 9 / F 2**. Both faces reach the
+    fallback, both pass the flat-corner guard (the shared corner is ~63°),
+    and *both* drop their connect: not one connecting edge is created and
+    neither face re-splits.
+  - The same at `cuts = 3` → **V 12 / E 13 / F 2**, pinning the
+    **all-or-nothing** character (§7.1): every candidate pair of a face has
+    one endpoint on each of the same two cut edges, so the verdict cannot
+    differ between connects. A partially-stripped face is not reachable.
+  - **Contrast** (the pin that makes the above mean something): cut `{0,1}`
+    together with the quad's *private* edge `{2,3}`. The quad still falls
+    through to the strip, but its second cut vert is in no other face, so the
+    precondition passes and the connect fires — **V 8 / E 10 / F 3**. The
+    drop is caused by the *shared cut-edge pair*, not by the fixture.
+
+- **§7.0's fewest-corners tiebreak, on manifold input.** The same fixture with
+  only the shared edge `{0,1}` cut. The quad takes the §5.1 one-edge template,
+  whose `m01 — v2` connect is carried by **both** faces (the pentagon holds
+  `m01` and `v2` too) — the multiple-carriers state §7.0's rule resolves by
+  taking the smaller face. The quad (5 corners after the split) wins over the
+  pentagon (6), and the template lands where it meant to: **V 7 / E 10 / F 4**
+  (quad → 3 fragments, pentagon left flat as an n-gon with one cut, §4.3).
+  That the *right* face wins here is an accident of corner count, not a
+  theorem — which is exactly why the case is pinned rather than assumed away.
+
+- **Generic two-edge strip at `cuts = 3` (§9.5.3.3).** Two-opposite-edge
+  quad and two-adjacent (`STRAIGHT_CUT`) quad both → **V 10 / E 13 / F 4**;
+  two-edge triangle → **V 9 / E 12 / F 4**. All are `N + 1` fragments with
+  no odd/even asymmetry — the contrast that isolates the quad fan's
+  asymmetry as a property of the *fan*, not of multi-cut generally.
+
+- **Crack-free shared edge at odd `cuts` (§9.5.4).** `two_quads_shared_edge`
+  with the shared edge cut at `cuts = 3` → **V 9 / E 18 / F 10**: both
+  faces take the 5-triangle odd fan off the same shared run, and the median
+  cut vert double-hubs in *each* face (degree 6).
 
 ---
 
@@ -2510,11 +3032,11 @@ that configuration. What remains deferred here:
   **off** (the default), both faces re-split off the shared midpoint
   (§5.1 / §6.1), so the two configurations produce distinct topology on
   the non-quad side: this is the contrast that makes the gate observable.
-- The **`use_grid_fill` grid-vs-fan divergence for `cuts ≥ 2`**: for
-  `cuts = 1` the four-edge quad fill is the same one-inner-vert plus
-  either way, so the divergence only appears for multi-cut — now
-  specified in §9.5.3 (the flag selects the regular `(N+1) × (N+1)` grid
-  fill over a degenerate fan fill once `N ≥ 2`).
+- The **`use_grid_fill` fill shape for `cuts ≥ 2`**: with the flag on, the
+  fully-cut quad's fill deepens from the `cuts = 1` one-inner-vert plus to
+  the regular `(N+1) × (N+1)` grid (§9.5.1). With it off, the fully-cut
+  face is left flat at *any* `cuts` — off is "no fill", not "a coarser
+  fill" (§9.5.3.5).
 
 ### 9.4 `use_sphere`
 
@@ -2815,43 +3337,431 @@ rule first bites at `N = 2`).
 The single-cut partial-cut patterns (§5.1 one-edge quad, §5.2 two-edge
 quad, §5.3 three-edge quad, §6.1 one-edge tri, §6.2 two-edge tri)
 generalise the same way: the cut edge's `N` midpoints fan or strip into
-the interior rather than the single midpoint.
+the interior rather than the single midpoint. But **the two fans differ**,
+and the difference is the whole content of this section: the one-edge
+*triangle* fan has a single hub, while the one-edge *quad* fan has **two**
+hubs and a tie-break at the middle of the run.
 
-- **One-edge quad** (§5.1 at `N = 1` → 3 fragments). At `cuts = N` the
-  single cut edge carries `N` midpoints; the standard-subdivide fan
-  connects them into the interior toward the two opposite corners,
-  producing a fan of `N + 1` fragments. Pinned outcome at `N = 2`:
-  **V 6 / E 8 / F 3** (the cut edge split into 3 segments, two interior
-  connecting cuts, three fragments).
+##### 9.5.3.1 One-edge quad — the half-split two-hub fan
 
-- **One-edge triangle** (§6.1 at `N = 1` → 2 tris). At `cuts = N` the
-  `N` midpoints on the cut edge each connect to the opposite apex,
-  fanning the triangle into `N + 1` triangles. Pinned outcome at
-  `N = 2`: **V 5 / E 7 / F 3**.
+Label the quad `v0, v1, v2, v3` in loop order with the cut edge `{v0, v1}`
+(§5's convention), and write `m_1 … m_N` for its `N` cut verts **in order
+from `v0` toward `v1`** (so `m_i` sits at `t = i/(N + 1)` along the edge,
+§3.3). The two corners *not* on the cut edge are the fan's two candidate
+**hubs**:
 
-- **Two-edge / three-edge quad and two-edge triangle.** These follow the
-  same "fan/strip the midpoint run" generalisation; the dispatch key is
-  unchanged and the fragment count scales with `N`. Pinned standard-
-  subdivide outcomes at `N = 2`: two-opposite-edge quad
-  **V 8 / E 10 / F 3** (two parallel loop cuts → 3 quad strips);
-  two-adjacent-edge quad (`STRAIGHT_CUT`) **V 8 / E 10 / F 3**;
-  three-edge quad **V 10 / E 14 / F 5**; two-edge triangle
-  **V 7 / E 9 / F 3**.
+- `v3` — the far corner adjacent to `v0` (the cut edge's first endpoint);
+- `v2` — the far corner adjacent to `v1` (its second endpoint).
 
-A face's re-split still depends only on **how many of its edges were
-cut** (the §4.1 dispatch key) — `cuts = N` changes the *depth* of each
-pattern, not which pattern is selected. The pattern gates (§1) and
-`quad_corner_type` strategy (§5.2) keep their single-cut meaning; only
-the surgery laid down behind each gate scales up.
+Every cut vert is connected into the interior. **Which hub it connects to
+is decided by which half of the cut edge it lies in:**
+
+> **The half-split rule.** Cut vert `m_i` connects to the hub on **its own
+> side of the cut edge's midline**: to `v3` when `2i < N + 1` (it lies in
+> the `v0` half), to `v2` when `2i > N + 1` (the `v1` half). The vert
+> exactly **on** the midline — `2i = N + 1`, i.e. the median cut vert at
+> `t = 1/2`, which exists **iff `N` is odd** — connects to **both** hubs.
+
+That is the entire pattern. Note three consequences:
+
+1. **`N = 1` is the median case.** The lone midpoint sits at `t = 1/2`, so
+   it double-hubs and the quad becomes **3** fragments — which is exactly
+   §5.1, recovered as the `N = 1` instance of this rule rather than as a
+   special case.
+2. **The rule is endpoint-symmetric.** Mirroring the cut edge (swapping
+   `v0`/`v1`, hence `v3`/`v2`, and reversing the `m_i` order) maps the rule
+   onto itself. So an implementation does **not** have to agree with any
+   other on *which* endpoint it calls "first": the fan it produces is the
+   same either way. (Two faces sharing a cut edge see it with opposite
+   winding and still fan to congruent, crack-free results — §9.5.4.)
+3. **The fragment count is not `N + 1`.** It is `N + 1` plus one extra
+   fragment whenever `N` is odd, because the median vert lays down *two*
+   connecting edges instead of one:
+
+   ```text
+   connecting edges  =  N + [N odd]
+   fragments         =  N + 1 + [N odd]  =  2·⌈N/2⌉ + 1
+   ```
+
+The fan therefore alternates between two shapes as `N` grows. For **odd**
+`N` the median vert splits the middle of the face into a triangle
+`{m_med, v2, v3}` and every fragment is a triangle. For **even** `N` there
+is no median vert, the two central cut verts hub on opposite corners, and
+the middle fragment is a **quad** `{m_{N/2}, m_{N/2+1}, v2, v3}`:
+
+```text
+  N = 3 (odd)  ->  4 connects, 5 fragments, all triangles
+
+  v3 ---------------------------- v2
+  | \ \                       / / |
+  |   \   \               /   /   |
+  |     \     \       /     /     |
+  v0 ---- m_1 --- m_2 --- m_3 --- v1
+```
+
+Four strokes leave the rim, and no two cross: `m_1 -> v3` and `m_2 -> v3`
+(both landing on the left hub), `m_2 -> v2` and `m_3 -> v2` (both landing on
+the right hub). `m_2` is the median — `2i = 4 = N + 1` — so it is the one cut
+vert with a stroke to *each* hub, and those two strokes are the sides of the
+middle triangle `{m_2, v2, v3}`, whose third side is the uncut rim edge
+`{v3, v2}`. Drop either of `m_2`'s strokes and that triangle merges with a
+neighbour into a quad; drop them both and the fan is the wrong one.
+
+```text
+  N = 4 (even) ->  4 connects, 5 fragments: 4 triangles + 1 middle QUAD
+
+  v3 ------------------------------------ v2
+  | \ \                               / / |
+  |   \   \                       /   /   |
+  |     \     \               /     /     |
+  v0 ---- m_1 --- m_2 --- m_3 --- m_4 --- v1
+                  \_________/
+                  the m_2-m_3 span: base of the middle QUAD
+```
+
+Again four strokes, but now a *different* four: `m_1 -> v3` and `m_2 -> v3`
+(`2i = 2, 4 < N + 1 = 5`), `m_3 -> v2` and `m_4 -> v2` (`2i = 6, 8 > 5`).
+No cut vert satisfies `2i = 5`, so **no** vert double-hubs and **nothing**
+crosses the middle: the region between `m_2`'s stroke and `m_3`'s stroke is
+left whole, and it is the quad `{m_2, m_3, v2, v3}` — bounded by those two
+strokes, the rim segment `m_2 – m_3` below, and the uncut rim edge `{v3, v2}`
+above. An interior edge anywhere in that region would be a fifth connect and
+a sixth fragment, which the `F = 5` row below forbids.
+
+The **fragment set** in full, for a lone quad at `cuts = N`. Each tuple is
+written in the **parent face's winding**, in loop order — the parent's loop
+cycle is `v0 → m_1 → … → m_N → v1 → v2 → v3`, and every tuple below is a
+cyclic sub-order of it, per the face-split contract in
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8. The
+consecutive-pair rows are keyed on the **same** `2i` test the surgery uses, so
+an odd `N`'s median `m_k` (`2k = N + 1`) is deliberately counted in **both**
+pair scans — it is the last vert hubbed on `v3` *and* the first hubbed on
+`v2`:
+
+| Fragment | Range | Count |
+|---|---|---|
+| `{v0, m_1, v3}` | always — the `v0` corner triangle | 1 |
+| `{m_i, m_{i+1}, v3}` | each `1 ≤ i ≤ N−1` with `2(i+1) ≤ N + 1` (both hubbed on `v3`) | `⌊(N−1)/2⌋` |
+| `{m_k, v2, v3}` | **odd `N` only** — the median triangle, `2k = N + 1` | `[N odd]` |
+| `{m_{N/2}, m_{N/2+1}, v2, v3}` | **even `N` only** — the middle quad | `[N even]` |
+| `{m_i, m_{i+1}, v2}` | each `1 ≤ i ≤ N−1` with `2i ≥ N + 1` (both hubbed on `v2`) | `⌊(N−1)/2⌋` |
+| `{m_N, v1, v2}` | always — the `v1` corner triangle | 1 |
+
+Summing (the middle row contributes exactly 1 either way):
+`2 + 2·⌊(N−1)/2⌋ + 1 = 2·⌈N/2⌉ + 1 = N + 1 + [N odd]`. Spot-check
+`N = 3`: the `v3` pair scan admits `i = 1` only (`2·2 ≤ 4`), the `v2` scan
+admits `i = 2` only (`2·2 ≥ 4`), and `m_2` — the median — appears in **both**,
+plus the median triangle. That is `1 + 1 + 1 + 1 + 1 = 5`, matching the `F = 5`
+row below. (Reading the pair rows as a *partition* of the cut verts is the
+mistake that yields 4 and loses the median triangle.)
+
+**Which fragment keeps the parent face's handle** is *not* pinned: the fan is
+laid by successive face-splits, so the original face survives as exactly one of
+the fragments (nothing is killed and rebuilt), but *which* one depends on
+split order. Treat it as the §8 fragment-identity reshuffle, and never key an
+assertion on it.
+
+**Output-slot note (§1).** The fan is a corner-cut pattern, not a grid fill:
+it marks **nothing** inner. Its connecting edges — *including the median's
+second connect* — and its fragment faces are stamped neither inner nor
+re-split, so they appear in **no** output slot. The only inner elements the
+fan contributes are the `N` rim cut verts, which are inner by §3 (every
+inserted cut vert is stamped inner at creation, whatever pattern later
+consumes it). For a lone quad at `cuts = N` with one edge cut, the slots are
+therefore `geom_split.out = {N verts, N+1 edges}` (the run plus the cut edge's
+`N+1` segments), `geom_inner.out = {N verts, 0 edges, 0 faces}`, and
+`geom.out = {N verts, N+1 edges, 1 face}` — **one** face, the re-split mark on
+the parent handle, no matter how many fragments the fan produced. At `N = 1`
+that is §1.1's pinned `{1V, 2E, 0F} / {1V, 0E, 0F} / {1V, 2E, 1F}`.
+
+Counts over the lone quad base (4 V / 4 E / 1 F), all pinned against the
+standard-subdivide BMOP:
+
+| `cuts = N` | Verts `4 + N` | Edges `4 + 2N + [N odd]` | Fragments `N + 1 + [N odd]` | Shape |
+|---|---|---|---|---|
+| 1 | 5 | 7 | **3** | 3 tris (§5.1) |
+| 2 | 6 | 8 | **3** | 2 tris + 1 quad |
+| 3 | 7 | 11 | **5** | 5 tris |
+| 4 | 8 | 12 | **5** | 4 tris + 1 quad |
+| 5 | 9 | 15 | **7** | 7 tris |
+
+(Euler check: `V − E + F = 1` for every row, as a disk must be.)
+
+Sketched as an operator, the surgery is:
+
+```rust
+// The one-edge quad fan at `cuts = N`. `cut_verts[i]` is m_{i+1}
+// (0-based), ordered from `v0` toward `v1`.
+fn fan_one_edge_quad(mesh, face, v0, v1, v2, v3, cut_verts) {
+    let n = cut_verts.len();
+    for (zero_based, m) in cut_verts.iter().enumerate() {
+        let i = zero_based + 1;              // 1-based position along the run
+        if 2 * i <= n + 1 {                  // in the v0 half, or ON the midline
+            face_split(mesh, face_containing(m, v3), m, v3);
+        }
+        if 2 * i >= n + 1 {                  // in the v1 half, or ON the midline
+            face_split(mesh, face_containing(m, v2), m, v2);
+        }
+        // The two arms overlap on exactly one index — 2*i == n + 1, the median
+        // vert of an odd run — and BOTH fire there. That extra connect is what
+        // makes the fan's fragment count exceed N + 1.
+    }
+}
+```
+
+The `≤ / ≥` (rather than `< / >`) is the whole trick: the two conditions
+are deliberately *not* a partition. They overlap on the single index
+`2i = N + 1`, which exists only when `N` is odd, and that overlap is the
+median vert's double-hub. `face_containing` is the **§7.0 connect-targeting
+rule** — the smallest face carrying both endpoints — and it is load-bearing
+here: after earlier splits the parent quad has been carved up, so each
+connect must land on the remaining fragment that still holds the pair, not
+on "the face".
+
+**Why this matters for parity.** An implementation that connects each cut vert
+to a single hub — "the nearest far corner", with no median tie-break — lays
+`N` connects instead of `N + [N odd]`, so it produces `N + 1` fragments and
+leaves the middle span un-fanned (a quad where the rule has two triangles at
+odd `N ≥ 3`). Be precise about where that diverges:
+
+- At **even** `N` the single-hub reading is *correct* — there is no median, the
+  two rules coincide, and `N + 1` is the right answer. `cuts = 2` and `cuts = 4`
+  therefore agree cross-backend and cannot discriminate.
+- At **odd `N ≥ 3`** it is wrong by exactly one connect, hence one edge and one
+  face: `N = 3` gives V 7 / E **10** / F **4** instead of V 7 / E **11** /
+  F **5**. Both the edge count and the face count discriminate (§8) — the
+  vertex set alone does not.
+- At **`N = 1`** the single-hub reading is *also* wrong (it gives 2 fragments,
+  not 3) — the lone midpoint *is* the median. It only looks correct in an
+  implementation that additionally hard-codes §5.1 as a special case, which is
+  the usual way this bug hides: the `N = 1` path is written from §5.1 and gets
+  the double-hub for free, while the general `N` path is written from the
+  single-hub reading and loses it again. So "everything below `N = 3` passes"
+  is a property of that *pairing*, not of the single-hub rule, and it is why
+  the first failing multi-cut row is `N = 3`.
+
+The `N = 3` row above is the discriminating pin, and the `N = 5` row is the
+one that stops the fix being special-cased at 3.
+
+##### 9.5.3.2 One-edge triangle — the single-hub fan
+
+The triangle's one-edge fan (§6.1 at `N = 1`) has **no** hub choice to
+make: the only corner off the cut edge is the apex, so all `N` cut verts
+connect to it. Fragments: exactly `N + 1` triangles, for every `N`. Over
+the lone triangle base: `3 + N` verts, `3 + 2N` edges, `N + 1` faces.
+Pinned at `N = 2`: **V 5 / E 7 / F 3**; at `N = 3`: **V 6 / E 9 / F 4**.
+
+This is the fan whose count really *is* `N + 1` — do not carry that
+formula across to the quad (§9.5.3.1).
+
+**Output-slot note (§1).** Like the quad fan, this is a corner-cut pattern and
+marks **nothing** inner: its `N` spokes to the apex and its `N + 1` fragment
+faces enter no slot. Inner is the `N` rim cut verts only, and `geom.out`
+carries **one** face for the re-split triangle.
+
+##### 9.5.3.3 Two-edge faces — the strip
+
+A face with exactly **two** cut edges and no dedicated template (§4.3) —
+the two-opposite-edge quad, the `STRAIGHT_CUT` two-adjacent-edge quad, the
+two-edge triangle, an n-gon with two cut edges — is re-split by the
+**generic strip** (§7.1): the two runs of `N` cut verts are zipped together
+(first-of-one to last-of-the-other, walking inward) and joined by exactly
+`N` connecting cuts, yielding exactly **`N + 1` fragments** for every `N`.
+No hub, no tie-break, no odd/even asymmetry.
+
+The one thing that can take that count away is §7.1's precondition: if the
+face's two cut edges have a *second* common face, every one of the `N`
+connects is dropped and the face is left un-split (fragments = 1, not
+`N + 1`). It is all-or-nothing, and it is reachable on manifold input — see
+§7.1.
+
+Pinned standard-subdivide outcomes: two-opposite-edge quad at `N = 2`
+**V 8 / E 10 / F 3**, at `N = 3` **V 10 / E 13 / F 4**; two-adjacent-edge
+quad (`STRAIGHT_CUT`) at `N = 2` **V 8 / E 10 / F 3**, at `N = 3`
+**V 10 / E 13 / F 4**; two-edge triangle at `N = 2` **V 7 / E 9 / F 3**, at
+`N = 3` **V 9 / E 12 / F 4**.
+
+**Output-slot note (§1).** The strip is the one non-grid path that marks a
+connecting **edge** inner: each of its `N` connects enters `geom_inner.out`
+(§7.1). Its fragment **faces** are *not* inner, and — as everywhere — the
+re-split face contributes one face to `geom.out`. So for a lone face with two
+edges cut at `cuts = N`: inner = `{2N verts, N edges, 0 faces}`.
+
+##### 9.5.3.4 Three-edge quad
+
+The three-edge quad (§5.3) keeps its dedicated template at `cuts ≥ 2`.
+Label the quad `v0, v1, v2, v3` in loop order with the **uncut** edge being
+`{v3, v0}` (§5's convention, so the cut edges are `{v0,v1}`, `{v1,v2}`,
+`{v2,v3}`), and name the three runs of cut verts, each **in loop order**:
+
+- `a_1 … a_N` on `{v0, v1}` — ordered from `v0` toward `v1`;
+- `b_1 … b_N` on `{v1, v2}` — the **middle** run, ordered from `v1` toward
+  `v2`;
+- `c_1 … c_N` on `{v2, v3}` — ordered from `v2` toward `v3`.
+
+`b` is the middle run in the strong sense that its edge is the one flanked
+by the other two cut edges; `a` and `c` are its **flanking runs**, and the
+uncut edge `{v3, v0}` closes the rim from `c_N` back round to `v0`.
+
+**The surgery — two passes.**
+
+> **Pass 1 (the fanned pass).** Each middle-run vert `b_j` connects
+> **outside-in** into one of the flanking runs, chosen by which half of the
+> middle run it lies in:
+>
+> ```text
+>     b_j — a_{N+1−j}        when 2j ≤ N + 1     (the v1 half)
+>     b_j — c_{N+1−j}        when 2j ≥ N + 1     (the v2 half)
+> ```
+>
+> The two conditions are deliberately **not** a partition: they overlap on
+> the single index `2j = N + 1`, which exists only when `N` is odd. That
+> median `b_k` (`k = (N+1)/2`) therefore connects **twice** — once into each
+> flanking run — for `N + [N odd]` connects in total.
+>
+> **Pass 2 (the strip pass).** The two flanking runs are then zipped
+> directly to each other, outside-in, from the uncut edge inward:
+>
+> ```text
+>     a_p — c_{N+1−p}        for  p = 1 … ⌊N/2⌋ + 1
+> ```
+>
+> — `⌊N/2⌋ + 1` connects, **not** `N`. The zip stops at the innermost pair
+> the fanned pass has not already walled off. (Running it further is not
+> merely wasteful but a *no-op*: pass 1 has already separated `a_p` from
+> `c_{N+1−p}` for every larger `p`, so no face carries the pair and §7.0's
+> no-face clause applies. An implementation that runs the strip pass to
+> `p = N` therefore still produces the right mesh — but only by accident,
+> and only if it honours the no-op clause.)
+
+Both passes lay ordinary connects, targeted per §7.0 (the smallest face
+holding both endpoints). Pass 1 runs first, in ascending `j`, with the
+`a`-side connect of an odd `N`'s median laid before its `c`-side connect;
+pass 2 runs after, in ascending `p`. Any order consistent with §7.0 yields
+the same fragments.
+
+**This is the §9.5.3.1 half-split rule's *shape*, not its rule.** Both use
+the same `2·index ≤ / ≥ N+1` test and both double-connect a median at odd
+`N`, which is why the two share an odd/even asymmetry and a `+[N odd]`
+term. But §9.5.3.1's two targets are the quad's two far **corners** `v3` /
+`v2`, held fixed for the whole run; here the two targets are *moving* verts
+of the two flanking **runs**, indexed antiparallel (`N+1−j`). Nothing in
+this template ever connects to a corner of the quad. Transplanting
+§9.5.3.1's hubs literally reproduces the right V/E/F counts and the **wrong
+mesh** — the counts cannot catch it, only the face-shape multiset (and the
+`{v0, a_1, c_N, v3}` fragment) can.
+
+At `N = 1` each run is one vert (`a_1 = m01`, `b_1 = m12`, `c_1 = m23`), the
+median test `2·1 = 2 = N + 1` fires **both** pass-1 arms, and pass 2 runs
+for `p = 1` only. The three pairs are `m12–m01`, `m12–m23`, `m01–m23` —
+exactly §5.3's list.
+
+At `N = 2` the median test fires no double-connect (`2j = 2` then `4`,
+never `3`), so pass 1 is `b_1–a_2` and `b_2–c_1`, and pass 2 is `a_1–c_2`
+and `a_2–c_1`:
+
+```
+   v3---c2----c1----v2
+   |     |     |\\\  |
+   |     |     |   \ |
+   |     |     |    \b2
+   |     |     |     |
+   |     |     |     |
+   |     |     |    /b1
+   |     |     |   / |
+   |     |     |///  |
+   v0---a1----a2----v1
+
+   pass 1:  b1–a2, b2–c1      (the two corner peels)
+   pass 2:  a1–c2, a2–c1      (the two strip cuts, outside-in)
+   5 fragments: 2 tris + 3 quads.
+```
+
+**The fragment set**, in full, for a lone quad at `cuts = N`. Each tuple is
+written in the parent face's winding, whose post-§3 loop cycle is
+`v0 → a_1 … a_N → v1 → b_1 … b_N → v2 → c_1 … c_N → v3`:
+
+| Fragment | Range | Count |
+|---|---|---|
+| `{v0, a_1, c_N, v3}` | always — the quad against the **uncut** edge | 1 |
+| `{a_p, a_{p+1}, c_{N−p}, c_{N+1−p}}` | each `1 ≤ p ≤ ⌊N/2⌋` — the strip-pass bands | `⌊N/2⌋` |
+| `{a_N, v1, b_1}` | always — the `v1` corner triangle | 1 |
+| `{a_{N−j}, a_{N+1−j}, b_j, b_{j+1}}` | each `j ≥ 1` with `2(j+1) ≤ N + 1` — the `a`-side fan bands | `⌊(N−1)/2⌋` |
+| `{a_k, b_k, c_k}`, `k = (N+1)/2` | **odd `N` only** — the median triangle | `[N odd]` |
+| `{a_{N/2+1}, b_{N/2}, b_{N/2+1}, c_{N/2}}` | **even `N` only** — the middle quad | `[N even]` |
+| `{b_j, b_{j+1}, c_{N−j}, c_{N+1−j}}` | each `j ≤ N−1` with `2j ≥ N + 1` — the `c`-side fan bands | `⌊(N−1)/2⌋` |
+| `{b_N, v2, c_1}` | always — the `v2` corner triangle | 1 |
+
+Summing: `4 + ⌊N/2⌋ + 2·⌊(N−1)/2⌋`, which is the `F` column below. At
+`N = 1` the middle rows all collapse and the set is `{v0, a_1, c_1, v3}`,
+`{a_1, v1, b_1}`, `{a_1, b_1, c_1}`, `{b_1, v2, c_1}` — §5.3's four
+fragments, with the median triangle recovered as the midpoint triangle.
+
+So the whole template is
+
+```text
+connects  =  N + [N odd] + ⌊N/2⌋ + 1
+fragments =  connects + 1  =  4 + ⌊N/2⌋ + 2·⌊(N−1)/2⌋
+V = 4 + 3N        E = 3N + 4 + connects
+```
+
+Instantiating, with the middle three rows pinned against the
+standard-subdivide BMOP and `N = 1 / 5` pinned by the property scaffold
+`subdivide_edges_quad_three_edges_multicut_closed_form`. Counts are *not*
+the load-bearing pin here — as the paragraph above says, a corner-hubbed
+mis-transplant of §9.5.3.1 reproduces every column of this table. The
+assertion the pair list actually rests on is
+`subdivide_edges_quad_three_edges_cuts2_fragment_set`, which pins the five
+fragments' corner sets at `N = 2` element-by-element; read the two together.
+
+| `cuts = N` | connects | V | E | F | Shape |
+|---|---|---|---|---|---|
+| 1 | 3 | 7 | 10 | **4** | 3 tris + 1 quad |
+| 2 | 4 | 10 | 14 | **5** | 2 tris + 3 quads |
+| 3 | 6 | 13 | 19 | **7** | 3 tris + 4 quads |
+| 4 | 7 | 16 | 23 | **8** | 2 tris + 6 quads |
+| 5 | 9 | 19 | 28 | **10** | 3 tris + 7 quads |
+
+(Euler check: `V − E + F = 1` on every row.) Note the `N = 1` row: the
+three-edge quad is a **four**-fragment split at `cuts = 1`, not three — §5.3
+shows the shape, this row gives the count. Note also the shape column's own
+odd/even alternation: odd `N` contributes the median *triangle* on top of
+the two corner triangles, even `N` a middle *quad* — the same alternation
+as §9.5.3.1, for the same reason.
+
+**Output-slot note (§1).** A template, not a grid fill, and not the
+fallback: it marks **nothing** inner but the `3N` rim cut verts, so
+`geom_inner.out = {3N verts, 0 edges, 0 faces}`; one face (the re-split
+mark on the parent handle) in `geom.out`.
+
+##### 9.5.3.5 What multi-cut does *not* change
+
+A face's re-split still depends only on **how many of its edges were cut**
+(the §4.1 dispatch key), on the face's corner count, and — for the
+fallback rows only — on the two side-conditions the fallback carries: the
+§4.3 flat-corner guard and the §7.1 shared-cut-edge-pair precondition. Both
+are `cuts`-independent (the guard reads the input edge directions; the
+precondition reads the cut edges' radial cycles), so a face they suppress is
+suppressed at every `N`. `cuts = N` changes the
+*depth* of each pattern, not which pattern is selected, and it never gives
+a template to a face that had none (an n-gon with one cut edge is left flat
+at every `N`, §4.3). The pattern gates (§1) and `quad_corner_type` strategy
+(§5.2) keep their single-cut meaning; only the surgery laid down behind
+each gate scales up. The flat-corner guard likewise keeps its single-cut
+meaning: it is evaluated on the **input** edges' directions, before any
+cut is inserted, so it is `cuts`-independent — a flat-cornered quad under
+`STRAIGHT_CUT` is left un-re-split at every `N`. With `use_single_edge` **off**, the one-edge
+quad at `cuts = N` is not fanned at all: it stands as a flat-cornered
+`(4 + N)`-gon (at `N = 3`: **V 7 / E 7 / F 1**).
 
 **`use_grid_fill` grid-vs-fan at `cuts ≥ 2`.** This is the one place the
 multi-cut behaviour *qualitatively* differs from single-cut. At
 `cuts = 1` the four-edge quad fill is a single inner-vert "plus" no
 matter how `use_grid_fill` reads (§5.4 note). At `cuts ≥ 2` the flag
 genuinely selects between the regular `(N+1) × (N+1)` **grid** fill
-(§9.5.1, flag on) and a degenerate fan fill (flag off / fall-back), so
-the §9.5.1 grid is specifically the `use_grid_fill`-on outcome. The
-scaffolds drive it on (standard subdivide).
+(§9.5.1, flag on) and the flat un-filled n-gon (flag off), so the §9.5.1
+grid is specifically the `use_grid_fill`-on outcome. The scaffolds drive it
+on (standard subdivide).
 
 #### 9.5.4 Crack-free shared multi-cut and the whole-mesh case
 
@@ -2862,7 +3772,15 @@ off the same shared run, and the two re-splits meet crack-free along the
 `N` welds. Pinned outcome for two quads sharing an edge, that shared edge
 cut at `N = 2` (single-edge re-split on each quad off the shared
 2-midpoint run): **V 8 / E 13 / F 6** (6 corners + 2 shared midpoints;
-each quad → 3 fragments).
+each quad → 3 fragments per §9.5.3.1's even-`N` row).
+
+The two incident faces traverse the shared edge with **opposite** winding,
+so each labels the run's endpoints in the opposite order. The §9.5.3.1 fan
+is endpoint-symmetric, so this is harmless: each face fans off the same
+shared cut verts to *its own* pair of far corners, and the two fans meet
+along the run without a crack. At `N = 3` each quad takes the odd-`N`
+5-triangle fan (the median cut vert double-hubs **in both faces**, becoming
+degree 6): **V 9 / E 18 / F 10**.
 
 ---
 

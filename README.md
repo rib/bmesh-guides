@@ -332,8 +332,11 @@ its Euler-operator core:
     pattern keyed on **how many of that face's edges were cut**. Covers
     the per-edge midpoint phase, the per-face pattern dispatch (the tri
     1/2/3-edge and quad 1/2/3/4-edge re-split templates, with ASCII
-    diagrams), the rotation-matched start corner, the generic n-gon
-    fallback, the crack-free shared-edge behaviour, and the
+    diagrams), the rotation-matched start corner, the **narrow** two-edge
+    fallback (it fires only at `cut_count = 2`, and only when the §4.3
+    flat-corner guard passes — a template-less face with any other cut
+    count is left flat, so there is *no* generic n-gon fan), the
+    crack-free shared-edge behaviour, and the
     linear-along-edge attribute interpolation at the new midpoints
     (centroid blend at the four-edge quad's inner vert). Develops the
     **core uniform single-cut** form (`cuts = 1`, no smooth, no fractal,
