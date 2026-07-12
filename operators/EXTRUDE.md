@@ -944,6 +944,38 @@ merge, in lock-step with the boundary walk:
    of [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)). The wall
    and the surround coalesce into a single larger face. The original
    boundary edge disappears in the join.
+
+   > **This absorption uses the *Euler* join, and therefore moves no
+   > radial entries.** The distinction is not cosmetic and it is
+   > *observable*, so it must be reproduced exactly. The Euler join
+   > (§8.4) **reuses** the surround face's handle: the wall's loops are
+   > re-stamped onto it **in place**, no fresh loop is minted, and so —
+   > by the entry-motion discriminant of
+   > [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §6.5 ("There
+   > is no third rule") — **every perimeter edge of the enlarged face
+   > keeps its radial entry exactly where it was**, on the same loop, at
+   > the same cyclic position. Only the killed boundary edge's own radial
+   > cycle goes away, with the edge.
+   >
+   > This is the **opposite** of what the *composed* face join does
+   > ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9, "Face
+   > join") — the merge used throughout the dissolve family and by edge
+   > rotate. That one **constructs** its union as a new face, so it mints
+   > a fresh loop on every perimeter edge and re-seats each of those
+   > edges' entries onto the union. Both routes reach the same topology
+   > here; they differ only in the radial entries they leave behind, and
+   > that difference is invisible below radial 3.
+   >
+   > An implementation that substitutes the constructing join for this
+   > one — or that folds the perimeter re-seat *into* its Euler-join
+   > primitive so that every caller inherits it — will produce the right
+   > topology with the **wrong** entries on any surround edge of radial
+   > ≥ 3. The dissolve family's donor fingerprint
+   > ([`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5.5,
+   > [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3) depends on the
+   > re-seat happening; **this** operator depends on it *not* happening.
+   > The two facts are consistent only because the re-seat belongs to
+   > **face construction**, not to joining.
 2. *Just before* the join — while the wall face and its two side
    (vertical) edges still exist — the operator records the merge's
    imprint for §7.4. Two distinct things are recorded, and the

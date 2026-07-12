@@ -42,7 +42,10 @@ check, §6.2), so the edge pass acts as a *gate* on which verts the
 second pass can even consider: a vert that was 3-valence before the
 edge pass becomes a candidate only if the edge pass demoted it. The
 heap discipline means inputs are *not* processed in caller-supplied
-order; the order is the dynamic priority of the heap.
+order; the order is the dynamic priority of the heap — and, among
+candidates of *equal* priority (the common case on coplanar input),
+the heap's own tie discipline, which is fully determined and part of
+the contract (§5.5).
 
 The two passes share three pieces of new machinery introduced by this
 operator and *not* present in the three predecessors:
@@ -340,7 +343,10 @@ The pass loops:
    or the top element's cost is **≥** `−cos(angle_limit_used)`, exit
    the loop. (The threshold is the negated-cosine form because the
    cost itself is negated dot, and we want to compare against the
-   negated cosine of the angle directly.)
+   negated cosine of the angle directly.) When several candidates
+   tie at the same cost — the *normal* case on coplanar input, where
+   everything scores `−1.0` exactly — which one sits on top is fully
+   determined; see §5.5.
 2. **Pop and re-verify.** Pop the top element, call it `e`. Re-test
    `BM_edge_is_manifold(e)` because the topology around `e` may have
    changed since the cost was computed (a previous merge may have
@@ -418,6 +424,234 @@ intermediate face entirely, leaving a perimeter edge with no
 adjacent face. The cleanup kills it, and if its endpoints had no
 other incident edges, kills them too.
 
+### 5.5 The equal-cost pop order
+
+Exactly-tied costs are not an exotic corner of this operator — they are
+its **most common** state. Every pair of exactly-coplanar faces yields
+`cost = −1.0` bit-exactly (§5.1), so the headline "flat CAD strip"
+input is an input on which *every* candidate ties. The pop order among
+those tied candidates is therefore not a curiosity; it is the operator's
+normal operating regime, and it is **observable**.
+
+**Why it is observable.** Each merge donates the surviving face's
+identity (and customdata) from the *radial entry* of the popped edge —
+the "first-passed loop's face wins" rule of
+[`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §3.1. And this operator's merge
+is a member of the **face-join family**, which **constructs** its union
+as a new face
+([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
+join"); constructing a face mints a fresh loop on every perimeter edge
+and so — by the radial **append** rule
+([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5) —
+re-seats the *merged* face onto the radial entry of every perimeter edge
+it now owns. So a chain of merges along a strip
+is a **donation chain**: the face whose customdata survives to the end
+depends on which edge popped first, second, third. Two orders that
+produce the same final topology can still produce different surviving
+per-face attributes. This is the axis §11 previously declared out of
+contract; it is *in* contract, and the rest of this section states it.
+
+> **Where the re-seat comes from — and why extrude does *not* get it.**
+> The re-seat this section depends on is **not** a rule about joining.
+> It is an emergent consequence of **constructing a face**: no operator
+> in the model ever assigns a radial entry, and entries move only by
+> §6.5's append and removal rules
+> ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5, "There
+> is no third rule"). The face-join family constructs, so it re-seats.
+> The **Euler** join-face-kill-edge
+> ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) reuses
+> a face handle and re-splices loops in place, so it mints nothing and
+> re-seats nothing — which is exactly why extrude's wall absorption
+> ([`EXTRUDE.md`](EXTRUDE.md) §7.3), the one operator built on that Euler
+> primitive, leaves its perimeter entries untouched. This operator's
+> donor fingerprint and extrude's untouched entries are **not** in
+> tension; they are the same rule read at two different call sites. An
+> implementation that hoists the re-seat into a shared join primitive
+> gets this section right and breaks §7.3.
+
+#### 5.5.1 It is a heap artifact — and the heap is fully specified
+
+The order is **not** a geometric or topological rule. It is a
+deterministic artifact of the specific priority queue the operator is
+built on: an **array-backed binary min-heap** with three tie
+conventions that, together, fix the order completely.
+
+1. **Insertion promotes ties.** A new node is appended at the array's
+   tail and sifted up. The sift-up stops only when the parent is
+   **strictly cheaper**; on an exact tie it *swaps*. So a newly
+   inserted node whose cost ties everything already in the heap climbs
+   **all the way to the root**, pushing every node on its root-path one
+   step down that path.
+
+2. **Extraction does not sink ties.** Removing the root moves the
+   array's **last** node into the root slot and sifts it down. The
+   sift-down descends only into a **strictly cheaper** child; on an
+   exact tie it stays put. So under a full tie the node that was at the
+   array's tail becomes — and remains — the new root.
+
+3. **A re-score to an unchanged value is a no-op.** The re-score of
+   §5.2 step 4 sifts up on a strictly smaller cost and down on a
+   strictly larger one; an equal cost touches nothing. On a flat strip
+   every re-score recomputes `−1.0` again, so the merges never perturb
+   the heap's tie layout.
+
+Note also that the pass never calls a general "pop" — it *peeks* the
+root, and on a successful merge removes **that** node (§5.2 step 4). On
+a tie that is the same thing as popping the root, so convention 2
+governs.
+
+The consequence, for `m` candidates whose costs are all exactly equal
+and whose input-array slots are `0 .. m`:
+
+```rust
+// The post-build array layout. `tree[i]` holds an input slot.
+fn tied_heap_layout(m: usize) -> Vec<usize> {
+    let mut tree = Vec::new();
+    for slot in 0..m {
+        tree.push(slot);              // appended at the tail …
+        let mut i = tree.len() - 1;
+        while i > 0 {                 // … then promoted to the root,
+            let parent = (i - 1) / 2; //    because every swap is a tie.
+            tree.swap(parent, i);
+            i = parent;
+        }
+    }
+    tree
+}
+
+// The pop order. The root goes first; thereafter each extraction hoists
+// the array's current tail into the root, where it stays (ties don't sink).
+fn tied_pop_order(m: usize) -> Vec<usize> {
+    let tree = tied_heap_layout(m);
+    let mut order = vec![tree[0]];
+    order.extend((1..m).rev().map(|i| tree[i]));
+    order
+}
+```
+
+Spelled out for the first few `m`:
+
+| `m` | post-build array | **pop order (input slots)** | reverse-input-index order |
+|---|---|---|---|
+| 1 | `[0]` | `0` | `0` |
+| 2 | `[1,0]` | `1, 0` | `1, 0` |
+| 3 | `[2,0,1]` | `2, 1, 0` | `2, 1, 0` |
+| 4 | `[3,2,1,0]` | **`3, 0, 1, 2`** | `3, 2, 1, 0` |
+| 5 | `[4,3,1,0,2]` | **`4, 2, 0, 1, 3`** | `4, 3, 2, 1, 0` |
+| 6 | `[5,3,4,0,2,1]` | **`5, 1, 2, 0, 4, 3`** | `5, 4, 3, 2, 1, 0` |
+| 7 | `[6,3,5,0,2,1,4]` | **`6, 4, 1, 2, 0, 5, 3`** | `6, 5, 4, 3, 2, 1, 0` |
+| 8 | `[7,6,5,3,2,1,4,0]` | **`7, 0, 4, 1, 2, 3, 5, 6`** | `7, 6, 5, 4, 3, 2, 1, 0` |
+
+#### 5.5.2 The trap: "last in, first out" is only true up to `m = 3`
+
+The two rightmost columns agree for `m ≤ 3` and diverge from `m = 4`
+onward. **An implementation calibrated on a two- or three-way tie will
+conclude the rule is "reverse input index" (LIFO among equals) and will
+be wrong on every larger tie.** The highest-index candidate *does*
+always pop first — that much is genuinely LIFO, and it is convention 1
+in action — but from the second pop onward the order is a walk *down*
+the post-build array, not a walk down the input indices.
+
+There is no shorter closed form worth trusting — the second pop is slot
+`0` at `m = 4` and `m = 8` but slot `2` at `m = 5` and slot `4` at
+`m = 7`. The honest statement of the rule is **"simulate the heap"**:
+run the twelve lines of §5.5.1 rather than reach for a comparator.
+
+#### 5.5.3 What an implementation must do
+
+The order is reproducible **only** by reproducing the heap's tie
+conventions. It is *not* reachable by any tie-breaking comparator over
+a total order (`(cost, input_index)` ascending or descending, or any
+other fixed key): a total-order heap has no ties at all, so its pop
+order among equal costs is a *sorted* sequence in the tiebreak key —
+and `3, 0, 1, 2` is not sorted under any key that doesn't already
+encode the answer.
+
+So a parity implementation needs an **indexed array binary min-heap**
+of its own, with:
+
+- `insert(cost, payload) -> node` — append at the tail, sift up,
+  swapping unless the parent is *strictly* cheaper (ties swap).
+- `remove(node)` — swap the node up to the root along its parent chain
+  unconditionally, then hoist the array's tail into the root and sift
+  down, descending only into a *strictly* cheaper child (ties stay).
+- `update(node, cost)` — sift up when strictly cheaper, sift down when
+  strictly costlier, do nothing when equal.
+- `peek_root()` — for the §5.2 / §6.2 step-1 gate.
+
+plus the `heap_table[input_slot] -> node` indirection of §5.3, so a
+re-score is an in-place `update` and not a re-insertion. (A
+"lazy-deletion" heap that pushes a *duplicate* entry on re-score
+instead of updating in place changes the array layout and therefore the
+tie order, even with matching comparators — the update must be
+in-place.)
+
+Everything above applies verbatim to the **vert pass** heap (§6.2),
+which is the same structure with a different payload and cost function.
+The vert pass inserts only the non-null surviving slots of the input
+array (§5.4), so its `m` is the count of survivors, and the slot numbers
+its tie order is stated in are the *heap insertion positions*, not the
+original input indices.
+
+#### 5.5.4 Worked, oracle-confirmed trace
+
+Take the flat `n`-quad strip of §2, generalised: quads `f_0 … f_{n−1}`
+left to right, interior edges `e_0 … e_{n−2}` (with `e_i` between `f_i`
+and `f_{i+1}`), fed to the operator as the edge candidate array in
+left-to-right order, empty vert set, `angle_limit = π/2`.
+
+```
+   f_0    e_0   f_1    e_1   f_2    e_2   f_3    e_3   f_4
+ +------+------+------+------+------+------+------+------+
+ |      |      |      |      |      |      |      |      |
+ |      |      |      |      |      |      |      |      |
+ +------+------+------+------+------+------+------+------+
+   input slot:  0            1            2            3
+```
+
+Every `e_i` scores `−1.0` exactly, so the heap is fully tied and §5.5.1
+applies. Give each `f_i` a distinct per-face customdata value; after the
+sweep the mesh is a single face, and *that face's customdata names the
+edge that popped first and the donation chain that followed*. This makes
+the pop order directly readable off the oracle.
+
+For `n = 5` (`m = 4`, the smallest tie that discriminates), the pop order
+is `e_3, e_0, e_1, e_2`:
+
+| step | popped | entry of the popped edge | merge | re-seat |
+|---|---|---|---|---|
+| 1 | `e_3` | `f_4` | `f_3 ∪ f_4 → A` (donates `f_4`) | `e_2`'s entry ← `A` |
+| 2 | `e_0` | `f_1` | `f_0 ∪ f_1 → B` (donates `f_1`) | `e_1`'s entry ← `B` |
+| 3 | `e_1` | `B` | `B ∪ f_2 → C` (donates `f_1`) | `e_2`'s entry ← `C` |
+| 4 | `e_2` | `C` | `C ∪ A → D` (donates `f_1`) | — |
+
+Surviving customdata: **`f_1`**. Under a reverse-input-index tie-break
+the order would be `e_3, e_2, e_1, e_0`, the chain would run right-to-left
+from `e_3`'s entry, and the survivor would be **`f_4`**. Under an
+ascending-index tie-break the survivor would also be `f_1` — so `m = 4`
+separates the heap artifact from reverse-index but *not* from ascending;
+`m = 2` separates it from ascending but *not* from reverse-index. Only
+the whole family separates all three.
+
+The oracle's donor for the natural (left-to-right) input, and what each
+candidate rule predicts:
+
+| `m` (`= n−1`) | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| **oracle donor** | `f_1` | `f_2` | `f_3` | `f_1` | `f_1` | `f_6` | `f_5` | `f_1` |
+| heap artifact (§5.5.1) | `f_1` | `f_2` | `f_3` | `f_1` | `f_1` | `f_6` | `f_5` | `f_1` |
+| reverse input index | `f_1` | `f_2` | `f_3` | `f_4` | `f_5` | `f_6` | `f_7` | `f_8` |
+| ascending input index | `f_1` | `f_1` | `f_1` | `f_1` | `f_1` | `f_1` | `f_1` | `f_1` |
+
+The §5.5.1 simulation reproduces the oracle at every `m` from 1 to 8,
+and continues to reproduce it when the candidate array is fed in a
+*permuted* order (which relabels input slots without changing the mesh)
+— confirming that the order is a function of the input **slot** through
+the heap, and nothing else. Both facts are pinned by
+`dissolve_limit_equal_cost_pop_order_matches_bli_heap_simulation` and
+`dissolve_limit_equal_cost_four_way_tie_is_not_reverse_input_index` in
+`bmesh-compat-tests/tests/op_dissolve_limit.rs`.
+
 ---
 
 ## 6. The vert pass
@@ -492,7 +726,10 @@ cost-function and a different per-pop surgery:
 
 1. **Pop check.** Peek the heap's top. If empty or the top's cost
    is **≥** `angle_limit_used`, exit. (The vert-pass comparison is
-   in radians directly, not negated-cosine.)
+   in radians directly, not negated-cosine.) Equal-cost ties resolve
+   exactly as in the edge pass — same heap, same tie conventions
+   (§5.5); collinear candidate verts all score `0` and therefore all
+   tie.
 2. **Pop and re-verify.** Pop `v`. Test the **degeneracy guard**
    (§6.3) — `bm_vert_collapse_is_degenerate(v)`. If degenerate,
    set the heap node's cost to `COST_INVALID` and continue (don't
@@ -662,8 +899,11 @@ Cases worth calling out:
 
 - **Coplanar 4-quad strip, default parameters, no delimit.** All
   three interior edges have `dot(no_a, no_b) = 1` so cost = `−1`,
-  all popped in arbitrary heap order, each merge produces the
-  same final 1-face result. The two interior verts then have
+  all popped in the fully-determined tie order of §5.5 (which,
+  at a 3-way tie, happens to be reverse input index — the
+  coincidence §5.5.2 warns about). The topology of the result does
+  not depend on the order, but the surviving face's customdata
+  does. The two interior verts then have
   corner angle `0`, dihedral `0` (after the merge they sit on the
   rim of the single merged face with two collinear edges), so both
   pop, both collapse. Final state: one quad with `4 V, 4 E, 1 F`
@@ -811,12 +1051,16 @@ Cases worth calling out:
   [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §3.1 — the first-passed
   loop's face survives. The edge pass passes `e.l` first and
   `e.l.radial_next` second, so the face whose loop is `e.l`
-  wins. Which face that is depends on which side of the edge
-  BMesh stored as the first radial loop, which is itself a
-  function of mesh construction order — pinning the per-face CD
-  identity in an A/B test requires both A/B sides to construct
-  the mesh in matching order *and* to insert into the heap in
-  matching order.
+  wins. Across a *chain* of merges this compounds: the merged
+  face re-seats itself as the radial entry of its own perimeter
+  ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3), so the next
+  merge along the chain donates from the *running* merged face,
+  not from a pristine sibling. Which source face ultimately wins
+  is therefore decided by the pop order — including the
+  equal-cost pop order of §5.5. Pinning per-face CD identity in an
+  A/B test requires both sides to construct the mesh in matching
+  order, feed the candidate array in matching order, *and* run a
+  heap with matching tie conventions.
 
 - **Customdata on the surviving edge after a vert-pass
   collapse.** `BM_vert_collapse_edge` follows the same rule as
@@ -1042,6 +1286,14 @@ fn vert_dissolve_cost(mesh: &Mesh, v: VertRef, delimit: Delimit) -> f32 {
 }
 ```
 
+`Heap` in the outline above is **not** a generic priority queue and
+**not** a comparator over `(cost, input_index)`. It is the indexed
+array binary min-heap of §5.3 with the tie conventions of §5.5.3:
+`insert` promotes ties to the root, `remove` hoists the array tail into
+the root and does not sink ties, and `update_cost` is an *in-place*
+sift that no-ops on an unchanged value. Substituting any other
+priority queue changes the operator's observable output on tied input.
+
 The Euler-operator inventory the algorithm uses (per
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8):
 
@@ -1102,20 +1354,25 @@ Persistent allocations: the two heap structures, the two heap-tables
 Two dissolve-limit implementations are considered compatible if, for
 every operator-parameter tuple and every input mesh, the post-dissolve
 meshes are **isomorphic per
-[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)**, *including* per-face
+customdata identity on merged faces.
 
-- **Heap tie-breaker order.** When two heap nodes have *exactly
-  equal* cost, the heap's internal ordering (parent / child sibling
-  selection, push-time tiebreaker) determines which pops first. Two
-  implementations whose heap implementations differ in their
-  tiebreakers will pop in different orders, which can produce
-  topologically different *merged-face identities* on inputs where
-  the merge order affects which face's customdata survives. The
-  canonical-equivalence assertion is therefore tolerant to face /
-  edge identity reshuffling — see
-  [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md) — but consumers of
-  `region.out` ordering must align tiebreakers between BMesh and
-  loopmesh.
+> **Correction (previously stated the opposite).** Earlier revisions of
+> this section listed "heap tie-breaker order" as a *tolerated*
+> divergence — "the canonical-equivalence assertion is therefore
+> tolerant to face / edge identity reshuffling". **That is wrong and is
+> withdrawn.** The equal-cost pop order is fully determined (§5.5), and
+> since [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3's entry-reseat
+> rule makes the merged face the radial entry of its own perimeter, the
+> pop order decides *which source face's customdata survives* a chain of
+> merges. It is observable, it is in contract, and an implementation
+> whose heap ties differently is **not** compatible. Two candidates
+> cannot pin the rule: reverse-input-index and the real order coincide
+> for every tie of size ≤ 3 and diverge from size 4 (§5.5.2). Match the
+> heap, not a comparator (§5.5.3).
+
+The remaining tolerated divergences are:
+
 - **Floating-point determinism.** The cost function uses `dot`
   (single precision) and `cos` (single precision) in the
   comparison. Different math libraries can produce slightly
@@ -1125,15 +1382,20 @@ meshes are **isomorphic per
   threshold in the two implementations. Pin tests must use angle
   limits with comfortable margins (avoid `angle_limit = π/2`
   exactly when fold-back edges are in the input).
-- **Customdata identity on each merged face.** Same caveat as
-  [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §11 — the first-passed
-  loop's face wins, and "which loop is first" depends on the
-  edge's `e.l` choice, which is itself a function of mesh
-  construction order. For exact pinning, both sides must construct
-  the mesh in matching order *and* both heaps must agree on
-  per-edge tiebreakers.
-- **`region.out` enumeration order.** Tracks heap-pop order;
-  see above.
+- **`region.out` enumeration order.** The slot is filled by a
+  whole-mesh face sweep at the operator's tail, so its order is
+  mesh-iteration order, not pop order. The canonical comparison
+  treats it as a set.
+
+**Customdata identity on each merged face is *not* a tolerated
+divergence.** The first-passed loop's face wins
+([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §11), "which loop is first"
+follows the entry-reseat rule
+([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3), and the chain that
+selects the ultimate donor follows the equal-cost pop order of §5.5.
+All three are determined. Both sides must construct the mesh in
+matching order, feed the candidate arrays in matching order, and run
+the *same heap* (§5.5.3).
 
 Strong A/B cases to cover (building on the fixtures in
 `bmesh-compat-tests/src/fixtures.rs`):
@@ -1205,6 +1467,14 @@ Strong A/B cases to cover (building on the fixtures in
   blocked one collapses zero. The non-adjacency of `W` to `A` is
   what makes the revival step 5 (not step 4 — step 4 only re-scores
   the weld-edge endpoints). Pins §6.2 step 5.
+
+- **Equal-cost pop order on a ≥4-way tie.** A flat `n`-quad strip
+  with distinct per-face customdata, all `n − 1` interior edges fed
+  as candidates. The surviving face's customdata names the donation
+  chain, and hence the pop order (§5.5.4). The tie must be **at
+  least 4-way** (`n ≥ 5`) to separate the real order from
+  reverse-input-index, and the family must span `m = 1 … 8` to
+  separate it from ascending-index as well. Pins §5.5.
 
 ---
 

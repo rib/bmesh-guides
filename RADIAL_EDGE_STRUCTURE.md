@@ -1169,6 +1169,138 @@ fn radial_remove(mesh: &mut Mesh, e: EdgeRef, l: LoopRef) {
 }
 ```
 
+#### There is no third rule — entries are never *set*, only appended-onto and re-seated-forward
+
+The append rule and the removal rule are not merely the *main* ways an entry
+moves; they are the **only** ways. **No operator assigns an entry.** There is no
+"seat the merged face on its perimeter" step, no "re-anchor the radial" pass, no
+fix-up sweep. Every entry an operator leaves behind is whatever the two local
+rules produced while its loops were appended and removed.
+
+That makes predicting *any* surgery's effect on *any* edge's entry a single
+question:
+
+> **The entry-motion discriminant.** Does the surgery **append a fresh loop** to
+> this edge's radial cycle?
+>
+> - **Yes** — the fresh loop splices in immediately after the edge's current
+>   entry and the entry moves onto it (append rule). If the surgery afterwards
+>   kills the faces it consumed, their loops merely *leave* (removal rule); none
+>   of them is the entry any more, so nothing rotates.
+> - **No** — the surgery only re-splices loops that **already exist** on this
+>   edge, perhaps re-stamping which face owns them. Then **the entry does not
+>   move at all**, and neither does any loop's position in the cycle.
+
+Two families of surgery fall out, and every operator in this guide is in one of
+them:
+
+- **Loop-minting surgeries** *construct a face through the general face
+  constructor*, which mints one fresh loop for **every edge on the new face's
+  perimeter** and appends it to that edge's radial cycle. Consequence: the new
+  face's loop becomes the entry of every perimeter edge. The composed
+  face-join of §9 is the archetype — it builds the union as a *new* face and
+  then kills its inputs.
+- **Loop-preserving surgeries** re-link loops that are already on the cycle.
+  Join-face-kill-edge (§8.4) is the archetype: the surviving face keeps its
+  handle, the dying face's loops are re-stamped to it *in place*, and not one
+  of them leaves or re-enters a radial cycle. Consequence: **no perimeter entry
+  moves.** Only the killed edge's own radial cycle disappears, along with the
+  edge.
+
+##### The trap: "creating a face" is *not* the discriminant
+
+It is very tempting to compress the above into "creating a face seats its loop as
+the entry of every edge on its perimeter". That is **false**, and the
+counterexample is one of the Euler operators themselves.
+
+Split-face-make-edge (§8.3) **creates a face** — the second half is a brand-new
+face handle. Yet it moves **no** perimeter entry, because it hands the two halves
+the **existing** loops (re-stamping their owner) and appends a fresh loop only to
+the single new edge it makes. No perimeter edge sees a fresh loop, so no
+perimeter edge's entry moves; a perimeter loop's *owning face* may change out
+from under the entry pointer while the pointer itself sits perfectly still.
+
+The discriminant is the **fresh loop on that edge's radial cycle**, never the
+fresh face handle. State it any other way and split-face is a counterexample
+waiting to fire.
+
+##### The discriminating trace
+
+Take a spine edge `e` carrying four faces, attached in the order `X`, `A`, `Y`,
+`Z` — note `A` is **neither first nor last**, which is what makes the trace
+discriminate. Pristine (append-only), the cycle and its traversal are:
+
+```text
+   cycle   X -> A -> Y -> Z   (-> X)        entry = Z
+   traversal from the entry:  Z, X, A, Y
+```
+
+Now merge `A` with some other face `B` across a *different* shared edge, so `e`
+stays on the union's perimeter. Three candidate rules, three different answers:
+
+```text
+ (a) LOOP-MINTING join  — construct the union U, then kill A and B.
+       create U: append after the entry Z     X -> A -> Y -> Z -> U   entry = U
+       kill A:   remove A (not the entry)     X -> Y -> Z -> U        entry = U
+     traversal:  U, X, Y, Z
+
+ (b) LOOP-PRESERVING join (§8.4) — A's handle survives and grows; B's loops
+     are re-stamped in place. Nothing on `e` is appended or removed.
+       cycle unchanged                        X -> A -> Y -> Z        entry = Z
+     traversal:  Z, X, A, Y        (A now denotes the enlarged face)
+
+ (c) The rule that does NOT exist: "the join seats the union on its perimeter"
+     — i.e. leave the union's loop in the dead source's SLOT and force the
+     entry onto it.
+       cycle                                  X -> U -> Y -> Z        entry = U
+     traversal:  U, Y, Z, X
+```
+
+All three are distinguishable, and the reference produces **(a)** for the
+composed face-join and **(b)** for the Euler join — never (c). The difference
+between (a) and (c) is *position*, not the entry pointer: both seat the union,
+but only the loop-minting one puts it where an **append** puts it, immediately
+after the pre-merge entry. An implementation that reaches the right answer by
+forcing the entry pointer rather than by appending will agree with (a) on many
+fixtures and diverge on this one.
+
+##### Why this stayed hidden
+
+Three separate coincidences each collapse (a), (b) and (c) onto the same
+observable, and a fixture has to dodge **all three** to be a real test:
+
+1. **Radial ≤ 2.** On a manifold perimeter edge the post-merge cycle has two
+   loops, and every rotation of a two-cycle read from its entry gives the same
+   sequence. Nothing below radial 3 can see any of this. (The same blind spot
+   the removal rule has — see "Why n ≤ 2 hides the error" above.)
+2. **A first-attached source.** If the merged-away face's loop happens to be the
+   **first**-attached loop on the edge, then its slot's successor and the
+   append position's successor are the same loop, and (a) and (c) coincide
+   exactly. A discriminating fixture must attach the source face **in the
+   middle** of the edge's radial cycle.
+3. **A pristine cycle.** Fixtures built by a single pass of face creation have
+   forward order = attachment order, which makes several wrong rules readable as
+   right (see "Removal then append", above).
+
+##### Reading it off, per surgery
+
+| Surgery | Appends a fresh loop to a perimeter edge? | Effect on perimeter entries |
+|---|---|---|
+| Face construction (any new face, general constructor) | yes, on **every** perimeter edge | each one's entry moves onto the new face's loop |
+| Composed face-join (§9) — builds the union, kills the inputs | yes (the union is a constructed face) | union's loop becomes every perimeter edge's entry, spliced after the old entry |
+| Join-face-kill-edge (§8.4) — reuses a handle | no | **unchanged**, in pointer *and* position |
+| Split-face-make-edge (§8.3) — mints a handle, steals loops | no (only the new edge gets fresh loops) | **unchanged**; a loop's owning face may change beneath the entry |
+| Face kill | no (it removes loops) | moves forward only on edges whose entry was one of the killed loops |
+| Loop reverse (§8.6) | no | unchanged |
+
+The one operational rule for an implementer: **if you find yourself writing a
+line that assigns an entry pointer outside the append and removal primitives, you
+are encoding a rule the model does not have.** Get the loop churn right and the
+entries follow for free — including the case of an n-way join, where "construct
+the union **once**" mints exactly **one** fresh loop per perimeter edge and
+therefore produces exactly **one** seat, never a chain of intermediate seats that
+the reference never occupied.
+
 #### Where the disk anchor goes when an edge is removed — forward, onto the successor
 
 The disk has the same pair of rules as the radial, and the removal half is just as
@@ -1837,6 +1969,19 @@ therefore part of the contract.
 *Split Face, Make Edge (SFME): a new diagonal edge divides one face into two;
 its two new loops form a radial pair.*
 
+**Radial entries — this operator moves none of them either.** SFME creates a new
+**face**, but it is *not* a loop-minting surgery in the sense of §6.5: the two
+halves are handed the face's **existing** perimeter loops (re-stamped to whichever
+half now owns them), and the only fresh loops minted are the two on the **new
+edge**. So every perimeter edge of the original face keeps its radial entry on the
+same loop, at the same position — even the edges that end up belonging to the
+freshly-created half. What changes beneath a perimeter entry is at most the
+*owning face* of the loop it points at, never the pointer.
+
+This is the counterexample that kills the plausible-sounding shorthand "creating a
+face seats it on its perimeter": SFME creates a face and seats it nowhere. §6.5's
+discriminant is the fresh **loop**, not the fresh **face**.
+
 #### 8.3.1 The edge-reuse variant
 
 Step 1 above creates a *fresh* edge between `v_a` and `v_b`. That is the
@@ -1928,6 +2073,24 @@ every other loop and edge remain valid. The merged face's boundary is `f1`'s
 loop cycle (minus `l_f1`) joined to `f2`'s (minus `l_f2`) where the shared edge
 was, with every surviving loop now stamped to `f1`; `f1.len` becomes the summed
 side count minus the two removed corners.
+
+**Radial entries — this operator moves none of them.** JFKE is a
+*loop-preserving* surgery in the sense of §6.5 ("There is no third rule"): it
+appends no fresh loop to any surviving edge. `f2`'s loops are re-stamped to `f1`
+**in place** — they never leave, and never re-enter, the radial cycles they are
+already on. So **every perimeter edge of the merged face keeps its radial entry
+exactly where it was**, on exactly the loop it was on, at exactly the position it
+occupied. The only radial cycle that changes is `edge`'s own, and that is
+destroyed along with `edge`.
+
+This is worth stating loudly because the *composed* face-join of §9 — which
+reaches the same topology — behaves the **opposite** way: it **constructs** the
+union as a new face, so it mints a fresh loop on every perimeter edge and seats
+each of those edges' entries onto it. Two routes to the same merged face, two
+different radial-entry outcomes, and the difference is observable at radial ≥ 3.
+The choice of primitive is therefore **not** a free implementation detail: a
+caller that wants the reference's entries must pick the same primitive the
+reference picked. See §6.5's discriminant and §9's "Face join" note.
 
 **Inverse.** Split Face, Make Edge (§8.3).
 
@@ -2335,15 +2498,81 @@ fn edge_split_n(mesh: &mut Mesh, e: EdgeRef, near: VertexRef, cuts: u32) -> Vec<
 }
 ```
 
+**Face join — the composed, *loop-minting* merge.** Before edge rotate, state the
+merge it is built on, because it is **not** the Euler operator of §8.4 and the
+difference is observable.
+
+The composed face join takes **`n ≥ 2` faces forming an edge-connected region**
+and replaces them with a single face. It does **not** chain JFKE calls. It
+**constructs** the union as a *new* face over the region's boundary edges, then
+kills every input face:
+
+```rust
+/// Merge an edge-connected region of faces into one. The union is a NEW face;
+/// every input face is killed. Returns the union.
+fn faces_join(mesh: &mut Mesh, region: &[FaceRef]) -> Option<FaceRef> {
+    // 1. The union's boundary: every edge used by exactly one loop of the region
+    //    (edges interior to the region — used by two — are dropped).
+    let boundary = region_boundary_edges(mesh, region);
+
+    // 2. CONSTRUCT the union. This is a face *construction*: it mints one fresh
+    //    loop per boundary edge and APPENDS it to that edge's radial cycle, so
+    //    each boundary edge's radial entry lands on the union's loop (§6.5).
+    //    Per-face attributes are seeded from `region[0]` — the caller's first
+    //    face, not any radial entry.
+    let union = create_face(mesh, &boundary, /* attrs from */ region[0])?;
+
+    // 3. Kill the inputs. Their loops merely LEAVE their radial cycles (§6.5's
+    //    removal rule); none is an entry any more, so nothing rotates.
+    for &f in region {
+        kill_face(mesh, f);
+    }
+    // Interior edges are now loop-free; whether they are also killed is a caller
+    // flag ("kill_edge"). An interior edge with faces OUTSIDE the region survives
+    // regardless — it keeps those faces' loops.
+    Some(union)
+}
+```
+
+Three properties follow **mechanically** from §6.5's entry-motion discriminant,
+and all three are load-bearing:
+
+- **The union is minted, so every boundary edge's entry moves onto it**, spliced
+  immediately after that edge's pre-merge entry. This is not a deliberate re-seat
+  — it is just what appending a fresh loop does. It is the reason the dissolve
+  family's donor chains work (see
+  [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.3).
+- **The union is minted *once*, even for `n > 2`.** So each boundary edge is
+  seated exactly once. An implementation that instead chains `n − 1` pairwise
+  merges and re-seats at every step will pass through **intermediate seats the
+  reference never occupies** — and on any boundary edge kept alive at radial ≥ 3,
+  removing one of those intermediate loops *from the entry* pushes the entry
+  **forward** (§6.5's removal rule) and lands somewhere the reference never was.
+  Mint once.
+- **Edges interior to the region are never seated at all** — the union has no
+  loop on them. If such an edge survives (because faces outside the region use
+  it), it simply loses the region's loops, and §6.5's removal rule says the
+  survivors keep their order.
+
+The **pairwise** case (`n = 2`) is this same operator with a two-face region; it
+is *not* JFKE. Callers wanting the reference's radial entries must not substitute
+one for the other: JFKE (§8.4) reuses a handle and moves **no** entry, while this
+constructs a union and moves **every** boundary entry.
+
 **Edge rotate.** Replace a manifold edge's diagonal by joining its two faces and
-re-splitting along the other diagonal — JFKE then SFME.
+re-splitting along the other diagonal — the **composed face join** (above), then
+SFME (§8.3).
 
 ```rust
 fn edge_rotate(mesh: &mut Mesh, e: EdgeRef) -> Option<EdgeRef> {
     let [l_a, l_b] = two_radial_loops(mesh, e)?;          // requires radial count == 2
     let (f_a, f_b) = (mesh[l_a].face, mesh[l_b].face);
     let (a, b) = opposite_corners(mesh, e, f_a, f_b);     // the new diagonal's endpoints
-    let merged = join_face_kill_edge(mesh, f_a, f_b, e)?;
+    // The MINTING join (§9's "Face join"), not the Euler JFKE of §8.4: the merged
+    // face is a fresh construction, so `e`'s surviving perimeter edges have their
+    // radial entries re-seated onto it. Substituting JFKE here reaches the same
+    // topology with DIFFERENT radial entries — observable at radial >= 3.
+    let merged = faces_join(mesh, &[f_a, f_b])?;
     let (la, lb) = (loop_at_vert(mesh, merged, a), loop_at_vert(mesh, merged, b));
     let (_new_face, new_edge) = split_face_make_edge(mesh, merged, la, lb);
     Some(new_edge)

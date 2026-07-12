@@ -646,57 +646,85 @@ Putting the two together:
 > qualifier.
 
 Subsequent join-pair calls along the fan re-seed from the *running*
-merged face, not from any fresh source face: each merge appends the
-merged face's loops to the surviving perimeter edges, and the radial
-append rule
-([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5) drags each
-such edge's **radial entry** onto the newly appended loop — so every surviving
-perimeter edge's entry *becomes* the merged face's loop, and the next join
-therefore passes the merged face as its `l_a` again. The customdata winner chosen
-by the first join is thus carried unchanged through the whole chain.
+merged face, not from any fresh source face. The mechanism is worth
+naming precisely, because getting it slightly wrong is how the rule
+below gets over-generalised: the pairwise join is a member of the
+**face-join family**, which **constructs** its union as a *new* face
+(see [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9,
+"Face join"). Constructing a face mints one fresh loop on **every**
+edge of its perimeter, and §6.5's radial **append** rule then drags
+each such edge's **radial entry** onto that newly appended loop. So
+every surviving perimeter edge's entry *becomes* the merged face's
+loop, and the next join therefore passes the merged face as its `l_a`
+again. The customdata winner chosen by the first join is thus carried
+unchanged through the whole chain.
 
-That last step generalises into the single rule the whole dissolve
-family's customdata flow rests on. State it once, here, and reuse it —
-**with its bounds**, which are as load-bearing as the rule:
+That step generalises into the rule the whole dissolve family's
+customdata flow rests on. State it once, here, and reuse it — **with
+its bounds**, which are as load-bearing as the rule:
 
-> **The entry-reseat rule.** Creating a face seats *its* loop as the
-> radial entry of **every edge on its perimeter**, displacing whatever
-> loop was the entry before
-> ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2,
-> §6.5). Therefore, at any moment during a surgery, an edge's entry
-> face is **the most recently created face incident to it** — falling
-> back, for an edge no surgery has touched since the mesh was built, to
-> the build-order seat (the last face attached to it, i.e. the
-> second-built of two flanking faces on a pristine two-face edge).
->
-> Every **pairwise** face-join in the dissolve family takes the merged
-> face's per-face customdata from the **entry face of the edge it joins
-> across**. Combining the two: *the donor of a pairwise join is the most
-> recently created face on the joined edge.* Nothing else about the
+> **The join-donor rule.** Every **pairwise** face-join in the dissolve
+> family takes the merged face's per-face customdata from the **radial
+> entry face of the edge it joins across**. Nothing else about the
 > surgery — element indices, build order, geometric fan order — enters
 > into it.
+>
+> And because the family **constructs** its union, each join re-seats
+> every perimeter edge's entry onto that union
+> ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5,
+> "There is no third rule"). Composing the two: along a chain of
+> pairwise joins, *the donor of each join is the running merged face*,
+> so the first join's winner survives to the end.
 
-Three bounds on that rule, each of which a naive reading gets wrong:
+**The bound that matters most, because it is the one that has already
+caused a regression:** the re-seat above is **not** a property of
+"joining". It is a property of **constructing a face**, and it follows
+mechanically from the append rule — there is no deliberate "seat the
+union on its perimeter" step anywhere in the model
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5's
+entry-motion discriminant). The **Euler** join-face-kill-edge
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) is a
+*different* primitive that reaches the same topology by **reusing** one
+input face's handle and re-splicing the other's loops in place. It
+mints no loop, and therefore **moves no radial entry at all**. The
+dissolve family never calls it; extrude's wall absorption
+([`EXTRUDE.md`](EXTRUDE.md) §7.3) does, and its entries correspondingly
+stay put.
 
-1. **"Entry = most recently created face" holds on radial cycles that
-   have only ever been appended to, and on radial-2 (manifold) edges.**
-   It is an *append*-order statement. Removal re-seats the entry
-   *forward onto its successor*, and only when the removed loop **was**
-   the entry (§3.1, point 2) — so on a **radial-≥3** edge that a
-   surgery has removed a loop from, the entry lands on the successor of
-   the removed loop, which is in general **neither** the most recently
-   created face nor the second-most-recent. Safe scope: *manifold
-   (radial-≤2) edges, and any edge no removal has touched since the last
-   face was created on it.* Every edge this operator joins across is
-   radial-2 by construction, so the shorthand is sound here; do not
-   export it to a radial-≥3 context.
+So: *"a join re-seats the perimeter"* is **false** as a universal. The
+true statement is *"a face **construction** seats itself on its
+perimeter"*, and the dissolve family inherits the re-seat only because
+its join happens to construct. Do not move the re-seat into a shared
+join primitive; put it where the model puts it — in face construction.
+
+Three further bounds, each of which a naive reading gets wrong:
+
+1. **The convenient shorthand "an edge's entry is the most recently
+   created face incident to it" is a *reading*, not the rule.** It holds
+   on radial cycles that have only ever been **appended** to, and on
+   radial-2 (manifold) edges. It is an *append*-order statement.
+   Removal re-seats the entry *forward onto its successor*, and only
+   when the removed loop **was** the entry (§3.1, point 2) — so on a
+   **radial-≥3** edge that a surgery has removed a loop from, the entry
+   lands on the successor of the removed loop, which is in general
+   **neither** the most recently created face nor the second-most-recent.
+   Safe scope: *manifold (radial-≤2) edges, and any edge no removal has
+   touched since the last face was created on it.* Every edge this
+   operator joins across is radial-2 by construction, so the shorthand is
+   sound here; do not export it to a radial-≥3 context. The invariant
+   statement — good everywhere — is §6.5's pair of local rules.
 2. **The donor rule is about the *pairwise* join only.** The **n-input**
-   join (`BM_faces_join`, §6.5) does not consult any radial entry at
+   join (§6.5) does not consult any radial entry at
    all: its donor is `faces[0]`, the first entry of the array the caller
    hands it. Dissolve-faces (§12) merges its islands with exactly that
    form, so its donor is chosen by the island walk's ordering, not by an
-   entry. "Entry face of the joined edge" is a statement about
-   `BM_faces_join_pair` and nothing else.
+   entry. "Entry face of the joined edge" is a statement about the
+   pairwise join and nothing else. (The n-input join still **constructs**
+   its union, so it re-seats perimeter entries just as the pairwise one
+   does — but it constructs it **once**, so each perimeter edge is seated
+   exactly once, never once per intermediate pair. See
+   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
+   join".)
 3. **After a duplicate-edge splice (§6.6) the entry moves with the
    loops.** The splice migrates the dying duplicate's loops onto the
    surviving edge (appending them to *its* radial cycle), so the
