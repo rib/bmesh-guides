@@ -100,7 +100,7 @@ mesh, and the parity comparison ignores them (§9).
 | `custom_profile` | pointer | The user-defined profile curve, consulted when `profile_type == CUSTOM`. | documented (§8.6.3) |
 | `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` isolated single edge foundational (§7) and **single-segment multi-edge junction documented** (§7.6); multi-segment junction ⏸ (§8); miters documented (§8.9) |
 | `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
-| `material` | int | Material index assigned to the new bevel faces; `>= 0` stamps that slot on every new face, `-1` means "inherit from an adjacent original face". | single-segment documented (§6.6) |
+| `material` | int | Material index for the new bevel faces. **Not a two-regime switch — two independent stages:** *stage 1*, a newly-minted face inherits an adjacent original face's whole per-face block (material slot included) **iff a donor face is supplied to it**; *stage 2*, `material >= 0` then overwrites **only the slot field** of that block, `-1` leaves it alone. The two exceptions: the §8.3 CUTOFF fill's faces are minted with **no donor**, so they skip stage 1 and land on the layer defaults (§6.6.1.3); re-stitched original faces are survivors, not new, and take **neither** stage. See §6.6 — the "stamp *instead of* inherit" reading is the classic mis-implementation. | documented (§6.6; donor per fill in §6.6.1 / §6.6.1.3, tie-break override §6.6.1.4) |
 | `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | documented (§8.8); realised at `segments = 1` on the landed junction meet-point |
 | `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented (§6.7.5.4): the miter's **fill chain is a corner run**, so it inherits the flag under the *unconditional* §6.7.1.1 AND (both of the reflex face's beveled-vertex-incident edges flagged), **not** under this parameter — it fires with the parameter off. Single-face reflex: fill flagged when both flanks are (case (3)). Multi-face reflex: **unflagged** absorbed legs partition the corner run and break the AND, fill inert (case (4)); **flagged** legs are first-class disk edges in both mechanisms and light the fill in patches (case (4b)). The AND keys on the **per-rebuilt-face corner run** — which a boundvert split is merely a *reason* for being non-empty — not on the miter kind: the **inner** miter behaves identically (case (6)). What this parameter *does* gate is the gap-bridging walk, which counts in beveled edges but steps in ring boundverts and so **can** desync at a split sector (case (5)) — and which **records nothing** for a junction with only one flagged edge (the termination clause, case (5)). |
 | `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented (§6.7.5.4): the miter's **fill chain is a corner run**, so it inherits the flag under the *unconditional* §6.7.1.1 AND (both of the reflex face's beveled-vertex-incident edges flagged), **not** under this parameter — it fires with the parameter off. Single-face reflex: fill flagged when both flanks are (case (3)). Multi-face reflex: **unflagged** absorbed legs partition the corner run and break the AND, fill inert (case (4)); **flagged** legs are first-class disk edges in both mechanisms and light the fill in patches (case (4b)). The AND keys on the **per-rebuilt-face corner run** — which a boundvert split is merely a *reason* for being non-empty — not on the miter kind: the **inner** miter behaves identically (case (6)). What this parameter *does* gate is the gap-bridging walk, which counts in beveled edges but steps in ring boundverts and so **can** desync at a split sector (case (5)) — and which **records nothing** for a junction with only one flagged edge (the termination clause, case (5)). |
@@ -719,6 +719,14 @@ primitive invoked at this step.
 
 ### 5.2 Customdata on the new geometry
 
+**Per-face** customdata is the one axis *not* covered here: it has its own
+subsection, **§6.6**, because it is entangled with the `material` parameter. The
+short version, since it is easy to miss from this section: every new bevel face
+inherits an adjacent original face's **whole per-face block** — material slot
+*and* every other per-face layer — and `material >= 0` overwrites only the slot
+field of that block afterwards (§6.6). One fill — the §8.3 cutoff — is the
+exception, and mints its faces with no donor at all (§6.6.1.3).
+
 The new ring verts take **default-initialised** per-vertex customdata in the
 plain foundational case (no interpolation from `v` is specified for the bare
 chamfer; the placement is geometric only). The **per-edge** customdata of the
@@ -1135,89 +1143,294 @@ specifies the **material index** (the per-face material-slot number — BMesh's
 `mat_nr`, the `material_index` per-face attribute in the loopmesh data model)
 that each freshly-created bevel face carries. It is a leaf parameter on the
 already-distilled single-segment surgery: it changes **no topology and no
-placement**, only the material-slot value stamped on each new face. The same
-rule governs the vertex-bevel cap and re-stitched faces (§5/§6), the edge-bevel
-strip and endpoint fill (§7), and the single-segment junction patch (§7.6) —
-material assignment is per-face and is settled the moment each new face is
-constructed.
+placement**, only the material-slot value stamped on each new face. The rule
+below governs every **newly-minted** bevel face — the vertex-bevel cap (§5), the
+edge-bevel strip and endpoint fill (§7), the single-segment junction patch
+(§7.6), and every §8 fill face — because material assignment is per-face and is
+settled the moment each new face is constructed. **Re-stitched (re-pointed)
+original faces are not newly minted and are exempt** from the parameter
+entirely: they are survivors, they keep their own per-face block, and stage 2
+below never reaches them (see the "two things stage 2 does not reach" bullet at
+the end of this subsection, and §6.6.2's last row).
 
-The `material` slot is a single signed integer with two regimes:
+**`material` is not a two-regime switch. It is a single-field override applied
+*after* an inherit that always happens.** This is the most important sentence in
+the subsection, and the one an implementor is most likely to get wrong, because
+the parameter's *name* and its `-1` sentinel both suggest an either/or. They are
+not an either/or. Every new bevel face is minted through **one shared
+face-construction step** (§6.6.1), and that step runs in two stages, in this
+order:
 
-1. **`material >= 0` — explicit assignment.** Every face the bevel **creates**
-   is given the material slot `material`, uniformly. No new face escapes it: the
-   cap, every chamfer/fill face, the edge-strip quads, the endpoint fills, and
-   the junction patch all take the same `material` index regardless of what the
-   surrounding original faces use. This is the "paint all the new bevel geometry
-   with one material" mode.
+1. **Stage 1 — inherit the whole per-face block from the representative.**
+   Unconditionally, *whatever `material` is*. Each new face names a
+   **representative adjacent original face** — one of the original faces the new
+   face is built *next to*, chosen **per new face** from the originals local to
+   the corner / edge / boundvert that face spans (§6.6.1) — and copies that
+   face's **entire per-face attribute block**: every per-face customdata layer,
+   **plus** the material-slot field, which is just one field of that block. There
+   is no global inheritance source and no global default. The one exception is a
+   face minted with **no representative at all**, which lands on the layer
+   defaults (§6.6.1.3) — that is the *absence* of a donor, not a different
+   regime of `material`.
 
-2. **`material < 0` (canonically `-1`) — inherit from an adjacent original
-   face.** Each new face is given the material slot of a **representative
-   adjacent original face** — one of the original faces the new face is built
-   *next to*. There is no single global inheritance source: the representative
-   is chosen **per new face**, from the original faces local to the corner / edge
-   / boundvert that face spans (§6.6.1). This is the default and the mode that
-   makes a bevel "blend in" — the chamfer inherits the material of the surface it
-   chamfers.
+2. **Stage 2 — stamp the material-slot field, if and only if `material >= 0`.**
+   The single field `mat_nr` on the just-inherited block is overwritten with
+   `material`. Nothing else on the block is touched: every other per-face layer
+   still carries whatever stage 1 copied in. When `material < 0` (canonically
+   `-1`) stage 2 does not run at all and the inherited slot survives.
 
-The dividing line is exactly the sign: a non-negative `material` overrides every
-new face's slot; a negative `material` defers to the per-face representative.
-Surviving (re-stitched, re-pointed) original faces are **never** re-materialised
-by either regime — they keep their own material throughout, just as a re-pointed
-edge keeps its own per-edge customdata (§6.5 item 1). Only *newly-created* faces
-read the `material` slot.
+So the sign of `material` decides exactly one thing: **whether the inherited
+material slot survives stage 1 or is overwritten in stage 2.** It does *not*
+decide whether an inherit happens.
 
-#### 6.6.1 Choosing the representative adjacent face for `-1`-inherit
+The observable consequence, and the trap: with `material = 3`, a new cap face
+adjacent to an original face carrying (slot `1`, some per-face tint `T`) comes
+out as **(slot `3`, tint `T`)** — the explicit slot *and* the representative's
+tint. The "stamp instead of inherit" reading — which would give (slot `3`,
+*default* tint) — is wrong, and is only unobservable on a mesh that carries no
+per-face customdata beyond the material slot. Do not use `material >= 0` as a
+licence to skip the representative lookup.
 
-Under `material < 0` each new face inherits not just the material slot but the
-**whole face-attribute block** of its representative original face (its per-face
-customdata, of which `mat_nr` is one field — the same `BM_elem_attrs_copy`
-convention a face-construction primitive uses when given a template face,
-[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10). The
-representative is the original face that lies adjacent to the new face along the
-geometry the new face was grown from. Concretely, by new-face kind:
+Two things stage 2 does **not** reach:
 
-- **Vertex-bevel cap (§5).** The cap closes off the removed corner `v`. Its
-  representative is one of the original faces that met at `v` — an incident face
-  of the beveled vertex. The cap inherits that face's material, so a corner cut
-  out of a uniformly-materialed fan keeps that fan's material on its cap.
+- **Surviving (re-stitched, re-pointed) original faces are never
+  re-materialised, under either sign.** They keep their own material and their
+  own whole per-face block throughout, just as a re-pointed edge keeps its own
+  per-edge customdata (§6.5 item 1). This holds even at `material >= 0`: the
+  re-stitch's rebuilt face is exempt from stage 2 by construction (it is rebuilt
+  *as if* `material` were `-1`, no matter what the caller passed), so a caller
+  who paints the bevel with slot `3` does not repaint the surfaces around it.
+  §6.6.2 records this as its own row.
+- **Faces minted with no representative** skip stage 1 (they have nothing to
+  copy from) but **still take stage 2**: default block, and slot = `material` if
+  `material >= 0`, else the layer-default slot `0`. See §6.6.1.3.
 
-- **Vertex-bevel chamfer / re-stitched faces (§6.1).** A re-stitched incident
-  face is not new — it keeps its own material untouched. The only *new* faces in
-  the vertex-bevel cap construction are the cap itself (above) and, where a
-  multi-segment fill would appear, the fill faces (§8). At single segment the cap
-  is the new face and the rule above covers it.
+#### 6.6.1 Choosing the representative adjacent face (the stage-1 donor)
 
-- **Edge-bevel strip face (§7).** The strip quad runs along the beveled edge `E`
-  between its two adjacent original faces `fL` and `fR`. Its representative is one
-  of those two flanking faces (the face on the side the strip is grown against),
-  so the chamfer takes the material of the surface it bridges.
+Every new face inherits not just the material slot but the **whole face-attribute
+block** of its representative original face (its per-face customdata, of which
+`mat_nr` is one field — the same `BM_elem_attrs_copy` convention a
+face-construction primitive uses when given a template face,
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10). **This
+subsection is not scoped to `material < 0`.** It is stage 1 of §6.6, and stage 1
+runs at every value of `material`; the sign of `material` only decides whether
+the copied block's `mat_nr` field is subsequently overwritten (stage 2). Read
+every "inherits" below as unconditional, and every reference to the resulting
+*slot* as "unless `material >= 0` overwrote it".
 
-- **Edge-bevel endpoint fill / junction patch (§7.5 / §7.6).** A patch or
-  endpoint fill spans several original faces meeting at the junction vertex. Its
-  representative is one of the original faces incident to that vertex along the
-  arriving beveled edge — chosen from the faces flanking the boundvert the patch
-  is built around.
+Implementation consequence worth stating outright: **the representative lookup
+cannot be gated on `material < 0`.** An implementation that skips the donor query
+when an explicit slot was given will produce the right slot and the wrong
+everything-else, and will only be caught by a fixture that carries a non-material
+per-face layer.
+
+**The one primitive every donor rule is expressed in: a boundvert's own
+representative face.** Order the corner's incident edges into its **CCW edge
+fan** — the cyclic sequence in which consecutive edges bound a common original
+face, oriented counter-clockwise as seen from the corner's outward side (the same
+walk that orders the ring-verts, §4 / §5.1; its *direction* is fixed by the
+outward normal, so it is not a bookkeeping artifact — only its *starting edge*
+is, §6.6.1.2). Two faces flank each fan edge `e`: the one **CCW-before** `e` (the
+wedge between `e`'s predecessor and `e`) and the one **CCW-after** it. Call them
+`prev_face(e)` and `next_face(e)`. Both have an equivalent winding-based
+characterisation that is often easier to evaluate, and which ties this rule to
+the one §6.5.1 already uses for edges:
+
+> `next_face(e)` is the incident face whose **winding leaves `v` along `e`** (`e`
+> is that face's winding-*outgoing* edge at the corner); `prev_face(e)` is the
+> incident face whose **winding arrives at `v` along `e`** (`e` is its
+> winding-*incoming* edge at the corner).
+
+**A boundvert's representative face is `prev_face` of the boundvert's own edge.**
+"Its own edge" is the **beveled** edge it sits on when it has one, and otherwise
+the **unbeveled** edge that produced it. Both cases occur in **both affect
+modes** — an unbeveled-leg boundvert is *not* a vertex-bevel-only phenomenon:
+
+- **Vertex bevel** (`affect == VERTICES`): no edge is beveled, so *every*
+  boundvert is an unbeveled-leg boundvert, one per incident edge.
+- **Edge bevel** (`affect == EDGES`): a boundvert that starts a beveled leg takes
+  that leg's edge. But a junction where only *some* legs are beveled also mints
+  boundverts on the **unbeveled** legs — the terminal-endpoint fan of §7.5 gives
+  each unbeveled leg its own boundvert, and this is exactly the §6.7.4
+  configuration (two of three cube edges beveled). A miter split (§8.9) likewise
+  leaves its first boundvert without a beveled edge of its own. For all of these
+  the rule is the same: `prev_face` of the boundvert's (unbeveled) edge.
+
+**The open-fan fallback.** `prev_face(e)` is the face whose winding *arrives* at
+the corner along `e`. On the **first leg of an open fan** (§6.2) — i.e. at a
+corner on the mesh boundary — no face arrives along that leg, so the primitive
+degrades in a fixed order. The degradation exists **only in the unbeveled
+clause**, and it can, because of a hard invariant of this operator:
+
+> **A beveled leg always has both of its flanking faces.** The operator bevels
+> only **manifold** edges (§1.2's slot table, §2.1), so a beveled leg carries
+> exactly two incident faces; and at any corner whose face fan walks as a
+> **single chain** — which includes *every* boundary corner, where the walk simply
+> starts at one of the two faceless legs and runs through to the other — the walk
+> resolves both flanking faces of every leg that is not itself a fan end. A
+> beveled leg is never a fan end (a fan end has fewer than two faces). So on a
+> fan-walkable input the beveled clause's *missing* fallback is **never
+> exercised**, and in particular **a mesh-boundary corner does not exercise it**.
+
+The one input that *can* defeat that invariant is a corner whose fan **cannot** be
+walked as a single chain: a **non-manifold vertex**, where two or more face fans
+meet at one point with more than one faceless gap between them. There the fan walk
+**restarts**, and a beveled edge that heads a restarted run has no fan-predecessor
+to share a face with — so its arriving face is unresolved and its boundvert yields
+*no* representative. That, and not the mesh boundary, is the degenerate route into
+the template-less mint of §6.6.1.3. (In vertex bevel, a corner with faceless —
+wire — legs is the same degeneracy, and can starve the unbeveled clause too.)
+
+```rust
+fn boundvert_rep_face(bnd: BoundVert) -> Option<Face> {
+    if let Some(beveled) = bnd.own_beveled_edge {
+        // No fallback here — and none is needed: on any fan-walkable input a
+        // beveled leg's arriving face always exists (invariant above). It is
+        // `None` only at a fan-broken non-manifold corner, and the faces fed
+        // from such a boundvert are minted template-less (§6.6.1.3).
+        return prev_face(beveled);
+    }
+    if let Some(first) = bnd.first_edge {
+        return prev_face(first)                        // the arriving face, if any
+            .or_else(|| next_face(first))              // else the *departing* face
+            .or_else(|| prev_face(bnd.last_edge));     // else the far end of the run
+    }
+    // A boundvert owning no edge at all (a miter split can produce one):
+    // borrow from the neighbours — but only through the *previous* boundvert's
+    // last edge. If that boundvert owns no last edge, the primitive gives up;
+    // it does not fall through to the next boundvert on its own.
+    let prev_last = bnd.prev.last_edge?;
+    next_face(prev_last)
+        .or_else(|| prev_face(bnd.next.first_edge?))
+}
+```
+
+The fallback is what keeps an **open fan** (§6.2) donor-fed: at a corner on the
+mesh boundary the first leg of the fan has no arriving face, and its boundvert's
+representative is the face that *departs* along it instead. §6.6.1.1's closed-fan
+walk-through says "the previous face always exists, so it always wins" — that is
+a statement about the *closed* fan only; the chain above is the open-fan answer.
+
+This single definition is what every donor rule below reduces to.
+
+With that, the donor of each new-face kind:
+
+- **Vertex-bevel cap (§5), junction patch (§7.6.3), endpoint / terminal fill
+  (§7.5), and the odd-`segments` centre n-gon (§8.5).** These are the
+  **ring-spanning** fills: one face whose corners are the whole boundvert ring.
+  Their donor is the representative face of the **ring's first boundvert** — the
+  boundvert the ring enumeration is anchored at. So the donor *is* pinned by a
+  rule (`prev_face` of that boundvert's edge), but *which* boundvert is first is
+  the fan's starting-edge choice, and that is the one genuinely
+  non-reconstructable input: **§6.6.1.1** works the rule through for the cap and
+  **§6.6.1.2** records the non-invariance, which applies to *all* the
+  ring-spanning fills, not just the cap.
+
+- **Edge-bevel strip quad (§7.1), and the profile-strip run that generalises it
+  at `segments ≥ 2` (§8.2.2).** The strip runs along the beveled edge `E` between
+  its two flanking original faces. Its donor is **`prev_face(E)` evaluated at the
+  endpoint the strip is anchored on** — equivalently, and this is the useful
+  form: **the flanking face whose winding traverses `E` *into* that endpoint**.
+  The two flanking faces of a manifold edge traverse it in opposite directions,
+  so this names exactly one of them. Unlike the ring-spanning fills, **no fan
+  anchor enters** — `prev_face(E)` is fixed by the fan's *direction*, which the
+  outward normal determines. The only bookkeeping input is *which endpoint of `E`
+  the strip is anchored on*; the operator uses the edge's **stored first
+  endpoint** (an edge is an ordered pair internally, even though its topology is
+  a set). Two engines that create edge `{a, b}` in the same vertex order — which
+  a fixture built the same way on both sides does — agree on that endpoint and
+  therefore on the donor. This is a materially weaker dependence than the fan
+  anchor of §6.6.1.2, and it is why the strip donor is stated here as a rule
+  rather than parked as unassertable; §6.6.1.2 spells out the difference. At a
+  multi-segment strip the *same* flanking face donates to every quad strictly on
+  its side of the centre line, with the far-side face donating to the quads
+  strictly on the other side (§8.2.2). At **odd** `segments` one quad *straddles*
+  the centre line and belongs to neither half; seam-free, its donor is the **near**
+  flanking face — the same `prev_face(E)` the `segments = 1` quad takes, not the
+  far face its past-the-midpoint position suggests. §6.6.2 states this explicitly,
+  because it is the one donor that cannot be read off the near/far split.
+
+- **Per-sector [V-ADJ] grid faces (§8.5) and the inner-miter ring (§8.9.3).**
+  Each grid face lies in one boundvert's sector. **No anchor enters** — sector `i`
+  is donated to from the neighbourhood of boundvert `i` whatever the ring
+  enumeration started from — but *which* boundvert's rep it takes is
+  **affect-mode-specific**, and there is one exception inside the sector:
+
+  - **Edge bevel** (`affect == EDGES`): the sector's faces take **that sector's
+    own** boundvert's rep. **Exception — the centre column at odd `segments`.**
+    The column of grid faces that meets the centre n-gon (`k == segments/2`,
+    §8.5) does *not* automatically take the sector's own rep. It takes it only
+    when the sector's boundvert **has a beveled edge of its own** *and* that edge
+    is **not an interpolation seam**. Otherwise — the boundvert has no beveled
+    edge (an unbeveled leg, §6.7.4 / §7.5, or a miter-split boundvert, §8.9), or
+    its edge *is* an interpolation seam — the whole centre column's donor is the
+    **§6.6.1.4 tie-break winner between this boundvert's rep and the *next*
+    boundvert's rep**. This is still anchor-free (the two candidates are named
+    positionally); it is the *pick between them* that goes through the tie-break.
+    The rest of the sector's grid is unaffected.
+  - **Vertex bevel** (`affect == VERTICES`): the sector's faces take the
+    **next** boundvert's rep — `bnd.next`'s, not `bnd`'s. Reading the edge-bevel
+    rule here is an off-by-one that lands the wrong donor on any
+    material-straddling corner. (The lone qualification is the sector's
+    diagonal band, where a corner of the quad interpolates from *this*
+    boundvert's rep when its edge is not a seam; that affects per-loop
+    interpolation, not the face's inherited block, whose donor stays the next
+    boundvert's rep.)
+
+- **Re-stitched original faces (§6.1 / §7.1).** Not new; not donors' business.
+  They keep their own whole block (§6.6, "two things stage 2 does not reach").
+
+- **The §8.3 CUTOFF fill.** No donor at all — see §6.6.1.3.
+
+**One override sits on top of all of the above.** When the corner (or, for the
+strip and the centre column, the beveled edge itself) carries an **interpolation
+seam**, the positional donor is displaced by a **deterministic tie-break** among a
+positionally-named candidate set. That override is §6.6.1.4. Two things about it
+that an implementor working from this subsection must not get wrong:
+
+- An **interpolation seam is not only a UV discontinuity.** An incident leg for
+  which **the corner's fan walk yields no arriving face or no departing face**
+  counts as an interpolation seam **unconditionally**, on any mesh, textured or
+  not, with no reference to any customdata layer (§6.6.1.4). A **mesh-boundary
+  leg** always satisfies that. So **every corner that touches the mesh boundary
+  routes its ring-spanning fill through the tie-break**, even on a plain
+  untextured cube-like fixture. An implementation that applies §6.6.1's positional
+  ring-spanning rule at such a corner takes the **wrong** donor whenever the
+  candidates differ. (A *non-manifold* leg is **not** covered by this clause
+  unless the fan walk actually failed on it — see §6.6.1.4.)
+- The override is **scoped per new-face kind**, not applied wholesale: it reaches
+  the ring-spanning fills (corner-level test), the **centre quad** of an
+  odd-`segments` strip and the single strip quad at `segments = 1` (edge-level
+  test), and the **centre column** of an odd-`segments` [V-ADJ] sector. It reaches
+  **no** strip face at even `segments` and no non-centre grid face at all. §6.6.2
+  scopes it row by row.
 
 For parity the load-bearing facts are: (a) the source is an **adjacent original
 face**, never a global default and never material slot 0 unless an adjacent face
-actually uses slot 0; and (b) the choice is **stable per new face**, so a
+actually uses slot 0 — *except* at the fills of §6.6.1.3, which are minted with
+no donor at all and therefore *do* read the layer defaults; and (b) the choice is
+**stable per new face**, so a
 uniformly-materialed input yields a uniformly-materialed result and a material
 boundary running into the beveled region is reflected in which new faces pick up
 which slot. On a mesh whose relevant original faces all share one material — the
 common case — every representative carries that one material, so every new face
 inherits it and the per-face tie-break is unobservable. The tie-break only
 becomes observable when the beveled region straddles a material boundary, i.e.
-when the corner's incident faces carry *different* slots. §6.6.1.1 pins exactly
-which incident face wins in that observable case for the single-segment vertex
-cap, and §6.6.1.2 records the one input that case is *not* invariant to.
+when the corner's incident faces carry *different* slots.
 
 ##### 6.6.1.1 The representative face for the single-segment vertex cap
 
+This is the ring-spanning rule of §6.6.1 worked through on its simplest instance;
+what it establishes about the fan anchor carries verbatim to the junction patch,
+the endpoint fill, and the odd-`segments` centre n-gon.
+
 The closed-fan vertex cap (§5.1) is the single n-gon that closes the ring of new
-ring-verts after a fully-interior corner `v` is sliced off. Under `material < 0`
-it inherits the **whole face-attribute block** of one specific incident original
-face of `v`, selected as follows. The selection is expressed entirely in terms of
-the operator's own per-corner frame:
+ring-verts after a fully-interior corner `v` is sliced off. It inherits the
+**whole face-attribute block** of one specific incident original face of `v`
+(stage 1 of §6.6 — at *every* value of `material`; if `material >= 0` the slot
+field of that block is then overwritten, and the rest of it is not), selected as
+follows. The selection is expressed entirely in terms of the operator's own
+per-corner frame:
 
 1. **Order `v`'s incident edges into the corner's CCW edge fan.** Take the
    surface edges meeting at `v` (the cube corner has three) and arrange them into
@@ -1272,8 +1485,14 @@ the face-construction convention: when the cap n-gon is built from its corner
 list, the example/template face it copies its whole attribute block from is the
 representative of the **first** boundvert in that list, and that first boundvert's
 representative — for a corner where no edge is itself beveled — is the previous
-face of its own arriving edge. There is no secondary fallback in the closed-fan
-case: the previous face always exists, so it always wins.
+face of its own arriving edge. In the **closed** fan the previous face always
+exists, so it always wins and the fallback chain of §6.6.1 never engages. The
+**open** fan is a different story on two counts: the first leg of the fan has no
+arriving face (so the fallback *does* engage — see §6.6.1's `boundvert_rep_face`),
+**and** a boundary leg is an interpolation seam by definition, which routes the
+cap's donor through §6.6.1.4's tie-break rather than through this positional rule
+at all. Everything below in this subsection is therefore about the interior,
+seam-free corner.
 
 **Worked example — the decorated cube corner.** Bevel vertex `v0` of the cube
 fixture (corner at `[1,-1,-1]`), whose three surface edges are `e01` (to
@@ -1286,22 +1505,48 @@ inherits front's slot, not left's and not bottom's. Anchoring at `e01` instead
 would make the cap inherit bottom; anchoring at `e04` would make it inherit left.
 That last sentence is the whole subtlety, and §6.6.1.2 is about it.
 
-##### 6.6.1.2 What the cap representative is *not* invariant to — known divergence
+##### 6.6.1.2 What the ring-spanning donors are *not* invariant to — known divergence
 
-The rule in §6.6.1.1 is fully determined *except for the choice of head edge
-`e[0]`* (step 2). The head edge is whatever edge the operator happens to visit
+**Scope: every ring-spanning fill.** This subsection is *not* about the cap
+alone. It applies to each new-face kind whose donor is the representative face of
+the ring's **first** boundvert — the vertex cap (§5), the single-segment junction
+patch (§7.6.3), the endpoint / terminal fill (§7.5, and the poly fills of
+§8.3.0.1 / §8.3.0.2 built from it), and the odd-`segments` centre n-gon (§8.5).
+It does **not** apply to the strip quad (§7.1 / §8.2.2) or to the per-sector
+[V-ADJ] grid faces (§8.5) and inner-miter ring (§8.9.3): those name a boundvert
+or an edge *directly*, so no ring anchor enters and their donors are pinned
+outright by §6.6.1's rule.
+
+The rule in §6.6.1 / §6.6.1.1 is fully determined *except for the choice of head
+edge `e[0]`* (§6.6.1.1 step 2), which is what fixes the ring's first boundvert.
+The head edge is whatever edge the operator happens to visit
 first when it gathers `v`'s incident edges — the head of the vertex's disk cycle.
 That ordering is an **internal bookkeeping artifact of how the mesh was
 constructed** (the sequence in which edges were inserted into `v`'s disk), not a
-property of the corner's geometry or topology. Two meshes that are identical up to
+property of the corner's geometry or topology. Note what is *not* in question: the
+fan's **direction** is pinned by the corner's outward normal (§6.6.1.1 step 1), so
+`prev_face` / `next_face` are themselves well-defined; only the fan's *starting
+point* floats. Two meshes that are identical up to
 [mesh isomorphism](../MESH_COMPARISON.md) — same positions, same incidence, same
 winding, same per-face materials — can disagree on which edge heads `v`'s disk,
-and therefore disagree on which of the three equally-adjacent faces the cap
-inherits. All three candidate winners are genuine incident faces of `v`; they
+and therefore disagree on which of the equally-adjacent faces a ring-spanning fill
+inherits. All the candidate winners are genuine incident faces of `v`; they
 differ only by a cyclic rotation of the fan anchor.
 
-This makes the cap-material tie-break a **legitimately non-reconstructable choice
-for an isomorphism-based parity check.** A consumer that builds its own corner fan
+**Scope this pessimism carefully — it only bites at a seam-free corner.** The
+anchor is read *only* when the corner has **no interpolation seam** at all; the
+moment any incident edge is a seam the donor is taken by §6.6.1.4's tie-break
+instead, and the anchor drops out of the picture. Since a **mesh-boundary leg
+counts as a seam unconditionally** — the fan walk resolves no face on one of its
+sides, and that alone is a seam, with no layer consulted (§6.6.1.4) — the
+non-reconstructable regime is exactly: *a fully interior corner, all of whose
+incident edges are loop-layer-contiguous.* A corner on the open edge of a plane or
+grid is **not** in it — its donor is deterministic and hard-assertable. Everything
+in the rest of this subsection is conditioned on the seam-free interior corner.
+
+This makes the seam-free interior ring-spanning donor a **legitimately
+non-reconstructable choice for an isomorphism-based parity check.** A consumer
+that builds its own corner fan
 will pick *some* incident face's slot — correct per the contract in §6.6 (an
 adjacent original face, never a global default, never slot 0 unless adjacent) —
 but it will only match a different engine's exact pick if it *also* reproduces
@@ -1309,43 +1554,461 @@ that engine's disk-head convention for the corner. The canonical form
 ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) deliberately does **not**
 constrain element ordering, so it neither requires nor rewards reproducing the
 disk head; the two engines can agree on every observable invariant and still stamp
-different (but equally valid) slots on the cap.
+different (but equally valid) slots on the cap or patch.
 
-Recommendation for parity tracking: treat the *specific cap slot* under a
-material-straddling closed-fan vertex bevel as a **documented known divergence**,
-not a hard equality. What a parity check *can* soundly assert in this case is the
-contract of §6.6 — the cap's slot is drawn from the multiset of `v`'s incident
+**Contrast with the strip quad's endpoint dependence.** The strip donor (§6.6.1)
+keys on the beveled edge's *stored endpoint order* — also an internal artifact,
+but a far tamer one. An edge's endpoint order is fixed once, at edge creation,
+from the vertex order it was created with; it is not perturbed by subsequent
+insertions the way a disk-cycle head is, and two engines fed the same fixture
+build script create the same edge with the same endpoint order. So the strip
+donor is stated as a **rule to reproduce**, while the ring-spanning donor is
+stated as a **divergence to tolerate**. If a future canonical form ever grows an
+edge-orientation axis, the strip rule becomes assertable outright; the
+ring-spanning one would still not be.
+
+Recommendation for parity tracking: treat the *specific donor* of a ring-spanning
+fill under a material-straddling corner as a **documented known divergence**, not a
+hard equality. What a parity check *can* soundly assert in this case is the
+contract of §6.6 — the fill's slot is drawn from the multiset of `v`'s incident
 faces' slots, and is never a default/zero unless an incident face uses it — rather
 than which specific member of that multiset wins. An exact-match assertion is only
 achievable if both engines are first made to agree on the corner's disk-head edge,
 which is outside what the canonical form models and is not required for feature or
-performance parity.
+performance parity — **or** if the corner carries an interpolation seam, which
+routes the donor through the tie-break of §6.6.1.4 and removes the *anchor* from
+the picture.
+
+Read that last escape hatch with §6.6.1.4's own caveat, though: the tie-break
+removes the fan anchor, but it is **not** unconditionally isomorphism-invariant
+either. Its leading key (the interpolation-layer component id) is itself
+**face-enumeration-order dependent** whenever the candidate faces fall in
+*different* interpolation components. The regime in which the tie-break is a
+genuine isomorphism invariant — and the ring-spanning donor therefore hard-A/B
+assertable — is the one where **every candidate face lies in the same
+interpolation component**, so the leading key ties and the pick falls to the
+remaining keys (selection flag, material slot, bounding-box centre), all of which
+are invariants. That regime includes, importantly, **any mesh with no UV-class
+loop layer at all** — where the component key is not even computed — which is
+exactly where a **boundary-leg-seamed** corner lives. So the sharpest
+hard-assertable pin available today is a **boundary-touching corner on an
+untextured fixture**, not a UV-island corner.
+
+##### 6.6.1.3 Template-less mints — the fills that pass no donor at all
+
+§6.6.1 says every new face names a representative. **One class of fill does
+not**, and the resulting faces land on the layer defaults. This is a real,
+observable exception to the inherit rule, not a rounding error, and an
+implementor who applies §6.6.1 uniformly will diverge from the operator.
+
+**The general rule.** The stage-1 inherit is conditioned on a donor being
+*supplied to the face-construction step*, not on a donor being *available in the
+neighbourhood*. Every fill routine that mints faces hands the shared
+face-construction step either a representative face, or a per-corner list of
+donor faces (used for the per-loop interpolation of §5.2, whose first entry
+doubles as the block donor), or **nothing**. When it hands nothing, no block is
+copied and no per-loop interpolation runs: the face is minted **template-less**
+and reads the **layer defaults** for every per-face layer, material slot `0`
+included. Stage 2 still applies on top (§6.6), so:
+
+```
+    donor supplied?         material < 0                  material >= 0
+    ---------------------   ---------------------------   ---------------------------
+    yes (stage 1 runs)      donor's whole block           donor's whole block,
+                            (slot = donor's slot)         slot overwritten = material
+    no  (stage 1 skipped)   layer defaults                layer defaults,
+                            (slot = 0)                    slot overwritten = material
+```
+
+Note the bottom-left cell: **slot `0` is reachable as a *default*, not as an
+inherit.** On a mesh where no original face uses slot `0`, a slot-`0` output face
+is the unambiguous fingerprint of a template-less mint — and is exactly what a
+parity check should look for, because a "helpful" implementation that finds a
+plausible adjacent donor anyway will produce a *non*-default block here and fail.
+
+**Where it fires — and the strengthening worth stating loudly.** On **any input
+whose beveled corners have walkable face fans** — which is every manifold input,
+**boundary corners included** — the **[V-CUT] cutoff vmesh fill of §8.3** is the
+**only** template-less site in the whole operator. Every other new-face site
+resolves a representative: the beveled clause of §6.6.1's primitive is guaranteed
+its arriving face by the manifold-beveled-edge invariant stated there, and the
+unbeveled clause has its fallback chain. So "template-less" and "CUTOFF" are
+interchangeable on well-formed input, and an implementation may treat a missing
+donor anywhere else as a bug in its own fan walk.
+
+The single residual route into a template-less mint elsewhere is the **fan-broken
+non-manifold corner** of §6.6.1: where the corner's fan cannot be walked as one
+chain, a beveled edge heading a restarted run has no arriving face, its boundvert
+yields no representative, and a fill fed from it is minted template-less by the
+same mechanism. That is a degenerate-input corner, not a fill kind — and note that
+it is **not** the mesh boundary, which resolves normally.
+
+Both of the cutoff fill's face kinds (§8.3.2) are affected:
+
+- every **cut face** — the flat fold-down polygon of each sector, one per
+  boundvert; and
+- the **bottom face** over the corner ring, when the 3-way collapse (§8.3.4)
+  does not remove it.
+
+Both are minted with no donor: default per-face block, slot `0` unless
+`material >= 0` stamps it. This is *not* because no adjacent original face
+exists — the junction's originals are right there, and the ADJ fill (§8.5) at the
+very same junction, at both parities of `segments`, finds and uses them
+correctly. It is because the cutoff fill simply does not pass one. Read it as a
+**quirk of the reference operator that parity requires you to reproduce**, not as
+a principled statement that a cut face has no natural material; if a future
+Blender version starts supplying a donor there, this exception disappears and
+§6.6.1 becomes uniform again.
+
+Every other new-face site named in this guide *does* supply a donor and *is*
+covered by §6.6.1: the vertex cap (§5), the edge strip (§7.1) and its
+multi-segment profile-strip generalisation (§8.2.2 / §8.3.0), the terminal fans
+and poly fills (§7.5 / §8.3.0.1 / §8.3.0.2), the single-segment junction patch
+(§7.6.3), the multi-segment ADJ vmesh fill (§8.5) at even and odd `segments`
+alike, the odd-`segments` centre n-gon (§8.5), and both miter fills — the
+inner-miter ring (§8.9.3) and the outer-miter `PATCH` / `ARC` closures (§8.9.2 /
+§8.9.5.3). The fan triangles a poly fill is split
+into inherit through the split (the parent poly's block propagates to both
+children, [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8), so
+they need no donor of their own.
+
+##### 6.6.1.4 The interpolation-seam override — when the donor is chosen by tie-break
+
+§6.6.1 selects donors positionally (`prev_face` of an edge or of a boundvert).
+There is **one situation where the operator abandons the positional rule** and
+picks the donor by an explicit, fully deterministic **tie-break** among the
+candidate faces instead: when the geometry it is filling straddles an
+**interpolation seam**.
+
+**What an interpolation seam is — and what it is not.** It is *not* the seam
+*flag* of §6.7 (`mark_seam`'s bit). An **incident edge** of the corner is an
+interpolation seam when either of two independent conditions holds:
+
+1. **The corner's fan walk resolved no arriving face, or no departing face, for
+   it.** This is the precise condition, and it is worth stating in exactly those
+   terms rather than as "has fewer than two faces": the test reads the *fan's* two
+   flanking-face slots for the leg (§6.6.1's `prev_face` / `next_face`), and fires
+   when either is empty. It is a seam **unconditionally** then — purely
+   topological, with no reference to any customdata layer whatsoever, firing on the
+   plainest untextured mesh. Which legs satisfy it:
+   - **Every mesh-boundary leg.** Always. The open fan's two end legs each have one
+     empty side. This is the clause the untextured boundary pins rest on (§6.6.1.2,
+     §6.6.2, §9).
+   - **Legs at a fan-broken corner** — a non-manifold vertex whose fan walk restarts
+     (§6.6.1). The leg heading a restarted run has no fan-predecessor, so its
+     arriving side is empty.
+   - **Not** a merely non-manifold *edge*. An edge with three or more faces does
+     not "miss" a face; if the fan walk assigned it both an arriving and a departing
+     face, this clause does **not** fire and the test falls through to condition (2).
+2. **Its two flanking faces disagree on an interpolable loop layer.** This test
+   short-circuits to "contiguous" — *not a seam* — the moment the mesh has **zero
+   loop layers**, before any topology is examined. That short-circuit is why
+   condition (1) is the only one that can fire on an untextured mesh. When at least
+   one loop layer exists, the edge must first present **exactly two loops in
+   consistent winding** (one per flanking face, running in opposite directions
+   along the edge); an edge that fails that pairing — a **fan-resolved non-manifold
+   edge** with three or more loops, or a pair of flanking faces wound
+   inconsistently — is a **seam** on that ground alone, whatever its layer values.
+   Otherwise, compare at *both* endpoints of the edge the two faces' loop values on
+   every per-loop layer that carries *interpolable* (math-valued) data — UVs above
+   all, but vertex colours and any other float-valued loop layer count too. Any
+   disagreement makes the edge a seam. The archetype is an edge on a **UV-island
+   boundary**.
+
+   The corollary an implementor must not miss: **a fan-resolved non-manifold edge
+   is a seam iff the mesh has at least one loop layer.** On a zero-loop-layer mesh
+   it is *not* a seam — condition (2) never looks at it, and condition (1) does not
+   fire on it.
+
+Consequences worth internalising, because two of them invert the naive reading:
+
+- **"No UVs ⇒ no seams" is false.** Condition (1) means **every corner that
+  touches the mesh boundary is seamed** on *any* mesh. The terminal fill of an
+  edge bevel on an open two-quad plane or a grid — one of the most ordinary
+  fixtures there is — is a ring-spanning fill at a seamed corner, and takes the
+  tie-break, not the positional donor. It is only the **fully interior,
+  loop-contiguous** corner that stays positional.
+- **A corner is seamed if *any* of its incident edges is** — beveled or not. A
+  single seamed leg at a junction routes **all** of that corner's ring-spanning
+  fills through the tie-break.
+- **A vertex-level check exists too, but only for odd-`segments` vertex bevel.**
+  There the corner is *additionally* declared seamed when the loops around the
+  vertex disagree on an interpolable layer even though no single edge does (a
+  discontinuity that only shows up as a fan-wide inconsistency). Edge bevel does
+  not run this check.
+- The **edge-level** form of the test — is *this* beveled edge a seam — is what the
+  strip's centre quad (§8.2.2) and the [V-ADJ] centre column (§8.5) key on, as
+  opposed to the corner-level "any incident edge" form used by the ring-spanning
+  fills.
+
+**The candidate set.** The tie-break does not range over "the corner's incident
+faces" directly. For a **ring-spanning** fill at corner `v` it is built like this,
+and the construction is part of the rule:
+
+```rust
+// Which legs contribute a candidate:
+//   - edge bevel with >1 beveled leg at this corner: only the beveled legs
+//   - edge bevel with exactly one beveled leg, or vertex bevel at odd
+//     `segments`: every incident leg
+let legs = if beveled_leg_count(v) == 1 || (affect == VERTICES && segments.is_odd()) {
+    all_legs(v)
+} else {
+    beveled_legs(v)
+};
+
+let mut candidates = Vec::new();
+for leg in legs {
+    // Each leg first reduces its own two flanking faces to one, by the very
+    // same tie-break: this is where `prev_face` stops being privileged.
+    if let Some(winner) = tie_break(&[prev_face(leg), next_face(leg)]) {
+        if !candidates.contains(&winner) && !degenerate_uv_image(v, winner) {
+            candidates.push(winner);
+        }
+    }
+}
+tie_break(&candidates)          // second application: the donor
+```
+
+Two details in there matter. `degenerate_uv_image` drops a candidate whose UV
+image of the corner's boundary collapses to (near-)zero area — it is applied
+**only when a UV-class layer is present**, and if it eliminates *every* candidate
+the first per-leg winner is used regardless. And `tie_break` is applied **twice**:
+once per leg to pick between its two flanking faces, once over the survivors.
+
+For the **strip's centre quad** and the **[V-ADJ] centre column** the candidate set
+is just the two faces the fill sits between — the beveled edge's two flanking
+faces, and the sector's own and next boundvert's reps, respectively — and
+`tie_break` is applied once.
+
+**The tie-break itself.** Compare candidates on the following keys, in order, and
+keep the smallest; the first key that separates them wins. Nulls are not
+candidates.
+
+1. **Lowest interpolation-layer component id** (§6.6.1.4.1). **This key exists
+   only when a UV-class (float2) loop layer is present *and* `segments` is odd.**
+   In every other configuration — no UV layer, or an even segment count — it is a
+   constant and **ties for every candidate**. Note the corollary: a *colour-only*
+   discontinuity still marks the edge a seam (so the override fires) but leaves
+   this key tied, because the component partition is computed from UV-class layers
+   alone.
+2. **Selected beats unselected.** This reads the candidate face's **own selection
+   header flag** — the bit a fixture sets with `with_face_select` — not
+   membership in the operator's input geometry. On an unselected-everything
+   fixture it ties.
+3. **Lowest material slot.** Note the direction: at a material-straddling seam the
+   *smaller* slot number donates.
+4. **Lowest bounding-box-centre z**, then **lowest x**, then **lowest y** — the
+   geometric last resort. (Bounding-box centre = the midpoint of the face's
+   axis-aligned extent, not the area centroid.)
+
+If every key ties, the **first candidate in the order the set was built** wins;
+that order is the corner's leg order, so a total tie re-introduces the fan anchor.
+Faces with coincident bounding-box centres are the only way to reach it, so in
+practice the tie-break is total.
+
+###### 6.6.1.4.1 The component id — how the faces are numbered
+
+Key 1 is the only key that is not a local property of the candidate face, and it
+is the only one that is **not an isomorphism invariant**. It must be spelled out,
+because "the components are numbered" is not implementable.
+
+The partition itself is the obvious one: two faces are in the same component when
+they are joined by a chain of edges across each of which the interpolable loop
+layers agree (condition 2 of the seam test above, read as its negation). It is
+computed once, for the **whole mesh**, before any bevel surgery — and **only when
+a UV-class layer exists and `segments` is odd**; otherwise no partition is built
+at all and key 1 is inert.
+
+The **numbering** is where the construction order leaks in:
+
+```rust
+// Faces are visited in the mesh's face-enumeration order.
+let mut component = vec![None; mesh.face_count()];
+let mut next_id = 0;
+for f in mesh.faces_in_enumeration_order() {
+    if component[f].is_some() { continue; }
+    flood_fill(f, next_id, &mut component);   // across contiguous edges only
+    next_id += 1;
+}
+```
+
+So **a component's id is determined by the lowest face index it contains**:
+components are numbered in increasing order of their first-encountered face. Then,
+if there is **more than one** component, a *partial* canonicalisation runs, whose
+only purpose is to nudge the visually-topmost and -bottommost components onto the
+low ids. It does not fully achieve that, and reproducing it exactly is the point,
+so read these steps literally and do **not** "fix" them into the canonicalisation
+they look like they were reaching for:
+
+1. Find the mesh's **topmost** face — the face with the greatest bounding-box-centre
+   z — and the **bottommost** face, by least bounding-box-centre z. Ties are broken
+   by taking the first such face in enumeration order. Call their component ids
+   `top` and `bot`.
+2. **Swap the id of the component containing face index 0** with `top`. That is a
+   swap between two component *labels*: every face labelled with face 0's component
+   id takes `top`'s id and vice versa. (Face index 0 is always in component `0`,
+   since the flood fill visits it first — so this step exchanges labels `0` and
+   `top`.)
+3. If `bot` and `top` were **not the same component**, do a second swap. First
+   re-read `bot` through the first swap: if `bot` was the id `0`, the component it
+   named now wears `top`'s old id, so use `top` in its place. Then **swap the id of
+   the component containing face index 1** with that (possibly re-read) `bot`.
+
+Two things to note. The swaps are keyed on the components of **face index 0** and
+**face index 1** — the first two faces in enumeration order — **not** on the literal
+ids `0` and `1`; step 3 in particular swaps against whatever component face index 1
+happens to fall in, which need not be component `1`. And consequently the procedure
+*does not* reliably end with "top = 0, bottom = 1". It is a construction-order
+artefact to reproduce, not a canonical form to rely on.
+
+**What this means for parity.** The numbering is a **construction-order
+dependence of the same family as the strip's stored-endpoint order** (§6.6.1.2):
+it is **reproducible by an engine that enumerates faces in the same order**, which
+a fixture built by the same script on both sides does — but it is **not** an
+isomorphism invariant, and two isomorphic meshes built face-by-face in different
+orders can label the same partition differently and hence pick different donors.
+
+**Why this matters for parity — the corrected picture.** Keys 2, 3 and 4 are
+isomorphism invariants (a header flag, a slot number, a bounding box). Key 1 is
+not. Therefore:
+
+- **When all candidates lie in the same interpolation component, the donor is a
+  genuine isomorphism invariant** and is **hard A/B assertable**. Key 1 ties, and
+  keys 2–4 decide. This covers *every* mesh with **no UV-class layer** (key 1 is
+  never even computed), *every* even-`segments` bevel, and any single-UV-island
+  fixture.
+- **When the candidates straddle two interpolation components** — which is exactly
+  the UV-island-boundary fixture that a naive reading of this subsection would
+  reach for to "pin the cap exactly" — the pick is only **reproducible given the
+  same face-enumeration order**, not invariant. It is assertable against a
+  same-order fixture and is *not* a sound isomorphism-level equality.
+
+So §6.6.1.2's known divergence does **not** simply evaporate at a seam. What
+actually happens is that the seam swaps a *fan-anchor* dependence for either **no
+dependence at all** (the common case: one component among the candidates) or a
+*face-enumeration-order* dependence (multi-component). The A/B-assertable pin to
+reach for is therefore the **boundary-touching corner on an untextured fixture** —
+seamed by condition (1), key 1 inert, donor fully invariant — and **not** a
+UV-island corner.
 
 #### 6.6.2 Which faces are affected — summary
 
-| New face kind | `material >= 0` | `material < 0` |
-|---|---|---|
-| Vertex-bevel cap (§5) | slot = `material` | "previous" incident face of the corner fan's head edge (§6.6.1.1); slot is disk-anchor-dependent (§6.6.1.2) |
-| Edge-strip quad (§7.1) | slot = `material` | representative flanking face (`fL`/`fR`) |
-| Endpoint fill / junction patch (§7.5/§7.6) | slot = `material` | representative junction-adjacent face |
-| Re-stitched / re-pointed original face (§6.1/§7.1) | **unchanged** (not a new face) | **unchanged** |
+Read the two right-hand columns together: **for every donor-fed row** they are the
+*same* stage-1 inherit and differ only in whether stage 2 overwrites the slot field
+(§6.6). "Whole block" means every per-face layer, material slot included. **Two rows
+are exactly where that framing breaks, and they are the rows to read first:**
 
-The invariant the parity check pins: after the bevel, the multiset of material
-slots over the **new** faces is `{material, material, …}` (one per new face) when
-`material >= 0`, and matches the multiset of representative-adjacent-original-face
-materials when `material < 0`; the surviving faces' materials are untouched in
-both regimes.
+- the **§8.3 CUTOFF** row, where **stage 1 does not run** (no donor is supplied, so
+  the block is the layer defaults — §6.6.1.3); and
+- the **re-stitched original** row, where **stage 2 does not run** (a survivor is
+  never re-materialised, at any value of `material` — §6.6).
+
+The donor column names the stage-1 donor where there is one; "none" means the row is
+template-less. Rows marked **(anchor)** carry §6.6.1.2's known divergence: the donor
+is pinned by a rule but the rule reads the corner's fan anchor, which is not an
+isomorphism invariant. The **(anchor)** mark applies **only at a seam-free interior
+corner** — a corner with an interpolation seam (which includes *any* corner touching
+the mesh boundary, whose boundary legs are seams unconditionally, §6.6.1.4) routes
+the donor through the tie-break instead, and that
+pick is anchor-free: an isomorphism invariant when the candidates share an
+interpolation component, and otherwise reproducible given the same face-enumeration
+order (§6.6.1.4.1).
+
+| New face kind | Stage-1 donor (none ⇒ template-less, §6.6.1.3) | Resulting block at `material < 0` | Resulting block at `material >= 0` |
+|---|---|---|---|
+| Vertex-bevel cap (§5) | rep face of the ring's first boundvert = `prev_face` of the fan's head edge (§6.6.1.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten to `material` |
+| Endpoint fill / junction patch / terminal fan / poly fill (§7.5 / §7.6.3 / §8.3.0.1 / §8.3.0.2) | rep face of the ring's first boundvert (§6.6.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten |
+| Odd-`segments` centre n-gon (§8.5) | rep face of the ring's first boundvert (§6.6.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten |
+| Edge-strip quad (§7.1) | the flanking face whose winding traverses the beveled edge *into* its stored first endpoint = `prev_face(E)` there (§6.6.1) | donor's whole block | donor's whole block, **slot only** overwritten |
+| Multi-segment profile-strip faces (§8.2.2 / §8.3.0) — the `segments ≥ 2` run that generalises the strip quad | **near** flanking face (= the strip quad's donor, `prev_face(E)` at the stored first endpoint) for the quads strictly on its side of the centre line; the **far** flanking face for the quads strictly on the other side. **At odd `segments` one quad straddles the centre line** and belongs to neither half: seam-free, its donor is the **near** flanking face — the same one the `segments = 1` quad takes, *not* the far one its position past the midpoint suggests (§8.2.2, and the note under this table). At a seam it is the §6.6.1.4 tie-break winner. | donor's whole block | donor's whole block, **slot only** overwritten |
+| Per-sector [V-ADJ] grid faces (§8.5), inner-miter ring (§8.9.3) | **affect-mode-specific, no anchor enters:** under **edge bevel**, that sector's *own* boundvert's rep face; under **vertex bevel**, the **next** boundvert's rep face (§6.6.1) | donor's whole block | donor's whole block, **slot only** overwritten |
+| [V-ADJ] **centre column** of a sector at **odd `segments`** (`k == segments/2`, §8.5) — edge bevel only | the sector's own boundvert's rep **iff** that boundvert has a beveled edge that is *not* an interpolation seam; **otherwise** the §6.6.1.4 tie-break winner between **this** and the **next** boundvert's reps — no anchor enters either way | donor's whole block | donor's whole block, **slot only** overwritten |
+| Outer-miter fill faces (§8.9.2 `PATCH` / `ARC` closures, §8.9.5.3's outer-miter cap) | the rep face of the boundvert the miter split **produced** — i.e. of the sector the fill closes (§6.6.1) — no anchor enters | donor's whole block | donor's whole block, **slot only** overwritten |
+| **§8.3 CUTOFF cut face and bottom face (§8.3.2)** | **none — template-less (§6.6.1.3); stage 1 does *not* run** | **layer defaults; slot = `0`** | **layer defaults; slot = `material`** |
+| Re-stitched / re-pointed original face (§6.1/§7.1) | n/a — not newly minted; keeps its own block | **unchanged** | **unchanged** — stage 2 does **not** reach it (§6.6) |
+
+**The interpolation-seam override, scoped per row.** §6.6.1.4's tie-break displaces
+the positional donor — it never changes the stage-1/stage-2 structure, only *which*
+face donates — but it does **not** apply uniformly across the rows above. Exactly:
+
+- **Ring-spanning rows** (cap, endpoint fill / junction patch / terminal fan / poly
+  fill, odd-`segments` centre n-gon): a seam on **any** incident edge of the corner
+  re-routes the donor. This is the row family where the override is the *norm*, not
+  the exception, because a boundary-touching corner is always seamed (§6.6.1.4).
+- **The odd-`segments` centre quad's *seam-free* donor — the one entry above you
+  cannot read off the table's halves.** At odd `segments` the quad at the centre
+  line straddles it, so "its side of the centre line" names nothing. Seam-free, the
+  operator hands that quad a **per-corner** interpolation list ordered
+  near/near/far/far, and a face's inherited block is taken from the **first** entry
+  of that list — so the block donor is the **near** flanking face, `prev_face(E)` at
+  the beveled edge's stored first endpoint: exactly the `segments = 1` strip quad's
+  donor. The plausible-looking alternative (it sits past the midpoint, so it takes
+  the far face) is **wrong**. The near/far split in that list *is* honoured, but only
+  for the quad's per-loop interpolation — not for its face block.
+- **Strip rows** (§7.1 / §8.2.2), keyed on a seam on **the beveled edge itself**:
+  - `segments = 1`: the single strip quad's donor is re-routed. (This is the
+    odd-`segments` centre-quad rule at `mid = 0`.)
+  - **even `segments`**: **no** strip face's donor changes. Each half keeps its own
+    flanking face — the seam is irrelevant to the block donor on this row.
+  - **odd `segments >= 3`**: only the **centre** quad's donor is re-routed. The rest
+    of the run keeps its positional donor, *including* the two quads flanking the
+    centre — those are re-routed for per-loop *interpolation snapping* only, which
+    does not touch the face's inherited block.
+- **[V-ADJ] grid rows** (including the inner-miter ring, which is the grid of a
+  miter-split boundvert's sector): only the **centre column** at odd `segments`, and
+  only under edge bevel (its own row above). Every other grid face keeps its
+  positional donor. Note that a **miter-split boundvert has no beveled edge of its
+  own**, so its centre column takes the tie-break *unconditionally* at odd
+  `segments` — no seam required.
+- **Outer-miter, CUTOFF, survivor rows**: unaffected.
+
+An implementation that applies the tie-break to a whole multi-segment strip, or to a
+whole sector's grid, diverges.
+
+The invariants a parity check can pin:
+
+1. **The non-slot per-face layers of a new face are `material`-independent.**
+   Beveling the same input twice, once at `material = -1` and once at
+   `material = k >= 0`, must yield new faces whose per-face blocks agree on every
+   layer *except* the material slot. This is the single sharpest test of the
+   two-stage rule; a "stamp instead of inherit" implementation fails it
+   immediately. It holds for the template-less faces too — their non-slot layers
+   are the *defaults* under both signs, which is still agreement on every non-slot
+   layer.
+2. **Every *donor-fed* new face's block is *whole* — it names exactly one original
+   face.** Decorate each original face so that two independent per-face layers
+   encode the same donor identity; every donor-fed new face must then agree with
+   itself about which original it came from. A slot-only inherit desyncs the pair.
+   **Scope this one deliberately:** the §8.3 CUTOFF cut faces and bottom face are
+   *excluded*, because they name **no** original face (invariant #3, §6.6.1.3) —
+   they carry the default value on both decoy layers, which is self-consistent but
+   is not "exactly one original". A parity check that applies #2 universally fails
+   on precisely the fixture §6.6.1.3 blesses.
+3. **The template-less fills read the defaults** (§6.6.1.3). On an input where no
+   original face uses slot `0`, exactly the §8.3 cut faces (and the bottom face,
+   if built) come out at slot `0` with a default block under `material < 0`; every
+   other new face carries a non-default one.
+4. **Surviving faces are untouched at every value of `material`.**
 
 #### 6.6.3 Scope
 
-This is the material rule for the **single-segment** bevel — vertex cap, edge
-strip, endpoint fill, and single-segment junction patch. It does **not** extend
-the surgery into the multi-segment regime: when `segments >= 2` the same
-`material`/representative-face rule applies to each profile face the vmesh fill
-produces, but *which* faces those are is part of the multi-segment §8 stub. The
-material value rule itself (`>= 0` uniform vs `< 0` per-face representative) is
-unchanged across segment counts; only the set of new faces it is applied to
-grows. Per-loop / per-vertex customdata interpolation across the chamfer (UVs,
+The **two-stage value rule** of §6.6 — inherit the representative's whole block,
+then overwrite the slot field iff `material >= 0` — is **universal**: it holds at
+every segment count, every `vmesh_method`, every miter mode, and for every face
+the bevel mints. It is not a single-segment rule and it does not need restating
+per fill.
+
+What *is* per-fill is the **donor question**: which original face (if any) each new
+face names as its representative. §6.6.1 answers it from a single primitive (a
+boundvert's representative face) for every new-face kind this guide mints —
+single-segment and multi-segment alike; §6.6.1.3 answers it for the one fill that
+names none; and §6.6.1.4 gives the one override that displaces the positional
+answer. §6.6.2's table collects every answer, and is meant to be exhaustive over
+the new-face kinds §5–§8 produce: if a §8 fill mints a face kind that is not a row
+there, that is a gap in the table, not a licence to guess. Where a §8 fill is still
+a stub, it is its *donor* that is unspecified, never the value rule.
+
+Per-loop / per-vertex customdata interpolation across the chamfer (UVs,
 vertex colours) is a separate axis (§5.2 / §6.5.3) and is **not** the `material`
 parameter — `material` is exclusively the per-face material-slot field.
 
@@ -4884,11 +5547,15 @@ These seven named sub-stages ([P], [S], [V-ADJ]/[V-CUT], [M], [L], [W], [F])
 are exactly the facets of the patch machine. The §8 stub list below is a
 *superset*: it also carries bullets that are **independent of the patch machine**
 — `offset_type` ≠ `OFFSET` (a per-edge slide-distance re-measure, §4.3),
-`clamp_overlap` (a global offset-shrink guard), multi-segment `material` (the
-new-face material assignment), and `harden_normals` / `face_strength_mode`
-(purely shading, computed after the topology is fixed — the post-pass distilled
-in §8.10). Those four close on their own and are not blocked on the patch
-machine. A pragmatic first cycle is
+`clamp_overlap` (a global offset-shrink guard), and `harden_normals` /
+`face_strength_mode` (purely shading, computed after the topology is fixed — the
+post-pass distilled in §8.10). Those three close on their own and are not blocked
+on the patch machine. (`material` used to sit in this list as a fourth; it no
+longer does. §6.6's two-stage value rule is segment-count-independent by
+construction, and §6.6.1 / §6.6.1.3 / §6.6.2 now answer the *donor* question for
+every §8 fill this guide distils — the multi-segment profile strip, the ADJ grid,
+the CUTOFF fill, the centre n-gon, and both miter fills. Nothing about `material`
+is blocked on the patch machine or on anything else.) A pragmatic first cycle is
 **[P] + [S] + [V-CUT]** (placement, profile arc-sampling, plus the simpler
 cutoff fill, canonical → strict A/B at the default profile) before the harder
 adjacency-grid relaxation [V-ADJ]. Note this is **[P] + [S] + [V-CUT]**, not
@@ -6712,6 +7379,18 @@ Cutoff builds two kinds of face:
   the flat polygon "across the junction" that closes the cut from below — the cap
   of the chamfered-off corner.
 
+> **Customdata: both face kinds here are minted *template-less* (§6.6.1.3).**
+> Unlike every other fill in this guide, cutoff hands the face-construction step
+> **no representative original face**. So a cut face and the bottom face take the
+> **layer defaults** on every per-face layer — material slot `0` included — and
+> run **no** per-loop interpolation, even though the junction's original faces are
+> sitting right there and the ADJ fill (§8.5) at the same junction does use them.
+> An explicit `material >= 0` still stamps the slot on top (§6.6 stage 2); nothing
+> else on the block is inherited. This is a genuine exception to §6.6.1's
+> "every new face inherits its representative's whole block", it is observable
+> (bevel a mesh whose faces all use non-zero slots and watch the cut faces come
+> out at slot `0`), and reproducing it is required for parity.
+
 The cut faces are wound so each shares its top chain edges with the arriving
 strip faces (radial count 2, the manifold join of §5.1 / §7.6.3), and the bottom
 face is wound opposite the cut faces along each shared corner-ring edge, exactly
@@ -7242,13 +7921,23 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   recorded flank-sine ratio feeding the width pass (§8.8.4), the irregular-junction
   observability regime (§8.8.5), and the [P]-only dependency (§8.8.6). It is
   realised at `segments = 1` on the landed §7.6.2 junction meet-point, **not**
-  blocked on the multi-segment vmesh fill — the sibling of [W] (§8.7.5). The per-face material-slot rule for the
-  **single-segment** bevel — `material >= 0` stamps the slot on every new face,
-  `material < 0` inherits from a representative adjacent original face — is
-  **documented in §6.6** (the regimes, the per-face-kind representative choice,
-  and which faces are affected). What remains an §8 stub is only the
-  multi-segment extension: the *same* value rule applied to the vmesh / profile
-  fill faces, whose face set is part of the multi-segment stub.
+  blocked on the multi-segment vmesh fill — the sibling of [W] (§8.7.5).
+- **`material`.** *No longer an §8 stub at all — listed here only so a reader
+  scanning this list does not go looking for one.* The per-face material rule is
+  **documented in §6.6**, and it is **two independent stages**, not two regimes:
+  *stage 1* copies the donor's **whole per-face block** onto the new face iff a
+  donor face is supplied to the mint, whatever `material` is; *stage 2*
+  independently overwrites **only** that block's material-slot field iff
+  `material >= 0`. The sign of `material` decides nothing about whether the
+  inherit happens. The **donor** question — the only genuinely per-fill part — is
+  answered for every fill this guide distils: the positional rules and their one
+  primitive (§6.6.1), the deterministic tie-break that displaces them at an
+  interpolation seam (§6.6.1.4), the one fill that supplies **no** donor and so
+  lands on the layer defaults (the §8.3 CUTOFF fill, both its cut faces *and* its
+  bottom face — §6.6.1.3), and the full new-face-kind table including the
+  multi-segment profile strip, the ADJ grid, the centre n-gon and both miter fills
+  (§6.6.2). The value rule is segment-count-independent by construction, so there
+  is no "multi-segment `material`" extension outstanding.
 - **`mark_seam` / `mark_sharp`.** Propagate the seam / sharp edge flags across
   the new bevel geometry. The per-edge seam / sharp flow for the
   **single-segment** bevel is **documented in §6.7**: the flags ride the
@@ -12265,29 +12954,75 @@ Strong A/B cases for the foundational case (building on
   inheriting and a non-inheriting implementation, so this pin **requires** the
   layer-capturing canonical form — a topology-only form passes both.)
 
-- **`material` index on the new bevel faces (§6.6).** Bevel a corner / edge and
-  compare the **material-slot value on the new faces** across implementations.
-  Two contrasting arms make the parameter meaningful (cf. the contrast-pair rule
-  for parameter-axis rows): (a) an **explicit `material >= 0`** arm — bevel with
-  `material = m` for some `m` distinct from the input faces' material and assert
-  every *new* face carries slot `m` (a uniform stamp, §6.6 regime 1), and (b) an
-  **`-1`-inherit** arm — bevel the same fixture with `material = -1` and assert
-  every new face carries the material of its representative adjacent original
-  face (§6.6.1). On a fixture whose relevant original faces all share one
-  material `m0`, the `-1` arm produces new faces all at `m0` (the representative
-  is unambiguous), and the explicit arm at `material = m1 != m0` produces new
-  faces all at `m1` — so the two arms are **observably different**, which is the
-  contrast that catches an implementation that ignored the slot (always
-  inheriting, or always defaulting to 0). Because `material` is **purely a
-  per-face material-slot value** with no topology or position effect, this pin
-  **requires** a canonical form that captures the per-face material — a
-  topology+position form is blind to it. In the BMesh data model the material is
-  the dedicated face-header field `mat_nr`, *not* a customdata layer, so the
-  material-index-aware canonical compare must read `mat_nr` back from the BMesh
-  side (the loopmesh side stores it as the `material_index` per-face attribute);
-  the layer-capturing canonical form has to fold the BMesh `mat_nr` field in as a
-  face `material_index` layer for the two sides to line up (see §10's note on the
-  read-back the scaffold needs).
+- **`material` index on the new bevel faces (§6.6).** The thing to pin is **the
+  two stages**, not "the slot". A suite that only ever inspects the material slot
+  is a suite a **slot-only implementation passes** — one that stamps `material`
+  when `material >= 0`, inherits the slot when `material < 0`, and never copies
+  the donor's *other* per-face layers. That implementation is wrong (§6.6), and
+  catching it is the whole point of the suite. So:
+
+  1. **The stage-1 arm: the `material`-independence contrast (§6.6.2 invariant
+     #1).** Bevel the **same** input twice — once at `material = -1`, once at
+     `material = k >= 0` — on a fixture whose original faces carry a **non-material
+     per-face layer** (a per-face tint / id), and assert the new faces' per-face
+     blocks agree on **every layer except the slot**. This is the arm that fires on
+     a slot-only implementation: it produces the donor's tint under `-1` and a
+     *default* tint under `k`, so the two runs' non-slot layers disagree and the
+     assertion trips. Neither run alone can catch it; the contrast is load-bearing.
+     (Also assert the obvious: the slot itself is the donor's under `-1`, and `k`
+     under `k` — that is the stage-2 half, and it is the cheap half.)
+  2. **The template-less arm (§6.6.1.3).** On a fixture where **no original face
+     uses slot `0`**, run a §8.3 CUTOFF bevel and assert its **cut faces** (and its
+     **bottom face**, when the 3-way collapse of §8.3.4 has not removed it) come out
+     carrying a **default block** — default on every per-face layer, slot `0` — under
+     `material < 0`, while every other new face carries a non-default one. Slot `0`
+     is unreachable as an *inherit* on such a fixture, so a slot-`0` cut face is the
+     unambiguous fingerprint of the template-less mint. This arm catches the
+     opposite error to arm (1): an implementation that "helpfully" finds a plausible
+     adjacent donor for the cut faces produces a non-default block and fails. Under
+     `material >= 0` the same faces come out **default block, slot = `material`** —
+     stage 2 reaches them even though stage 1 did not.
+  3. **The survivor arm (§6.6.2 invariant #4).** At `material = k >= 0`, assert
+     every **re-stitched original** face still carries its own original block,
+     slot included. A caller who paints the bevel does not repaint the surface
+     around it.
+
+  Two donor caveats a test author must respect. First, the **ring-spanning fills**
+  (cap, junction patch, endpoint fill, centre n-gon) have a donor that depends on
+  the corner's fan anchor **at a seam-free interior corner**, and is therefore not
+  isomorphism-reconstructable there (§6.6.1.2): on a *material-straddling* interior
+  corner — e.g. any corner of the closed cube fixture — do **not** assert which
+  specific incident face's slot the cap took; assert only that it is one of them.
+
+  To pin a ring-spanning donor *exactly*, use a **corner that touches the mesh
+  boundary** on a fixture with **no UV layer** — an open plane, a grid, a strip. A
+  boundary leg is an interpolation seam by definition (§6.6.1.4), so the donor is
+  taken by the tie-break rather than the anchor; and with no UV-class layer present
+  the tie-break's only non-invariant key (the component id, §6.6.1.4.1) is never
+  computed, so the pick reduces to *selection flag → material slot → bbox-centre
+  z/x/y* and is a genuine isomorphism invariant. That is the sound hard-equality
+  pin. **Do not** reach for the obvious-looking alternative — a UV layer whose
+  islands break at the corner — as an *isomorphism-level* pin: it fires the same
+  tie-break but activates the component key, whose numbering depends on the mesh's
+  **face-enumeration order** (§6.6.1.4.1). That pin is only sound against a fixture
+  both engines build in the same face order, and it is not what the canonical form
+  models. (A single-island UV decoration is fine — it leaves the component key
+  tied.)
+
+  Second, prefer a **uniformly-materialed** neighbourhood for arms (1)–(3): it makes
+  every donor agree, so the pins above become anchor-*and*-tie-break-independent and
+  the suite stays sound without any boundary or UV decoration.
+
+  Because `material` is **purely a per-face value** with no topology or position
+  effect, all of the above **requires** a canonical form that captures per-face
+  attributes — a topology+position form is blind to it. In the BMesh data model the
+  material is the dedicated face-header field `mat_nr`, *not* a customdata layer, so
+  the material-index-aware canonical compare must read `mat_nr` back from the BMesh
+  side (the loopmesh side stores it as the `material_index` per-face attribute); the
+  layer-capturing canonical form folds the BMesh `mat_nr` field in as a face
+  `material_index` layer for the two sides to line up (§10). Note that arm (1)
+  additionally needs the canonical form to capture a **non-material per-face
+  layer** — the slot alone cannot express it.
 
 - **`mark_seam` / `mark_sharp` flag propagation on the new bevel edges (§6.7).**
   Bevel a corner / edge with a seam (resp. sharp) marked on a relevant incident
@@ -12460,10 +13195,14 @@ customdata layer — so the layer-keyed canonical read-back (which looks layers 
 by name) cannot see it. A material scaffold therefore needs a bulk per-face
 `mat_nr` read-back that returns one slot per face in the same enumeration order
 the topology snapshot uses, so the canonical form can fold it in as a face
-`material_index` layer and line the two sides up. A single-face `mat_nr` getter
-already exists; the bulk per-face read-back in snapshot order is the missing
-piece. Until that read-back lands, the `material` row stays 📝 (guide complete,
-scaffold blocked on the read-back FFI, not on the operator binding).
+`material_index` layer and line the two sides up. **That gap is now closed:** the
+bulk per-face read-back exists alongside the single-face getter, the canonical
+form folds `mat_nr` in as a `material_index` face layer, and the `material` row is
+**pinned by real cross-backend A/B tests** (both the explicit-stamp and the
+`-1`-inherit arm), not by a stub. What §9 identifies as the *next* strengthening is
+orthogonal to this read-back: arm (1) there — the stage-1 `material`-independence
+contrast — additionally needs a **non-material per-face layer** in the canonical
+form, since the slot alone cannot express the whole-block inherit.
 
 **Seam / sharp read-back for the `mark_seam` / `mark_sharp` scaffold (§6.7 /
 §6.7.5 / §9).** Both flags are already part of the `bms_bevel` signature (the two
