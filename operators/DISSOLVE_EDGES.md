@@ -142,10 +142,13 @@ Which physical face that resolves to is fixed by the
 the identity and per-face customdata of the face on `e.l`** — the
 dissolved edge's radial entry. This is the direct analogue of
 dissolve-verts' rule, where the merged face inherits the customdata of
-the face on `(v.e).l`
-([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §11): there the merge is
-anchored on the vert's disk anchor `v.e`, here it is anchored on the
-dissolved edge `e` itself, with `e` playing the role of `v.e`.
+the radial entry of the **first radial-2 spoke in disk order from
+`v.e`** ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3 / §11): there the
+merge is anchored on the vert's disk anchor and then stepped to the
+first spoke that actually has a loop pair, here it is anchored on the
+dissolved edge `e` itself — which is radial-2 by precondition, so no
+stepping is needed and `e` plays the role of that first qualifying
+spoke.
 
 A loopmesh-only implementor needs two things to reproduce this winner.
 First, choose `l_a = e.l` as the first-passed loop (not `l_b`, not an
@@ -697,9 +700,9 @@ For every input edge `e`:
   entry — §3.1) and `l_b = e.l`'s radial-next, so
   the merged face keeps the identity and per-face customdata of the face
   on `e.l`. This is the same survivor convention dissolve-verts uses for
-  `(v.e).l` ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §11), with the
-  dissolved edge `e` standing in for the vert's primary disk edge `v.e`
-  (see §3.1).
+  the entry of the first radial-2 spoke at the dissolved vert
+  ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3 / §11), with the
+  dissolved edge `e` standing in for that spoke (see §3.1).
 - If `BM_edge_loop_pair` returns false (wire, boundary, self-radial,
   or non-manifold per §3), the merge call is skipped silently.
 
@@ -1036,7 +1039,8 @@ fn dissolve_edges(mesh: &mut Mesh, params: DissolveEdgesParams) {
         // edge_loop_pair yields l_a = e.l (the dissolved edge's primary
         // loop) and l_b = e.l's radial-next. faces_join_pair keeps l_a's
         // face, so the merged face inherits the per-face customdata of the
-        // face on e.l — the dissolve_verts (v.e).l analogue (§3.1, §11).
+        // face on e.l — the dissolve_verts first-radial-2-spoke-entry
+        // analogue (§3.1, §11).
         if let Some((l_a, l_b)) = edge_loop_pair(mesh, e) {
             let _ = faces_join_pair(mesh, l_a, l_b, /* do_del = */ false);
         }
@@ -1206,9 +1210,10 @@ post-dissolve meshes are **isomorphic per
   hand-traced; it is a reading of that state, not the rule, and it stops
   holding the moment an earlier dissolve in the same run has re-seated
   the cycle (§3.1). This is the
-  direct analogue of dissolve-verts' `(v.e).l` rule
-  ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §11), with the dissolved
-  edge `e` itself playing the role of `v.e`. An A/B test that pins
+  direct analogue of dissolve-verts' first-radial-2-spoke rule
+  ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3 / §11), with the
+  dissolved edge `e` — radial-2 by precondition — itself playing the role
+  of that first qualifying spoke. An A/B test that pins
   distinct per-face attributes on the source faces — see
   `dissolve_edges_merged_face_cd_identity_first_passed_loop_wins` —
   catches implementations that anchor on the wrong loop or build the

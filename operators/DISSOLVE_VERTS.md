@@ -16,20 +16,39 @@ still on it after — and only re-stitches the *interior* fans.
 
 For the single-vertex convenience entry point (`BM_vert_dissolve`),
 see [`../BMESH_API.md`](../BMESH_API.md) §5 — that helper handles one
-vertex at a time with no parameters and is the building block this
-operator is conceptually composed of, but with two important wrinkles:
-(a) the set-input form's customdata flow at the merged face follows the
-multi-face-join rule of `BM_faces_join` rather than the per-pair
-`BM_faces_join_pair` collapse, and (b) the optional `use_face_split`
-and `use_boundary_tear` pre-passes alter the mesh's topology *before*
-any vertex is removed, which changes which fans the operator sees.
+vertex at a time with no parameters and is *conceptually* the same
+repair, but it is **not the same algorithm**, and the difference is
+observable. Two wrinkles matter:
+
+- **(a) The helper sequences its fan joins differently, and therefore
+  lands on a different per-face customdata donor.** Both forms merge
+  the fan out of the same pairwise join primitive, and both take each
+  individual join's per-face attributes from the same place (the face
+  on the joined edge's radial entry — §6.3). But the set-input form
+  sweeps the vert's spokes in one pass and chains every join onto the
+  *running* merged face, whereas the helper reserves two spokes,
+  merges the fan into **two halves**, and joins those halves last
+  (§6.7). The two orders pick different winners on the same mesh: on
+  the four-quad `grid_3x3` centre the set-input form's merged octagon
+  carries fixture **face 1**'s block and the helper's carries fixture
+  **face 3**'s. Neither is "the" dissolve-verts rule — each entry
+  point has its own, and an A/B test must compare like with like.
+- **(b)** The optional `use_face_split` and `use_boundary_tear`
+  pre-passes alter the mesh's topology *before* any vertex is removed,
+  which changes which fans the operator sees. The helper has no
+  parameters and no pre-passes.
+
+Wrinkle (a) is not academic: the per-vert coarsening step of
+[`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) dissolves *through the helper*, so
+its merged faces inherit by the helper's rule (§6.7), not by this
+operator's (§6.3).
 
 For the higher-level helpers this operator shares structural plumbing
 with — dissolve-edges and dissolve-faces (the other two destructive
-local merges) — see their own per-operator chapters when they land.
-The shared **fan walk** and **garbage-collect** concepts are
-introduced here, in §3 and §6 respectively, and are reused without
-duplication.
+local merges) — see [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) and
+[`DISSOLVE_FACES.md`](DISSOLVE_FACES.md). The shared **fan walk** and
+**garbage-collect** concepts are introduced here, in §3 and §6
+respectively, and are reused there without duplication.
 
 ---
 
@@ -84,12 +103,15 @@ the surgery is:
 The k faces fanning around `v` are joined into one single face
 (`f_merged`) whose boundary is exactly the union of the perimeters of
 the input faces minus the `2k` corner loops that touched `v`. The `k`
-spoke edges that were incident at `v` are deleted (each is now bounded
-only by `f_merged` on both sides — i.e. its radial cycle is empty and
-the edge is wire — and the operator's cleanup pass garbage-collects
-wire edges that the surgery produced). The vertex `v` is then deleted.
+spoke edges that were incident at `v` are deleted: each spoke was
+*interior* to the region the merge swallowed, so it is no longer on the
+perimeter of any face and carries **no loops at all** — its radial cycle
+is empty and the edge is wire (not "bounded by `f_merged` on both
+sides"; the merged face's perimeter runs *around* the spokes, not along
+them). The operator's cleanup pass garbage-collects the wire edges the
+surgery produced, and the vertex `v` is then deleted.
 
-For an `n`-corner fan, the surgery yields:
+For a `k`-face fan, the surgery yields:
 
 - **−1 vertex** (`v`),
 - **−k edges** (the spokes; the perimeter edges of the merged face
@@ -205,7 +227,9 @@ the merged face's customdata winner (§6.3). The anchor has two parts:
    > the anchor from build order rather than reading the current entry is
    > correct on a single-vertex fixture and wrong on a multi-vertex one.
    > The same applies to `v.e` itself: killing an edge re-seats the disk
-   > anchor forward (§6.5), so re-read it too.
+   > anchor forward
+   > ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5),
+   > so re-read it too.
 
 ```rust
 fn fan_walk(v: VertRef) -> Vec<FaceRef> {
@@ -213,7 +237,14 @@ fn fan_walk(v: VertRef) -> Vec<FaceRef> {
     // Anchor: v's disk anchor, then that edge's radial entry. NOT "any
     // loop" — both halves are canonical, and both are READ from the
     // element, never re-derived from build order.
-    let e_start = disk_anchor(v);          // v.e
+    // Step past a wire anchor exactly as the disk walk of
+    // RADIAL_EDGE_STRUCTURE.md §6.5 (step 1) does: the anchor may carry no
+    // loops, and a wire edge has no face to start the fan on. (Phase 1 of
+    // the surgery kills wire edges before phase 3 ever walks a fan, so in
+    // this operator the fallback never fires — but the walk is defined for
+    // any vert, and the two fragments must agree.)
+    let e_start = first_non_wire_from_disk_anchor(v)?;   // v.e, or its first
+                                                         // non-wire successor
     let l_first = radial_entry(e_start);   // e_start.l, the side we start on
     let mut l = l_first;
     loop {
@@ -235,7 +266,10 @@ For a closed (interior) manifold fan, this walk visits every face
 exactly once and returns the faces in disk-cycle order, then closes back
 on the start face. The first element of the returned list — the face
 carrying `(v.e).l` — is the customdata winner the set-input surgery
-reproduces (§6.3).
+reproduces (§6.3), **and only because this fan is interior**: on a
+boundary fan the anchor can be a radial-1 spoke that the surgery skips,
+and the shorthand mispredicts. §6.3 states the rule with its qualifier;
+use that one.
 
 **Disk order is build order — and stays that way.** A vert's disk cycle
 is a circular linked list; each new incident edge is spliced in *behind
@@ -365,9 +399,15 @@ The user-visible difference, after the full operator runs, is:
   `sum_i(n_i) − 2k` (every source face contributes `n_i − 2` corners
   to the union, where 2 corners come from the spoke joints). For `v` at
   a 4-fan of pentagons, the merged face would be a 12-gon.
-- **With `use_face_split`:** the merged face's corner count is `2k`
-  (only the immediate neighbours of `v` on each source face). For `v` at
-  a 4-fan of pentagons, the merged face would be a quad; each surviving
+- **With `use_face_split`:** the merged face's corner count is **`k`**.
+  Each source face has been cut down to a triangle at `v`, so the merged
+  face is exactly the ring of the `k` diagonals — one per source face —
+  and a `k`-face fan therefore merges into a `k`-gon. (Count it: the `k`
+  triangles have `3k` corner slots. `k` of them are at `v` and the merge
+  swallows them. The other `2k` are the diagonals' endpoints, and each
+  such endpoint is shared by two adjacent triangles — so they account for
+  `2k / 2 = k` *distinct* surviving corners.) For `v` at
+  a 4-fan of pentagons, the merged face is a **quad**; each surviving
   source pentagon becomes a separate quad (the `(n−1)`-gon left
   outside the triangle the diagonal cut off).
 
@@ -400,10 +440,20 @@ joins the fan's **interior** (radial-2) spokes only, leaving the two
 boundary spokes alone, then collapses the now-2-valence corner across
 the boundary (§3 manifold-fan row, §7). This is a clean,
 hole-free outcome: a boundary fan corner dissolves and the boundary
-outline simply continues across its position. The single-vert helper
-reaches the same outcome through its own manifold-fan path (§3); only a
-*genuinely* non-manifold boundary shape — a third boundary spoke, a
-radial-≥3 edge, or disjoint fans — makes it return false.
+outline simply continues across its position. That is the **set-input
+form's** behaviour, and it holds for a boundary fan of any size.
+
+**The single-vert helper is a different story, and the difference is not
+just the customdata donor.** It routes boundary fans through its
+manifold-fan path (§3), and on a **two-face** boundary fan that path
+reaches the same clean outcome. On a **`k ≥ 3`** boundary fan it can
+instead merge the fan and then **fail**, returning false with the vertex
+still in place and the mesh already altered — see §6.7's "Boundary fans"
+subsection, which derives the two-face case and marks the rest
+**uncharacterised**. So "only a *genuinely* non-manifold boundary shape
+makes the helper return false" is **false**: a perfectly manifold
+three-face boundary fan makes it return false too. The set-input form has
+no such failure mode.
 
 `use_boundary_tear` exists for the opposite intent: when the caller does
 **not** want the surface repaired but wants the dissolve site *torn
@@ -428,10 +478,11 @@ For every input vert `v` whose edge count is **not** exactly 2
   edges that bounded them are gone, and the surviving perimeter edges
   on those faces become wire (radial = 0).
 
-Concretely the pre-pass runs `bm_face_split` (the internal helper, also
-used by `use_face_split`) with its `use_edge_delete` flag set, which
-performs both the diagonal-split phase and the destroy-everything phase
-in one pass.
+Concretely the tear reuses **the same corner-splitting pre-pass routine
+`use_face_split` runs**, in its *edge-deleting* mode: one pass that
+performs the diagonal-split phase and then the destroy-everything phase
+over the same target set. (The pseudocode of §9 models this as one
+`face_split_pre_pass` with a `delete_edges` switch.)
 
 ### 5.2 When it applies
 
@@ -452,8 +503,9 @@ caller wants to *remove material* at the dissolve site, not heal it.
 ### 5.3 Interaction with `use_face_split`
 
 `use_boundary_tear` *re-runs* the face-split logic internally (via the
-shared `bm_face_split` helper) regardless of whether `use_face_split`
-is also set in the outer call. The two pre-passes are sequential:
+shared corner-splitting pre-pass routine) regardless of whether
+`use_face_split` is also set in the outer call. The two pre-passes are
+sequential:
 `use_face_split` runs first on the full input vert set; then the
 boundary-tear classification picks out the subset of input verts that
 qualify for tearing and runs the destructive pre-pass on those. The
@@ -530,6 +582,27 @@ join-pair over join-multi here because the per-pair calls keep the
 data-structure invariants intact between joins (and the perimeter of
 the partial merge is well-defined at every step).
 
+Three properties of this sweep are load-bearing for the customdata
+rule below, and all three are specific to the **set-input** form:
+
+1. **One pass, no restart.** The spokes are enumerated *once*, in disk
+   order from the anchor `v.e`, and the enumeration is not re-seeded
+   after a join. (The disk iterator has already stepped past the
+   current spoke by the time the join runs, so the join is free to
+   consume it.)
+2. **No spoke is reserved.** Every radial-2 spoke of `v` is offered to
+   the sweep — there is no "keep this one out of the merge" edge. Once
+   the fan has collapsed to a single face, the spokes still incident at
+   `v` have simply dropped out of that face's perimeter and carry no
+   loops at all; they are wire, `BM_edge_loop_pair` fails on them, and
+   the remaining iterations are no-ops.
+3. **Nothing is deleted during the sweep.** The joins run in their
+   *no-delete* mode: the faces they consume are killed, but the spent
+   spokes and the vert itself are left behind as wire/isolated debris
+   for phase 4's garbage-collect sweeps (§6.1, §6.4). That is why the
+   disk enumeration remains well-defined for the whole pass even though
+   every spoke is being retired underneath it.
+
 A note on customdata: each join-pair call uses the rule of
 `BM_faces_join_pair` (see [`../BMESH_API.md`](../BMESH_API.md) §5),
 which keeps the *first-passed* face's per-face customdata. The merged
@@ -543,31 +616,106 @@ reproducible:
   disk-cycle iterator (`BM_EDGES_OF_VERT`), which starts at the
   disk anchor `v.e` and steps in the disk "next"
   direction (§3.1, [`../BMESH_API.md`](../BMESH_API.md) §7). The first
-  edge that qualifies — the first radial-2 (loop-pair) edge in that
-  order — drives the first join. For a fully-interior fan every spoke
-  is radial-2, so the first edge *is* `v.e`.
+  edge that qualifies — **the first radial-2 (loop-pair) edge in that
+  order** — drives the first join. The qualifier is load-bearing:
+  boundary (radial-1) and radial-≥3 spokes have no loop *pair* and are
+  skipped, so on a **boundary fan** whose anchor happens to be one of
+  its two boundary spokes the first join fires on a *later* edge of the
+  disk. Only on a **fully-interior** fan is every spoke radial-2, and
+  only there is the firing edge `v.e` itself.
 - **Which side of that edge wins.** The join is called as
   `BM_faces_join_pair(l_a, l_b)` with `l_a` the firing edge's **radial
   entry** (`e.l`) and `l_b` its radial partner. The survivor's
   customdata comes from `l_a`'s face. The entry is read from the edge,
   not derived from build order (§3.1, point 2); on a *pristine*
   two-face edge it reads as the loop of the **second-built** of the two
-  flanking faces, which is how the worked example below hand-traces it —
+  flanking faces, which is how the worked examples below hand-trace it —
   but by the time this phase runs on a *later* vertex of the same
   invocation, faces have already been killed and that reading no longer
   holds.
 
-Putting the two together: **the merged face inherits the per-face
-customdata of the face on `(v.e).l`** — the **radial entry** of the
-vert's **disk anchor**. Subsequent join-pair calls along the
-fan re-seed from the *running* merged face, not from any fresh source
-face: each merge appends the merged face's loops to the surviving
-perimeter edges, and the radial append rule
+Putting the two together:
+
+> **Set-input donor rule.** The merged face inherits the per-face
+> customdata of the **radial entry of the first radial-2 spoke in disk
+> order from `v.e`**. On a fully-interior fan that spoke *is* `v.e`, so
+> the rule collapses to the shorthand "the face on `(v.e).l`" — but the
+> shorthand is **only** valid there. On a boundary fan whose anchor is a
+> boundary spoke, `(v.e).l`'s face is *not* the donor; the first
+> *interior* spoke's entry face is. Always apply the rule with its
+> qualifier.
+
+Subsequent join-pair calls along the fan re-seed from the *running*
+merged face, not from any fresh source face: each merge appends the
+merged face's loops to the surviving perimeter edges, and the radial
+append rule
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5) drags each
 such edge's **radial entry** onto the newly appended loop — so every surviving
 perimeter edge's entry *becomes* the merged face's loop, and the next join
 therefore passes the merged face as its `l_a` again. The customdata winner chosen
 by the first join is thus carried unchanged through the whole chain.
+
+That last step generalises into the single rule the whole dissolve
+family's customdata flow rests on. State it once, here, and reuse it —
+**with its bounds**, which are as load-bearing as the rule:
+
+> **The entry-reseat rule.** Creating a face seats *its* loop as the
+> radial entry of **every edge on its perimeter**, displacing whatever
+> loop was the entry before
+> ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2,
+> §6.5). Therefore, at any moment during a surgery, an edge's entry
+> face is **the most recently created face incident to it** — falling
+> back, for an edge no surgery has touched since the mesh was built, to
+> the build-order seat (the last face attached to it, i.e. the
+> second-built of two flanking faces on a pristine two-face edge).
+>
+> Every **pairwise** face-join in the dissolve family takes the merged
+> face's per-face customdata from the **entry face of the edge it joins
+> across**. Combining the two: *the donor of a pairwise join is the most
+> recently created face on the joined edge.* Nothing else about the
+> surgery — element indices, build order, geometric fan order — enters
+> into it.
+
+Three bounds on that rule, each of which a naive reading gets wrong:
+
+1. **"Entry = most recently created face" holds on radial cycles that
+   have only ever been appended to, and on radial-2 (manifold) edges.**
+   It is an *append*-order statement. Removal re-seats the entry
+   *forward onto its successor*, and only when the removed loop **was**
+   the entry (§3.1, point 2) — so on a **radial-≥3** edge that a
+   surgery has removed a loop from, the entry lands on the successor of
+   the removed loop, which is in general **neither** the most recently
+   created face nor the second-most-recent. Safe scope: *manifold
+   (radial-≤2) edges, and any edge no removal has touched since the last
+   face was created on it.* Every edge this operator joins across is
+   radial-2 by construction, so the shorthand is sound here; do not
+   export it to a radial-≥3 context.
+2. **The donor rule is about the *pairwise* join only.** The **n-input**
+   join (`BM_faces_join`, §6.5) does not consult any radial entry at
+   all: its donor is `faces[0]`, the first entry of the array the caller
+   hands it. Dissolve-faces (§12) merges its islands with exactly that
+   form, so its donor is chosen by the island walk's ordering, not by an
+   entry. "Entry face of the joined edge" is a statement about
+   `BM_faces_join_pair` and nothing else.
+3. **After a duplicate-edge splice (§6.6) the entry moves with the
+   loops.** The splice migrates the dying duplicate's loops onto the
+   surviving edge (appending them to *its* radial cycle), so the
+   survivor's entry is re-seated by those appends and is then the last
+   loop migrated, not whatever the survivor's entry was before. A
+   schedule that collapses before its final join (§6.7's step 2 can, in
+   principle, run a reaping collapse ahead of the final half-join) must
+   re-read the surviving edge's entry *after* the splice, never cache it
+   across one.
+
+Given the entry-reseat rule, the *only* thing that decides a fan's
+final customdata donor is **the order in which the joins fire**. That
+is exactly what differs between this operator and the single-vert
+helper (§6.7): a chain that always re-consumes the running merged face
+(here) carries the *first* join's donor to the end, while a schedule
+that merges two independent halves and joins them last carries the
+*last-created half's* donor. Read §6.7 before writing an A/B test —
+comparing this operator against the helper's oracle (or vice versa) is
+comparing two different rules and will report a false divergence.
 
 > **Worked example (the `grid_3x3` centre).** The four quads are built
 > in order `f0 = [0,1,4,3]`, `f1 = [1,2,5,4]`, `f2 = [3,4,7,6]`,
@@ -610,6 +758,49 @@ by the first join is thus carried unchanged through the whole chain.
 > perimeter edges in a different order picks the wrong winner here;
 > aligning its build order and its walk to start at `v.e = {1,4}` and
 > take the `e.l` side reproduces BMesh exactly.
+>
+> The remaining two joins are what the chain paragraph above describes.
+> After the first join the merged face `F₁ = f1 ⊕ f0` has been created,
+> so by the entry-reseat rule every surviving spoke on its perimeter —
+> `{4,3}` and `{5,4}` — now has `F₁` as its entry face. The sweep
+> reaches `{4,3}` next: entry `F₁`, partner `f2`, donor `F₁` → `F₂`.
+> Then `{5,4}`: entry is now `F₂`, partner `f3`, donor `F₂` → `F₃`. By
+> the time the sweep reaches the fourth spoke `{4,7}` the fan is one
+> face, that spoke is wire, and the iteration is a no-op. `F₃` carries
+> `f1`'s block, unchanged from the first join. Cross-checked against
+> the oracle: the merged octagon's per-face layer reads fixture face
+> 1's value.
+>
+> **The single-vert helper, on this very fixture, answers face 3.**
+> Same mesh, same vertex, same join primitive — different schedule
+> (§6.7). This is the single most common way an A/B test of this
+> operator goes wrong.
+
+> **Worked example (a boundary fan — where the `(v.e).l` shorthand
+> breaks).** Take `hexagon_with_two_triangle_tabs`: a hexagon
+> `[0,1,2,3,4,5]` built first (face 0), then a triangle tab on edge
+> `{0,1}` (face 1) and another on `{2,3}` (face 2). Corner vert 0 is a
+> two-face boundary fan: it carries the interior spoke `{0,1}` (shared
+> by the hexagon and tab 1) and two boundary spokes.
+>
+> Vert 0 is the hexagon's **seam** vertex `v0`, so by the §3.1 sub-rule
+> its first-created incident edge is the hexagon's *closing* edge
+> `{5,0}` — created at build step 1, before the opening edge `{0,1}` at
+> step 2. So **`v.e = {5,0}`**, and `{5,0}` is a **radial-1 boundary
+> edge whose only face is the hexagon**. The `(v.e).l` shorthand would
+> therefore name face 0.
+>
+> **It is wrong here, and BMesh says so.** Phase 3 *skips* `{5,0}` — a
+> radial-1 edge has no loop pair — and fires on the first radial-2 spoke
+> in disk order, which is the interior spoke `{0,1}`. That edge's entry
+> is the last face attached to it: the **tab**, fixture face 1. The
+> merged boundary face carries **face 1**'s block, not face 0's, and the
+> A/B arm `dissolve_verts_boundary_fan_face_cd_identity_single_corner`
+> pins exactly that **by value**: it asserts that the tab's block survives
+> and that the hexagon body's block does **not** — so it refutes the
+> shorthand, rather than only showing the two backends agreeing. This is why the donor rule keeps its "first
+> radial-2 spoke" qualifier: drop it and the boundary fan — a shape this
+> operator fully supports (§3, §7) — is mispredicted.
 
 For verts that *are* flagged as edge-pair, this phase is skipped — they
 are collapsed in phase 4 instead. (The flag-then-act pattern: phase 2's
@@ -673,19 +864,22 @@ both edges, which the final isolated-vert sweep handles.
 arbitrary set of faces and merges them in one call. The operator
 *could* use it — collect the `k` faces from the fan walk (§3.1) and
 pass them as the input — and the result would be the same final
-merged face. The single-vert helper `BM_vert_dissolve` does in fact
-chain to `BM_disk_dissolve` for the manifold-interior case, which uses
-a similar pairwise-join loop internally.
+merged face. The single-vert helper `BM_vert_dissolve` also merges its
+fan out of pairwise joins for the manifold-interior case — but out of a
+*differently ordered* sequence of them (§6.7), which is why "both are
+pairwise" is not enough to conclude the two agree.
 
 The set-input operator's choice of `BM_faces_join_pair` per edge is a
 performance trade-off: the per-pair form is O(1) on the join itself
 (plus O(per-face perimeter) for the loop-cycle splice), where the
 many-input form scans the full union perimeter once per call to detect
 duplicates. For a vert with `k` edges where most pairs are clean, the
-`k` join-pair calls are cheaper than one `BM_faces_join` call. The
-operator's source notes the opposite case — high-valence verts — as a
-candidate for the many-input call, but the current implementation
-remains pair-by-pair.
+`k` join-pair calls are cheaper than one `BM_faces_join` call. (The
+trade reverses at high valence, where the many-input form's single
+perimeter scan would amortise better than `k` incremental splices — but
+BMesh's observable behaviour today is pair-by-pair at every valence, and
+that is what a parity implementation must reproduce, because the two
+forms differ in donor, not just in cost.)
 
 The two approaches produce the same canonical **topology** after the
 operator finishes: the same merged face with the same boundary loop
@@ -695,27 +889,34 @@ is worth stating precisely because it is the load-bearing detail for
 A/B parity:
 
 - The **pairwise** form (what the set-input operator actually runs)
-  resolves its winner to the face on `(v.e).l` — the **radial entry**
-  of `v`'s **disk anchor** (§6.3). This is the form whose
-  winner a compatible implementation must match.
+  resolves its winner to the **radial entry of the first radial-2 spoke
+  in disk order from `v.e`** (§6.3) — which is `(v.e).l`'s face *only
+  when the anchor is itself radial-2*, i.e. on a fully-interior fan.
+  This is the form whose winner a compatible implementation must match.
 - The **n-input** form (`BM_faces_join`) seeds the merged face's
   customdata from `faces[0]`, the *first entry of the face array it is
-  handed*. It does **not** consult `v.e` or any disk anchor itself —
-  the caller decides `faces[0]`.
+  handed*. It does **not** consult `v.e`, any disk anchor, or any radial
+  entry — the caller decides `faces[0]`.
 
 So the two forms pick the same winner **if and only if** the n-input
 caller places, as `faces[0]`, the same face the pairwise chain would
-have started on — i.e. the face on `(v.e).l`. They are not guaranteed
-to coincide for an arbitrary face-array ordering; the coincidence is a
-property of *anchoring the array to the canonical fan walk* (§3.1),
-whose first element is exactly that face. A caller that collects the
-fan with the §3.1 walk and passes it array-order to `BM_faces_join`
-reproduces the pairwise winner; a caller that sorts the array some
-other way (e.g. by element index) does not. The set-input operator
-sidesteps the question entirely by using the pairwise form, so for
-*this* operator the winner is unconditionally "the face on `(v.e).l`".
-The single-vert helper's `BM_disk_dissolve` path is likewise pairwise
-and starts its scan at `v.e`, so it agrees with the set-input form.
+have started on — i.e. the entry face of the first radial-2 spoke.
+They are not guaranteed to coincide for an arbitrary face-array
+ordering; the coincidence is a property of *anchoring the array to the
+canonical fan walk* (§3.1), whose first element is exactly that face on
+an interior fan. A caller that collects the fan with the §3.1 walk and
+passes it array-order to `BM_faces_join` reproduces the pairwise winner;
+a caller that sorts the array some other way (e.g. by element index)
+does not. The set-input operator sidesteps the question entirely by
+using the pairwise form, so for *this* operator the winner is the
+first-radial-2-spoke entry face of §6.3 — never a face-array position.
+
+The single-vert helper is *also* pairwise, and it *also* scans from
+`v.e` — and it still picks a different winner, because "pairwise from
+the anchor" does not pin the schedule. The helper reserves two of the
+spokes from the merge and joins the two resulting halves last, so its
+final donor is not the first join's donor at all. See §6.7; do not
+assume the two entry points agree.
 
 ### 6.6 The edge-collapse primitive and degenerate-face reaping
 
@@ -751,12 +952,14 @@ primitive in particular.
 #### What the primitive does
 
 Given a 2-valence vert `v` whose two incident edges are `e_kill`
-(connecting `v` to a neighbour `tv`) and `e_old` (connecting `v` to a
-neighbour `tv2`), the collapse:
+(connecting `v` to the neighbour `v_target`) and `e_old` (connecting `v`
+to the neighbour `v_old`) — the naming of
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8 — the
+collapse:
 
 1. Interpolates `v`'s vertex customdata and the per-loop customdata of
    the corner at `v` toward the surviving neighbour, then re-points
-   `e_old` so it spans `tv – tv2` directly, removing `v` from the
+   `e_old` so it spans `v_target – v_old` directly, removing `v` from the
    picture.
 2. For **every** loop in `e_kill`'s radial cycle (i.e. on every face
    that had `v` as a corner), unhooks that face's corner loop at `v`
@@ -777,19 +980,19 @@ requires at least 3 sides. A face with 4+ sides drops only to 3+ and
 survives; only triangle corners bottom out.
 
 ```
-   before collapse of v:              after collapse of v:
+   before collapse of v:                 after collapse of v:
 
-        tv2                                 tv2
-        /  \                                |
-   e_old    e_third                         | e_third  (the 2-gon's two
-      /        \                            |           sides span the
-     v -------- tv          -->            tv           same vert pair,
-        e_kill                                           so it is reaped)
+       v_old                                 v_old
+        /  \                                   |
+   e_old    e_third                            | e_third   (the 2-gon's two
+      /        \                               |            sides span the
+     v ------ v_target        -->          v_target         same vert pair,
+        e_kill                                              so it is reaped)
 
-   triangle (tv, v, tv2):              the 2-gon (tv, tv2) bounded
-   3 sides, v is one corner            by e_old and e_third is killed,
-                                       e_old and e_third are spliced
-                                       into one surviving edge
+   triangle (v_target, v, v_old):        the 2-gon (v_target, v_old) bounded
+   3 sides, v is one corner              by e_old and e_third is killed, and
+                                         e_old and e_third are spliced into
+                                         one surviving edge
 ```
 
 #### The reaping contract
@@ -803,10 +1006,10 @@ operation, before the primitive returns:
   unhooked from their edges' radial cycles and freed, then the face
   record is freed).
 - The collapse leaves the two surviving sides of the would-be 2-gon
-  spanning the *same* vertex pair (`tv – tv2`). One of them is the
-  re-pointed `e_old`; the other is the triangle's third edge `e_third`,
-  which already connected `tv – tv2`. These are now a **duplicate edge
-  pair**. The primitive's **kill-duplicate** behaviour (also enabled by
+  spanning the *same* vertex pair (`v_target – v_old`). One of them is
+  the re-pointed `e_old`; the other is the triangle's third edge
+  `e_third`, which already connected `v_target – v_old`. These are now a
+  **duplicate edge pair**. The primitive's **kill-duplicate** behaviour (also enabled by
   the dissolve family) splices them into a single edge: the duplicate's
   loops migrate onto the survivor and the now-empty duplicate is killed.
 
@@ -849,6 +1052,387 @@ reaping inside the collapse primitive (rather than as a dissolve-verts
 post-check) is what keeps every caller correct without each one
 re-deriving the cleanup.
 
+### 6.7 The single-vert helper's schedule — a different customdata donor
+
+The single-vert helper (`BM_vert_dissolve`, [`../BMESH_API.md`](../BMESH_API.md)
+§5) reaches the same *topology* as the set-input form on a manifold fan
+— one merged n-gon, the vert gone — but it gets there by a different
+schedule of joins, and by the entry-reseat rule (§6.3) a different
+schedule means a different customdata donor. This section derives the
+helper's schedule so an implementation can reproduce its donor exactly.
+Anything that dissolves a vertex *through the helper* inherits this rule
+rather than §6.3's — most importantly the per-vert coarsening step of
+[`UNSUBDIVIDE.md`](UNSUBDIVIDE.md).
+
+**Which fans take this path.** `BM_vert_dissolve` is only the outer
+dispatch: it settles the isolated / wire / edge-pair shapes itself and
+hands **every fan** — interior *and* boundary — to `BM_disk_dissolve`,
+whose sole precondition is the manifold-vert predicate, and that
+predicate *admits boundary spokes* (§3, [`../BMESH_API.md`](../BMESH_API.md)
+§5–§6). So a boundary fan is *routed* here; it is **not** true that it
+therefore behaves like an interior one. The derivation below is stated for
+the **interior** fan, and the boundary case is treated separately — with
+one configuration derived and the rest explicitly **uncharacterised** — in
+"Boundary fans" at the end of this section. Read that subsection before
+relying on this schedule for any vert that touches the mesh's outline;
+[`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) coarsens boundary ("tee") verts through
+this very helper, so the gap is load-bearing there.
+
+The fan path (`BM_disk_dissolve`) works with **two reserved spokes**:
+
+- **The base spoke** is the vert's disk anchor, `v.e` — the same edge
+  §6.3's sweep starts from, but here it is *excluded* from the merge
+  and used at the very end as the edge the vert is collapsed along.
+- **The keep spoke** is found by walking the disk forward from the
+  anchor and taking the **first edge that shares no face with the
+  anchor edge**. On an interior fan the spokes that share a face with
+  `v.e` are exactly its two fan-neighbours (on a boundary fan whose
+  anchor is a boundary spoke, its *one* fan-neighbour), so the keep
+  spoke is the first non-neighbour of the base spoke **in disk order** —
+  and disk order is attachment order (§3.1), *not* the geometric ring
+  order, so derive it before you trust it. Keep, too, is excluded from
+  the merge.
+
+Because base and keep are two distinct, non-fan-adjacent spokes, they
+**cut the fan's ring of faces into two contiguous arcs** — call them the
+*halves*. Every other spoke lies strictly inside one half.
+
+```
+              keep
+               |
+        \      |      /
+         \  f  |  f  /            base and keep (both drawn with `|`)
+          \    |    /             are the two RESERVED spokes: they are
+     f     \   |   /     f        never joined across. They cut the face
+            \  |  /               ring into two contiguous arcs — the
+   ----------- v -----------      halves. Every OTHER spoke — `\`, `/` AND
+            /  |  \               the two horizontal `-` — lies strictly
+     f     /   |   \     f        inside one half and is joined, so each
+          /    |    \             half merges down to a single face. The
+         /  f  |  f  \            halves meet only at the FINAL join, across
+        /      |      \           the edge surviving v's collapse along base.
+               |
+              base
+
+   half A = the arc of faces swept clockwise from base to keep
+            (it wraps through BOTH the upper-right and lower-right
+             sectors — a half is an ARC, not a hemisphere-above-the-line)
+   half B = the arc swept the other way, base to keep, through the left
+```
+
+Read the two halves off the *ring*, not off the picture's top/bottom
+split: each half runs from base **around** to keep, so it occupies the
+faces on one side of the base–keep cut in **disk order**, which sweeps
+past the horizontal, not just above it. Counting a half's faces off the
+diagram's upper arc alone under-counts it — and the whole point of the
+section is which half finishes last, which is a face-count-sensitive
+question.
+
+The schedule is then:
+
+1. **Merge each half.** Repeatedly: scan the disk forward from the
+   anchor, take the **first** spoke that is neither base nor keep and
+   still has two faces, join its two flanking faces, and **restart the
+   scan from the anchor**. Each join deletes the spoke it fired on
+   (this path *does* delete as it goes — unlike §6.3's no-delete sweep),
+   so the scan makes progress. Stop when no spoke qualifies. Each half
+   is now a single face; the mesh has exactly two faces at `v`.
+2. **Collapse the vert along the base spoke.** This is *not* a bare
+   join-edge-kill-vert. The helper uses the **collapse-with-faces** form
+   of the primitive (§6.6), and that form has two routes, selected by
+   whether the base spoke is a **boundary** edge:
+   - **Base is interior** (every fan traced in this section): the
+     primitive first **merges every face still incident at `v` in one
+     n-input join**, then **re-splits** the result across `v`'s two
+     surviving neighbours to recreate an edge where `v` used to be. So
+     the two halves are already one face before step 3 runs; the split
+     immediately parts them again along the recreated edge.
+   - **Base is a boundary edge**: no faces are merged; the primitive
+     takes the plain join-edge-kill-vert route
+     ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8),
+     removing `v` and fusing base and keep into one surviving edge.
+
+   Either way `v` is gone and base and keep have become one edge — but the
+   two routes are genuinely different surgeries, and confusing them is what
+   makes a boundary derivation go wrong (see "Boundary fans" below).
+3. **Join the two halves across that surviving edge**, if it still has
+   two distinct faces. On the interior-base route this re-merges the pair
+   step 2's split just parted. This is the final join, and it is the one
+   that decides the merged face's per-face customdata.
+
+**The donor is the same either way, and here is why.** The n-input join of
+step 2's interior-base route does *not* consult a radial entry (§6.3,
+bound 2) — its donor is the **first face of the vert's face iteration**,
+which is seeded from the vert's disk anchor and therefore reads as *the
+radial entry of the base spoke*. Both half-faces sit on the base spoke, so
+that entry is the **most recently created** of the two halves — i.e. **the
+last-completed half**. Step 3's pairwise join, applied to the split's two
+fragments, reads the same block. So "the donor is the last-completed half"
+is true on the interior fan under **either** reading, and it is true for a
+reason — not by coincidence: the two halves meet on the base spoke, and
+every route through the collapse reads *that* spoke's entry. This is what
+makes a literal implementation of the halves schedule reproduce BMesh's
+topology *and* its donor on `grid_3x3` (face 3), `disk_fan(5)` and
+`disk_fan(6)` (face 4).
+
+Apply the entry-reseat rule (§6.3) to the collapse and the donor falls out:
+
+> **Helper donor rule (interior fans).** Both half-faces are incident to
+> the base spoke — each half is bounded by *both* reserved spokes — so
+> the entry face the collapse reads there is whichever half-face was
+> **created last**. The merged n-gon therefore inherits the per-face
+> customdata of the **half that finished merging last** — and *within* a
+> half, the same rule chains that half's donor forward from its own first
+> join (a half is merged by the same running-survivor chain as §6.3, so a
+> half carries **its own first join's** donor). The set-input form's
+> answer, by contrast, is fixed by the *first* join of the whole fan
+> (§6.3).
+>
+> **Scope: this is stated for a fully-interior manifold fan.** For a
+> boundary fan see the next subsection — one configuration reduces to a
+> clean rule, and the rest is an open gap.
+
+#### Boundary fans — the two-face case, and the UNCHARACTERISED rest
+
+**A boundary fan's spokes do not form a ring.** With `k` faces there are
+`k + 1` spokes, the two outermost of which are boundary (radial-1), and
+the face "ring" is an **open chain**. Reserving two spokes on an open
+chain does *not* cut it into two arcs the way it cuts a closed ring — so
+the halves model of the interior derivation does not carry over, and the
+reachable configurations have to be enumerated by *where the reserved
+spokes land*, not assumed.
+
+**The structural fact that governs everything here.** A boundary spoke is
+radial-1: it has no loop pair, so the merge scan **never joins it**. It is
+therefore still incident at `v` when the collapse runs — *unless it was one
+of the two reserved spokes*. And the collapse demands a **2-valence** vert.
+Putting those together:
+
+> **The halves schedule is well-formed on a boundary fan only when `base`
+> and `keep` are *exactly the two boundary spokes*.** Any other assignment
+> leaves at least one unjoined boundary spoke standing alongside base and
+> keep, so `v` has ≥ 3 spokes when the collapse runs and the collapse's
+> precondition is violated.
+
+That condition is satisfiable on a **two-face** fan (3 spokes: 2 boundary,
+1 interior) and, on the fixtures probed, *not* at `k ≥ 3`. So a two-face
+boundary fan is the shape this guide characterises — and it reaches its
+answer down **two different branches**, depending on where the disk anchor
+sits:
+
+> **(i) Anchor is a boundary spoke → the empty-half case.** `base = v.e` is
+> boundary; the keep search steps forward and lands on the *other* boundary
+> spoke (the only remaining spoke that shares no face with base). So both
+> reserved spokes are boundary, and the fan's one interior spoke is the only
+> thing the scan joins. After that join `v` is genuinely 2-valence. Base is
+> a boundary edge, so the collapse takes the **plain join-edge-kill-vert
+> route** (step 2, second bullet): no faces are merged, and the surviving
+> edge carries **one** face. **There is no final join** — one half is empty.
+> **Donor = the interior spoke's radial entry**, i.e. the single join's
+> donor.
+>
+> **(ii) Anchor is the interior spoke → there is no keep spoke at all.**
+> Every other spoke (`{v, a}` on one face, `{v, b}` on the other) *shares a
+> face* with the anchor, so the keep search comes back empty and the helper
+> takes its **no-keep / low-valence branch** (below) instead of the halves
+> schedule: one pairwise join across the **anchor** spoke, then the collapse
+> of the now-2-valence vert, and no post-collapse join. **Donor = the anchor
+> spoke's radial entry** — and the anchor *is* the interior spoke, so this
+> is the same face as in (i).
+>
+> **Both branches therefore land on the same donor: the entry face of the
+> fan's single interior spoke.** That is also the answer the **set-input**
+> form gives on the same fan (§6.3) — the fan is small enough that "first
+> join" and "only join" coincide. The two entry points therefore agree on a
+> two-face boundary fan, and could only come apart once a chain is deep
+> enough to chain, which is precisely the case below that is *not*
+> characterised.
+
+Both branches are pinned by value, and **which** branch a fan takes is read
+back from the oracle's disk walk rather than assumed:
+`vert_dissolve_helper_boundary_fan_two_reserved_boundary_spokes_donor`
+(`hexagon_with_two_triangle_tabs` corner 0 — anchor is the hexagon's
+boundary closing edge `{5,0}`, so branch (i); donor = fixture face 1) and
+`vert_dissolve_helper_boundary_fan_no_keep_spoke_donor` (`open_disk_fan(2)`
+— anchor is `f0`'s closing edge `{0,2}`, which is the *interior* spoke, so
+branch (ii); donor = fixture face 1). [`UNSUBDIVIDE.md`](UNSUBDIVIDE.md)'s
+boundary ("tee") verts are two-face fans by definition, so they live here.
+
+**Everything else is an open gap.** At `k ≥ 3` the anchor is an interior
+spoke on any fan whose earliest-attached spoke is not on the outline — and
+`base` is simply `v.e`. Once `base` is interior, an unjoined boundary spoke
+survives to the collapse, `v` is **not** 2-valence, and the precondition
+above is violated. (The mirror configuration — `base` boundary but `keep`
+landing on an *interior* spoke, which is what the keep search picks at
+`k ≥ 3` — violates it the same way, and is a distinct un-probed shape.) The
+outcome is **not described by this guide**:
+
+> **UNCHARACTERISED (`k ≥ 3` boundary fans, either reserved spoke
+> interior).** The helper's behaviour here is *known to be neither of the
+> two bullets a halves model would predict.* It is **not** "the final join
+> doesn't fire": it is a **partial dissolve that reports failure**.
+> Probed on `open_disk_fan(k)` (an open `k`-triangle fan whose apex anchor
+> is an interior spoke, so `base` is interior), BMesh:
+>
+> - merges **every face of the fan** into a single `(k+2)`-gon — the join
+>   loop consumes the interior spokes, and the collapse's interior-base
+>   route (step 2, first bullet) merges what is left at `v` in one n-input
+>   join;
+> - then **fails to re-split**, because the two corners the split targets
+>   turn out adjacent on the merged face;
+> - and therefore **returns false with `v` still in the mesh**, demoted to
+>   an ordinary 2-valence corner of the merged face.
+>
+> Measured: `k = 3`, 5 V / 7 E / 3 F → 5 V / 5 E / **1 F**, result
+> `false`; `k = 4`, 6 V / 9 E / 4 F → 6 V / 6 E / **1 F**, result `false`.
+> A caller that reads `false` as "nothing happened" is wrong — the mesh
+> has been destructively altered. (A *second* call then succeeds, because
+> the surviving corner is now an edge-pair vert and takes the §3 collapse
+> branch.)
+>
+> What is **not** established: which faces get merged in which order for a
+> general boundary fan, what the surviving face's customdata donor is as a
+> **rule**, and how the answer varies with the base/keep configuration
+> (`base` boundary + `keep` interior is a distinct, un-probed shape and may
+> behave differently again). Do not extrapolate from the numbers above.
+>
+> This matters: [`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) §5.1 cites this section
+> as its donor rule for boundary ("tee") verts. That citation is sound
+> **only** for the two-face case above (which is all a tee ever is). The gap
+> is tracked as `dissolve_verts:helper-boundary-fan-k3` in the parity
+> dashboard's `FOLLOWUPS.md`, and probed — honestly, without asserting a
+> rule — by
+> `vert_dissolve_helper_boundary_fan_k3_partially_merges_and_fails`.
+
+**One thing that does hold whenever the halves schedule runs at all.** The
+base spoke is a *reserved* spoke, so it is never **joined across**, and no
+join takes its donor from "the base spoke's flanking face" the way a naive
+port of §6.3 would pick. (The collapse *reads* the base spoke's radial
+entry — that is how the interior fan's last-completed half wins — but by
+then that entry is a merged half-face, not an original fan face.) The
+no-keep branch (ii) is the exception that proves the rule: with nothing
+reserved, it joins across the anchor itself, and *there* the anchor's entry
+face is the donor outright.
+
+And on the interior fan, the two halves need not be merged in a tidy
+A-then-B order: the restart-from-anchor scan interleaves them in disk
+order, and a half made of three or more faces can itself be assembled out
+of several sub-merges. None of that matters to the donor as long as the
+entry-reseat rule is applied at every step — simulate the schedule and
+read off the last-created face on the base spoke.
+
+> **Worked example (the `grid_3x3` centre — compare §6.3).** Disk order
+> at vert 4 is `{1,4}, {4,3}, {5,4}, {4,7}`, so base = `{1,4}`. Walking
+> forward: `{4,3}` shares `f0` with the base → not it; `{5,4}` shares
+> `f1` → not it; `{4,7}` shares neither `f0` nor `f1` → **keep =
+> `{4,7}`**. The two reserved spokes cut the fan `{f0, f2, f3, f1}` into
+> half A = `{f0, f2}` (interior spoke `{4,3}`) and half B = `{f1, f3}`
+> (interior spoke `{5,4}`).
+>
+> The scan fires on `{4,3}` first (disk order): its entry face is `f2`,
+> so half A merges to `A = f2 ⊕ f0` carrying **f2**'s block. Restart;
+> the scan now fires on `{5,4}`: entry face `f3`, so half B merges to
+> `B = f3 ⊕ f1` carrying **f3**'s block. No spoke is left to join. Vert
+> 4 is collapsed along the base, and `A` and `B` are joined across the
+> surviving edge — whose entry is the last-created face on it, `B`. The
+> octagon carries **fixture face 3**'s per-face customdata. Confirmed
+> against the oracle.
+>
+> **Second worked example (`disk_fan(6)` — a 6-triangle fan around an
+> apex).** The fixture: apex vert `0`, rim verts `1 … 6`, faces built in
+> order `f_i = [0, r_i, r_{i+1}]` with `r_i = 1 + i` (indices wrapping),
+> so `f0 = [0,1,2]`, `f1 = [0,2,3]`, … `f5 = [0,6,1]`. Spoke `{0, r_j}`
+> is shared by `f_{j−1}` and `f_j`.
+>
+> **Derive the apex's disk order first — do not assume it is the
+> geometric ring order.** It is not, and a trace that assumes it fires
+> on the wrong spoke and reaches the wrong answer. Disk order is
+> *attachment* order from the anchor (§3.1), and the per-face perimeter
+> contract (§3.1's sub-rule: closing edge first, then the opening sweep)
+> fixes attachment order:
+>
+> | Face built | Ring | New spokes at the apex, in creation order |
+> |---|---|---|
+> | `f0` | `[0,1,2]` | apex is the **seam** `v0`, so the *closing* edge `{2,0}` is created first, then the opening `{0,1}` |
+> | `f1` | `[0,2,3]` | apex is the seam again; closing `{3,0}` created; `{0,2}` already exists (reused) |
+> | `f2` | `[0,3,4]` | `{4,0}` |
+> | `f3` | `[0,4,5]` | `{5,0}` |
+> | `f4` | `[0,5,6]` | `{6,0}` |
+> | `f5` | `[0,6,1]` | none — both `{0,6}` and `{1,0}` already exist |
+>
+> So the apex's **disk order** — anchor first, then "next" in attachment
+> order — is
+>
+> ```
+>   v.e = {0,2}   {0,1}   {0,3}   {0,4}   {0,5}   {0,6}
+>        (f0|f1) (f5|f0) (f1|f2) (f2|f3) (f3|f4) (f4|f5)
+> ```
+>
+> — which is **not** the ring order `f0, f1, f2, …`; the `f5|f0` spoke
+> sits *second*, right after the anchor, because it was the apex's second
+> attached edge. Everything below depends on that.
+>
+> **Base and keep.** Base = `v.e = {0,2}` (faces `f0`, `f1`). Walk the
+> disk forward: `{0,1}` shares `f0` → no; `{0,3}` shares `f1` → no;
+> `{0,4}` (faces `f2`, `f3`) shares neither → **keep = `{0,4}`**. The cut
+> gives half A = `{f1, f2}` and half B = `{f3, f4, f5, f0}` (the arc that
+> wraps *through* the anchor's other side).
+>
+> **The restart-scan, in disk order**, joining the first non-reserved
+> radial-2 spoke each pass and re-seeding from the anchor:
+>
+> | Pass | First eligible spoke | Faces on it | Entry (most recently created) | Result |
+> |---|---|---|---|---|
+> | 1 | `{0,1}` | `f5`, `f0` | `f5` | `X = f5 ⊕ f0`, carries **f5** (half B, partial) |
+> | 2 | `{0,3}` | `f1`, `f2` | `f2` | `A = f2 ⊕ f1`, carries **f2** — **half A complete** |
+> | 3 | `{0,5}` | `f3`, `f4` | `f4` | `Y = f4 ⊕ f3`, carries **f4** (half B, partial) |
+> | 4 | `{0,6}` | `Y`, `X` | `Y` (created in pass 3, after `X`) | `B = Y ⊕ X`, carries **f4** — **half B complete** |
+>
+> Half A completed in pass 2, half B in pass 4, so **B is the
+> last-completed half**. The vert is collapsed along the base and the
+> final join fires across the surviving edge, whose entry is the more
+> recently created of the two half-faces — `B`. The merged hexagon
+> carries **fixture face 4**'s per-face customdata. Confirmed against the
+> oracle. Note that neither the first-joined face (`f5`) nor the base
+> spoke's entry face (`f1`) wins: only the *last-completed half* does.
+>
+> **`disk_fan(5)` runs the same way** (its apex disk order is
+> `{0,2}(f0|f1), {0,1}(f4|f0), {0,3}(f1|f2), {0,4}(f2|f3), {0,5}(f3|f4)`;
+> base `{0,2}`, keep `{0,4}`, half A `{f1,f2}`, half B `{f3,f4,f0}`).
+> Pass 1 joins `{0,1}` → `X = f4 ⊕ f0` carrying **f4**; pass 2 joins
+> `{0,3}` → half A complete carrying `f2`; pass 3 joins `{0,5}` (now
+> flanked by `f3` and `X`, entry `X`) → half B complete carrying **f4**.
+> Half B completes last, so the merged pentagon carries **fixture face
+> 4**. Confirmed against the oracle.
+
+**Low-valence special cases — the no-keep branch.** When the disk walk
+finds *no* keep spoke — i.e. **every** spoke shares a face with the anchor
+— the helper cannot reserve anything and takes a dedicated branch instead
+of the halves schedule. This happens at 3 incident spokes (and at 2, where
+there is nothing to reserve), and note it is reached by **any** such vert,
+interior or boundary: a two-face *boundary* fan whose anchor is its
+interior spoke lands here (branch (ii) of "Boundary fans" above), because
+each of its two boundary spokes shares that fan's one face with the anchor.
+The branch is:
+
+- **Valence 3.** One pairwise join across the anchor spoke (donor = the
+  anchor's entry face, by the universal rule), and then the collapse —
+  and that is the whole branch. There is **no post-collapse join**: after
+  the single join, `v` is a 2-valence corner of the merged face and of
+  the one remaining fan face, and collapsing it pushes the remaining
+  face's corner count down. When that face was a triangle, the collapse
+  bottoms it out to a 2-gon, and **§6.6's reaping / duplicate-splice
+  contract disposes of it** — the reap, not a second join, is the
+  endgame. (This is the branch that makes a three-triangle fan collapse
+  cleanly to a single triangle.)
+- **Valence 2.** The order is reversed: collapse first, join after —
+  the surviving edge may still carry two distinct faces, and the join
+  fuses them.
+
+Both branches reduce to the same primitive contract (§6.6), so the
+entry-reseat rule still predicts the donor; only the fan-halving
+structure is absent.
+
 ---
 
 ## 7. Per-classification outcome summary
@@ -878,8 +1462,8 @@ With `use_face_split` set, the *manifold interior fan* row's `k` is
 1 per source-face *triangle slice* rather than 1 per source-face: the
 pre-pass slices each surrounding n-gon into one triangle (containing
 `v`) plus one `(n−1)`-gon (not containing `v`), so the post-join
-merged face has `2k` corners and the rest of each source face survives
-intact.
+merged face has **`k` corners** (the ring of the `k` diagonals — §4.2)
+and the rest of each source face survives intact.
 
 With `use_boundary_tear` set, the *manifold interior fan* and edge-pair
 rows for any boundary-touching `v` are replaced by the tear outcome:
@@ -991,10 +1575,12 @@ Cases worth calling out because they're easy to get wrong:
   unchanged.
 
 - **An input vert whose fan walk closes early because of a
-  customdata-only "doubled face".** `BM_faces_join` detects the
-  duplicate as an `r_double` return and leaves the duplicate in place
-  while killing the joined face; the operator's flag-based cleanup
-  keeps the duplicate live. In the unlikely event this triggers, the
+  customdata-only "doubled face".** The join **reports the unmergeable
+  coincident face back to its caller** as a second return value (see
+  `BM_faces_join`'s signature in [`../BMESH_API.md`](../BMESH_API.md) §5)
+  and leaves that duplicate in place while killing the joined face; the
+  operator's flag-based cleanup keeps the duplicate live. In the
+  unlikely event this triggers, the
   merged-face count is one *less* than the per-class table predicts.
   This is a corner case the canonical comparison tolerates as long as
   both A/B implementations behave the same way.
@@ -1031,14 +1617,18 @@ Cases worth calling out because they're easy to get wrong:
 - **Input vert whose customdata is non-trivial.** The vert's customdata
   is not interpolated onto any survivor — `v` is killed and its
   customdata is freed. The merged face inherits the customdata of the
-  face on `(v.e).l` — the **radial entry** of the vert's **disk
-  anchor**, which is the first face in the canonical fan
-  walk (§3.1, §6.3); the surviving loops on the merged face keep their
-  *own* per-loop customdata (they are the loops that lived on the source
-  faces' outer perimeters and are not touched by the join). This is the
-  "first-passed face wins" rule from
+  **radial entry face of the first radial-2 spoke in disk order from
+  `v.e`** (§6.3) — which is `(v.e).l`'s face on a fully-interior fan
+  (where the anchor is itself radial-2), and the first *interior*
+  spoke's entry face on a boundary fan (where the anchor may be a
+  radial-1 spoke the sweep skips). The surviving loops on the merged
+  face keep their *own* per-loop customdata (they are the loops that
+  lived on the source faces' outer perimeters and are not touched by the
+  join). This is the "first-passed face wins" rule from
   [`../BMESH_API.md`](../BMESH_API.md) §5 (`BM_faces_join` / `_pair`),
-  with the disk anchor of §3.1 fixing *which* face is first-passed.
+  with the disk order of §3.1 fixing *which* face is first-passed.
+  **This is the set-input form's rule only** — the single-vert helper's
+  donor is the last-completed half (§6.7).
 
 - **`use_face_split = true` on a 3-fan vert where every face is already
   a triangle.** The pre-pass finds every face's corner count is 3 and
@@ -1198,8 +1788,9 @@ The Euler-operator inventory the algorithm conceptually uses (per
 
 - **JFKE** (`BM_faces_join_pair`) — for the per-edge fan merge in phase
   3 and inside `BM_faces_join` itself.
-- **SFME** (`BM_face_split`) — for the n-gon corner diagonal in the
-  `use_face_split` pre-pass and inside the `bm_face_split` helper.
+- **SFME** (`BM_face_split`) — for the n-gon corner diagonal drawn by
+  the shared corner-splitting pre-pass routine, which both
+  `use_face_split` and `use_boundary_tear` run (§4.1, §5.1).
 - **JVKE** / **edge collapse** (`BM_vert_collapse_edge`) — for the
   edge-pair branch of phase 4. Its degenerate-face-reaping and
   duplicate-edge-splice contract is §6.6; reaping a 2-gon internally
@@ -1262,22 +1853,78 @@ every operator-parameter tuple and every input mesh, the post-dissolve
 meshes are **isomorphic per
 [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
-- **Customdata identity on the merged face.** Both implementations must
-  pick *the same* source-face winner for the merged face's per-face
-  customdata. The winner is **the face on `(v.e).l`** — the **radial
-  entry** of `v`'s **disk anchor** (§3.1, §6.3). Concretely, for a
-  fully-interior fan: start at the vert's disk anchor `v.e` (the
-  earliest-attached *surviving* incident edge), take that edge's radial
-  entry `e.l` (the loop the §6.5 append/removal rules left the pointer
-  on — read it, don't derive it), and the merged face inherits *that
-  loop's face's* per-face customdata. On a freshly built mesh the entry
-  reads as the loop of the second-built of the two faces flanking `v.e`;
-  once this operator has killed a face, it does not. An A/B test that
-  pins distinct per-face attributes on the source faces — see
-  `dissolve_verts_face_cd_identity_disk_walk_first_wins` — will catch
-  implementations whose fan walk anchors elsewhere (e.g. on the
-  first-built face, or on a different edge): on `grid_3x3` the correct
-  winner is fixture face 1, not face 0.
+- **Customdata identity on the merged face (set-input form).** Both
+  implementations must pick *the same* source-face winner for the merged
+  face's per-face customdata. For **this operator** the winner is the
+  **radial entry face of the first radial-2 spoke in disk order from
+  `v.e`** (§3.1, §6.3). Concretely: start at the vert's disk anchor `v.e`
+  (the earliest-attached *surviving* incident edge), step the disk
+  forward to the first spoke that has a **loop pair** (a boundary or
+  radial-≥3 spoke has none and is skipped — on a fully-interior fan this
+  is `v.e` itself), take that edge's radial entry `e.l` (the loop the
+  append/removal rules of
+  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5 left
+  the pointer on — read it, don't derive it), and the merged face
+  inherits *that loop's face's* per-face customdata. On a freshly built
+  mesh the entry reads as the loop of the second-built of the two faces
+  flanking that spoke; once this operator has killed a face, it does
+  not. Two A/B arms pin both halves of the rule:
+  `dissolve_verts_face_cd_identity_disk_walk_first_wins` (interior fan,
+  radial-2 anchor — on `grid_3x3` the winner is fixture face 1, not face
+  0) and `dissolve_verts_boundary_fan_face_cd_identity_single_corner`
+  (boundary fan, **radial-1 anchor** — on
+  `hexagon_with_two_triangle_tabs` corner vert 0 the anchor is the
+  hexagon's boundary closing edge, so the shorthand "the face on
+  `(v.e).l`" would predict face 0, and the correct rule and BMesh both
+  say **face 1** — the arm asserts the surviving blocks **by value**, so
+  it *refutes* the shorthand rather than merely showing two backends
+  agreeing). The high-valence arm
+  `dissolve_verts_high_valence_fan_face_cd_donor_bmop` extends the same
+  rule to `disk_fan(5)` / `disk_fan(6)`, where the sweep's chaining is
+  actually exercised: the anchor is radial-2 and the donor is fixture
+  **face 1** on both.
+- **Customdata identity on the merged face (single-vert helper).** The
+  helper is a *separate* contract with a *different* winner — the
+  last-completed half's block (§6.7) — and must be A/B-tested against
+  its own oracle. On `grid_3x3` the helper's winner is fixture face 3;
+  on the `disk_fan(5)` apex it is fixture face 4, and on `disk_fan(6)`
+  it is fixture face 4. **An A/B test must not cross the streams**:
+  comparing a set-input implementation against the helper's oracle (or
+  vice versa) reports a divergence that is an artefact of the mismatched
+  entry points, not a parity bug. The distinguishing evidence that a
+  test is mis-oracled rather than the implementation being wrong: the
+  topology matches exactly and *only* the per-face layer differs, on a
+  fan with **no** weld, **no** degenerate face, and **no** boundary —
+  the two schedules are the sole remaining degree of freedom. Test the
+  helper on **higher-valence fans (5-, 6-spoke), not just valence 4**.
+  A valence-4 fan under-discriminates for a precise reason, and it is
+  *not* that the halves are singletons — they are not (on `grid_3x3`
+  half A = `{f0, f2}` and half B = `{f1, f3}`, two faces each, §6.7).
+  It is that each half needs exactly **one** join, so a half's internal
+  *chaining* is never exercised, and any schedule that merges the same
+  two pairs in the same order lands on the same winner however it
+  chains. Push to `disk_fan(5)` / `disk_fan(6)` and a half needs two or
+  three joins, which separates the schedules — that is the cheapest
+  input that does.
+- **The single-vert helper on a boundary fan — test the two-face case,
+  and do NOT test a rule at `k ≥ 3`.** The helper's boundary behaviour is
+  characterised only for a **two-face** fan (§6.7), where the donor is the
+  single interior spoke's entry face down either branch. Two arms pin it
+  **by value**, one per branch — and each reads the fan's disk order back
+  from the oracle rather than assuming it, because the branch is *selected*
+  by where the anchor sits:
+  `vert_dissolve_helper_boundary_fan_two_reserved_boundary_spokes_donor`
+  (`hexagon_with_two_triangle_tabs` corner 0 — boundary anchor, empty half)
+  and `vert_dissolve_helper_boundary_fan_no_keep_spoke_donor`
+  (`open_disk_fan(2)` — interior anchor, no keep spoke). Both → fixture
+  face 1. At
+  `k ≥ 3` the helper **merges the whole fan and then returns false with
+  the vert still present** — a partial dissolve, not a clean outcome — and
+  the guide deliberately does *not* state a rule for it.
+  `vert_dissolve_helper_boundary_fan_k3_partially_merges_and_fails` is an
+  oracle-only **probe** that records exactly that (and nothing more); it
+  is not a parity pin, and a `loopmesh` implementation should not be held
+  to its numbers until the case is characterised.
 - **Customdata identity on collapsed edges.** The edge that survives
   after an edge collapse (§6.6) keeps the customdata of whichever of
   the two input edges was the "kept" side of the collapse. Pinning
@@ -1316,9 +1963,10 @@ meshes are **isomorphic per
 - **Iteration order of edges at a vert.** Phase 3 walks each input
   vert's edges and joins via each in turn, in disk-cycle order starting
   at the disk anchor `v.e` and stepping "next" (§3.1). This
-  is not free-floating runtime state: `v.e` is the first incident edge
-  created at `v`, and the "next" direction visits the incident edges in
-  creation order ("Disk order is build order", §3.1). Pinning this is
+  is not free-floating runtime state: `v.e` is the earliest-attached
+  **surviving** incident edge at `v`, and the "next" direction visits the
+  surviving incident edges in creation order ("Disk order is build
+  order", §3.1). Pinning this is
   therefore the same as pinning the fixture's element-creation order;
   matching the build order on both A/B sides makes the disk order — and
   hence the customdata winner above — line up. The merged-face
@@ -1332,6 +1980,25 @@ Strong A/B cases to cover (built on the fixtures in
   centre of `Fixture::grid_3x3()`. Four manifold quads merge into one
   octagonal n-gon (8 corners — the perimeter of the original
   3x3 grid). This is the canonical manifold-interior case.
+- **High-valence apex fan, both entry points, per-face customdata.**
+  `Fixture::disk_fan(5)` and `Fixture::disk_fan(6)` with a distinct
+  per-face value on every triangle, dissolving the apex. Run **two**
+  symmetric arms — one through the set-input BMOP, one through the
+  single-vert helper — because a valence-4 fan pins neither schedule's
+  chaining (see the two customdata bullets above):
+  - *Set-input* (`dissolve_verts_high_valence_fan_face_cd_donor_bmop`):
+    the anchor is radial-2, so the first join fires on it and the donor
+    is fixture **face 1** on both fans — carried unchanged through the
+    single-pass chain. This is the direct evidence that the BMOP's chain
+    keeps the **first** join's donor at valence > 4, and not just that
+    it happens to agree on a 4-fan.
+  - *Helper* (`vert_dissolve_helper_high_valence_fan_merged_face_cd_donor`):
+    the donor is the last-completed half — fixture **face 4** on both
+    fans (§6.7).
+
+  The pair is the symmetric pin. Pinning only one of them is how a
+  wrong-but-internally-consistent donor rule survives: the 4-fan agrees
+  with almost anything.
 - **Grid-centre interior vert, `use_face_split = true`.** Same fixture,
   but the pre-pass slices each surrounding quad with a diagonal first;
   the merged face is a quad and each source quad leaves an extra
@@ -1400,7 +2067,7 @@ here:
 
 - **dissolve-verts** (this document) — input is a vert set; the
   operator merges fans around each input vert.
-- **dissolve-edges** — input is an edge set; the operator joins the
+- **dissolve-edges** ([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md)) — input is an edge set; the operator joins the
   face on each side of every input edge (each edge invokes
   `BM_faces_join_pair` once), with an optional `use_verts` flag that
   cascades into vert collapses at the now-edge-pair verts that
@@ -1412,14 +2079,17 @@ here:
   the GC-bit cleanup pattern does. The angle-threshold and
   chain-tracking machinery dissolve-edges adds is not part of
   dissolve-verts.
-- **dissolve-faces** — input is a face set; the operator walks each
-  selected face's "manifold island" of selected neighbours, joins each
-  island into one face via `BM_faces_join` (the many-input form),
-  and optionally cascades into vert collapses at the boundary verts.
-  The island walk is a distinct algorithm; the GC-bit cleanup pattern
-  reappears.
+- **dissolve-faces** ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md)) — input
+  is a face set; the operator walks each selected face's "manifold
+  island" of selected neighbours, joins each island into one face via
+  `BM_faces_join` (the **many-input** form), and optionally cascades into
+  vert collapses at the boundary verts. The island walk is a distinct
+  algorithm; the GC-bit cleanup pattern reappears. **Note the donor
+  consequence:** because the merge is the n-input join, its per-face
+  customdata donor is `faces[0]` — the first face of the array the island
+  walk hands over — and **not** any edge's radial entry. The entry-reseat
+  donor rule of §6.3 is a statement about the *pairwise* join and does
+  not govern this operator (§6.3, bound 2).
 
-When the per-operator chapters for dissolve-edges and dissolve-faces
-land, this document's §3 ("fan walk") and §6 ("phases and GC") are the
-shared infrastructure references they should link back to without
-re-defining.
+This document's §3 ("fan walk") and §6 ("phases and GC") are the shared
+infrastructure those two chapters link back to without re-defining.

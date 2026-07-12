@@ -394,9 +394,22 @@ fn BM_faces_join_pair(mesh: &mut Mesh, l_a: Loop, l_b: Loop, delete: bool)
     -> Option<Face>;
 
 /// Dissolve `v`: remove it and repair the surrounding geometry. `BM_vert_dissolve`
-/// handles more configurations (boundary fans, wire) than `BM_disk_dissolve`,
-/// which targets a clean manifold disk. Return false if the configuration is
-/// not dissolvable.
+/// is the outer dispatch — it handles the isolated, wire and edge-pair shapes
+/// itself, and routes every *fan* shape (interior **or** boundary — a fan with
+/// boundary spokes still satisfies the manifold-vert predicate, §6) through
+/// `BM_disk_dissolve`, which is the fan-merge schedule proper. Return false if
+/// the configuration is not dissolvable (a genuinely non-manifold vert).
+///
+/// These are **not** the same algorithm as the set-input `dissolve_verts`
+/// operator, even on inputs where both apply. They reach the same topology,
+/// but they schedule their face-joins differently, so the merged face inherits
+/// a *different* source face's per-face customdata: the helper joins the fan
+/// into two halves and merges those last (donor = the last-completed half),
+/// where the set-input operator chains every join onto the running merged face
+/// (donor = the first join's donor). See
+/// [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.7 for the
+/// helper's schedule and §6.3 for the operator's. Pick the oracle that matches
+/// the entry point under test.
 fn BM_vert_dissolve(mesh: &mut Mesh, v: Vert) -> bool;
 fn BM_disk_dissolve(mesh: &mut Mesh, v: Vert) -> bool;
 

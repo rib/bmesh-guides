@@ -47,8 +47,9 @@ of a parity-selection pass (which verts to remove) over the
 > the surrounding fan." They are **not** interchangeable here. The
 > set-input BMOP joins fan faces pairwise and, on a customdata-only
 > coincident face, *keeps the doubled face live* (its flag-based cleanup
-> does not reap it — [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §8, the
-> `r_double` bullet). Unsubdivide instead calls `BM_vert_dissolve` →
+> does not reap the coincident face the join reports back as unmergeable
+> — [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §8, the doubled-face
+> bullet). Unsubdivide instead calls `BM_vert_dissolve` →
 > `BM_disk_dissolve`, which joins the fan and then **re-splits and
 > reaps** (`BM_vert_collapse_faces` with join-then-split, and a final
 > boundary-tee edge-collapse that *reaps any triangle it pushes below 3
@@ -60,6 +61,21 @@ of a parity-selection pass (which verts to remove) over the
 > face. The `triangulated_fan(4)` → 3/3/1 and `mixed_ngon_patch`
 > iterations-2 → 4/4/1 pins (§7.1, §7.2) are exactly the cases that
 > expose this; both are reached **only** through the reaping helper path.
+>
+> The two paths also disagree on **which source face's per-face
+> customdata the merged face inherits**, because they schedule their
+> fan-joins differently: the helper reserves two spokes, merges the fan
+> into two halves, and joins those last, so its donor is the
+> *last-completed half* ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.7);
+> the set-input BMOP chains every join onto the running merged face, so
+> its donor is fixed by the *first* join (§6.3). Unsubdivide inherits the
+> **helper's** rule. An implementation that composes unsubdivide on the
+> BMOP fan-merge therefore diverges on per-face attributes even where it
+> matches on topology — and because unsubdivide's later steps *collapse
+> through* the merged face, a wrong donor also mis-reports the weld
+> survivor downstream. Test unsubdivide's attribute flow on a fan of
+> valence 5 or more: valence-4 fans are too small to separate several
+> candidate schedules (§6.7).
 
 For the per-vertex fan-merge this operator leans on, see the single-vert
 dissolve helper `BM_vert_dissolve` / `BM_disk_dissolve` and the
@@ -448,10 +464,32 @@ absorbed cleanly — some survive as triangle edges in the coarsened mesh,
 which is why a single step yields the *mix* of triangles and quads
 measured in §5.2 rather than a lattice of clean coarse quads. Attribute
 handling
-follows the dissolve family: the merged face inherits per-face customdata
-from one fan face per [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §11, and no
-new vertex is created so there is no positional interpolation — the
-surviving `o` corners keep their exact coordinates.
+follows the dissolve family, and specifically the **single-vert
+helper's** donor rule — for an **interior** fan the merged face inherits
+the per-face customdata of the **last-completed half** of the fan
+([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.7; §11's *second* customdata
+bullet). It is **not** the set-input BMOP's rule (§11's first bullet,
+"first radial-2 spoke's entry face"), because unsubdivide dissolves
+through the helper, not the BMOP.
+
+**Caveat for boundary tees.** The helper's boundary donor is characterised
+in `DISSOLVE_VERTS.md` §6.7 **only** for the shape a boundary tee actually
+presents — a *two-face* fan. There the donor is the **entry face of the
+fan's single interior spoke**, whichever of §6.7's two branches the fan's
+disk anchor selects (anchor on a boundary spoke → both reserved spokes
+boundary, empty half, no final join; anchor on the interior spoke → no keep
+spoke exists, so the low-valence branch fires). Both land on the same donor,
+so a tee's attribute rule is unambiguous. That covers unsubdivide's own
+tees — §4's eligibility table *defines* a boundary tee as 2 boundary spokes
++ 1 interior spoke, i.e. exactly a two-face fan.
+
+It does **not** cover a `k ≥ 3` boundary fan, whose helper behaviour §6.7
+marks *uncharacterised* — so do not generalise this attribute rule to
+boundary verts of higher valence, and do not assume a boundary vert always
+dissolves: at `k ≥ 3` the helper can merge the fan and then **fail**,
+leaving the vert in place and the mesh partially dissolved. No new vertex is created, so there is
+no positional interpolation — the surviving `o` corners keep their exact
+coordinates.
 
 ### 5.1.1 Why the single-vert helper, and the degenerating-fan endgame
 
@@ -1005,7 +1043,9 @@ are **isomorphic per
   needed for the core.
 
 - **Per-face customdata identity.** A welded face inherits one fan face's
-  per-face CD per [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §11. A scaffold
+  per-face CD by the **single-vert helper's** donor rule — the
+  last-completed half ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.7),
+  *not* the set-input BMOP's first-join rule (§6.3). A scaffold
   that decorates the grid with a per-face CD layer only pins that axis if
   `bmesh-compat-tests/src/canonical.rs` captures it; confirm the canonical
   form covers the relevant layer kind before relying on a decorated
