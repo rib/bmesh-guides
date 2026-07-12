@@ -640,27 +640,82 @@ the fan yields (see [`POINTMERGE_FACEDATA.md`](operators/POINTMERGE_FACEDATA.md)
 §6, whose phase-one accumulator and phase-two non-has-math broadcast both key off
 that first corner). For those operators the first loop is **observable**, so an
 implementation that wants to match this model must reproduce the same first loop.
-This section pins exactly how that first loop is determined, and establishes that
-it is **fully reproducible from construction order** — there is no residual
+A second family cares about the **whole** order, not merely its head: a scan that
+keeps a running "best so far" under a *strict* comparison resolves every tie in
+favour of whichever candidate the fan yielded **earlier**, at any position — see
+[`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §7.0.1's
+fewest-corners carrier search, which scans the fan to its end. This section pins
+both: how the first loop is determined, and how the fan proceeds after it. Both
+are **fully reproducible from construction order** — there is no residual
 nondeterminism.
 
 #### Composing the fan
 
-The walk threads the disk and radial cycles together:
+The walk threads the disk and radial cycles together, but the two cycles are not
+threaded in the naive way, and the difference is observable. Before the steps,
+one definition the rest of this section leans on:
 
-1. Start at `v`'s disk-entry edge (`v.disk_start`). Walk the disk until the first
-   edge that carries a loop (a non-wire edge); call it `e0`.
-2. On `e0`, find the loop whose `vert` is `v` — call it the fan's **first loop**.
-   Yield it, then walk that edge's radial cycle, yielding the `v`-corner of each
-   face on `e0`.
-3. When the radial cycle of the current edge is exhausted, advance to the next
-   disk edge of `v` that carries a face-corner at `v`, and repeat from its
-   radial cycle.
+> **Corner edge.** A face `f` incident to `v` has *two* of its edges at `v`, but
+> exactly **one** loop whose `vert` is `v` — its **corner at `v`**. That loop
+> sits on exactly one of the two edges: the one `f` traverses *away* from `v` in
+> winding order. Call that `f`'s **corner edge at `v`**. The other edge at `v` —
+> the one `f` arrives on — carries `f`'s loop too, but that loop's `vert` is the
+> *far* endpoint, not `v`.
 
-So the fan is "for each incident edge in disk order, for each face on that edge
-in radial order, the corner at `v`." The two ordering questions that fix the
-*first* corner are therefore: **which edge does the disk walk reach first**, and
-**which loop does that edge's radial walk start from**.
+The fan is keyed on **corner edges**, not on incident edges:
+
+1. **Seed edge.** Start at `v`'s disk-entry edge (`v.disk_start`, the *disk
+   anchor*). Walk the disk forward until the first edge that carries a loop (a
+   non-wire edge); call it `e0`.
+2. **First loop.** Take `e0`'s **radial entry** loop (its *last-attached* face's
+   loop — see below) and **corner-adjust it to `v`**: if its `vert` is already
+   `v` it is the fan's **first loop**; otherwise step one corner forward along
+   its face (`loop_links.next`), which lands on `v`. Yield it. Its face is the
+   fan's first face; its edge is that face's **corner edge**, which is *not
+   necessarily* `e0`. Call it `e_cur`.
+3. **Finish the current corner edge's group.** Walk `e_cur`'s radial cycle
+   forward from the loop just yielded, yielding every loop whose `vert` is `v`
+   and **skipping** loops whose `vert` is the far endpoint (those belong to faces
+   whose corner at `v` lives on some *other* edge, and they will be yielded
+   there). Stop on wrap-around.
+4. **Advance.** Step forward through `v`'s disk from `e_cur` to the next edge
+   that carries at least one loop with `vert == v` — i.e. the next edge that is
+   some incident face's **corner edge**. That edge's group starts at the first
+   `v`-vert loop found walking forward from **its** radial entry (there is no
+   corner-adjust hop here; that hop happens only for the seed in step 2). Repeat
+   from step 3.
+5. **Stop** once every incident face-corner has been yielded.
+
+So the fan is "**for each corner edge in disk order, for each face whose corner
+at `v` lives on that edge, in that edge's radial order**". Three consequences,
+each of which an implementation can get wrong independently:
+
+- **Each incident face is yielded exactly once** — once *per face*, not once per
+  (face, incident-edge) pair. The grouping key is the face's corner edge, and a
+  face has exactly one of those, so no de-duplication is needed and none is
+  performed. A walk phrased as "for each incident edge, for each face on that
+  edge" visits every face **twice** (once at each of its two edges at `v`) and is
+  therefore *not* this walk — de-duplicating it by first occurrence does not
+  repair it either, because it yields faces in a **different order** (it can
+  surface a face at its *arrival* edge, which the real walk never does).
+- **The disk order of the groups begins at the first face's corner edge**, not at
+  `e0`. When the seed's corner-adjust hop moves the first loop onto the face's
+  other edge, the whole group sequence is rotated to start there; `e0`'s own
+  group is then reached last, on the wrap.
+- On a **consistently wound manifold** vertex the groups are singletons — each
+  edge at `v` is the corner edge of exactly one of its two faces — so the fan
+  degenerates to "one face per edge, in disk order from the first face's corner
+  edge". Groups of size ≠ 1 only arise with non-manifold radial cycles or
+  inconsistent winding, where an edge may be the corner edge of several faces, or
+  of none.
+
+The two ordering questions that fix the *first* corner are therefore: **which
+edge does the disk walk reach first** (`e0`), and **which loop does that edge's
+radial entry point at**. Both are answered below. (An order-sensitive
+consumer of the *whole* fan, not just its first corner, needs the group rule
+above as well — see
+[`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §7.0.1, whose
+carrier search scans the fan to its end and takes the first minimum.)
 
 #### The disk's anchor edge — first-attached wins, and the walk runs forward from it
 
@@ -695,8 +750,9 @@ Once the walk reaches `e0`, it must pick **one** loop from `e0`'s radial cycle �
 the loop that will be the fan's first. The pick is the edge's radial-entry loop,
 `e0.radial_start`. The crucial detail is which loop that entry points at, and the
 radial cycle uses the *opposite* convention from the disk. Each time a loop is
-appended to an edge's radial cycle, the edge's radial-entry pointer (`e.l`, the
-radial equivalent of `disk_start`) is **moved to the just-appended loop**. So:
+appended to an edge's radial cycle, the edge's radial-entry pointer
+(`e.radial_start`, the radial equivalent of `disk_start`) is **moved to the
+just-appended loop**. So:
 
 - `e0.radial_start` points at the **most recently attached** (last-attached)
   face's loop on `e0`.
@@ -704,6 +760,39 @@ radial equivalent of `disk_start`) is **moved to the just-appended loop**. So:
 - For a manifold edge (two faces) it is the **second** face attached to the edge.
 - For a non-manifold edge (≥ 3 faces) it is the **last** face attached — the one
   whose corner the fan will surface first.
+
+#### Where a new radial loop splices in — after the entry, which then moves onto it
+
+The entry pointer tells you where a radial walk *starts*; the **splice position**
+tells you what it visits next, and the two are set by the same append step. This
+second half of the convention is easy to leave unstated and impossible to work
+without: any operator that rebuilds a radial cycle by walking the old one forward
+(§8.1's edge split is the archetype) has its output order decided by it.
+
+The rule: a newly appended loop is spliced in **immediately after the current
+entry**, and the entry is *then* re-seated onto that new loop. Track a cycle
+built by appending L₁, L₂, L₃, L₄ in that order and the two facts fall out
+together:
+
+```text
+   append L1     cycle: L1                     entry -> L1
+   append L2     cycle: L1 -> L2               entry -> L2   (L2 placed after L1)
+   append L3     cycle: L1 -> L2 -> L3         entry -> L3   (L3 placed after L2)
+   append L4     cycle: L1 -> L2 -> L3 -> L4   entry -> L4   (L4 placed after L3)
+```
+
+- The cycle's **forward (`next`) order is attachment order** — each append lands
+  the new loop at the back, because "after the current entry" *is* the back.
+- The **entry is the last-attached loop** (restating the bullets above), so it is
+  the back of that order.
+
+Composing them gives the fact operators actually consume: **a forward walk from
+the entry visits the last-attached loop first, then wraps to the first-attached
+and runs forward from there** — i.e. Lₙ, L₁, L₂, …, Lₙ₋₁. The loop such a walk
+reaches **last** is therefore the **second-to-last attached** (Lₙ₋₁), which for a
+manifold edge (n = 2) is the **first-attached** face, and for a boundary edge
+(n = 1) is that one face. §8.1 relies on exactly this to say where an edge split
+leaves the two halves' radial entries.
 
 This asymmetry — disk keeps the *first* attached as its anchor, radial keeps the
 *last* attached as its entry — is the single most error-prone detail when aligning
@@ -772,7 +861,54 @@ fn fan_first_loop(mesh: &Mesh, v: VertexRef) -> Option<LoopRef> {
         if e == start { return None; }           // no incident face: empty fan
     }
 }
+
+/// The full fan, in order — each incident face's corner at `v`, exactly once.
+/// The first loop is `fan_first_loop`; the rest follow the corner-edge grouping
+/// of "Composing the fan" above.
+fn fan_loops(mesh: &Mesh, v: VertexRef) -> Vec<LoopRef> {
+    let total = corner_count_at(mesh, v);        // # of incident face-corners at v
+    let Some(first) = fan_first_loop(mesh, v) else { return vec![] };
+
+    let mut out = Vec::with_capacity(total);
+    let mut group_first = first;                 // first loop of the current group
+    let mut cur = first;
+
+    while out.len() < total {
+        out.push(cur);
+
+        // Next v-corner within the current corner edge's radial cycle.
+        cur = radial_next_at_vert(mesh, cur, v); // skips loops whose vert != v
+        if cur == group_first {
+            // Group exhausted: step to the next corner edge in disk order.
+            let e_next = disk_next_corner_edge(mesh, mesh[group_first].edge, v);
+            group_first = radial_first_at_vert(mesh, e_next, v); // from e_next's
+            cur = group_first;                                   // radial entry
+        }
+    }
+    out
+}
 ```
+
+Three helpers carry the rule, and each is the place a port drifts:
+
+- `radial_next_at_vert(l, v)` — walk `l`'s edge's radial cycle forward from `l`,
+  return the first loop whose `vert` is `v`, wrapping back to `l` if there is no
+  other. It **skips**, it does not stop at, loops sitting at the far endpoint.
+- `disk_next_corner_edge(e, v)` — walk `v`'s disk forward from `e`, return the
+  first edge that carries **at least one** loop with `vert == v`. Edges that are
+  wire, or that only ever carry far-endpoint loops (possible under inconsistent
+  winding), are skipped.
+- `radial_first_at_vert(e, v)` — walk `e`'s radial cycle forward **from `e`'s
+  radial entry** and return the first loop whose `vert` is `v`. Note this is a
+  *search*, not the corner-adjust hop of `fan_first_loop`: only the seed group
+  hops onto the face's other edge; every later group starts from its own edge's
+  entry.
+
+Termination is by **count** — `total` corners, one per incident face — not by
+returning to the start loop. That matters: the disk walk in
+`disk_next_corner_edge` will happily wrap past `e0`, and it must, because when
+the seed hop rotated the group order `e0`'s own group is still waiting at the
+end.
 
 #### Is it reproducible? Yes — fully, from construction order
 
@@ -905,7 +1041,8 @@ loop, vertex `1` would land on face 0 (brand 100), contradicting the measured
 The one event that *changes* a fixed first loop after construction is removing
 the entry element itself: removing `v.disk_start` from the disk re-seats the
 anchor on a surviving incident edge, and removing the last-attached face from an
-edge re-seats `e.l` on a survivor. Both follow deterministic rules too, but an
+edge re-seats that edge's **radial entry** on a survivor. Both follow
+deterministic rules too, but an
 operator that mutates topology before reading the fan must account for the
 re-seat rather than assuming the original construction-order anchor still holds.
 
@@ -935,6 +1072,12 @@ procedure (evaluate per vertex `v`):
 4. **Corner-adjust to `v`.** If that loop's `vert` is already `v`, it is the
    first loop; otherwise step one corner forward along its face (`loop_links.next`)
    so it lands on `v`.
+5. **For the rest of the fan** (only if you consume more than the first corner —
+   a carrier search does; a broadcast does not): continue by **corner edge**, per
+   "Composing the fan" above and `fan_loops`. In particular, the walk's current
+   edge after step 4 is the **first loop's own edge** — which is the first face's
+   corner edge, and *not* `e0` when step 4's hop fired — and each incident face is
+   yielded **once**, never once per incident edge.
 
 The two attachment-order facts the procedure reads back, which an implementation
 must therefore *produce* the same way at construction time:
@@ -1013,12 +1156,26 @@ returned handles refer to. "Cycle surgery" means the specific relinking of disk,
 radial, and loop links; getting this exactly right is the whole task.
 
 The returns / identity clause is the part callers compose against, so it is
-stated precisely. The *position* a new element takes within a cycle is **not**
-part of the contract: it is unobservable up to mesh equivalence (see
+stated precisely. As a default, the *position* a new element takes within a cycle
+is **not** part of the contract: it is unobservable up to mesh equivalence (see
 [`MESH_COMPARISON.md`](MESH_COMPARISON.md)), so a caller should reach a freshly
 created element through the operator's return value, never by assuming where it
 landed in a `next`/`prev` walk. What *is* observable, and therefore contractual,
 is incidence, winding/orientation, and attribute values.
+
+> **The one carve-out — cycle *heads* an operator leaves behind.** That default
+> is about where an element sits *relative to its neighbours*, and it holds. It
+> does **not** license treating an operator's effect on a cycle's **entry
+> pointer** (a vertex's disk anchor, an edge's radial entry — §6.5) as free.
+> Those entries are what the loops-of-vert fan order is *defined* from, so an
+> operator that re-seats them changes the order a later fan walk yields — and a
+> caller that resolves a choice by "first face in the fan" then produces a
+> **different mesh**, not merely a differently-ordered one. That makes the
+> re-seat observable *through the caller*, and therefore contractual. §8.1 pins
+> it for the edge split, which is the operator whose re-seat is most often read
+> back; [`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §7.0.1 is
+> the caller that reads it. Do not discard §8.1's fan-order clause as an internal
+> detail on the strength of the paragraph above.
 
 Throughout, "splice X out of cycle C" means: set `X.prev.next = X.next` and
 `X.next.prev = X.prev`. "Splice X into cycle C after P" means: set
@@ -1046,16 +1203,35 @@ invariant all remain valid.
 
 **Surgery.**
 
-1. Let `v_far` be `edge`'s other endpoint. Create `v_new`.
-2. Create `e_new` connecting `tail` and `v_new`; insert it into the disk cycles
-   of `tail` and `v_new`.
-3. Detach `edge` from `tail`'s disk and re-attach it to `v_new`'s disk; rewrite
-   `edge.verts` so `edge` now connects `v_far` and `v_new`.
-4. For each loop `l` on `edge`'s (pre-split) radial cycle: create a new loop
+The order of the first three steps is **not** free: it is what seats `v_new`'s
+disk anchor, and the anchor is contractual (see the fan-order clause below, and
+the carve-out in §8's preamble). The retained half must reach `v_new`'s empty
+disk **before** the fresh half exists in it.
+
+1. Let `v_far` be `edge`'s other endpoint. Create `v_new`, whose disk is empty.
+2. **Move `edge` onto `v_new` first.** Detach `edge` from `tail`'s disk and
+   attach it to `v_new`'s — still-empty — disk; rewrite `edge.verts` so `edge`
+   now connects `v_far` and `v_new`. Because the disk was empty, `edge` becomes
+   `v_new`'s **disk anchor** (§6.5), and stays so for the rest of the operator.
+3. **Only then create `e_new`**, connecting `tail` and `v_new`, and insert it
+   into the disk cycles of `tail` and `v_new`. In `v_new`'s disk it joins an
+   already-anchored cycle, so it does *not* become the anchor. (If your
+   primitives create an edge pre-linked into both endpoints' disks, unlink
+   `e_new` from both, do step 2, and re-insert it here — creating it early and
+   leaving it linked would hand `v_new`'s anchor to the wrong half.)
+4. Walk `edge`'s (pre-split) radial cycle **forward from its radial entry**,
+   detaching each loop as you go. Because this step *rebuilds* `edge`'s radial
+   cycle while notionally traversing it, a literal in-place forward walk can
+   revisit loops it has just re-attached: **capture the pre-split loops in
+   forward-from-entry order first** (equivalently: clear `edge`'s radial entry
+   before rebuilding, so the walk cannot re-enter the cycle it is emptying), then
+   process that snapshot in order. For each loop `l` so reached: create a new loop
    `l_new` at `v_new` and splice it into the face's loop cycle immediately
    after `l`. Then assign edges: the loop covering the `v_far` side keeps
    `edge`; the loop covering the `tail` side takes `e_new`. Attach each loop to
    the correct edge's radial cycle. Increment each affected face's `len`.
+   The *direction and start* of this walk are load-bearing, not incidental — the
+   two halves' radial entries are left wherever it finishes (see below).
 
 **Returns / identity.** Returns `(v_new, e_new)`. The input `edge` handle
 **survives** — it is the *same* edge, now spanning `v_far`–`v_new`; `e_new` is
@@ -1064,6 +1240,39 @@ and `v_far` are unchanged. Every face that used `edge` keeps the same face
 handle and gains exactly one corner at `v_new`; any loop a caller held on `edge`
 remains a valid loop (now carrying `edge` or `e_new` according to the side
 rule). Radial count is preserved on both `edge` and `e_new`.
+
+**Cycle heads the split leaves behind (the fan-order contract).** §6.5 pins the
+loops-of-vert fan order — disk-major from the vertex's *disk anchor*, radial-minor
+from each edge's *radial entry* — and warns that an operator which mutates topology
+before reading a fan must account for how the mutation **re-seats** those entries.
+SEMV is exactly such a mutation, and it is the one whose re-seat is most often read
+back (any operator that fans out from a freshly inserted vertex — §9's refinement
+compositions do this constantly). The rule is:
+
+- **`v_new`'s disk anchor is the retained `edge`**, not `e_new`. Step 2 attaches
+  `edge` to `v_new`'s (empty) disk *before* step 3 creates `e_new`, so `edge`
+  becomes the anchor and `e_new` merely joins the disk behind it. So the fan of
+  `v_new` starts its disk walk on the half that spans `v_new`–`v_far` — the half
+  *away* from `tail`.
+- **Each half's radial entry is re-seated on the loop of the face the radial
+  rebuild processed last.** Step 4 walks the pre-split radial cycle forward from
+  its entry and appends each face's two rebuilt loops to the two halves; each
+  append re-seats that half's entry onto the just-appended loop (§6.5), so what
+  survives is the face processed **last** in the walk. Which face that is follows
+  from §6.5's splice rule ("after the entry, which then moves onto it"): the
+  forward walk from an edge's entry runs *last-attached, then first-attached,
+  second, …*, so it **ends** on the face attached **second-to-last** to the
+  original edge. For a boundary edge that is its one face; for a **manifold edge
+  (radial length 2) it is the face attached *first*** of the two.
+
+Composing the two: **the first face a fresh `v_new`'s fan yields is the face that
+heads the retained half's radial cycle** — for a manifold edge, the face that was
+attached to the split edge **first**. An implementation that reproduces §6.5's
+attachment-order conventions gets this for free; one that does not must reproduce
+the re-seat explicitly, because the choice is observable wherever a caller resolves
+a tie by "first in the fan" (see
+[`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §7.0.1, whose
+connect-carrier search does exactly that).
 
 **Inverse.** Join Edge, Kill Vert (§8.2), applied to `v_new`.
 
