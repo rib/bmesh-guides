@@ -244,6 +244,22 @@ alternate in disk order:
    face f_i is flanked by edge e_i and edge e_(i+1)
 ```
 
+**Where this ordering comes from — read this before indexing anything by it.**
+"Disk order" in this document is *not* the order in which
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2's stored disk
+cycle happens to chain `v`'s edges. That cycle is an insertion-ordered
+convenience list with **no** winding orientation and no guarantee that
+consecutive entries even share a face — it tells you *which* edges meet at `v`,
+not how they interleave with the faces. The interleaved sequence above is
+**constructed**, by the winding walk defined in §7.6.2 (*"The sense of the disk
+walk"*): from an edge `e_i`, step to the face whose corner at `v` *leaves* along
+`e_i` (that face is `f_i`, and `e_i` is its **winding-outgoing** edge at `v`),
+then to that face's other `v`-edge (`e_(i+1)`, the one its corner arrives along),
+and repeat until the fan closes. Every index in this document — the ring verts
+`r_i` of §5.1, the corner-segment donors of §6.5.1, the boundverts of §7.6.1, the
+disk-predecessor donor of §8.3.0.3 — is stated against *that* walk. Build the
+order with the walk; do not read it off the stored cycle.
+
 Each **edge** `e_i` gets exactly one ring vertex `r_i` (§4). Each **face** `f_i`
 is bounded by two consecutive edges `e_i` and `e_(i+1)`, so its corner at `v`
 gets cut off by the chamfer edge `(r_i, r_(i+1))`. The **cap** face is bounded
@@ -648,9 +664,10 @@ fn bevel_vertex_one_segment(mesh: &mut Mesh, v: VertRef, offset: f32) {
 ### 5.1 Ring order and cap winding
 
 The ring verts are emitted in the **disk order** of the incident edges around
-`v` (the disk cycle of
-[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2, traversed in
-§6.1). The cap face's boundary loop is that same ring, wound so the cap's
+`v` — the interleaved edge/face fan of §3.2, *constructed* by the winding walk of
+§7.6.2 rather than read off the stored disk cycle of
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2 (which supplies
+the incident-edge *set*, not an orientation). The cap face's boundary loop is that same ring, wound so the cap's
 geometric normal agrees with the original corner's outward direction — i.e. the
 cap faces the way the removed vertex's surrounding faces faced. Concretely, the
 cap is wound the **opposite** way the incident faces traverse the ring verts, so
@@ -708,8 +725,8 @@ chamfer; the placement is geometric only). The **per-edge** customdata of the
 new edges is *not* default, however: each surviving (re-pointed) original edge
 keeps its own per-edge layers unchanged, and each freshly-minted chamfer / fill
 edge **inherits** the per-edge customdata of an original incident edge of `v` by
-the rule in **§6.5** (the chamfer edge inherits the owning edge of its leading
-ring-vert endpoint). The cap face and re-stitched faces inherit per-loop
+the rule in **§6.5** (a chamfer edge minted in a rebuilt face inherits from that
+face's **winding-outgoing** original edge at `v`). The cap face and re-stitched faces inherit per-loop
 customdata from the original corner's loops at `v` by the standard
 corner-inheritance convention used when a corner is split (the loop-customdata
 interpolation hooks the splitting Euler operators expose,
@@ -918,9 +935,31 @@ re-stitch, exactly as in the isolated case; the surviving segment sits *between*
 the two chamfer edges and is the one piece of `f`'s `E`-side boundary that is
 shared geometry rather than newly minted. The surviving segment keeps `E`'s
 per-edge customdata because it *is* `E` re-pointed; each fresh chamfer edge takes
-its per-edge customdata by inheritance from an original incident edge, per §6.5
-(the chamfer edge `r_a'`–`r_a` inherits the owning edge of its leading endpoint
-`r_a'`, and so on).
+its per-edge customdata by inheritance from an original incident edge, per §6.5:
+**the donor is that rebuilt face's winding-outgoing original edge at the corner
+in question** (§6.5.1) — *not* the owner of whichever endpoint the boundary walk
+reaches first.
+
+Read it straight off the diagram above, and note that the two corners of the
+*same* face answer differently:
+
+- At **`a`**, `f` arrives along `a`'s other `f`-edge (from `prevA`) and *leaves*
+  along `E`. So `f`'s winding-outgoing edge at `a` is **`E`**, and `a`'s chamfer
+  edge `r_a'`–`r_a` inherits **`E`'s** per-edge block.
+- At **`b`**, `f` arrives along `E` and *leaves* along `b`'s other `f`-edge. So
+  `f`'s winding-outgoing edge at `b` is **that other edge**, and `b`'s chamfer
+  edge `r_b`–`r_b'` inherits **its** block — not `E`'s.
+
+The asymmetry is not a special case for shared edges; it is the winding-outgoing
+rule applied twice in one face. `E` donates at whichever endpoint `f` *leaves*
+along `E`, and at the other endpoint `f` merely arrives along it. When `E` is
+manifold, the **other** face straddling it traverses `E` in the **opposite**
+direction — that is just the consistent-winding condition that gives the surviving
+segment its radial count of 2 — so *that* face's chamfer picks up `E`'s block at
+the *other* endpoint. `E`'s block therefore does reach one chamfer at each of `a`
+and `b`, but in a **different face** at each.
+This is the same endpoint flip that §7.7.3 regime 1 turns into a rule for edge
+bevel.
 
 When `f` is the *only* face straddling `E` from the relevant side, this is the
 whole story. When `E` is an interior (manifold) edge with two incident faces,
@@ -1007,32 +1046,43 @@ edge `(r_i, r_(i+1))` between them, and the cap then adopts that same edge
 rebuild, because the rebuild is where the new edge first appears and where its
 source is unambiguous.
 
-When a beveled corner is cut out of face `f`, walk `f`'s **rebuilt boundary** in
-the face's own winding order. Every new boundary vertex the corner contributes —
-each ring vert `r_i` — is emitted *while the walk is traversing one specific
-original incident edge of `v`*: the edge `e_i` of `f` whose `v`-corner that ring
-vert replaces. Record, alongside each emitted boundary vertex, **the original
-incident edge it was emitted under** (its *owning edge*). Then:
+Each ring vert has an unambiguous **owning edge**: the original incident edge of
+`v` that it was slid along (§4). A face `f` incident to `v` has exactly *two* of
+`v`'s edges on its boundary, so its rebuilt corner contributes exactly two ring
+verts, owned by those two edges. The rule picks one of the two:
 
-> **A freshly-minted edge between two consecutive rebuilt-boundary vertices
-> inherits its per-edge customdata from the owning edge of its _first_ endpoint
-> in the walk order.**
+> **A freshly-minted edge in a rebuilt face's corner inherits the per-edge
+> customdata of that face's _winding-outgoing_ original edge at `v`** — the edge
+> along which `f`'s corner at `v` *leaves*, i.e. the one `f`'s loop at `v` points
+> towards. (The other of the two, the edge the corner *arrives* along, is the
+> winding-incoming one and is **not** the donor.)
 
-Concretely, for the single-segment cap, each chamfer edge runs between `r_i` and
-`r_(i+1)`; its first endpoint in the face-walk is `r_i`, whose owning edge is
-the original edge `e_i`. So:
+"Winding-outgoing at `v`" is the same relation the disk walk is oriented by
+(§7.6.2, *"The sense of the disk walk"*), so with the disk indexed in that sense —
+`e_i → f_i → e_(i+1)`, which makes `e_i` the winding-outgoing edge of `f_i` at
+`v` — the rule reads:
 
-> **The chamfer edge `(r_i, r_(i+1))` inherits the per-edge customdata of the
-> original incident edge `e_i`** — the edge of `v` whose ring vert is the
-> chamfer edge's *leading* endpoint in the re-stitched face's boundary order.
+> **The chamfer edge minted in face `f_i`, running between the ring verts
+> `r_i` and `r_(i+1)`, inherits the per-edge customdata of `e_i`.**
 
-The "first endpoint in the walk order" qualifier is what makes the rule
-deterministic: a chamfer edge has two ring-vert endpoints, `r_i` and `r_(i+1)`,
-owned by two *different* original edges `e_i` and `e_(i+1)`, and the rule picks
-the **leading** one (`e_i`) as the source. Implemented as a re-stitch that
-records a parallel `(boundary_vertex, owning_edge)` list and, after the face is
-rebuilt, copies `owning_edge[k]`'s per-edge layers onto the new edge leaving
-`boundary_vertex[k]`, this is a single pass with no geometry of its own.
+**Do not restate this as "the first endpoint of the new edge in the face's
+boundary walk", and prefer not to say "leading" / "trailing" at all here.** The
+two words are the trap: they name one position in the *disk fan* order and the
+*opposite* position in the *rebuilt face's boundary walk*, so any sentence built
+on them is ambiguous and half the time inverted. Walking `f_i`'s rebuilt boundary
+in the face's own winding order visits the **winding-incoming** side's ring vert
+`r_(i+1)` **first** and the **winding-outgoing** side's `r_i` **second** — so the
+donor is the owner of the ring vert the boundary walk reaches *second*. Say
+"winding-outgoing" and "winding-incoming"; they mean the same thing at every
+site in this document, whichever order you happen to be enumerating in. The oracle is unambiguous here (a cube corner with a distinct value on each
+of the three incident edges gives each of the three rebuilt faces its own outgoing
+edge's value), and getting the endpoint the wrong way round rotates the three
+chamfer values by one around the cap — a permutation, so counts and topology are
+untouched and only a value-comparing canonical form catches it.
+
+Implemented as a re-stitch that records, per rebuilt face, its winding-outgoing
+`v`-edge and copies that edge's per-edge layers onto the new corner edge, this is
+a single pass with no geometry of its own.
 
 The same rule covers the **cap** edges without a separate step, because the cap
 *adopts* the chamfer edges the re-stitch already built (§5.1): the cap mints no
@@ -1045,18 +1095,20 @@ build it; that case has no second face to inherit from and takes a default.
 
 The discriminating A/B case (§9's customdata axis) bevels the two adjacent cube
 corners `0` and `1`, having tagged each cube edge with a distinct per-edge value
-and the shared edge `{0,1}` with a marker value. After the bevel, the chamfer
-edges of corner `0`'s fill and corner `1`'s fill each carry the value of the
-original edge whose ring vert leads them. The chamfer edge whose leading ring
-vert is the ring vert of the shared edge `{0,1}` therefore inherits `{0,1}`'s
-marker value — observably, the corner-fill edge "next to where `{0,1}` entered
-the corner" picks up `{0,1}`'s per-edge customdata, on *both* corner fills (once
-per corner, since `{0,1}` contributes a ring vert to each). A default-fill
-implementation instead leaves those chamfer edges at zero, which the
+and the shared edge `{0,1}` with a marker value. After the bevel, each of the
+three chamfer edges around a corner's cap carries the value of the rebuilt face it
+was minted in — that face's winding-outgoing edge at the corner. The shared edge
+`{0,1}` is the winding-outgoing edge at corner `0` of exactly one of corner `0`'s
+three faces, and at corner `1` of exactly one of corner `1`'s, so `{0,1}`'s marker
+value appears on exactly **one chamfer edge per corner fill** (plus, of course, on
+the surviving re-pointed segment of `{0,1}` itself, §6.4.3). A default-fill
+implementation instead leaves every chamfer edge at zero, which the
 layer-capturing canonical comparison flags as a per-edge divergence at
-otherwise-identical topology and position. Reproducing the inheritance — copy
-the leading endpoint's owning-edge CD onto each minted chamfer edge — is exactly
-what closes that gap.
+otherwise-identical topology and position; an implementation that reads the
+*incoming* edge instead of the outgoing one leaves the values **rotated by one**
+around the cap, which the same comparison flags just as loudly. Copying each
+rebuilt face's winding-outgoing `v`-edge's block onto the chamfer edge that face
+mints is exactly what closes both gaps.
 
 #### 6.5.3 Scope
 
@@ -1066,8 +1118,10 @@ across the chamfer (the loop-data interpolation hooks of
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10, still part of
 the §8 surface); the multi-segment vmesh edges (where one chamfer edge becomes a
 run of profile edges and the owning-edge association is per-segment, §8); the
-edge-bevel strip edges (§7, whose own per-edge inheritance is the §7.3 analogue
-noted there); or the seam / sharp **flag** propagation (`mark_seam` /
+**edge**-bevel edges — the strip's longitudinal edges, the endpoint chains, and
+the junction fill — which have their own donors and are specified in **§7.7**
+(with the cross weld's extra donation in §8.3.0.3); or the seam / sharp **flag**
+propagation (`mark_seam` /
 `mark_sharp`, §6.7), which is a *contiguity-aware* variant of this copy — the same
 owning-edge source, but with the flag suppressed where it would not be
 continuous around the rebuilt face. The bare per-edge-CD copy here is the
@@ -1329,11 +1383,21 @@ the second:
    and smooth header bits**. So a surviving (re-pointed) original incident edge
    keeps its own seam / sharp exactly as it keeps its per-edge customdata
    (§6.5 item 1), and each freshly-minted chamfer / fill edge inherits the seam
-   / sharp of the **original incident edge owning its leading ring-vert
-   endpoint** — the *same* leading-endpoint owning-edge rule as §6.5.1, because
-   it is literally the same copy. This inheritance happens **regardless of the
-   `mark_seam` / `mark_sharp` parameters**: it is a property of the re-stitch's
-   attribute copy, not of the flag-propagation feature.
+   / sharp of the **rebuilt face's winding-outgoing original edge at `v`** — the
+   *same* owning-edge rule as §6.5.1, because it is literally the same copy.
+   This inheritance happens **regardless of the `mark_seam` / `mark_sharp`
+   parameters**: it is a property of the re-stitch's attribute copy, not of the
+   flag-propagation feature.
+
+   > **The copy is of the *whole block*, and the seam / smooth bits are just two
+   > of its passengers.** Everything this section says about "the flag" is a
+   > statement about *one bit of* an attribute copy that also carries crease,
+   > bevel weight, and every custom edge layer. An implementation that reads
+   > §6.7 as a specification of seam / sharp propagation and implements *only*
+   > the two booleans passes every flag test and silently drops every real
+   > per-edge layer the mesh carries. For **vertex** bevel the underlying block
+   > copy is §6.5; for **edge** bevel it is **§7.7** (which names the donor for
+   > each class of new edge), plus the cross weld's own donation in §8.3.0.3.
 
    This mechanism carries a **corner-segment contiguity** correction, made
    precise in §6.7.1.1: a freshly-minted corner segment carries the inherited
@@ -1368,8 +1432,8 @@ mechanisms write the same bits, and where their edge sets overlap the **order
 decides the outcome**: mechanism (2)'s junction walk runs **first**, and
 mechanism (1)'s per-rebuilt-face copy runs **after** it, **assigning** (not
 OR-ing into) the flag on every boundary edge of each rebuilt original face —
-each such boundary edge taking the flag of the original edge that owns its
-leading ring vert (§6.5.1), *except* the face's **corner run**, which takes the
+each such boundary edge taking the flag of that rebuilt face's **winding-outgoing**
+original edge at `v` (§6.5.1), *except* the face's **corner run**, which takes the
 §6.7.1.1(a′) contiguity AND of the face's two beveled-vertex-incident originals.
 Both are assignments, so both can clear as well as set. So on
 any edge both can touch, **mechanism (1) has the last word** — a rebuilt face
@@ -1382,8 +1446,8 @@ mechanism (1) assign rather than accumulate.
 
 ##### 6.7.1.1 The corner-segment contiguity rule, made precise
 
-The §6.5.1 inheritance copy alone — "each freshly-minted edge takes the flag of
-the original edge owning its *leading* ring-vert endpoint" — would stamp a
+The §6.5.1 inheritance copy alone — "each freshly-minted corner edge takes the flag
+of its rebuilt face's *winding-outgoing* original edge at `v`" — would stamp a
 flagged-on-one-side corner with a one-segment spur of seam (or sharp) that dead-
 ends mid-corner. The contiguity correction removes that spur. It is mechanism
 (1)'s only departure from the plain §6.5.1 copy, and it is **unconditional** —
@@ -1524,18 +1588,25 @@ inside `f`, and that differs by regime:
   with the parameter *off*, on exactly the both-flanks-flagged condition — so the rule
   must be written against the split, never against the miter kind (§6.7.5.4 case (6)).
 
-**(b) What "predecessor" means.** Walk the rebuilt cap boundary in the §6.5.1
-leading-endpoint walk order — the disk fan order `r_0, r_1, …, r_(n-1)` that
-§5.1 / §6.5.1 already use, in which the corner segment `(r_i, r_(i+1))` is
-emitted *while traversing its leading owning edge* `e_i` (its first endpoint
-`r_i`). §6.5.1's copy stamps that segment with `e_i`'s flag (the leading owner).
+**(b) What "predecessor" means.** Index the ring in the disk fan order
+`r_0, r_1, …, r_(n-1)` that §3.2 / §5.1 / §6.5.1 already use — the disk walk's own
+sense (§7.6.2), in which the face `f_i` between `e_i` and `e_(i+1)` has `e_i` as its
+**winding-outgoing** edge at `v` and `e_(i+1)` as its **winding-incoming** one. The
+corner segment `(r_i, r_(i+1))` therefore has two flanking owners: its
+**outgoing owner** `e_i` (the donor — §6.5.1's copy stamps the segment with `e_i`'s
+flag) and its **incoming owner** `e_(i+1)`. (These names are read off the *face's
+winding*, so they are stable no matter which order you enumerate the ring in; the
+old "leading / trailing" phrasing is deliberately retired, because it named the
+opposite positions in the disk fan order and in the rebuilt face's boundary walk —
+see §6.5.1's warning. For the contiguity rule the distinction is moot anyway, since
+the net assignment is symmetric in the two owners.)
 The **predecessor** of the segment, for the contiguity test, is the segment
-sharing the segment's *trailing* ring vert `r_(i+1)` — i.e. the inheritance the
-*next* incident edge `e_(i+1)` would carry. The contiguity rule keeps the
+sharing the segment's ring vert `r_(i+1)` on the incoming side — i.e. the
+inheritance the *next* incident edge `e_(i+1)` would carry. The contiguity rule keeps the
 inherited flag only when that predecessor agrees, which reduces to the
-operational test: *is the corner segment's trailing endpoint's owning edge
-`e_(i+1)` flagged?* So a corner segment carries the flag **iff both flanking
-owning edges — the leading owner `e_i` and the trailing owner `e_(i+1)` —
+operational test: *is the corner segment's incoming owner `e_(i+1)` flagged?* So a
+corner segment carries the flag **iff both flanking
+owning edges — the outgoing owner `e_i` and the incoming owner `e_(i+1)` —
 carry it.** A single seamed incident edge therefore flags **no** chamfer edge
 (every chamfer has exactly one seamed owner); two seamed incident edges flag the
 **one** chamfer that runs directly between their two ring verts; all incident
@@ -1548,13 +1619,13 @@ agrees. A run of length `> 1` (a miter fill chain) is therefore flagged **all or
 nothing**: the AND is evaluated once per face, not once per segment.
 
 **(c) Before or after the §6.5.1 owning-edge assignment.** The suppression is
-evaluated **after** §6.5.1 has assigned each corner segment its leading-owner
+evaluated **after** §6.5.1 has assigned each corner segment its outgoing-owner
 flag. The order is: first §6.5.1 stamps the corner segment with `e_i`'s flag
-(the leading-endpoint copy); then the contiguity pass clears that flag unless the
-trailing owner `e_(i+1)` also carries it. Equivalently the net assignment is the
+(the winding-outgoing copy); then the contiguity pass clears that flag unless the
+incoming owner `e_(i+1)` also carries it. Equivalently the net assignment is the
 *logical AND* of the two flanking owners' flags — but the two-pass framing (copy
 then suppress) is the one the §6.5.1 walk already supports, since it only needs
-to additionally read the trailing endpoint's owning edge it has already
+to additionally read the incoming owner it has already
 recorded.
 
 **Worked example — the decorated cube corner.** Bevel vertex `v0` of the cube
@@ -1600,8 +1671,9 @@ mechanism (1). Concretely, for a beveled corner `v`:
 - Every **surviving re-pointed** incident edge of `v` keeps its own seam /
   sharp (it is the same edge re-pointed, §6.5 item 1).
 - Every freshly-minted **chamfer edge** `(r_i, r_(i+1))` inherits the seam /
-  sharp of the original incident edge `e_i` owning its **leading** ring-vert
-  endpoint (§6.5.1 / §6.7.1 item 1), subject to the corner-segment contiguity
+  sharp of the original incident edge `e_i` that is the **winding-outgoing** edge
+  at `v` of the rebuilt face that minted it
+  (§6.5.1 / §6.7.1 item 1), subject to the corner-segment contiguity
   suppression of §6.7.1.1 (a chamfer edge carries the flag only when *both* of
   its flanking owning edges carry it).
 - The **cap** edges are the chamfer edges (the cap adopts them, §5.1), so they
@@ -1702,7 +1774,8 @@ the shared boundvert with no extra patch edge needed). The precise rule:
    flag on the patch edge spanning **each** beveled edge in the gap: the edges
    `(B_(i-1), B_i)`, `(B_i, B_(i+1))`, …, `(B_(j-1), B_j)` — that is, the
    contiguous chain of `j − i + 1` direct patch sides running from `g_(i-1)`'s
-   trailing boundvert `B_(i-1)` to `g_(j+1)`'s leading boundvert `B_j`. This is
+   **forward-side** boundvert `B_(i-1)` to `g_(j+1)`'s **backward-side** boundvert
+   `B_j` (forward / backward in the §7.6.1 disk-walk sense). This is
    the **short arc** of the ring directly across the gap, *not* a traversal of
    the whole ring. (For a multi-segment bevel each such patch side is a run of
    profile segments and the flag rides the whole run — out of scope here, §8.)
@@ -1891,8 +1964,11 @@ subsection. The **corner-run** half runs over **every rebuilt original face's co
 run, whatever its length** (§6.7.1.1(a′)) — that is the universal gate, and it is
 the only one. What varies by regime is merely *how long* the runs are: at a
 miter-free junction they are single ring verts (zero edges, so the gate does no
-work), at a **mitered** sector they are the miter's fill chain, and at a **terminal**
-they are the beveled edge's far-end cross-section chain. The last of those has no
+work), at a **mitered** sector they are the miter's fill chain, and at a
+**valence-3 terminal** they are the beveled edge's far-end cross-section chain
+(only at valence 3 — at a terminal of valence ≥ 4 the chain is absorbed by no
+original face and so is no face's corner run; the runs there are the fill's
+leg-side edges, §7.7.3 regime 2). The last of those has no
 miter and no boundvert split in it, which is why "did this sector's boundvert get
 split" is a **reason** and not a gate — see the closing paragraph and §6.7.5.4.
 
@@ -1907,6 +1983,16 @@ inherit `E`'s flag unconditionally" (§6.7.4): the count is still **two**, one p
 adjacent face side, independent of `segments`. It holds at a junction end, at a
 terminal end, and everywhere in between — it is a property of the attribute copy,
 not of the junction fill.
+
+> **What is being copied is the whole per-edge block, not the flag.** The
+> statement above is the seam / sharp *projection* of §7.7.2, which specifies the
+> same copy for every per-edge layer: the two outer longitudinal edges take `E`'s
+> crease, bevel weight, and custom edge layers along with its seam and smooth
+> bits, and the interior longitudinal edges take the layer default. Likewise the
+> corner-run half below is the seam / sharp projection of §7.7.3 — with the one
+> difference that the flags carry the §6.7.1.1 contiguity **AND** on top of the
+> copy, which the underlying block copy does not have. Implement §7.7 first and
+> this subsection becomes a refinement of it rather than a separate feature.
 
 The **interior** longitudinal edges (index `1 … segments−1`) and every interior
 vmesh-ring edge are **never** flagged by mechanism (1): they descend from no
@@ -2629,9 +2715,9 @@ Read (5) and (6) together.
      >   edge; there is nothing to bridge.
      >
      > **A flagged edge's span-start ring vertex.** For a flagged **beveled** edge this
-     > is its trailing boundvert — the boundvert in the sector the walk is about to
-     > enter (§7.6.1: `g_k`'s trailing boundvert is `B_k`). A flagged **unbeveled leg**
-     > has no boundvert of its own, so "trailing boundvert" is undefined for it; use
+     > is its **forward-side** boundvert — the boundvert in the sector the walk is about
+     > to enter (§7.6.1: `g_k`'s forward-side boundvert is `B_k`). A flagged **unbeveled
+     > leg** has no boundvert of its own, so "forward-side boundvert" is undefined for it; use
      > instead its **ring vertex** — case (4b)'s canonical definition, not restated
      > here. That vertex is on the outermost ring and is where the leg's span begins.
      > The walk is thereby total — every flagged disk edge has a span-start — and a
@@ -2659,7 +2745,7 @@ Read (5) and (6) together.
      sector**. A miter's split sector carries two (`ARC`) or three (`PATCH`), so:
 
      - **Any bridge span whose ring path enters a split sector desynchronises.** The
-       span starts at its anchor's trailing boundvert and steps `m` chains forward; if
+       span starts at its anchor's forward-side boundvert (§7.6.1) and steps `m` chains forward; if
        the split sector's extra boundverts fall anywhere inside those `m` chains, the
        span burns steps on the **miter fill chain** and comes up short at the far end,
        leaving the last gap edge's own chain unflagged. Operationally, that happens
@@ -3559,10 +3645,19 @@ fit over all the incident faces — rather than a plain slide.
 
 #### 7.6.1 Boundverts and their interleaving in disk order
 
-Walk the disk of `v` (the disk cycle of
-[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2). The disk
-alternates incident edges and the faces between them. Classify each incident
-edge as **beveled** (in the bevel selection, manifold, §2.1) or **unbeveled**.
+Walk the disk of `v`. The walk alternates incident edges and the faces between
+them; classify each incident edge as **beveled** (in the bevel selection,
+manifold, §2.1) or **unbeveled**.
+
+"Walk the disk" here means the **winding walk of §3.2 / §7.6.2**, not a traversal
+of the stored disk cycle of
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2. That cycle is
+insertion-ordered and carries no orientation; it gives you the incident-edge
+**set**. The *order* below is **constructed** by stepping edge → face-that-leaves-
+along-it → that face's other `v`-edge. The walk's direction is load-bearing —
+§7.6.2's signed quantities and §8.3.0.3's donor rule are both stated in it — so
+read the *"sense of the disk walk"* note at the head of §7.6.2 before relying on
+any ordering below.
 
 The junction produces one **boundvert** per *gap between consecutive beveled
 edges in disk order* — i.e. one boundvert sits in each angular sector bounded on
@@ -3576,24 +3671,47 @@ B_(s-1)` matching the cyclic order of the sectors around the disk.
 
 ```
    disk around v, s = 3 beveled edges (g0, g1, g2),
-   one unbeveled edge u between g1 and g2:
+   one unbeveled edge u between g1 and g2.
+   Viewed from OUTSIDE the surface; (⊙) = walk-oriented normal, out of page,
+   so the walk g0 -> g1 -> g2 runs COUNTER-CLOCKWISE on the page
+   (same viewpoint and same sense as §6.6.1.1's fan diagram).
 
-            g0
-           /            B0 sits in the sector (g0 -> g1)
-     B2 . /  . B0       B1 sits in the sector (g1 -> g2), which CONTAINS u
-        \|  /           B2 sits in the sector (g2 -> g0)
-   g2 ---*--- g1
-         |\
-        u . B1          each beveled edge gi has a boundvert on EACH side:
-                        gi's "right" side is B(i)'s and its "left" side
-                        is B(i-1)'s, so gi connects B(i-1) to B(i).
+             g1
+               \          . B0      B0 sits in sector (g0 -> g1)
+                \       /           B1 sits in sector (g1 -> g2), CONTAINS u
+                 \    /             B2 sits in sector (g2 -> g0)
+   u -------------*-------------- g0
+        . B1     /  (⊙)  \          each gi has a boundvert on EACH of its
+                /          . B2     two disk-sides: on its FORWARD side (the
+              g2                    sector the walk enters next) sits B(i);
+                                    on its BACKWARD side sits B(i-1). So gi
+                                    connects B(i-1) to B(i).
 ```
 
 Each beveled edge `g_k` therefore has a boundvert on each of its two disk-sides:
-its **right** side (in the walk direction) is `B_k`, its **left** side is
-`B_(k-1)`. These two boundverts are exactly the **two strip verts** the edge
+on its **forward** side — the sector the walk enters *after* `g_k` — sits `B_k`;
+on its **backward** side sits `B_(k-1)`.
+
+> **A note on "right" and "left".** This document (§7.6.2's meet-point, §7.6.4's
+> per-edge-end offsets, §8.9's miter reposition) calls the forward side of `g_k`
+> its **right** side and the backward side its **left**. Read those two words as
+> **pure synonyms for forward / backward in the disk-walk sense** — they are
+> walk-relative labels, and nothing in this document depends on their handedness.
+> They are *not* a claim about which hand the sector falls on under any particular
+> viewpoint: under the viewpoint the diagrams use (observer outside the surface,
+> walk-oriented normal out of the page, walk running counter-clockwise), the
+> forward sector of `g_k` is in fact on your anatomical **left** as you stand at
+> `v` and face outward along `g_k`. The labels survive that mismatch because every
+> rule stated with them — "`g_k`'s right offset meets `g_(k+1)`'s left offset" —
+> is really the statement "the two flanking edges' offset lines are each pushed
+> **into the sector between them**", which is handedness-free. Section §7.6.2's
+> *"sense of the disk walk"* note gives the one construction that actually does
+> depend on getting this right, and states it in forward/backward terms.
+
+These two boundverts are exactly the **two strip verts** the edge
 `g_k` sheds *at this endpoint* (§7.1 item 1) — the strip vert into the face on
-`g_k`'s right is `B_k`, the one into the face on `g_k`'s left is `B_(k-1)`. So
+`g_k`'s forward side is `B_k`, the one into the face on its backward side is
+`B_(k-1)`. So
 "the strip of `g_k` arrives at `v`" and "boundverts `B_(k-1)` and `B_k` are the
 near corners of that strip" are the same statement. Where a single isolated edge
 closed both its endpoint strip verts into a terminal fill (§7.5), at a junction
@@ -3633,6 +3751,75 @@ It is the locus of all points at that perpendicular offset, of which the
 isolated-edge case (§7.3) picks the single point where its strip vert slides.
 The boundvert is where the two adjacent strips' inner lines cross, so the two
 strips meet flush there instead of each ending in its own corner.
+
+##### The sense of the disk walk — fix it before reading any sign below
+
+Everything below is stated **relative to a direction of travel around `v`'s
+disk**, and two of its quantities are *signed*: the case-1 / case-2 sign-fix on
+the edge-span cross product, and the face-drop's in-wedge sweeps. So the walk's
+sense has to be pinned before either can be read, and it is this:
+
+> **The disk walk is taken in the sense in which each forward face is entered
+> through its winding-outgoing edge at `v`.** That is: standing on incident edge
+> `e` at `v`, the next face in the walk is the one whose corner at `v` *leaves*
+> along `e` (the loop at `v` in that face points from `v` towards `e`'s other
+> vertex); the next incident edge is that same face's *other* edge at `v` — the
+> one its corner arrives along.
+
+This is a property of the faces' winding, not of anything the mesh happens to
+store: on a consistently-wound surface each face is entered exactly once and the
+walk closes, so "forward" is well-defined for the whole disk. It also makes the
+sector normal's sign meaningful — a face's interior at `v` sweeps *positively*
+about the walk-oriented normal, from the corner's outgoing edge round to its
+incoming one — and that in turn is what fixes the sign of both perpendiculars and
+the orientation of every in-wedge test.
+
+The trap this closes is the one an implementation falls into when the disk /
+corner ring it builds is chained in whatever direction the mesh's build order
+produced. Half the time that ring runs *against* the winding — and the quantity
+that then goes wrong is worth naming precisely, because it is **not** the sector
+normal.
+
+- **The sector normal is *invariant* under walk reversal, and that is the
+  problem.** In case 1 the normal is the cross product of the two flanking edges'
+  directions, sign-fixed against the shared face's normal. Reversing the walk
+  swaps the order of the pair, which negates the cross product — and the sign-fix
+  then negates it straight back. So a reversed ring produces the *same* sector
+  normal, and **no normal-facing check anywhere will catch it**. (Cases 2 and 3
+  source the normal from faces, which are likewise indifferent to the walk's
+  direction.) An implementation that "validates" its ring by confirming the sector
+  normals point outward has validated nothing.
+- **What actually depends on the walk is the two flanking edges' *roles* — which
+  of the pair is the sector's forward flank and which its backward flank — and
+  hence which lateral direction counts as "into the sector".** The perpendicular
+  that offsets each line is built as a cross product of the (invariant) sector
+  normal with the edge direction, and its *sign* is chosen by the edge's role: the
+  backward flank is pushed one way, the forward flank the other. Swap the roles
+  (which is exactly what a reversed ring does — it enumerates the same angular
+  sectors, but with each sector's two flanks exchanged) and **both** perpendiculars
+  negate. Both offset lines are then reflected through `v`, and the meet comes out
+  at the exact **point reflection through `v`** of the right answer: an offset that
+  leans *out* of the sector instead of into it, at full magnitude, so the error is
+  `2 × offset`-scale and geometrically plausible-looking rather than obviously
+  degenerate.
+- **The in-wedge sweeps invert too**, for the same reason: a sweep measured in the
+  reversed sense reads as its **reflex complement** (`360° − θ`), so the walk's
+  *first* candidate face always tests in-wedge and the face-drop silently
+  degenerates into a no-op.
+
+Neither symptom shows on a *planar* sector — there the two flanking edges lie in
+the face and both perpendicular conventions coincide up to the sign the sector's
+own geometry fixes, and a planar sector never runs the drop — so a suite of planar
+and convex fixtures will pass while the rule is inverted. If a ring's direction is
+not canonicalised at construction, **re-derive the two flanks' forward/backward
+roles from the walk sense above** before building either perpendicular; do not
+trust a sign check on the normal to tell you.
+
+The same sense is what "disk order" means everywhere else in this document —
+including the boundvert indexing of §7.6.1 (`g_0, g_1, …` are visited in this
+sense, so `B_k` sits on `g_k`'s **forward** side — the side §7.6.1's note licenses
+this document to call `g_k`'s "right") and the disk-predecessor donor of the
+cross weld (§8.3.0.3).
 
 ##### Building the two offset lines
 
@@ -4421,6 +4608,202 @@ Until those land, edge bevel is pinned for the isolated single edge (§7.1–§7
 and the **single-segment** multi-edge junction (§7.6.1–§7.6.6); the general
 multi-segment junction and profiles stay ⏸ (§8), while miters are documented in
 §8.9 (riding the [V-ADJ] fill).
+
+### 7.7 Per-edge customdata on an edge bevel
+
+§6.5 gave the per-edge customdata story for **vertex** bevel. This subsection
+gives it for **edge** bevel, and it is a separate story because an edge bevel
+mints a different set of edges (a strip, a cross-section chain per endpoint, a
+junction fill) and sources them from different donors.
+
+The point to take away first, because it is the one an implementor reading §6.7
+alone will miss: **this is a copy of the whole per-edge attribute block — crease,
+bevel weight, and every custom edge layer — not of the seam / sharp bits.** The
+`mark_seam` / `mark_sharp` machinery of §6.7 is a *contiguity-gated variant* of
+this copy that runs **on top of** it (§6.7.1 item 1 calls the copy out explicitly),
+so an implementation that propagates only the seam / sharp booleans along these
+edges will pass every flag test in existence and still silently drop every real
+per-edge layer the mesh carries. Land the block copy first; the flag rules refine
+it.
+
+Nothing in this subsection is gated on `segments`, on `vmesh_method`, or on the
+junction/terminal distinction: it is a property of the attribute copy, not of the
+fill.
+
+#### 7.7.1 Surviving originals keep their block
+
+Every original edge that is *re-pointed* rather than destroyed — each unbeveled
+leg, whose `v` end moves onto the boundvert / strip vert that absorbed it (§7.6.1,
+§7.5) — keeps its identity and therefore its per-edge customdata **unchanged**.
+This is §6.5 item 1 verbatim. The beveled edge `E` itself is the one original that
+does *not* survive: it is consumed by its strip, and its block lives on only
+through the copies below.
+
+#### 7.7.2 The beveled edge's own block: the two outer longitudinal edges
+
+A beveled edge `E`'s strip has `segments + 1` longitudinal edge-lines running the
+length of `E` (§6.7.5.1). Exactly **two** of them inherit `E`'s per-edge block:
+
+> **The two *outer* longitudinal edges of `E`'s strip — profile index `0` and
+> profile index `segments` — take `E`'s whole per-edge attribute block.** These are
+> the edges along which `E`'s two original adjacent faces `fL` and `fR` are
+> re-stitched: each face loses its `E` side and gains the strip's near long edge in
+> its place (§7.1 item 4), and the edge that *replaces* `E` on a rebuilt face's
+> boundary inherits what `E` carried.
+
+The count is **two, always** — one per adjacent face side, independent of
+`segments`, and the same whether the strip's ends are terminals or junctions. The
+`segments − 1` **interior** longitudinal edges inherit **nothing** (they are minted
+on the fillet interior; no original edge lies along them, so there is nothing to
+copy) and take the layer default.
+
+```
+   E's strip, segments = 3, seen from above (E ran left-to-right).
+   segments + 1 = 4 longitudinal lines, drawn below. The two OUTER ones
+   (index 0 and index 3) ARE the rebuilt faces' new boundaries -- they are
+   lines of the strip, not extra lines outboard of it.
+
+   ......... rebuilt fL's interior .........
+
+       ══════════════════════════════════════  index 0  = rebuilt fL's new
+                                                          boundary  <- E's block
+       ──────────────────────────────────────  index 1  (strip interior) <- default
+       ──────────────────────────────────────  index 2  (strip interior) <- default
+       ══════════════════════════════════════  index 3  = rebuilt fR's new
+                                                          boundary  <- E's block
+
+   ......... rebuilt fR's interior .........
+
+   Four lines total, not six. ══ carries E's per-edge block; ── takes the
+   layer default. The segments - 1 = 2 interior lines are the only ones that
+   default; at segments = 1 there are two lines, both outer, both inheriting.
+```
+
+#### 7.7.3 A rebuilt face's corner run: the winding-outgoing original
+
+The other half of the copy is the one that fills a *corner*, and it is the exact
+rule §6.5.1 states for the vertex-bevel chamfer, generalised to a run:
+
+> **Every edge of a rebuilt original face's corner run inherits the per-edge block
+> of that face's _winding-outgoing_ original edge at the beveled vertex** — the
+> edge along which the face's corner at `v` *leaves* (the same "winding-outgoing"
+> relation the disk walk of §7.6.2 is defined by).
+
+Read "corner run" as in §6.7.1.1(a′): when a face is re-stitched, its single corner
+vertex `v` is replaced by a *run* of one or more new boundary vertices; the run's
+**edges** are the ones this rule feeds. Every edge of the run takes the **same**
+donor — the run's interior vertices own no original edge of their own, so there is
+nothing per-edge to vary. Where the run is empty (a face whose `v` corner is
+replaced by a single boundvert — the ordinary miter-free junction sector, §7.6.1),
+the rule mints nothing and does nothing.
+
+Three regimes produce a non-empty corner run on an edge bevel, and this one rule
+covers all three:
+
+1. **A valence-3 terminal (§7.1 item 3 / §8.3.0.1).** The one face at the endpoint
+   that is neither `fL` nor `fR` — the face spanning the two unbeveled legs —
+   absorbs `E`'s **whole far-end cross-section chain** as its corner run. So all
+   `segments` chain edges take that face's winding-outgoing leg's block. *Which* of
+   the two legs that is, is decided by the absorbing face's winding, and it **flips
+   between the two endpoints of `E`** — so it is not "the leg on `fL`'s side" or any
+   such fixed choice. Read it off the absorbing face.
+
+   **Why it flips** (the reason matters, because a plausible-sounding wrong one
+   invites a wrong fix). It is **not** that the disk walk runs oppositely at the two
+   ends: on a consistently-wound surface the disk walks at both endpoints are
+   oriented the same way (each is the §7.6.2 winding walk about that vertex's own
+   outward normal). The flip comes from **`E` itself**: `fL` and `fR` traverse `E`
+   in **opposite directions**, so the face that *leaves* a given endpoint along `E`
+   — the face for which `E` is winding-outgoing there — is `fL` at one endpoint and
+   `fR` at the other. Now run the §3.2 fan at endpoint `v`: with the disk in walk
+   order `E, L1, L2` (`L1`, `L2` the two legs), the face between `E` and `L1` is the
+   one whose corner leaves along `E`, and the absorbing face is the *next* one, the
+   one between `L1` and `L2` — whose winding-outgoing leg is therefore `L1`, the leg
+   it shares with that `E`-leaving face. Since the `E`-leaving face is `fL` at one
+   end and `fR` at the other, the donated leg is the one adjacent to `fL` at one end
+   and the one adjacent to `fR` at the other. An implementation must **not** encode
+   this as "reverse the disk sense at the far endpoint" — the sense is the same at
+   both; only `E`'s two side-faces swap which of them is the outgoing one.
+2. **A terminal of valence ≥ 4 (§8.3.0.2).** Here `E`'s far-end chain is **not**
+   absorbed by any original face — a *new* fan / poly fill face appears on its inner
+   side — so the chain edges inherit **nothing** and take the layer default. What
+   *does* inherit is the fill's other boundary edges: each rebuilt original face
+   between two legs still has a corner run (its `v` corner is replaced by the pair of
+   on-edge verts of its two legs), and that run's edge takes that face's
+   winding-outgoing leg's block, exactly as in (1). This is the case a rule stated as
+   *"the absorbed leg's block lands on the terminal's far-end chain"* gets wrong: at
+   valence 3 the far-end chain **is** the corner run; at valence ≥ 4 it is not, and
+   the copy lands on the fill's leg-side edges instead.
+3. **A mitered sector (§8.9 / §6.7.5.4).** A miter splits a sector's boundvert, so
+   that sector's rebuilt faces get a corner run with real edges in it — the miter's
+   fill chain — and the same rule applies to them.
+
+Two consequences worth naming, because both are silent under a topology-only gate:
+
+- **A boundary terminal inherits nothing.** If `E`'s endpoint is on the mesh
+  boundary — its legs are wire / radial-1 edges and there is no third face to absorb
+  the corner — then there is no rebuilt face, no corner run, and the far-end chain
+  takes the layer default. (An open cone's rim vertex is the standard example.)
+- **A plain junction's chain inherits nothing.** At a multi-edge junction the
+  re-stitched original faces meet the ring **at a single boundvert each** (§7.6.1) —
+  they do not absorb the chain — so the cross-section chains and the whole
+  vertex-mesh fill interior take the layer default. The **one** exception is the
+  valence-4 "cross" weld, whose extra donation rule is §8.3.0.3's closing note; the
+  ordinary `n == 2` weld (a valence-3 corner, two beveled edges) inherits nothing,
+  and neither do the patch / fill edges of an `s ≥ 3` junction.
+
+#### 7.7.4 Worked oracle — the cube
+
+Tag every cube edge with a distinct per-edge value and bevel **one** edge,
+`E = {0,1}` (both endpoints valence-3 terminals; `v0`'s legs are `{0,3}` and
+`{0,4}`, `v1`'s are `{1,2}` and `{1,5}`). At every `segments ∈ {1, 2, 3}`:
+
+| New edge | Block it carries |
+|---|---|
+| The two outer longitudinal edges of `E`'s strip | `E`'s (`{0,1}`) |
+| The `segments − 1` interior longitudinal edges | default |
+| The `segments` far-end chain edges at `v0` | `{0,3}`'s — the winding-outgoing leg of the face absorbing `v0` |
+| The `segments` far-end chain edges at `v1` | `{1,5}`'s — likewise at `v1` |
+| Every re-pointed leg | its own, unchanged |
+
+**Derive the two donor legs, don't take them on trust.** The cube corner `v0` is
+already decorated in §6.6.1.1: its three surface edges are `{0,1}` (here `E`),
+`{0,3}` and `{0,4}`, and its three incident faces are *front* (between `{0,1}` and
+`{0,3}`), *left* (between `{0,3}` and `{0,4}`) and *bottom* (between `{0,4}` and
+`{0,1}`) — with the fan `{0,1} → {0,3} → {0,4}` running in the §7.6.2 walk sense
+(counter-clockwise about the corner's outward normal, §6.6.1.1 step 1). Read the
+donor straight off that fan with §3.2's rule (the face between `e_i` and `e_(i+1)`
+has `e_i` as its winding-outgoing edge):
+
+- At `v0` the **absorbing** face — the one that is neither `fL` nor `fR`, i.e. the
+  one spanning the two legs `{0,3}` and `{0,4}` — is **left**. It sits between
+  `{0,3}` and `{0,4}` in the fan, so its winding-outgoing edge at `v0` is
+  **`{0,3}`**. That is the donor, exactly as the table says. (And the `E`-leaving
+  face at `v0` is *front*, the face between `{0,1}` and `{0,3}` — which is why the
+  donated leg is the one *front* shares, per §7.7.3 regime 1's "why it flips".)
+- At `v1` the same fan construction about `v1`'s own outward normal picks out
+  `{1,5}` — the leg shared with whichever of `E`'s two side-faces leaves `v1` along
+  `E`, and that is the *other* one of the pair.
+
+The two terminals donating from *opposite* sides (`{0,3}` lies in `E`'s `fL`;
+`{1,5}` lies in `fR`) is the discriminating observation: it rules out every
+"whichever leg is on the left/right of `E`" reading and leaves only the
+winding-outgoing rule of §7.7.3. It is *also* the observation that rules out the
+wrong explanation §7.7.3 regime 1 warns about — the fan at `v1` is **not** reversed
+relative to `v0`'s; only `E`'s outgoing side-face differs. Bevel a **second** edge at `v0` (say `{0,3}`) and
+`v0` becomes an `s == 2` weld: its chain edges then carry **nothing** (no rebuilt
+face absorbs them), while `{0,3}`'s own strip picks up its two outer longitudinal
+edges and its far end at `v3` takes `{2,3}`'s block by the same rule.
+
+#### 7.7.5 Scope
+
+This is the per-**edge** customdata story. It does not cover per-loop / per-face
+interpolation across the strip (the loop-data hooks of
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10), the `material`
+index on the new faces (§6.6), or the seam / sharp **flags**, which take this copy
+as their base and then gate it (§6.7 for the single-segment rules, §6.7.5.2 for the
+`segments ≥ 2` restatement). The one edge-bevel per-edge copy *not* in this
+subsection is the cross weld's, §8.3.0.3.
 
 ---
 
@@ -5903,6 +6286,13 @@ edges adjacent in the disk, and a valence-4 vertex with two beveled edges
 *opposite* in the disk (the "cross", see the attribute note at the end) all give
 `n == 2` and all take this path.
 
+> **One thing in this subsection is *not* confined to `segments ≥ 2`.** The
+> geometry below (the interior chain verts, the weld-plane override, the merge
+> rule) is vacuous at `segments = 1`, where the "chain" is a single chamfer edge
+> and there are no interior verts to place. The closing **attribute note**, on the
+> other hand, governs the single-segment weld exactly as it governs the
+> multi-segment one — see its own scope box.
+
 > **The single exception is a miter.** The dispatch keys on the *ring count*,
 > and an **inner miter** (`miter_inner != SHARP`, §8.9) inserts extra boundverts
 > into a sector's ring. A two-beveled-edge junction with a firing inner miter can
@@ -6191,9 +6581,27 @@ run *through* the vertex and the legs cross them. The welded chain then reads as
 the continuation of the two crossing legs, and BMesh gives its edges the crossing
 legs' edge attributes rather than fresh ones.
 
+> **Scope: this rule is *not* confined to the `segments ≥ 2` subject of this
+> subsection — it governs the single-segment weld identically.** At
+> `segments = 1` the welded chain degenerates to **one** edge — the single chamfer
+> edge joining the junction's two boundverts `B_0` and `B_1` — and that edge takes
+> the donation exactly as the `segments − 1`-interior chain does at higher segment
+> counts. So the donated block lands on `segments` chain edges for every
+> `segments ≥ 1`, with no special case at either end of the range. (Oracle: on a
+> square pyramid whose apex spokes `{0,4}` and `{2,4}` are beveled and whose two
+> crossing legs carry distinct per-edge values, the donor value appears on exactly
+> `segments + 1` edges — the `segments` chain edges *plus* the re-pointed donor leg
+> itself — at `segments = 1, 2, 3` alike, while the non-donor leg's value stays on
+> its own re-pointed leg alone.) An implementation that wires the donation into its
+> multi-segment welded-chain builder only will pass every `segments ≥ 2` test and
+> silently drop it at `segments = 1`; the copy belongs to the *weld*, not to the
+> chain builder.
+
 The copy is *per beveled edge*: it runs **once as each of the two beveled edges'
 strips is built**, and each run donates from **that edge's own disk-predecessor
-leg** — the leg immediately before it in disk order. So the two runs have
+leg** — the leg immediately before it in disk order, taken in the sense §7.6.2
+fixes (each forward face entered through its winding-outgoing edge at `v`; get the
+sense backwards and the two donors swap). So the two runs have
 **different donors** (the two crossing legs, one each) and both write the **same**
 welded chain edges. There is no unique donor, and the resolution is simply that
 **the later run prevails**:
@@ -6209,6 +6617,18 @@ welded chain edges. There is no unique donor, and the resolution is simply that
       per-edge customdata (crease, bevel weight, custom edge layers).
 ```
 
+**What fixes the build order.** "Last" here means last in the order the operator
+walks its beveled edges — and that order is **the mesh's own edge order, not the
+order the caller listed the edges in the input slot**. The oracle is direct about
+it: hand the same two apex spokes to bevel in either input order and the surviving
+donor does not move; rebuild the *same mesh with the same windings* so that the
+other spoke is created first, and the surviving donor flips to the other leg. An
+A/B test that pins a specific donor on a specific fixture is therefore pinning a
+fact about that fixture's construction order too, and a backend whose internal edge
+sequence differs from the oracle's will diverge here even with identical topology,
+positions, and disk sense. (This is the one place in bevel where element *creation*
+order is observable in the output.)
+
 Each run then applies the **same two reconciliations**, computed from *both*
 crossing legs and therefore **order-independent**: the SEAM flag is **cleared** if
 the two legs disagree on it, and the SMOOTH flag is **set** if they disagree on it.
@@ -6222,8 +6642,16 @@ last-writer-wins outcome and a symmetric flag fix-up.
 
 This is a flag/customdata rule only — it changes no topology and no position — and
 it fires *only* for the opposite-in-disk valence-4 weld, not for a valence-3 weld or
-a valence-4 weld whose beveled edges are adjacent. It is the weld's analogue of the
-§6.5.1 chamfer-edge inheritance rule.
+a valence-4 weld whose beveled edges are adjacent. Both negatives are oracle-pinned:
+a **valence-3** `n == 2` weld (the two-beveled-edge cube corner) leaves its welded
+chain at the **layer default**, inheriting neither its single leg's block nor either
+beveled edge's, at `segments = 1` and above. That is consistent with the general
+edge-bevel rule of §7.7.3 rather than an exception to it — at *any* weld the
+re-stitched original faces meet the ring at a single boundvert each and so have no
+corner run to feed the chain — which is precisely why the cross weld needs this
+**extra**, weld-specific donation to exist at all. It is the weld's analogue of the
+§6.5.1 chamfer-edge inheritance rule; §7.7 is the rest of edge bevel's per-edge
+customdata story.
 
 #### 8.3.1 The two vertex families
 
@@ -11743,8 +12171,10 @@ input mesh and `offset`, the post-operator meshes are **isomorphic per
 - **Sub-element customdata identity.** Per-edge customdata on the new edges
   follows the §6.5 inheritance: surviving (re-pointed) edges keep their own
   layers, and each freshly-minted chamfer / fill edge inherits the per-edge
-  customdata of the original incident edge owning its leading ring-vert endpoint
-  (§6.5.1). The layer-capturing canonical form pins this per-edge axis (the
+  customdata of **the winding-outgoing original edge at `v` of the rebuilt face
+  that minted it** (§6.5.1) — the edge that face's corner at `v` *leaves* along,
+  which is *not* in general the owner of the endpoint the face's boundary walk
+  reaches first. The layer-capturing canonical form pins this per-edge axis (the
   customdata divergence below is observable only with it). Per-loop / per-vertex
   customdata on the new geometry follows the §5.2 inheritance and remains the
   natural follow-up once the canonical comparison captures those layers too (cf.
@@ -11816,9 +12246,18 @@ Strong A/B cases for the foundational case (building on
   Compare the **layer-capturing** canonical form. The surviving shared edge `E`
   keeps `{0,1}`'s value (it is `{0,1}` re-pointed, §6.4.3); every re-pointed
   corner-adjacent edge keeps its own value (§6.5 item 1); and each freshly-minted
-  corner-fill chamfer edge inherits the owning edge of its leading ring-vert
-  endpoint (§6.5.1) — so the chamfer edges next to where `{0,1}` entered each
-  corner pick up `{0,1}`'s marker value. A default-fill implementation instead
+  corner-fill chamfer edge inherits from **the winding-outgoing original edge at
+  that corner of the rebuilt face that minted it** (§6.5.1). So `{0,1}`'s marker
+  value lands, at each of the two corners, on the chamfer minted by the face that
+  **leaves** that corner along `{0,1}` — and because the two faces straddling
+  `{0,1}` traverse it in opposite directions, that is a *different* one of the two
+  at each corner (§6.4.3). Pin it that way round: an expectation phrased as "the
+  chamfer next to where `{0,1}` *entered* the corner" is the inverted reading, and
+  it names the chamfer minted by the face that arrives along `{0,1}`, which
+  inherits from that face's *other* `v`-edge instead. Getting the endpoint the
+  wrong way round rotates the corner's chamfer values by one around the cap — a
+  permutation, so a topology-only or multiset-only check still passes. A
+  default-fill implementation instead
   zeroes those chamfer edges, which the per-edge canonical axis flags at
   otherwise-identical topology and position (§6.5.2). This is the pin that
   catches an implementation that mints the chamfer edges fresh without inheriting
