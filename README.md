@@ -73,7 +73,10 @@ Alongside these, **[`MESH_COMPARISON.md`](MESH_COMPARISON.md)** explains how two
 meshes can be checked for equivalence — by *isomorphism*, not exact equality —
 which is the assumed basis for judging whether an implementation of any
 radial-edge operation is compatible with BMesh (thus also guiding the level of
-detail provided here).
+detail provided here). Read its **carve-out** ("cycle entries and radial order
+are *not* free") before relying on isomorphism as the whole contract: the three
+cycle entry pointers and the order of a radial cycle are obliged to match even
+though a single isomorphism check cannot see them.
 
 Some algorithms are shared across multiple operators or contexts and earn
 their own chapter so the per-operator docs can refer to them without

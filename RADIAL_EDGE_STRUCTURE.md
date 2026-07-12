@@ -216,21 +216,32 @@ geometry — those references are what thread the elements into the three cycles
 cycle in §4.2; this is the conceptual version.
 
 - **Vertex** — a single point of the mesh. Beyond its coordinates, the one piece
-  of connectivity a vertex holds is a reference to *any one* edge incident to it.
-  That edge is the entry point into the vertex's **disk cycle** (the ring of all
-  edges meeting at the vertex); every other incident edge is reached by walking
-  from it. An isolated vertex (no edges) holds no such reference.
+  of connectivity a vertex holds is a reference to one particular incident edge:
+  the **disk anchor**. That edge is the entry point into the vertex's **disk
+  cycle** (the ring of all edges meeting at the vertex); every other incident
+  edge is reached by walking forward from it. *Which* edge the anchor is is **not
+  a free choice** — it is the first edge ever attached to this vertex's disk, and if
+  that edge is removed the anchor re-seats **forward, onto its disk successor**
+  (§6.5), which keeps it on the earliest-attached *surviving* incident edge. An
+  isolated vertex (no edges) holds no such reference.
 - **Edge** — a connection between exactly two vertices.  An edge stores: its two
-  endpoint vertices; *two* pairs of disk links (one pair per endpoint)
-  and a reference to *any one* **loop** that uses the edge, which is the entry
-  point into the edge's **radial cycle** (the ring of faces sharing the edge).
-  A *wire* edge — one used by no face — simply has no radial loop.
+  endpoint vertices; *two* pairs of disk links (one pair per endpoint) and a
+  reference to one particular **loop** that uses the edge — the **radial entry**,
+  the entry point into the edge's **radial cycle** (the ring of faces sharing the
+  edge). Again this is **not a free choice**: the entry is fixed by the append and
+  removal rules of §6.2 and §6.5, and its identity is observable through any
+  operator that reads a radial walk or a vertex loop fan. A *wire* edge — one used
+  by no face — simply has no radial loop.
 - **Face** — an n-gon bounded by a single closed **loop cycle**. A face stores
-  *no* vertices or edges of its own; it keeps only a reference to any one of its
-  boundary loops plus its number of sides (the loop-cycle length). Its vertices
-  and edges are read off that loop cycle, in winding order. (This simplified
-  model represents holes with separate faces / bridging edges rather than inner
-  boundary loops.)
+  *no* vertices or edges of its own; it keeps only a reference to one of its
+  boundary loops — the **loop head**, the corner every face traversal starts from
+  — plus its number of sides (the loop-cycle length). Its vertices and edges are
+  read off that loop cycle, in winding order. The head is seated at face creation
+  on the corner of the **first listed vertex**, and it moves only by the rules in
+  §4.2; it is *rotationally* free in the sense that any of the `n` corners would
+  describe the same polygon, but it is **not** free in practice, because operators
+  read it back (§4.2, §8's carve-out). (This simplified model represents holes with
+  separate faces / bridging edges rather than inner boundary loops.)
 - **Loop** — one *corner* of a face: the use of a single edge by a single face
   at one of that edge's vertices. The loop is the central, connecting element.
   It references its **vertex**, its **edge**, and its **face**, and it carries
@@ -278,8 +289,11 @@ nodes); the field relationships are what matter.
 ```rust
 struct Vertex {
     position: Vec3,
-    /// Entry point into the disk cycle: any one incident edge,
-    /// or None if the vertex is isolated.
+    /// Entry point into the disk cycle: the *disk anchor* — the first edge ever
+    /// attached to this vertex's disk; if that edge is removed, the anchor moves
+    /// forward onto its disk successor (§6.5), so it is always the
+    /// earliest-attached *surviving* incident edge. Not a free choice. None if
+    /// the vertex is isolated.
     disk_start: Option<EdgeRef>,
 }
 ```
@@ -339,16 +353,20 @@ struct Edge {
     /// Per-endpoint disk links: disk_links[i] threads verts[i]'s disk cycle —
     /// these are the per-edge links the disk cycle above walks.
     disk_links: [Links; 2],
-    /// Entry point into the radial cycle: any one loop using this edge,
-    /// or None for a wire edge (no faces).
+    /// Entry point into the radial cycle: the *radial entry* — the specific loop
+    /// fixed by the append rule (new loop splices in after the entry, entry moves
+    /// onto it) and the removal rule (entry re-seats forward onto the successor
+    /// when the entry itself is removed). See §6.2 and §6.5. Not a free choice.
+    /// None for a wire edge (no faces).
     radial_start: Option<LoopRef>,
 }
 ```
 
 A radial cycle is keyed on an **edge** and links together the loops that use it
 — exactly one loop for each face attached to the edge. The edge stores an entry
-pointer to one such loop; the loops are then chained to one another through
-radial `next`/`prev` links.
+pointer to one such loop — its **radial entry**, a specific loop, not an
+arbitrary one (§6.2, §6.5) — and the loops are then chained to one another
+through radial `next`/`prev` links.
 
 Because there is one loop per incident face, the *length* of the radial cycle
 classifies the edge directly:
@@ -390,7 +408,11 @@ you whether the edge is wire, boundary, manifold, or non-manifold.*
 
 ```rust
 struct Face {
-    /// Entry point into the loop cycle: any one boundary loop.
+    /// Entry point into the loop cycle: the *loop head* — the corner every face
+    /// traversal starts from. Seated at creation on the corner of the face's
+    /// first listed vertex; re-seated forward onto the next corner if that loop
+    /// is destroyed; moved deliberately by a small, named set of operators (see
+    /// "The face's loop head", below). Not a free choice.
     loop_start: LoopRef,
     /// Number of sides == loop-cycle length.
     len: u32,
@@ -401,6 +423,54 @@ A loop cycle is keyed on a **face** and links together the loops that bound it,
 in winding order. The face stores an entry pointer to one of its loops together
 with the cycle length (its number of sides); the loops are chained through loop
 `next`/`prev` links.
+
+**The face's loop head.** Of the three cycle entries this is the one with the
+weakest claim on the *shape* of the mesh — rotate it and the face still bounds the
+same polygon with the same winding, so a topology-only comparison cannot see it
+(which is why [`MESH_COMPARISON.md`](MESH_COMPARISON.md) carves all three entries
+*out* of its "free to differ" list rather than leaving them to the isomorphism
+check). That is exactly the
+argument that made "any one boundary loop" tempting, and it is wrong for the same
+reason it was wrong for the disk anchor and the radial entry: **operators read the
+head back, and what they compute from it lands in the mesh.** Two that do:
+
+- **Fan triangulation** starts its fan at the face's head corner, so the head fixes
+  the diagonal a quad is cut on. The tie between the head and the fan's first corner
+  is made explicit in
+  [`operators/FLIP_QUAD_TESSELLATION.md`](operators/FLIP_QUAD_TESSELLATION.md) §3
+  (and §5, the algorithm): with corners enumerated from the head, the fan-from-first
+  rule draws the diagonal *head-corner → opposite corner*. (The triangulation
+  methods themselves are catalogued in
+  [`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md); it is the FIXED
+  quad method that this bullet is about.)
+- **Flip-quad-tessellation** ([`operators/FLIP_QUAD_TESSELLATION.md`](operators/FLIP_QUAD_TESSELLATION.md))
+  is an operator whose *entire* effect is advancing a quad's head by one corner. It
+  changes no geometry, no incidence and no winding — and it is meaningful only
+  because the previous bullet then draws a different diagonal. An implementation
+  for which the head were genuinely "any one loop" could not implement this
+  operator at all.
+
+So the head is seated and moved by rule, like the other two:
+
+- **At creation**, the head is the corner of the face's **first listed vertex** —
+  the loop minted first as the face is built (§3's perimeter contract fixes the
+  *edge*-mint order; the *loop* order is simply the listed vertex order).
+- **On removal of the head loop itself** — a corner is destroyed only by a *join*
+  (JEKV §8.2 drops the corner at the killed vertex; JFKE §8.4 and the edge collapse
+  §8.5 drop corners as they merge faces) — the head re-seats **forward, onto the
+  next corner** of the same face. No *split* destroys a corner; split-face's effect
+  on the head is a deliberate re-seat, its own bullet below.
+  This is the same "one step forward onto the successor" rule the disk anchor and
+  the radial entry follow on removal (§6.5); all three cycle entries share it.
+- **Split face** (§8.3) re-seats deliberately: whichever of the two output faces
+  inherits the original head keeps it, and the *other* face's head is chosen to sit
+  at the corresponding position relative to the new edge, so the two output faces'
+  corner enumerations line up with the original's rather than starting at an
+  arbitrary corner.
+- **Flip-quad-tessellation** advances it by exactly one corner, as above.
+
+Nothing else moves it. In particular a plain append of a loop to a face, or a
+removal of a *non*-head corner, leaves it alone.
 
 Each loop is one *corner* of the face. It records the vertex at the start of its
 edge (in the face's traversal direction), that edge, and the face. Because of
@@ -568,9 +638,37 @@ fn disk_edges(mesh: &Mesh, v: VertexRef) -> impl Iterator<Item = EdgeRef> {
 
 ### 6.2 Radial cycle — faces around an edge
 
+The radial walk starts at the edge's **radial entry** — the loop the edge's
+single stored radial pointer names. *Which* loop that is, and how it moves as
+loops are appended and removed, is the subject of §6.5; it is **not** a free
+choice, and it is not interchangeable with "whichever loop was attached first".
+The rule in one line, stated here because this is the traversal every operator
+reaches for:
+
+> **The radial entry.** An edge stores exactly one pointer into its radial
+> cycle. On an append, the new loop is spliced in **immediately after** the
+> current entry and the entry is re-seated **onto the new loop** (§6.5). On a
+> removal, the entry is re-seated **forward**, onto the removed loop's radial
+> successor, and only when the removed loop *was* the entry (§6.5). A radial
+> traversal starts **at the entry** and runs forward. For a cycle built purely
+> by appends, that means it visits the **last-attached** loop first.
+
+Every order-sensitive consumer — the vertex loop fan (§6.5), the edge split's
+rebuild (§8.1), the edge splice (§8.7) — is defined against *this* traversal.
+An implementation whose stored pointer is a head pinned to the first-attached
+loop instead (see §6.5's "Implementation asymmetry" box) must still start its
+walk at the **entry**, which in that layout is a *derived* quantity, `head.prev`:
+reading the stored head directly yields a walk rotated by one, and every consumer
+that takes the walk's first element, or re-appends its elements in walk order,
+inherits the rotation. And that derivation is only valid if the layout **also**
+re-seats `head := head.next` when the *entry* is removed (§6.5, Consequence 2);
+without that, the derived entry slides backwards the first time an entry loop
+leaves the cycle. Storing the entry outright — as this model does — avoids the
+whole hazard.
+
 ```rust
 fn radial_loops(mesh: &Mesh, e: EdgeRef) -> impl Iterator<Item = LoopRef> {
-    let start = mesh[e].radial_start;
+    let start = mesh[e].radial_start;   // the ENTRY (§6.5) — not "the first loop attached"
     let mut current = start;
     std::iter::from_fn(move || {
         let l = current?;
@@ -667,8 +765,8 @@ The fan is keyed on **corner edges**, not on incident edges:
 1. **Seed edge.** Start at `v`'s disk-entry edge (`v.disk_start`, the *disk
    anchor*). Walk the disk forward until the first edge that carries a loop (a
    non-wire edge); call it `e0`.
-2. **First loop.** Take `e0`'s **radial entry** loop (its *last-attached* face's
-   loop — see below) and **corner-adjust it to `v`**: if its `vert` is already
+2. **First loop.** Take `e0`'s **radial entry** loop (the loop `e0.radial_start`
+   names — see below) and **corner-adjust it to `v`**: if its `vert` is already
    `v` it is the fan's **first loop**; otherwise step one corner forward along
    its face (`loop_links.next`), which lands on `v`. Yield it. Its face is the
    fan's first face; its edge is that face's **corner edge**, which is *not
@@ -744,22 +842,41 @@ below, where the two endpoints of one shared edge resolve to different first
 faces. This is why the rule cannot be stated as "such-and-such face index"; it is
 a per-vertex procedure keyed on that vertex's own first-attached edge.
 
-#### The radial's pick on `e0` — the last-attached loop, corner-adjusted to `v`
+#### The radial's pick on `e0` — the **entry**, corner-adjusted to `v`
 
 Once the walk reaches `e0`, it must pick **one** loop from `e0`'s radial cycle —
-the loop that will be the fan's first. The pick is the edge's radial-entry loop,
-`e0.radial_start`. The crucial detail is which loop that entry points at, and the
-radial cycle uses the *opposite* convention from the disk. Each time a loop is
-appended to an edge's radial cycle, the edge's radial-entry pointer
-(`e.radial_start`, the radial equivalent of `disk_start`) is **moved to the
-just-appended loop**. So:
+the loop that will be the fan's first. **The pick is `e0`'s radial *entry*** —
+the loop `e0.radial_start` names, maintained by the append and removal rules
+below. State it that way and it stays true for the whole life of the mesh; every
+paraphrase in terms of attachment order is a special case that can expire.
 
-- `e0.radial_start` points at the **most recently attached** (last-attached)
-  face's loop on `e0`.
-- For a boundary edge (one face) this is trivially that one face's loop.
-- For a manifold edge (two faces) it is the **second** face attached to the edge.
-- For a non-manifold edge (≥ 3 faces) it is the **last** face attached — the one
-  whose corner the fan will surface first.
+The entry is maintained by two local rules, and neither consults attachment order:
+
+- **On append**, the new loop is spliced in immediately *after* the current entry
+  and the entry is re-seated **onto the new loop** ("Where a new radial loop
+  splices in", below).
+- **On removal**, the entry stays put unless the *entry itself* is removed, in
+  which case it re-seats **forward** onto that loop's radial successor ("Where the
+  entry goes when a loop is removed", below).
+
+For a cycle that has only ever been **appended** to — never had a loop removed —
+the entry *coincides* with the last-attached loop, and that coincidence is where
+the radial's contrast with the disk lives (the disk anchors on the **first**
+edge attached, the radial entry lands on the **last** loop appended):
+
+- For a boundary edge (one face) the entry is trivially that one face's loop.
+- For an append-only manifold edge (two faces) it is the **second** face attached.
+- For an append-only non-manifold edge (≥ 3 faces) it is the **last** face
+  attached — the one whose corner the fan will surface first.
+
+**But treat that only as a *reading* of a pristine cycle, never as the rule.**
+The moment any loop is removed from a radial cycle — a face killed, an edge
+separated (§8.7), a radial rebuilt by an edge split (§8.1) — the cycle's forward
+order stops being attachment order, and "last-attached" stops naming the entry at
+all. Since §9's compositions and §8.1's SEMV routinely mutate topology *before*
+something reads a fan, the post-removal cycle is the **common** case, not an
+exotic one. The entry is the rule; last-attached is a coincidence of pristine
+cycles.
 
 #### Where a new radial loop splices in — after the entry, which then moves onto it
 
@@ -781,45 +898,59 @@ together:
    append L4     cycle: L1 -> L2 -> L3 -> L4   entry -> L4   (L4 placed after L3)
 ```
 
+Read off this **append-only** trace (no loop has been removed yet):
+
 - The cycle's **forward (`next`) order is attachment order** — each append lands
   the new loop at the back, because "after the current entry" *is* the back.
-- The **entry is the last-attached loop** (restating the bullets above), so it is
-  the back of that order.
+- The **entry is the back** of that order — which, on an append-only cycle, is the
+  last-attached loop.
 
-Composing them gives the fact operators actually consume: **a forward walk from
-the entry visits the last-attached loop first, then wraps to the first-attached
+Composing them gives the fact operators consume on a pristine cycle: **a forward
+walk from the entry visits the back of the cycle first, then wraps to the front
 and runs forward from there** — i.e. Lₙ, L₁, L₂, …, Lₙ₋₁. The loop such a walk
-reaches **last** is therefore the **second-to-last attached** (Lₙ₋₁), which for a
-manifold edge (n = 2) is the **first-attached** face, and for a boundary edge
-(n = 1) is that one face. §8.1 relies on exactly this to say where an edge split
-leaves the two halves' radial entries.
+reaches **last** is therefore Lₙ₋₁, which for a manifold edge (n = 2) is the
+**first-attached** face, and for a boundary edge (n = 1) is that one face. §8.1
+relies on exactly this to say where an edge split leaves the two halves' radial
+entries.
 
-This asymmetry — disk keeps the *first* attached as its anchor, radial keeps the
-*last* attached as its entry — is the single most error-prone detail when aligning
-an implementation, because it is easy to assume both cycles share a convention.
+Both bullets are conditioned on "append-only". Once a loop is **removed** the
+forward order is no longer attachment order (see the removal subsection below,
+and its removal→append→removal trace), and only the two *local* rules — append
+after the entry and re-seat onto it; remove and re-seat forward — remain true.
+That is why the pick is stated as **"the entry"**, not as "the last-attached
+loop": the former is invariant, the latter is a reading that expires.
+
+The contrast with the disk survives the caveat, and it is the single most
+error-prone detail when aligning an implementation: the disk keeps its **anchor**
+pinned to the *first* edge attached, while the radial **entry** moves forward onto
+each newly appended loop. It is easy to assume both cycles share a convention.
 They do not, and the difference is *observable*: it decides the fan's first loop
 on any `e0` adopted by more than one face.
 
-> **Implementation asymmetry — which radial loop is the "entry".** Some
-> implementations splice each newly-attached radial loop in as the **predecessor**
-> of a *fixed first-attached* anchor and never re-seat that anchor (so their stored
-> `radial_start` points at the **first** loop attached, the mirror of their disk
-> convention). To reproduce this model's first loop, such an implementation must
-> **not** read its own first-attached anchor; it must read the **last-attached**
-> loop, which in a "new loop spliced before the anchor" layout is exactly
-> `radial_start.prev`. State this explicitly in any port: the loop you want is the
-> *last face attached to `e0`*, however your radial cycle happens to store its
-> entry pointer. Reading the first-attached loop instead is the classic way to land
-> the wrong corner on a shared `e0`.
+> **Implementation asymmetry — how the entry is *stored*.** Some implementations
+> splice each newly-attached radial loop in as the **predecessor** of a *fixed
+> head* pinned to the first-attached loop, and never re-seat that head — so their
+> stored `radial_start` is the cycle's **head**, not its entry. Such a layout must
+> **not** feed its stored head to a consumer that wants the entry: it must derive
+> `entry := head.prev`, and that derivation is valid **only if the layout also
+> re-seats `head := head.next` whenever the *entry* is removed** (Consequence 2,
+> below). Without that companion re-seat the derived entry slides **backwards** on
+> the first entry-removal, where this model moves it **forwards** — and every fan
+> read afterwards is wrong. Two safe options, in order of preference: **store the
+> entry outright** (what this model does, and what makes the rest of this section
+> hold unconditionally), or keep the head-anchored layout *and* implement the
+> companion re-seat. What you may **not** do is phrase the pick as "the
+> last-attached loop": on any cycle that has had a loop removed, that names a
+> different loop than the entry does.
 
-Given that last-attached loop on `e0`, the fan's first loop is it, stepped to the
+Given `e0`'s entry loop, the fan's first loop is it, stepped to the
 corner at `v`:
 
-- the last-attached loop itself, if its `vert` is `v`; otherwise
+- the entry loop itself, if its `vert` is `v`; otherwise
 - that loop's `loop_links.next` — the *next* loop around its face, which by the
   core loop↔edge invariant (§5.1) sits at `e0`'s other endpoint, i.e. at `v`.
 
-In words: take the last-attached loop of `e0` and, if it is anchored at the wrong
+In words: take the **entry** loop of `e0` and, if it is anchored at the wrong
 endpoint, step one corner forward along its face so it lands on `v`. (Because a
 face uses each of its edges with exactly one loop, exactly one of those two
 choices is the `v`-corner.)
@@ -833,25 +964,27 @@ fn disk_next(mesh: &Mesh, e: EdgeRef, v: VertexRef) -> EdgeRef {
     mesh[e].disk_links[slot].next
 }
 
-/// The loop most recently attached to edge `e`'s radial cycle — the
-/// last-attached face's loop. Name it explicitly: this is NOT necessarily the
-/// loop a given implementation stores as its radial-entry pointer. In a model
-/// whose entry stays pinned to the *first* attached loop (new loops splicing in
-/// as its predecessor), the last-attached loop is `entry.prev`. Match BMesh's
-/// last-attached choice regardless of how the entry pointer is stored.
-fn radial_last_attached(mesh: &Mesh, e: EdgeRef) -> Option<LoopRef> {
-    // For BMesh's convention the stored entry IS the last-attached loop; for a
-    // first-attached-entry convention, return `entry.prev` here instead.
+/// Edge `e`'s radial **entry** — the loop every radial walk starts at, and the
+/// loop the fan's radial pick takes. This is the invariant name for it; it is
+/// *not* "the last-attached loop" (that reading holds only while `e`'s radial
+/// cycle has never had a loop removed).
+///
+/// This model stores the entry directly, so the accessor is a field read. A
+/// head-anchored layout (stored pointer pinned to the first-attached loop, new
+/// loops spliced in as its predecessor) must return `head.prev` here instead —
+/// and must ALSO re-seat `head := head.next` on removal of the entry, or this
+/// derivation goes stale (Consequence 2, below). Prefer storing the entry.
+fn radial_entry(mesh: &Mesh, e: EdgeRef) -> Option<LoopRef> {
     mesh[e].radial_start
 }
 
 /// The first loop a loops-of-vert fan yields for `v` — deterministic given
-/// the mesh's construction history (disk + radial attachment order).
+/// the mesh's history (disk anchor + the current radial entries).
 fn fan_first_loop(mesh: &Mesh, v: VertexRef) -> Option<LoopRef> {
     let start = mesh[v].disk_start?;            // disk anchor: first-attached edge at v
     let mut e = start;
     loop {
-        if let Some(l) = radial_last_attached(mesh, e) {  // last-attached face on e
+        if let Some(l) = radial_entry(mesh, e) {          // e's radial ENTRY
             // Land on the corner at `v`: that loop, or one step forward along
             // its face if it sits at the far endpoint.
             return Some(if mesh[l].vert == v { l } else { mesh[l].loop_links.next });
@@ -910,27 +1043,269 @@ returning to the start loop. That matters: the disk walk in
 the seed hop rotated the group order `e0`'s own group is still waiting at the
 end.
 
-#### Is it reproducible? Yes — fully, from construction order
+#### Where the entry goes when a loop is removed — forward, onto the successor
 
-There is **no residual nondeterminism** in the first-loop choice. It is a pure
-function of three construction facts, none of which depend on geometry,
-floating-point values, element indices, or allocation addresses:
+The append rule above has an exact counterpart, and it is the half implementations
+most often leave unwritten: when a loop **leaves** a radial cycle (its face is
+killed, or it is peeled onto another edge by an edge separate — §8.7 — or by any
+operator that disconnects a face corner from its edge), where does the entry end
+up? A single loop is removed; the survivors keep their relative cyclic order,
+since a removal only re-links the departing loop's two neighbours to each other.
+The only open question is the **entry pointer**, and the rule is:
+
+> **Radial removal.** Removing a loop that is **not** the entry leaves the entry
+> exactly where it was. Removing the loop that **is** the entry re-seats the
+> entry **forward**, onto that loop's radial `next` — the loop the traversal
+> would have visited immediately after it. (Removing the only loop leaves the
+> edge wire, with no entry.)
+
+Two things follow, and both are load-bearing.
+
+**Consequence 1 — reading the cycle is just a deletion.** Describe a radial cycle
+the way every consumer sees it, as the forward traversal from the entry
+`[d₀, d₁, …, dₘ₋₁]` with `d₀` the entry. Then removing any `dₖ` yields the
+traversal
+`[d₀, …, dₖ₋₁, dₖ₊₁, …, dₘ₋₁]` — the *same list with `dₖ` deleted*, re-read from
+`d₀` when `k > 0` and from `d₁` when `k = 0`. Both branches of the rule collapse
+into one sentence: **the observable order after a removal is the observable order
+before it, minus the removed loop.** Nothing rotates. That is the property to
+test against, and it is what makes the rule checkable without ever naming the
+stored pointer.
+
+**Consequence 2 — a head-anchored derivation of the entry breaks the moment the
+*entry* is removed** (and only then — a non-entry removal is harmless).
+For a cycle built purely by appends, entry = last-attached =
+the back of the forward-from-first-attached order, so an implementation can (and
+some do) store the *first*-attached loop and derive the entry as its predecessor.
+That derivation **survives** the removal of a non-entry loop, and it **survives**
+the removal of the first-attached loop itself (re-seat the stored head onto its
+successor and the derived predecessor is unchanged). It does **not** survive the
+removal of the **entry**: afterwards the entry must be the *first-attached* loop,
+which is the **front** of the forward order, not its back — a state the
+"entry = head.prev" derivation cannot express while `head` still names the
+first-attached loop. Such an implementation must therefore re-seat its stored
+head **as well** when the removed loop was the entry (setting `head := head.next`,
+so that `head.prev` lands back on the old head), or — better — store the entry
+directly, as this model does, and stop deriving it at all. The cheap trap is to
+re-seat only when the *stored head* is removed: that leaves the derived entry
+sliding **backwards** onto the second-to-last-attached loop, where the model
+moves it **forwards** onto the first-attached one.
+
+**Why n ≤ 2 hides the error.** At n = 1 the cycle is emptied. At n = 2 the cycle
+`L₁ → L₂` (entry `L₂`) has, after removing either loop, a single survivor, which
+is trivially the entry under every candidate rule. A wrong re-seat is therefore
+**completely invisible below n = 3** — exactly the coincidence that lets a
+first-attached radial read pass an entire manifold test suite. Any test that
+means to pin this rule has to reach a radial cycle of length **≥ 3**.
+
+Worked traces. Write `L₁ … Lₙ` for the loops in attachment order, so the
+pristine traversal from the entry is `Lₙ, L₁, …, Lₙ₋₁`.
+
+```text
+n = 3   cycle  L1 -> L2 -> L3 (-> L1)      entry = L3      traversal  L3 L1 L2
+
+  remove L1  (the first-attached loop; not the entry)
+             cycle  L2 -> L3 (-> L2)       entry = L3      traversal  L3 L2
+  remove L2  (a middle loop; not the entry)
+             cycle  L1 -> L3 (-> L1)       entry = L3      traversal  L3 L1
+  remove L3  (the ENTRY)
+             cycle  L1 -> L2 (-> L1)       entry = L1      traversal  L1 L2
+             *** entry moves FORWARD to L3.next = L1.
+             *** A backwards re-seat (onto L3.prev = L2) would read  L2 L1.
+             *** A "derive entry as head.prev" model that leaves head on L1
+             *** also reads  L2 L1.  This is the discriminating case.
+
+n = 4   cycle  L1 -> L2 -> L3 -> L4        entry = L4      traversal  L4 L1 L2 L3
+
+  remove L1                                entry = L4      traversal  L4 L2 L3
+  remove L2                                entry = L4      traversal  L4 L1 L3
+  remove L4  (the ENTRY)                   entry = L1      traversal  L1 L2 L3
+             *** backwards re-seat would read  L3 L1 L2.
+```
+
+In every case the surviving traversal is the pristine traversal with the removed
+loop struck out — `L4 L1 L2 L3` minus `L2` is `L4 L1 L3`; minus `L4` is
+`L1 L2 L3`. That is Consequence 1, and it is the whole rule.
+
+**Removal then append — why "first-attached" is not the rule either.** Because
+removing the entry lands it on the first-attached loop, "re-seat forward onto the
+successor" and "re-seat onto the first-attached survivor" agree on any cycle that
+has only ever been appended to. They part company as soon as a *second* mutation
+follows, because after a removal the forward order is no longer attachment order.
+Continue the `n = 4` trace: remove the entry `L4` (entry now `L1`, traversal
+`L1 L2 L3`), then append a fresh `L5`. The append rule puts `L5` immediately after
+the entry `L1` and re-seats onto it, so the cycle becomes `L1 → L5 → L2 → L3` with
+entry `L5` — traversal `L5 L2 L3 L1`. Note the forward order and the attachment
+order have now diverged, permanently. Now remove `L5` (the entry again): the entry
+goes forward, onto `L5.next = L2`, giving traversal `L2 L3 L1`. A rule phrased as
+"the entry falls back to the first-attached survivor" would say `L1` (traversal
+`L1 L2 L3`); a "last-attached survivor" rule would say `L3` (traversal
+`L3 L1 L2`). All three are distinguishable, and the model does **none** of the
+latter two: the pointer moves **one step forward along the cycle**, and that is a
+purely local operation that never consults attachment order at all.
+
+```rust
+/// Remove `l` from its edge's radial cycle. The survivors keep their cyclic
+/// order; only the entry pointer can move, and it moves forward exactly once,
+/// exactly when `l` was the entry.
+fn radial_remove(mesh: &mut Mesh, e: EdgeRef, l: LoopRef) {
+    let next = mesh[l].radial_links.next;
+    if next == l {
+        mesh[e].radial_start = None;            // last loop: the edge becomes wire
+    } else {
+        if mesh[e].radial_start == Some(l) {
+            mesh[e].radial_start = Some(next);  // forward, onto the successor
+        }
+        // Splice `l` out of `e`'s radial cycle (§8's preamble): its radial prev
+        // and next are linked to each other.
+        splice_out_of_radial(mesh, l);
+    }
+    // `l` is now off `e`'s radial cycle, but `l.edge` is left alone: §4.3 types
+    // it `EdgeRef`, not `Option<EdgeRef>`, so there is no "no edge" value to
+    // write. §11's invariant 4 constrains only loops still ON a radial cycle, so
+    // the stale field is harmless for the instant it persists — the caller either
+    // kills `l` outright, or immediately re-points it at another edge and appends
+    // it there (§8.7's edge splice does exactly this).
+}
+```
+
+#### Where the disk anchor goes when an edge is removed — forward, onto the successor
+
+The disk has the same pair of rules as the radial, and the removal half is just as
+easy to leave unwritten. The append half is stated above ("The disk's anchor edge"):
+a new edge splices in **just before** the anchor and the anchor does **not** move.
+The removal half:
+
+> **Disk removal.** Removing an edge that is **not** `v`'s anchor leaves the
+> anchor exactly where it was. Removing the edge that **is** the anchor re-seats
+> the anchor **forward**, onto that edge's disk successor at `v` — the edge the
+> disk walk would have visited immediately after it. Removing `v`'s only
+> incident edge leaves `v` isolated, with no anchor.
+
+Note the shape it shares with §6.5's radial removal, and with the face's loop head
+(§4.2): **all three cycle entries re-seat one step forward onto the successor, and
+only when the entry element itself departs.** One rule, three cycles. What differs
+between the disk and the radial is the *append* half — the disk leaves its anchor
+alone (new edge to the back), the radial drags its entry onto the new loop — and
+that asymmetry is the whole reason "first-attached" is right for one and wrong for
+the other (§6.2's box).
+
+**Consequence — a disk read is a deletion, and the anchor is always the earliest
+surviving attachment.** Removal only re-links the departing edge's two disk
+neighbours to each other, so the survivors keep their relative cyclic order.
+Writing `v`'s disk as its forward walk from the anchor, removing any edge yields
+that same walk **minus the removed edge** — nothing rotates, exactly as for the
+radial (Consequence 1 above). And because the disk's *append* never moves the
+anchor, one further property holds that has **no** radial counterpart:
+
+> **Disk invariant.** `v`'s anchor is always the **earliest-attached surviving
+> edge** of `v`'s disk, and the forward walk from it is attachment order restricted
+> to the survivors — for the whole life of the mesh, not merely on a pristine one.
+
+Induct on it: an append adds the latest-attached edge at the back and leaves the
+anchor alone; removing a non-anchor edge leaves the earliest survivor unchanged;
+removing the anchor moves it forward onto the next-earliest survivor. This is the
+one place the "first-attached" phrasing may safely be *implemented* rather than
+merely hand-traced, and the single property that earns it is that **the disk's
+append does not drag the anchor**. Nothing else about the append distinguishes the
+two cycles: cyclically, *both* appends perform the same splice — the new element
+lands at the back of the walk from the stored pointer. What differs is only which
+node the stored pointer then names: the radial moves its entry onto the new loop,
+so the entry becomes the newest attachment; the disk leaves its anchor alone, so
+the anchor stays the oldest. Read the two appends as geometric mirrors of each
+other and you would derive the *opposite* rule — splice before the anchor **and**
+move the anchor onto the new edge, making the anchor the last-attached — which is
+wrong. (Careful: "attached to `v`'s disk" counts *re*-attachments
+too — an edge whose endpoint is swapped onto `v` (§8.5, §8.7) joins `v`'s disk at
+that moment, and is ordered by *that* event, not by when the edge was first
+created.)
+
+**Why degree ≤ 2 hides a wrong re-seat.** Degree 1: the vertex is left isolated
+under every candidate rule. Degree 2: after removing the anchor there is a single
+surviving edge, which is trivially the anchor under every candidate rule. So — as
+with the radial — a backwards re-seat is **invisible below degree 3**, and a test
+that means to pin this rule needs a vertex of degree **≥ 3**.
+
+Worked traces. Write `e₁ … eₙ` for `v`'s incident edges in attachment order, so
+the pristine walk from the anchor is `e₁, e₂, …, eₙ` (attachment order — *not*
+rotated, unlike the radial's).
+
+```text
+deg 3   disk  e1 -> e2 -> e3 (-> e1)      anchor = e1      walk  e1 e2 e3
+
+  remove e2  (a middle edge; not the anchor)
+              disk  e1 -> e3              anchor = e1      walk  e1 e3
+  remove e3  (the last-attached edge; not the anchor)
+              disk  e1 -> e2              anchor = e1      walk  e1 e2
+  remove e1  (the ANCHOR)
+              disk  e2 -> e3              anchor = e2      walk  e2 e3
+              *** anchor moves FORWARD to e1.disk_next = e2.
+              *** A backwards re-seat (onto e1.disk_prev = e3) would read  e3 e2.
+              *** This is the discriminating case, and it needs deg >= 3.
+
+deg 4   disk  e1 -> e2 -> e3 -> e4        anchor = e1      walk  e1 e2 e3 e4
+
+  remove e1  (the ANCHOR)                 anchor = e2      walk  e2 e3 e4
+  then remove e2 (the ANCHOR again)       anchor = e3      walk  e3 e4
+              *** each removal advances the anchor to the next-earliest survivor,
+              *** which is the disk invariant above, unrolled.
+```
+
+```rust
+/// Remove `e` from `v`'s disk cycle. The survivors keep their cyclic order; only
+/// the anchor can move, and it moves forward exactly once, exactly when `e` was
+/// the anchor.
+fn disk_remove(mesh: &mut Mesh, v: VertexRef, e: EdgeRef) {
+    let next = disk_next(mesh, e, v);           // e's successor in *v's* link slot
+    if next == e {
+        mesh[v].disk_start = None;              // last edge: `v` becomes isolated
+    } else {
+        if mesh[v].disk_start == Some(e) {
+            mesh[v].disk_start = Some(next);    // forward, onto the successor
+        }
+        splice_out_of_disk(mesh, v, e);         // relink e's disk neighbours at `v`
+    }
+}
+```
+
+This rule is **live on every mesh**, not an exotic corner: an edge leaves some
+vertex's disk on every edge kill, every JEKV (§8.2), every edge collapse (§8.5),
+and every vertex separate (§8.7) — and the fan (§6.5) reads the anchor back
+afterwards. An implementation that re-seats the anchor backwards, or that lazily
+re-derives it as "some surviving incident edge", diverges from degree 3 up.
+
+#### Is it reproducible? Yes — fully, from the mutation history
+
+There is **no residual nondeterminism** in the first-loop choice. Nothing about
+it depends on geometry, floating-point values, element indices, or allocation
+addresses. On a **freshly built** mesh — one that has only ever been appended to,
+which is the state the fixtures below are in — it is a pure function of three
+construction facts:
 
 1. **The order edges were attached to `v`** (fixes `v.disk_start` — `v`'s anchor
    — and the forward disk-walk order → which edge is `e0`).
-2. **The order faces were attached to `e0`** (fixes which loop is *last-attached*
-   on `e0`, the loop the radial pick surfaces).
-3. **The winding of that face** (fixes whether the last-attached loop sits at `v`
-   or one corner away — the `loop_links.next` step).
+2. **The order faces were attached to `e0`** (fixes `e0`'s **entry**, the loop the
+   radial pick surfaces; on an append-only cycle that is the last face attached).
+3. **The winding of that face** (fixes whether the entry loop sits at `v` or one
+   corner away — the `loop_links.next` step).
 
-All three are settled the moment the mesh is built, by the rules above
-(disk: first-attached is the anchor, walk forward from it; radial: pick the
-last-attached loop on the reached edge). An implementation that records the
-*same* attachment order — edges attached to each vertex in the same sequence,
-faces attached to each edge in the same sequence, with the same winding — and
-that picks the same anchor and the same last-attached radial loop will yield the
-**identical** first loop for every vertex. That is the rule an order-sensitive
-operator must align to.
+An implementation that records the *same* attachment order — edges attached to
+each vertex in the same sequence, faces attached to each edge in the same
+sequence, with the same winding — and that seats the same anchor and the same
+radial entry will yield the **identical** first loop for every vertex.
+
+Once the mesh is **mutated** — any loop removed from a radial cycle, any edge
+removed from a disk — fact (2) stops being readable as "the last face attached",
+because the removal re-seat has moved the entry (and the append rule has since
+been re-applied on top of a cycle whose forward order is no longer attachment
+order). What remains fully deterministic, for the whole life of the mesh, is the
+*state*: the current disk anchor and the current radial entry, evolved by the
+local rules (append after the entry, re-seat onto it; remove and re-seat forward).
+Two implementations that apply the same local rules to the same operation sequence
+hold the same anchors and entries, and therefore agree on every fan — whether or
+not either one can still describe those entries in terms of attachment order.
+That state, not the construction narrative, is what an order-sensitive operator
+must align to.
 
 ##### Why a face-create's edge-mint order, not the face's vertex order, fixes the anchor
 
@@ -964,6 +1339,11 @@ otherwise arrange that each vertex's first-attached edge matches this model's).
 
 ##### Worked example A — the closed `disk_fan(n)`: build-face 1, for *every* n
 
+Both worked examples below are **freshly built** fixtures — nothing has been
+removed from any cycle — so throughout them "the entry" and "the last-attached
+loop" name the same loop, and the traces use the latter because the construction
+order is what is being tracked. On a mutated mesh only "the entry" survives.
+
 The closed fan is the case an earlier version of this section got wrong, so it is
 worked end to end. `disk_fan(n)` lists face `i = [0, 1+i, 1+(i+1)%n]` for
 `i = 0..n`, built in that order; vertex `0` is the shared hub. Track the hub's
@@ -980,8 +1360,8 @@ anchor and the radial pick:
   (which minted it as its closing edge `(2,0)`) adopts it **first**, and face 1
   `= [0, 2, 3]` (whose closing-edge-first mint order is `(3,0)`, `(0,2)`, `(2,3)`,
   so it *re-uses* the existing `0–2` as its leading edge `(0,2)`) adopts it
-  **last**. By the last-attached rule the pick is **face 1's** loop, corner-
-  adjusted to the hub.
+  **last**. The pick is `0–2`'s **entry** — here (the fixture being pristine) the
+  last-attached loop, so **face 1's** loop, corner-adjusted to the hub.
 
 So the fan's first loop for the hub is **build-face 1's** hub corner. In the test
 encoding where a hub corner reads as `100 + face`, that is the value **101** — not
@@ -1032,25 +1412,39 @@ The two spine verts of one shared edge land on **different** faces (0 vs `n−1`
 length 1 → its sole face), vertex `1` anchors on the shared spine (radial length
 `n` → the last-attached face). This is the decisive evidence that the first loop
 is computed from *each vertex's own* anchor and forward disk walk, intersected
-with the last-attached loop on the edge that walk reaches — never from a face
-index, a constant slot, or a property of the shared edge as a whole. It is also
-the prev-vs-next disambiguator: had the radial pick used the **first**-attached
-loop, vertex `1` would land on face 0 (brand 100), contradicting the measured
-`104`. The measured `104` confirms the pick is the **last**-attached face.
+with the **radial entry** of the edge that walk reaches (here, the fixture being
+freshly built, the last-attached loop) — never from a face index, a constant slot,
+or a property of the shared edge as a whole. It is also
+the prev-vs-next disambiguator: had the radial pick been seated on the
+**first**-attached loop, vertex `1` would land on face 0 (brand 100), contradicting
+the measured `104`. The measured `104` confirms the pick is the **entry** — which,
+on this pristine cycle, is the last-attached face.
 
-The one event that *changes* a fixed first loop after construction is removing
-the entry element itself: removing `v.disk_start` from the disk re-seats the
-anchor on a surviving incident edge, and removing the last-attached face from an
-edge re-seats that edge's **radial entry** on a survivor. Both follow
-deterministic rules too, but an
-operator that mutates topology before reading the fan must account for the
-re-seat rather than assuming the original construction-order anchor still holds.
+The one event that *changes* a fixed first loop after construction is removing an
+entry element. Both cycles re-seat, and both re-seat **forward onto the
+successor**, per the two removal subsections above:
+
+- Removing `v.disk_start` re-seats `v`'s **disk anchor** onto that edge's disk
+  successor at `v` ("Where the disk anchor goes when an edge is removed"). By the
+  disk invariant there, the anchor remains the *earliest-attached surviving* edge.
+- Removing an edge's entry loop re-seats that edge's **radial entry** onto the
+  removed loop's radial successor ("Where the entry goes when a loop is removed").
+  Here there is **no** surviving attachment-order phrasing: after any such removal
+  the radial cycle's forward order is **no longer** attachment order, so
+  "last-attached" stops being a usable synonym for "the entry".
+
+An operator that mutates topology before reading the fan must account for both
+re-seats rather than assuming the original construction-order anchor still holds.
+Only the local rules (disk: append behind the anchor, leave it; radial: append
+after the entry, re-seat onto the new loop; both: remove and re-seat forward)
+remain true for the whole life of the mesh.
 
 #### What an implementer must do to align
 
 To reproduce this model's first loop without copying its internals, the recipe is
-a four-step procedure plus the two attachment-order facts it depends on. The
-procedure (evaluate per vertex `v`):
+a four-step procedure plus the two cycle-entry facts it depends on (the disk's
+anchor and the radial's entry; "head" is reserved for the *face*'s loop head, §4.2).
+The procedure (evaluate per vertex `v`):
 
 1. **Anchor.** Take `v`'s disk anchor — the **first edge attached to `v`'s
    disk**. (Not the first edge of the mesh, not a face vertex; the first edge that
@@ -1058,17 +1452,33 @@ procedure (evaluate per vertex `v`):
 2. **Forward disk walk.** Step forward through `v`'s disk cycle from the anchor
    (`disk_next`) until the first edge that carries at least one loop; call it
    `e0`. If `v` has no incident face, the fan is empty.
-3. **Radial pick — last-attached.** On `e0`, take the **last loop attached** to
-   `e0`'s radial cycle. *This is the prev-vs-next discriminator*: it is the last
-   face to adopt `e0`, regardless of how the radial entry pointer happens to be
-   stored. If your radial cycle re-seats its entry to the newest loop (BMesh's
-   convention), the entry pointer *is* the last-attached loop. If your radial
-   cycle keeps its entry pinned to the **first**-attached loop and splices new
-   loops in as its predecessor (the mirror disk convention), the last-attached
-   loop is **`entry.prev`** — use that, not the entry. Picking the first-attached
-   loop here is the way to land the wrong corner on any `e0` shared by two or more
-   faces (it is exactly the error that turns `book(n)`'s vertex `1` answer from
-   the correct build-face `n−1` into the wrong build-face 0).
+3. **Radial pick — the entry.** On `e0`, take `e0`'s **radial entry**: the loop
+   maintained by the append rule (new loop splices in after the entry, entry moves
+   onto it) and the removal rule (entry re-seats *forward* onto the successor, and
+   only when the entry itself is removed). *This is the prev-vs-next
+   discriminator*, and it must be phrased as the entry, not as an attachment:
+   - If your radial cycle **stores the entry** (this model's layout, and the
+     recommended one), read the stored pointer and you are done.
+   - If your radial cycle instead stores a **back-pointer** `p` seeded on the
+     first loop to adopt the edge, splicing each new loop in as `p`'s predecessor
+     (the disk's convention imported into the radial), then the entry is `p.prev`
+     — but *only* if you also advance `p := p.next` whenever the **entry** loop is
+     removed (Consequence 2, above). Be clear about what that companion re-seat
+     costs the description: once it has fired, `p` is no longer "the first-attached
+     loop" — it is just "the entry's successor", which is all the `p.prev` reading
+     ever actually needed. "First-attached" is therefore a *seeding* rule here,
+     true until the first entry removal, and **not** a standing invariant (unlike
+     the disk anchor's, above). Without the companion re-seat, `p.prev` silently
+     names the wrong loop on any cycle whose entry has ever been removed, and §9's
+     compositions and §8.1's SEMV make that the common case. If you cannot add the
+     companion re-seat, store the entry outright.
+   - On an **append-only** cycle the entry happens to coincide with the last face
+     to adopt `e0`. That is a *reading* of the pristine state, useful for
+     hand-tracing freshly built fixtures (the worked examples above), and **not**
+     the rule. Do not implement it. Picking the **first**-attached loop here is
+     the way to land the wrong corner on any `e0` shared by two or more faces (it
+     is exactly the error that turns `book(n)`'s vertex `1` answer from the correct
+     build-face `n−1` into the wrong build-face 0).
 4. **Corner-adjust to `v`.** If that loop's `vert` is already `v`, it is the
    first loop; otherwise step one corner forward along its face (`loop_links.next`)
    so it lands on `v`.
@@ -1079,8 +1489,9 @@ procedure (evaluate per vertex `v`):
    corner edge, and *not* `e0` when step 4's hop fired — and each incident face is
    yielded **once**, never once per incident edge.
 
-The two attachment-order facts the procedure reads back, which an implementation
-must therefore *produce* the same way at construction time:
+The two cycle-entry facts the procedure reads back, which an implementation
+must therefore *maintain* the same way — at construction time and through every
+later mutation:
 
 - **Disk anchor = first-attached, walk forward.** Seat each vertex's disk anchor
   on the **first** edge attached to it (not the last), and ensure forward
@@ -1091,19 +1502,29 @@ must therefore *produce* the same way at construction time:
   its closing perimeter edge, not its leading one (see "Why a face-create's
   edge-mint order…" above). A port that mints perimeter edges in plain listed
   order will choose a different anchor and must either adopt the closing-edge-first
-  mint order or otherwise force each vertex's first-attached edge to match.
-- **Radial pick = last-attached.** Whatever your radial cycle's entry-pointer
-  convention, the loop the procedure picks in step 3 is the **last** face attached
-  to `e0`.
+  mint order or otherwise force each vertex's first-attached edge to match. And
+  when an edge *leaves* a disk, re-seat the anchor **forward** onto its successor —
+  and only when the departing edge was the anchor ("Where the disk anchor goes when
+  an edge is removed", above). Do that and "first-attached" upgrades from a
+  pristine-mesh reading into a **standing invariant**: the anchor is always the
+  earliest-attached surviving edge. Re-seat it backwards, or re-derive it lazily,
+  and you diverge from degree 3 up.
+- **Radial pick = the entry, maintained by the append and removal rules.** The
+  loop the procedure picks in step 3 is `e0`'s entry — appended-after-and-onto,
+  removed-and-re-seated-forward. Whatever your storage layout, reproduce *those
+  two rules*; then the pick is whatever they leave behind, on a pristine cycle and
+  on a mutated one alike. A layout that instead re-derives "the last face
+  attached" from its cycle is correct only until the first removal.
 
 Equivalently, if an implementation's own vertex-corner iterator yields a
-*different* first corner, it can match this model either by reordering its
-construction (edge-mint order and face-attach order) to match the attachment
-sequence, or by reproducing the anchor / forward-walk / last-attached-radial-pick
-procedure directly in its iterator. Either way the target is the same single,
-construction-determined corner — the determinism is total, so an exact match is
+*different* first corner, it can match this model either by aligning its
+construction (edge-mint order and face-attach order) and its append/removal
+re-seat rules with this model's, or by reproducing the anchor / forward-walk /
+radial-entry-pick procedure directly in its iterator. Either way the target is the
+same single, deterministic corner — the determinism is total, so an exact match is
 achievable, not merely approachable. The measured anchors for the canonical
-builders are the check: `disk_fan(n)`'s hub → build-face 1 for **all** `n`;
+(freshly built) builders are the check: `disk_fan(n)`'s hub → build-face 1 for
+**all** `n`;
 `book(n)`'s spine vertex `0` → build-face 0 and spine vertex `1` → build-face
 `n−1`.
 
@@ -1163,19 +1584,37 @@ created element through the operator's return value, never by assuming where it
 landed in a `next`/`prev` walk. What *is* observable, and therefore contractual,
 is incidence, winding/orientation, and attribute values.
 
-> **The one carve-out — cycle *heads* an operator leaves behind.** That default
-> is about where an element sits *relative to its neighbours*, and it holds. It
-> does **not** license treating an operator's effect on a cycle's **entry
-> pointer** (a vertex's disk anchor, an edge's radial entry — §6.5) as free.
-> Those entries are what the loops-of-vert fan order is *defined* from, so an
-> operator that re-seats them changes the order a later fan walk yields — and a
-> caller that resolves a choice by "first face in the fan" then produces a
-> **different mesh**, not merely a differently-ordered one. That makes the
-> re-seat observable *through the caller*, and therefore contractual. §8.1 pins
-> it for the edge split, which is the operator whose re-seat is most often read
-> back; [`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §7.0.1 is
-> the caller that reads it. Do not discard §8.1's fan-order clause as an internal
-> detail on the strength of the paragraph above.
+> **The carve-out — cycle *heads*, and radial cycle *order*.** That default
+> covers a caller reaching for an element: use the return value, not a position.
+> It is **not** a licence to treat two of the structure's ordering facts as free
+> internal detail, because both are read back by later operators and both change
+> the resulting mesh:
+>
+> - **Cycle entry pointers.** A vertex's disk anchor and an edge's radial entry
+>   (§6.2, §6.5) are what the loops-of-vert fan order is *defined* from. An
+>   operator that re-seats them changes the order a later fan walk yields — and a
+>   caller that resolves a choice by "first face in the fan" then produces a
+>   **different mesh**, not merely a differently-ordered one. The **third** entry —
+>   a face's loop head (§4.2) — is contractual for the same reason: fan
+>   triangulation cuts a quad on the diagonal its head selects, and
+>   [`operators/FLIP_QUAD_TESSELLATION.md`](operators/FLIP_QUAD_TESSELLATION.md) is
+>   an entire operator whose only effect is to move it. All three are seated and
+>   re-seated by the rules in §4.2 / §6.5, and all three re-seat *forward onto the
+>   successor* when the entry element departs.
+> - **Radial cycle order itself.** The *relative* order of loops within a radial
+>   cycle is likewise contractual, because operators consume it as a sequence. The
+>   demonstration is §8.7's edge splice: it visits `e_src`'s loops in `e_src`'s
+>   traversal order and re-appends each, so a wrong visit order does not merely
+>   rotate the result — the worked example there ends with `e_dst` reading
+>   `F0 F2 F3 F1` where a first-attached snapshot leaves `F1 F2 F3 F0`, a
+>   **different cyclic order**, which the next splice, split, or fan read will in
+>   turn resolve differently. §8.1's radial rebuild reads the same order.
+>
+> Both are observable *through the caller*, and therefore contractual. §8.1 pins
+> the split's re-seat, the one most often read back;
+> [`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §7.0.1 is a caller
+> that reads it. Do not discard §8.1's fan-order clause, or §8.7's visit-order
+> clause, as internal detail on the strength of the paragraph above.
 
 Throughout, "splice X out of cycle C" means: set `X.prev.next = X.next` and
 `X.next.prev = X.prev`. "Splice X into cycle C after P" means: set
@@ -1221,11 +1660,17 @@ disk **before** the fresh half exists in it.
    leaving it linked would hand `v_new`'s anchor to the wrong half.)
 4. Walk `edge`'s (pre-split) radial cycle **forward from its radial entry**,
    detaching each loop as you go. Because this step *rebuilds* `edge`'s radial
-   cycle while notionally traversing it, a literal in-place forward walk can
-   revisit loops it has just re-attached: **capture the pre-split loops in
+   cycle while notionally traversing it — half of the loops it detaches are
+   re-attached to **the very edge it is draining** — a literal in-place forward
+   walk can revisit loops it has just re-attached: **capture the pre-split loops in
    forward-from-entry order first** (equivalently: clear `edge`'s radial entry
    before rebuilding, so the walk cannot re-enter the cycle it is emptying), then
-   process that snapshot in order. For each loop `l` so reached: create a new loop
+   process that snapshot in order. (§8.7's edge splice runs the *same* traversal
+   with **no** snapshot — "take the entry, remove it, repeat" — and is correct to,
+   because every loop it removes is re-appended to a **different** edge's cycle, so
+   the drained cycle only ever shrinks. The distinction is where the removed loop
+   lands, not the traversal; do not "simplify" this step to match §8.7's.) For each
+   loop `l` so reached: create a new loop
    `l_new` at `v_new` and splice it into the face's loop cycle immediately
    after `l`. Then assign edges: the loop covering the `v_far` side keeps
    `edge`; the loop covering the `tail` side takes `e_new`. Attach each loop to
@@ -1241,7 +1686,7 @@ handle and gains exactly one corner at `v_new`; any loop a caller held on `edge`
 remains a valid loop (now carrying `edge` or `e_new` according to the side
 rule). Radial count is preserved on both `edge` and `e_new`.
 
-**Cycle heads the split leaves behind (the fan-order contract).** §6.5 pins the
+**Cycle entries the split leaves behind (the fan-order contract).** §6.5 pins the
 loops-of-vert fan order — disk-major from the vertex's *disk anchor*, radial-minor
 from each edge's *radial entry* — and warns that an operator which mutates topology
 before reading a fan must account for how the mutation **re-seats** those entries.
@@ -1258,19 +1703,22 @@ compositions do this constantly). The rule is:
   rebuild processed last.** Step 4 walks the pre-split radial cycle forward from
   its entry and appends each face's two rebuilt loops to the two halves; each
   append re-seats that half's entry onto the just-appended loop (§6.5), so what
-  survives is the face processed **last** in the walk. Which face that is follows
-  from §6.5's splice rule ("after the entry, which then moves onto it"): the
-  forward walk from an edge's entry runs *last-attached, then first-attached,
-  second, …*, so it **ends** on the face attached **second-to-last** to the
-  original edge. For a boundary edge that is its one face; for a **manifold edge
-  (radial length 2) it is the face attached *first*** of the two.
+  survives is the face processed **last** in the walk. Stated invariantly: the walk
+  is §6.2's traversal of the pre-split cycle, so the face it ends on is the one
+  **immediately preceding the pre-split entry** in that cycle's forward order —
+  i.e. the pre-split `entry.prev`. (*Reading* that on a pristine, append-only edge:
+  the traversal runs last-attached, first-attached, second, …, so it ends on the
+  face attached **second-to-last**; for a boundary edge that is its one face, and
+  for a **manifold edge (radial length 2) it is the face attached *first*** of the
+  two. On a mutated edge the attachment reading does not apply, but `entry.prev`
+  always does.)
 
 Composing the two: **the first face a fresh `v_new`'s fan yields is the face that
-heads the retained half's radial cycle** — for a manifold edge, the face that was
-attached to the split edge **first**. An implementation that reproduces §6.5's
-attachment-order conventions gets this for free; one that does not must reproduce
-the re-seat explicitly, because the choice is observable wherever a caller resolves
-a tie by "first in the fan" (see
+heads the retained half's radial cycle** — the face at the pre-split `entry.prev`,
+which for a pristine manifold edge is the face attached to the split edge
+**first**. An implementation that maintains §6.5's entry conventions gets this for
+free; one that does not must reproduce the re-seat explicitly, because the choice
+is observable wherever a caller resolves a tie by "first in the fan" (see
 [`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §7.0.1, whose
 connect-carrier search does exactly that).
 
@@ -1588,9 +2036,19 @@ between the same vertices, two vertices at the same position). That is
 deliberate — do **not** deduplicate. It also means a comparison that keys
 elements purely on geometry cannot tell the results apart; equivalence must be
 judged up to isomorphism (matching by incidence — see
-[`MESH_COMPARISON.md`](MESH_COMPARISON.md)), and the *identity* choices below —
-which loop is moved, which fan keeps the original vertex — are free to differ
-between implementations without changing the result up to isomorphism.
+[`MESH_COMPARISON.md`](MESH_COMPARISON.md)).
+
+Do not read that as licence to make the *identity* choices below — which loop is
+moved, which fan keeps the original vertex — freely. They are invisible to the
+isomorphism **check**, and they are nevertheless part of the **contract**, for
+precisely the reason §8's carve-out gives: the next operator to run reads the
+cycle entries these choices leave behind. Which fan stays on `v` decides which
+edges remain in `v`'s disk, hence where `v`'s anchor re-seats (§6.5), hence which
+corner a later fan read surfaces first — and a customdata operator that resolves a
+winner by "first face in the fan" then writes a **different mesh**. Each primitive
+below therefore pins its identity choices explicitly. Isomorphism is the right test
+for the *result*; it is the wrong yardstick for deciding what an operator is
+allowed to do.
 
 #### Edge separate
 
@@ -1617,9 +2075,12 @@ identity.
 1. Create `e_new` with the same two endpoint vertices as `edge` (intentionally
    coincident — no deduplication); splice `e_new` into both endpoints' disk
    cycles.
-2. Splice `l_sep` out of `edge`'s radial cycle (its radial shrinks by one).
+2. Splice `l_sep` out of `edge`'s radial cycle by §6.5's **removal** rule (its
+   radial shrinks by one; `edge`'s entry moves forward onto `l_sep`'s successor
+   if and only if `l_sep` *was* `edge`'s entry, and stays put otherwise).
 3. Set `l_sep.edge = e_new`, and make `e_new`'s radial cycle the single loop
-   `l_sep` (its radial `next`/`prev` reference itself).
+   `l_sep` (its radial `next`/`prev` reference itself); `e_new`'s entry is
+   `l_sep`.
 4. Copy `edge`'s attributes onto `e_new`.
 
 **Inverse.** Edge splice.
@@ -1641,14 +2102,73 @@ fn edge_splice(mesh: &mut Mesh, e_dst: EdgeRef, e_src: EdgeRef) -> bool;
 `e_src`'s loops; every loop that referenced `e_src` now references `e_dst`;
 `e_src` is unlinked from its endpoints' disks and freed.
 
-**Surgery.**
+**Surgery.** The splice is a **rebuild**, not a concatenation: it moves the loops
+one at a time, each through the ordinary radial remove (§6.5) and radial append
+(§6.5). So its output order — `e_dst`'s post-splice cycle *and* its post-splice
+entry — is decided entirely by **which order it visits `e_src`'s loops in**. That
+order is *not* free, and it is not "attachment order on `e_src`":
 
-1. For each loop `l` on `e_src`'s radial cycle: set `l.edge = e_dst` and splice
-   `l` into `e_dst`'s radial cycle.
+1. Repeatedly take **`e_src`'s current entry loop** — never its first-attached
+   loop — remove it from `e_src`'s radial cycle, set `l.edge = e_dst`, and append
+   it to `e_dst`'s radial cycle. Stop when `e_src` is wire.
 2. Remove `e_src` from both endpoints' disk cycles.
 3. Free `e_src`.
 
+Step 1's "take the entry, remove it, repeat" **is** §6.2's forward traversal, and
+it is worth seeing why: removing the entry re-seats the entry forward onto its
+successor (§6.5), so the *next* iteration's entry is the very loop the traversal
+would have visited next. The two descriptions coincide exactly.
+
+No snapshot is needed here — and that is *not* in tension with §8.1's radial
+rebuild, which insists on one for what looks like the same traversal. The
+difference is where each removed loop **lands**: the splice re-appends every loop
+to a **different** edge (`e_dst`), so `e_src`'s cycle only ever shrinks and the
+in-place walk can never meet a loop it has already processed. §8.1's rebuild
+re-appends half its loops to the **same** edge it is draining, so an in-place walk
+there *can* re-enter the cycle and revisit them. Same traversal, different
+destination — take the snapshot only when the destination is the source.
+
+> **Visit order.** The splice consumes `e_src`'s loops in `e_src`'s **§6.2
+> traversal order** — starting at `e_src`'s entry and running forward. For a
+> pristine `e_src` (loops attached `S₁ … Sₖ`, entry `Sₖ`) that is
+> `Sₖ, S₁, S₂, …, Sₖ₋₁` — **not** `S₁ … Sₖ`. A snapshot taken by walking from the
+> *first-attached* loop instead is rotated by one, and since every visited loop
+> is then re-appended, the rotation lands in the result. It is observable from
+> **k = 2 upward**.
+>
+> **Append order.** Each visited loop is appended by §6.5's ordinary append rule
+> — spliced in immediately after `e_dst`'s current entry, which then moves onto
+> it. So `e_dst`'s **post-splice entry is the loop visited last**, i.e. `Sₖ₋₁`
+> for a pristine `e_src` of length `k ≥ 2` (and `S₁` when `k = 1`).
+
+Writing a cycle as its forward traversal from the entry, the whole operation is
+one fold. Let `e_dst` read `[d₀, d₁, …, dₘ₋₁]` (`d₀` its entry) and `e_src` read
+`[s₀, s₁, …, sₖ₋₁]` (`s₀` its entry). One append of `x` onto `[d₀, …, dₘ₋₁]`
+gives `[x, d₁, …, dₘ₋₁, d₀]` — `x` lands after the old entry `d₀` and becomes the
+new entry, so the traversal now starts at `x`, runs through what followed `d₀`,
+and reaches `d₀` last. Fold that over `s₀ … sₖ₋₁` in order and you have the
+post-splice reading of `e_dst`.
+
+Worked, with `e_dst` reading `[F3, F2]` and `e_src` reading `[F1, F0]`:
+
+```text
+   e_dst: F3 F2                 (entry F3)
+   append F1  ->  F1 F2 F3      (F1 after F3; entry F1; F3 now read last)
+   append F0  ->  F0 F2 F3 F1   (F0 after F1; entry F0)
+
+   post-splice e_dst reads  F0 F2 F3 F1 ,  entry F0  =  the last loop visited.
+```
+
+Note what a *first-attached-first* snapshot of `e_src` would have done here: it
+would visit `F0, F1` instead of `F1, F0`, ending with `e_dst` reading
+`F1 F2 F3 F0` and entry `F1` — same face set, same incidences, a different cycle
+and a different entry. Nothing in a topology-only comparison (§[`MESH_COMPARISON.md`](MESH_COMPARISON.md))
+can see the difference; the next operator to read the fan or rebuild the cycle
+can.
+
 **Inverse.** Edge separate (separating any one of the spliced loops back out).
+The round trip restores the *incidences*, not necessarily the cycle order or the
+entry — separate-then-splice is an identity up to isomorphism, not on the nose.
 
 #### Vertex separate
 
@@ -1667,23 +2187,71 @@ unchanged as a one-element list.
 
 **Postcondition / invariant.** `+k V`, where the disk holds `k + 1` fans. Each
 resulting vertex carries exactly one fan; the position and attributes of `v`
-are copied to every new vertex.
+are copied to every new vertex. **Which** fan is left on `v`, and where each
+resulting vertex's **disk anchor** ends up, are fixed by the surgery below — they
+are not free (§8's carve-out): a later fan read (§6.5) resolves differently for
+each choice.
 
-**Surgery.**
+**Surgery.** The disk is drained one fan at a time, and each round is seeded at
+`v`'s **current** disk anchor — so the anchor's own re-seat rule (§6.5, "Where the
+disk anchor goes when an edge is removed") drives which fan comes up next.
 
-1. **Partition the disk into fans.** Each face incident to `v` meets it along
-   exactly two edges; the loop of that face at `v` names one of them
-   (`loop.edge`) and the loop before it in the face cycle names the other.
-   Treat that as an adjacency between the two edges, and take the connected
-   components of this relation over `v`'s disk: each component is a *fan*. A
-   manifold umbrella is one fan; a pinch is two or more. A wire edge at `v`
-   (used by no face) forms its own singleton group.
-2. Keep the first fan on `v` (the choice of which fan stays is arbitrary and
-   does not affect the result up to isomorphism).
-3. For every other fan, create `v_new` at `v`'s position with `v`'s attributes,
-   then: for each edge in the fan, move its `v` endpoint to `v_new` (remove from
-   `v`'s disk, splice into `v_new`'s disk); and for each loop of the fan sitting
-   at `v`, set `loop.vert = v_new`.
+1. **Collect the fan at the current anchor.** Each face incident to `v` meets it
+   along exactly two edges; the loop of that face at `v` names one of them
+   (`loop.edge`) and the loop before it in the face cycle names the other. Treat
+   that as an adjacency between the two edges. Starting from `v`'s current anchor
+   edge, take the connected component of this relation, using a **LIFO frontier**
+   (push the corner-adjacent partners of each edge as it is reached; pop the most
+   recently pushed). Record the edges in the order the walk reaches them —
+   *discovery order* — since step 3 consumes it. A manifold umbrella is one fan; a
+   pinch is two or more. A wire edge at `v` (used by no face) is its own singleton
+   fan.
+2. **If that component is all of `v`'s remaining disk, stop** — those edges stay on
+   `v`. So **`v` keeps the fan discovered *last***, not the first: every fan the
+   drain reaches before the disk runs out is moved *off* `v`. In particular, for a
+   two-fan pinch `v` keeps the fan that does **not** contain its original anchor.
+   (A vertex that already forms a single fan hits this on round one, and nothing
+   moves.)
+3. **Otherwise move the fan off.** Create `v_new` at `v`'s position with `v`'s
+   attributes. Move the fan's edges in the **reverse of their discovery order**
+   (drain the step-1 stack): for each, remove its `v` endpoint from `v`'s disk and
+   append it to `v_new`'s disk (§6.5's two disk rules apply verbatim — `v`'s anchor
+   re-seats forward if the departing edge was the anchor; `v_new`'s anchor is set by
+   the **first** edge to reach its empty disk and is not moved by the rest). For
+   each loop of the fan sitting at `v`, set `loop.vert = v_new`. Then go back to
+   step 1 with `v`'s re-seated anchor.
+
+**Where the anchors land.** Two consequences of step 3 worth stating outright,
+because they are what a later fan read sees:
+
+- **`v_new`'s anchor is the *last* edge its fan's collection walk discovered** —
+  the first one the reverse drain re-attaches — and `v_new`'s forward disk walk
+  runs in reverse-discovery order.
+- **`v`'s anchor obeys the disk invariant** (§6.5): it is the earliest-attached
+  *surviving* edge of `v`'s disk, i.e. the earliest-attached edge of the fan that
+  stayed.
+
+**Why the frontier discipline is not a free choice — and why fan size ≤ 2 hides
+it.** The LIFO frontier in step 1 fixes the *discovery order*, step 3 re-attaches
+in the reverse of it, and the first edge re-attached becomes the new vertex's
+anchor — so the frontier discipline lands in the mesh, exactly as the anchor and
+entry re-seats do. But it is only *observable* when the frontier ever holds two
+edges at once, and that happens only when some reached edge has two unvisited
+corner-adjacent partners. The seed is the anchor, so:
+
+- **A fan of 1 or 2 faces cannot show it.** Its edge path is 2 or 3 edges long and
+  the seed has at most one unvisited partner at every step, so the walk is a
+  straight line and **LIFO and FIFO agree**. A two-triangle bowtie is entirely made
+  of such fans; it pins *which* fan stays and the reverse-drain, and nothing about
+  the frontier.
+- **A fan of 3+ faces whose seed is interior to its edge path does.** The seed then
+  has two partners; LIFO drains the second-pushed branch to exhaustion first, FIFO
+  interleaves, and the two orders reverse-drain into **different** anchors and
+  different disk walks on the new vertex.
+
+So a test that means to pin the frontier needs a fan of size **≥ 3** — the same
+"the rule is invisible on a small case" trap that §6.5's degree ≤ 2 discussion
+describes for the anchor re-seat, here applied to the collection walk.
 
 **Inverse.** Vertex splice merges the vertices back together.
 

@@ -168,9 +168,10 @@ disk-cycle order. The walk is *canonically anchored* — it is not "start
 from any face" — and pinning the anchor matters because it determines
 the merged face's customdata winner (§6.3). The anchor has two parts:
 
-1. **Start edge: the vert's representative disk edge, `v.e`.** Every
-   vert stores one incident edge as the head of its disk cycle (the
-   `any_edge` accessor of [`../BMESH_API.md`](../BMESH_API.md) §2). The
+1. **Start edge: the vert's disk anchor, `v.e`.** Every
+   vert stores exactly one incident edge as the **anchor** of its disk cycle (the
+   `any_edge` accessor of [`../BMESH_API.md`](../BMESH_API.md) §2 — a
+   misleadingly permissive name; it is *the* anchor, not any edge). The
    fan walk begins at the *face on a chosen side* of `v.e`, never an
    arbitrary face. Under the standard build order, `v.e` is the
    **first edge that was ever created incident at `v`** — see "Disk
@@ -180,24 +181,40 @@ the merged face's customdata winner (§6.3). The anchor has two parts:
    usual case), the **intra-face sub-rule** below picks which of those
    two becomes `v.e`: the *incoming* perimeter edge of that face wins.
 
-2. **Radial side at the start edge: the start edge's representative
-   loop, `(v.e).any_loop` — i.e. the edge's `e.l` head of its radial
-   cycle.** An interior edge has two radial loops, one per flanking
-   face; the walk's first face is the one carrying `v.e`'s
-   representative loop. Under the standard build order, an edge's
-   representative loop is the **loop appended *last* to the edge's
-   radial cycle** (each face creation appends its corner loop to the
-   shared edge's radial cycle, and the most-recently-appended loop
-   becomes the head). For an interior edge shared by two faces, that
-   is the loop of the **second-built** of the two faces.
+2. **Radial side at the start edge: the start edge's *radial entry*,
+   `(v.e).any_loop` — i.e. the loop `e.l` names.** An interior edge has
+   two radial loops, one per flanking face; the walk's first face is
+   the one carrying `v.e`'s radial entry. The entry is **not** an
+   attachment: it is the pointer the append and removal rules of
+   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5
+   leave behind (a new loop splices in *after* the entry and the entry
+   moves *onto* it; a removed loop re-seats the entry *forward onto its
+   successor*, and only when the removed loop **was** the entry).
+   **Read the stored pointer; do not re-derive it from build order.**
+
+   > **Why this warning is load-bearing *here* specifically.** On a
+   > pristine two-face edge the entry happens to be the loop of the
+   > **second-built** face, and the worked examples below hand-trace it
+   > that way because the fixtures are freshly built. But dissolve-verts
+   > **kills faces as it runs** (§6.3 merges the fan pairwise, §6.6
+   > collapses). A vertex processed later in the same invocation
+   > therefore reads its fan on radial cycles from which loops have
+   > *already* been removed — at which point the entry has re-seated and
+   > the cycle's forward order is no longer attachment order, so
+   > "second-built" names the wrong loop. An implementation that computes
+   > the anchor from build order rather than reading the current entry is
+   > correct on a single-vertex fixture and wrong on a multi-vertex one.
+   > The same applies to `v.e` itself: killing an edge re-seats the disk
+   > anchor forward (§6.5), so re-read it too.
 
 ```rust
 fn fan_walk(v: VertRef) -> Vec<FaceRef> {
     let mut faces = Vec::new();
-    // Anchor: representative disk edge of v, then its representative
-    // radial loop. NOT "any loop" — both halves are canonical.
-    let e_start = representative_disk_edge(v);     // v.e
-    let l_first = representative_radial_loop(e_start); // e_start.l, the side we start on
+    // Anchor: v's disk anchor, then that edge's radial entry. NOT "any
+    // loop" — both halves are canonical, and both are READ from the
+    // element, never re-derived from build order.
+    let e_start = disk_anchor(v);          // v.e
+    let l_first = radial_entry(e_start);   // e_start.l, the side we start on
     let mut l = l_first;
     loop {
         faces.push(face_of(l));
@@ -220,22 +237,33 @@ on the start face. The first element of the returned list — the face
 carrying `(v.e).l` — is the customdata winner the set-input surgery
 reproduces (§6.3).
 
-**Disk order is build order.** A vert's disk cycle is a circular linked
-list; each new incident edge is spliced in *behind the existing head*,
-and the head pointer `v.e` is left untouched once set. The first edge
-created at `v` therefore stays the head forever, and stepping the disk
-in the "next" direction from `v.e` visits the incident edges in the
-order they were created. (The disk-cycle iterator `BM_EDGES_OF_VERT` of
+**Disk order is build order — and stays that way.** A vert's disk cycle
+is a circular linked list; each new incident edge is spliced in *behind
+the existing anchor*, and the anchor `v.e` is left untouched once set.
+When the anchor edge is **removed**, the anchor re-seats *forward* onto
+its disk successor. So `v.e` is always the **earliest-attached surviving**
+incident edge, and stepping the disk in the "next" direction from `v.e`
+visits the incident edges in attachment order restricted to the
+survivors — a standing invariant, not a pristine-mesh reading
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5, "the
+disk invariant"). (The disk-cycle iterator `BM_EDGES_OF_VERT` of
 [`../BMESH_API.md`](../BMESH_API.md) §7 is exactly this start-at-`v.e`,
-step-"next" walk.) Likewise an edge's radial cycle is built by
-appending one loop per face that claims the edge, with the head `e.l`
-moving to the just-appended loop, so the head ends up on the
-last-built face. These two facts together make the anchor a pure
-function of topology and the order faces/edges were constructed — which
-is what lets an A/B test reproduce BMesh's customdata winner from the
-fixture's build order alone (§6.3, §11).
+step-"next" walk.)
 
-**Sub-rule — intra-face edge-creation order fixes the head when one
+**The radial side has no such invariant** — that asymmetry is the trap.
+A radial *append* splices the new loop in after the entry and drags the
+entry **onto** it, so on an append-only cycle the entry sits on the
+**last**-attached loop and the forward order is attachment order. Both
+readings expire on the first removal (RADIAL_EDGE_STRUCTURE.md §6.5).
+Use them to hand-trace the freshly built fixtures below; **implement the
+entry**, by maintaining the append and removal rules and reading the
+stored pointer. Together, the current disk anchor and the current radial
+entry make the fan's first face a pure function of the mutation history
+— which is what lets an A/B test reproduce BMesh's customdata winner
+(§6.3, §11), on a fixture whose build order is known *and* on a mesh the
+operator has already been mutating.
+
+**Sub-rule — intra-face edge-creation order fixes the anchor when one
 face introduces two of a vert's edges.** "Disk order is build order"
 settles the relative order of edges introduced by *different* faces, but
 a vert is usually first reached by a single face whose construction
@@ -258,11 +286,11 @@ the **outgoing** edge `vk–v(k+1)`. The incoming edge is created at
 sweep step `k`; the outgoing edge at step `k+1` — so **the incoming
 edge `v(k−1)–vk` is created first**. If `vk` had no prior incident edge
 (this face is the first to reach it), the incoming edge becomes the disk
-head `v.e`, and the outgoing edge — created one step later — splices in
-behind the head without displacing it. **Net result: `v.e` is the
+anchor `v.e`, and the outgoing edge — created one step later — splices in
+behind the anchor without displacing it. **Net result: `v.e` is the
 incoming perimeter edge `v(k−1)–vk` of the first face built at `vk`.**
 (For the ring's seam vertex `v0`, the same machinery makes the
-*closing* edge `v(n−1)–v0` the head, since it is created at step 1
+*closing* edge `v(n−1)–v0` the anchor, since it is created at step 1
 before the opening edge `v0–v1` at step 2.) This is the rule the §6.3
 worked example below derives `v.e` from — no guessing, no "e.g.".
 
@@ -513,28 +541,33 @@ reproducible:
 
 - **Which edge fires first.** Phase 3 enumerates `v`'s edges with the
   disk-cycle iterator (`BM_EDGES_OF_VERT`), which starts at the
-  representative disk edge `v.e` and steps in the disk "next"
+  disk anchor `v.e` and steps in the disk "next"
   direction (§3.1, [`../BMESH_API.md`](../BMESH_API.md) §7). The first
   edge that qualifies — the first radial-2 (loop-pair) edge in that
   order — drives the first join. For a fully-interior fan every spoke
   is radial-2, so the first edge *is* `v.e`.
 - **Which side of that edge wins.** The join is called as
-  `BM_faces_join_pair(l_a, l_b)` with `l_a` the firing edge's
-  representative radial loop (`e.l`) and `l_b` its radial partner. The
-  survivor's customdata comes from `l_a`'s face. Under the standard
-  build order an interior edge's representative loop is the loop of the
-  **second-built** of its two flanking faces (§3.1, "Disk order is
-  build order").
+  `BM_faces_join_pair(l_a, l_b)` with `l_a` the firing edge's **radial
+  entry** (`e.l`) and `l_b` its radial partner. The survivor's
+  customdata comes from `l_a`'s face. The entry is read from the edge,
+  not derived from build order (§3.1, point 2); on a *pristine*
+  two-face edge it reads as the loop of the **second-built** of the two
+  flanking faces, which is how the worked example below hand-traces it —
+  but by the time this phase runs on a *later* vertex of the same
+  invocation, faces have already been killed and that reading no longer
+  holds.
 
 Putting the two together: **the merged face inherits the per-face
-customdata of the face on `(v.e).l`** — the representative loop of the
-vert's representative disk edge. Subsequent join-pair calls along the
+customdata of the face on `(v.e).l`** — the **radial entry** of the
+vert's **disk anchor**. Subsequent join-pair calls along the
 fan re-seed from the *running* merged face, not from any fresh source
 face: each merge appends the merged face's loops to the surviving
-perimeter edges, so each surviving perimeter edge's representative loop
-becomes the merged face's loop, and the next join therefore passes the
-merged face as its `l_a` again. The customdata winner chosen by the
-first join is thus carried unchanged through the whole chain.
+perimeter edges, and the radial append rule
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5) drags each
+such edge's **radial entry** onto the newly appended loop — so every surviving
+perimeter edge's entry *becomes* the merged face's loop, and the next join
+therefore passes the merged face as its `l_a` again. The customdata winner chosen
+by the first join is thus carried unchanged through the whole chain.
 
 > **Worked example (the `grid_3x3` centre).** The four quads are built
 > in order `f0 = [0,1,4,3]`, `f1 = [1,2,5,4]`, `f2 = [3,4,7,6]`,
@@ -557,20 +590,22 @@ first join is thus carried unchanged through the whole chain.
 >
 > So `{1,4}` is created at step 3, *before* `{4,3}` at step 4. Vert 4
 > had no prior incident edge, so `{1,4}` — the first edge created at
-> vert 4 — becomes the disk head: **`v.e = {1,4}`**. The later `{4,3}`
-> splices in behind the head and does not displace it. This is the
+> vert 4 — becomes the disk anchor: **`v.e = {1,4}`**. The later `{4,3}`
+> splices in behind the anchor and does not displace it. This is the
 > incoming-edge-wins net result of the §3.1 sub-rule; there is no other
 > consistent outcome.
 >
 > Now resolve the side. The edge `{1,4}` is shared with `f1 = [1,2,5,4]`,
 > which is built *second* and reuses `{1,4}` (the "do not duplicate"
-> reuse appends `f1`'s loop to `{1,4}`'s radial cycle, making it the
-> head `e.l`). So `(v.e).l` is `f1`'s loop. The first — and
+> reuse appends `f1`'s loop to `{1,4}`'s radial cycle, and the append
+> rule re-seats the **entry** `e.l` onto it — this fixture is pristine,
+> so the entry reads as the last-attached loop). So `(v.e).l` is `f1`'s
+> loop. The first — and
 > CD-deciding — join therefore passes `f1` as `l_a`, and **the merged
 > octagon inherits `f1`'s per-face customdata**, fixture face 1, not
 > `f0`. (Had `{4,3}` instead been `v.e`, its second-built sharer is
 > `f2`, and face 2 would win — but the intra-face order above rules
-> `{4,3}` out as the head, so face 2 does not win.) An implementation
+> `{4,3}` out as the anchor, so face 2 does not win.) An implementation
 > whose fan walk starts on `f0`'s side, anchors on `{4,3}`, or sweeps
 > perimeter edges in a different order picks the wrong winner here;
 > aligning its build order and its walk to start at `v.e = {1,4}` and
@@ -660,8 +695,8 @@ is worth stating precisely because it is the load-bearing detail for
 A/B parity:
 
 - The **pairwise** form (what the set-input operator actually runs)
-  resolves its winner to the face on `(v.e).l` — the representative
-  loop of `v`'s representative disk edge (§6.3). This is the form whose
+  resolves its winner to the face on `(v.e).l` — the **radial entry**
+  of `v`'s **disk anchor** (§6.3). This is the form whose
   winner a compatible implementation must match.
 - The **n-input** form (`BM_faces_join`) seeds the merged face's
   customdata from `faces[0]`, the *first entry of the face array it is
@@ -996,8 +1031,8 @@ Cases worth calling out because they're easy to get wrong:
 - **Input vert whose customdata is non-trivial.** The vert's customdata
   is not interpolated onto any survivor — `v` is killed and its
   customdata is freed. The merged face inherits the customdata of the
-  face on `(v.e).l` — the representative loop of the vert's
-  representative disk edge, which is the first face in the canonical fan
+  face on `(v.e).l` — the **radial entry** of the vert's **disk
+  anchor**, which is the first face in the canonical fan
   walk (§3.1, §6.3); the surviving loops on the merged face keep their
   *own* per-loop customdata (they are the loops that lived on the source
   faces' outer perimeters and are not touched by the join). This is the
@@ -1229,15 +1264,16 @@ meshes are **isomorphic per
 
 - **Customdata identity on the merged face.** Both implementations must
   pick *the same* source-face winner for the merged face's per-face
-  customdata. The winner is **the face on `(v.e).l`** — the
-  representative radial loop of `v`'s representative disk edge (§3.1,
-  §6.3). Concretely, for a fully-interior fan: start at the vert's
-  representative disk edge `v.e`, take that edge's representative loop
-  `e.l`, and the merged face inherits *that loop's face's* per-face
-  customdata. Under the standard build order this resolves to the
-  second-built of the two faces flanking `v.e` (an edge's representative
-  loop is its last-appended radial loop). An A/B test that pins distinct
-  per-face attributes on the source faces — see
+  customdata. The winner is **the face on `(v.e).l`** — the **radial
+  entry** of `v`'s **disk anchor** (§3.1, §6.3). Concretely, for a
+  fully-interior fan: start at the vert's disk anchor `v.e` (the
+  earliest-attached *surviving* incident edge), take that edge's radial
+  entry `e.l` (the loop the §6.5 append/removal rules left the pointer
+  on — read it, don't derive it), and the merged face inherits *that
+  loop's face's* per-face customdata. On a freshly built mesh the entry
+  reads as the loop of the second-built of the two faces flanking `v.e`;
+  once this operator has killed a face, it does not. An A/B test that
+  pins distinct per-face attributes on the source faces — see
   `dissolve_verts_face_cd_identity_disk_walk_first_wins` — will catch
   implementations whose fan walk anchors elsewhere (e.g. on the
   first-built face, or on a different edge): on `grid_3x3` the correct
@@ -1279,7 +1315,7 @@ meshes are **isomorphic per
   pass input verts in matching order to both sides.
 - **Iteration order of edges at a vert.** Phase 3 walks each input
   vert's edges and joins via each in turn, in disk-cycle order starting
-  at the representative disk edge `v.e` and stepping "next" (§3.1). This
+  at the disk anchor `v.e` and stepping "next" (§3.1). This
   is not free-floating runtime state: `v.e` is the first incident edge
   created at `v`, and the "next" direction visits the incident edges in
   creation order ("Disk order is build order", §3.1). Pinning this is

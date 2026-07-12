@@ -387,7 +387,7 @@ That matters for one reason only, but it is a load-bearing one: the retained
 half becomes `m`'s **disk anchor**, which fixes the order in which `m`'s face
 fan is enumerated — and §7.0.1's connect-carrier search resolves ties by
 "first in that fan". §7.0.1 states the whole chain; RADIAL_EDGE_STRUCTURE.md
-§8.1 ("Cycle heads the split leaves behind") is where the cycle bookkeeping
+§8.1 ("Cycle entries the split leaves behind") is where the cycle bookkeeping
 lives. An implementation free to pick either half must pick this one.
 
 The midpoint vert `m` is **tagged** as "inner / newly created" so the
@@ -1679,11 +1679,14 @@ its **end**, not just its head:
 > the face traverses *away* from `v` — its **corner edge** at `v` (§6.5). The fan
 > groups faces by corner edge:
 >
-> - the fan's **first face** is the *last-attached* face on the first non-wire
->   edge reached by walking `v`'s disk forward from its **disk anchor**
+> - the fan's **first face** is the face of the **radial entry** loop on the first
+>   non-wire edge reached by walking `v`'s disk forward from its **disk anchor**
 >   (first-attached edge) — its corner at `v`, reached by stepping one corner
->   forward along the face if the edge's radial-entry loop sits at the far
->   endpoint;
+>   forward along the face if that entry loop sits at the far endpoint. The pick is
+>   the **entry** (§6.2), *not* "the last-attached face": those coincide only on a
+>   radial cycle that has never had a loop removed, and subdivide reads fans on
+>   edges whose radials the split has just rebuilt (§8.1), so the coincidence
+>   cannot be relied on here;
 > - the walk then proceeds **by corner edge in disk order, starting at that first
 >   face's corner edge** — which is *not* in general the edge the seed walk
 >   landed on — and within each corner edge, by that edge's **radial order**;
@@ -1731,13 +1734,13 @@ What §6.5 cannot tell you on its own is what those two entry pointers look like
 at the moment this operator reads them, because by then the vertex being scanned
 is usually one this operator *created* half a pass ago. §6.5 flags this
 explicitly ("an operator that mutates topology before reading the fan must
-account for the re-seat"), and RADIAL_EDGE_STRUCTURE.md §8.1 ("Cycle heads the
+account for the re-seat"), and RADIAL_EDGE_STRUCTURE.md §8.1 ("Cycle entries the
 split leaves behind") supplies the missing piece. Composed for a fresh
 midpoint `m` on a cut edge `e`:
 
-> **The first face in a fresh midpoint's fan is the face whose loop currently
-> heads the retained half's radial entry** — i.e. the face the *preceding*
-> split's radial rebuild processed last.
+> **The first face in a fresh midpoint's fan is the face that heads the retained
+> half's radial cycle** — the face whose loop is that edge's current radial
+> **entry**, i.e. the face the *preceding* split's radial rebuild processed last.
 >
 > Why: `m`'s **disk anchor** is the *retained* half of `e` (the half toward the
 > endpoint in `e`'s *second* slot — §3.1), because the split attaches that half

@@ -79,16 +79,29 @@ higher function and every ported algorithm is written in. Each maps directly to
 a field or trivial walk of the radial-edge structure
 (`RADIAL_EDGE_STRUCTURE.md` §4).
 
+The names `any_edge` / `any_loop` / `first_loop` are historical and **misleading**:
+each returns one *specific* stored element — the cycle's entry — and which one it
+is is observable. See the note under §7's walks, and
+[`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §6.2 and §6.5 for the seat /
+re-seat rules. Never treat them as "pick any".
+
 ```rust
 impl Vert {
     fn position(&self) -> Vec3;       // coordinates
     fn normal(&self) -> Vec3;         // cached normal (derived data; BMESH.md §11)
-    fn any_edge(&self) -> Option<Edge>; // one incident edge — disk entry; None if isolated
+    /// The vertex's stored disk-cycle entry — its *disk anchor* (BMesh: `v.e`).
+    /// NOT "any" edge: the earliest-attached surviving incident edge. None if
+    /// isolated. (RADIAL_EDGE_STRUCTURE.md §6.5.)
+    fn any_edge(&self) -> Option<Edge>;
 }
 
 impl Edge {
     fn verts(&self) -> [Vert; 2];        // the two endpoints
-    fn any_loop(&self) -> Option<Loop>;  // one loop on the radial cycle; None if wire
+    /// The edge's stored radial-cycle entry (BMesh: `e.l`). NOT "any" loop, and
+    /// NOT in general the first or the last loop attached: it is the pointer the
+    /// append and removal rules of RADIAL_EDGE_STRUCTURE.md §6.5 leave behind.
+    /// None if wire.
+    fn any_loop(&self) -> Option<Loop>;
 }
 
 impl Loop {
@@ -103,7 +116,11 @@ impl Loop {
 
 impl Face {
     fn len(&self) -> usize;        // number of sides == loop-cycle length
-    fn first_loop(&self) -> Loop;  // an entry loop of the boundary
+    /// The face's stored loop-cycle entry — its *loop head* (BMesh: `f.l_first`).
+    /// NOT "any" corner: seated on the first listed vertex's corner at creation
+    /// and moved only by rule (RADIAL_EDGE_STRUCTURE.md §4.2). Fan triangulation
+    /// and `flip_quad_tessellation` read it back.
+    fn first_loop(&self) -> Loop;
     fn normal(&self) -> Vec3;      // cached normal
 }
 
@@ -177,9 +194,10 @@ duplicate an existing edge".
 **Porting note — perimeter-edge creation order in `BM_face_create_verts`.**
 When `BM_face_create_verts` is asked to create the missing perimeter edges
 (`create_edges = true`), the order in which it creates them is observable
-and load-bearing: it fixes each newly-introduced vertex's disk head `v.e`
-(the head being the *first* edge ever created at that vertex — see §7,
-"creation order"), which in turn fixes the start of every around-a-vertex
+and load-bearing: it fixes each newly-introduced vertex's disk **anchor** `v.e`
+(the anchor being the *first* edge ever created at that vertex — see §7,
+"creation order"; "head" is reserved for a *face*'s loop head), which in turn
+fixes the start of every around-a-vertex
 walk and thus the survivor a face-merge picks. The order, for a vertex ring
 `[v0, v1, …, v(n−1)]`, is:
 
@@ -199,14 +217,14 @@ Consequence for a single vertex `vk` interior to the ring
 `v(k−1)–vk` and the *outgoing* edge `vk–v(k+1)`. The incoming edge is created
 at sweep step `k`; the outgoing edge at step `k+1`. **The incoming edge is
 therefore created first.** If `vk` had no incident edge before this face was
-built, the incoming edge becomes `vk`'s disk head `v.e`, and the
-later-created outgoing edge splices in behind the head without displacing it
+built, the incoming edge becomes `vk`'s disk anchor `v.e`, and the
+later-created outgoing edge splices in behind the anchor without displacing it
 (§7). For the ring's seam vertex `v0`, the two perimeter edges are the
 closing edge `v(n−1)–v0` (created first, step 1) and the opening edge
-`v0–v1` (created at step 2), so the closing edge wins the head for `v0` by
+`v0–v1` (created at step 2), so the closing edge wins the anchor for `v0` by
 the same rule. A port that creates perimeter edges in a different order
 (e.g. a straight `v0–v1, v1–v2, …, v(n−1)–v0` sweep with the closing edge
-*last*) assigns different disk heads and diverges on every walk-anchored
+*last*) assigns different disk anchors and diverges on every walk-anchored
 survivor choice; reproducing BMesh requires the closing-edge-first order
 above.
 
@@ -369,7 +387,8 @@ fn BM_faces_join(mesh: &mut Mesh, faces: &[Face], delete: bool)
 /// customdata (`l_a` is passed as `faces[0]` internally), so the survivor's
 /// identity is "the face on `l_a`". Callers that want a specific winner pass
 /// that face's loop as `l_a` — e.g. dissolve-verts passes the firing edge's
-/// representative radial loop `e.l` (see
+/// radial entry `e.l` (§2, §7 — the stored pointer, not "the last face
+/// attached") (see
 /// [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.3).
 fn BM_faces_join_pair(mesh: &mut Mesh, l_a: Loop, l_b: Loop, delete: bool)
     -> Option<Face>;
@@ -635,30 +654,57 @@ walks.** These walks are *not* order-agnostic — operators that pick a
 "first" element (e.g. the customdata winner of a face merge) depend on the
 exact start point and step direction, so a port must reproduce them:
 
-- `EdgesOfVert` (`BM_EDGES_OF_VERT`) starts at the vertex's representative
-  disk edge — the same edge `Vert::any_edge` (§2) returns, the head of the
-  disk cycle — and steps in the disk "next" direction. The head is set when
-  the vertex's first incident edge is created and is not moved by later edge
-  insertions (each new incident edge is spliced in behind the head), so the
-  walk enumerates the incident edges in **creation order**. When several of a
-  vertex's edges are created together while building one face, the order
-  among *those* edges is the perimeter-edge creation order of
-  `BM_face_create_verts` (§3, closing edge first, then the opening sweep) —
-  which fixes which of two adjacent perimeter edges becomes the head.
+- `EdgesOfVert` (`BM_EDGES_OF_VERT`) starts at the vertex's **disk anchor** — the
+  same edge `Vert::any_edge` (§2) returns — and steps in the disk "next"
+  direction. The anchor is seated when the vertex's first incident edge is
+  attached and is not moved by later edge insertions (each new incident edge is
+  spliced in *behind* it); when the anchor edge is **removed**, the anchor
+  re-seats forward onto its disk successor. So the anchor is always the
+  **earliest-attached surviving** incident edge, and the walk enumerates the
+  incident edges in attachment order restricted to the survivors — this is the
+  standing invariant of
+  [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §6.5, and it holds on a
+  mutated mesh, not merely a freshly built one. When several of a vertex's edges
+  are created together while building one face, the order among *those* edges is
+  the perimeter-edge creation order of `BM_face_create_verts` (§3, closing edge
+  first, then the opening sweep) — which fixes which of two adjacent perimeter
+  edges becomes the anchor.
 - `FacesOfVert` / `LoopsOfVert` are derived from the same disk walk; their
-  per-edge starting loop is the edge's representative radial loop (`e.l`,
-  the head of the radial cycle), which is the **last** loop appended to that
-  edge — i.e. the loop of the most-recently-built face on the edge.
+  per-edge starting loop is the edge's **radial entry** (`e.l`).
+
+  > **The radial pick is the *entry*, not an attachment.** Do **not** implement it
+  > as "the last loop appended to the edge". That is a *reading* of a cycle that has
+  > only ever been appended to — useful for hand-tracing a freshly built fixture,
+  > and false the moment any loop leaves the cycle (a face killed, an edge
+  > separated, a radial rebuilt by an edge split), which operators do constantly and
+  > sometimes **mid-run**. The entry is what the two local rules leave behind: an
+  > appended loop is spliced in *after* the current entry and the entry moves *onto*
+  > it; a removed loop re-seats the entry *forward onto its successor*, and only
+  > when the removed loop **was** the entry. Read the stored pointer; see
+  > [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §6.2 (the traversal) and
+  > §6.5 (both rules, with the discriminating radial-length-≥-3 traces). The word
+  > "head" is *not* used for this pointer: §6.5 reserves it for the alternative
+  > layout that pins a pointer to the *first*-attached loop and derives
+  > `entry := head.prev` — the exact opposite loop.
+
 - `LoopsOfEdge` / `FacesOfEdge` (`BM_LOOPS_OF_EDGE` / `BM_FACES_OF_EDGE`)
-  start at the edge's representative radial loop `e.l` and step
-  `radial_next`.
+  start at the edge's radial entry `e.l` and step `radial_next`.
+- `LoopsOfFace` (`BM_LOOPS_OF_FACE`) starts at the face's **loop head**
+  (`Face::first_loop`, §2) and steps `next`. The head is the corner of the face's
+  first listed vertex at creation, re-seats forward if that corner is destroyed,
+  and is moved deliberately by `flip_quad_tessellation` — see
+  [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §4.2. Fan triangulation
+  reads it back as the fan's apex corner.
 
 These start/direction facts make "the first element a walk yields" a pure
-function of topology plus element-creation order; algorithms that pin a
-survivor to "the first face in the disk walk" (e.g. dissolve-verts'
-merged-face customdata, see
-[`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §3.1 / §6.3)
-rely on this.
+function of the mesh's *current* cycle entries — which are themselves a pure
+function of the mutation history (element-creation order, plus every re-seat since).
+Algorithms that pin a survivor to "the first face in the disk walk" (e.g.
+dissolve-verts' merged-face customdata, see
+[`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §3.1 / §6.3) rely on
+this — and, since such an algorithm may read a fan *after* it has already killed
+faces, it must resolve the pick against the entries as they stand at the moment of
+the read, never against the fixture's build order.
 
 **The snapshot-before-mutate rule.** A plain `BM_ITER_*` walk borrows the mesh;
 killing or creating elements during it is undefined. To mutate while iterating,
@@ -962,9 +1008,21 @@ construct already defined in the companion documents.
 
 The bar for "compatible" is **isomorphic**, not identical, output: a shim must
 reproduce BMesh's *topological and attribute* result, but is free to differ in
-internal ordering, element indices, and exact float values within tolerance.
+element storage order, element indices, and exact float values within tolerance.
 [`MESH_COMPARISON.md`](MESH_COMPARISON.md) defines this equivalence precisely
 and is the assumed basis for the behavioural notes below.
+
+**With one carve-out, which a shim author must read before relying on that
+freedom.** "Free to differ in internal ordering" does **not** extend to the three
+cycle entry pointers — a vertex's disk anchor, an edge's radial entry, a face's
+loop head — nor to the *order* of a radial cycle. Those are read back by later
+operators, and what those operators compute from them lands in the mesh as
+topology, so a shim that seats them differently diverges on the very axis the
+comparison *does* measure — just one operator later. They are seated and re-seated
+by the rules in [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §4.2 and
+§6.5; see [`MESH_COMPARISON.md`](MESH_COMPARISON.md) ("The carve-out: cycle
+entries and radial order are *not* free") and `RADIAL_EDGE_STRUCTURE.md` §8's
+carve-out for the argument.
 
 | BMesh API group | Rests on |
 |---|---|

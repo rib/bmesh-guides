@@ -120,10 +120,9 @@ obligations:
 
 **Free to differ in:**
 
-- the internal order of vertices, edges, faces, and loops, and any handle/index
-  values;
-- which loop a face's boundary "starts" at, and the direction the canonical
-  comparison happens to pick;
+- the *storage* order of vertices, edges, faces, and loops — the order the
+  mesh-wide element lists enumerate them in — and any handle/index values;
+- the direction the canonical comparison happens to pick when it walks a face;
 - exact floating-point values, up to the comparison tolerance.
 
 **Obliged to match:**
@@ -132,12 +131,56 @@ obligations:
 - vertex positions (within tolerance);
 - any attributes the operation is specified to produce or interpolate (within
   tolerance), including how they are blended at element-creation sites (see
-  [`BMESH.md`](BMESH.md) §10).
+  [`BMESH.md`](BMESH.md) §10);
+- **the three cycle entry pointers, and the order of the radial cycle** — see the
+  carve-out immediately below.
 
 So when an operator reference says an operation yields, for example, "a new
 vertex at the midpoint and one new edge per incident face," conformance means
 the result is *isomorphic* to that description — not that the new elements
 occupy any particular indices.
+
+### The carve-out: cycle entries and radial order are *not* free
+
+> This section is the one an implementer reads first for the equivalence
+> contract, so the limit of that contract belongs here rather than only in the
+> structure guide. **Isomorphism is what the comparison can *see*; it is not the
+> whole contract.** Four ordering facts are read back by later operators, and
+> what those operators compute from them lands in the mesh — as *topology*, which
+> the comparison then does see. They are therefore obliged to match, even though
+> a single canonical comparison taken in isolation cannot detect a divergence in
+> them.
+>
+> - **A vertex's disk anchor** — the entry into its disk cycle. Seated on the
+>   first edge attached to the vertex; re-seated *forward onto the successor* when
+>   that edge departs ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)
+>   §6.5). The loops-of-vertex fan order is defined from it, so an operator that
+>   resolves a choice by "the first face in the fan" produces a **different mesh**
+>   if the anchor differs.
+> - **An edge's radial entry** — the entry into its radial cycle. A new loop
+>   splices in *after* the entry and the entry moves onto it; on removal the entry
+>   re-seats *forward onto the successor* (§6.2, §6.5). It is the discriminator the
+>   fan walk turns on.
+> - **A face's loop head** — the corner a face traversal starts from
+>   (§4.2). Fan triangulation cuts a quad on the diagonal the head selects, and
+>   [`operators/FLIP_QUAD_TESSELLATION.md`](operators/FLIP_QUAD_TESSELLATION.md)
+>   is an entire operator whose *only* effect is to advance it by one corner. An
+>   implementation that seats the loop head freely cannot implement that operator
+>   at all.
+> - **The order of a radial cycle** — the *relative* sequence of loops around an
+>   edge, not merely which loops are present. Operators consume it as a sequence:
+>   the edge splice of §8.7 visits a source edge's loops in traversal order and
+>   re-appends each, so a different visit order yields a different cyclic order on
+>   the destination edge, which the next splice, split, or fan read resolves
+>   differently.
+>
+> All three entries are seated and re-seated by the rules in
+> [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §4.2 and §6.5, and §8's
+> carve-out states the same limit from the operator side. What *remains* free is
+> everything in the list above: storage order, handles, indices, floats within
+> tolerance. Where a new element lands *within* a cycle is likewise not something
+> a caller may assume — reach it through the operator's return value — but that is
+> a rule about callers, not a licence to seat the entries differently.
 
 ## Limits and caveats
 
