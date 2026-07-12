@@ -410,11 +410,14 @@ The implementation calls these at element-creation sites in the Euler operators:
   spawned triangle copies the source face's data; each triangle's two perimeter
   loops copy the corresponding original corner loops.
 
-A useful refinement is a per-layer **interpolation policy** — linear blend,
-nearest-source, copy-first, or none — chosen to match each attribute's meaning
-(linear for continuous floats; nearest or copy-first for indices, ids, and
-strings that cannot be averaged). This keeps interpolation correct without the
-operator needing to know each layer's semantics.
+A useful refinement is a per-layer **interpolation policy**, keyed on the layer's
+**type**, so that interpolation stays correct without the operator needing to know
+each layer's semantics. The policy set is enumerated normatively in §10.1.4 and is
+smaller and less intuitive than it looks: weighted sum for the float family;
+float-accumulate-then-round for the 32-bit integer family; disjunction for
+booleans; and *no interpolation at all* for the rest (strings, narrow/vector
+integer types, opaque ids), which the blend simply leaves untouched. There is
+**no** nearest-source policy — see §10.1.4's retraction before reaching for one.
 
 Two implementations that follow the same per-creation-site interpolation rules
 produce **equivalent** attribute results after the same edits — equal up to the
@@ -604,14 +607,63 @@ source corners and `n` weights summing to one. It is handed to the *same*
 per-layer interpolation machinery described above — each layer blends its `n`
 source values by these weights according to its own policy:
 
-- **Linear-policy layers** (UVs, vertex colours, masks, generic float layers)
-  take the weighted sum of the source corner values. This is the case the
-  mean-value weights are designed for and the one parity tests exercise.
-- **Non-blendable layers** (integer ids, material-index-like layers, string
-  layers) ignore the fractional weights and fall back to their copy/nearest
-  policy — typically copying the dominant source corner. An operator that
-  resamples such a layer at an interior point must not produce a fractional
-  value for it.
+The line that matters is **not** "float layers blend, everything else copies", and
+it is **not** "numeric layers blend, everything else copies" either. It is: *what
+interpolation, if any, does this layer's type define?* The policy is a **property
+of the layer type**, not of whether its values happen to look numeric — and it does
+not vary smoothly with the type's width or its arithmetic. Four cases:
+
+- **Linear-policy float layers** (UVs, vertex colours, masks, generic float
+  layers, the float-vector types) take the weighted sum of the source corner
+  values. This is the case the mean-value weights are designed for and the one
+  parity tests exercise.
+- **The 32-bit integer property layer** *does* define an interpolation, and it
+  **blends**. It is *not* a copy/nearest layer. The weighted sum is accumulated in
+  **floating point** over the same `n` weights, and the result is then rounded
+  **half away from zero** (`0.5 → 1`, `−0.5 → −1`) — *not* round-half-to-even, and
+  *not* truncation. So sources `100` and `104` at weights `(0.875, 0.125)` give
+  `round(100.5) = 101`, while `100` and `101` at the same weights give
+  `round(100.125) = 100`. "Copy the dominant source corner" would give `100` in
+  both cases and is wrong.
+
+  **This does not generalise across the integer family.** The narrower and
+  vector-valued integer types — the **8-bit** integer property layer and the
+  **integer 2-D vector** types — define **no** interpolation at all and belong to
+  the last case below. "Integers blend and round" is true of exactly one integer
+  type; guessing the policy from the value's arithmetic instead of looking it up
+  per type is how implementations diverge here.
+- **The boolean property layer** defines an interpolation too, and it is neither a
+  weighted sum nor a no-op: it is a **disjunction**. The result is `true` if *any*
+  source whose weight is **strictly positive** is `true`; only an all-`false`
+  (weight-carrying) source set yields `false`. A source at weight exactly `0` — or
+  at a *negative* weight, which mean-value coordinates can produce on a non-convex
+  polygon (§10.1.2) — contributes nothing. So sources `true` and `false` at weights
+  `(0.875, 0.125)` give `true`, and so do sources `false` and `true` at those same
+  weights, where a "blend the bit as a number and round" reading would give
+  `round(0.125) = 0 → false`. Booleans are *dilated* by interpolation, not averaged:
+  a boolean flag touched by any contributing source spreads.
+- **Layers whose type defines *no* interpolation** (string layers, opaque
+  per-element ids, the 8-bit integer and integer-vector property layers above, the
+  multires displacement layer of §10.2, the shape-key origin-index layer). The
+  blend **does not touch them**: it neither synthesises a value nor copies one from
+  a source corner. Whatever the destination element's block already held survives.
+  Under a plain default-initialised mint that means the layer defaults (§13); under
+  a **create-from-example** mint (§13) it means the *example's* value survives. It
+  is emphatically not "the dominant source corner": the blend never reads the
+  sources for such a layer at all.
+
+> **Retraction.** Earlier revisions of this guide (and, until this revision, the
+> porting note in [`BMESH_API.md`](BMESH_API.md) §11, the closing convention
+> paragraph of [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §10, and a
+> derivation in [`operators/INSET.md`](operators/INSET.md)) said that integer / id
+> layers use a **nearest / copy** policy under interpolation. That is **wrong** for
+> the 32-bit integer property layer, which genuinely blends and rounds as above, and
+> it is wrong in the *opposite* direction for the 8-bit and vector integer types,
+> which are not merely "nearest" but are not written *at all*. There is no
+> nearest-source policy anywhere in this taxonomy. Where a source value does appear
+> unchanged at the destination it is because of an *identity* — an exact
+> short-circuit (§10.1.3), or a blend over sources that all agree — not because
+> anything picked a winner.
 
 Because the weight vector is computed once per query point, the per-loop layers
 and the per-vertex layers of the same query corner are blended by the *identical*
@@ -740,6 +792,34 @@ radial-edge topology, and they are not one of the scalar/vector corner-attribute
 kinds that operators blend through the §10/§10.1 interpolation machinery; they
 are a *parallel position layer set*, semantically "the base position, in some
 other pose."
+
+#### The companion origin-index layer, and why creation resets it
+
+Alongside the coordinate layers there is a single, separate, integer vertex-domain
+layer — the **shape-key origin index**. It answers, per vertex, "which vertex of
+the *base* mesh does this vertex correspond to?", and it is what lets the editor
+push edited positions back into the stored key arrays, which are indexed by base
+mesh order and know nothing of the editing structure's element identities. A
+vertex that came from the base mesh carries that base index; a vertex that did
+*not* carries a reserved "no original" sentinel.
+
+Two consequences, both of which reach beyond shape keys:
+
+- **This layer is the one exception to create-from-example** (§13). A vertex minted
+  with an example is otherwise a verbatim block copy of the example, but the
+  origin-index layer is **reset to the sentinel**, not copied — a newly-created
+  vertex has, by definition, no counterpart in the base mesh, and inheriting the
+  example's base index would silently alias the two. Operators that mint from an
+  example (bevel, [`operators/BEVEL.md`](operators/BEVEL.md) §5.2.1) inherit this
+  reset for free from the creation primitive; they must not undo it.
+- **It is a layer whose type defines no interpolation** (§10.1.4, last case), so
+  the resample blend leaves it alone entirely. It is never averaged across donor
+  corners — an averaged base index would be meaningless.
+
+An implementation that carries no shape keys still has to *have* the reset rule if
+it wants to be a faithful kernel, because it is a property of the creation
+primitive rather than of the shape-key system; but with no such layer present, the
+reset is a no-op.
 
 #### The `use_shapekey` operator flag
 
@@ -1267,6 +1347,68 @@ Creation and destruction must keep the structure consistent at all times.
   element's shared state — identity, flags, index (§2), allocates and
   default-initialises the attribute block (§9), and splices the element into the
   cycles it belongs to.
+
+  **Create-from-example.** Default-initialisation of the block is the *no-example*
+  case. Every creation primitive also accepts an optional **example element of the
+  same domain**, and when one is given the new element's attribute block is a
+  **copy of the example's** rather than the layer defaults — the same facility a
+  face-construction primitive uses for its template face
+  ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §10), available on
+  vertices and edges too. This is not a convenience wrapper over "create, then
+  copy": it is the initialisation, and an operator that needs it (bevel mints every
+  new vertex from the beveled corner — [`operators/BEVEL.md`](operators/BEVEL.md)
+  §5.2.1) cannot get the same result by patching afterwards without duplicating the
+  layer walk.
+
+  **What the example copy carries, exactly.** More than the attribute block, and
+  the surplus is load-bearing:
+
+  - **Every per-domain customdata layer**, verbatim (§9). The one exception is the
+    **shape-key origin-index** layer, which is *reset* to "no original" rather than
+    copied, because the new element has no counterpart in the base mesh (§10.3).
+  - **All header flags except the selection bit(s)** (§6). The destination keeps
+    its *own* selection state — which, on a freshly-created element, means it comes
+    out **unselected** however selected the example was — and takes **every other**
+    header flag from the example: hidden, smooth, seam, and the general-purpose
+    **tag**. This is the opposite of the intuitive "flags are not attributes, so
+    they are not copied" reading, and it is the single easiest thing to get wrong
+    here.
+  - **The cached normal** (§11) on vertices and faces, and on a face additionally
+    the **material slot**. Neither is a customdata layer, and both ride along.
+
+  > **The tag bit rides along — and that has teeth.** Many operators use the tag
+  > flag as a work-marker on the elements they are processing, then finish with a
+  > sweep that acts on ("kill every tagged vertex", "rebuild every tagged face") or
+  > harvests its outputs from ("return every tagged face") exactly the tagged set.
+  > An operator that *mints new elements from a tagged example* mints them
+  > **already tagged**, whether it meant to or not.
+  >
+  > The duty this creates is **not** a blanket "always clear the tag on anything you
+  > create from an example" — plenty of operators deliberately want the carried tag,
+  > and some deliberately *set* it. The duty is per-domain and per-sweep:
+  >
+  > > **An operator whose end-of-run sweep or output harvest keys on the tag must
+  > > ensure that, for every element it mints from an example, the tag state that
+  > > element ends up in is the state that sweep expects.**
+  >
+  > Bevel is the worked case, and it is worked *differently in each domain*, which
+  > is exactly why the blanket rule would be wrong:
+  >
+  > - **Vertices** — its end-of-run sweep is "kill every tagged vertex", and it
+  >   mints every new vertex with the beveled corner `v` (tagged) as the example. So
+  >   it **clears** the tag on each new vertex at the point of creation, and only
+  >   then can the sweep safely free `v` and its peers
+  >   ([`operators/BEVEL.md`](operators/BEVEL.md) §5.2.1). Symmetrically, it must
+  >   *clear* the tag on any selected vertex it declines to bevel, or the same sweep
+  >   deletes it (`BEVEL.md` §2.1).
+  > - **Faces** — it **sets** the tag on every bevel face it mints, because that is
+  >   how those faces reach the face output; and it **clears** it on every original
+  >   face it rebuilds, because those are deliberately withheld (`BEVEL.md` §6.3).
+  > - **Edges** — it does neither: a new edge minted from an original example simply
+  >   carries the example's tag across, and that is the intended behaviour.
+  >
+  > A reader who applies "always clear" uniformly changes bevel's face and edge
+  > outputs. Read the sweep first, then decide what each domain's mints owe it.
 - **Destruction ("kill") cascades.** Killing an element removes it from every
   cycle it participates in and recursively kills dependents: killing an edge
   kills the loops on its radial cycle and unlinks it from both endpoints' disk

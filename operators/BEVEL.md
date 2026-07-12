@@ -100,7 +100,7 @@ mesh, and the parity comparison ignores them (§9).
 | `custom_profile` | pointer | The user-defined profile curve, consulted when `profile_type == CUSTOM`. | documented (§8.6.3) |
 | `affect` | enum | `VERTICES` bevels the selected verts; `EDGES` bevels the selected edges. Selects which of the two top-level algorithms runs. | `VERTICES` foundational (§3–§6); `EDGES` isolated single edge foundational (§7) and **single-segment multi-edge junction documented** (§7.6); multi-segment junction ⏸ (§8); miters documented (§8.9) |
 | `clamp_overlap` | bool | When set, the effective offset is reduced wherever a larger offset would make two bevels (or the two ends of one bevel) collide, so the result never self-overlaps. | single-segment vertex bevel documented (§4.4); edge bevel ⏸ (§8) |
-| `material` | int | Material index for the new bevel faces. **Not a two-regime switch — two independent stages:** *stage 1*, a newly-minted face inherits an adjacent original face's whole per-face block (material slot included) **iff a donor face is supplied to it**; *stage 2*, `material >= 0` then overwrites **only the slot field** of that block, `-1` leaves it alone. The two exceptions: the §8.3 CUTOFF fill's faces are minted with **no donor**, so they skip stage 1 and land on the layer defaults (§6.6.1.3); re-stitched original faces are survivors, not new, and take **neither** stage. See §6.6 — the "stamp *instead of* inherit" reading is the classic mis-implementation. | documented (§6.6; donor per fill in §6.6.1 / §6.6.1.3, tie-break override §6.6.1.4) |
+| `material` | int | Material index for the new bevel faces. **Not a two-regime switch — two independent stages:** *stage 1*, a newly-minted face inherits an adjacent original face's whole per-face block (material slot included) **iff a donor face is supplied to it**; *stage 2*, `material >= 0` then overwrites **only the slot field** of that block, `-1` leaves it alone. The two exceptions: the §8.3 CUTOFF fill's faces are minted with **no donor**, so they skip stage 1 and land on the layer defaults (§6.6.1.3); a re-stitched original is *also* a newly-built face (§6.3), but it is templated on **itself** — so stage 1 copies its own block back (a no-op) and stage 2 is suppressed for it, and it comes out carrying its own material whatever `material` says. "Survivor" means "keeps its own attributes", **not** "keeps its identity". See §6.6 — the "stamp *instead of* inherit" reading is the classic mis-implementation. | documented (§6.6; donor per fill in §6.6.1 / §6.6.1.3, tie-break override §6.6.1.4) |
 | `loop_slide` | bool | When set, the bevel prefers to slide new verts **along existing edges** rather than enforcing strictly even offsets, which keeps the bevel attached to the original edge directions at irregular junctions. | documented (§8.8); realised at `segments = 1` on the landed junction meet-point |
 | `mark_seam` | bool | Propagate the **seam** edge flag across the new bevel geometry so a seam that ran into the beveled edge continues across the bevel. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented (§6.7.5.4): the miter's **fill chain is a corner run**, so it inherits the flag under the *unconditional* §6.7.1.1 AND (both of the reflex face's beveled-vertex-incident edges flagged), **not** under this parameter — it fires with the parameter off. Single-face reflex: fill flagged when both flanks are (case (3)). Multi-face reflex: **unflagged** absorbed legs partition the corner run and break the AND, fill inert (case (4)); **flagged** legs are first-class disk edges in both mechanisms and light the fill in patches (case (4b)). The AND keys on the **per-rebuilt-face corner run** — which a boundvert split is merely a *reason* for being non-empty — not on the miter kind: the **inner** miter behaves identically (case (6)). What this parameter *does* gate is the gap-bridging walk, which counts in beveled edges but steps in ring boundverts and so **can** desync at a split sector (case (5)) — and which **records nothing** for a junction with only one flagged edge (the termination clause, case (5)). |
 | `mark_sharp` | bool | The same propagation for the **sharp** (not-smooth) edge flag. | single-segment documented (§6.7); multi-segment junction-run documented (§6.7.5); reflex miter-crossing documented (§6.7.5.4): the miter's **fill chain is a corner run**, so it inherits the flag under the *unconditional* §6.7.1.1 AND (both of the reflex face's beveled-vertex-incident edges flagged), **not** under this parameter — it fires with the parameter off. Single-face reflex: fill flagged when both flanks are (case (3)). Multi-face reflex: **unflagged** absorbed legs partition the corner run and break the AND, fill inert (case (4)); **flagged** legs are first-class disk edges in both mechanisms and light the fill in patches (case (4b)). The AND keys on the **per-rebuilt-face corner run** — which a boundvert split is merely a *reason* for being non-empty — not on the miter kind: the **inner** miter behaves identically (case (6)). What this parameter *does* gate is the gap-bridging walk, which counts in beveled edges but steps in ring boundverts and so **can** desync at a split sector (case (5)) — and which **records nothing** for a junction with only one flagged edge (the termination clause, case (5)). |
@@ -135,7 +135,21 @@ prescale, and the segment-count-independence finding — [W] is realised at
   the mesh unchanged and the output buffers empty.
 - **Enough incidence.** A vertex bevel needs the vertex to have at least two
   incident edges; an isolated or single-edge vertex has no corner to round and
-  is skipped.
+  is skipped. Likewise, in edge mode a selected vertex with no beveled edge
+  incident to it is skipped.
+
+> **Skipping is not passive — the operator must *untag* the vertex it rejects.**
+> Selected vertices are marked with the **tag** header flag, and the operator's
+> final act is a sweep that **kills every tagged vertex** (§5.2.1 fact (c) step
+> 5, §6.3). A vertex that fails the incidence test above is never analysed, never
+> beveled, and has no ring — but it is *still tagged*. If the eligibility test
+> merely `continue`s, that vertex is destroyed by the terminal sweep even though
+> the operator did nothing to it: an isolated vertex in the input set is silently
+> **deleted**. The eligibility test therefore **clears the tag** on every vertex
+> it rejects, at the point of rejection. Together with the tag-clear on every
+> minted vertex (§5.2.1 step 1), this is what makes "tagged" mean exactly
+> "actually beveled" by the time the sweep runs — the sweep's victims are, by
+> construction, precisely the vertices that have a bevel record.
 
 ### 2.2 The two top-level algorithms
 
@@ -727,24 +741,594 @@ inherits an adjacent original face's **whole per-face block** — material slot
 field of that block afterwards (§6.6). One fill — the §8.3 cutoff — is the
 exception, and mints its faces with no donor at all (§6.6.1.3).
 
-The new ring verts take **default-initialised** per-vertex customdata in the
-plain foundational case (no interpolation from `v` is specified for the bare
-chamfer; the placement is geometric only). The **per-edge** customdata of the
-new edges is *not* default, however: each surviving (re-pointed) original edge
-keeps its own per-edge layers unchanged, and each freshly-minted chamfer / fill
-edge **inherits** the per-edge customdata of an original incident edge of `v` by
-the rule in **§6.5** (a chamfer edge minted in a rebuilt face inherits from that
-face's **winding-outgoing** original edge at `v`). The cap face and re-stitched faces inherit per-loop
-customdata from the original corner's loops at `v` by the standard
-corner-inheritance convention used when a corner is split (the loop-customdata
-interpolation hooks the splitting Euler operators expose,
-[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10). Faithful
-per-loop / per-vertex customdata interpolation across a real bevel (UVs flowing
-smoothly across the chamfer) and the `mark_seam` / `mark_sharp` flag propagation
-are part of the §8 stub surface; the per-edge-CD inheritance of the *new* edges
-is pinned by §6.5, and the foundational topology case otherwise pins the **shape
-and incidence**, with the remaining customdata-value axes as the natural
-follow-up once the canonical comparison captures them (§9).
+**Per-edge** customdata is likewise covered elsewhere: each surviving
+(re-pointed) original edge keeps its own per-edge layers unchanged, and each
+freshly-minted chamfer / fill edge **inherits** the per-edge customdata of an
+original incident edge of `v` by the rule in **§6.5** (a chamfer edge minted in a
+rebuilt face inherits from that face's **winding-outgoing** original edge at
+`v`). Nothing per-edge is defaulted or blended — the per-edge axis is a *copy*
+axis.
+
+What this subsection specifies is the **per-vertex** axis: the customdata block
+of every vertex the operator mints. It is **neither defaulted nor copied** — it
+is *interpolated*, and the interpolation is the same machinery that carries the
+per-loop layers across the chamfer.
+
+> **Retraction.** Earlier revisions of this section stated that the new ring
+> verts take **default-initialised** per-vertex customdata ("the placement is
+> geometric only"). That is wrong, and an implementation written to it diverges
+> from the operator on the very first fixture that decorates its verts. The rule
+> is §5.2.1 below. The same retraction applies to the per-loop half: the loops
+> of the new and rebuilt faces are not defaulted either, and they are blended
+> with **the same weights** as the verts (§5.2.5).
+
+#### 5.2.1 The per-vertex rule: mint from the corner, then blend from a donor face
+
+Every vertex the bevel mints — ring vert, profile vert, patch-interior vert,
+apex — gets its per-vertex block in **two** steps.
+
+**Step 1 — mint from the beveled corner, then clear the tag.** At creation, the
+new vertex's whole per-vertex block is a **copy of the beveled vertex `v`'s
+block**. Every per-vertex layer, verbatim. This is the *baseline*, and it is
+**not** the layer defaults — which matters, because it is what survives wherever
+step 2 does not run (§5.2.4).
+
+**And the mint carries `v`'s header flags too — so the operator must immediately
+clear the new vertex's tag.** The create-from-example facility copies *all* header
+flags except the selection bit ([`../BMESH.md`](../BMESH.md) §13), the tag bit
+among them. The operator marks every vertex it is beveling with the **tag** and
+ends its run by killing exactly the tagged vertices (fact (c) step 5 below) — so a
+new vertex minted from `v` arrives **already tagged** and would be destroyed by
+that sweep along with `v` itself. The operator therefore disables the tag on each
+vertex it creates, at the point of creation. This is not hygiene; it is what makes
+the deferred-kill schedule of fact (c) safe at all. An implementation whose
+`Vertex` has no tag bit, or whose example-copy does not carry flags, has nothing to
+do here — but must then be sure its own "which verts do I kill at the end" set is
+built the same way.
+
+> **This is an override of the lifecycle default, and the override is a kernel
+> capability, not a bevel-local fixup.** [`../BMESH.md`](../BMESH.md) §13 states
+> as a lifecycle invariant that element creation *default-initialises* the
+> attribute block (§9). That statement is the **no-example** case. The creation
+> primitives also accept an optional **example element of the same domain**, and
+> when one is supplied the new element's block is a **copy of the example's**
+> instead of the defaults — the same "create from example" facility a
+> face-construction primitive uses for its template face
+> ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10). Bevel does
+> not mint-then-patch: it passes `v` as the example on **every** vertex it
+> creates, so the copy *is* the initialisation. An implementation whose vertex
+> constructor cannot take an example has to add that capability, not bolt a
+> post-mint copy onto bevel. One layer is exempt from the example copy at the
+> kernel level: the **shape-key origin-index** layer is reset to "no original"
+> rather than copied ([`../BMESH.md`](../BMESH.md) §10.3), because the new vertex
+> has no counterpart in the base mesh. And the copy reaches **past** the attribute
+> block: it also carries the example's **cached normal** and **all its header flags
+> except the selection bit** — the new vertex comes out *unselected* but otherwise
+> flagged exactly as `v` was, tag included. That is the whole reason for the
+> tag-clear above, and it is the same carry §6.7.1 relies on when a new edge minted
+> from an original inherits its seam and smooth bits.
+
+**Step 2 — blend from a donor face, once per new-face corner.** Every face the
+operator builds — *including the re-stitched originals*, §6.6 — runs, for each of
+its corners, a **donor-face interpolation** that overwrites both the corner's
+per-loop block and its **vertex's** per-vertex block.
+
+Three facts frame that call, and each is an independent way to get it wrong. They
+are stated here normatively, before the pseudocode, because the pseudocode is only
+correct if all three hold.
+
+**(a) The donor's geometry *and* attributes are the PRE-BEVEL polygon.** The
+weights are taken over the donor face's corner *positions* and applied to the
+donor face's per-corner *blocks* — and both must be read from the face **as it
+stood before the bevel touched it**, including the beveled corner `v` itself, at
+`v`'s original position, with `v`'s original block. This is a real constraint and
+not a technicality, because §6.1's re-stitch replaces `v` by the ring-vert pair:
+an implementation that rewrites a surviving face **in place** and *then* blends
+its corners finds a donor polygon whose corners are the new verts themselves. The
+sample point is then *at* a donor corner, the weight vector collapses to `1` there
+([`../BMESH.md`](../BMESH.md) §10.1.3's on-corner short-circuit), and every new
+vertex comes out as an exact **copy of `cd(v)`** — precisely the wrong answer §9's
+fixture design exists to catch, arrived at through machinery that looks correct.
+
+The operator avoids this by **construction, not by snapshotting**: it *builds a
+new face* from the new corner list and leaves the original face alive as the
+donor, killing the originals only after **every** new and rebuilt face has been
+constructed (fact (c)). Either shape works — build-new-then-kill, or snapshot the
+pre-bevel corner positions and blocks up front, as
+[`INSET.md`](INSET.md) §4.5 does — but a rebuild-in-place that blends against the
+rebuilt face is wrong.
+
+**(b) The donor is chosen PER CORNER, not per face.** The shared face-construction
+step takes a **donor list**, one entry per corner of the face being built, plus an
+optional **weight-snap edge** per corner. The *per-face* block copy of §6.6 stage 1 takes
+a **single** face — the list's first entry, or the seam-branch override face — but
+the per-corner blend of step 2 uses **that corner's own entry**. Collapsing the
+list to its first entry (or to the §6.6.1 per-face representative) is the second
+way to arrive at `cd(v)` for free: a cap corner whose sample point is *not* on the
+face named by some *other* corner's donor projects, in that donor's plane,
+essentially back onto `v`. §5.2.1.1 gives the lists.
+
+**(c) Face-construction order is load-bearing, and the re-stitched originals are
+built LAST.** Step 2 runs once per incident new-face corner and **the last write
+wins** (below), so the order in which faces are constructed is part of the value
+rule. The order is:
+
+```
+   0. analyse each TAGGED vertex; UNTAG the ones that fail the §2.1
+      eligibility test (they are not beveled and must survive)
+   1. the per-corner vmesh fills          (the cap at segments = 1; the §8 grids,
+                                           cutoff and miter fills at segments ≥ 2)
+   2. the edge-bevel strip / junction polygons     (affect = EDGES, §7)
+   3. the re-stitched original faces               (§6) — LAST
+   4. kill the original faces (the batch collected while rebuilding)
+   5. kill every TAGGED vertex — v and its fellow beveled corners
+```
+
+Steps 4 and 5 are what make (a) work: every donor read in steps 1–3 sees pre-bevel
+geometry. And step 3 being last is what makes §5.2.4's classification of the new
+verts *by their last writer* well-defined: any new vertex that is a corner of a
+re-stitched original takes **that** face's blend as its final value, whatever the
+fills wrote earlier.
+
+**Step 5 is a sweep over the *tagged* verts — so exactly two invariants make its
+victim set correct**, and an implementation that has either one but not the other
+loses geometry:
+
+1. **Every minted vertex is untagged at creation** (step 1 above). Otherwise the
+   ring verts — minted from the tagged `v` as their example, and therefore born
+   tagged — are swept away with `v`.
+2. **Every *rejected* vertex is untagged at step 0** (§2.1). Otherwise a selected
+   vertex the operator declined to bevel — an isolated vert, a single-edge vert,
+   a selected vert with no beveled edge — is swept away *even though nothing was
+   done to it*.
+
+With both in place, "tagged" at step 5 means precisely "was actually beveled, and
+has a bevel record". That is a checkable assertion, and worth asserting: the
+sweep can require a bevel record for every vertex it frees.
+
+With those three settled, the call itself:
+
+```rust
+/// Runs once per corner of every face the bevel mints OR rebuilds, in the
+/// construction order of fact (c). `donor` is that corner's entry in the
+/// face's donor list (fact (b)); `donor` is read pre-bevel (fact (a)).
+fn blend_corner_from_donor(corner: Loop, donor: Face, snap_to: Option<Edge>) {
+    // The weights are read off the corner vertex's FINAL position — not off
+    // any offset parameter. Optionally the position is first snapped onto a
+    // named original edge, for the purpose of computing weights only: the
+    // vertex's actual position is unchanged by this.
+    let sample = match snap_to {
+        Some(e) => closest_point_on_segment(corner.vert.position, e),
+        None    => corner.vert.position,
+    };
+
+    // ONE weight vector, from the shared polygon-interior resample primitive
+    // (BMESH.md §10.1): axis-dominant projection of the donor's normal (§10.1.1),
+    // mean-value coordinates over the projected corners (§10.1.2), with the
+    // on-edge / on-corner short-circuits (§10.1.3). Nothing bevel-specific.
+    let w = resample_weights_in_face(donor, sample);          // BMESH.md §10.1
+
+    corner.loop_block = blend(donor.corner_loop_blocks(), w); // the per-loop half
+    corner.vert.block = blend(donor.corner_vert_blocks(), w); // the per-vertex half
+}
+```
+
+**The weight primitive is not bevel's, and must not be re-derived here.**
+`resample_weights_in_face` is the *pinned* shared routine of
+[`../BMESH.md`](../BMESH.md) §10.1 — the same one inset's `use_interpolate` rebake
+and poke's centre vertex use. Three of its details are load-bearing for
+lane-for-lane parity and are specified there, not here: the projection is the
+**axis-dominant** one (drop the axis of the donor normal's largest component,
+§10.1.1) — *not* an orthographic projection along the normal, which is a different
+flattening and gives different weights on a non-axis-aligned face; the weights are
+**mean-value coordinates** (§10.1.2), which a triangle-fan barycentric or bilinear
+scheme will not reproduce on any donor with more than three corners; and the
+boundary cases are handled by explicit **short-circuits** (§10.1.3), which is what
+makes properties (2) and (3) below *exact* rather than merely near-exact.
+
+Both halves — per-loop and per-vertex — take the **same donor and the same weight
+vector**; it is solved once per corner and reused ([`../BMESH.md`](../BMESH.md)
+§10.1.4).
+
+Three properties do all the work:
+
+1. **The weight is positional, not parametric.** It is derived from the vertex's
+   **final** position, so it automatically tracks *everything* that moved that
+   vertex: `offset_type` (§4.3), `clamp_overlap` (§4.4), the per-element bevel
+   weights (§8.7), a non-uniform per-edge offset, `loop_slide` (§8.8), the
+   width-reconciliation second pass (§7.6.4). There is **no separate slide
+   fraction** to plumb into the customdata path — read the position back and
+   solve for the weights.
+
+2. **On a donor edge, the blend collapses to two donors.** Mean-value coordinates
+   have *linear precision on the boundary*, and the shared routine makes that
+   exact with an explicit on-edge short-circuit
+   ([`../BMESH.md`](../BMESH.md) §10.1.3): if the sample point lies on an edge
+   `(a, b)` of the donor polygon, the weights are supported on `a` and `b` alone
+   (every other corner gets weight `0`) and reduce to the linear parameter
+   `t = |p − a| / |b − a|`. This is what makes the ring verts well-defined and
+   donor-independent (§5.2.2).
+
+3. **Idempotence on original corners.** A donor corner sampled *at its own*
+   position takes weight `1` — again by an exact short-circuit, not by luck of the
+   arithmetic ([`../BMESH.md`](../BMESH.md) §10.1.3) — so a surviving original
+   vertex re-blended from a face it belongs to keeps its block **bit-for-bit**.
+   The rebuilt faces (§6) therefore do not perturb the mesh's untouched vertex
+   data, even though they run the blend on **all** their corners. An
+   implementation that skips the short-circuit and lets the smooth formula run
+   passes every ring-vert assertion and silently *drifts* every untouched vertex
+   of every rebuilt face; §9 pins this separately for that reason.
+
+**Step 2 runs once per incident new-face corner, and the last write wins.** A
+vertex touched by `k` faces is written `k` times, in the order of fact (c). This is
+benign for every vertex the foundational case produces (§5.2.2 shows all writers
+agree), and is a genuine order-dependence for the patch-interior verts of the
+multi-segment fills (§5.2.4).
+
+##### 5.2.1.1 The per-corner donor list
+
+Fact (b) said the shared face-construction step takes a donor *list*. This
+subsection says what is in it. The **per-face** block copy (§6.6 stage 1) and the
+**per-corner** blend read the same data structure differently, and the difference
+is exactly where an implementation slips back to `cd(v)`:
+
+| | reads | at the cap |
+|---|---|---|
+| Per-face inherit (§6.6 stage 1) | one face | the **first** list entry, or the override face |
+| Per-corner blend (§5.2.1 step 2) | one face **per corner** | **corner `i`'s own** list entry |
+
+For each new-face kind:
+
+- **The vertex cap (§5.1) and the odd-`segments` centre n-gon (§8.5).** These span
+  the whole boundvert ring, and their donor list has **two branches**.
+
+  **The branch is chosen once, for the whole fill, by a property of the BEVELED
+  VERTEX — not corner by corner.** Say the beveled vertex `v` is *seam-carrying*
+  when
+
+  - **any** leg incident to `v` is an interpolation seam by the §6.6.1.4 predicate
+    (a boundary / fan-break test and a loop-attribute-contiguity test — *not* the
+    `mark_seam` flag); **or**
+  - the fill is the odd-`segments` vertex-bevel case and the extra **vertex-level**
+    contiguity check of §6.6.1.4 fires (the loops around `v` disagree on an
+    interpolable layer even though no single leg does).
+
+  This is a single boolean on `v`, computed before any face is built, and it is
+  **all-or-nothing for the entire ring-spanning fill**: if `v` is seam-carrying,
+  *every* corner of the cap takes the override face and the weight-snap treatment;
+  if it is not, *every* corner takes the positional per-boundvert donor. There is
+  no mixed list. This matters at exactly the fixtures the naive per-corner reading
+  gets wrong — an interior corner of a **boundary grid**, say, where some legs are
+  boundary legs (hence seams by condition (1)) and some are not: the whole fill
+  goes down the override branch, not just the corners nearest the boundary.
+
+  - **`v` not seam-carrying** — the list is **per-boundvert**: corner `i`'s donor is
+    **boundvert `i`'s own representative face** (§6.6.1's
+    `representative_face_of_boundvert`), and no weight-snap edge is supplied. The
+    per-face inherit then takes the list's *first* entry, which is the
+    ring-anchored donor §6.6.1.1 describes. **The two rules agree only at the
+    first corner**, and §6.6.1.1's face is the wrong donor for every other corner.
+    This is the premise §5.2.2's "every writer agrees" conclusion rests on: a ring
+    vert `r_i` lies on original edge `e_i`, and boundvert `i`'s representative is a
+    face *incident to `e_i`* — so the sample point is on that donor's boundary and
+    property (2) fires. Give corner `i` some *other* boundvert's representative
+    and the sample point is generally interior to it, and the collapse is lost.
+  - **`v` seam-carrying** — the positional per-corner list is **replaced** by a
+    single **override donor face**, used for *every* corner: the §6.6.1.4 tie-break
+    winner. Alongside it each corner gets an optional **weight-snap edge**, and
+    that part *is* per-corner. Its selection is spelled out in §5.2.1.1.1 below,
+    because three details of it are load-bearing and none of them is guessable.
+    The snap is *only* a weight device — it moves the sample point, never the
+    vertex — and its effect is exactly property (2): it forces the corner onto one
+    of the override face's two boundary edges at `v`, so its blend collapses to the
+    edge-linear form on that edge. This is what keeps a seamed corner's values on
+    the seam's own side of the discontinuity instead of averaging across it.
+
+  So **`snap_to` is not a §8-fill-only device.** It is live in the foundational
+  single-segment cap the moment `v` is seam-carrying — and by §6.6.1.4's condition
+  (1) *every mesh-boundary corner is seam-carrying*, on any mesh, textured or not.
+  §5.2.5 scopes out only the §8 *fills'* donor/snap selection, not this.
+
+  ###### 5.2.1.1.1 Selecting the weight-snap edge on the override branch
+
+  The override face — call it `F` — contains `v`, so exactly **two** of `F`'s edges
+  are incident to `v`. Every corner of the ring-spanning fill either snaps to one of
+  those two, or snaps to nothing.
+
+  **(i) The two edges are ordered, and the order decides ties.** Walk `F`'s edges in
+  its **loop (winding) order** and collect the two that touch `v`; call them `e₁`
+  and `e₂` in that order of discovery. For a corner at position `p`, compare
+  `dist²(p, e₁)` and `dist²(p, e₂)` — squared distance to the *segment*, not to the
+  infinite line — and take `e₁` **only if it is strictly nearer**. Ties go to `e₂`.
+  This is not a decorative detail: **the equidistant case is reachable on the
+  plainest fixture there is.** At a cube corner, the boundvert on the leg
+  perpendicular to `F` is equidistant from `e₁` and `e₂`, and an implementation
+  that breaks the tie the other way (or that iterates `F`'s edges in some other
+  order) picks the other edge and gets a different value. Fix the winding-order
+  enumeration and fix "strictly nearer, else the second".
+
+  **(ii) "Projects inside `F`" is a crossing-parity test, and it is *not* a strict
+  interior test.** Before the distance comparison, the fill first collects the
+  boundverts whose position lies **inside `F`** and gives *those* no weight-snap edge at
+  all. The membership test is the standard point-in-polygon **ray-crossing parity**
+  test applied to `F`'s **axis-dominant projection**
+  ([`../BMESH.md`](../BMESH.md) §10.1.1) — the same flattening the weight solve
+  uses. A point that projects exactly **onto** the projected polygon's boundary is
+  therefore decided by the parity arithmetic, and can come out either way; the test
+  is not "strictly interior" and it is not tolerance-guarded. This is reachable, not
+  theoretical: a ring vert on one of `F`'s own two edges at `v` projects *onto* that
+  edge, and a ring vert on a leg perpendicular to `F` projects onto `v` itself.
+  Reproduce the parity test, do not substitute a "strictly inside with epsilon"
+  predicate — they disagree on precisely the boundverts a cube corner produces.
+
+  **(iii) The "at most three internal boundverts" is an ENUMERATION CAP, not a
+  geometric fact.** The collection walks the ring in boundvert order and **stops
+  after the third** internal boundvert it finds. A fourth internal boundvert — which
+  a high-valence corner with miter splits can genuinely produce — is *not* recorded
+  as internal, and therefore **is** given a weight-snap edge by (i). An implementation that
+  collects *all* internal boundverts and skips snapping for each of them diverges on
+  exactly those corners. The cap is three, in ring order, full stop.
+
+  ```rust
+  /// The donor list + weight-snap list for one ring-spanning fill at `v`.
+  fn ring_fill_donors(v: Vertex, ring: &[BoundVert]) -> (Vec<Face>, Vec<Option<Edge>>) {
+      if !is_seam_carrying(v) {                     // one boolean for the whole fill
+          let donors = ring.iter().map(representative_face_of_boundvert).collect();
+          return (donors, vec![None; ring.len()]);
+      }
+
+      let f = seam_tiebreak_override_face(v);       // §6.6.1.4
+      let (e1, e2) = f.edges_in_winding_order()     // (i): order is the face's winding
+                      .filter(|e| e.touches(v))
+                      .take(2);
+
+      // (ii) + (iii): parity test on the axis-dominant projection, first three only.
+      let mut internal = Vec::new();
+      for b in ring {
+          if point_in_polygon_parity(f.projected_axis_dominant(), b.position) {
+              internal.push(b.id());
+              if internal.len() == 3 { break; }     // hard cap, in ring order
+          }
+      }
+
+      let snaps = ring.iter().map(|b| {
+          if internal.contains(&b.id()) {
+              None
+          } else if dist_sq_to_segment(b.position, e1) < dist_sq_to_segment(b.position, e2) {
+              Some(e1)                              // strictly nearer
+          } else {
+              Some(e2)                              // (i): ties go to the SECOND edge
+          }
+      }).collect();
+
+      (vec![f; ring.len()], snaps)                  // one donor face, every corner
+  }
+  ```
+
+  **Scope of the pseudocode.** At `segments = 1` the ring-spanning fill's corners
+  *are* the boundverts, and the above is complete. At `segments ≥ 3` the odd-parity
+  centre n-gon (§8.5) additionally threads the intermediate **profile** corners of
+  each beveled leg through the same list, and *their* weight-snap rule is not the
+  internal-boundvert rule above — it keys on the corner's index along the profile
+  run, not on a point-in-polygon test. That selection is part of the §8 fill stub
+  (§5.2.5); the branch choice, the override face, and the boundverts' own snap
+  edges are exactly as specified here at every `segments`.
+
+- **Re-stitched original faces (§6).** Every corner's donor is **the face itself,
+  pre-bevel**; no weight-snap edges. See the §6.6 carve-out.
+
+- **Edge-bevel strip quads, junction and terminal fills (§7), per-sector [V-ADJ]
+  grid faces and the miter rings (§8).** The donor list follows the same per-face
+  rules §6.6.1 / §6.6.2 give for the *per-face* representative of those faces,
+  entry by entry; where §8 leaves a fill's donor stubbed, it is stubbed for this
+  axis too (§5.2.5).
+
+#### 5.2.2 The closed form for a single-segment ring vert
+
+Combine §5.2.1's properties (1) and (2) with the §4 placement. A ring vert `r_i`
+of the single-segment vertex bevel lies **exactly on** the original edge
+`e_i = (v, far_i)` — that is the whole content of §4's slide. Every face that
+writes `r_i` writes it through a donor **incident to `e_i`**: a rebuilt original
+face at that corner is incident to `e_i` by construction, and the cap's donor for
+that corner is boundvert `i`'s own representative, which is one of `e_i`'s two
+flanking faces (§5.2.1.1 — this is the premise, and it fails the moment the donor
+list is collapsed to one face). So in **every** donor polygon that writes `r_i`,
+the sample point lies on the donor's boundary edge `e_i`. Property (2) then
+collapses the blend to that edge's two endpoints, giving a rule with no free
+choices left:
+
+```
+    cd(r_i) = (1 − t_i) · cd(v)  +  t_i · cd(far_i)
+
+    where  t_i = |r_i − v| / |far_i − v|        (the *realised* slide fraction,
+                                                 read back from the position)
+```
+
+```
+            far_i                        far_i
+              o                            o
+              |                            |
+              |                            |
+              |            bevel           |
+              |            ────►           |
+              |                            x  r_i   ──►  cd(r_i) = (1−t)·cd(v) + t·cd(far_i)
+              |                            ┆             with t = |r_i − v| / |far_i − v|
+              o v                          ┆ (v killed; the segment r_i…v is gone,
+                                           ·  and so is every face corner at v)
+```
+
+(The `t` in the drawing is small — `r_i` sits near `v`, not near the middle — to
+match the worked numbers below, where `t = 0.125`. The dotted stub below `r_i` is a
+reminder that nothing survives between `r_i` and where `v` used to be: the original
+edge `e_i` is *re-pointed* to `r_i`, and `v` itself is freed.)
+
+Worked, on the standard cube (edge length `2`, corner `v` with far endpoints
+`a`, `b`, `c`), at `offset = 0.25` under `offset_type = OFFSET` ⇒ `t = 0.125` on
+each of the three edges:
+
+```
+    cd(r_a) = 0.875 · cd(v) + 0.125 · cd(a)
+    cd(r_b) = 0.875 · cd(v) + 0.125 · cd(b)
+    cd(r_c) = 0.875 · cd(v) + 0.125 · cd(c)
+```
+
+Note what `t_i` is **not**: it is not `offset` and it is not a single number
+shared by the corner's three ring verts. It is per-edge, because it is
+`|r_i − v| / |far_i − v|` — on a corner whose three incident edges have different
+lengths, one `offset` produces three *different* `t_i`. And on a *clamped* bevel
+(§4.4) `t_i` is the fraction the clamp actually realised, not the one the
+parameter asked for: bevelling two adjacent corners of the cube at `offset = 1.5`
+with `clamp_overlap` reduces the realised slide to `1.0`, and the ring verts'
+blends come out at `t = 0.5`, not at `t = 0.75`. An implementation that carries
+the *requested* offset into the customdata path is wrong in exactly the cases the
+clamp exists for.
+
+**All per-vertex layers, one block.** The blend is a whole-block operation, layer
+by layer: every per-vertex layer whose type defines an interpolation is blended
+with these weights, **each by its own type's policy** — and those policies are not
+all "weighted sum". The taxonomy is the shared one of
+[`../BMESH.md`](../BMESH.md) §10.1.4, not a bevel-local rule; the three cases that
+bite here, on the cube above:
+
+- A **float** layer takes the weighted sum: `0.875 · v + 0.125 · far_a`.
+- A **32-bit integer property** layer accumulates the same weighted sum in
+  floating point and then **rounds half away from zero** (`0.5 → 1`, `−0.5 → −1`;
+  *not* round-half-to-even, and *not* truncation) — so `v = 100`, `far_a = 104`
+  gives `r_a = round(100.5) = 101`, while `far_b = 101` gives
+  `r_b = round(100.125) = 100`. It is **not** a copy/nearest layer. (The narrower
+  integer types — the 8-bit integer property layer, the integer 2-D vector types —
+  define *no* interpolation and fall in the last case below.)
+- A **boolean** layer is a **disjunction**, not a numeric blend: the result is
+  `true` if *any* source corner with strictly positive weight is `true`. So `v =
+  true`, `far_a = false` at weights `(0.875, 0.125)` gives `r_a = true` — and so
+  does `v = false`, `far_a = true`, where a "blend then round" reading would
+  give `round(0.125) = 0 → false`. Any donor corner that contributes at all
+  contributes its `true`.
+
+A layer whose type defines *no* interpolation is left **untouched** by the blend —
+not copied from a "dominant" donor corner, not defaulted — which, because step 1
+minted the vertex from `v`, means it keeps **`v`'s value**.
+
+#### 5.2.3 The edge-bevel case: the owning edge is the *leg*, not the beveled edge
+
+For `affect = EDGES` (§7) the same rule applies unchanged, but "the owning edge"
+must be read carefully. The strip verts at a beveled edge's endpoint `v` are slid
+**off** the beveled edge `E`: each lies on one of `v`'s *other* incident edges —
+the legs flanking `E` in each of `E`'s two adjacent faces (§7.3). So the donor
+pair for a strip vert is `(v, far end of the leg it sits on)`; `E`'s own far
+endpoint appears in **no** strip vert's blend at that end. Concretely, bevelling
+one cube edge `E = (v, w)`: the two strip verts at `v` blend `cd(v)` with the far
+ends of `v`'s two *non-`E`* edges, and the two at `w` blend `cd(w)` with the far
+ends of `w`'s two non-`E` edges. Get this backwards and every value is wrong even
+though the topology and positions are perfect.
+
+Where a boundvert does **not** lie on any original edge — the junction meet-point
+of §7.6.2, a `loop_slide` off-leg placement (§8.8.3), a miter split (§8.9) — no
+two-donor collapse is available and the general §5.2.1 rule stands: the
+mean-value blend over the donor face's corners at the projected position.
+
+#### 5.2.4 Multi-segment: profile verts, patch interior, and the template-less case
+
+At `segments ≥ 2` (§8) the same two steps run over the whole vertex mesh, and the
+verts split into three classes by *who writes them last*:
+
+- **Boundverts** (`(i, 0, 0)` in §8.5's indexing) — the ring verts. Exactly
+  §5.2.2: they are on an original edge, every writer agrees, the closed form
+  holds at every `segments`.
+- **Profile verts on the patch boundary** (`(i, 0, k)`, `0 < k < segments`) —
+  these lie on the profile arc, *inside* an original face but not on any original
+  edge. They are corners of the **rebuilt original faces** (§6 walks the whole
+  corner run), and the rebuilt faces are built **last** (§5.2.1 fact (c)), with
+  **that original face, pre-bevel, as the donor for every one of its corners**
+  (§5.2.1.1). So their final value is the mean-value blend of that face's
+  *pre-bevel* corner verts — the beveled corner `v` among them, at `v`'s original
+  position — sampled at the profile vert's own position. This is the **general**
+  rule with no collapse: an interior sample point in a **quad** donor, where
+  mean-value, triangle-fan-barycentric and bilinear weights all disagree
+  ([`../BMESH.md`](../BMESH.md) §10.1.2). It is therefore the *only* class of new
+  vertex whose value discriminates the weight **scheme**; every single-segment
+  vertex lands on a donor boundary edge, where all three schemes agree. §9 makes
+  this the load-bearing arm for that reason.
+
+  (Worked: on the cube at `segments = 2`, `offset = 0.25`, the mid-profile vert
+  of the `y = −1` face lands at `(0.9268, −1, −0.9268)` and takes that face's
+  four-corner blend at exactly that point. Note the donor's corners are
+  `{v, …}` at their *original* positions — including `v` at `(1, −1, −1)`, a
+  vertex that no longer exists once the operator finishes.)
+- **Patch-interior verts, including the apex** (`(i, j, k)` with `j > 0`) — these
+  belong to **no** rebuilt original face, so their last writer is one of the
+  patch's own fill faces. Those fills pass a **per-corner donor** *and*, for some
+  corners, an **edge to snap to** (§5.2.1's `snap_to`): the corner's position is
+  projected onto a named original edge before the weights are taken, which pulls
+  the value back onto that edge's two-donor line even though the vertex is
+  nowhere near it. The apex of a `segments = 2` cube-corner vertex bevel, for
+  instance, comes out as the *edge-linear* blend `cd(v) + t·(cd(far) − cd(v))` on
+  **one** of the corner's three edges, at the `t` given by the apex's projection
+  onto it — not as any blend over a face.
+
+  **This class is not isomorphism-invariant, and a test must not pin it
+  hard.** Which of the sectors writes the shared apex last, and hence which edge
+  it snapped to, depends on the ring's boundvert enumeration order — the same
+  family of order-dependence §6.6.1.2 documents for the ring-spanning per-face
+  donors. On a symmetric corner the three candidate answers are genuinely
+  different values. Pin the boundverts and the profile verts; assert of the apex
+  only that it lies in the convex hull of `{cd(v)} ∪ {cd(far_i)}`, or compare it
+  under an explicit tolerance-and-candidates check.
+
+- **The template-less fill (§6.6.1.3).** The §8.3 CUTOFF fill hands the shared
+  face-construction step **no donor**, and the blend of §5.2.1 step 2 is skipped
+  along with the per-face inherit. Its faces' corners therefore keep step 1's
+  value: **a copy of the beveled corner `v`'s block** — *not* the layer defaults.
+  This is the one place the per-face rule (defaults) and the per-vertex rule
+  (the corner's block) genuinely disagree, and the reason is the same in both
+  cases: with no donor there is nothing to interpolate *from*, so the mint's
+  baseline stands, and the mint's baseline is `defaults` for a face and `v`'s
+  block for a vertex. (Observable only at a vertex the cutoff fill *exclusively*
+  writes; a vertex it shares with a donor-fed strip is overwritten by that
+  strip.)
+
+#### 5.2.5 The per-loop half, and what remains scoped out
+
+The per-loop blend is the *same call* as the per-vertex blend — same donor, same
+weight-snap edge, same weight vector, one solve for both domains
+([`../BMESH.md`](../BMESH.md) §10.1.4). Stated plainly, so this section does not
+have to be read twice:
+
+- **The per-loop *value rule* is pinned exactly where the per-vertex one is** —
+  everywhere the donor is named, which is the whole single-segment vertex bevel
+  (§5.2.1.1, §5.2.2), the single-segment edge bevel (§5.2.3), and the re-stitched
+  original faces at every `segments` (§6.6). At those sites an implementor can
+  write the per-loop code from this section alone: same call, blending the donor's
+  per-**corner** blocks instead of its per-**vertex** blocks.
+- **It is open exactly where the per-vertex one is open**: at the §8 fills whose
+  *donor* is still stubbed (§5.2.4's patch-interior class), and — additionally,
+  and only for per-loop — at the **UV-merge post-pass** below, which has no
+  per-vertex counterpart.
+
+The per-loop row is tracked separately in the parity matrix because of that second
+bullet, not because the value rule is unstated.
+
+Scoped out here, deliberately:
+
+- **The UV-merge post-pass.** After all faces are built, a final pass reconciles
+  the per-loop values of the new faces *around* each beveled corner, merging loops
+  that the per-face blends left disagreeing across an edge the mesh does not
+  consider a seam. It runs after everything in §5–§8 and can only *change* per-loop
+  values, never per-vertex ones. Not distilled here.
+- **The apex / patch-interior donor and snap-edge selection at general
+  `segments`, valence, and miter mode.** §5.2.4 states the *shape* (per-corner
+  donor + optional weight-snap edge, last write wins) and its non-invariance; it does
+  not enumerate the selection per fill. That enumeration belongs with the fills
+  themselves (§8.5, §8.9) and is a stub there. **Note what is *not* scoped out
+  here**: the weight-snap edge at the **cap** — including at `segments = 1` — *is*
+  specified, in §5.2.1.1's seamed branch. `snap_to` is a foundational device, not
+  a §8-fill device.
+- **Vertex-group / shape-key layers.** Vertex groups are treated as ordinary
+  per-vertex layers by the block blend; no bevel-specific behaviour. Shape-key
+  *coordinate* layers are out of scope for the topological kernel
+  ([`../BMESH.md`](../BMESH.md) §10.3), and the shape-key **origin-index** layer is
+  the one layer the mint of §5.2.1 step 1 does *not* copy from `v` (it is reset to
+  "no original").
 
 ---
 
@@ -753,6 +1337,18 @@ follow-up once the canonical comparison captures them (§9).
 This is where the corner is actually cut off. Each face `f` that had `v` as a
 corner is rewritten so that the single corner vertex `v` is replaced by the
 **two ring verts** of `f`'s two edges that met at `v`.
+
+> **"Rewritten" is a statement about the *result*, not the mechanism.** The
+> operator does not mutate `f`'s loop cycle in place. It **constructs a new face**
+> from the new corner list — through the *same* shared face-construction step every
+> minted bevel face goes through, with `f` itself as the template — and `f` stays
+> alive until every new and rebuilt face in the whole operation has been built,
+> after which the originals are killed as a batch and then the beveled verts are
+> freed (§5.2.1 fact (c), §6.3). This matters for two reasons and is easy to lose:
+> the attribute blends of §5.2 read `f` **pre-bevel** as their donor (§5.2.1 fact
+> (a)), and a face touching *two* beveled corners is rebuilt exactly **once**, with
+> both corners already expanded. An in-place rewrite gets the topology right and
+> the customdata systematically wrong.
 
 ### 6.1 The interior (closed-fan) case
 
@@ -796,20 +1392,115 @@ The boundary case is the reason the §5 pseudocode gates the cap construction on
 the closing cap (and the chamfer-edge that closes the ring across the open side)
 exists only for an interior corner.
 
-### 6.3 Identity and the killed vertex
+### 6.3 Identity: the killed faces and the killed vertex
 
-After all incident faces are re-stitched onto ring verts and the cap (if any) is
-built, the original vertex `v` has no remaining loops or incident edges and is
-removed by the free-of-loose-vertex primitive (§5.1.1 — not an Euler join; the
-radial-edge guide does not yet document this primitive explicitly). The new ring
-verts, ring/chamfer edges, and cap face are
-the operator's new geometry, surfaced in `verts.out` / `edges.out` /
-`faces.out`. None of the original geometry outside `v`'s one-ring is touched, so
-the operation is local and composes by simple addition when several
-**non-adjacent** verts are beveled in one call. When two beveled verts share an
-edge their one-rings overlap on that edge; the surgery for that case is §6.4
-(and the offset-reduction that keeps the two rings from colliding when the offset
-is large is `clamp_overlap`, §4.4).
+**The incident faces do not survive.** §6's blockquote said the re-stitch is a
+*build-new*, not a mutate-in-place, and identity is where that stops being a
+mechanism detail. Each incident original face `f` is **killed** — once every new
+and rebuilt face in the whole operation has been constructed — and the polygon
+standing in its place is a **new face with new identity**, built from `f`'s
+expanded corner list with `f` itself (pre-bevel) as its template. The teardown, in
+order (§5.2.1 fact (c)):
+
+```
+   0. analyse the TAGGED verts; UNTAG each one that fails the §2.1 eligibility
+      test — it is not beveled, and must not be swept in step 5
+   ... all new + rebuilt faces constructed ...
+   4. kill the original incident faces (the batch collected while rebuilding)
+   5. kill every TAGGED vertex — v and its fellow beveled corners
+```
+
+**Step 5 is a sweep over the *tagged* vertices, not a targeted free of `v` alone**
+— so the tag state of *every* vertex in the mesh is part of this operator's
+contract, and two clears keep the victim set honest:
+
+- every vertex **minted** from `v` has its tag cleared at creation (§5.2.1 step 1),
+  because the create-from-example mint copies `v`'s tag along with its block; and
+- every **selected-but-ineligible** vertex has its tag cleared at step 0 (§2.1),
+  because it will still be sitting in the mesh, tagged and un-beveled, when the
+  sweep runs.
+
+Drop the second clear and the operator **deletes** an isolated or single-edge
+vertex that happened to be in the input set — geometry BMesh leaves untouched. With
+both in place, the sweep's victims are exactly the vertices that have a bevel
+record, and an implementation may assert that.
+
+Structurally, `v` is loose by then — no loop references it and no edge remains
+incident to it — so the free itself is the bare **free-of-loose-vertex** primitive
+of §5.1.1, not an Euler join (the radial-edge guide does not yet document that
+primitive explicitly).
+
+**What "rebuilt" costs the rebuilt face.** Being minted from a template (§6.6
+stage 1 — the create-from-example facility of [`../BMESH.md`](../BMESH.md) §13), a
+rebuilt original comes out carrying the original's whole per-face attribute block,
+its material slot, its cached normal, and **all its header flags except the
+selection bit**. So a *selected* original face is rebuilt as an **unselected**
+face, while its seam / smooth / hidden bits carry across. Selection is the only
+per-face axis the rebuild loses; on every other axis a rebuilt original is
+observationally its predecessor — same layers, same slot (§6.6 exempts survivors
+from the `material` stamp, and stage 1's copy is a no-op for them since the
+template *is* the face itself), same corners apart from `v` expanded into its
+ring-vert pair. What it is **not** is the same element: "survivor" in §6.6's sense
+means "keeps its own attributes", not "keeps its identity".
+
+**What is surfaced as output — and the rebuilt faces are deliberately NOT.** The
+output rule is *not* "everything I created". Per domain:
+
+- **`verts.out`** — every **minted** vertex (ring, profile, patch-interior, apex).
+  Simple: the operator flags each one at creation.
+- **`faces.out`** — every **minted** bevel face (cap, strip, fills, patch) and
+  **nothing else**. The **rebuilt** originals are *withheld*: although they are new
+  faces by identity, the operator explicitly excludes them, so a caller that
+  selects `faces.out` gets the bevel surface and not the re-stitched surround. This
+  is a deliberate asymmetry between *identity* ("a new face") and *reporting* ("not
+  one of the operator's results"), and an implementation that surfaces its rebuilds
+  hands the caller a visibly larger selection than the operator does.
+- **`edges.out`** — **an edge is reported iff it is incident to at least one minted
+  bevel face.** Not "every edge I created": the withholding of the rebuilt faces is
+  paired with a withholding on edges, in the same step. When the operator rebuilds
+  an original face it walks that face's edges and *drops* from the edge output every
+  one that touches no minted face. (The lone exception is the **wire** chain a
+  face-less beveled vertex produces, which is reported although it touches no face
+  at all.)
+
+**That edge rule has a visible consequence on the uncapped boundary case (§6.2),
+and it is easy to mistake for a bug.** Bevel one corner vertex of an open grid at
+`segments = 1`: the corner has two incident edges, so its ring has two boundverts —
+below the minimum for a fill — and **no cap face is minted**. The single chamfer
+edge spanning the two ring verts is therefore created only as a side-effect of
+rebuilding the one incident original face, and it touches **no minted face**. So it
+is withheld. The operator returns:
+
+```
+   verts.out : the 2 ring verts
+   edges.out : EMPTY          (the chamfer edge touches no minted face)
+   faces.out : EMPTY          (no cap was minted; the rebuilt original is withheld)
+```
+
+An implementation that reports "the edges I created" hands back one edge here where
+BMesh hands back none.
+
+> **Track "is an output" on a different marker from the kill-sweep tag.** Read
+> literally, "the ring verts are surfaced in `verts.out`" and "clear the tag on
+> every minted vert" (§5.2.1 step 1) look like a contradiction. They are not: BMesh
+> accumulates the output sets on a *separate* per-element marker (an operator-local
+> flag, distinct from the tag header flag) and only *at the very end*, after the
+> kill sweep has already run, re-projects that marker onto the tag so the BMOP's
+> output slots can be harvested from it. In other words the tag means "kill me"
+> during the run and "I am an output" after it. A loopmesh implementation is under
+> no obligation to reuse one bit for two jobs and should not: keep an explicit
+> output set (or a second flag) for the reporting, and reserve the kill-sweep tag
+> for the verts to be freed. If you *do* fuse them, the ordering is not negotiable —
+> the output marks may only be written into the tag after step 5.
+
+None of the original geometry outside `v`'s one-ring is touched, so the operation
+is local and composes by simple addition when several **non-adjacent** verts are
+beveled in one call. When two beveled verts share an edge their one-rings overlap
+on that edge; the surgery for that case is §6.4 (and the offset-reduction that
+keeps the two rings from colliding when the offset is large is `clamp_overlap`,
+§4.4). A face touching *two* beveled corners is killed once and rebuilt **once**,
+with both corners already expanded — a consequence of the deferred-kill schedule,
+and one an incremental in-place rewrite gets wrong.
 
 ### 6.4 Adjacent corners: two beveled verts sharing an edge
 
@@ -1147,11 +1838,17 @@ placement**, only the material-slot value stamped on each new face. The rule
 below governs every **newly-minted** bevel face — the vertex-bevel cap (§5), the
 edge-bevel strip and endpoint fill (§7), the single-segment junction patch
 (§7.6), and every §8 fill face — because material assignment is per-face and is
-settled the moment each new face is constructed. **Re-stitched (re-pointed)
-original faces are not newly minted and are exempt** from the parameter
-entirely: they are survivors, they keep their own per-face block, and stage 2
-below never reaches them (see the "two things stage 2 does not reach" bullet at
-the end of this subsection, and §6.6.2's last row).
+settled the moment each new face is constructed. **Re-stitched original faces are
+exempt** from the parameter entirely. Read that exemption precisely, because §6.3
+sharpened it: a re-stitched original *is* a newly-constructed face (the original is
+killed and a new face is built from its expanded corner list), but it is
+constructed with **itself, pre-bevel, as its template**, and stage 2 is
+**suppressed** for it. So stage 1 copies its own block straight back — a no-op —
+and no stamp follows. The result is a face carrying its own per-face block and its
+own material slot, whatever `material` was (see the "two things stage 2 does not
+reach" bullet at the end of this subsection, and §6.6.2's last row). "Survivor" in
+this subsection therefore means **"keeps its own attributes"**, not "keeps its
+identity" — and, per §6.3, it does not keep its selection bit either.
 
 **`material` is not a two-regime switch. It is a single-field override applied
 *after* an inherit that always happens.** This is the most important sentence in
@@ -1201,6 +1898,20 @@ Two things stage 2 does **not** reach:
   *as if* `material` were `-1`, no matter what the caller passed), so a caller
   who paints the bevel with slot `3` does not repaint the surfaces around it.
   §6.6.2 records this as its own row.
+
+  > **Carve-out — "exempt" is about the *per-face* stages only.** A re-stitched
+  > original goes through the **same shared face-construction step** as every new
+  > face: it is *built as a new face* from its new corner list, with **itself,
+  > pre-bevel, as its template** (which is why stage 1 is a no-op for it — it
+  > copies its own block back), and with stage 2 suppressed. But the step's
+  > **per-corner per-vertex / per-loop blend** (§5.2.1 step 2) runs on it in full,
+  > on **every** corner, with itself (pre-bevel) as the donor for every corner
+  > (§5.2.1.1). Far from taking "neither stage" on that axis, the rebuilt faces are
+  > the **last** writers of the ring verts and the **only** writers of the profile
+  > verts (§5.2.1 fact (c), §5.2.4). Their idempotence on the *untouched* corners
+  > is what makes them look inert (§5.2.1 property 3) — it is a property of the
+  > blend, not an exemption from it. An implementation that skips the blend on
+  > survivors gets the profile verts wrong at every `segments ≥ 2`.
 - **Faces minted with no representative** skip stage 1 (they have nothing to
   copy from) but **still take stage 2**: default block, and slot = `material` if
   `material >= 0`, else the layer-default slot `0`. See §6.6.1.3.
@@ -1282,7 +1993,7 @@ the template-less mint of §6.6.1.3. (In vertex bevel, a corner with faceless �
 wire — legs is the same degeneracy, and can starve the unbeveled clause too.)
 
 ```rust
-fn boundvert_rep_face(bnd: BoundVert) -> Option<Face> {
+fn representative_face_of_boundvert(bnd: BoundVert) -> Option<Face> {
     if let Some(beveled) = bnd.own_beveled_edge {
         // No fallback here — and none is needed: on any fan-walkable input a
         // beveled leg's arriving face always exists (invariant above). It is
@@ -1377,8 +2088,11 @@ With that, the donor of each new-face kind:
     interpolation, not the face's inherited block, whose donor stays the next
     boundvert's rep.)
 
-- **Re-stitched original faces (§6.1 / §7.1).** Not new; not donors' business.
-  They keep their own whole block (§6.6, "two things stage 2 does not reach").
+- **Re-stitched original faces (§6.1 / §7.1).** For the *per-face* block: not
+  donors' business — they keep their own whole block (§6.6, "two things stage 2
+  does not reach"). For the **per-corner** blend of §5.2.1 they emphatically *are*
+  donor-fed: their donor is **themselves, pre-bevel**, on every corner. See §6.6's
+  carve-out.
 
 - **The §8.3 CUTOFF fill.** No donor at all — see §6.6.1.3.
 
@@ -1488,7 +2202,7 @@ representative — for a corner where no edge is itself beveled — is the previ
 face of its own arriving edge. In the **closed** fan the previous face always
 exists, so it always wins and the fallback chain of §6.6.1 never engages. The
 **open** fan is a different story on two counts: the first leg of the fan has no
-arriving face (so the fallback *does* engage — see §6.6.1's `boundvert_rep_face`),
+arriving face (so the fallback *does* engage — see §6.6.1's `representative_face_of_boundvert`),
 **and** a boundary leg is an interpolation seam by definition, which routes the
 cap's donor through §6.6.1.4's tie-break rather than through this positional rule
 at all. Everything below in this subsection is therefore about the interior,
@@ -2009,8 +2723,28 @@ there, that is a gap in the table, not a licence to guess. Where a §8 fill is s
 a stub, it is its *donor* that is unspecified, never the value rule.
 
 Per-loop / per-vertex customdata interpolation across the chamfer (UVs,
-vertex colours) is a separate axis (§5.2 / §6.5.3) and is **not** the `material`
-parameter — `material` is exclusively the per-face material-slot field.
+vertex colours) is a separate axis (**§5.2** / §6.5.3) and is **not** the
+`material` parameter — `material` is exclusively the per-face material-slot
+field. The two axes share the same **donor machinery**, but they read it at
+different granularity, and conflating them is a live bug:
+
+- The shared face-construction step is handed a **donor list** — one entry per
+  corner of the face being built — plus, per corner, an optional weight-snap edge
+  (§5.2.1.1).
+- **Per-face** (this subsection) reads **one** face out of that list: its **first**
+  entry, or the §6.6.1.4 override face when one is in force. That single face is
+  what §6.6.1 names, and everything in §6.6.1 / §6.6.2 is about *it*.
+- **Per-vertex / per-loop** (§5.2.1) reads **corner `i`'s own entry**. At the
+  ring-spanning fills the list is genuinely per-boundvert, so §6.6.1's single face
+  is the right donor **only for the first corner** and the wrong one for every
+  other. Reusing it for all of them collapses each corner's blend back onto the
+  beveled vertex (§5.2.1 fact (b)).
+
+The value rules differ too (per-face *copies* the donor's block; per-vertex /
+per-loop *interpolate* it over the donor's corners), and the granularity differs
+as above — but the *absence* of a donor is shared: at the one fill that supplies
+none (§6.6.1.3) the per-face block falls back to the layer defaults while the
+per-vertex block falls back to the **beveled corner's** block (§5.2.4).
 
 ### 6.7 The `mark_seam` / `mark_sharp` parameters — propagating the seam / sharp edge flags
 
@@ -2042,8 +2776,12 @@ the second:
    When an incident face is re-stitched (§6.1) — its `v` corner cut into the
    chamfer pair — the rebuild copies each rebuilt boundary edge's *whole
    per-edge attribute block* from the original edge it descends from (§6.5's
-   `BM_elem_attrs_copy`-style copy). That attribute block **includes the seam
-   and smooth header bits**. So a surviving (re-pointed) original incident edge
+   `BM_elem_attrs_copy`-style copy). That copy **includes the seam and smooth
+   header bits** — the create-from-example / attribute-copy facility carries **all**
+   header flags except the selection bit ([`../BMESH.md`](../BMESH.md) §13), which
+   is the same carry §5.2.1 step 1 has to defend against on the *vertex* domain
+   (there the tag rides along and must be cleared). So a surviving (re-pointed)
+   original incident edge
    keeps its own seam / sharp exactly as it keeps its per-edge customdata
    (§6.5 item 1), and each freshly-minted chamfer / fill edge inherits the seam
    / sharp of the **rebuilt face's winding-outgoing original edge at `v`** — the
@@ -5460,9 +6198,12 @@ edges and its far end at `v3` takes `{2,3}`'s block by the same rule.
 
 #### 7.7.5 Scope
 
-This is the per-**edge** customdata story. It does not cover per-loop / per-face
+This is the per-**edge** customdata story. It does not cover per-loop
 interpolation across the strip (the loop-data hooks of
-[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10), the `material`
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10; the value rule
+is §5.2.5, the donor is the §8 stub), the **per-vertex** blend on the strip verts
+(**§5.2.3** — the donor pair is the vertex and the far end of the *leg* the strip
+vert sits on, never the beveled edge's far end), the `material`
 index on the new faces (§6.6), or the seam / sharp **flags**, which take this copy
 as their base and then gate it (§6.7 for the single-segment rules, §6.7.5.2 for the
 `segments ≥ 2` restatement). The one edge-bevel per-edge copy *not* in this
@@ -12864,10 +13605,14 @@ input mesh and `offset`, the post-operator meshes are **isomorphic per
   that minted it** (§6.5.1) — the edge that face's corner at `v` *leaves* along,
   which is *not* in general the owner of the endpoint the face's boundary walk
   reaches first. The layer-capturing canonical form pins this per-edge axis (the
-  customdata divergence below is observable only with it). Per-loop / per-vertex
-  customdata on the new geometry follows the §5.2 inheritance and remains the
-  natural follow-up once the canonical comparison captures those layers too (cf.
-  the canonical-form note in [`JOIN_TRIANGLES.md`](JOIN_TRIANGLES.md) §8 and
+  customdata divergence below is observable only with it). **Per-vertex**
+  customdata on the new geometry follows the §5.2.1 blend and is likewise
+  pinnable with the layer-capturing form — with one carve-out: the
+  patch-interior / apex verts of a multi-segment fill are **not**
+  isomorphism-invariant (§5.2.4) and must not be hard-compared. Per-loop
+  customdata rides the same blend (§5.2.5) but its donor is still stubbed at the
+  §8 fills (cf. the canonical-form note in
+  [`JOIN_TRIANGLES.md`](JOIN_TRIANGLES.md) §8 and
   [`CREATE_VERT.md`](CREATE_VERT.md) §5.1).
 
 Strong A/B cases for the foundational case (building on
@@ -12953,6 +13698,136 @@ Strong A/B cases for the foundational case (building on
   their per-edge customdata. (Topology + position are identical between an
   inheriting and a non-inheriting implementation, so this pin **requires** the
   layer-capturing canonical form — a topology-only form passes both.)
+
+- **Per-vertex customdata on the new verts (§5.2.1).** The failure modes this
+  axis has to discriminate are three, and a careless fixture collapses them:
+  a correct **blend**, a **default**-initialised block, and a plain **copy** of
+  the beveled corner's block (which is the mint baseline, §5.2.1 step 1, and so
+  the single most likely wrong answer). Two fixture requirements follow, and both
+  are load-bearing:
+
+  1. **The beveled corner must carry a non-default value.** On a fixture where
+     `cd(v)` happens to *be* the layer default, "default" and "copy the corner"
+     are the same answer and the arm cannot tell a defaulting implementation from
+     a copying one — and at small `offset` the blend is *close* to both.
+  2. **The far endpoints must carry values distinct from `v`'s and from each
+     other.** With one shared far value the three ring verts get one shared
+     blend, and a wrong donor *pairing* (say, blending against the wrong incident
+     edge) is invisible. With `v`'s value repeated on a far endpoint, the
+     corresponding `t_i` is unobservable.
+
+  A distinct per-vertex value per cube vertex satisfies both. Then:
+
+  - **The closed-form arm (§5.2.2).** Bevel a decorated cube corner at
+    `offset_type = OFFSET`, and assert each ring vert reads
+    `(1 − t)·cd(v) + t·cd(far)` with `t = offset / |far − v|`. This is the arm
+    that fails on *both* the default and the copy implementations.
+  - **The realised-fraction contrast — the arm that makes the closed form
+    mean something.** The weight is read off the **final position** (§5.2.1
+    property 1), not off the parameter, and only a *contrast* can see the
+    difference. Bevel **two adjacent corners** of the same decorated cube at an
+    `offset` large enough to collide (`1.5` on the unit-half cube), once with
+    `clamp_overlap = false` and once with `true`, and assert the ring verts'
+    blends come out at the **realised** `t` in each run (`0.75` clamped off,
+    `0.5` clamped on) — hence that the two runs *disagree*. An implementation
+    that plumbs the requested `offset / |far − v|` into the customdata path
+    passes the closed-form arm and fails this one. The same shape re-run under
+    `offset_type = PERCENT` catches the mirror-image bug (a customdata path that
+    hard-codes the `OFFSET` measurement).
+  - **The non-uniform-edge arm.** On a **cuboid** whose three edges at the
+    beveled corner have *different* lengths, one `offset` yields three
+    *different* `t_i`. An implementation that computes one slide fraction per
+    corner rather than per edge lands all three ring verts at the same blend and
+    fails here, while passing on a cube (where the three `t_i` coincide).
+  - **The edge-bevel donor arm (§5.2.3).** Edge-bevel one cube edge and assert
+    the strip verts blend along their **legs**. An implementation that blends
+    along the *beveled* edge instead produces perfectly-shaped geometry with
+    every value wrong — and, on a symmetric fixture, values that are still
+    plausible. Pin the pairing explicitly.
+  - **The whole-block arm.** Decorate the same fixture with a *second*
+    per-vertex layer of a different type — an integer layer is the interesting
+    one, since it blends and then **rounds** (§5.2.2). An implementation that
+    special-cases the float layers, or that copies rather than blends the
+    integer one, is caught only here.
+
+  **Every arm above lives on a donor *boundary edge*, and so none of them
+  discriminates the weight scheme.** This is the plan's most important caveat and
+  the easiest thing to miss. All three single-segment classes of new vertex — ring
+  verts, strip verts, clamped ring verts — land **on an original edge of their
+  donor**, where §5.2.1 property (2) collapses the blend to two donors and the
+  result is `(1 − t)·cd(v) + t·cd(far)`. Mean-value coordinates, triangle-fan
+  barycentric coordinates and bilinear quad coordinates **all agree there**. A
+  fan-barycentric implementation therefore passes the entire plan above. Two more
+  arms are needed, and they are the ones that matter most:
+
+  - **The interior-blend arm — the *only* one that pins the weight scheme
+    (§5.2.4, [`../BMESH.md`](../BMESH.md) §10.1.2).** Bevel a decorated cube
+    corner at **`segments = 2`** and assert the three **profile verts**
+    (`(i, 0, 1)`). Each is an *interior* point of a **quad** donor — the
+    pre-bevel original face it lies in — and the three weight schemes give three
+    different answers there. Compute the expectation with an independent
+    implementation of §10.1: axis-dominant projection of the donor's normal
+    (§10.1.1), mean-value weights over the donor's **pre-bevel** four corners
+    (§10.1.2) — the beveled corner `v` among them, at `v`'s original position —
+    evaluated at the profile vert's final position. Then assert two negatives, both
+    of which a plausible-looking implementation hits:
+    - the value is **not** `cd(v)` — the answer a rebuild-in-place donor produces
+      (§5.2.1 fact (a)) and the answer a per-face-collapsed donor list produces
+      (fact (b)). Both wrong paths converge on this one value, so a single
+      inequality catches both.
+    - the value is **not** the triangle-fan barycentric blend at the same point —
+      the answer a "generalised barycentric, close enough" implementation produces.
+
+    This arm is *cheap* (one extra bevel at `segments = 2`) and it is the arm that
+    separates a correct implementation from three distinct plausible wrong ones. It
+    is worth landing as a model-vs-oracle property pin **and** as a cross-backend
+    A/B compare.
+
+    > **The decorating values must be NON-AFFINE on the donor quad, or the arm is
+    > vacuous — and the obvious fixture is not.** Mean-value and fan-barycentric
+    > coordinates both have **linear precision**: they reproduce any affine function
+    > of position *exactly*. So on a donor whose four corner values happen to be an
+    > affine function of the corner *positions*, the two schemes agree to the last
+    > bit, however far inside the sample point lies, and the "not fan-barycentric"
+    > assertion cannot fire.
+    >
+    > **How to test for "affine" — and the shortcut that only works on
+    > parallelograms.** The general criterion is the honest one: *fit* an affine
+    > function `a·x + b·y + c·z + d` to any **three** of the donor's corner
+    > positions/values (three non-collinear corners determine it uniquely on their
+    > plane) and check whether it reproduces the **fourth** corner's value. If it
+    > does, the decoration is affine on that donor and the arm is vacuous. The
+    > familiar **alternating sum** `v0 − v1 + v2 − v3 = 0` (corners in cyclic order)
+    > is the *same* criterion **only when the donor is a parallelogram** — a square,
+    > a rectangle, an axis-aligned cube face — because there the fourth corner's
+    > position is exactly `p0 − p1 + p2` and the affine fit's prediction reduces to
+    > `v0 − v1 + v2`. Use the alternating sum on a cube; use the three-corner fit on
+    > anything else (a cuboid face is still a rectangle, but a sheared or non-planar
+    > donor is not, and the shortcut silently mis-classifies it). On a parallelogram
+    > donor the bilinear residual is then the *only* thing the schemes disagree
+    > about.
+    >
+    > This is not a hypothetical. The natural decoration — a value that increases
+    > with the vertex index, `cd(v_i) = (i + 1)/100` — zeroes the alternating sum on
+    > **two of the three** donor quads at a cube corner, by accident of the cube's
+    > vertex numbering. Two-thirds of the arm silently says nothing. Choose the eight
+    > values so that all three donors have a non-zero alternating sum (still all
+    > distinct, and `cd(v)` still non-default, per the two requirements above), and
+    > **assert the non-zero alternating sum in the test** so the guard cannot rot
+    > back into a vacuous fixture.
+  - **The idempotence arm (§5.2.1 property 3).** Assert that the beveled cube's
+    **untouched** vertices keep their per-vertex blocks *exactly*. Every one of them
+    is a corner of a rebuilt original face and is therefore **re-blended** — the
+    only thing that keeps its value is the on-corner short-circuit of
+    [`../BMESH.md`](../BMESH.md) §10.1.3. An implementation that omits the
+    short-circuit and lets the smooth mean-value formula run at a corner perturbs
+    every untouched vertex by a small amount, and **nothing else in the suite
+    notices**. Use a **float** layer for this: an integer layer rounds the drift
+    away and the arm goes silent.
+
+  - **What not to pin.** At `segments ≥ 2`, the patch-interior / apex verts are
+    order-dependent (§5.2.4). Assert the boundverts and the profile verts; leave
+    the apex to a hull / candidate-set check.
 
 - **`material` index on the new bevel faces (§6.6).** The thing to pin is **the
   two stages**, not "the slot". A suite that only ever inspects the material slot

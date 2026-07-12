@@ -1652,9 +1652,20 @@ operators therefore expose interpolation points:
 - **Vertex/edge separate** — each duplicate copies its source element's
   attributes verbatim.
 
-A useful convention is a per-attribute *interpolation policy* (e.g. linear
-blend, nearest-source, copy-first, or no-interpolation), chosen to match the
-attribute's meaning (linear for continuous floats, nearest for indices/ids).
+A useful convention is a per-attribute *interpolation policy*, keyed on the
+attribute's **type** rather than on the operator or on how numeric its values
+look. The policy set is small and is **not** a spectrum from "blend" to "copy":
+weighted-sum for the continuous float family; float-accumulate-then-round for the
+32-bit integer family; disjunction for booleans; and *no interpolation at all* for
+the rest, which the blend leaves untouched (so they keep whatever the creation
+step put there — the defaults, or the example's value under a create-from-example
+mint). [`BMESH.md`](BMESH.md) §10.1.4 enumerates them, and is the normative
+statement.
+
+> **Retraction.** This paragraph previously recommended a **nearest-source**
+> policy for indices / ids. There is no such policy: an id-like layer either
+> blends numerically (the 32-bit integer family) or is not written at all. See the
+> retraction in [`BMESH.md`](BMESH.md) §10.1.4.
 
 ---
 

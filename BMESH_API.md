@@ -751,6 +751,18 @@ fn BM_elem_flag_set(elem: Elem, flag: HFlag, value: bool);
 fn BM_elem_flag_merge(a: Elem, b: Elem);   // OR flags across two elements
 ```
 
+The individual header-flag identifiers are named here so that other guides may
+use them as conceptual anchors:
+
+| Anchor | Domain(s) | Meaning |
+|---|---|---|
+| `BM_ELEM_SELECT` | vert, edge, face | Selected. Domain-consistent (below), and the one flag **not** carried by a create-from-example copy ([`BMESH.md`](BMESH.md) §13). |
+| `BM_ELEM_HIDDEN` | vert, edge, face | Hidden from the editor. |
+| `BM_ELEM_SEAM` | edge | The edge is a UV-unwrap **seam**. Purely a marker: nothing in the kernel reads it except operators that explicitly delimit or propagate on it. |
+| `BM_ELEM_SMOOTH` | edge, face | **Positive-presence for smooth.** An edge is "**sharp**" precisely when this flag is *cleared*; there is no separate sharp bit. On a face it selects smooth vs. flat shading. |
+| `BM_ELEM_TAG` | vert, edge, face | A general-purpose, operator-local **work marker**. Not persistent across operations, and freely reused — which is exactly why an operator that keys a terminal sweep or an output harvest on it must control the tag state of everything it mints ([`BMESH.md`](BMESH.md) §13). |
+| `BM_ELEM_INTERNAL_TAG` | all | Reserved for kernel-internal bookkeeping; an operator should not rely on its value across a call. |
+
 Selection is more than the `Select` bit: it is a domain-consistent model with an
 ordered history identifying the *active* element.
 
@@ -833,7 +845,13 @@ fn elem_set_float3(elem: Elem, offset: usize, value: Vec3);
 /// element's customdata into the destination — no interpolation, no blending.
 /// For a face it carries the per-face layers, `mat_nr`, the stored normal, and
 /// the non-select header flags; for a loop it carries the per-corner (per-loop)
-/// layers and the non-select header flags. It does **not** touch a face's
+/// layers and the non-select header flags; for a vertex, the per-vertex layers,
+/// the stored normal, and the non-select header flags; for an edge, the per-edge
+/// layers and the non-select header flags. **"Non-select header flags" includes
+/// the general-purpose tag bit** — the destination keeps only its own selection
+/// state and inherits every other flag, so an operator that both tags its working
+/// set and creates elements from tagged examples must clear the tag on each
+/// created element (`BMESH.md` §13). It does **not** touch a face's
 /// loops: copying face attributes with this hook leaves the destination face's
 /// per-corner loop data untouched (still default, if the face was just created).
 fn BM_elem_attrs_copy(src_mesh: &Mesh, dst_mesh: &mut Mesh, src: Elem, dst: Elem);
@@ -905,9 +923,17 @@ fn BM_face_interp_multires(mesh: &mut Mesh, dst_face: Face, src_face: Face);
 [`MESH_COMPARISON.md`](MESH_COMPARISON.md)), the compatibility layer must fire
 the equivalent interpolation at the *same* creation sites: a new
 vertex from `BM_edge_split` interpolates from the edge's endpoints; a new loop
-from a face split copies/blends from the adjacent loops in the face cycle;
-integer "id" layers (e.g. material index) must use nearest/copy rather than a
-numeric blend.
+from a face split copies/blends from the adjacent loops in the face cycle. And it
+must apply the **per-layer-type** policy at each of those sites: the policy is a
+property of the layer's *type*, not of whether its values look numeric, and it is
+enumerated in [`BMESH.md`](BMESH.md) §10.1.4. (An earlier revision of this note
+said that integer "id" layers must use nearest/copy rather than a numeric blend.
+That was **wrong** and is retracted: the 32-bit integer property layer genuinely
+blends — a float-accumulated weighted sum, rounded half away from zero — while the
+8-bit and vector integer layers are not interpolated at all. There is no
+nearest-source policy in BMesh's taxonomy. Note also that `mat_nr` is *not* a
+customdata layer at all: it is a header field carried by the create-from-example
+copy, not by any blend.)
 
 Not every "inherit from a neighbour" site is an *interpolation*, though, and
 conflating the two is a parity trap. When an operator creates a whole new face

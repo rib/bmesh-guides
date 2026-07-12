@@ -803,36 +803,65 @@ under either description. The "all from the tagged face, near=moved /
 far=original" framing is the one that stays correct when the layer is *not*
 a fractional blend.
 
-#### The math-vs-non-math branch
+#### The gradient-vs-uniform branch
 
 The "near = moved, far = original" split only produces *distinct* near and
-far values for layers that interpolate by **fractional blend** — the math
-layers (UV, color, the float family; see [`../BMESH.md`](../BMESH.md)
-§10.1.4 for the per-layer policy taxonomy). For those, the §7 rebake moves
-the near corner's value off its original, so near ≠ far and the wall
+far values when the §7 rebake actually **moves the value**. For the
+continuous float family (UV, color, generic floats; see
+[`../BMESH.md`](../BMESH.md) §10.1.4 for the per-layer policy taxonomy) it
+generally does: the near corner's weighted sum over the pre-inset polygon's
+corners lands strictly between the source values, so near ≠ far and the wall
 carries a genuine gradient.
 
-For **non-math** layers — the integer family, blended by a *nearest /
-winner-take-one* policy rather than a fractional mix — the §7 rebake is a
-no-op on any corner whose mean-value resample stays within a region of
-equal source values (which, for a per-face-uniform integer, is the whole
-face). The moved (live) corner value therefore *equals* the original
-(snapshot) corner value. Near and far then read the **same** integer, so
-the wall comes out **uniform with the tagged face's value** — there is no
-gradient to carry because a nearest policy cannot produce an intermediate.
+> **Retraction — and the conclusion survives the corrected reason.** An
+> earlier revision of this section derived the uniform result below from
+> "the integer family, blended by a *nearest / winner-take-one* policy …
+> a nearest policy cannot produce an intermediate." That reason is **false**:
+> there is no nearest policy in BMesh. The 32-bit integer property layer
+> *does* blend — a float-accumulated weighted sum, rounded half away from
+> zero (`../BMESH.md` §10.1.4) — and it *can* produce an intermediate value
+> when its sources disagree. The result below is unchanged, but it rests on
+> a different and narrower fact: **agreement of the sources**, not the
+> policy.
+
+The uniform wall follows from an **identity**, and identities hold for the
+blending layer types too. When every corner of the donor polygon carries the
+**same** value `V` — which is exactly the case for a *per-face-uniform*
+layer, whatever its type — the blend is forced to reproduce `V`, because the
+weights sum to one:
+
+- a float layer: `Σ wᵢ · V = V · Σ wᵢ = V`;
+- a 32-bit integer layer: the same sum, `= V` exactly, and `round(V) = V`;
+- a boolean layer: `V` is either `false` at every source (so the disjunction
+  is `false`) or `true` at every source (so any positive weight makes it
+  `true`) — `V` again.
+
+So on a per-face-uniform layer the §7 rebake is a **no-op**: the moved (live)
+corner value equals the original (snapshot) corner value. Near and far then
+read the **same** value, and the wall comes out **uniform with the tagged
+face's value**. What kills the gradient is that there is nothing to
+interpolate *between*, not that some policy declines to interpolate. Note the
+corollary an implementor should not miss: a 32-bit integer layer that is
+*not* per-face-uniform — different values at different corners of the tagged
+face — **will** produce a gradient wall, with intermediate rounded values,
+exactly as a UV does. The uniformity is a property of the fixture, not of the
+type.
 
 Stated as a single rule that predicts both: *every wall loop takes its
 inset-face source loop — located by the §6.2 radial hop, near loops from
 their own near source and far loops from the other end's near source — at the
 relevant snapshot in time: near loops the post-move (rebaked) value, far
-loops the pre-move (snapshot) value. For a math layer the two snapshots
-differ and the wall is a near→far gradient; for a non-math layer they are
-identical and the wall is uniform with the tagged value.*
+loops the pre-move (snapshot) value. When the layer's values vary across the
+donor's corners the two snapshots differ and the wall is a near→far gradient;
+when they agree (the per-face-uniform case) the two snapshots are identical
+and the wall is uniform with the tagged value.*
 
 #### Worked example — a per-face-uniform integer layer
 
-Take a single non-math `Int32` loop layer where the tagged face's four
-loops all hold `10` and the untagged neighbour holds `0`. Tracing one wall:
+Take a single `Int32` loop layer — interpolable (it blends and rounds,
+[`../BMESH.md`](../BMESH.md) §10.1.4) but not a *math* layer in §6.3's sense —
+where the tagged face's four loops all hold `10` and the untagged neighbour
+holds `0`. Tracing one wall:
 
 Using the §6.1 wall-corner names (`v1_new`/`v2_new` on the tagged edge,
 `v1_old`/`v2_old` on the old edge — note `e_new` is drawn on the *bottom*
@@ -866,10 +895,14 @@ math layer makes visible (the gradient case immediately below). The untagged
 `0` never reaches the wall.
 
 A transparency rule that copied the far loops from the *untagged* face
-would instead give `[0, 0, 10, 10]` — the gradient that is correct for a
-continuous math layer but **wrong** for a nearest-policy integer, which has
-no intermediate value to interpolate to. This is the divergence the
-math-vs-non-math branch exists to prevent.
+would instead give `[0, 0, 10, 10]` — a gradient that is **wrong** here, and
+notice *why* it is wrong: not because integers "cannot hold an intermediate"
+(a 32-bit integer layer blends and rounds like any other, and would happily
+produce a `5`), but because the untagged neighbour's `0` is **not a source of
+this wall at all**. The wall reads only the tagged face's corners, and those
+all hold `10`. This is the divergence the gradient-vs-uniform branch exists to
+prevent, and it would be equally wrong on a UV layer that happened to be
+discontinuous across the seam.
 
 ### 6.3 Loop customdata merge at corners (`use_interpolate`)
 
@@ -881,13 +914,20 @@ may produce *diverged* values at the shared corner — the two inset faces
 rebaked that shared corner independently in §7, so two slightly different
 UV coordinates can land at what used to be one vertex.
 
-Because this divergence is between two *fractionally rebaked* values, it
-only arises on math layers — which is exactly why the merge is gated on a
-math layer existing (the same math-vs-non-math distinction as §6.2). A
-nearest-policy integer layer cannot diverge this way: both inset faces
-rebake the shared corner to the same per-face integer, so there is nothing
-to merge, and running the merge on such a layer would instead *force* one
-corner's integer onto the other and clobber it.
+The merge is gated on the mesh having a **math layer** — and "math layer" here
+is a *different* predicate from "layer whose type defines an interpolation"
+([`../BMESH.md`](../BMESH.md) §10.1.4). A math layer is one whose type supports
+the *arithmetic* the merge itself needs — pairwise add and scalar multiply, so
+two corner values can be averaged. The float family (UVs, colours) qualifies;
+the integer and boolean layers do **not**, even though they *are* interpolable
+by the resample of §7. So the merge simply never runs on them.
+
+That gate is well matched to the need. The divergence the merge repairs arises
+between two *fractionally rebaked* values, and on a per-face-uniform layer of
+any type there is nothing to diverge: both inset faces rebake the shared corner
+to the same value (§6.2's identity argument). Running an averaging merge on such
+a layer would at best be a no-op and at worst *force* one corner's value onto
+the other and clobber it.
 
 The merge step (only run if `use_interpolate` and any loop layer is marked
 as having math) addresses this. It is driven by **two invocations per wall
@@ -2058,12 +2098,13 @@ two wall edges reversed because individual inset's inset-side edge is the
   moved→post-rebake / stayed-put→pre-offset split as §6.2: the inset face's
   corners are the ones that slide inward, so it is the inset-side wall loops
   that ride on the rebaked values, while the original-edge wall loops keep the
-  pre-offset snapshot. On a math layer this produces a genuine gradient across
-  the wall — between the inset face's moved corner value and its original
-  corner value — never involving the neighbour. On a non-math
-  (nearest-policy) layer the rebake is a no-op on a per-face uniform value, so
-  both sides read the same value and the wall is uniform (the §6.2
-  math-vs-non-math reasoning applies unchanged).
+  pre-offset snapshot. When the layer's values *vary* across the source face's
+  corners this produces a genuine gradient across the wall — between the inset
+  face's moved corner value and its original corner value — never involving the
+  neighbour. When they are **per-face uniform** the rebake is a no-op (§6.2's
+  identity argument: a blend over sources that all agree reproduces the agreed
+  value, for every interpolable layer type), so both sides read the same value
+  and the wall is uniform.
 
 An implementer reworking the wall copy can do it deterministically from the
 table above: for each source-face edge, copy the start-corner source loop
