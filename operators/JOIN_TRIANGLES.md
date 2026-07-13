@@ -17,8 +17,11 @@ triangle, the one that produces the better-shaped quad wins.
 
 The merge primitive itself is the **Join-Face-Kill-Edge (JFKE)** Euler
 operator ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) —
-the same primitive the dissolve family stands on
-([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4) — applied pairwise to the two
+the same *pairwise* primitive dissolve-edges and dissolve-limit stand on
+([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §3.1,
+[`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5); dissolve-faces' many-input join
+is a different primitive entirely
+([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §9.1) — applied pairwise to the two
 triangles flanking the chosen edge. Removing the shared edge fuses the two
 triangles into one quad; the quad's four corners are the two triangles' four
 distinct corners.

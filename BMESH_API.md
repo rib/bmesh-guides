@@ -372,16 +372,37 @@ fn BM_vert_collapse_faces(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert, t: f32,
 fn BM_edge_rotate(mesh: &mut Mesh, e: Edge, counter_clockwise: bool,
                   checks: RotateFlags) -> Option<Edge>;
 
-/// Merge a connected set of faces sharing edges into one. `delete` frees the
-/// removed geometry. Returns the surviving face plus, if any, a face that
-/// could not be merged because doing so would duplicate the result.
+/// Merge a connected set of faces sharing edges into one. Returns the surviving
+/// face; the double-report out-param is **optional**, and whether the caller
+/// asks for it *changes what the call does*.
+///
+/// Double report: if the constructed union duplicates a pre-existing face's
+/// corner cycle, the primitive **forks** on `r_double`. Passed `None`, it
+/// resolves the duplicate itself — the fresh union is killed and the
+/// pre-existing face is adopted (and reused, which also suppresses the
+/// per-corner attribute transfer onto it). Passed `Some(&mut _)`, both faces
+/// stay alive and the duplicate is reported back for the caller to resolve.
+/// See [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.2.
 ///
 /// Survivor identity: the merged face is freshly created and seeded with the
 /// per-face customdata of `faces[0]` (the first entry of the array). The
 /// other input faces contribute no per-face customdata. A port must take
 /// `faces[0]` as the customdata source so the winner is reproducible.
-fn BM_faces_join(mesh: &mut Mesh, faces: &[Face], delete: bool)
-    -> (Option<Face>, Option<Face> /* unmergeable double, if any */);
+///
+/// `delete` does **not** mean "delete the input faces" — it selects which
+/// elements the call removes, and the two modes remove disjoint kinds of thing.
+/// With `delete = true` (what every in-tree caller passes) the call kills the
+/// region's *collected interior edges and buried vertices*, and the input faces
+/// die only as **collateral** of those kills — so an input face incident to
+/// none of them **survives**, overlapped by the merge result. With
+/// `delete = false` the call kills every input face **by name** and leaves the
+/// interior edges and buried vertices behind as wire edges and **wire verts** (a
+/// buried vert keeps its whole disk, so it is not left *loose*). The full rule,
+/// both kill-sets and the survivor case are in
+/// [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.1.2–§4.1.6.
+fn BM_faces_join(mesh: &mut Mesh, faces: &[Face], delete: bool,
+                 r_double: Option<&mut Option<Face>> /* see the fork above */)
+    -> Option<Face>;
 /// Pair form: merges the two faces flanking a shared edge, given the edge's
 /// two radial loops. The merged face inherits `l_a`'s face's per-face
 /// customdata (`l_a` is passed as `faces[0]` internally), so the survivor's

@@ -149,12 +149,19 @@ its Euler-operator core:
    **dissolve-faces** operation: take a set of faces and merge each
    topologically-connected (manifoldly-connected) subset into a
    single face. Covers the region walker that partitions the input
-   via shared edges of radial cycle 2 with both flanking faces in
-   the input set, the many-input `BM_faces_join` primitive (with its
-   self-intersecting-perimeter failure mode and double-face
-   detection), the post-merge cleanup via `delete` with
-   `DEL_FACES` context, and the `use_verts` post-pass — a *simpler*
-   form of dissolve-edges' post-pass with no chain-walk, no
+   via edges with **exactly two input faces on the radial** (whatever
+   the radial's total length), and the many-input `BM_faces_join`
+   primitive — whose headline contract is that it **never deletes an
+   input face directly**: it constructs the union face over the
+   region's *boundary*, then kills a collected set of interior edges
+   and buried vertices, and the input faces die only as **collateral**
+   of those kills. A region face incident to neither **survives**, with
+   the union laid over the top of it. The `delete` sub-operator with
+   `DEL_FACES` context appears only in the post-merge cleanup, and only
+   to mop up those survivors. Also covers the two deletion channels and
+   why they partition, the double-face detection, the
+   boundary-cannot-chain failure mode, and the `use_verts` post-pass —
+   a *simpler* form of dissolve-edges' post-pass with no chain-walk, no
    T-junction filter, and no angle gate, driven purely by the
    pre-merge "was this vert already an edge-pair?" snapshot.
 

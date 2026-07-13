@@ -2503,13 +2503,20 @@ merge it is built on, because it is **not** the Euler operator of §8.4 and the
 difference is observable.
 
 The composed face join takes **`n ≥ 2` faces forming an edge-connected region**
-and replaces them with a single face. It does **not** chain JFKE calls. It
-**constructs** the union as a *new* face over the region's boundary edges, then
-kills every input face:
+and lays a single face over their union. It does **not** chain JFKE calls. It
+**constructs** the union as a *new* face over the region's boundary edges, and
+then — in its default, deleting mode — removes the inputs by **cascade**, not
+by killing them directly. (The primitive also has a *non-deleting* mode, which
+inverts exactly that property: it kills the input faces by name and leaves the
+interior edges and buried verts behind as wire edges and **wire verts** — a
+buried vert keeps its whole disk, so it is not left *loose* (§6.2). Nothing in
+the dissolve family uses it; see
+[`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.1.6.)
 
 ```rust
-/// Merge an edge-connected region of faces into one. The union is a NEW face;
-/// every input face is killed. Returns the union.
+/// Merge an edge-connected region of faces into one. The union is a NEW face.
+/// The inputs are removed as COLLATERAL of killing the region's interior edges
+/// and buried verts — see the postcondition below. Returns the union.
 fn faces_join(mesh: &mut Mesh, region: &[FaceRef]) -> Option<FaceRef> {
     // 1. The union's boundary: every edge used by exactly one loop of the region
     //    (edges interior to the region — used by two — are dropped).
@@ -2522,17 +2529,43 @@ fn faces_join(mesh: &mut Mesh, region: &[FaceRef]) -> Option<FaceRef> {
     //    face, not any radial entry.
     let union = create_face(mesh, &boundary, /* attrs from */ region[0])?;
 
-    // 3. Kill the inputs. Their loops merely LEAVE their radial cycles (§6.5's
-    //    removal rule); none is an entry any more, so nothing rotates.
-    for &f in region {
-        kill_face(mesh, f);
-    }
-    // Interior edges are now loop-free; whether they are also killed is a caller
-    // flag ("kill_edge"). An interior edge with faces OUTSIDE the region survives
-    // regardless — it keeps those faces' loops.
+    // 3. CASCADE. Two collected sets, and they PARTITION the dying edges:
+    //
+    //    - `interior_edges_to_kill`: the region's interior edges that are
+    //      genuinely manifold (no face outside the region uses them) AND have
+    //      no buried endpoint. An interior edge used from OUTSIDE is left
+    //      completely alone; an interior edge with a BURIED endpoint is
+    //      deliberately EXCLUDED here — it dies inside that vert's disk in the
+    //      next line, and collecting it as well would be a double kill.
+    //    - `region_enclosed_verts`: the verts buried entirely inside the
+    //      region. Killing one takes its whole disk with it, and every edge of
+    //      that disk is (necessarily) one of the genuinely-manifold interior
+    //      edges the previous set excluded.
+    //
+    //    Each kill drags the faces above it down with it: THAT is what removes
+    //    the input faces. Nothing here kills a face by name.
+    for e in interior_edges_to_kill(mesh, region) { kill_edge(mesh, e); }
+    for v in region_enclosed_verts(mesh, region)  { kill_vert(mesh, v); }
+
     Some(union)
 }
 ```
+
+**Postcondition — read this before implementing.** An input face is removed
+**iff it was incident to one of those killed edges or verts.** A region face
+whose only interior edge is one of the left-alone kind, and which has no buried
+vert, is **not removed**: it stays in the mesh with the union face lying over
+the top of it. This is not a corner case to be tidied away — it is the
+primitive's contract, and it is observable. The full rule (including why a
+buried vert is killed *instead of* its edges, never as well as — the exclusion
+the two collected sets above encode) is derived in
+[`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.1.3, and the
+survivor behaviour is worked in §4.1.4 there.
+
+A caller that wants the tidy "n in, 1 out" mesh must delete such survivors
+*itself*, after the join — which is exactly what the dissolve-faces operator's
+cleanup pass does ([`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md)
+§5). Do not push that cleanup down into the join.
 
 Three properties follow **mechanically** from §6.5's entry-motion discriminant,
 and all three are load-bearing:
@@ -2550,9 +2583,11 @@ and all three are load-bearing:
   **forward** (§6.5's removal rule) and lands somewhere the reference never was.
   Mint once.
 - **Edges interior to the region are never seated at all** — the union has no
-  loop on them. If such an edge survives (because faces outside the region use
-  it), it simply loses the region's loops, and §6.5's removal rule says the
-  survivors keep their order.
+  loop on them. An interior edge used from outside the region survives the join;
+  it loses the region's loops only as and when the region faces carrying them are
+  themselves removed by the cascade, and §6.5's removal rule says the remaining
+  loops keep their order. (If a region face on such an edge is *not* removed —
+  the postcondition above — then its loop stays on that edge too.)
 
 The **pairwise** case (`n = 2`) is this same operator with a two-face region; it
 is *not* JFKE. Callers wanting the reference's radial entries must not substitute
@@ -2615,16 +2650,15 @@ attributes. An equivalent implementation must make the same per-case
 accept/decline decision and produce a merged face with the same boundary
 (equivalence judged per [`MESH_COMPARISON.md`](MESH_COMPARISON.md)).
 
-**Join faces.** Merge a connected set of faces that share edges into one. The
-robust method is a single **boundary walk**: identify the set's outer
-boundary (every edge used by exactly one face *of the set*), then walk that
-boundary in order to assemble the merged face's loop cycle, removing each
-interior shared edge with JFKE as you go. A naive sequence of pairwise JFKE
-calls works only when the union is simply connected and each step shares exactly
-one edge with the accumulating face; the boundary-walk form also handles unions
-that are multiply connected or whose pairwise joins would transiently share more
-than one edge. The merged face inherits the seed face's data; interior edges and
-their loops are freed.
+**Join faces.** See the **composed face join** above — it *is* this operation,
+and its shape is not negotiable: identify the region's outer boundary (every
+edge used by exactly one face *of the set*), **construct** one fresh face over
+that boundary, and then cascade-kill the collected interior edges and buried
+verts. A sequence of pairwise JFKE calls is **not** an equivalent
+implementation: JFKE consumes both faces on every edge it is applied to, which
+is wrong for an interior edge that a face outside the region also uses, and it
+re-seats each surviving perimeter edge's radial entry once per step instead of
+once in total (§6.5). The merged face inherits `region[0]`'s data.
 
 **Region extrude.** Duplicate the boundary vertices and edges of a selected
 face region, re-anchor the selected faces to the duplicates, and build a "wall"

@@ -1353,7 +1353,10 @@ algorithmic complexity:
   merges each island into a single face via `BM_faces_join` (the
   many-input form). The walk is a distinct algorithm (`BMW_ISLAND_MANIFOLD`).
   Post-pass: `use_verts` (without the angle gate or the chain logic).
-  Reuses the GC infrastructure.
+  Does **not** reuse the GC infrastructure: the many-input merge collects
+  and kills the region's interior edges and buried verts itself, and the
+  input faces die as collateral of those kills
+  ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.2 + §5).
 
 The `use_verts` post-pass is conceptually shared between
 dissolve-edges and dissolve-faces: in both, it's "after the merges,

@@ -1604,8 +1604,9 @@ Cases worth calling out because they're easy to get wrong:
 
 - **An input vert whose fan walk closes early because of a
   customdata-only "doubled face".** The join **reports the unmergeable
-  coincident face back to its caller** as a second return value (see
-  `BM_faces_join`'s signature in [`../BMESH_API.md`](../BMESH_API.md) §5)
+  coincident face back to its caller** through the optional
+  double out-parameter (see `BM_faces_join`'s signature in
+  [`../BMESH_API.md`](../BMESH_API.md) §5, and the fork it documents)
   and leaves that duplicate in place while killing the joined face; the
   operator's flag-based cleanup keeps the duplicate live. In the
   unlikely event this triggers, the
@@ -1815,7 +1816,14 @@ The Euler-operator inventory the algorithm conceptually uses (per
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8):
 
 - **JFKE** (`BM_faces_join_pair`) — for the per-edge fan merge in phase
-  3 and inside `BM_faces_join` itself.
+  3, and for that only. It is **not** the primitive the many-input
+  `BM_faces_join` is built from: that form is a *boundary construction*
+  (a fresh union face minted over the region's outer boundary) followed
+  by an edge/vertex-kill **cascade** that takes the source faces as
+  collateral — see [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.2 and
+  §9.1, and [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+  §9 ("Face join"). Nothing in dissolve-verts calls the many-input form;
+  the fan merge is pairwise at every valence (§6.5).
 - **SFME** (`BM_face_split`) — for the n-gon corner diagonal drawn by
   the shared corner-splitting pre-pass routine, which both
   `use_face_split` and `use_boundary_tear` run (§4.1, §5.1).
@@ -2110,9 +2118,18 @@ here:
 - **dissolve-faces** ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md)) — input
   is a face set; the operator walks each selected face's "manifold
   island" of selected neighbours, joins each island into one face via
-  `BM_faces_join` (the **many-input** form), and optionally cascades into
-  vert collapses at the boundary verts. The island walk is a distinct
-  algorithm; the GC-bit cleanup pattern reappears. **Note the donor
+  `BM_faces_join` (the **many-input** form), and — under `use_verts` —
+  runs a post-pass driven by a **mesh-wide pre-merge snapshot** of the
+  edge-pair predicate: every vert that was *not* an edge-pair before the
+  operator started but is one after the merges is collapsed,
+  unconditionally and with no angle gate, chain-walk, or T-junction
+  filter ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §6.1). The island walk
+  is a distinct algorithm, and the **GC-bit cleanup pattern does *not*
+  reappear**: the many-input join collects and kills the region's
+  interior edges and buried verts itself, and the input faces die as
+  collateral of those kills, so there is no GC bit to seed and no
+  wire/isolated sweep to run ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md)
+  §4.1.2, §12). **Note the donor
   consequence:** because the merge is the n-input join, its per-face
   customdata donor is `faces[0]` — the first face of the array the island
   walk hands over — and **not** any edge's radial entry. The entry-reseat

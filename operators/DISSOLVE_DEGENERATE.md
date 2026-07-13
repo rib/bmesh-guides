@@ -891,7 +891,9 @@ intent:
   machinery; adds `use_verts` + `angle_threshold` post-pass.
 - **[dissolve-faces](DISSOLVE_FACES.md)** — input is a face set;
   merge each topologically-connected island into one face. Drops the
-  fan walk; uses the many-input face-join (JFKE-family) primitive.
+  fan walk; uses the many-input face-join primitive — which is *not* a
+  chain of JFKE calls but a boundary construction plus an edge/vertex-kill
+  cascade ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.2, §9.1).
 - **[dissolve-limit](DISSOLVE_LIMIT.md)** — input is a vert + edge
   candidate set; greedily merge co-planar / collinear elements within
   an angle tolerance. First geometry-aware sibling; introduces the

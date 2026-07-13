@@ -12,8 +12,9 @@ and that is entirely determined by the chosen context.
 Delete is a low-glamour but load-bearing operator. It is the cleanup pass that
 several higher-level operators lean on — for example, the
 [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §5 cleanup uses delete with the
-**faces** context to drop the merged-away input faces while leaving their now-on-
-the-merged-perimeter boundary edges and verts intact. So getting the context
+**faces** context to drop the join's leftover faces while leaving their now-on-
+the-merged-perimeter boundary edges and verts intact — *and* to sweep any edge
+those faces were the last user of. So getting the context
 taxonomy and its kill-ordering invariants exactly right matters beyond delete's
 own callers.
 
@@ -957,14 +958,28 @@ the faces are gone, the solely-owned boundary is gone, and the surrounding
 surface now has an open edge where the region used to be. No new face is created;
 no perimeter is unioned; no customdata is interpolated.
 
-The two operators *do* share the **faces**-context cleanup: dissolve-faces, after
-its `BM_faces_join` merge has produced the survivor face, issues a **faces**-
-context delete over the *merged-away* input faces to drop their now-redundant
-headers — but by that point the merge has already re-stitched the surface, so the
-boundary edges/verts the delete would otherwise reach are still used by the
-survivor face and are spared by the §4.2 keep-alive. That is the whole reason
-dissolve-faces can reuse delete for cleanup: the keep-alive rule means the
-merged perimeter survives the cleanup delete untouched.
+The two operators *do* share the **faces**-context cleanup, but the shape of that
+sharing is narrower than it looks and is easy to misremember. Dissolve-faces does
+**not** delete its merged-away input faces: they die as *collateral* of the
+merge's own edge and vertex kills
+([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.2), and no delete is involved. Its
+**faces**-context delete exists solely to mop up the faces the merge's cascade
+**did not reach** — the *survivors* of
+[`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.4 — and on most inputs there are
+none and the delete is never invoked. What makes delete usable for that mop-up is
+this section's keep-alive rule (§4.2), applied **at delete time to whatever faces
+are actually left** — which is not the same as "the survivor's edges are all
+still in use". A survivor's perimeter edges lie on the freshly-minted merged
+face, so §4.2's edge rule spares them and only the redundant face header goes.
+But a survivor's *keep-alive* edges were spared by the merge on the strength of
+faces outside **that region**, and another region of the same dissolve call may
+since have consumed them; such an edge can reach the delete with **no faces at
+all** on it. §4.2's rule then removes it — correctly, and this is the only reason
+dissolve-faces does not strand wire edges. See
+[`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §5.2 for the fixture. The lesson is
+general: **the faces context's keep-alive is evaluated against the live mesh at
+the moment it runs**, never against a caller's stale belief about what needs
+what.
 
 ---
 
