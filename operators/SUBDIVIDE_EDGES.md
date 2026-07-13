@@ -4576,15 +4576,20 @@ Sketched as an operator, the surgery is:
 ```rust
 // The one-edge quad fan at `cuts = N`. `cut_verts[i]` is m_{i+1}
 // (0-based), ordered from `v0` toward `v1`.
+// Both splits are refusal-free: the split's only refusal is its two targets
+// being adjacent corners (RADIAL_EDGE_STRUCTURE.md §8.3), and a cut vert `m`
+// lies strictly inside the v0–v1 run while `v2`/`v3` are corners off that run,
+// so at least one corner (`v0`, `v1`, or a neighbouring cut vert) always sits
+// between them on the working face. The unwraps assert that, not handle it.
 fn fan_one_edge_quad(mesh, face, v0, v1, v2, v3, cut_verts) {
     let n = cut_verts.len();
     for (zero_based, m) in cut_verts.iter().enumerate() {
         let i = zero_based + 1;              // 1-based position along the run
         if 2 * i <= n + 1 {                  // in the v0 half, or ON the midline
-            face_split(mesh, face_containing(m, v3), m, v3);
+            face_split(mesh, face_containing(m, v3), m, v3).expect("m, v3 non-adjacent");
         }
         if 2 * i >= n + 1 {                  // in the v1 half, or ON the midline
-            face_split(mesh, face_containing(m, v2), m, v2);
+            face_split(mesh, face_containing(m, v2), m, v2).expect("m, v2 non-adjacent");
         }
         // The two arms overlap on exactly one index — 2*i == n + 1, the median
         // vert of an odd run — and BOTH fire there. That extra connect is what

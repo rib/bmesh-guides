@@ -553,9 +553,21 @@ fn bisect_plane(mesh: &mut Mesh, params: BisectParams) -> BisectResult {
 
     // 4. Split every straddling tagged face along the new seam edge (§4),
     //    so no face crosses the plane afterward.
+    //    The split's ONLY refusal is topological — its two targets already
+    //    adjacent corners (RADIAL_EDGE_STRUCTURE.md §8.3) — and that cannot
+    //    happen here. Each seam vert was inserted by step 3 strictly INSIDE a
+    //    distinct straddling edge of `f`, so on `f`'s loop cycle each is
+    //    flanked on both sides by original corners of `f`; two of them are
+    //    therefore always separated by at least one such corner. This holds
+    //    even in the dist == 0 coincident case above: the inserted vert is
+    //    coincident with an on-plane endpoint *in space*, but it is still a
+    //    separate corner in the cycle, and the refusal test is topological,
+    //    not geometric. So the split succeeds — it just yields a zero-length
+    //    seam edge. The unwrap asserts the invariant; it is not a failure path.
     for f in tagged_faces(mesh, &params.geom).filter(|f| straddles(f)) {
         let (s0, s1) = the_two_seam_verts_on(f);
-        face_split(mesh, f, s0, s1); // connect-verts across the face interior
+        // connect-verts across the face interior
+        face_split(mesh, f, s0, s1).expect("seam verts are never adjacent corners");
     }
 
     // 5. Clear the selected side(s) (§4.1). NOTE: the clear does NOT re-read the

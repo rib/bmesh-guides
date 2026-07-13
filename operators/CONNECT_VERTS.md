@@ -429,15 +429,29 @@ edges by reusing an existing edge, and both *defer* killing duplicate faces,
 but they reach those outcomes through different primitives. The shared
 discipline is the deferral, not the detection mechanism.
 
-### 6.4 Split failure aborts the face
+### 6.4 Split refusal is an invariant violation, not an expected outcome
 
-If a face-split call fails to produce a new face/edge (a malformed
-input that the kernel rejects), the per-face routine reports failure for
-that face and the operator raises a fatal error. In the BMOP-wrapped flow
-this is treated as an operator-level failure; on well-formed input it does
-not occur, because the legality filter (§5.2) — when enabled — has already
-removed the chords that would fail, and the optimal filter (§5.1) only
-nulls chords that belong to another face.
+The face split has exactly **one** refusal condition, and it is purely
+topological: it declines when its two target corners are already **adjacent**
+on the face ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+§8.3). It has no geometric precondition — it does not measure the chord, does
+not test whether the chord stays inside the polygon, and cannot fail on a
+concave, self-overlapping, or zero-area face. Whatever the chord looks like in
+space, if its endpoints are non-adjacent corners of the working face the split
+succeeds and hands back a new face and a new edge.
+
+Connect-verts never presents an adjacent pair: §4.2's suppression pass drops
+every chord whose endpoints are neighbours in the loop cycle, and §6.1
+re-derives both corners on the *current* working face before each call (a
+chord whose endpoints no longer share a face is skipped, not split). So the
+refusal is **unreachable by construction**, and §9 unwraps it as an internal
+invariant assertion rather than handling it.
+
+An implementation that nevertheless observes a refusal has a bug upstream of
+the split — a chord list that escaped the suppression pass, or a stale working
+face. Treat it as a fatal invariant violation (assert / panic), not as an
+expected per-face error to report and recover from. The filters (§5) exist to
+control *geometric quality*, not to keep the split from failing.
 
 ---
 
@@ -525,9 +539,12 @@ matters only to callers that consume the slot directly.
   not cut, and the concave face is left intact for that pair. With
   `check_degenerate = false` the optimal filter does *not* perform this
   geometric test — it only resolves shared-face ownership — so a chord that
-  exits a concave polygon may still be attempted; on a single-face concave
-  input where the chord exits and re-enters, the split can fail (§6.4).
-  Callers feeding concave geometry should set `check_degenerate`.
+  exits a concave polygon is still cut. The split does **not** fail on it
+  (§6.4: refusal is topological adjacency only, never geometry); it succeeds
+  and yields two sub-faces whose outlines overlap in space. The damage is
+  geometric, not structural — the mesh stays topologically valid, but the
+  result is not what the caller wanted. Callers feeding concave geometry
+  should set `check_degenerate`.
 
 - **Triangle with two or three tagged corners.** Excluded from splitting
   at collection (§3.3). Its existing edges between tagged corners are still
@@ -622,7 +639,16 @@ fn cut_chords(mesh: &mut Mesh, f0: FaceRef, chords: &[(VertRef, VertRef)]) {
         else {
             continue;
         };
-        let (f_new, e_new) = face_split_reusing(mesh, working, l_a, l_b, edge_exists);
+        // The split (§8.3 / its §8.3.1 reuse variant) reports refusal when
+        // `l_a` and `l_b` are already adjacent corners of `working` — its only
+        // refusal condition, and a purely topological one (§6.4). That is
+        // unreachable here by construction: §4.2's suppression pass has
+        // already dropped every adjacent anchor pair from `chords`, so every
+        // surviving chord is a genuine diagonal. Unwrapping asserts that
+        // invariant rather than handling a failure (§6.4).
+        let (f_new, e_new) =
+            face_split_reusing(mesh, working, l_a, l_b, edge_exists)
+                .expect("§4.2 dropped every adjacent anchor pair");
         flag_into_edges_out(mesh, e_new);
         if edge_exists {
             // §6.3 — only the reuse path can create a duplicate sub-face.

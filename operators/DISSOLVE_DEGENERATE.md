@@ -667,6 +667,14 @@ fn dissolve_degenerate(mesh: &mut Mesh, params: DissolveDegenerateParams) {
     }
 }
 
+// Every `face_split` below cuts between `l`'s two *neighbouring* corners.
+// The split (§8.3) refuses when its two targets are already adjacent, which
+// for this chord happens in exactly one shape: a **triangle**, where `l`'s
+// neighbours are joined by the opposite edge. Each call site here has
+// already excluded that — the equal-length branch tests the corner count
+// explicitly, and the two unequal-length branches each run an `edge_split`
+// first, which lifts the face to at least four corners. So the refusal is
+// unreachable by construction and the unwrap is an invariant assertion.
 fn apply_ear_surgery(mesh: &mut Mesh, l: LoopRef, dist: f32,
                      len_prev: f32, len_next: f32) {
     if (len_prev - len_next).abs() <= dist {
@@ -674,27 +682,30 @@ fn apply_ear_surgery(mesh: &mut Mesh, l: LoopRef, dist: f32,
         if face_corner_count(mesh, face_of(l)) == 3 {
             set_collapse_pending(mesh, loop_next_edge(mesh, l));
         } else {
-            let (l_split, _) = face_split(mesh, face_of(l),
+            let (_, e_split) = face_split(mesh, face_of(l),
                                           loop_prev(mesh, l),
-                                          loop_next(mesh, l));
-            set_collapse_pending(mesh, loop_edge(mesh, l_split));
+                                          loop_next(mesh, l))
+                .expect("corner count > 3, so l's neighbours are non-adjacent");
+            set_collapse_pending(mesh, e_split);
         }
     } else if len_prev < len_next {
         // §6.2.2 — incoming edge shorter
         edge_split(mesh, loop_edge(mesh, l), loop_vert(mesh, l),
                    len_prev / len_next);
-        let (l_split, _) = face_split(mesh, face_of(l),
+        let (_, e_split) = face_split(mesh, face_of(l),
                                       loop_prev(mesh, l),
-                                      loop_next(mesh, l));
-        set_collapse_pending(mesh, loop_edge(mesh, l_split));
+                                      loop_next(mesh, l))
+            .expect("the edge_split above left at least four corners");
+        set_collapse_pending(mesh, e_split);
     } else {
         // §6.2.3 — outgoing edge shorter
         edge_split(mesh, loop_prev_edge(mesh, l), loop_vert(mesh, l),
                    len_next / len_prev);
-        let (l_split, _) = face_split(mesh, face_of(l),
+        let (_, e_split) = face_split(mesh, face_of(l),
                                       loop_prev(mesh, l),
-                                      loop_next(mesh, l));
-        set_collapse_pending(mesh, loop_edge(mesh, l_split));
+                                      loop_next(mesh, l))
+            .expect("the edge_split above left at least four corners");
+        set_collapse_pending(mesh, e_split);
     }
 }
 ```

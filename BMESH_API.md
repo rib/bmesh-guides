@@ -212,21 +212,38 @@ present (built by an earlier face that shares it) is reused, not recreated —
 reuse appends a loop to that edge's radial cycle but does **not** change its
 disk position or any vertex's `v.e`.
 
-Consequence for a single vertex `vk` interior to the ring
-(`1 ≤ k ≤ n−1`): its two perimeter edges are the *incoming* edge
-`v(k−1)–vk` and the *outgoing* edge `vk–v(k+1)`. The incoming edge is created
-at sweep step `k`; the outgoing edge at step `k+1`. **The incoming edge is
-therefore created first.** If `vk` had no incident edge before this face was
-built, the incoming edge becomes `vk`'s disk anchor `v.e`, and the
-later-created outgoing edge splices in behind the anchor without displacing it
-(§7). For the ring's seam vertex `v0`, the two perimeter edges are the
-closing edge `v(n−1)–v0` (created first, step 1) and the opening edge
-`v0–v1` (created at step 2), so the closing edge wins the anchor for `v0` by
-the same rule. A port that creates perimeter edges in a different order
-(e.g. a straight `v0–v1, v1–v2, …, v(n−1)–v0` sweep with the closing edge
-*last*) assigns different disk anchors and diverges on every walk-anchored
-survivor choice; reproducing BMesh requires the closing-edge-first order
-above.
+**Consequence for the anchor of a vertex the face introduces.** Suppose `vk`
+had no incident edge before this face was built. Then the *earlier-created*
+of its two perimeter edges on this face becomes its disk anchor `v.e`, and the
+later-created one splices in behind the anchor without displacing it (§7).
+Which one that is depends on **where `vk` sits in the ring**, and there are
+**three** cases, not two:
+
+| Position of `vk` | Its two perimeter edges on this face | Creation steps | Anchor `v.e` |
+|---|---|---|---|
+| **seam, `k = 0`** | closing `v(n−1)–v0`; opening `v0–v1` | 1; 2 | the **closing** edge `v(n−1)–v0` |
+| **middle, `1 ≤ k ≤ n−2`** | incoming `v(k−1)–vk`; outgoing `vk–v(k+1)` | `k+1`; `k+2` | the **incoming** edge `v(k−1)–vk` |
+| **last, `k = n−1`** | incoming `v(n−2)–v(n−1)`; **closing** `v(n−1)–v0` | `n`; **1** | the **closing** edge `v(n−1)–v0` |
+
+The last row is the one that is easy to get wrong, and it is not academic: at
+the ring's *last* vertex the "outgoing" perimeter edge **is** the closing edge,
+created at step 1 — before the whole opening sweep — so the closing edge wins
+there too. **Do not shorten the rule to "the incoming edge wins":** that is
+true only of the middle row. The correct one-sentence form is:
+
+> **The closing edge `v(n−1)–v0` is the anchor at *both* of its endpoints
+> (`v0` and `v(n−1)`); every other vertex the face introduces takes its
+> *incoming* perimeter edge as its anchor.**
+
+A port that creates perimeter edges in a different order (e.g. a straight
+`v0–v1, v1–v2, …, v(n−1)–v0` sweep with the closing edge *last*) assigns
+different disk anchors and diverges on every walk-anchored survivor choice;
+reproducing BMesh requires the closing-edge-first order above.
+
+Note also that the rule is stated for a vertex the face *introduces*. Once an
+edge is killed at `vk`, the anchor re-seats forward onto its disk successor
+(§7), so the anchor of a vertex in a mesh an operator has already been mutating
+must be **read**, not re-derived from build order.
 
 ---
 
@@ -257,10 +274,13 @@ fn bmesh_kernel_join_edge_kill_vert(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
     -> Option<Edge>;
 
 /// SFME — split `f` along a new edge from `l_a.vert` to `l_b.vert`. Returns
-/// the new face and a loop of the new edge on the new face.
+/// the new face and a loop of the new edge on the new face, or None when the
+/// preconditions fail (notably: the two corners are already adjacent on `f`'s
+/// loop cycle, so there is no diagonal to draw) — mesh untouched in that case.
+/// See RADIAL_EDGE_STRUCTURE.md §8.3.
 fn bmesh_kernel_split_face_make_edge(mesh: &mut Mesh, f: Face, l_a: Loop,
                                      l_b: Loop, no_double: bool)
-    -> (Face /* new face */, Loop /* new-edge loop */);
+    -> Option<(Face /* new face */, Loop /* new-edge loop */)>;
 
 /// JFKE — inverse of SFME. Merge `f1` and `f2`, which share `e`, into `f1`;
 /// remove `e`. Returns the surviving face, or None on precondition failure
@@ -332,18 +352,24 @@ fn BM_edge_split_n(mesh: &mut Mesh, e: Edge, cuts: usize)
 
 /// Split `f` with a new edge between the vertices of loops `l_a` and `l_b`
 /// (both of `f`). `template` donates attributes to the new edge; `no_double`
-/// avoids creating an edge that already exists. Returns the new face and
-/// a loop of the new edge. Wraps SFME with attribute handling.
+/// avoids creating an edge that already exists. Wraps SFME with attribute
+/// handling, and **inherits SFME's failure channel**: returns the new face
+/// and a loop of the new edge, or None when the split cannot be made —
+/// notably when `l_a` and `l_b` are already **adjacent** corners of `f`, so
+/// there is no diagonal to draw. On None the mesh is untouched.
+/// Callers that hang a boolean on the split (e.g. the vert-dissolve
+/// collapse's face-joining route, see operators/DISSOLVE_VERTS.md §6.6)
+/// are reading exactly this refusal.
 fn BM_face_split(mesh: &mut Mesh, f: Face, l_a: Loop, l_b: Loop,
                  template: Option<Edge>, no_double: bool)
-    -> (Face /* new face */, Loop /* new-edge loop */);
+    -> Option<(Face /* new face */, Loop /* new-edge loop */)>;
 
 /// Like BM_face_split but the new edge is itself subdivided by inserting
-/// vertices at the given coordinates. Returns the new face and a loop of the
-/// new edge.
+/// vertices at the given coordinates. Same failure channel: None (mesh
+/// untouched) when `l_a` and `l_b` are adjacent corners of `f`.
 fn BM_face_split_n(mesh: &mut Mesh, f: Face, l_a: Loop, l_b: Loop,
                    positions: &[Vec3], template: Option<Edge>)
-    -> (Face /* new face */, Loop /* new-edge loop */);
+    -> Option<(Face /* new face */, Loop /* new-edge loop */)>;
 
 /// Collapse `e_kill` by merging `v_kill` onto its other endpoint. `delete`
 /// frees the killed geometry; `kill_degenerate_faces` removes faces that drop
@@ -456,8 +482,29 @@ fn BM_faces_join_pair(mesh: &mut Mesh, l_a: Loop, l_b: Loop, delete: bool,
 /// is the outer dispatch — it handles the isolated, wire and edge-pair shapes
 /// itself, and routes every *fan* shape (interior **or** boundary — a fan with
 /// boundary spokes still satisfies the manifold-vert predicate, §6) through
-/// `BM_disk_dissolve`, which is the fan-merge schedule proper. Return false if
-/// the configuration is not dissolvable (a genuinely non-manifold vert).
+/// `BM_disk_dissolve`, which is the fan-merge schedule proper.
+///
+/// **The returned bool is NOT "was the vertex removed", and it is NOT "was the
+/// mesh left alone".** It reports only whether the last surgery the schedule
+/// attempted succeeded, and on a **boundary** fan both halves of the intuitive
+/// reading fail:
+/// - It returns **`false` on perfectly manifold input** — a boundary triangle
+///   fan whose reserved spokes fall the wrong way is merged (wholly or partly)
+///   and *then* the schedule's collapse refuses, so the caller gets `false`
+///   over an **already-destroyed** fan. `false` never means "nothing happened".
+/// - It returns **`true` without removing the vertex** — on a boundary fan of
+///   quads the whole fan merges into one face, `v` survives on its perimeter as
+///   a 2-valence corner, and the schedule's final step still succeeds.
+///
+/// A genuinely non-manifold vert (bowtie, radial-≥3 spoke, ≥3 boundary spokes)
+/// is rejected up front and returns `false` with the mesh unchanged — but that
+/// is one of several `false` outcomes, not the meaning of `false`. **Callers who
+/// need to know whether `v` is gone must re-check `v`**, not the boolean. The
+/// full outcome table, indexed by which of the two reserved spokes are boundary
+/// spokes, is
+/// [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.7's `R` rule.
+/// (Interior fans have none of this: there the vert is always removed and the
+/// call always succeeds.)
 ///
 /// These are **not** the same algorithm as the set-input `dissolve_verts`
 /// operator, even on inputs where both apply. They reach the same topology,

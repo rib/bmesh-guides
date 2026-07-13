@@ -1912,13 +1912,24 @@ vertices. This is the operator that adds a face.
 
 ```rust
 /// Splits `face` along a new edge connecting the vertices of loops `l_a` and
-/// `l_b` (both must belong to `face`). Returns (new_face, new_edge).
+/// `l_b` (both must belong to `face`). Returns `Some((new_face, new_edge))`,
+/// or `None` if the preconditions below are not met — in which case the mesh
+/// is left untouched.
 fn split_face_make_edge(mesh: &mut Mesh, face: FaceRef, l_a: LoopRef, l_b: LoopRef)
-    -> (FaceRef, EdgeRef);
+    -> Option<(FaceRef, EdgeRef)>;
 ```
 
 **Preconditions.** `l_a` and `l_b` are distinct loops of `face`, sitting at
-distinct vertices.
+distinct vertices, and **not adjacent on `face`'s loop cycle** — i.e. no
+perimeter edge of `face` already joins them. Adjacent corners have no diagonal
+to draw between them: splitting there would "cut off" a zero-area sliver with
+two coincident sides rather than partition the face. **The operator refuses**
+(returns `None`, mesh untouched) rather than attempting it, and callers must
+handle that — the vertex-collapse-with-faces primitive reaches this refusal on
+real input, and its return value is the refusal's only signal (see
+[`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.6, "the
+face-joining route", and §6.7's boundary-fan rule, where it decides the
+helper's entire return contract).
 
 **Postcondition / invariant.** `+1 E, +1 F`. The original loop cycle is
 partitioned into two cycles by the new edge; the new edge's radial cycle has
@@ -1938,7 +1949,8 @@ winding — the manifold case.
 5. Re-stamp the `face` pointer on every loop now belonging to `f2`, and set the
    two faces' `len` to their new loop counts.
 
-**Returns / identity.** Returns `(new_face, new_edge)`. The input `face` handle
+**Returns / identity.** Returns `Some((new_face, new_edge))` on success, `None`
+on the refusal above (and nothing is mutated in that case). The input `face` handle
 **survives** as one half — the side carrying the boundary from `l_a` to `l_b`;
 `new_face` (= `f2`) is the other half. `new_edge` connects `v_a`–`v_b` and has a
 radial cycle of length 2: loop `l1` belongs to the surviving `face`, loop `l2`
@@ -2005,7 +2017,7 @@ fn split_face_make_edge(
     l_a: LoopRef,
     l_b: LoopRef,
     reuse_existing_edge: bool,   // when true, adopt an edge that already joins v_a–v_b
-) -> (FaceRef, EdgeRef);
+) -> Option<(FaceRef, EdgeRef)>;
 ```
 
 When `reuse_existing_edge` is set, step 1 first looks up whether an edge
@@ -2809,7 +2821,7 @@ fn edge_rotate(mesh: &mut Mesh, e: EdgeRef) -> Option<EdgeRef> {
     // topology with DIFFERENT radial entries — observable at radial >= 3.
     let merged = faces_join(mesh, &[f_a, f_b])?;
     let (la, lb) = (loop_at_vert(mesh, merged, a), loop_at_vert(mesh, merged, b));
-    let (_new_face, new_edge) = split_face_make_edge(mesh, merged, la, lb);
+    let (_new_face, new_edge) = split_face_make_edge(mesh, merged, la, lb)?;
     Some(new_edge)
 }
 ```

@@ -472,24 +472,35 @@ bullet). It is **not** the set-input BMOP's rule (§11's first bullet,
 "first radial-2 spoke's entry face"), because unsubdivide dissolves
 through the helper, not the BMOP.
 
-**Caveat for boundary tees.** The helper's boundary donor is characterised
-in `DISSOLVE_VERTS.md` §6.7 **only** for the shape a boundary tee actually
-presents — a *two-face* fan. There the donor is the **entry face of the
-fan's single interior spoke**, whichever of §6.7's two branches the fan's
-disk anchor selects (anchor on a boundary spoke → both reserved spokes
-boundary, empty half, no final join; anchor on the interior spoke → no keep
-spoke exists, so the low-valence branch fires). Both land on the same donor,
-so a tee's attribute rule is unambiguous. That covers unsubdivide's own
-tees — §4's eligibility table *defines* a boundary tee as 2 boundary spokes
-+ 1 interior spoke, i.e. exactly a two-face fan.
+**Caveat for boundary tees.** `DISSOLVE_VERTS.md` §6.7 characterises the
+helper's boundary behaviour in general, indexed by **`R`** — how many of the
+schedule's two reserved spokes (`base`, `keep`) are boundary spokes. What
+makes a boundary **tee** safe is that it is a *two-face* fan, and a two-face
+fan can only land in two of §6.7's configurations, both of which dissolve it
+cleanly and both of which pick the **same donor: the entry face of the fan's
+single interior spoke**:
 
-It does **not** cover a `k ≥ 3` boundary fan, whose helper behaviour §6.7
-marks *uncharacterised* — so do not generalise this attribute rule to
-boundary verts of higher valence, and do not assume a boundary vert always
-dissolves: at `k ≥ 3` the helper can merge the fan and then **fail**,
-leaving the vert in place and the mesh partially dissolved. No new vertex is created, so there is
-no positional interpolation — the surviving `o` corners keep their exact
-coordinates.
+- anchor on a boundary spoke → the keep search reserves the *other* boundary
+  spoke (`R = 2`), the fan's one interior spoke is the only join the scan
+  makes, and the collapse's plain route removes the vert; the surviving edge
+  carries one face, so there is no final join;
+- anchor on the interior spoke → *no* keep spoke exists at all, so the
+  helper takes its no-keep / low-valence branch: one join across the anchor,
+  then the collapse.
+
+Either way the donor is that single join's, so a tee's attribute rule is
+unambiguous. And that covers every tee unsubdivide produces: **§3's**
+eligibility table *defines* a boundary tee as 2 boundary spokes + 1 interior
+spoke, i.e. exactly a two-face fan.
+
+What this does **not** license is generalising to a **larger** boundary fan.
+§6.7's rule turns on `R`, and at a fan of three or more faces the usual build
+orders reach `R = 1` or `R = 0`, where the helper merges the fan (wholly or
+partly) and **leaves the vert standing** — returning `false` or even `true`
+while doing so. So do not carry this attribute rule over to boundary verts of
+higher valence, and do not assume a boundary vert dissolves just because the
+call reported success. No new vertex is created, so there is no positional
+interpolation — the surviving `o` corners keep their exact coordinates.
 
 ### 5.1.1 Why the single-vert helper, and the degenerating-fan endgame
 

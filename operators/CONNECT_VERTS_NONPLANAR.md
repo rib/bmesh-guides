@@ -333,7 +333,14 @@ fn split_by_best_fold(mesh: &mut Mesh, f: FaceRef, angle_limit_cos: f32)
     // A sharper fold has a SMALLER cosine. Cut only when the fold is sharper
     // than the tolerance allows (§1 cosine convention).
     if fold_cos < angle_limit_cos {
-        let (f_new, e_new) = face_split(mesh, f, l_a, l_b); // SFME, §8.3
+        // SFME (§8.3) reports refusal — it returns nothing when `l_a` and
+        // `l_b` are already adjacent corners of `f`. Here that is
+        // unreachable by construction: §3.2 only ever proposes *diagonals*
+        // (corner pairs two or more steps apart on the loop cycle), so the
+        // split always has a chord to draw. Unwrapping is therefore an
+        // internal-invariant assertion, not an error path.
+        let (f_new, e_new) = face_split(mesh, f, l_a, l_b)
+            .expect("fold diagonals are non-adjacent corners by §3.2");
         flag_into_edges_out(mesh, e_new);
         flag_into_faces_out(mesh, f);     // the surviving handle
         flag_into_faces_out(mesh, f_new); // the new half
