@@ -2361,14 +2361,62 @@ disk anchor goes when an edge is removed") drives which fan comes up next.
 
 1. **Collect the fan at the current anchor.** Each face incident to `v` meets it
    along exactly two edges; the loop of that face at `v` names one of them
-   (`loop.edge`) and the loop before it in the face cycle names the other. Treat
-   that as an adjacency between the two edges. Starting from `v`'s current anchor
-   edge, take the connected component of this relation, using a **LIFO frontier**
-   (push the corner-adjacent partners of each edge as it is reached; pop the most
-   recently pushed). Record the edges in the order the walk reaches them —
-   *discovery order* — since step 3 consumes it. A manifold umbrella is one fan; a
-   pinch is two or more. A wire edge at `v` (used by no face) is its own singleton
-   fan.
+   (`loop.edge`) and the loop before it in the face cycle names the other. Call
+   those two edges *corner-adjacent* **through that face**, and take the connected
+   component of that relation starting from `v`'s **current anchor** edge, using a
+   **LIFO frontier**.
+
+   Three events happen to each edge, at three different moments, and **all three are
+   observable in the finished mesh** — so keep them apart:
+
+   - **Claimed at push.** An edge is marked the instant it is *pushed* onto the
+     frontier, **not** when it is popped off. An edge that is reached again later
+     therefore finds itself already claimed and is **not** pushed a second time: no
+     edge ever occupies two frontier slots, and each edge sits at the position its
+     *first* claimant gave it. This is **not** the textbook mark-at-pop stack DFS
+     (see "Marking at push, not at pop" below).
+   - **Recorded at pop.** An edge is *recorded* when it is **popped** off the
+     frontier and processed — never when it is pushed. (The seed is claimed and
+     processed straight away, so it is recorded first.) The recorded sequence is the
+     fan's **discovery order**, and it is what step 3 consumes. An implementation
+     that records at *push* instead — conflating the two events above — produces a
+     different discovery order, hence a different disk on the new vertex.
+   - **Partners are pushed in radial-reading order.** When an edge is processed, its
+     corner-adjacent partners are enumerated by walking **that edge's radial cycle
+     forward from its entry** (§6.2) and mapping each loop through the corner rule
+     above to its face's *other* edge at `v`. The unclaimed ones are claimed and
+     pushed **in that order**, so the partner contributed by the **last** face in the
+     radial reading lands nearest the top of the frontier and is popped **first**.
+     This order is not free either: permuting it permutes the discovery order (the
+     worked trace below turns on precisely which of the spine's three partners comes
+     last).
+
+   Marked at **push**, recorded at **pop**, re-attached (step 3) in **reverse** of the
+   recorded order. The three events are easy to conflate, so in pseudocode:
+
+   ```rust
+   let mut claimed: Set<EdgeRef> = Set::new();     // event 1: set at push
+   let mut frontier: Vec<EdgeRef> = Vec::new();    // LIFO; holds claimed-but-unprocessed
+   let mut recorded: Vec<EdgeRef> = Vec::new();    // event 2: the discovery order
+
+   claimed.insert(anchor);
+   frontier.push(anchor);
+   while let Some(e) = frontier.pop() {
+       recorded.push(e);                           // recorded at POP, never at push
+       for partner in corner_partners_in_radial_order(mesh, e, v) {   // event 3
+           if claimed.insert(partner) {            // claim at PUSH: first claimant wins
+               frontier.push(partner);
+           }
+       }
+   }
+   // step 3 consumes `recorded` from its end — never `frontier`, which is empty here.
+   ```
+
+   `corner_partners_in_radial_order` walks `e`'s radial forward from its entry (§6.2)
+   and yields, for each loop of `e` at `v`, that loop's face's *other* edge at `v`.
+
+   A manifold umbrella is one fan; a pinch is two or more. A wire edge at `v` (used
+   by no face) is its own singleton fan — it has no faces, hence no partners.
 2. **If that component is all of `v`'s remaining disk, stop** — those edges stay on
    `v`. So **`v` keeps the fan discovered *last***, not the first: every fan the
    drain reaches before the disk runs out is moved *off* `v`. In particular, for a
@@ -2376,8 +2424,10 @@ disk anchor goes when an edge is removed") drives which fan comes up next.
    (A vertex that already forms a single fan hits this on round one, and nothing
    moves.)
 3. **Otherwise move the fan off.** Create `v_new` at `v`'s position with `v`'s
-   attributes. Move the fan's edges in the **reverse of their discovery order**
-   (drain the step-1 stack): for each, remove its `v` endpoint from `v`'s disk and
+   attributes. Move the fan's edges in the **reverse of their discovery order** —
+   that is, drain the ***recorded*** sequence from its end, **not** the frontier
+   (which is empty by now, and whose push order is *not* the discovery order): for
+   each, remove its `v` endpoint from `v`'s disk and
    append it to `v_new`'s disk (§6.5's two disk rules apply verbatim — `v`'s anchor
    re-seats forward if the departing edge was the anchor; `v_new`'s anchor is set by
    the **first** edge to reach its empty disk and is not moved by the rest). For
@@ -2399,14 +2449,14 @@ it.** The LIFO frontier in step 1 fixes the *discovery order*, step 3 re-attache
 in the reverse of it, and the first edge re-attached becomes the new vertex's
 anchor — so the frontier discipline lands in the mesh, exactly as the anchor and
 entry re-seats do. But it is only *observable* when the frontier ever holds two
-edges at once, and that happens only when some reached edge has two unvisited
+edges at once, and that happens only when some reached edge has two **unclaimed**
 corner-adjacent partners. The seed is the anchor, so:
 
 - **A fan of 1 or 2 faces cannot show it.** Its edge path is 2 or 3 edges long and
-  the seed has at most one unvisited partner at every step, so the walk is a
-  straight line and **LIFO and FIFO agree**. A two-triangle bowtie is entirely made
-  of such fans; it pins *which* fan stays and the reverse-drain, and nothing about
-  the frontier.
+  **each reached edge** has at most one unclaimed partner when it is processed, so
+  the walk is a straight line and **LIFO and FIFO agree**. A two-triangle bowtie is
+  entirely made of such fans; it pins *which* fan stays and the reverse-drain, and
+  nothing about the frontier.
 - **A fan of 3+ faces whose seed is interior to its edge path does.** The seed then
   has two partners; LIFO drains the second-pushed branch to exhaustion first, FIFO
   interleaves, and the two orders reverse-drain into **different** anchors and
@@ -2415,6 +2465,153 @@ corner-adjacent partners. The seed is the anchor, so:
 So a test that means to pin the frontier needs a fan of size **≥ 3** — the same
 "the rule is invisible on a small case" trap that §6.5's degree ≤ 2 discussion
 describes for the anchor re-seat, here applied to the collection walk.
+
+**Marking at push, not at pop.** "LIFO frontier" still leaves one bit unsaid, and
+it is a bit the mesh can see. A stack walk has two places it can mark an edge
+visited:
+
+- **At pop** (the textbook stack DFS): an edge is pushed by *every* neighbour that
+  reaches it, so it can sit on the stack in several places at once; the *last*
+  push wins, and duplicates are discarded on pop.
+- **At push** (**what this operator does**): an edge is claimed the instant it is
+  first pushed, so a later neighbour that reaches it finds it already claimed and
+  **does not push it again**. Its position on the stack is fixed by its *first*
+  claimant, and each edge occupies exactly one slot.
+
+The choice only diverges when some edge has **three or more corner-adjacent
+partners**, which can only happen on an edge carrying **≥ 3 faces at `v`** (three
+faces are *necessary but not sufficient*: two faces spanning the same pair of edges
+at `v` contribute the same partner twice, leaving corner-adjacency degree 2). So the
+rule bites exactly on the non-manifold input this operator exists to handle, and
+every *manifold* fan — whose corner-adjacency graph is a path or a cycle, max degree
+**≤ 2** — is blind to it.
+
+**But not for the reason one first reaches for.** It is tempting to say the two agree
+at max degree ≤ 2 because "no edge is ever pushed twice" there, or that only a
+degree-≥ 3 edge can re-reach an edge still sitting *un-popped* on the frontier. Both
+claims are **false**, and the commonest manifold fan of all refutes them: a **closed
+umbrella**, whose corner-adjacency graph is a *cycle* `e1–e2–e3–e4–e1`. Seed `e1`; it
+claims and pushes `e4` then `e2`. Pop `e2`, push `e3`. Pop `e3` — its partners are
+`e2` (popped) and **`e4`, which is on the frontier and has not been popped**. A
+mark-at-pop walk therefore *does* push `e4` a second time, at max degree 2.
+
+The **conclusion still holds** — the disciplines agree on every fan of max degree
+≤ 2 — but the reason is about *order*, not about duplicates. Divergence needs the
+duplicate to be **promoted past** something. At max degree ≤ 2 the frontier holds at
+most one other edge when a re-reach happens, so the duplicate is pushed back into
+the slot the original would have been popped from anyway (above, `e4` pops last
+either way) and the discovery order is unchanged. Generally: **the two disciplines
+diverge only when the re-reached edge is enumerated *after* the reaching node's other
+unclaimed partners**, so that its duplicate is not buried under a later push and is
+popped *earlier* than its first claim would have had it — see the far-leg control at
+the end of this section, where a degree-3 spine still fails to discriminate for
+exactly this reason. Mark-at-push leaves every edge where its *first* claimant put
+it; mark-at-pop lets a later claimant promote it. When they part, the discovery order
+differs, hence (step 3) the re-attachment order, hence the disk anchor and disk walk
+on the new vertex — a different mesh under §8's carve-out, invisible to an
+isomorphism check.
+
+*Worked trace.* Take a **three-page book** at hub `v`, its pages created in this
+order: `f_p = [v,a,p]`, then `f_q = [v,a,q]`, then `f_r = [v,a,r]`. All three share
+the spine `{v,a}`, so `{v,a}` carries three faces at `v` and has corner-adjacency
+degree 3. Add **one chord face** `f_c = [v,q,p]`, which introduces the single extra
+adjacency `{v,p}`–`{v,q}`. Finally — and this ordering is load-bearing, see below —
+attach a **disjoint fan** (a triangle touching `v` and nothing else of the book)
+**last**. Corner adjacency at `v` (the disjoint fan is a separate component of this
+graph and is omitted):
+
+```text
+        {v,p} ---- f_p ---- {v,a} ---- f_r ---- {v,r}
+            \                 /
+             f_c            f_q
+               \            /
+                \          /
+                   {v,q}
+```
+
+*Legend.* A **node** is one of `v`'s edges; a **link** is a **face**, joining the two
+edges that face meets `v` along. `{v,a}` (the spine) has corner-adjacency degree
+**3** — `f_p`, `f_q`, `f_r`; `f_c` is the chord, the one extra link. What the walk
+turns on is not the adjacency *set* but the *partner order* at each node, which step
+1 fixes as the node's **radial reading** (§6.2) mapped through the corner rule. A
+pristine radial reads its **last-attached face first**, then the rest in attachment
+order (§6.5), and faces were created `f_p, f_q, f_r, f_c` — so:
+
+| node | radial reading | partners pushed, in order |
+|---|---|---|
+| `{v,p}` | `f_c`, `f_p` | `{v,q}`, `{v,a}` |
+| `{v,a}` | `f_r`, `f_p`, `f_q` | `{v,r}`, `{v,p}`, **`{v,q}` last** |
+| `{v,q}` | `f_c`, `f_q` | `{v,p}`, `{v,a}` |
+| `{v,r}` | `f_r` | `{v,a}` |
+
+`v`'s disk anchor is `{v,p}`: `f_p` is the first face built and it mints its closing
+perimeter edge first (§6.5), so `{v,p}` is `v`'s earliest attachment. That is where
+the walk seeds:
+
+```text
+   seed {v,p}  -> claimed + recorded at once
+                  partners in radial-reading order: {v,q} (via f_c), then {v,a} (via f_p)
+                  both unclaimed -> both CLAIMED and pushed, in that order
+
+   frontier (top first): {v,a} {v,q}         recorded: p
+   pop {v,a}   -> partners, in radial-reading order:
+                    {v,r} (via f_r) - unclaimed -> claim + push
+                    {v,p} (via f_p) - claimed
+                    {v,q} (via f_q) - CLAIMED AT PUSH by the seed - NOT re-pushed
+
+   frontier (top first): {v,r} {v,q}         recorded: p a
+   pop {v,r}   -> partner {v,a} (claimed)
+
+   frontier (top first): {v,q}               recorded: p a r
+   pop {v,q}   -> partners {v,p}, {v,a} (both claimed)
+
+   frontier empty                            recorded: p a r q
+```
+
+Discovery order (the *recorded* sequence — pops, not pushes) is
+`{v,p} {v,a} {v,r} {v,q}`. Step 3 re-attaches in **reverse** of it, so the new
+vertex's disk reads `q, r, a, p` — anchored on `{v,q}`, the last edge *recorded*.
+
+*Why the disjoint fan must be attached last.* It plays no part in the **walk** — it
+is a separate component of the corner-adjacency graph — but it is decisive for
+whether the walk's order is ever *written into the mesh*. Steps 2 and 3 only move the
+fan that the drain **reaches**, and round one seeds at `v`'s **current anchor**. Build
+the disjoint fan *before* `f_p` and the anchor lands **in it**: round one drains the
+disjoint fan onto the new vertex, the book fan is then all of `v`'s remaining disk, so
+round two stops at step 2 and the book fan **stays on `v`** — its discovery order is
+never consumed by step 3, and `v`'s surviving disk order is fixed by §6.5's re-seat
+rule, not by the frontier. The whole push-vs-pop distinction becomes **unobservable**.
+Attaching the disjoint fan **after `f_p`** (in practice: last) keeps `v`'s anchor on
+`{v,p}`, so the *book* fan is the fan that moves and its discovery order becomes the
+new vertex's disk. This is the same "the rule is invisible on the wrong fixture" trap
+as fan size ≤ 2 above, one level up: the fan carrying `v`'s anchor is the one whose
+walk order the mesh records.
+
+The load-bearing step is the one flagged `CLAIMED AT PUSH`. A mark-at-pop walk does
+**not** consider `{v,q}` visited there — it is on the frontier but has not been popped
+— so it pushes `{v,q}` a second time; and because the spine's partner order puts
+`{v,q}` **after** `{v,r}`, that duplicate lands **on top of** `{v,r}` and is popped
+*third*. Discovery `{v,p} {v,a} {v,q} {v,r}`, new disk `r, q, a, p`, anchor `{v,r}`.
+Same faces, same incidences, a different disk.
+
+*Why the chord's leg decides whether the shape discriminates at all.* Move the chord
+to the other leg — `f_c = [v,r,p]`, so the extra adjacency is `{v,p}`–`{v,r}` — and
+the two disciplines **agree** again. The seed now pushes `{v,r}` then `{v,a}`; the
+spine enumerates `{v,r}` (claimed), `{v,p}` (claimed), `{v,q}` (push). A mark-at-pop
+walk does re-push `{v,r}` at the spine, but the spine's *next* partner `{v,q}` is
+pushed immediately on top of it — burying the duplicate — so `{v,q}` still pops
+first and `{v,r}` second, exactly as under mark-at-push. Both read discovery
+`{v,p} {v,a} {v,q} {v,r}` → disk `r, q, a, p`. That shape is a useful **control**
+(it exercises the same walk and the same degree-3 spine) but cannot pin the rule.
+
+This is the order criterion from "Marking at push, not at pop" above — the two
+disciplines diverge only when the re-reached edge is enumerated **after** the reaching
+node's other unclaimed partners, so that its duplicate is not buried by a later push —
+now cashed out on a concrete hub. Here it means the chord must land on the leg whose
+face comes **last** in the spine's radial reading — `f_q`, i.e. the page built
+*second*, since a pristine radial reads its last-attached face first and then the
+rest in attachment order. It is not a free choice of fixture: it is a consequence of
+the partner order fixed in step 1.
 
 **Inverse.** Vertex splice merges the vertices back together.
 
