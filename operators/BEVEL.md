@@ -124,13 +124,20 @@ prescale, and the segment-count-independence finding — [W] is realised at
 
 ### 2.1 Preconditions
 
-- **Manifold beveled edges.** Every edge that will be beveled must be manifold
-  — exactly two faces on its radial cycle (radial count == 2, the manifold
-  classification in
+- **Manifold beveled edges — *in edge mode only*.** Every edge that will be
+  beveled must be manifold — exactly two faces on its radial cycle (radial
+  count == 2, the manifold classification in
   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). The BMOP
   filters its `geom` edges to the manifold ones before running; a non-manifold
-  edge in the selection is simply dropped. In vertex mode this surfaces as a
-  requirement that the corner be locally manifold.
+  edge in the selection is simply dropped. **This precondition is vacuous in
+  vertex mode**, where no edge is beveled: it says nothing whatever about the
+  *corner*. A beveled vertex is **not** required to be locally manifold, and its
+  spokes are not required to be manifold — a boundary corner (§6.2), a bow-tie
+  corner whose disk holds two disjoint fans (§6.2, "Multiple gaps"), a corner
+  carrying wire spokes (§7.2.1) and a corner with no faces at all (§6.2.1) are
+  all eligible and are all beveled. Reading this bullet as a vertex-mode
+  eligibility test is the single commonest way to re-implement the wrong
+  operator.
 - **`offset > 0`.** A non-positive offset is a no-op: the operator returns with
   the mesh unchanged and the output buffers empty.
 - **Enough incidence.** A vertex bevel needs the vertex to have at least two
@@ -138,6 +145,15 @@ prescale, and the segment-count-independence finding — [W] is realised at
   vertex mode (§7.2.1); an isolated or single-edge vertex has no corner to round
   and is skipped. Likewise, in edge mode a selected vertex with no beveled edge
   incident to it is skipped.
+- **No face is required.** Two incident edges is the *whole* test in vertex mode.
+  A vertex with **no incident faces at all** — a face-less wire star, the hub of
+  two or more wires — is **eligible and is beveled**: it gets its full ring, its
+  ring edges, and (from valence 3 up) its cap n-gon, all of it floating free of
+  any surface. Declining such a corner as "nothing to round" is a real
+  divergence, not a harmless conservatism. §6.2.1 works the case; the count rule
+  of §2.3 covers it with no special case, and §6.3's `edges.out` rule already
+  singles it out (a face-less corner's ring edges bound *nothing*, so they are
+  reported where an ordinary chamfer edge would be withheld).
 - **Wire spokes do not disqualify anything.** A **wire** (face-less, radial-0)
   edge hanging off a beveled vertex is neither a reason to skip that vertex nor a
   leg of its layout: in edge mode it is filtered out of the disk before any
@@ -182,39 +198,71 @@ bevel layers on top.
 
 ### 2.3 Count delta for the foundational case
 
-For a single beveled vertex `v`, single segment, the count delta splits by
-whether `v` is interior (a closed fan) or on a boundary (an open fan). Across
-both cases the `n` original incident **edges survive** — each is re-pointed so
-its `v` end now lands on that edge's ring vertex (§6) rather than on `v` — and
-the `n` (interior) or `n−1` (boundary) original incident **faces survive**, each
-re-stitched to gain one chamfer edge where its `v` corner was. So the only new
-elements are the ring verts, the ring/chamfer edges, and (interior only) the cap
-face; the only removed element is `v` itself.
+For a single beveled vertex `v`, single segment, the count delta is a function of
+**one** quantity: the valence `n` — the number of edges incident to `v`, **wire
+spokes included** (§7.2.1's vertex-mode box). It does **not** depend on how many
+of those spokes carry faces, and therefore not on whether the fan around `v` is
+closed, open (a mesh boundary), or absent altogether (a face-less wire star).
+That independence is the single most counter-intuitive fact about this operator
+and it is the one implementations get wrong; §6.2 derives it.
 
-**Interior vertex of valence `n`** (n incident edges, n incident faces forming a
-closed fan):
+Across every case the `n` original incident **edges survive** — each is
+re-pointed so its `v` end now lands on that edge's ring vertex (§6) rather than
+on `v` — and every original incident **face survives**, each re-stitched to gain
+one chamfer edge **per faced step it spans** where its `v` corner was. A face
+normally spans exactly one faced step and so gains exactly one chamfer edge; it
+spans **two** when a wire's ring vert is slotted inside its sector, which happens
+only on a *closed* fan carrying a wire (§7.2.1). Either way the face survives and
+the chamfer edges it mints are ring edges, already counted below. So the only new
+elements are the ring verts, the ring edges, and the cap face; the only removed
+element is `v` itself.
+
+**Valence `n ≥ 3`** — interior, boundary, or face-less, the same three numbers:
 
 - **Verts: +(n−1).** `+n` new ring verts (one per incident edge), `−1` for the
   removed original `v`.
-- **Edges: +n.** The `n` ring/chamfer edges, one between each consecutive pair of
-  ring verts `(r_i, r_(i+1))` closing the ring (§6.1). The `n` original incident
-  edges are re-pointed, not added or removed.
+- **Edges: +n.** The ring is a **cycle** of `n` ring verts in disk order, so it
+  has `n` ring edges — one between each consecutive pair `(r_i, r_(i+1))`,
+  *including the pair that closes `r_(n−1)` back to `r_0`*. The `n` original
+  incident edges are re-pointed, not added or removed.
 - **Faces: +1.** The single cap n-gon (a triangle for `n = 3`, a quad for
-  `n = 4`, …). The `n` original incident faces are re-stitched, not added or
-  removed.
+  `n = 4`, …) spanning the whole ring. The original incident faces are
+  re-stitched, not added or removed.
 
-**Boundary vertex with `n` incident edges** (an open fan: the first and last
-incident edges are boundary edges, with `n−1` incident faces between them):
+**Valence `n = 2`** — the one genuine special case:
 
-- **Verts: +(n−1).** Same as the interior case: `+n` ring verts, `−1` for `v`.
-- **Edges: +(n−1).** The ring is an **open** chain, so it has one fewer chamfer
-  edge than the closed case — the edge that would close `r_(n-1)` back to `r_0`
-  across the open side is absent (§6.2). Again the original incident edges are
-  re-pointed, not counted here.
-- **Faces: +0.** No cap face is created for an open fan (§6.2); the corner is cut
-  back to the boundary rather than capped.
+- **Verts: +1.** `+2` ring verts, `−1` for `v`.
+- **Edges: +1.** The "ring" of two verts is a single edge `(r_0, r_1)`. (A cycle
+  through two verts would need two parallel edges between the same pair; the
+  operator mints one.)
+- **Faces: +0.** **No cap is minted at valence 2** — an n-gon over two corners is
+  not a face. The corner is simply cut off by the one chamfer edge.
 
-In both cases the operation is purely **local** to each beveled vertex's
+**Valence `n < 2`.** The vertex is ineligible and is skipped (§2.1) — no ring, no
+cap, and, crucially, no kill.
+
+Where the `n` ring edges *come from* is the part that decides whether an
+implementation gets the counts right, and it depends on the faces, even though
+the totals do not. Call a step of the disk cycle — a consecutive ring-vert pair
+`(r_i, r_(i+1))` — a **faced step** if a face of `v` spans the sector between
+those two spokes, and a **gap step** otherwise. Let `s` be the number of faced
+steps, so `n − s` is the number of gap steps:
+
+| Corner | faced steps `s` | gap steps `n − s` | ring edges minted by the re-stitch | ring edges minted by the cap |
+|---|---|---|---|---|
+| Interior (closed fan) | `n` | 0 | `n` | 0 |
+| Boundary (open fan) | `n − 1` | 1 | `n − 1` | 1 |
+| Multi-gap (several gaps: a wire in a gap of its own, or a bow-tie / non-manifold corner whose disk holds two or more disjoint fans — §6.2) | `s` | `n − s` | `s` | `n − s` |
+| Face-less wire star | 0 | `n` | 0 | `n` |
+
+Each **faced** step's chamfer edge is minted while the face spanning that sector
+is re-stitched (§6.1) — that is what gives the face its new chamfer side. Each
+**gap** step has no face to mint its edge, so the **cap** mints it (§6.2). The
+cap adopts the edges that already exist and creates only the missing ones, which
+is why the ring never ends up with a doubled edge (§5.1). The total is `n` ring
+edges either way; only the *provenance* differs.
+
+In every case the operation is purely **local** to each beveled vertex's
 neighbourhood. When several beveled verts are **non-adjacent** (no two share an
 incident edge, so their one-rings are disjoint), geometry outside each one-ring
 is untouched and the deltas above simply **add**. When two beveled verts **do**
@@ -247,14 +295,21 @@ Beveling a vertex `v` of valence `n` removes `v` and replaces it with:
    [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2 and traversed
    in §6.1).
 3. **A cap face** whose boundary is the ring, closing off the corner where `v`
-   used to be. For an interior (closed-fan) vertex the cap is a single n-gon
-   (triangle for n = 3, quad for n = 4, …). For a boundary vertex the ring is
-   open and there is no closed cap (§6.2).
+   used to be: a single n-gon (triangle for n = 3, quad for n = 4, …). The cap is
+   minted for **every** corner of valence ≥ 3 — interior, boundary, or face-less
+   alike — because the ring is always a *cycle* through all `n` ring verts, never
+   an open chain (§6.2). The sole exception is valence 2, where a two-corner
+   "n-gon" is not a face and only the single chamfer edge is minted (§2.3).
 4. **Re-stitched incident faces.** Each face that had `v` as a corner now has
-   that corner **replaced by two ring verts** — the two ring verts of the two
-   edges of that face that met at `v` — so the corner is "cut off" by the
-   chamfer. The face gains one edge (the chamfer edge between those two ring
-   verts) where it used to have the single point `v`.
+   that corner **replaced by the ring verts of the disk steps it spans** — in the
+   ordinary case exactly two, the ring verts of the two edges of that face that
+   met at `v` — so the corner is "cut off" by the chamfer. The face then gains one
+   edge (the chamfer edge between those two ring verts) where it used to have the
+   single point `v`. A face spans **more** than one step, and so gains more than
+   one chamfer edge, exactly when a wire's ring vert is slotted inside its sector
+   — the closed-fan wire host of §7.2.1, which picks up three ring verts and two
+   chamfer edges. Nothing else in §3–§6 changes in that case, and the count rule
+   of §2.3 already covers it.
 
 ### 3.2 The local frame: edges, faces, and their interleaving
 
@@ -643,7 +698,16 @@ Walk the incident edges of `v` once in disk order, placing each ring vert
 ```rust
 fn bevel_vertex_one_segment(mesh: &mut Mesh, v: VertRef, offset: f32) {
     // 1. Disk-ordered incident edges and the faces between them.
-    let edges = disk_edges_in_order(mesh, v);          // e_0 .. e_(n-1)
+    //
+    //    VERTEX MODE TAKES THE FULL INCIDENT-EDGE SET — WIRE SPOKES INCLUDED.
+    //    This is NOT §7.2.1's `bevel_disk`, which filters face-less spokes out;
+    //    that filter is the EDGE-mode disk. Reusing it here would return n = 0 on
+    //    a face-less wire star (§6.2.1) and would drop a wire's ring vert on any
+    //    other corner. The order is the winding walk of §3.2 / §7.6.2 over the
+    //    faced spokes, with each wire appended where the face chain runs out
+    //    (§7.2.1's vertex-mode box: inside a faced sector on a closed fan, in the
+    //    gap on an open one).
+    let edges = vertex_mode_disk_in_order(mesh, v);    // e_0 .. e_(n-1), wires included
     let n = edges.len();
 
     // 2. One ring vert per edge, slid `offset` toward the far endpoint (§4).
@@ -656,16 +720,23 @@ fn bevel_vertex_one_segment(mesh: &mut Mesh, v: VertRef, offset: f32) {
 
     // 3. Re-stitch every incident face: replace its `v` corner with the two
     //    ring verts of that face's two bounding edges. This *creates* each
-    //    chamfer edge (r_i, r_(i+1)) as it cuts the corner (§6.1).
+    //    chamfer edge (r_i, r_(i+1)) as it cuts the corner (§6.1). Only the
+    //    FACED steps of the disk get an edge here; the gap steps of an open
+    //    fan (and every step of a face-less wire star) get none.
     for f_i in incident_faces_in_order(mesh, v) {
         restitch_face_corner(mesh, f_i, v, &edges, &ring); // §6.1
     }
 
-    // 4. Close the corner with a cap face over the ring (interior v only, §6.2).
+    // 4. Close the corner with a cap face over the WHOLE ring. This is NOT
+    //    gated on the fan being closed: a boundary corner and even a face-less
+    //    wire star are capped just the same (§6.2). The only gate is n >= 3 —
+    //    an n-gon over two corners is not a face (§2.3).
+    //
     //    The cap REUSES the chamfer edges built in step 3 — it does not mint
     //    fresh ones. For each consecutive ring pair, adopt the existing edge if
-    //    present, else create it (only the open-fan gap edge is ever absent).
-    if is_interior_fan(mesh, v) {
+    //    present, else create it; the ones it has to create are exactly the
+    //    gap steps (§2.3's table).
+    if n >= 3 {
         let mut cap_edges = Vec::with_capacity(ring.len());
         for i in 0..ring.len() {
             let a = ring[i];
@@ -675,12 +746,45 @@ fn bevel_vertex_one_segment(mesh: &mut Mesh, v: VertRef, offset: f32) {
             let e = edge_exists(mesh, a, b).unwrap_or_else(|| edge_create(mesh, a, b));
             cap_edges.push(e);
         }
-        make_cap_face_over_edges(mesh, &ring, &cap_edges); // wound per §5.1
+        // The ring's own order IS the cap's loop order: the cap walks
+        // r_0 -> r_1 -> ... -> r_(n-1), WITH the disk order (§5.1). Do not
+        // reverse it "to face the other way" — that is the inward-cap bug.
+        make_cap_face_over_edges(mesh, &ring, &cap_edges);
+    } else {
+        // n == 2: no cap, but the single ring edge is still minted — and note it
+        // is minted HERE, by the operator itself, not only as a by-product of a
+        // re-stitch. A face-less two-wire corner has no face to build it and
+        // still ends up with it (§6.2.1).
+        edge_exists(mesh, ring[0], ring[1])
+            .unwrap_or_else(|| edge_create(mesh, ring[0], ring[1]));
     }
 
-    // 5. Remove the now-orphaned original vertex. After the re-stitch v has no
-    //    incident loops or edges, so this is the free-of-loose-vertex primitive
-    //    (see note below), NOT JEKV/JVKE.
+    // 4b. PHASE D — re-point every spoke the re-stitch did not re-point.
+    //
+    //    A faced spoke is re-pointed onto its ring vert as a side effect of
+    //    rebuilding the face(s) that use it (step 3). A WIRE spoke has no face,
+    //    so nothing above has touched it: it is still incident to `v`. Re-point it
+    //    here, onto its own ring vert (§8.3.0.4; in vertex mode the answer is
+    //    trivial — a wire's own ring vert lies on the wire).
+    //
+    //    THIS MUST RUN BEFORE STEP 5. Skip it and step 5's free destroys every
+    //    wire hanging off the corner, along with its far tip (§5.1.1's box). In
+    //    the real operator phase D is GLOBAL — run once, after every beveled
+    //    corner has its ring, because a wire may need a ring at BOTH ends — so a
+    //    faithful implementation hoists steps 4b and 5 out of this per-vertex
+    //    routine and runs them as two passes over all beveled verts.
+    for &e in &edges {
+        if is_wire(mesh, e) {
+            repoint_endpoint(mesh, e, /* from */ v, /* to */ ring_vert_of(&edges, &ring, e));
+        }
+    }
+
+    // 5. Remove the now-orphaned original vertex. After the re-stitch and phase D,
+    //    v has no incident loops and no incident edges, so this is the
+    //    free-of-loose-vertex primitive (see below), NOT JEKV/JVKE. Assert the
+    //    disk is empty first: an empty disk reached by DROPPING a spoke is a bug,
+    //    not a success (§5.1.1).
+    debug_assert!(disk_is_empty(mesh, v));
     free_loose_vertex(mesh, v);
 }
 ```
@@ -702,6 +806,42 @@ ring edge ends with a radial count of exactly 2
 winding wrong flips the cap normal and breaks the manifold; it is the single
 most error-prone step of the foundational case.
 
+**The two halves of that rule are the same rule — say them together or you will
+invert one.** The cap traverses the ring **in the disk order**, `r_0 → r_1 → …
+→ r_(n−1) → r_0`, *and* it therefore runs **opposite to every rebuilt face** on
+the chamfer edge they share. Both sentences are true at once, and the second
+follows from the first: §3.2 defines `f_i` as the face whose corner at `v`
+**leaves** along `e_i` and arrives along `e_(i+1)`, so `f_i`'s rebuilt corner run
+is `…, r_(i+1), r_i, …` — *descending* (§6.1) — and a cap running *ascending*
+crosses their shared chamfer edge `(r_i, r_(i+1))` the other way. Phrase the rule
+as "the cap is wound **against** the disk order" and you have said the opposite of
+both: that mints the inward-facing cap.
+
+Measured, not derived: on the cube corner the reference builds each rebuilt face's
+corner run as `n_(i+1), r_(i+1), r_i, n_i` (writing `n_j` for the far vertex of
+spoke `e_j`), walks the cap `r_0 → r_1 → r_2`, and the cap's
+Newell normal points out of the cube. Pinned by
+`bevel_vertex_cap_walk_runs_with_the_disk_order_cube_corner_oracle`, which
+reconstructs the §3.2 walk on the pre-bevel mesh so the index `i` means exactly
+what it means here, and then reads all three facts out of the result's loop
+cycles. No count, face-size or canonical-topology assertion can see this: an
+inward cap has the same incidences as an outward one.
+
+The winding rule survives the boundary and face-less corners unchanged, because
+it is stated against the **disk order**, not against the fan: the cap traverses
+the ring in the disk order, which for an open fan runs "…, last faced spoke,
+*across the gap*, first faced spoke, …" and for a face-less star has no faces to
+interleave with at all. The *orientation* of that traversal is fixed by the sign
+convention on the disk order — the order is built to run counter-clockwise about
+the corner's outward axis (§7.6.2's winding walk), and the cap runs **with** it,
+which is what puts the cap's normal on that same outward axis. What that pins
+observably, on any corner with at least one face, is the same manifold condition
+as before: every ring edge shared between the cap and a re-stitched face must be
+walked in opposite directions by the two. On a **face-less** star (§6.2.1) no such
+shared edge exists, so the cap's orientation is pinned only by the disk-order
+convention, and it is not an A/B-observable claim — the lone cap face is the same
+face either way, up to winding.
+
 The other way to break the manifold here is to **mint the ring edges twice**.
 Each chamfer edge `(r_i, r_(i+1))` is created once — during the re-stitch of the
 incident face `f_i` (§6.1), which is what gives `f_i` its new chamfer side — and
@@ -713,10 +853,14 @@ radial count 1 each — a non-manifold seam exactly where §6.1 promised a manif
 join. The surgery therefore builds the cap over the **existing** chamfer edges:
 for each consecutive ring pair, look the edge up (`edge_exists`) and adopt it,
 falling back to creating one only when it is genuinely absent. Because the
-re-stitch in step 3 builds every interior chamfer edge before the cap is closed,
-the lookup succeeds for every cap edge of an interior fan; the create-fallback
-covers only the open-fan boundary case (§6.2), where the closing edge of the ring
-has no incident face to have built it.
+re-stitch in step 3 builds a chamfer edge for every **faced** step of the disk
+before the cap is closed, the lookup succeeds for every faced step — on a closed
+fan, that is all of them — and the create-fallback fires exactly on the **gap**
+steps (§2.3's table): one gap edge for a simple open fan (§6.2), one per gap for
+a multi-gap corner, and all `n` of them for a face-less wire star (§6.2.1). The
+adopt-or-create shape is therefore not an "interior fast path with a boundary
+patch-up": it is the whole rule, and writing it that way is what makes the three
+corner classes collapse into one code path.
 
 ### 5.1.1 Removing the original vertex — a loose-vertex free
 
@@ -746,11 +890,18 @@ primitive invoked at this step.
 > `v`. In edge mode, the one spoke class the re-stitch of §6 never re-points — because
 > it has no face to re-stitch through — is a **wire** spoke (§7.2.1). If nothing
 > else re-points it, this free destroys the wire edge and its far tip along with `v`.
-> That is why the wire post-pass of §8.3.0.4 runs **before** this free — and, being a
-> *global* phase (it may need a ring at the wire's **far** end too), before the free
-> of **any** beveled vertex, not merely this one. The invariant to assert here is the
-> strong one: `v`'s disk is empty *and* nothing incident to it was dropped on the
-> floor to make it so.
+> That is why the wire post-pass (**phase D** — step 4b of the §5 pseudocode, pinned in
+> full at §8.3.0.4) runs **before** this free — and, being a *global* phase (it may need
+> a ring at the wire's **far** end too), before the free of **any** beveled vertex, not
+> merely this one. The invariant to assert here is the strong one: `v`'s disk is empty
+> *and* nothing incident to it was dropped on the floor to make it so.
+>
+> **In vertex mode you need none of §8.3.0.4's machinery to do this.** That section's
+> nearest-boundvert argmin exists because an *edge* bevel gives a wire no ring vert of
+> its own to land on. In vertex mode the wire **is** a ring member (§7.2.1's box), so it
+> has one, and it lies on the wire itself — the re-point is unconditional and local, as
+> step 4b writes it. §3–§6 therefore remain implementable on their own, exactly as the
+> introduction promises; read §8.3.0.4 only when you get to edge mode.
 
 ### 5.2 Customdata on the new geometry
 
@@ -1376,42 +1527,192 @@ corner is rewritten so that the single corner vertex `v` is replaced by the
 For an interior vertex, every incident face `f_i` is bounded by two consecutive
 incident edges `e_i` and `e_(i+1)` (§3.2). In `f_i`'s boundary loop the corner
 sequence `… , prev, v, next, …` runs through `v` between the two neighbours on
-those two edges. The re-stitch replaces the single `v` with the pair
-`r_i, r_(i+1)` (the ring verts of `e_i` and `e_(i+1)`), in the order that keeps
-`f_i`'s winding:
+those two edges — and **which neighbour is which is fixed by §3.2, not free**:
+`f_i` is by definition the face that *leaves* `v` along `e_i`, so in `f_i`'s own
+winding `next` lies on `e_i` and `prev` lies on `e_(i+1)`. The re-stitch replaces
+the single `v` with the pair `r_(i+1), r_i` — in **that** order, which is the one
+that keeps `f_i`'s winding, because each original edge survives with its `v`-end
+re-pointed onto its own ring vert (§6.2's picture), so the ring vert adjacent to
+`next` must be `next`'s own edge's ring vert, `r_i`:
 
 ```
    face f_i before:   ... prev --- v --- next ...
                                   /   \
-                            (on e_i) (on e_(i+1))
+                       (on e_(i+1))   (on e_i)      <- f_i LEAVES v along e_i
 
-   face f_i after:    ... prev --- r_i --- r_(i+1) --- next ...
-                                     \________________/
-                                      the chamfer edge (r_i, r_(i+1)),
-                                      shared with the cap face
+   face f_i after:    ... prev --- r_(i+1) --- r_i --- next ...
+                                      \______________/
+                                       the chamfer edge (r_i, r_(i+1)),
+                                       shared with the cap face — and traversed
+                                       here in DESCENDING ring order, which is
+                                       why the cap, running ASCENDING (§5.1),
+                                       crosses it the opposite way
 ```
 
-So each interior incident face gains exactly **one corner** (one extra vertex in
-its boundary) and **one edge** (the chamfer edge `(r_i, r_(i+1))`), and that
-chamfer edge is the edge it shares with the cap face. After the walk, every
-chamfer edge is on exactly two faces — its incident face and the cap — so the
-result is manifold (§5.1).
+So each interior incident face gains **one corner per disk step it spans** (one
+extra vertex in its boundary) and one chamfer edge per step, and those chamfer
+edges are the edges it shares with the cap face. In the ordinary case a face spans
+exactly one step and so gains exactly one corner and one edge, `(r_i, r_(i+1))`.
+The **one** exception in the whole of §3–§6 is the closed-fan wire host of §7.2.1:
+a wire's ring vert is slotted between two spokes that *do* share a face, so that
+face spans two steps — it picks up **three** ring verts and mints **two** chamfer
+edges (traversed, in the host face's winding, `r_(i+1) → r_wire → r_i`, the same
+descending sense as the ordinary one-step case). Everything else here is unchanged, including the
+manifold conclusion: after the walk, every chamfer edge is on exactly two faces —
+its incident face and the cap — so the result is manifold (§5.1).
 
-### 6.2 The boundary (open-fan) case
+### 6.2 The boundary (open-fan) case — the ring still closes, and it is still capped
 
-When `v` lies on a mesh boundary, its incident edges form an **open** fan: the
-first and last incident edges are boundary edges, and there is no face between
-them. The ring is then an open chain (`r_0 … r_(n-1)` with no edge closing
-`r_(n-1)` back to `r_0`), and **no cap face is created** — the corner is cut
-back to a straight (or, for multi-segment, curved) boundary edge rather than
-capped. The two boundary incident edges each get a ring vert as usual, but the
-two ends of the chamfer terminate on the boundary instead of meeting in a cap.
-Each interior incident face is re-stitched exactly as in §6.1.
+When `v` lies on a mesh boundary, its incident edges form an **open** fan: two of
+its spokes are boundary edges and the sector between them carries no face. The
+tempting conclusion — "so the ring is an open chain and there is nothing to cap"
+— is **wrong from valence 3 up**, and it is the single most expensive mistake an
+implementor of this operator can make. It happens to be true at valence 2, which
+is why it survives casual testing (a grid *corner* is valence 2; a grid *edge
+midpoint* is valence 3).
 
-The boundary case is the reason the §5 pseudocode gates the cap construction on
-`is_interior_fan(v)`: the ring-building and per-face re-stitch are identical, but
-the closing cap (and the chamfer-edge that closes the ring across the open side)
-exists only for an interior corner.
+**The rule.** The ring is the **disk cycle** of `v`, and a cycle has no ends. The
+open fan does not open the ring — it merely means that one step of the ring, the
+one that crosses the faceless **gap**, has no incident face to have built its
+edge during the re-stitch. So:
+
+- Every incident face is re-stitched exactly as in §6.1, each minting the chamfer
+  edge of its own sector.
+- The ring is then **closed** across the gap by one further edge,
+  `(r_(n−1), r_0)`, which nothing has built yet.
+- The whole ring — all `n` ring verts, the `n − 1` chamfer edges and the one gap
+  edge — is **capped by an n-gon**, exactly as for an interior corner (§6.1).
+
+Counts, therefore, are the interior counts: `+(n−1)` V, `+n` E, `+1` F (§2.3). At
+valence 2 the "cap" would be a two-corner polygon and is not minted, the ring is
+the single chamfer edge, and the deltas collapse to `+1 / +1 / +0` — the
+degenerate case the old, wrong rule was accidentally right about.
+
+**What the cap spans.** The cap is exactly the region the re-stitch cut away:
+the union of the `n − 1` corner wedges (each rebuilt face's triangle
+`r_i, v, r_(i+1)`), closed off across the gap by the straight chord
+`r_(n−1) — r_0`. Traversed as a polygon, its boundary is "chamfer, chamfer, …,
+chamfer, chord". Because the chord replaces the two-segment path
+`r_(n−1) → v → r_0` along the boundary, the boundary of the mesh is itself
+chamfered at `v`: it leaves the old boundary line and cuts the corner. When the
+two boundary spokes are collinear (the common case: a vertex in the middle of a
+straight boundary run) the chord lies *on* the old boundary line and the cap is
+degenerate-free and flush; when they meet at an angle, the chord cuts across the
+boundary corner and the mesh's outline changes there — that is intended.
+
+```
+   BOUNDARY VERTEX v, valence 3. Spokes e_0, e_1, e_2 in disk order; faces
+   f_0 (spanning e_0..e_1) and f_1 (spanning e_1..e_2). The sector from e_2
+   back round to e_0 carries no face — that is the GAP.
+   Drawn as seen from OUTSIDE the surface, so the disk order e_0 → e_1 → e_2
+   runs CCW on the page: right, then up, then left.
+
+   before:                        after:
+
+           e_1                                  e_1   <- e_1 SURVIVES, its
+            |                                    |    v-end re-pointed
+            |                                    |    onto r_1
+      f_1   |   f_0                             r_1
+            |                         f_1'     /   \     f_0'
+            |                                /  cap  \
+   ---------v---------              ----- r_2 --->--- r_0 -----
+   e_2             e_0                    e_2         e_0
+                                     (e_0 and e_2 survive too, re-pointed
+        (gap below)                   onto r_0 and r_2)
+
+   3 ring verts, 3 ring edges: the chamfers r_0—r_1 (minted by f_0's re-stitch)
+   and r_1—r_2 (minted by f_1's), plus the chord r_2—r_0 across the GAP, which
+   no face built and the CAP therefore mints. One triangular cap over all three.
+   The cap is exactly the union of the two wedges (r_0,v,r_1) and (r_1,v,r_2).
+   Delta: +2 V (3 ring verts − v), +3 E, +1 F.
+
+   The arrow on the chord shows the cap's boundary walk, and it points the way
+   the two rules of §5.1 — which are one rule — force it: the cap runs WITH the
+   disk order, r_0 → r_1 → r_2 → r_0 (CCW on the page, so its normal comes out
+   of the page, towards the viewer, i.e. OUTWARD), and therefore crosses every
+   chamfer edge OPPOSITE to the face that shares it — f_0' walks r_1 → r_0 and
+   f_1' walks r_2 → r_1, each descending, per §6.1. The chord r_2 → r_0 is the
+   one leg the cap walks alone.
+```
+
+**Winding.** Unchanged from §5.1: the cap runs the ring in the disk order, wound
+against the direction each re-stitched face traverses the chamfer edge it shares
+with the cap. The gap edge is the one ring edge the cap does *not* share with a
+face, so it ends up with a radial count of **1** — it is a new **boundary** edge
+of the mesh, which is exactly right: a boundary corner must stay on the boundary.
+Every chamfer edge still ends with radial count 2 (its face plus the cap), so the
+surface is closed where it was closed and open where it was open.
+
+**Multiple gaps — including the non-manifold corner, and this is measured.**
+Nothing above depends on there being only one gap. A corner whose disk has several
+faceless sectors closes **each** gap step with its own cap-minted edge and still
+gets exactly **one** cap n-gon over the whole ring. Two shapes reach this:
+
+- A **wire spoke sitting in a gap of its own** (§7.2.1's vertex-mode box).
+- A **non-manifold corner whose disk holds two or more disjoint fans** — the
+  bow-tie: two triangles meeting at a single shared vertex and sharing no edge.
+  The corner is eligible (§2.1: manifoldness is an *edge*-mode precondition), and
+  its disk order is a single ring even though its faces are not: the winding walk
+  of §3.2 traverses a maximal chain of face-sharing spokes, stops when the chain
+  runs out, **restarts** on the next unvisited spoke (§6.6.1), and the chains are
+  concatenated into one cyclic order. Each chain's internal order is pinned by
+  face-sharing; the **steps between chain ends are the gaps**.
+
+  Asked directly, the reference agrees. Bow-tie corner, valence `n = 4`, two
+  fans of two spokes each, so `s = 2` faced steps and `2` gap steps; offset 0.25.
+  In: 5 V / 6 E / 2 F. Out: **8 V / 10 E / 3 F**, face sizes `[4, 4, 4]` — the
+  two triangles each rebuilt one side larger (two quads), and **one quad cap** over
+  all four ring verts, closing both gaps. That is §2.3's multi-gap row exactly:
+  `+(n−1) = +3` V, `+n = +4` E (two chamfers minted by the re-stitch, two gap edges
+  minted by the cap), `+1` F. Pinned by
+  `bevel_vertex_multi_gap_bowtie_corner_gets_one_quad_cap_oracle`.
+
+  > **One caveat, at three or more chains.** With exactly two chains the cyclic
+  > order is fully determined: whichever chain the walk starts on, the ring is the
+  > same cycle up to rotation, so the gap edges and the cap are invariant and a
+  > whole-canonical A/B compare is sound. From **three** chains up, *which* chain
+  > follows which is an artefact of the walk's start and of visit order — the same
+  > freedom §7.2.1 documents for a wire's slot on a closed fan — so different chain
+  > orders mint different gap edges. Counts and the cap's size are still invariant
+  > (`n` ring edges, one `n`-gon cap); the *identity* of the gap edges is not, and
+  > should not be hard-compared without matching the disk order exactly.
+
+#### 6.2.1 The extreme case: a corner with no faces at all (the wire star)
+
+Take the previous paragraph to its limit: a vertex whose spokes are **all** wires,
+so that *every* step of its disk is a gap. Nothing about vertex bevel requires a
+face (§2.1), and the reference does not decline such a corner — it bevels it, and
+the general rule produces the answer with no special case:
+
+- Each wire gets its own ring vert, slid along itself by the offset (§4), and the
+  wire is re-pointed onto it (§8.3.0.4 — trivially, since a wire's own ring vert
+  lies on it).
+- No face is re-stitched, so **no** ring edge is minted by a re-stitch.
+- For `n ≥ 3` the cap mints **all `n`** ring edges and closes the ring with an
+  n-gon. The result is a free-floating polygon whose corners are the beveled ends
+  of the wires — a triangle for a 3-wire hub, a quad for a 4-wire hub.
+- For `n = 2` there is no cap, but the single ring edge `(r_0, r_1)` is **still
+  minted** — and here it cannot come from a re-stitch, because there is no face.
+  It is minted directly by the operator (the §5 pseudocode's `n == 2` branch).
+  The two wires end up joined by a new wire edge; the hub is gone.
+- The original hub vertex is freed like any other beveled corner (§5.1.1).
+
+Count-wise this is just §2.3 with `s = 0`. Worked, at `offset = 0.25`, on a hub
+at the origin with three wires to `(±1, 0, 0)` and `(0, 1, 0)` — 4 V / 3 E / 0 F
+in, **6 V / 6 E / 1 F** out: three ring verts at `(±0.25, 0, 0)` and
+`(0, 0.25, 0)`, the three wire stubs re-pointed onto them, three ring edges, and
+one triangular cap. With only two wires (hub plus `(1,0,0)` and `(0,1,0)`, 3 V /
+2 E / 0 F) the result is **4 V / 3 E / 0 F**: two ring verts, two re-pointed
+wires, one new ring edge joining them, no face.
+
+Every ring edge of a face-less star has radial count 1 (`n ≥ 3`, the cap on one
+side and nothing on the other) or 0 (`n = 2`, the lone ring edge, which is a
+**wire**). The `n = 2` case is the one §6.3's `edges.out` rule has to carve out:
+that ring edge bounds *nothing* — no minted face, no rebuilt one — and is
+nevertheless reported, where an ordinary chamfer edge that merely fails to touch
+a minted face is withheld. (At `n ≥ 3` no carve-out is needed: the ring edges
+touch the minted cap and are reported by the ordinary rule.) And because there is
+no face to share an edge with, the cap's winding is unobservable here (§5.1).
 
 ### 6.3 Identity: the killed faces and the killed vertex
 
@@ -1480,22 +1781,25 @@ output rule is *not* "everything I created". Per domain:
   bevel face.** Not "every edge I created": the withholding of the rebuilt faces is
   paired with a withholding on edges, in the same step. When the operator rebuilds
   an original face it walks that face's edges and *drops* from the edge output every
-  one that touches no minted face. (The lone exception is the ring chain of a
-  **face-less beveled vertex** — a beveled vertex with **no incident faces at all**,
-  whose ring is therefore bounded by nothing: no minted face *and* no rebuilt one, so
-  its chain edges bound nothing whatsoever. Those chain edges *are* reported. Read the
-  exception narrowly, and note that the discriminating property is the **vertex**
-  being face-less, not the chain edge merely failing to touch a *minted* face — the
-  §6.2 boundary corner below is precisely a case where the chain edge touches no
-  minted face and is nonetheless **withheld**, because it does bound the rebuilt
-  original. In particular a **wire spoke** re-attached by §8.3.0.4 is **not** reported
-  either — it is incident to no minted face, and it is not even a new edge, merely a
-  re-pointed one.)
+  one that touches no minted face. The withholding is therefore driven **entirely by
+  the rebuilt faces**: an edge can only be dropped if some rebuilt face walks it. (The
+  lone exception is the ring of a **face-less beveled vertex** — a wire star, §6.2.1 —
+  at valence 2, where there is no cap *and* no rebuilt face, so the ring edge bounds
+  nothing whatsoever and no rebuild walk ever gets the chance to withhold it. It *is*
+  reported. Read the exception narrowly: the discriminating property is the **vertex**
+  being face-less, not the ring edge merely failing to touch a *minted* face — the
+  valence-2 §6.2 boundary corner below is precisely a case where the chamfer edge
+  touches no minted face and is nonetheless **withheld**, because it does bound the
+  rebuilt original. In particular a **wire spoke** re-attached by §8.3.0.4 is **not**
+  reported either — it is incident to no minted face, and it is not even a new edge,
+  merely a re-pointed one.)
 
-**That edge rule has a visible consequence on the uncapped boundary case (§6.2),
-and it is easy to mistake for a bug.** Bevel one corner vertex of an open grid at
+**That edge rule has a visible consequence on the *valence-2* boundary case (§6.2),
+and it is easy to mistake for a bug.** Bevel one **corner** vertex of an open grid at
 `segments = 1`: the corner has two incident edges, so its ring has two boundverts —
-below the minimum for a fill — and **no cap face is minted**. The single chamfer
+below the minimum for a cap — and **no cap face is minted** (this is the valence-2
+degenerate case of §2.3, *not* a general property of boundary corners: the valence-3
+boundary vertex next door along the same edge **is** capped). The single chamfer
 edge spanning the two ring verts is therefore created only as a side-effect of
 rebuilding the one incident original face, and it touches **no minted face**. So it
 is withheld — and *this* is why the exception above is scoped to a face-less **vertex**
@@ -1771,7 +2075,8 @@ customdata two different ways:
 #### 6.5.1 The inheritance rule for chamfer / fill edges
 
 Each chamfer edge is created while a re-stitched incident face is rebuilt
-(§6.1): cutting face `f_i`'s `v` corner into the pair `r_i, r_(i+1)` mints the
+(§6.1): cutting face `f_i`'s `v` corner into the pair of ring verts `r_(i+1)`,
+`r_i` (in that order — §6.1's descending corner run) mints the
 edge `(r_i, r_(i+1))` between them, and the cap then adopts that same edge
 (§5.1, share-don't-duplicate). The inheritance rule is stated against that
 rebuild, because the rebuild is where the new edge first appears and where its
@@ -1818,9 +2123,11 @@ a single pass with no geometry of its own.
 The same rule covers the **cap** edges without a separate step, because the cap
 *adopts* the chamfer edges the re-stitch already built (§5.1): the cap mints no
 new ring edge of its own on an interior fan, so every cap edge already carries
-the CD the re-stitch assigned it. The only edge a cap could mint itself is the
-open-fan closing edge (§6.2), which on a boundary corner has no incident face to
-build it; that case has no second face to inherit from and takes a default.
+the CD the re-stitch assigned it. The edges a cap mints itself are exactly the
+**gap-step** edges (§2.3's table) — the closing edge of an open fan (§6.2), one
+per gap on a multi-gap corner, and all `n` of them on a face-less wire star
+(§6.2.1). A gap edge has no incident original face to inherit from, so it takes
+a default per-edge block.
 
 #### 6.5.2 Why the rule reproduces the A/B observation
 
@@ -2174,8 +2481,14 @@ This is the ring-spanning rule of §6.6.1 worked through on its simplest instanc
 what it establishes about the fan anchor carries verbatim to the junction patch,
 the endpoint fill, and the odd-`segments` centre n-gon.
 
-The closed-fan vertex cap (§5.1) is the single n-gon that closes the ring of new
-ring-verts after a fully-interior corner `v` is sliced off. It inherits the
+The vertex cap (§5.1) is the single n-gon that closes the ring of new ring-verts
+after a corner `v` is sliced off. This subsection derives its donor on the
+**closed** fan, which is the case with the most structure to exploit; §6.6.1.1's
+open-fan fallback extends it to a **boundary** corner, which — from valence 3 up —
+also has a cap (§6.2). A **face-less** corner (§6.2.1) has no incident original
+face at all and therefore no donor: its cap is minted **template-less**, with a
+default per-face block (the regime of §6.6.1.3), and an explicit `material >= 0`
+still stamps the slot afterwards. It inherits the
 **whole face-attribute block** of one specific incident original face of `v`
 (stage 1 of §6.6 — at *every* value of `material`; if `material >= 0` the slot
 field of that block is then overwritten, and the rest of it is not), selected as
@@ -4788,28 +5101,58 @@ the original vertex it hangs off is consumed.
 > vert lies *on* the segment from the vertex to the far tip and so is the nearest
 > candidate by construction). A wire also counts toward the "at least two incident
 > edges" eligibility test of §2.1, so a vertex with one face-spoke and one wire is
-> eligible in vertex mode. Two further consequences worth stating, because they
-> are where the modes visibly part company:
+> eligible in vertex mode — as is a corner with **nothing but** wires (§6.2.1).
 >
-> - **Exactly one rebuilt face grows by an extra corner.** The wire's ring vert
->   sits in *some* sector of the disk order, and the original face spanning that
->   sector picks it up as an extra corner on top of the two ring verts it already
->   gains — so that face grows by **two** sides, not one, while every other
+> **Where the wire's ring vert lands in the disk order — and hence which face, if
+> any, adopts it — depends on whether the fan is closed or open.** The rule the
+> reference follows is one rule, but it has two visibly different outcomes, and
+> conflating them is the standing trap here. The disk order is built by walking
+> maximal chains of *face-sharing* spokes; a wire shares a face with nobody, so it
+> can never be inside a chain. It is appended **where the chain runs out**:
+>
+> - **Closed fan → the wire lands inside a faced sector, and exactly one rebuilt
+>   face grows by an extra corner.** The face chain wraps all the way round, so
+>   "where it runs out" is the seam where the walk closed — and the two spokes on
+>   either side of that seam *do* share a face. The wire's ring vert is dropped
+>   between them, and that face picks it up as an extra corner on top of the two
+>   ring verts it already gains: it grows by **two** sides, while every other
 >   rebuilt face grows by one (§6.1). Worked: vertex-beveling the centre of the
 >   3×3 grid-with-wire (10 V / 13 E / 4 F, wire tip above the centre) gives
 >   **14 V / 18 E / 5 F** with face sizes `[5, 5, 5, 6]` + the pentagonal cap —
 >   five ring verts (four legs + the wire), three quads → pentagons, and the one
 >   quad whose sector holds the wire → a hexagon.
-> - **Which** face that is, is **not geometrically determined.** A wire shares no
->   face with either disk neighbour, so nothing pins its slot in the disk order the
->   way face-sharing pins a faced spoke's; the reference walks the face chain and
->   drops the wire in where the chain runs out. Two implementations with different
->   disk-anchor conventions can legitimately hand the extra corner to *different*
->   faces from the same input. It is a genuine order-of-construction artefact, not
->   an invariant — so an A/B comparison of a vertex-mode wire fixture is only
->   safely asserted up to that choice unless the disk order is matched exactly.
->   (Contrast §6.6.1, where a wire leg is a *degeneracy* that can starve the
->   unbeveled-donor clause: same spoke, different failure surface.)
+>   - **Which** face that is, is **not geometrically determined.** Nothing pins a
+>     wire's slot in the disk order the way face-sharing pins a faced spoke's; the
+>     seam the reference's chain walk closes on is an artefact of where the walk
+>     started. Two implementations with different disk-anchor conventions can
+>     legitimately hand the extra corner to *different* faces from the same input —
+>     a genuine order-of-construction artefact, not an invariant. An A/B comparison
+>     of a **closed-fan** vertex-mode wire fixture is therefore only safely asserted
+>     up to that choice unless the disk order is matched exactly. (Contrast §6.6.1,
+>     where a wire leg is a *degeneracy* that can starve the unbeveled-donor clause:
+>     same spoke, different failure surface.)
+> - **Open fan → the wire lands in the GAP, and NO rebuilt face adopts it.** Here
+>   the chain runs from one boundary spoke to the other and stops, so "where it runs
+>   out" is the faceless gap — and the wire is appended there, *regardless of where
+>   the wire points geometrically*. A wire whose direction projects squarely into
+>   the middle of a faced sector is **still** slotted into the gap. Consequences,
+>   all of them observable:
+>   - **Every rebuilt face grows by exactly one** (§6.1). Nothing grows by two.
+>   - The wire's ring vert is a corner of the **cap** only — which exists, because
+>     an open fan of valence ≥ 3 is capped like any other (§6.2). This is the reason
+>     the open-fan wire case is *not* merely the closed-fan host-choice artefact
+>     wearing a different hat: it changes the face-size **multiset**, not just which
+>     face is which. An implementation that hands the wire's ring vert to a
+>     chain-end face (the *closed*-fan answer) diverges in counts, not in a tie.
+>   - **The host choice is not free here.** Unlike the closed fan, there is nothing
+>     to choose: the gap slot is forced, so a whole-canonical-form A/B compare on an
+>     open-fan wire fixture is sound.
+>   - Worked (the forced case): a single quad, wire hanging off corner `1` into the
+>     void — valence 3, one incident face. Beveling that corner gives
+>     **7 V / 8 E / 2 F**, sizes `[3, 5]`: the quad grown by one to a pentagon, and
+>     a **triangle cap** over the three ring verts (two faced spokes + the wire).
+>   - Several wires on one open fan all queue up in the same gap; the cap absorbs
+>     them all, and its size grows accordingly.
 >
 > The two modes agree on radial-1 spokes, which count in both.
 
@@ -5766,10 +6109,13 @@ patch face is created — the two strips simply run into each other and the
 junction degenerates to a shared seam, the two-boundvert (`s = 2`) degenerate
 that produces no patch. The patch face appears once `s ≥ 3`.
 
-This patch is wound, like the vertex-bevel cap (§5.1), opposite to the way the
-arriving strip faces traverse the boundverts, so each boundvert-to-boundvert
-patch edge ends with radial count 2 (the patch on one side, the arriving strip
-face on the other) — the manifold condition. The patch edges are the **same**
+This patch is wound exactly as the vertex-bevel cap is (§5.1): it walks the
+boundverts **in the disk order** `B_0 → B_1 → … → B_(s−1)`, which is the *same*
+statement as "opposite to the way the arriving strip faces traverse the
+boundverts", and it is the sense that puts the patch's normal on the junction's
+outward axis. Each boundvert-to-boundvert patch edge therefore ends with radial
+count 2 (the patch on one side, the arriving strip face on the other) — the
+manifold condition. The patch edges are the **same**
 edges the arriving strips' near corners already created (each `B_(k-1)`–`B_k`
 segment is a strip edge of `g_k`), so the patch *adopts* them rather than minting
 duplicates, exactly the share-don't-duplicate discipline of §5.1.
@@ -8760,15 +9106,25 @@ keep it distinct from §6.3's numbered *teardown* schedule, which phase E is a p
 
 ```text
     A.  lay out every beveled vertex's ring          (§7.5 / §7.6 / §8.3.0.2)
-    B.  build the strips and fills                   (§7.1 / §8.3.0.2)
+    B.  build the EDGE-mode strips and fills         (§7.1 / §8.3.0.2)
     C.  re-stitch the original faces                 (§6.1 / §6.2)
+    C'. mint the VERTEX-mode cap                     (§5 step 4 / §5.1) — AFTER C,
+                                                     because it ADOPTS the chamfer
+                                                     edges C minted and only CREATES
+                                                     the gap ones (§2.3's provenance)
     D.  ---- WIRE POST-PASS: this section ----       every beveled vertex, all rings final
     E.  free the consumed vertices                   (§5.1.1's loose-vertex free,
                                                       = §6.3's teardown step 5)
 ```
 
-Phases C and D may be interleaved per vertex (neither reads the other's output); phase
-E must not begin until phase D has ended for *all* of them.
+Phase B is the *edge*-mode fill machinery only. The vertex-mode **cap** is not a
+phase-B fill: it runs at C′, after the re-stitch, precisely because its
+adopt-or-create step depends on which chamfer edges C has already built (§5.1). Read
+"cap = fill = phase B" and you invert §2.3's mint/adopt provenance — the cap would
+mint every ring edge and the re-stitch would find them already there.
+
+Phases C/C′ and D may be interleaved per vertex (neither reads the other's output);
+phase E must not begin until phase D has ended for *all* of them.
 
 ```rust
 // The wire post-pass. Runs over every beveled vertex, AFTER every beveled vertex's
@@ -14792,9 +15148,30 @@ Strong A/B cases for the foundational case (building on
 - **Interior valence-4 vertex → quad cap.** The same with four incident faces
   (e.g. an interior vertex of a grid raised into a pyramid so the fan is not
   flat), checking the cap n-gon scales with valence.
-- **Boundary vertex → open chamfer, no cap.** A vertex on the mesh boundary
-  (e.g. a corner of a flat grid), checking the open-fan §6.2 path: ring verts on
-  the boundary edges, re-stitched interior faces, **no** cap face.
+- **Boundary vertex, valence 2 → open chamfer, no cap.** The *corner* of a flat
+  grid, checking the valence-2 degenerate case of §2.3: two ring verts, one
+  chamfer edge, one re-stitched face, **no** cap face. On its own this pin is a
+  trap — it is the one boundary shape whose answer looks like "boundary corners
+  are never capped", which is false. Never land it without the next one.
+- **Boundary vertex, valence 3 → the ring closes across the gap and IS capped.**
+  The *edge midpoint* of a flat grid's boundary (three spokes, two faces): the
+  reference mints the gap edge along the boundary line and a **triangle cap**
+  (§6.2). `+2 V / +3 E / +1 F` — three ring verts *minus* the consumed corner, so
+  `+(n−1) = +2` V, not `+3` (§2.3). Measured on a 3×3 grid at its bottom-edge
+  midpoint: 9 / 12 / 4 in, **11 / 15 / 5** out, face sizes `[3, 4, 4, 5, 5]`. This
+  is the pin that discriminates the real rule from the valence-2 accident.
+- **Non-manifold (bow-tie) corner, valence 4, two gaps → still one cap.** Two
+  triangles meeting at a single vertex: 5 / 6 / 2 in, **8 / 10 / 3** out, sizes
+  `[4, 4, 4]` — one quad cap over all four ring verts, both gap edges cap-minted
+  (§6.2, "Multiple gaps"). The pin that stops "manifold corner" being read into the
+  eligibility test (§2.1), and the only one that exercises `s = 2` with `n − s = 2`.
+- **Face-less wire star → cap over the wires' ring verts.** A hub with three
+  wire spokes and no faces at all (§6.2.1): the hub is consumed, each wire is
+  re-pointed onto its own ring vert, and a **triangular cap** floats over the
+  three of them. `4 V / 3 E / 0 F` in, `6 V / 6 E / 1 F` out. The two-wire hub is
+  the companion pin: no cap, but the ring edge is still minted (`3/2/0` →
+  `4/3/0`). Both fail loudly against any implementation that treats "has no
+  incident face" as "nothing to bevel".
 - **`offset` magnitude.** The same fixture beveled at two offsets, checking the
   ring verts slide proportionally (a position pin, not a topology pin — the
   topology is identical, the positions scale).
@@ -15169,12 +15546,25 @@ bevel as the oracle and pins the resulting mesh, rather than asserting
 hand-computed coordinates; the count deltas (§2.3 for vertex bevel, §7.4 for the
 foundational edge bevel) serve as a sanity backstop.
 
-> **Foundational A/B tests landed (✅).** The foundational single-segment
-> vertex bevel (`offset_type == OFFSET`) is implemented in `LoopMesh::bevel` and
-> A/B-pinned against `bms_bevel`: the interior closed-fan corner (§6.1, cube
-> corner → triangular cap), the boundary open-fan corner (§6.2, flat grid corner
-> → open chamfer, no cap), and two non-adjacent interior corners in one call are
-> real, un-stubbed A/B tests comparing canonical topology + position.
+> **Foundational A/B tests landed (✅), with one known open divergence.** The
+> foundational single-segment vertex bevel (`offset_type == OFFSET`) is
+> implemented in `LoopMesh::bevel` and A/B-pinned against `bms_bevel`: the
+> interior closed-fan corner (§6.1, cube corner → triangular cap), the
+> **valence-2** boundary corner (the flat grid's corner → open chamfer, no cap —
+> the degenerate case of §2.3), and two non-adjacent interior corners in one call
+> are real, un-stubbed A/B tests comparing canonical topology + position.
+>
+> **Open (⚠).** The **valence-≥3 boundary** corner (§6.2 — ring closed across the
+> gap, capped) and the **face-less wire star** (§6.2.1) are A/B-pinned by
+> `#[ignore]`d arms in `op_bevel.rs`: loopmesh follows the *old*, wrong reading of
+> §2.3/§6.2 (no cap on an open fan) and declines a face-less corner outright. The
+> arms are runnable and carry the measured oracle counts; they un-ignore when the
+> loopmesh side implements this section. The **non-manifold (bow-tie) corner** of
+> §6.2's "Multiple gaps" is pinned oracle-only for now, by
+> `bevel_vertex_multi_gap_bowtie_corner_gets_one_quad_cap_oracle`: it states what
+> the reference does with two faced steps and two gap steps (8 V / 10 E / 3 F,
+> sizes `[4, 4, 4]`) so the rule is not merely asserted in prose, and it becomes a
+> cross-backend arm once loopmesh caps open fans.
 >
 > **`offset_type` ≠ `OFFSET` self-test scaffolds landed (🔬).** The four
 > non-`OFFSET` measurement modes of §4.3 have runnable self-test scaffolds that
