@@ -2057,23 +2057,319 @@ Cases worth calling out because they're easy to get wrong:
   on the same vert *except* for the pre-pass options — `use_face_split`
   and `use_boundary_tear` are not available on the single-vert helper.
 
-- **Multiple non-adjacent input verts.** Each is processed
-  independently; the surgeries do not interact (none of `v_i`'s
-  incident topology overlaps any `v_j`'s). The output is the same as
-  calling the operator with one vert at a time, in any order — modulo
-  the customdata identity choice on merged faces, which the canonical
-  comparison's tolerance allows.
+- **Multiple input verts with *disjoint fans*.** The discriminant for
+  whether the input array's order matters is **not** "do the verts touch"
+  — it is **do their fans share a face**. When no two input verts have a
+  face in common, each is processed independently and the surgeries do
+  not interact: every vert's fan is read on radial cycles no earlier
+  merge has appended to or removed from, so every merged face's donor is
+  fixed by that vert's *own* anchor alone (§6.3). The output — topology
+  *and* per-face customdata — is the same as calling the operator with
+  one vert at a time, in any order. Nothing about the input array's order
+  is observable. **The overlapping-fan case is the exact opposite** —
+  see the next bullet.
 
-- **Two adjacent input verts (sharing an edge).** The shared edge
-  vanishes (it sits between two input verts, both flagged), and the
-  fan walks for `v_1` and `v_2` *would have* tried to join the same
-  surrounding faces. The operator handles this by virtue of running
-  phase 3 over each input vert in turn, with the join-pair calls
-  short-circuiting once an edge's radial cycle has been emptied by a
-  previous join. The net effect: the two fans union into one bigger
-  fan, then one merged face. The merged face's corner count is the
-  sum of corner counts of the union of fans, minus the corners of the
-  killed shared edge and the two killed input verts.
+- **Multiple input verts with *overlapping fans* (at least one face in
+  common).** The fans union into one bigger fan and then into one merged
+  face. Two shapes of overlap are worth separating, because the first is
+  routinely mistaken for the whole story:
+
+  - **Fans overlap *and* the verts share an edge.** The shared spoke sits
+    between two flagged verts, so it vanishes: whichever vert is
+    processed first consumes it (its two flanking faces are both in that
+    vert's fan, so the join across it fires and the spoke goes wire), and
+    by the second vert's turn it carries no loops and the sweep skips it.
+    The merged face's corner count is the sum of corner counts over the
+    union of fans, minus the corners of the killed shared edge and the
+    two killed input verts.
+  - **Fans overlap but the verts share *no* edge.** Two verts diagonally
+    across one quad share that quad and nothing else. No spoke vanishes
+    between them, yet the first merge still swallows the shared face — so
+    the second vert's fan, at its turn, contains the *merge product*
+    rather than that original face. Everything below applies here too.
+    Edge-adjacency is only the special case in which the shared spoke
+    additionally disappears.
+
+  **Overlap is what opens the channel through which the input array's
+  order becomes observable — by value.** The verts are processed in the
+  order the caller listed them; the merged face's per-face customdata
+  donor is read from a radial entry *as it stands at each vert's turn*;
+  and an earlier merge can move that entry. So in an overlapping
+  configuration, reversing the input array can leave the topology, the
+  corner count and every element delta identical while changing the
+  *surviving block*. The `[7, 8]` / `[8, 7]` trace below does exactly
+  that, which is why an implementation that processes the array in any
+  other order is wrong, not merely differently-labelled.
+
+  **Overlap is *necessary* for the order to be observable, not
+  sufficient.** Whether it actually is observable depends on which spoke
+  each later vert's donor is read from at its turn — see the mechanism,
+  then the qualifier, below. Disjoint fans close the channel outright;
+  overlapping fans open it, but a particular overlapping pair on a
+  particular fixture may still answer with the same block in both orders
+  (the second trace below is one such pair). Never infer the donor from
+  "the fans overlap" alone: derive it, per fixture, from step 4.
+
+  The mechanism is §6.3's donor rule composed with §6.3's
+  **construction-append** re-seat, and nothing more:
+
+  1. Each vert's merge takes its donor from the **radial entry face of the
+     first radial-2 spoke in disk order, read at the moment that vert is
+     processed** — not from the mesh as the caller handed it in.
+  2. For the **first** vert, the disk and the radial cycles around it are
+     pristine, so the donor is one of the original fan faces, exactly as
+     the single-*input*-vert case of this operator gives it (§6.3's
+     set-input donor rule — *not* the helper's rule of §6.7, which picks a
+     different donor on the same fan).
+  3. That merge **constructs** its union face `F`. Construction mints a
+     fresh loop on **every perimeter edge of `F`**, and the radial
+     **append** rule drags each of those edges' entries *onto* the new
+     loop (§6.3, "the join-donor rule";
+     [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5).
+     So an edge with **exactly one** flank inside the merged region comes
+     out of the merge with `F` as its entry — **displacing** whatever face
+     was seated there before, *whether or not that face survived*. The
+     displaced face is usually still alive: it is simply no longer the
+     entry. Do not reach for the **removal** rule here ("the entry moves
+     forward only when the removed loop *was* the entry", §3.1 point 2) —
+     that rule governs a *dying* loop, and it mispredicts this case
+     outright. The entry moves because a loop was **appended**, not
+     because a face died.
+  4. So a later vert's donor is decided by where its **first radial-2
+     spoke, as it stands at that vert's turn**, sits relative to **the set
+     of merge products standing at that turn**. With three or more input
+     verts there can be *several* such products at once (each earlier
+     vert whose fan was disjoint from the others built its own), so the
+     test is against the set, not against a single "the merged region":
+     - **Both flanks inside the *same* product** → the spoke is interior
+       to that product, was consumed, and is now wire: the sweep skips it
+       and applies the same test to the next spoke in disk order.
+     - **Exactly one flank inside some product `F`** (the other flank
+       being a pristine face) → the spoke is on `F`'s perimeter, its entry
+       has been re-seated onto `F` by construction-append, and the vert
+       donates `F`'s block — i.e. that earlier vert's winner is carried
+       forward.
+     - **Each flank inside a *different* product** → the spoke is *not*
+       wire; it is a live radial-2 edge between two live merge products.
+       **Both** constructions appended a loop to it, so its entry is the
+       loop of the **more recently constructed** product, and that is the
+       block the vert donates. (Two-input-vert configurations can never
+       reach this branch — it needs at least two products already
+       standing. This branch follows from the append rule and is pinned by
+       `dissolve_verts_three_verts_two_products_bridging_vert_face_cd_donor`
+       in `bmesh-compat-tests/tests/op_dissolve_verts.rs`, which dissolves a
+       three-vert two-product configuration and asserts the donor by value
+       on both backends.)
+     - **Neither flank inside any product** → the spoke's radial cycle was
+       never touched, its entry is still an *original* face, and the vert
+       donates **that pristine face**. Every earlier vert's winner is
+       **lost** from this vert's first join (though a later join in the
+       same vert's sweep may still absorb an earlier product — the sweep
+       continues, and it is the *first* join that fixes the donor).
+
+     > **A three-vert instance of the third branch** — each flank inside a
+     > *different* product. On `grid_5x5_faces`, dissolve `[7, 9, 8]`.
+     > Verts 7 (fan `{0, 1, 5, 6}`) and 9 (fan `{2, 3, 7, 8}`) have
+     > **disjoint** fans, so each builds its own product, in listed order.
+     > Vert 8's fan `{1, 2, 6, 7}` overlaps **both**. At vert 8's turn its
+     > anchor `{2, 8}` is flanked by face 1 (absorbed into vert 7's
+     > product) and face 2 (absorbed into vert 9's product) — both flanks
+     > are "inside a merged region", yet the spoke is emphatically *not*
+     > wire: it is a radial-2 edge separating two live products. Its radial
+     > cycle carries vert 7's appended loop, then vert 9's, so the entry is
+     > the **later-constructed** product, vert 9's, and vert 8 donates
+     > **vert 9's** block — which, since vert 9's own pristine anchor
+     > `{3, 9}` seats on the second-built of its flanks, is fixture **face
+     > 3**. A reader who applied the singular "both flanks inside → wire,
+     > skip it" test here would skip a live spoke and mis-derive the donor.
+     > This is a pinned contract, not a derivation:
+     > `dissolve_verts_three_verts_two_products_bridging_vert_face_cd_donor`
+     > asserts the face-3 donor by value on both backends, and contrasts it
+     > with `[7, 8, 9]` on the *same* three verts, which chains to face 1.
+
+  **The chaining claim, with the qualifier it must carry.** It is
+  tempting to conclude that the donor chains transitively through every
+  merge product and that the first-listed vert's winner therefore always
+  survives to the end. That is **false as a universal**, and step 4's
+  **last** branch ("neither flank inside any product") is the
+  counterexample. Sharing a face (or even an
+  edge) guarantees only that the *shared* faces are common to both fans;
+  it says nothing about which spoke the later vert's donor is read from.
+  A later vert's donor re-seats onto the running merge **only when that
+  vert's first surviving radial-2 spoke flanks a face of the merged
+  region** — which is true of every later vert in the `[7, 8]` and
+  `[7, 8, 9]` traces below (each one's anchor happens to flank a face the
+  earlier fan swallowed), but is **not** implied by adjacency, nor by fan
+  overlap in general. The reversed diagonal `[14, 7]`, traced below, is
+  the live counterexample on this very fixture: vert 7's anchor `{1, 7}`
+  flanks faces 0 and 1, *neither* of them in vert 14's fan, so vert 7's
+  first join reads a **pristine** entry and discards vert 14's winner
+  outright. Treat the chain as a
+  **consequence to be re-derived per fixture**, not a law: **never cache a
+  vert's anchor, its entry, or the running donor across another vert's
+  merge.** The whole rule lives in the re-read at each vert's turn (§3.1,
+  point 2's warning is written for precisely this call site).
+
+  > **Worked example (the 5×5 face grid, `[7, 8]` vs `[8, 7]`).** Take
+  > `grid_5x5_faces`, whose 25 quads are built row-major, and dissolve the
+  > two edge-adjacent interior verts 7 and 8. Vert 7's fan is fixture
+  > faces `{0, 1, 5, 6}`, vert 8's is `{1, 2, 6, 7}`; either way the union
+  > `{0, 1, 2, 5, 6, 7}` collapses to a single 10-gon with identical
+  > counts. Both verts sit at a **middle** ring position in the face that
+  > first reached them (§3.1's sub-rule), so their anchors are the
+  > incoming perimeter edges `{1, 7}` and `{2, 8}` respectively, and on a
+  > pristine cycle each anchor's entry is the **second-built** of its two
+  > flanking faces: face 1 for `{1, 7}` (flanks 0 and 1), face 2 for
+  > `{2, 8}` (flanks 1 and 2). But:
+  >
+  > - **Input `[7, 8]`.** Vert 7 goes first, on pristine cycles: anchor
+  >   `{1, 7}`, entry **fixture face 1**, so the merged face `F` carries
+  >   face 1's block. Now vert 8's turn. Its anchor is still `{2, 8}`, and
+  >   `{2, 8}` has **exactly one** flank inside `F` — face 1 was absorbed;
+  >   face 2 was not, and is **still standing**. So `{2, 8}` is a
+  >   *perimeter edge* of `F`: constructing `F` appended a loop to it and
+  >   dragged its entry onto that loop, displacing face 2. Entry is `F`;
+  >   vert 8 donates `F`. **The 10-gon carries fixture face 1.** Note what
+  >   did *not* happen: face 2 never died, so a reader who reaches for the
+  >   removal rule concludes the entry is untouched, predicts face 2, and
+  >   contradicts the oracle. The append is the whole story.
+  > - **Input `[8, 7]`.** Vert 8 goes first, on pristine cycles: anchor
+  >   `{2, 8}`, entry **fixture face 2**, so the merged face `G` carries
+  >   face 2's block. Then vert 7's anchor `{1, 7}` has exactly one flank
+  >   inside `G` (face 1 was absorbed, face 0 was not), so it too is a
+  >   perimeter edge of `G`, its entry has been re-seated onto `G`, and
+  >   vert 7 donates the running merge. **The 10-gon carries fixture face
+  >   2** — and fixture face 1, the answer the other order gives, is one of
+  >   the absorbed faces. The mechanism is the same append as above; that
+  >   the displaced face happened to die here as well is incidental.
+  >
+  > Same mesh, same shape out, different surviving block. The A/B arms
+  > `dissolve_verts_two_adjacent_interior_verts_face_cd_donor`, its
+  > `..._reversed_input_order` contrast, and
+  > `dissolve_verts_three_adjacent_interior_verts_chain_face_cd_donor`
+  > (verts `[7, 8, 9]`, where vert 9's anchor `{3, 9}` is likewise a
+  > perimeter edge of the running merge, so the chain does hold on that
+  > fixture) assert the donor **by value** on both backends, so this is a
+  > pinned contract, not an incidental observation.
+  >
+  > **Why "adjacent" is the wrong discriminant.** (Like the `[7, 8]` trace
+  > above, this diagonal pair is A/B-pinned:
+  > `dissolve_verts_interior_diagonal_pair_face_cd_donor_coincides_in_both_orders`
+  > dissolves `[7, 14]` and `[14, 7]` and asserts the donor by value on both
+  > backends — so every by-value statement below, including the coincidence
+  > of the two orders, is an oracle-confirmed contract.) On the same
+  > fixture, verts 7 and 14 share **no edge** — they are diagonal — but
+  > their fans
+  > (`{0, 1, 5, 6}` and `{6, 7, 11, 12}`) share **face 6**. That overlap
+  > alone is enough to open the channel: dissolve `[7, 14]` and vert 7's
+  > merge `F` swallows face 6, which puts vert 14's anchor `{8, 14}`
+  > (flanked by face 6, absorbed, and face 7, not) on `F`'s perimeter —
+  > so construction-append re-seats that edge's entry onto `F` and vert 14
+  > donates `F`'s block, **face 1**, an entry no original face on `{8, 14}`
+  > ever held. The later vert reads a *merge product*, not the mesh the
+  > caller handed in, with no shared spoke anywhere in the configuration.
+  > **Adjacency is not what opens the channel; fan overlap is.**
+  >
+  > What this pair does **not** show is a change of donor under reversal —
+  > and it is worth being precise about why, because the temptation is to
+  > assume overlap implies order-sensitivity. Reverse to `[14, 7]`: vert 14
+  > goes first on a pristine `{8, 14}` and its product `G` carries the
+  > second-built flank, face 7. Then vert 7's turn — and vert 7's anchor is
+  > `{1, 7}`, flanked by faces **0 and 1**, *neither* of which is in vert
+  > 14's fan. That is step 4's **last** branch: `{1, 7}`'s radial cycle was
+  > never touched, its entry is still pristine, and vert 7's first join
+  > donates **face 1** — discarding `G`'s winner, face 7. The chain then
+  > carries face 1 through the rest of vert 7's sweep (every face vert 7
+  > constructs has `{7, 8}` on its perimeter, so that edge's entry rides
+  > the running merge rather than `G`), and the final union carries **face
+  > 1** — the *same* answer `[7, 14]` gives. Both orders coincide here, for
+  > the un-obvious reason that the reversed order's *later* vert reads a
+  > **pristine** anchor that happens to name the very face the forward
+  > order chains to.
+  >
+  > So **this** pair is an overlap example, not an order-observability
+  > example. It is consistent with the qualifier above: **overlap is
+  > necessary for order to be observable, not sufficient.**
+  >
+  > The coincidence is narrower than it looks, and it is worth stating
+  > exactly, because both over- and under-generalising it will mislead the
+  > next reader. What holds is a claim about **interior–interior**
+  > diagonals on this fixture — two verts, each with a full four-face
+  > interior fan, sharing exactly one face and no edge. For such a pair the
+  > two orders are **asymmetric**: in one order the later vert's anchor
+  > flanks the shared face and therefore *re-seats* onto the running merge
+  > (the `[7, 14]` route), while in the other the later vert's anchor
+  > flanks two faces the first vert never touched and therefore reads a
+  > **pristine** entry (the `[14, 7]` route, step 4's last branch). They are
+  > not the same mechanism at all. What makes the *answers* agree is a
+  > coincidence of this row-major build order: the block the re-seating
+  > route chains forward and the block the pristine route names happen to
+  > be the same fixture face. Change the face build order and the two
+  > routes come apart, even though the branch each order takes does not.
+  >
+  > **This pair is the last branch's only pin — guard it.** The `[14, 7]`
+  > half of
+  > `dissolve_verts_interior_diagonal_pair_face_cd_donor_coincides_in_both_orders`
+  > is, across the whole suite, the sole A/B assertion that lands on step
+  > 4's **last** branch ("neither flank inside any product"), where the
+  > earlier vert's winner is **discarded** rather than chained. That makes
+  > it the regression guard against the most natural wrong implementation:
+  > one that caches the running donor (or the running merge product) across
+  > verts and hands it to every later vert. Such an implementation answers
+  > face 7 for `[14, 7]` — vert 14's own winner, carried forward — instead
+  > of the pristine face 1 the oracle gives, and it reddens **only** this
+  > arm; every other donor arm in the suite happens to take the re-seating
+  > branch, where cached-donor and re-read-entry agree. If you are changing
+  > the sweep, treat a failure here as "I cached something across a vert's
+  > merge", not as a fixture quirk.
+  >
+  > **Diagonal does not mean order-blind.** Restricting the coincidence to
+  > interior–interior pairs is not pedantry — a diagonal pair that is
+  > **order-observable** exists on this very fixture. Take verts **1 and
+  > 8**: opposite corners of face 1, no shared edge, so diagonal by the
+  > same definition. Vert 1 sits on the top boundary, and its two boundary
+  > spokes `{0, 1}` and `{1, 2}` are radial-1, so the sweep skips them
+  > (§3.1) and its first qualifying spoke is the interior `{1, 7}`, whose
+  > pristine entry is **face 1**. Then:
+  >
+  > - **`[1, 8]`.** Vert 1 goes first, donating **face 1**; its product
+  >   covers `{0, 1}`. Vert 8's anchor `{2, 8}` (flanks 1 and 2) now has
+  >   **exactly one** flank inside that product → step 4's second branch →
+  >   re-seat → vert 8 donates the running merge. Final donor: **face 1**.
+  > - **`[8, 1]`.** Vert 8 goes first on a pristine `{2, 8}`, donating
+  >   **face 2**; its product covers `{1, 2, 6, 7}`. Vert 1's `{1, 7}`
+  >   (flanks 0 and 1) now has exactly one flank inside that product →
+  >   re-seat → vert 1 donates the running merge. Final donor: **face 2**.
+  >
+  > Different surviving block under reversal, with no shared spoke
+  > anywhere: a diagonal, order-observable pin available on the existing
+  > fixture. `dissolve_verts_diagonal_pair_face_cd_donor_is_order_observable`
+  > in `bmesh-compat-tests/tests/op_dissolve_verts.rs` dissolves `[1, 8]`
+  > and its reversed contrast `[8, 1]` and asserts both donors by value on
+  > both backends. (The `[7, 8]` trace above remains the *adjacent*
+  > order-observability contract; this one is the diagonal counterpart, and
+  > neither subsumes the other.)
+  >
+  > The nearest existing coverage of the diagonal shape is
+  > `vert_dissolve_helper_overlapping_fans_donor_reads_the_merged_face` — a
+  > **loopmesh in-crate unit test**, not an A/B arm, exercising the §6.7
+  > *helper* across two separate calls (4×4 grid, verts 5 then 10). It
+  > shows a helper's second call reading the first call's merge product; it
+  > does **not** pin this operator's within-call sweep, whose donor rule
+  > (§6.3) differs from the helper's (§6.7).
+  >
+  > **Where the chain breaks.** The reversed diagonal above is one live
+  > instance (vert 7's pristine anchor discards vert 14's winner); vert 8's
+  > *other* spokes show the same break inside the *adjacent* pair, where it
+  > is a near-miss rather than an actuality. `{8, 9}` is flanked by faces 2
+  > and 7, **neither**
+  > of which is in vert 7's fan `{0, 1, 5, 6}`. Vert 7's merge does not
+  > touch that edge's radial cycle at all, so its entry is still a
+  > pristine original face. Had the fixture's build order made `{8, 9}`
+  > vert 8's anchor, `[7, 8]` would have donated an *original* face at
+  > vert 8's turn and vert 7's winner would have been discarded. The
+  > example above chains only because vert 8's anchor happens to be
+  > `{2, 8}`, which does have a flank in vert 7's fan.
 
 - **An entire connected island as input.** Every vert of a small
   closed mesh selected. After phase 3, every face has been merged
@@ -2213,7 +2509,13 @@ Cases worth calling out because they're easy to get wrong:
   [`../BMESH_API.md`](../BMESH_API.md) §5 (`BM_faces_join` / `_pair`),
   with the disk order of §3.1 fixing *which* face is first-passed.
   **This is the set-input form's rule only** — the single-vert helper's
-  donor is the last-completed half (§6.7).
+  donor is the last-completed half (§6.7). When two input verts have
+  **overlapping fans** (they share a face — with or without a shared
+  edge), the entry the rule reads is the one standing at that vert's turn
+  in the input array, and for the later vert that entry may already have
+  been re-seated onto an earlier merge product rather than naming an
+  original face — see the overlapping-fans bullet above for exactly when
+  it has been, and when it has not.
 
 - **`use_face_split = true` on a 3-fan vert where every face is already
   a triangle.** The pre-pass finds every face's corner count is 3 and
@@ -2634,10 +2936,17 @@ Strong A/B cases to cover (built on the fixtures in
   up-front `BM_vert_is_manifold`-style "has a boundary edge → refuse"
   check leaves both corner verts alive (`8 V, 8 E, 1 F`) and diverges
   here.
-- **Two non-adjacent grid centres.** A larger grid (`grid_3x3_faces`)
-  with two non-adjacent interior verts selected. Both fans merge
-  independently. Pins the multi-vert case where the surgeries are
-  topologically disjoint.
+- **Two grid centres with *disjoint fans*.** A grid large enough that two
+  selected interior verts share **no face** — on `grid_5x5_faces`, verts
+  **7 and 21** (the pair the tests use) qualify; on a 3×3-face grid *no*
+  pair of interior verts does (any two of them share a quad), so the
+  fixture must be sized for it. Both fans merge independently and neither
+  donor is disturbed. Pins the multi-vert case where the surgeries are
+  genuinely disjoint — the order-insensitive half of the §8 discriminant.
+  (Verts that merely fail to *share an edge* are **not** enough: diagonal
+  neighbours still share a quad, so the later vert's donor is read through
+  the earlier merge product rather than off the original mesh. Whether
+  that changes the *value* is a per-fixture derivation — see §8.)
 - **Edge-pair vert on an open strip boundary.** A pair of adjacent
   quads where the shared edge's far end has a vert with exactly two
   incident edges (one of which is a boundary edge). Dissolve that
