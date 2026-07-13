@@ -376,13 +376,20 @@ fn BM_edge_rotate(mesh: &mut Mesh, e: Edge, counter_clockwise: bool,
 /// face; the double-report out-param is **optional**, and whether the caller
 /// asks for it *changes what the call does*.
 ///
+/// Arity, ahead of everything else: an **empty** array is rejected (`None`),
+/// and a **one-face** array is an identity no-op — no union is minted, nothing
+/// is killed in either `delete` mode, and the input face itself is handed back.
+/// Only arrays of two or more reach the classify / construct / kill body.
+///
 /// Double report: if the constructed union duplicates a pre-existing face's
-/// corner cycle, the primitive **forks** on `r_double`. Passed `None`, it
+/// corner cycle, the primitive **forks** on `double_out`. Passed `None`, it
 /// resolves the duplicate itself — the fresh union is killed and the
 /// pre-existing face is adopted (and reused, which also suppresses the
 /// per-corner attribute transfer onto it). Passed `Some(&mut _)`, both faces
 /// stay alive and the duplicate is reported back for the caller to resolve.
-/// See [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.2.
+/// **With no duplicate present — the common case — the two forms coincide**:
+/// both return the fresh union. See
+/// [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.2.
 ///
 /// Survivor identity: the merged face is freshly created and seeded with the
 /// per-face customdata of `faces[0]` (the first entry of the array). The
@@ -391,17 +398,42 @@ fn BM_edge_rotate(mesh: &mut Mesh, e: Edge, counter_clockwise: bool,
 ///
 /// `delete` does **not** mean "delete the input faces" — it selects which
 /// elements the call removes, and the two modes remove disjoint kinds of thing.
-/// With `delete = true` (what every in-tree caller passes) the call kills the
+/// Both modes **classify the region identically**; *collected* below always
+/// means that classification's output, and the mode decides only whether the
+/// collected sets are **removed**.
+/// With `delete = true` the call kills the
 /// region's *collected interior edges and buried vertices*, and the input faces
 /// die only as **collateral** of those kills — so an input face incident to
 /// none of them **survives**, overlapped by the merge result. With
-/// `delete = false` the call kills every input face **by name** and leaves the
-/// interior edges and buried vertices behind as wire edges and **wire verts** (a
-/// buried vert keeps its whole disk, so it is not left *loose*). The full rule,
-/// both kill-sets and the survivor case are in
-/// [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.1.2–§4.1.6.
+/// `delete = false` the call kills every input face **by name** — so there are
+/// never survivors — and leaves what the classification collected standing:
+/// wire edges, and **wire verts** (a buried vert keeps its whole disk, so it is
+/// not left *loose*). A **keep-alive** interior edge is collected into nothing
+/// and so is left alone by both modes, but the two modes leave *different
+/// radial cycles* on it. In either mode the kills run **last**, after the
+/// per-corner attribute transfer has read its sources off the input faces'
+/// loops. The by-name arm additionally requires the face array to hold
+/// **distinct** entries — a repeated face would be killed twice.
+///
+/// **Neither mode is "the" mode.** `delete = true` is what a caller wanting a
+/// tidy mesh in one call passes (`dissolve_faces`, and the join-triangles
+/// merge). `delete = false` is what a caller that runs its **own** garbage
+/// collection passes, because it must keep its bookkeeping coherent across the
+/// surgery — that is `dissolve_edges`, `dissolve_verts` and `dissolve_limit`,
+/// i.e. the *majority* of the dissolve family. A port that hard-codes the
+/// deleting mode is porting a different algorithm for those three. The full
+/// rule, both kill-sets, the survivor case, the mode's face-delta domain and
+/// the caller list are in
+/// [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.1.2–§4.1.7.
+///
+/// The two parameters are **independent**: `delete` decides what is removed on
+/// the way out, `double_out` decides who resolves a coincident face, and all
+/// four combinations are reachable and distinct. Tabulated in
+/// [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.1.7 — which
+/// also notes that a port wants `delete` as a *parameter* but the double fork as
+/// *two entry points*, since the two calling forms differ in what they return.
 fn BM_faces_join(mesh: &mut Mesh, faces: &[Face], delete: bool,
-                 r_double: Option<&mut Option<Face>> /* see the fork above */)
+                 double_out: Option<&mut Option<Face>> /* see the fork above */)
     -> Option<Face>;
 /// Pair form: merges the two faces flanking a shared edge, given the edge's
 /// two radial loops. The merged face inherits `l_a`'s face's per-face
@@ -410,8 +442,14 @@ fn BM_faces_join(mesh: &mut Mesh, faces: &[Face], delete: bool,
 /// that face's loop as `l_a` — e.g. dissolve-verts passes the firing edge's
 /// radial entry `e.l` (§2, §7 — the stored pointer, not "the last face
 /// attached") (see
-/// [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.3).
-fn BM_faces_join_pair(mesh: &mut Mesh, l_a: Loop, l_b: Loop, delete: bool)
+/// [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.3). It
+/// carries the same two axes as the many-input form — `delete`, and the
+/// optional `double_out` fork — with the same meanings. All three of
+/// dissolve-edges (§6.4), dissolve-verts (§6.3) and dissolve-limit (§5.2)
+/// reach it as `delete = false` with no `double_out`; their own GC sweeps
+/// remove the wire geometry the call leaves behind.
+fn BM_faces_join_pair(mesh: &mut Mesh, l_a: Loop, l_b: Loop, delete: bool,
+                      double_out: Option<&mut Option<Face>>)
     -> Option<Face>;
 
 /// Dissolve `v`: remove it and repair the surrounding geometry. `BM_vert_dissolve`

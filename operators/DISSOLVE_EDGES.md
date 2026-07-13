@@ -692,24 +692,62 @@ For every input edge `e`:
 
 - Test `BM_edge_loop_pair(e, &l_a, &l_b)`. If true (the edge has
   exactly two adjacent loops belonging to two distinct faces), call
-  `BM_faces_join_pair(bm, l_a, l_b, do_del=false, r_double=null)`.
-  The two faces merge into one; the edge and its two loops are
-  destroyed; the merged face's loop cycle picks up the corners from
-  both source faces (minus the corners that touched `e`).
+  `BM_faces_join_pair(bm, l_a, l_b, delete=false, double_out=none)`.
+  The two faces are merged into one face spanning the pair's outer
+  boundary — the corners of both source faces, minus the corners that
+  touched only `e`.
   `BM_edge_loop_pair` yields `l_a = e.l` (the dissolved edge's radial
-  entry — §3.1) and `l_b = e.l`'s radial-next, so
-  the merged face keeps the identity and per-face customdata of the face
-  on `e.l`. This is the same survivor convention dissolve-verts uses for
+  entry — §3.1) and `l_b = e.l`'s radial-next. The merged face is a
+  **fresh** face
+  ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.2 — the join *constructs*
+  its union, it does not recycle an input handle), but it inherits the
+  **per-face customdata** of the face on `l_a` (the join seeds the union
+  from its first face), which is what "the face on `e.l` wins" means here.
+  This is the same survivor convention dissolve-verts uses for
   the entry of the first radial-2 spoke at the dissolved vert
   ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3 / §11), with the
   dissolved edge `e` standing in for that spoke (see §3.1).
 - If `BM_edge_loop_pair` returns false (wire, boundary, self-radial,
   or non-manifold per §3), the merge call is skipped silently.
 
-The `do_del=false` flag passed to `BM_faces_join_pair` tells the
-primitive *not* to garbage-collect the orphaned edges itself —
-the operator does its own GC sweep in phase 5 (§6.5) so the bit
-flags from phase 1 stay coherent.
+**What `delete = false` means here — and what happens to `e`.** The
+`delete` parameter of the join
+([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.6) does *not* mean "delete
+the input faces". Passed `false`, the join kills the two flanking faces
+**by name** — their loops die with them, including the two loops on `e` —
+and it does **not** run the cascade that would remove the geometry its
+classification collected. So `e` itself is **not destroyed by the join**:
+it is left standing with an **empty radial cycle**, a wire edge lying
+inside the merged face. Phase 5's GC sweep (§6.5 step 1) is what destroys
+it, and only because phase 1 seeded `e` with the garbage-collect bit.
+
+Two reasons the operator wants it that way. First, the by-name kill is
+unconditional: whatever the pair's shape, both flanking faces are gone
+when the call returns, so no
+[`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.4 "survivor" can appear
+behind the operator's back. (The deleting mode would in fact *also* leave
+no survivor here — but only because this section's `BM_edge_loop_pair`
+gate has already established that `e` is **manifold**, and a two-face region joined
+across a manifold shared edge always cascades into both its faces. That
+derivation, and the one region shape where it fails, are in
+[`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.6, "could a deleting join
+leave a survivor here?". The mode's guarantee is *unconditional*; the
+gate's is *contingent* — which is the difference a port should care
+about.) Second, deferring the removal keeps the phase-1 bit flags
+coherent — the operator, not the primitive, decides when marked elements
+disappear, and its GC then reaps exactly what the cascade would have. That
+equivalence is not free, and it is worth knowing why it holds: phase 1
+seeds the garbage-collect bit on every edge and vert of **both full face
+perimeters** of every input edge, and everything either kill-set of that
+pair's join can name lies on those perimeters — so the seed is a superset
+of the collected sets, and every collected element does end up radial-empty
+(edges) or disk-empty (verts). A narrower seed would leave wire geometry
+standing that the deleting mode would have consumed; the **pinch** of
+[`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.4 (two faces sharing *two*
+edges at a buried vertex) is the shape that exposes the difference, since
+there the join collects the **vertex**, not the edges, and the sweep can
+only reach the vertex *after* it has reaped the two wire edges that were
+its disk.
 
 Per-edge dispatch ordering: the input set is iterated by the BMOP
 slot's own ordering (typically insertion order). Order-dependence is
@@ -1041,8 +1079,11 @@ fn dissolve_edges(mesh: &mut Mesh, params: DissolveEdgesParams) {
         // face, so the merged face inherits the per-face customdata of the
         // face on e.l — the dissolve_verts first-radial-2-spoke-entry
         // analogue (§3.1, §11).
+        // The non-deleting mode: both faces die by name, `e` is left behind
+        // as a WIRE edge, and phase 5's GC (not the join) destroys it.
         if let Some((l_a, l_b)) = edge_loop_pair(mesh, e) {
-            let _ = faces_join_pair(mesh, l_a, l_b, /* do_del = */ false);
+            let _ = faces_join_pair(mesh, l_a, l_b,
+                                    /* delete = */ false, /* double_out = */ None);
         }
     }
 

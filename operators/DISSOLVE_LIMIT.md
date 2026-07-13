@@ -352,8 +352,27 @@ The pass loops:
    changed since the cost was computed (a previous merge may have
    demoted `e` from manifold to non-manifold, or vice versa).
 3. **Attempt the merge.** Call `BM_faces_join_pair(bm, e.l,
-   e.l.radial_next, do_del=false)`. The merge produces a new face
-   `f_new` on success or `null` on failure.
+   e.l.radial_next, delete=false, double_out=none)`. The merge produces a
+   new face `f_new` on success or `null` on failure.
+
+   The **non-deleting** mode
+   ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.6) is deliberate, and
+   this operator is — with dissolve-edges and dissolve-verts — one of its
+   three canonical callers. It kills the two flanking faces **by name**
+   (so no [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.4 survivor can
+   appear behind the pass's back, whatever the pair's shape — and note
+   that step 2's manifoldness re-test means the *deleting* mode would not
+   leave one here either, though for a contingent reason rather than an
+   unconditional one; see that document's §4.1.6, "could a deleting join
+   leave a survivor here?")
+   and leaves what its classification collected **standing**: `e` itself
+   becomes a **wire** edge rather than being destroyed by the join, and a
+   vertex buried between two shared edges keeps its (now face-less) disk.
+   The pass sweeps all of it in §5.4 — which is why §5.4 exists and why it
+   is mesh-wide rather than seeded. Deferring the removal is what keeps the
+   pass's own bookkeeping coherent: the heap-table indirection (§5.3) and
+   the vert-pass input array are indexed by element, and a cascade firing
+   inside the primitive would free elements those tables still name, mid-loop.
 4. **If merge succeeded:** mark the heap node corresponding to `e`
    as removed (set its slot in the heap-table to `null`), set
    `f_new.no` to the freshly-recomputed face normal, mark `f_new`
@@ -734,7 +753,7 @@ cost-function and a different per-pop surgery:
    (§6.3) — `bm_vert_collapse_is_degenerate(v)`. If degenerate,
    set the heap node's cost to `COST_INVALID` and continue (don't
    collapse).
-3. **Collapse.** Call `BM_vert_collapse_edge(bm, v.e, v, do_del=true,
+3. **Collapse.** Call `BM_vert_collapse_edge(bm, v.e, v, delete=true,
    ..., true)`. The two incident edges merge into one survivor
    `e_new`; the vert is killed.
 4. **Re-score adjacent verts.** For each endpoint vert of `e_new`,
@@ -836,7 +855,7 @@ is replaced by a much simpler **unconditional linear sweep**:
 ```
 for each vert v in the candidate set:
     if v is non-null AND BM_vert_is_edge_pair(v):
-        BM_vert_collapse_edge(bm, v.e, v, do_del=true, ..., true);
+        BM_vert_collapse_edge(bm, v.e, v, delete=true, ..., true);
 ```
 
 There is no heap, no cost function, no angle test, no degeneracy
@@ -1130,7 +1149,11 @@ fn dissolve_limit(mesh: &mut Mesh, params: DissolveLimitParams) {
 
         let l_a = e.first_loop();
         let l_b = l_a.radial_next();
-        let f_new = faces_join_pair(mesh, l_a, l_b, /* do_del = */ false);
+        // Non-deleting (§4.1.6 of DISSOLVE_FACES): both faces die by name,
+        // `e` is left as a wire edge, and §5.4's sweep — not the join —
+        // removes it.
+        let f_new = faces_join_pair(mesh, l_a, l_b,
+                                    /* delete = */ false, /* double_out = */ None);
 
         if let Some(f_new) = f_new {
             e_heap.remove(top.node);
@@ -1187,7 +1210,7 @@ fn dissolve_limit(mesh: &mut Mesh, params: DissolveLimitParams) {
         for opt_v in v_input.iter() {
             if let Some(v) = opt_v {
                 if is_edge_pair(mesh, *v) {
-                    vert_collapse_edge(mesh, v.e, *v, /* do_del = */ true);
+                    vert_collapse_edge(mesh, v.e, *v, /* delete = */ true);
                 }
             }
         }
@@ -1222,7 +1245,7 @@ fn dissolve_limit(mesh: &mut Mesh, params: DissolveLimitParams) {
             continue;
         }
 
-        let e_new = vert_collapse_edge(mesh, v.e, v, /* do_del = */ true);
+        let e_new = vert_collapse_edge(mesh, v.e, v, /* delete = */ true);
 
         if let Some(e_new) = e_new {
             v_heap.remove(top.node);

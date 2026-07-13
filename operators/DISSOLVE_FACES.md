@@ -739,9 +739,51 @@ passes, and what any caller wanting "merge these faces" means. It is
 worth being precise about the other mode anyway, because the parameter's
 name invites the wrong guess.
 
-`delete` does **not** mean "delete the input faces". It selects *which
-elements the primitive removes*, and the two modes remove **disjoint**
-kinds of thing:
+**The arity guard comes first, before either mode.** The primitive checks
+the size of the face array *before* it classifies anything, and two sizes
+never reach the mode fork at all:
+
+- **An empty array is rejected.** Nothing is constructed, nothing is
+  killed, the call fails (§4.3's null sentinel). This is a caller error,
+  not a topological failure.
+- **A one-face array is an identity no-op.** The primitive mints **no**
+  union, kills **nothing** — in *either* mode — and hands the single
+  input face straight back as the result. The returned handle *is* the
+  input handle.
+
+The one-face case matters because §4.1.6's description of the
+non-deleting mode ("iterate the input array and kill each entry") is
+otherwise read as unconditional. It is not: an implementor who applies it
+literally at `n = 1` kills the lone face and mints a fresh union over its
+own perimeter. The **face count** would coincide (`−(1 − 1) = 0` either
+way), so a count-only test sees nothing — but the returned face's
+*identity* differs (a fresh handle, not the input's), its per-corner data
+has been re-transferred, and its perimeter edges have re-seated radial
+entries. That is a visible divergence, and it hides from exactly the
+assertions a delta-focused test makes. Guard the arity, then fork on the
+mode.
+
+(This is the *primitive's* contract. The **operator** never hands it a
+one-face array — §3.1 skips singleton regions before the call — so §7's
+singleton row is about a merge that never happens, not about this guard.
+The two are different statements at different surfaces.)
+
+**The array's entries must also be distinct.** The primitive takes the
+input as a *set* of faces and does not de-duplicate it. Under
+`delete = true` a repeated entry is harmless — the classification builds a
+membership set, and the cascades kill each collected element once, so a
+duplicate is idempotent. Under `delete = false` it is **not**: the by-name
+kill walks the array, so a face listed twice is killed twice, and the
+second kill operates on a freed handle. Distinctness is a precondition of
+the *whole* call, but it only bites in one of the two modes — which is why
+it belongs beside the arity guard rather than in the mode's own
+description. The region walker (§3.3) emits each face once, so an operator
+that sources its array from the walker satisfies this for free; a
+hand-built array does not.
+
+With `n ≥ 2`, `delete` does **not** mean "delete the input faces". It
+selects *which elements the primitive removes*, and the two modes remove
+**disjoint** kinds of thing:
 
 | Mode | What the primitive removes | How input faces die |
 |---|---|---|
@@ -750,38 +792,420 @@ kinds of thing:
 
 Read the second row carefully. In the non-deleting mode the primitive
 skips both cascades entirely and instead kills each face in the input
-array explicitly. The classification and collection of §4.1.1–§4.1.3
-still happen — they are needed to find the boundary — but the collected
-edges and vertices are **not** removed. The region's interior edges are
-therefore left behind with no faces on them at all: they become **wire
-edges** dangling inside the union face, and a region-enclosed vertex
-keeps its **entire disk** — it survives as a **wire vertex** at the hub
-of those wire edges. (It is *not* a loose vertex: "loose" means *no
-incident edges* (§4.4), and this vertex has all of them still. The
-`delete = false` mode strands geometry; it does not disconnect it.) The
-union face is
-constructed identically, and the mesh's face count lands on the naive
-`−(n − 1)` in every case, survivors included.
+array **explicitly, by name**. The classification of §4.1.1–§4.1.3 still
+happens — the boundary edge set is needed to construct the union either
+way — but nothing it collects is removed. The union face is constructed
+identically. Only the *deleting* is different.
 
-So the two modes are not "same result, one tidier". They differ in
-*what is left in the mesh*:
+> **The word "collected", fixed.** Throughout this document **collected**
+> names the *output of §4.1.3's classification* — the `kill_edges` and
+> `kill_verts` sets — and nothing else. It is **mode-independent**: both
+> modes classify the region identically and collect identically. The mode
+> decides only whether the collected sets are **removed**. So "the
+> collected centre vertex" is a true statement of a `delete = false` call
+> even though that call removes nothing; the vertex is collected and left
+> standing. (The complementary error is just as common and is why the
+> convention is worth pinning: a **keep-alive** interior edge is collected
+> into *nothing* by *either* mode — see §4.1.7. "Interior" and "collected"
+> are different predicates.)
 
-- Take §4.1.4's row-of-three fixture (12 V, 16 E, 5 F). With
+**The by-name kills run strictly last.** They occupy the same slot in the
+four-step order (§4.1.2) that the two cascades occupy in the deleting
+mode: *after* the union has been constructed, and *after* the per-loop
+attribute transfer has read its sources (§4.1.2 step 2, §4.1.5). This is
+not a stylistic ordering — it is a precondition. The transfer reads each
+boundary loop's per-corner data **off the input faces' own loops**, so an
+implementor who takes "iterate the input array and kill each entry" as
+the mode's *definition* and runs it first destroys every source the
+transfer needs and mints an under-initialised union. The mode changes
+*what* is killed, never *when*: classify → construct → transfer → kill,
+in both modes.
+
+Two further consequences follow, and they are the two things a test on
+this axis has to look at.
+
+**(a) There are no survivors.** §4.1.4's survivor exists only because in
+the deleting mode a face dies *by cascade*, and a face incident to
+neither kill-set is never reached by one. The non-deleting mode does not
+depend on reachability at all: it iterates the input array and kills each
+entry. **Every input face dies, on every region shape** — that is the
+mode's whole postcondition, and it is exactly the property §4.1.4 says
+the deleting mode does *not* have. The two modes invert each other on it:
+the deleting mode is guaranteed to leave the edges and verts tidy and may
+leave a face behind; the non-deleting mode is guaranteed to leave no face
+behind and *will* leave edges and verts untidy.
+
+**What that does _not_ license is a universal face-delta claim.** "No
+survivors" is about *which faces die*; the delta additionally counts what
+was *minted*, and the mint is not unconditional. State the domain:
+
+| Non-deleting call, with `n ≥ 2` | Faces killed | Union minted and kept | Face delta |
+|---|---|---|---|
+| Succeeds; no double, or a double under the **report** form (§4.1.7) | `n` (by name) | 1 | **`−(n − 1)`** |
+| Succeeds; a double resolved by **reuse** (§4.1.7) | `n` (by name) | 0 — the fresh union is minted and then killed; the pre-existing coincident face is returned in its place | **`−n`** |
+| Fails (§4.3: over-shared edge, or the boundary will not chain) | 0 | 0 | **`0`** |
+
+So the naive `−(n − 1)` holds **on a successful join of `n ≥ 2` faces
+whose double, if any, is not resolved by reuse**. A reuse-resolved double
+costs one face more (`−n`, the same extra face §4.2 and §7's "double face
+produced" row already price in — the input faces die by name regardless,
+so the double's cost is *additive* here, not an alternative to it), and a
+failed join costs nothing. This is not pedantry: §5's mop-up is a
+*detector* built on precisely this arithmetic (it fires on the excess of
+the actual face count over the predicted one), and the A/B tests on this
+axis assert face counts **by value**. Get the domain wrong and the
+detector mis-fires on exactly the inputs it exists for.
+
+Within that domain, §5's mop-up would have nothing to do — there is no
+survivor for it to find.
+
+**(b) The interior geometry is stranded, not disconnected.** Take a
+region-interior edge (§4.1.1: exactly two input faces on its radial).
+After the join, both of those faces are dead — killed by name — and the
+edge is still there, holding whatever radial loops it had that did *not*
+come from the input set:
+
+- A **manifold** interior edge (total face count 2, i.e. its radial was
+  the two input faces and nothing else) loses both of them and is left
+  with an **empty radial cycle**: it becomes a **wire edge**, dangling
+  inside the union face's territory.
+- A **keep-alive** interior edge (§4.1.3 — the chord whose radial also
+  carries out-of-region faces) keeps exactly those out-of-region faces.
+  It is not a wire edge; it is an ordinary edge that has lost **both** of
+  its input-face loops. Neither mode *deletes* this edge — but do not
+  read that as "the two modes agree here". They agree the edge
+  **survives**; they disagree about its **radial contents**, which is
+  what a test on this axis actually reads.
+
+  The deleting mode removes an input-face loop from the chord only when
+  the cascade happens to reach that face *through some other edge of it*.
+  The non-deleting mode removes **both**, unconditionally, because both
+  faces die by name. So whenever a keep-alive chord carries a §4.1.4
+  **survivor**, the modes leave different radials on it. §4.1.4's
+  row-of-three is the demonstration and is not a special fixture: with
+  `delete = true` the chord `{2,3}` ends carrying the survivor `f2` plus
+  the two fins — radial **3**; with `delete = false` `f2` is killed by
+  name, and the chord ends carrying the two fins alone — radial **2**.
+  Same edge alive in both, different cycle on it.
+
+  The precise statement, then: on a keep-alive chord the non-deleting
+  mode loses **both** input-face loops, while the deleting mode loses
+  only those whose faces the cascade reached by another route.
+
+A **region-enclosed** vertex (§4.1.3's second channel) keeps its
+**entire disk**, because every edge of that disk is by definition a
+region-interior edge and none of them were removed. It survives as a
+**wire vertex** — a vertex whose incident edges all still exist and all
+now bound no face — sitting at the hub of a little wire fan inside the
+union. It is *not* a **loose** vertex in this guide's sense (§4.4:
+"loose" means *no incident edges at all*): the non-deleting mode strands
+geometry, it does not disconnect it. A caller that wants the vertex gone
+must sweep the wire fan first, at which point the vertex becomes loose
+and can be killed.
+
+Worked examples, both used as A/B fixtures:
+
+- **A 2×2 block of quads** (9 V, 12 E, 4 F; the centre vertex is buried,
+  the four spokes are its whole disk). `kill_edges` is **empty** —
+  every interior edge has the buried centre as an endpoint, so §4.1.3
+  routes it to the vertex channel — and `kill_verts = { centre }`.
+  With `delete = true`: killing the centre takes its four spokes, which
+  take all four quads, leaving the union square alone — **8 V, 8 E,
+  1 F**. With `delete = false`: the classification is *identical* (the
+  centre is collected just the same), it is simply not acted on — the
+  four quads die by name, and the union square stands over **four wire
+  spokes meeting at a wire vertex** — **9 V, 12 E, 1 F**. Same one face, same perimeter;
+  one extra vertex and four extra (now face-less) edges. This is the
+  clearest demonstration of the axis, because it exercises *both* the
+  wire-edge and the wire-vertex leftovers at once.
+- §4.1.4's **row-of-three** fixture (12 V, 16 E, 5 F). With
   `delete = true` the join ends at **4 faces** (the survivor `f2` still
   alive) and **15 edges** — the manifold interior edge `{1,4}` is gone,
-  the chord is kept. With `delete = false` it ends at **3 faces** (`f0`,
-  `f1`, `f2` all killed by name; the union and the two fins remain) and
-  **16 edges** — `{1,4}` survives as a **wire edge** stranded inside the
-  octagon.
-- Take §4.4's pinch fixture. With `delete = true` the pinch vertex is
-  consumed. With `delete = false` it is still there, joined to the union's
-  perimeter by two wire edges.
+  the chord is kept, and the chord's radial is **3** (`f2` + the two
+  fins). With `delete = false` it ends at **3 faces** (`f0`, `f1`, `f2`
+  all killed by name; the union and the two fins remain) and **16 edges**
+  — `{1,4}` survives as a **wire edge** stranded inside the octagon,
+  while the chord survives with a radial of **2** (the fins alone). Note
+  the face delta here is `−(n − 1) = −2` (5 F → 3 F) and *not* `−n`:
+  there is no double on this fixture. Note too that the edge count and
+  the chord's radial *both* differ between the modes even though neither
+  mode deleted the chord — this is the (b) contrast in numbers.
+- §4.4's **pinch** fixture. With `delete = true` the pinch vertex is
+  consumed. With `delete = false` it is still there, joined to the
+  union's perimeter by two wire edges.
 
-A caller wanting the non-deleting mode is normally one that intends to
-sweep the orphaned wire geometry itself, or one that wants the union
-built without disturbing edges other code still holds references to.
-Nothing in the dissolve family uses it, and the rest of this document
-assumes `delete = true` throughout.
+**Who actually calls this mode — and why it matters to a port.** The
+non-deleting mode is not a curiosity with no users. Among the dissolve-family
+operators that call the many-input join **at all**, it is the **majority**
+convention: three pass `delete = false`, and only `dissolve_faces` passes
+`delete = true`. A port of any of the three that quietly substitutes a
+deleting join is porting a different algorithm. (One further family member,
+[`DISSOLVE_DEGENERATE.md`](DISSOLVE_DEGENERATE.md), never calls the join at
+all — it is a collapse / ear-clip pass — so it is outside this count, and no
+statement here about "the family" should be read as reaching it.)
+
+- [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §6.4 merges each input edge's
+  face pair with `delete = false`, and then sweeps the orphaned geometry
+  itself in its phase-5 garbage collection (§6.5 steps 1–2: kill the
+  GC-seeded edges whose radial is now **empty**, then the GC-seeded verts
+  whose disk is now **empty**).
+- [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3 does the same for each
+  radial-2 spoke around the dissolved vertex, and sweeps in its §6.4 GC
+  pass — which is what actually removes the spokes *and the dissolved
+  vertex itself*.
+- [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5.2 does the same for every
+  edge it pops off its cost heap, and sweeps in its own §5.4 cleanup
+  (kill every edge that became wire and was not wire on entry; kill any
+  endpoint left isolated).
+
+All three are exactly the caller this mode is *for*: one that wants the
+guaranteed "every input face is gone" postcondition — no §4.1.4 survivor
+can appear behind its back, **whatever the region shape**, and *that*
+unconditionality is the point (the deleting mode reaches the same
+postcondition at these three sites too, but only because of what their
+gates happen to guarantee about the region — see "could a deleting join
+leave a survivor here?" below) — and that intends
+to sweep the orphaned wire geometry on its own schedule, because it has
+bookkeeping (op-flag bits, a heap-table, an input array of vert
+candidates) that must stay coherent across the surgery and would be
+corrupted by a cascade firing inside the primitive.
+
+The operator that does **not** use it is `dissolve_faces` itself: it
+wants the tidy mesh, so it takes the cascade, and it handles §4.1.4's
+survivor in its own §5 pass. Within the family it is the **exception**,
+not the rule. The rest of this document assumes `delete = true` throughout
+— but read that as "the rest of *this operator*", not "the rest of the
+family".
+
+**A sweep is not automatically the same thing as a cascade**, and a port
+must check rather than assume. The two coincide only when the sweep's
+reach covers everything the classification collected: every collected
+edge does end with an empty radial and every collected vertex does end
+with an empty disk (that is what "collected" means, §4.1.3), so a sweep
+whose *seed set* is a superset of the collected sets removes precisely
+what the cascade would have. All three operators above are built so that
+it is, though each for its own reason:
+
+- **dissolve-limit**'s sweep is *unseeded* and mesh-wide (it reaps every
+  edge that became wire and was not wire on entry, and every endpoint left
+  isolated), so the superset property is trivial.
+- **dissolve-edges**' GC seed is *both full face perimeters* of every
+  input edge. Every element either kill-set of that pair's join can name
+  lies on one of those two perimeters — an interior edge of the pair is on
+  both, and a buried vertex is a corner of both — so the seed contains
+  them.
+- **dissolve-verts**' seed is the least obvious of the three, because it
+  is per-*fan* rather than per-edge-pair: phase 1 (§6.1 of that document)
+  walks every loop of the dissolved vertex and flags each loop's vert and
+  edge, so the seed is the union of the **full perimeters of every face in
+  the fan**. Each pairwise join fired later in the fan takes two faces
+  drawn from that fan — or one face drawn from it and one *running merged
+  face* whose perimeter is a subset of the fan's perimeters — so every
+  element either of *that* join's kill-sets can name still lies inside the
+  original seed. (Newly minted union faces bring no new edges or verts:
+  the union is constructed over boundary edges that already existed, §4.1.2.)
+  The seed is therefore a superset for every join in the fan, not just the
+  first.
+
+Where a port's own sweep is narrower than that — or absent — the modes are
+**not** interchangeable, and §4.4's pinch is the fixture that shows it: with
+`delete = true` the pinch vertex is *collected and consumed*, whereas
+with `delete = false` it is left standing on two wire edges, and a sweep
+that only reaps verts with an **empty** disk will not touch it until
+those two edges have been reaped first.
+
+**Could a deleting join leave a survivor here?** The superset argument
+above covers the *edges and verts* the two modes disagree about. It says
+nothing about **faces**, and faces are the asymmetric half: the
+non-deleting mode's by-name kill can never leave a §4.1.4 survivor, the
+deleting mode's cascade *can* — and no sweep in any of the three
+operators would clean one up, because all three GCs reap only **edges and
+verts, never faces**. A port that swaps the mode is therefore only safe if
+it can show that **a survivor is unreachable at its call sites**. It can,
+and here is the derivation, because it is the one thing that licenses the
+substitution:
+
+All three call sites join **exactly two faces** — the loop pair of a
+single manifold edge. So take `n = 2`, a region of `f_a` and `f_b`:
+
+1. **A successful join implies the pair shares at least one interior
+   edge.** If it shares none, every edge of both faces is a boundary edge
+   of the region, and the union's boundary is *two* disjoint cycles (or a
+   figure-eight, if the faces touch at a vertex) — which will not chain
+   into a simple cycle, so the join **fails** and deletes nothing (§4.3).
+2. **If that shared edge is manifold, the cascade takes both faces.**
+   Feed the edge through §4.1.3. Either *no endpoint is region-enclosed* —
+   and then the ≤ 2-total-faces test passes by manifoldness, so the edge
+   itself is collected into `kill_edges` — or *some endpoint is
+   region-enclosed*, and that vertex is collected instead. **Either
+   collected element is incident to both faces**: the edge carries `f_a`
+   and `f_b` on its radial by construction, and a region-enclosed endpoint
+   of it is a corner of both. So the cascade of step 3/4 reaches both, and
+   both die. No survivor.
+3. **This is universal over the pair's shape.** It does not care whether
+   the pair shares exactly one edge, or two (§4.4's **pinch**, where the
+   collected element is the buried vertex and the edges ride down inside
+   its disk), or more. One manifold shared edge is all the argument needs.
+
+**The one escape** — and it is real. Suppose *every* edge the pair shares
+is **keep-alive** (total radial ≥ 3). Then no shared edge is collected;
+and no vertex is either, because a region-enclosed vertex's disk consists
+entirely of *genuinely manifold* interior edges (§4.1.3's first
+consequence), of which this pair has none. Both kill-sets are **empty**,
+the deleting join builds the union and destroys nothing, and **both inputs
+survive underneath it** — §7's `s == n` row, instantiated at `n = 2`
+(`+1 F, 0 E, 0 V`). Under the non-deleting mode the same input loses both
+faces by name. This is the sharpest divergence the two modes have.
+
+**All three operators exclude the escape by gating before they call.**
+Dissolve-edges skips any edge with no loop *pair*; dissolve-limit re-tests
+manifoldness at pop time; dissolve-verts only fires on radial-2 spokes. In
+every case the shared edge that motivated the call is manifold **by
+construction**, so step 2 applies and the escape cannot be entered. That —
+not any property of the join itself — is why substituting the deleting
+mode at these three sites is *gate-blind* rather than wrong.
+
+Two corollaries a port should internalise:
+
+- **The safety is the caller's, not the primitive's.** It is contingent on
+  the gate. Widen any of these three to an `n > 2` region, or to an edge
+  that was not manifold-tested, and the substitution becomes a live bug
+  whose symptom — a stranded input face lying under the merge result,
+  forever, because the GC never looks at faces — is exactly the kind of
+  corruption that surfaces three operators later.
+- **No A/B test can pin this**, in either direction. The survivor case is
+  *unreachable* through these three operators, so there is no input that
+  makes the mode difference observable at their surface; and the mode's
+  own discriminating fixture (the §4.4 pinch) is reaped identically by
+  their sweeps, per the superset argument. The pinch A/B pins are worth
+  having — they hold the *agreement* down against a future narrowing of a
+  sweep — but the no-survivor half of the claim is a proof obligation, not
+  a test obligation, and it lives here in prose because there is nowhere
+  else it can live.
+
+#### 4.1.7 `delete` and double-reporting are independent axes
+
+The many-input join has **two** boolean-ish parameters, and they are
+frequently conflated because both are about "what the primitive cleans
+up on its way out". They are orthogonal, and a reader who has only met
+one of them will mis-predict the other.
+
+The second axis is the **double out-parameter** of §4.2 — and note that
+it is not a flag at all: the choice is made by *whether the caller passes
+somewhere to write the answer*. Supplying the out-parameter selects the
+**report** behaviour (both faces are left standing; the caller resolves
+the overlap). Omitting it selects the **reuse** behaviour (the primitive
+resolves the overlap itself: it kills the union it just built and returns
+the pre-existing coincident face in its place — customdata, flags and
+all). See §4.2, and note the §9 consequence: the per-loop attribute
+transfer is skipped **only** in the reuse case, because only there is the
+freshly-built union about to die.
+
+The four combinations, all reachable. **Read the table under its
+precondition:**
+
+> **The double column is conditional on a double existing at all.** A
+> "double" is a pre-existing face whose corner cycle coincides with the
+> union's boundary (§4.2), and on the overwhelming majority of inputs
+> there is **no such face**. When there is none, the *report* and *reuse*
+> forms do **exactly the same thing** — both return the fresh union, and
+> they are indistinguishable but for the out-param write (report writes a
+> null; reuse has nowhere to write). The two columns diverge **only** on
+> a fixture that actually carries a coincident face. Everything the
+> right-hand column says about "the pre-existing face" is therefore
+> premised on one being found; with no double, it says nothing at all.
+
+Note also that the `delete` column's phrasing is about the **collected**
+sets (§4.1.3's `kill_edges` / `kill_verts`), never about "interior edges"
+as a class. A keep-alive interior edge is collected into *nothing* and is
+therefore **untouched by the cascade** — it is not one of the things that
+"cascades away" in the `delete = true` row, and it is not one of the wire
+edges in the `delete = false` row either (it keeps its out-of-region
+faces). Conflating "interior" with "collected" is the single error class
+this document has had to retract most often (§4.1.5's splice, §5.2's
+delete context); the table says *collected* and means it.
+
+| | **report** (out-param supplied) | **reuse** (out-param omitted) |
+|---|---|---|
+| **`delete = true`** | `dissolve_faces`' calling form, and the FFI shim's. The **collected** edges / verts cascade away (a keep-alive chord is untouched); §4.1.4 survivors possible. *If a double is found*, it is handed back beside a live union; if not, the union is simply returned. | The **collected** edges / verts cascade away (a keep-alive chord is untouched); §4.1.4 survivors possible. *If a double is found*, it is **returned as the result** and the fresh union is killed; if not, the fresh union is returned and this cell equals the report one. |
+| **`delete = false`** | Every input face dies by name; no survivors; the **collected** edges and verts are left standing as wire edges and wire verts (a keep-alive chord stands too, but with a face still on it — not wire). *If a double is found*, it is handed back beside a live union; if not, the union is simply returned. | Every input face dies by name; no survivors; the same wire leftovers. *If a double is found*, it is returned as the result, the fresh union is killed, and the leftover wire geometry sits inside **it** — and the face delta is `−n`, not `−(n − 1)` (§4.1.6(a)). If not, the fresh union is returned and this cell equals the report one. |
+
+**Three of the four cells have real callers**, which is the strongest
+evidence that the axes are independent rather than a single mode in
+disguise. `(delete = true, report)` is what `dissolve_faces` and the
+`join_triangles` merge pass, and what the vertex-dissolve *helper*
+(`BM_disk_dissolve` — [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.7) passes;
+`(delete = false, reuse)` is the whole rest of the dissolve family (§4.1.6);
+`(delete = false, report)` is what the triangulate operator's
+quad-recombination step passes — a caller that wants no survivors *and*
+wants to be told about a coincident face. Do not model `delete` and the
+double fork as one knob.
+
+Four things to hold on to:
+
+1. **The return value's identity differs between the two double
+   behaviours.** Under *report*, the returned face is always freshly
+   minted, so it is necessarily distinct from every input face and from
+   the double. Under *reuse* with a double present, the returned face is
+   **pre-existing** — it may already carry header flags, a material slot
+   and customdata that have nothing to do with the region, and the
+   §4.1.5 per-loop transfer never ran on it.
+2. **Nothing about the `delete` axis changes the double behaviour, and
+   vice versa.** In particular the *reuse* form does not imply any extra
+   deletion beyond killing the union it built, and `delete = false` does
+   not stop the reuse form from adopting the pre-existing face.
+3. **An adopted double is never destroyed by the same call that returns
+   it.** Both *reuse* cells hand back a **pre-existing** face and then run
+   a deletion pass over the region. If that pass could reach the adopted
+   face, the primitive would return a dangling handle. It cannot, in
+   either mode, and both proofs come off the same premise:
+
+   > The union's corner cycle **is** the region's boundary-edge set, so a
+   > face coincident with it has *every* edge on the region's boundary —
+   > i.e. **no interior edge at all** (§4.1.1).
+
+   - **`delete = false` / reuse.** The deletion is a by-name kill of the
+     input array, so the question is whether the double can be *in* the
+     array. A face with no interior edge shares no mergeable edge with any
+     other input face, so it can never have been walked into the region
+     (§3.3). Result and victims are disjoint.
+   - **`delete = true` / reuse.** The deletion is the two cascades, so the
+     question is whether the double can be *incident to a collected
+     element* — which needs saying just as much, because a cascade reaches
+     faces the array never named. It cannot: a **collected edge** is an
+     interior edge (§4.1.3), and the double has none, so no collected edge
+     is on it; and a **collected vertex** is region-enclosed, meaning its
+     entire disk is interior edges — so a region-enclosed vertex has **no
+     boundary edge in its disk**, while every edge of the double *is* a
+     boundary edge. The double therefore has no collected vertex on it
+     either. Neither cascade can reach it.
+
+   Both readings of "the double's edges are the region's boundary edges"
+   assume the corner cycles coincide **as edge sets**, which is what the
+   §4.2 check tests: it matches the pre-existing face's *corner cycle*
+   against the union's, and two faces on the same corner cycle traverse
+   the same vertex pairs — so they carry the same edges, provided the mesh
+   holds no parallel edge (a second, distinct edge on the same vertex
+   pair) that one of them could be seated on instead. In a mesh that does
+   carry one, the coincidence test can match a face whose edge set differs
+   from the union's, and the derivation above does not cover it.
+
+   Note the `delete = false` half additionally leans on the region being
+   **connected through its interior edges** — which is exactly the
+   walker's contract (§3.2, §3.3.2) and what the primitive's own
+   documented input is. A caller that hand-builds an array outside that
+   contract (a disconnected batch, say) is not owed *that* half; the
+   walker's partition is what earns it. The `delete = true` half needs no
+   such assumption — it is a statement about incidence, not about
+   membership.
+
+4. **An implementation therefore needs both axes to be expressible.** The
+   `delete` axis is naturally a parameter; the double axis is naturally
+   *two entry points* (one returning the resolved face, one returning
+   `(union, Option<double>)`), because they differ in return *shape*, not
+   just in behaviour. §9's pseudocode signature carries the two as
+   `delete: Delete` and `report_double: ReportDouble` for exactly this
+   reason.
 
 ### 4.2 The "double face" check
 
@@ -815,6 +1239,13 @@ the *operator* and of the no-out-parameter call, but **not** of the
 primitive as the shim invokes it. This is the same
 primitive-versus-operator split as the survivor rule (§4.1.4 / §5.1),
 and it bites in the same way: a primitive-level A/B test sees both faces.
+
+This fork is **independent of the `delete` parameter** (§4.1.6): all four
+combinations are reachable and mean different things. §4.1.7 tabulates
+them, and states the consequence for an implementation — the `delete`
+axis wants a parameter, the double axis wants two entry points, because
+the two calling forms differ in what they *return*, not merely in what
+they do.
 
 ### 4.3 Successful versus failed merges
 
@@ -1725,6 +2156,16 @@ fn faces_join(mesh: &mut Mesh, region: &[FaceRef],
               delete: Delete, report_double: ReportDouble)
     -> Result<(FaceRef, Option<FaceRef>), JoinError>
 {
+    // ---- §4.1.6's ARITY GUARD, ahead of both modes. An empty array is a
+    // caller error; a ONE-face array is an identity no-op that mints no
+    // union and kills nothing, in EITHER mode, and hands the input face
+    // back as the result. Fork on `delete` only once past this.
+    match region {
+        [] => return Err(JoinError::EmptyInput),
+        [only] => return Ok((*only, None)),
+        _ => {}
+    }
+
     let in_region = face_set(region);
 
     // ---- §4.1.2 step 1: CLASSIFY and COLLECT. Nothing is modified here.
@@ -1768,33 +2209,58 @@ fn faces_join(mesh: &mut Mesh, region: &[FaceRef],
     let union = create_face_from_boundary(mesh, &boundary, /* attrs from */ region[0])
         .ok_or(JoinError::BoundaryWillNotChain)?;
 
-    // §4.2 — the double check, and the fork on the CALLING FORM. Only the
-    // no-out-parameter form REUSES the pre-existing face; the report form
-    // (what dissolve_faces and the FFI shim use) keeps the fresh union
-    // alive and hands the double back for the caller to resolve.
+    // §4.2 / §4.1.7 — the double check. Note this is NOT a third mode: the
+    // question is only "is there a pre-existing face on this very corner
+    // cycle", and WHO RESOLVES IT is decided by the calling form. Answer
+    // three things at once, because they move together: what the caller
+    // gets back, what it is told, and whether the union we just minted has
+    // a future. With NO double the two calling forms coincide entirely —
+    // both keep the union — which is why this is a match on the PAIR.
     let double = find_face_with_same_corner_cycle(mesh, union);
-    let reusing = double.is_some() && report_double == ReportDouble::No;
-    let result = if reusing {
-        kill_face(mesh, union);      // the pre-existing face IS the merge result,
-        double.unwrap()              // customdata and all
-    } else {
-        union
+
+    let (result, reported_double, union_survives) = match (double, report_double) {
+        // Report form: the caller resolves the overlap, so both faces stay.
+        (found, ReportDouble::Yes) => (union, found, true),
+        // Reuse form + a double: the primitive resolves it by ADOPTING the
+        // pre-existing face -- customdata, flags and all -- and dropping
+        // the union it built a moment ago.
+        (Some(pre_existing), ReportDouble::No) => (pre_existing, None, false),
+        // Reuse form, no double: nothing to resolve.
+        (None, ReportDouble::No) => (union, None, true),
     };
 
-    // §4.1.5 — the per-loop attribute transfer. It is skipped ONLY in the
-    // REUSE case (the adopted face already has its own per-loop data). The
-    // mere EXISTENCE of a double does not skip it: under the report form
-    // the fresh union stays alive and must be fully initialised, or the
-    // caller is handed a live face with uninitialised per-corner data.
-    if !reusing {
-        copy_loop_attrs_from_source_loops(mesh, result, &in_region);
+    // §4.1.5 — the per-loop attribute transfer, from each boundary edge's
+    // single source loop. Its subject is the UNION, always: the only face
+    // whose per-corner data this call is responsible for initialising is the
+    // one it minted. (On the `union_survives` arm `result` and `union` are the
+    // same face, so passing either would run the same transfer -- pass `union`
+    // anyway, so the gate reads as what it is.) An ADOPTED face is never a
+    // subject: it already has its own per-loop data and must keep it.
+    //
+    // The gate is exactly "does the union have a future".
+    //
+    // This runs BEFORE any kill below -- in EITHER mode. Its sources are the
+    // input faces' own loops (§4.1.2 step 2), which the deleting mode's
+    // cascade and the non-deleting mode's by-name kills are both about to
+    // destroy. Transfer first, kill last (§4.1.6).
+    if union_survives {
+        copy_loop_attrs_from_source_loops(mesh, union, &in_region);
+    } else {
+        kill_face(mesh, union);
     }
 
-    // ---- §4.1.2 steps 3 + 4: CASCADE. In the deleting mode these kills
-    // are the ONLY thing that deletes an input face; each kill takes the
-    // faces above it with it. See §4.1.6 for the other mode, which kills
-    // the input faces by name instead and leaves the interior edges and
-    // buried verts behind as wire edges and wire verts (disks intact).
+    // ---- §4.1.2 steps 3 + 4: the DELETING. In the deleting mode the two
+    // cascades are the ONLY thing that deletes an input face; each kill takes
+    // the faces above it with it, and a face incident to neither kill-set
+    // SURVIVES (§4.1.4). The other mode (§4.1.6) instead kills the input
+    // faces by name -- so no survivors, ever -- and leaves everything the
+    // classification collected standing, as wire edges and wire verts (disks
+    // intact). Note an ADOPTED `result` survives either pass: a face coincident
+    // with the union has no interior edge, so it is in no kill-set's incidence
+    // and cannot be in the region array either (§4.1.7 point 3).
+    //
+    // `region` must hold DISTINCT faces (§4.1.6): the by-name arm would
+    // otherwise kill a repeated entry twice.
     match delete {
         Delete::Yes => {
             for e in kill_edges { kill_edge(mesh, e); }  // takes e's radial faces
@@ -1805,12 +2271,6 @@ fn faces_join(mesh: &mut Mesh, region: &[FaceRef],
         }
     }
 
-    // The double is only ever *reported* to a caller that asked for it; the
-    // reuse form has already resolved it.
-    let reported_double = match report_double {
-        ReportDouble::Yes => double,
-        ReportDouble::No => None,
-    };
     Ok((result, reported_double))
 }
 

@@ -2706,8 +2706,11 @@ then — in its default, deleting mode — removes the inputs by **cascade**, no
 by killing them directly. (The primitive also has a *non-deleting* mode, which
 inverts exactly that property: it kills the input faces by name and leaves the
 interior edges and buried verts behind as wire edges and **wire verts** — a
-buried vert keeps its whole disk, so it is not left *loose* (§6.2). Nothing in
-the dissolve family uses it; see
+buried vert keeps its whole disk, so it is not left *loose* (§6.2). That mode is
+the **majority** convention among the dissolve operators that call this
+primitive at all: `dissolve_edges`, `dissolve_verts` and `dissolve_limit` all
+take it, each sweeping the wire leftovers in its own garbage-collect pass, and
+only `dissolve_faces` takes the deleting mode; see
 [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.1.6.)
 
 ```rust

@@ -624,15 +624,31 @@ reproducible:
   disk. Only on a **fully-interior** fan is every spoke radial-2, and
   only there is the firing edge `v.e` itself.
 - **Which side of that edge wins.** The join is called as
-  `BM_faces_join_pair(l_a, l_b)` with `l_a` the firing edge's **radial
-  entry** (`e.l`) and `l_b` its radial partner. The survivor's
-  customdata comes from `l_a`'s face. The entry is read from the edge,
+  `BM_faces_join_pair(l_a, l_b, delete=false, double_out=none)` with `l_a`
+  the firing edge's **radial entry** (`e.l`) and `l_b` its radial partner.
+  The survivor's customdata comes from `l_a`'s face. The entry is read from the edge,
   not derived from build order (§3.1, point 2); on a *pristine*
   two-face edge it reads as the loop of the **second-built** of the two
   flanking faces, which is how the worked examples below hand-trace it —
   but by the time this phase runs on a *later* vertex of the same
   invocation, faces have already been killed and that reading no longer
   holds.
+
+- **Which mode the join runs in.** Both of the join's axes
+  ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.6–§4.1.7) are pinned by
+  this call site, and neither takes its default reading. `delete = false`
+  is the **non-deleting** mode: each pairwise call kills its two flanking
+  faces **by name** and leaves the dissolved spoke standing as a **wire
+  edge** rather than destroying it — which is precisely why the operator
+  needs the garbage-collect bits it seeded in §6.1 and the sweeps it runs
+  in §6.4 (kill the GC-flagged edges whose radial is now empty, then the
+  GC-flagged verts whose disk is now empty). The dissolved vertex `v`
+  itself is removed by that sweep, not by the joins. `double_out = none`
+  is the **reuse** form: on the rare region that produces a coincident
+  face, the join resolves the overlap itself and hands back the
+  pre-existing face. Together with dissolve-edges and dissolve-limit, this
+  operator makes the non-deleting mode the *majority* calling convention
+  in the dissolve family — `dissolve_faces` is the exception, not the rule.
 
 Putting the two together:
 
@@ -1161,10 +1177,20 @@ The schedule is then:
 1. **Merge each half.** Repeatedly: scan the disk forward from the
    anchor, take the **first** spoke that is neither base nor keep and
    still has two faces, join its two flanking faces, and **restart the
-   scan from the anchor**. Each join deletes the spoke it fired on
-   (this path *does* delete as it goes — unlike §6.3's no-delete sweep),
-   so the scan makes progress. Stop when no spoke qualifies. Each half
+   scan from the anchor**. Each join deletes the spoke it fired on, so
+   the scan makes progress. Stop when no spoke qualifies. Each half
    is now a single face; the mesh has exactly two faces at `v`.
+
+   The delete is not a contradiction of §6.3, where each join **leaves**
+   its spoke standing as a wire edge: the two paths pass the join's
+   `delete` parameter differently. This **single-vert helper** passes
+   `delete = true` (the cascade removes the spoke as it goes, and the
+   helper has no GC pass of its own to reap it later); the **set-input
+   BMOP** of §6.3 passes `delete = false` and reaps the wire spokes in
+   its §6.4 sweep. Both end with the spoke gone; only the *agent* of its
+   removal differs. See [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.6
+   for the axis, and §4.1.6's "could a deleting join leave a survivor
+   here?" for why the helper's deleting mode is safe on a radial-2 spoke.
 2. **Collapse the vert along the base spoke.** This is *not* a bare
    join-edge-kill-vert. The helper uses the **collapse-with-faces** form
    of the primitive (§6.6), and that form has two routes, selected by
