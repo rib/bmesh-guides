@@ -176,7 +176,7 @@ worked cardinalities in §1.1 pin them.
 >
 > - A face whose template is later **abandoned** (§7.0.3) keeps its mark, even
 >   though it lays nothing.
-> - A fallback face whose connects are **all dropped** by the §7.1
+> - A fallback face whose connects are **all dropped** by the §7.1.1
 >   precondition keeps its mark, even though it stays whole.
 > - A **template-less face with `cut_count` ∉ {2}** — the pentagon with one cut
 >   edge of §4.3 — is *recorded* (any non-zero cut count is recorded) and so is
@@ -571,10 +571,15 @@ left flat. Only the `quad_corner_type` templates (INNERVERT / PATH / FAN)
 take the quad-two-adjacent row off the fallback path; the *default*
 strategy leaves it on it. The guard never touches a template row.
 
-The fallback carries a second, **topological** side-condition as well — a
-connect is dropped when the face's two cut edges have a *second* common
-face — but that one lives with the fallback itself (§7.1) rather than in
-the dispatch, because it is decided per connect rather than per face.
+The fallback carries a second side-condition as well — a candidate connect
+is dropped when **any other face currently carries both of its endpoint
+verts** — but that one lives with the fallback itself (§7.1.1) rather than
+in the dispatch, and not merely by preference: it **cannot** be decided in
+the dispatch. It is a query against the **live mesh** at apply time, and
+pass three's earlier faces have re-split by then; and it is taken **per
+connect**, so a face's `N` candidates can disagree (§7.1.3). Do not try to
+precompute it as a per-face property of the input topology — §7.1.2 is the
+refutation of exactly that shortcut.
 
 At `cuts = N` the dispatch key is unchanged; only the *depth* of the
 matched pattern scales (§9.5). The quad-one-edge row in particular is not
@@ -623,16 +628,19 @@ So "generic connect" is not a universal safety net. A pentagon with one cut
 edge, or with three, comes out of the operator as a single flat-cornered
 6-gon / 8-gon, at every `cuts` value. That is BMesh's behaviour, not a
 degradation to work around: an implementation that "helpfully" fans such a
-face diverges. When the fallback fires *and its connects survive the
-topological precondition of §7.1*, its fragment count is exactly `cuts + 1`
-(§9.5.3.3), so it is as predictable as the dedicated patterns — but its
-*fragment shapes* depend on the rim, so A/B fixtures still prefer the
-dedicated-pattern shapes for shape-sensitive assertions (§8). (The two
-side-conditions are independent and both must clear *on this path*: the
-flat-corner guard below decides whether a **template-less** face reaches the
-fallback at all, and the §7.1 precondition decides whether the connects it would
-then lay are actually laid. Neither touches a face a template *did* claim — the
-guard in particular does not, §4.3.1.)
+face diverges. When the fallback fires *and every one of its connects survives
+the dropped-connect precondition of §7.1.1*, its fragment count is exactly
+`cuts + 1` (§9.5.3.3), so it is as predictable as the dedicated patterns — but
+its *fragment shapes* depend on the rim, so A/B fixtures still prefer the
+dedicated-pattern shapes for shape-sensitive assertions (§8). The precondition
+is judged **per connect**, so the general count is `cuts + 1 − dropped`, and a
+**partially stripped** face is a real outcome (§7.1.3) — do not read "the
+fallback fired" as "the face has `cuts + 1` fragments". (The two side-conditions
+are independent and both must clear *on this path*: the flat-corner guard below
+decides whether a **template-less** face reaches the fallback at all, and the
+§7.1.1 precondition decides, connect by connect, whether the cuts it would then
+lay are actually laid. Neither touches a face a template *did* claim — the guard
+in particular does not, §4.3.1.)
 
 #### 4.3.1 The flat-corner guard (the one geometric side-condition)
 
@@ -1796,10 +1804,10 @@ Across faces, selection is a **heuristic, not a theorem**. When several
 appeal to convexity, orientation, or to which face the template was dispatched
 for — and that state **is reachable on manifold input**. It needs only a
 neighbouring face that carries both endpoints of a connect, which happens as
-soon as two faces share *two* edges (§7.1 spells out why that is
+soon as two faces share *two* edges (§7.1.1 spells out why that is
 manifold-legal).
 
-Work §7.1's own quad-and-pentagon shape — quad `(a, b, c, d)`, pentagon
+Work §7.1.1's own quad-and-pentagon shape — quad `(a, b, c, d)`, pentagon
 `(a, b, c, e, f)`, sharing `{a,b}` and `{b,c}` — and cut **only** the shared
 edge `{a,b}`, giving `m_ab`. The quad takes the §5.1 one-edge template, whose
 ring is now `(a, m_ab, b, c, d)` and whose pair list is therefore
@@ -2269,10 +2277,10 @@ order, and `b_1 … b_N` those of the second. The runs face each other
 ```
 
 giving exactly **`N + 1` fragments** for every `N` and every face size
-(§9.5.3.3) — *provided the connects are actually laid; see the precondition
-below, which can take all `N` of them away*. The pairing is what makes the
-cuts *not* cross: the strip fragments are the bands between consecutive
-connects.
+(§9.5.3.3) — *provided the connects are actually laid; the precondition of
+§7.1.1 can take **any subset** of them away, down to and including all `N`*.
+The pairing is what makes the cuts *not* cross: the strip fragments are the
+bands between consecutive connects.
 
 **The fallback does not use the §7.0 primitive.** Every one of its `N`
 connects is a face-split of the **parent face handle itself** — the pairs are
@@ -2361,50 +2369,300 @@ describe — the two-opposite-edge quad's straight loop cut (§5.2), the
 `STRAIGHT_CUT` corner cut (§5.2.1), and the two-edge triangle's corner cut
 (§6.2) are all this same fallback, not three separate templates.
 
-**Precondition on each connect.** A connect `a_i — b_{N+1−i}` is laid only
-when its two endpoints are corners of **no face other than the one being
-re-split**. If any other face already carries both of them, that connect is
-dropped: no edge is created, and the two strip fragments it would have
-separated survive as one merged fragment.
+#### 7.1.1 The dropped-connect precondition
 
-**What the precondition reduces to.** A cut vert on edge `e` is a corner of
-exactly the faces in `e`'s radial cycle — nothing else can carry it. The two
-endpoints of a candidate connect are cut verts of the face's two *cut edges*
-`e_a` and `e_b`. So "some other face carries both endpoints" is equivalent to:
+State it exactly as the reference applies it. Everything in the box is
+**measured against the reference**, not derived — see §7.1.2 for why that
+distinction earned its own subsection.
 
-> **`e_a` and `e_b` have a common face other than the one being re-split.**
+> **Dropped-connect precondition.** When pass three reaches a fallback face,
+> each of its `N` candidate pairs is tested **separately**, and each test is a
+> query against the **live mesh** — the mesh as it stands at that moment, i.e.
+> *after* every earlier-applied face of pass three has already been re-split
+> (§7.0.3(a) fixes that order) and *before* this face has been split at all.
+>
+> The connect `a_i — b_{N+1−i}` is laid **iff no face other than the one being
+> re-split currently carries both of its endpoints as corners.**
+>
+> - "Carries" is plain **corner membership** — the two verts need not be
+>   adjacent on that other face, and its size, winding, and cut status are all
+>   irrelevant. If it holds both, the connect is dropped.
+> - A dropped connect creates **no edge**; the two strip fragments it would
+>   have separated survive as one merged fragment, and it contributes nothing
+>   to any output slot (§1).
+> - The verdict is taken **per pair**, so a face's `i`s can disagree. The face
+>   comes out with
+>
+>   ```text
+>       fragments = N + 1 − (number of pairs dropped)
+>   ```
+>
+>   which is **any** value from `1` (all dropped) to `N + 1` (none dropped),
+>   *including everything between*. A **partially stripped** face is a
+>   reachable, ordinary outcome. Do not model the rule as an all-or-nothing
+>   per-face verdict; see §7.1.2 and §7.1.3.
 
-Two consequences follow, and both matter:
+Note what the query is *over*: **verts**, not edges. Ask it of the two
+endpoint verts' incident faces. It is tempting to phrase it over the two cut
+edges instead (§7.1.2 is that temptation) — but at `cuts ≥ 2` the "cut edges"
+are not even whole edges by the time the fallback runs; pass two has already
+broken each into `cuts + 1` segments. The endpoint verts are the only things
+that survive intact from the dispatch to the apply, and they are what the rule
+reads.
 
-- **It is not vacuous on manifold input.** Two distinct faces *can* be bounded
-  by a common pair of edges while the mesh stays edge- and vertex-manifold:
-  take a quad `(a, b, c, d)` and a pentagon `(a, b, c, e, f)`. They share
-  `{a,b}` and `{b,c}`; every edge still has radial length ≤ 2, and every
-  vertex still has one well-formed disk — `b` simply has **valence 2**, its
-  only two edges being the shared ones, and the two faces close around it like
-  the corner of a pillow. Nothing about this is degenerate or exotic. Cut
-  `{a,b}` and `{b,c}` and *both* faces reach the fallback (the quad as a
-  `STRAIGHT_CUT` two-adjacent case, the pentagon as an n-gon two-cut case),
-  both pass the flat-corner guard, and **both drop their connect** — the mesh
-  gains two rim midpoints and not one connecting edge. An implementation that
-  skips the check re-splits one or both faces and diverges here, on ordinary
-  input. §8 pins exactly this.
+Implementable shape:
 
-- **The verdict is uniform across a face's `N` connects.** The check is
-  *written* per connect, but every candidate pair of one face has one endpoint
-  on `e_a` and one on `e_b` — always the same two edges — so by the reduction
-  above the answer cannot differ between `i`s. A face therefore lays **all `N`
-  connects or none**: its fragment count is `N + 1` or `1`, never anything
-  between. (A "partially stripped" face is not a reachable outcome of *this*
-  rule. Don't model it as one; and note the flat-corner guard of §4.3 is the
-  other, independent way a two-cut face can end up un-split.)
+```rust
+// At apply time, on the fallback face `f`, whose N pairs have just been
+// resolved against `f`'s re-derived corner ring (§7.1's abandonment gate).
+for (cut_vert, partner) in pairs {              // outside-in: a_1↔b_N, a_2↔b_{N-1}, …
+    // The query is re-run here, *after* this face's own earlier face_splits.
+    // That is reading (b); the box above states reading (a) — a snapshot taken
+    // on arrival, before any of `f`'s own splits. The two are provably
+    // indistinguishable, so this loop is faithful to the box: see §7.1.4.
+    let co_occupied = mesh
+        .faces_around_vert(cut_vert)            // the live disk-walk, now
+        .any(|other| other != f && mesh.face_has_vert(other, partner));
 
-Both faces of such a pair drop, symmetrically — the rule is deliberately not
-a tiebreak. Which of two faces "should" own a cut they both see is genuinely
-ambiguous, and the operator declines rather than guessing. §7.0's
-fewest-corners heuristic, by contrast, *does* guess (it takes the smallest) —
-which is why the two paths are kept apart, and why routing the fallback
-through §7.0 quietly changes behaviour.
+    if co_occupied {
+        continue;                               // dropped: no edge, fragments merge
+    }
+    let new_edge = mesh.face_split(f, loop_of(f, cut_vert), loop_of(f, partner));
+    mark_inner(new_edge);                       // §1 rule 3
+}
+```
+
+The walk may be seeded from either endpoint — the relation is symmetric, and
+asking `a_i`'s fan whether any face also holds `b_{N+1−i}` gives the same
+answer as the reverse.
+
+**Both faces of a co-occupying pair drop, symmetrically** — the rule is
+deliberately *not* a tiebreak. Which of two faces "should" own a cut they both
+see is genuinely ambiguous, and the operator declines rather than guessing.
+§7.0's fewest-corners heuristic, by contrast, *does* guess (it takes the
+smallest) — which is why the two paths are kept apart, and why routing the
+fallback through §7.0 quietly changes behaviour.
+
+**It is not vacuous on manifold input.** Two distinct faces *can* be bounded by
+a common pair of edges while the mesh stays edge- and vertex-manifold: take a
+quad `(a, b, c, d)` and a pentagon `(a, b, c, e, f)`. They share `{a,b}` and
+`{b,c}`; every edge still has radial length ≤ 2, and every vertex still has one
+well-formed disk — `b` simply has **valence 2**, its only two edges being the
+shared ones, and the two faces close around it like the corner of a pillow.
+Nothing about this is degenerate or exotic. Cut `{a,b}` and `{b,c}` and *both*
+faces reach the fallback (the quad as a `STRAIGHT_CUT` two-adjacent case, the
+pentagon as an n-gon two-cut case), both pass the flat-corner guard, and — as
+neither has been split when the other is reached — **both drop their connect**:
+the mesh gains two rim midpoints and not one connecting edge. An implementation
+that skips the check re-splits one or both faces and diverges here, on ordinary
+input. §8 pins exactly this.
+
+#### 7.1.2 The edge-pair reduction is *wrong*. Do not implement it
+
+There is an appealing simplification of §7.1.1, and earlier revisions of this
+guide asserted it as an equivalence. It is stated here **only** so it can be
+recognised and rejected — it is one of the three confidently-worded rules on
+this operator that has licensed a wrong implementation.
+
+> **The reduction (FALSE).** *A cut vert on edge `e` is a corner of exactly the
+> faces in `e`'s radial cycle. The two endpoints of any candidate pair are cut
+> verts of the same two cut edges `e_a` and `e_b`. So "another face carries both
+> endpoints" is equivalent to "`e_a` and `e_b` have a second common face" — a
+> property of the **input** topology, decidable in the dispatch scan, and
+> necessarily **uniform across all `N` pairs**.*
+
+Every sentence of that is true **only before pass three starts cutting**, and
+the premise expires the moment it is used. Pass three re-splits faces one at a
+time; once a co-occupying face `G` has re-split **itself**, `G` is gone and its
+fragments are new faces. Each fragment carries only *some* of `G`'s cut verts,
+and no single fragment need carry both endpoints of a given pair any more. So:
+
+- **literal ⟹ reduced** holds (if the two cut edges have no second common face,
+  nothing can carry a pair, at any time), but
+- **reduced ⟹ literal** does **not**. `e_a` and `e_b` having a second common
+  face `G` no longer implies any *surviving* face carries a pair, because `G`
+  may have shattered first.
+
+And "shattered first" is not exotic: whether `G` re-splits before or after the
+fallback face `F` is decided by pass three's apply order, which is the reverse
+of the recorded order (§7.0.3(a)) and therefore by **face creation order** —
+something no property of the mesh's topology can see.
+
+**The counterexample, in prose.** Let `G` be a quad with **all four** of its
+edges cut, so it takes the grid fill (§5.4 / §9.5.1). Let `F` be an n-gon
+sharing exactly `G`'s two **opposite** edges `{v0,v1}` and `{v2,v3}` and owning
+all its other edges, so `F` has `cut_count = 2`, matches no template, passes the
+flat-corner guard (opposite cut edges share no vertex, §4.3.1), and lands on the
+fallback. Both shared edges keep radial length 2; the mesh is edge- and
+vertex-manifold throughout. Size `F` so that post-cut it has **more** corners
+than `G` — a 7-gon against `G`'s quad does it — so that `G` wins the §7.0.1
+carrier contest for its own `m01 – m23` bar and `F` is never carved by it.
+(That sizing is a `cuts = 1` fact, and this counterexample is stated at
+`cuts = 1`: post-cut, `G` has `4 + 4·cuts` corners and `F` has `7 + 2·cuts`, so
+the margin **reverses at `cuts ≥ 2`** — `G` becomes the larger face and would
+lose the contest. Nothing in §7.1.1 depends on the sizing; it is only there to
+keep this one counterexample's carrier contest from muddying what it is showing.)
+
+At `cuts = 1`, `F` has a single candidate pair: `m01 – m23`. Both are corners of
+`G`. And now the order decides:
+
+| pass-three order | what `F` sees | outcome |
+|---|---|---|
+| `F` applied first (`G` still whole) | `G` carries both `m01` and `m23` | drop; `F` stays a whole 9-ring. **V 12 / E 17 / F 5**, shapes `[4,4,4,4,9]` |
+| `G` applied first (`G` has grid-filled) | `G` is gone; the grid's bar `m01 – m23` has itself been cut in two, and **no** cell holds both | lay; `F` is carved into a 5-gon + 6-gon. **V 12 / E 18 / F 6**, shapes `[4,4,4,4,5,6]` |
+
+The reduction predicts the first row in **both** orders. The reference produces
+the second row in the second order. The two are not equivalent, the reference
+takes the rule **literally**, and a verdict precomputed in the dispatch scan is
+therefore not merely a shortcut — it is a different operator.
+
+#### 7.1.3 Granularity: per connect, not per face (partial stripping is real)
+
+The reduction's corollary — "the verdict cannot differ between `i`s, so a face
+lays all `N` connects or none" — dies with the reduction, and it dies *loudly*:
+under the live-mesh query a co-occupying face can shatter **between two pairs of
+a single face**, leaving some pairs co-held and others free.
+
+Take the same pillow, but let `G` and `F` share two **adjacent** edges — `G` a
+quad `(v0, v1, v2, v3)` with all four edges cut, `F` an n-gon on `G`'s `{v0,v1}`
+and `{v1,v2}` (so `v1` is the valence-2 pillow corner), at `cuts = N ≥ 2`. `G`
+grid-fills into an `(N+1) × (N+1)` lattice.
+
+Unlike §7.1.2's opposite-edge shape, `F`'s two cut edges here **share** `v1`, so
+the flat-corner guard (§4.3.1) genuinely applies to `F` and has to be cleared
+rather than sidestepped — it is cleared by construction: on the fixture (`G` the
+unit square, `F` folded away from it) the two edges meet at `v1` at a right
+angle, `|cos θ| = 0`, nowhere near the guard's near-collinear threshold. `F`
+therefore reaches the fallback, which is the whole point of the shape.
+
+Now count which of `F`'s pairs any surviving cell of `G` can still carry:
+
+```text
+   G's grid at N = 3 — an (N+1) x (N+1) = 4 x 4 lattice of cells.
+   Rim {v0,v1} (top, shared with F)   carries cut verts A1 A2 A3, A3 nearest v1.
+   Rim {v1,v2} (right, shared with F) carries cut verts B1 B2 B3, B1 nearest v1.
+
+        v0 ──── A1 ──── A2 ──── A3 ──── v1
+         │      │       │       │  ##   │          ## = the corner cell at v1.
+         ├──────┼───────┼───────┼───────┤ B1            It is the ONLY cell that
+         │      │       │       │       │               touches BOTH shared rims,
+         ├──────┼───────┼───────┼───────┤ B2            and the one cut vert it
+         │      │       │       │       │               carries from each rim is
+         ├──────┼───────┼───────┼───────┤ B3            exactly A3 and B1.
+         │      │       │       │       │
+        v3 ─────┴───────┴───────┴────── v2
+
+   Every other cell carries cut verts of AT MOST ONE of the two shared rims, so
+   it holds at most one endpoint of any of F's pairs and suppresses nothing.
+
+   (The cells do also carry G's four ORIGINAL corners v0..v3, and F genuinely
+   carries three of them — v0, v1, v2 are on F's rim.  That is harmless: F's
+   candidate pairs join a CUT VERT of one shared rim to a CUT VERT of the other,
+   so an original corner is never an ENDPOINT of a pair, and no cell can co-hold
+   a pair by way of one.  The cells' other corners — G's interior grid verts and
+   the cut verts of G's two UNSHARED rims — F does not carry at all.)
+```
+
+- A cell touches the `{v0,v1}` rim **or** the `{v1,v2}` rim, but only the single
+  **corner cell at `v1`** touches both. That one cell carries exactly one cut
+  vert of each: the ones **nearest `v1`** (`A3` and `B1` above).
+- `F`'s outside-in pairing puts those two — the innermost of one run and the
+  innermost of the other — in the **same** pair, precisely because the runs face
+  each other antiparallel around the pillow corner.
+
+So exactly **one** of `F`'s `N` pairs is co-held, and the other `N − 1` are
+free:
+
+```text
+   N = 3, G applied first.  `A1 A2 A3` = cuts of {v0,v1}; `B1 B2 B3` = cuts of {v1,v2}
+   (A3 and B1 are the two nearest v1).
+
+        F's pairs (outside-in)        co-held by G's corner cell?
+            B3 — A1                   no   →  LAID
+            B2 — A2                   no   →  LAID
+            B1 — A3                   YES  →  DROPPED
+                                              ────────────────
+                                              F → 3 fragments, not 4 and not 1
+```
+
+Measured, on exactly that shape (`G` = unit-square quad, `F` = hexagon):
+
+| `cuts` | `F` applied first (`G` whole) | `G` applied first (`G` shattered) |
+|---|---|---|
+| 1 | drop the 1 pair — `F` whole (8-ring). **V 12 / E 16 / F 5** | **also drop** — the corner cell *still* holds both. **V 12 / E 16 / F 5** |
+| 2 | drop both — `F` whole (10-ring). **V 19 / E 28 / F 10** | **lay 1 of 2** — `F` → `[5, 7]`. **V 19 / E 29 / F 11** |
+| 3 | drop all three — `F` whole (12-ring). **V 28 / E 44 / F 17** | **lay 2 of 3** — `F` → `[4, 5, 7]`. **V 28 / E 46 / F 19** |
+
+Three things to take from the table:
+
+1. **Partial stripping is reachable and ordinary.** At `cuts = 2` and `3`, in the
+   `G`-first order, `F` comes out with `N` fragments — neither `N + 1` nor `1`.
+   Any implementation that carries one boolean per face is wrong here by
+   construction, however that boolean is computed.
+2. **Sampling one pair and generalising is also wrong** — and it is a *distinct*
+   error from the reduction, because it can be wrong in either direction
+   depending on which pair you happen to sample. The rule is `N` independent
+   queries; run all `N`.
+3. **The `cuts = 1` row is the control.** There, the one pair *is* the corner
+   cell's pair, so the connect is dropped in **both** orders and the two readings
+   coincide. It is worth pinning precisely because it shows the live-mesh query
+   is not a licence to fire: a *fragment* co-holding the pair suppresses the
+   connect just as the intact parent would. The query does not ask "did my
+   original neighbour survive?" — it asks "does **anything** hold both of these
+   verts right now?".
+
+#### 7.1.4 The evaluation point, and why it cannot be observed
+
+Two readings of §7.1.1's "at that moment" remain, and an implementor will want
+to know which:
+
+- **(a) Snapshot at face arrival.** All `N` queries are answered when pass three
+  *reaches* the face, before any of that face's own splits are performed; the `N`
+  verdicts are then acted on in order.
+- **(b) Re-query before each connect.** The query for pair `i` is run
+  immediately before laying connect `i`, so it can see the fragments the face's
+  own earlier connects have just minted.
+
+The reference does **(a)**. But the two are **provably indistinguishable**, and
+the proof is worth carrying because it means an implementation may pick whichever
+is more natural without an A/B risk:
+
+> A face's own splits can never change the verdict of its own later pairs.
+>
+> Lay the connects in pairing order, `i = 1 … N`, and note first that a
+> **dropped** pair mints no face at all, so only *laid* connects need be
+> considered — and, crucially, the argument must not assume that the connects
+> before `i` were laid (§7.1.3 shows they may not have been).
+>
+> Take the fragment minted by a laid connect `i`. It is bounded by connect `i`,
+> the two rim arcs running outward from `a_i` and from `b_{N+1−i}`, and — on its
+> far side — either the most recent *laid* connect `k < i`, or, if none of
+> `1 … i−1` was laid, the face's own original rim. Either way that far boundary
+> lies **outside-of / at** index `k ≤ i`. So every rim vert on the fragment lies
+> on the outward side of connect `i`, which is to say: its `a`-run members all
+> have index `≤ i`, and its `b`-run members all have index `≥ N+1−i`. (For
+> `i ≥ 2`, when every earlier pair was laid, this collapses to the four verts
+> `a_{i−1}, a_i, b_{N+1−i}, b_{N+2−i}`; when some were dropped the fragment is a
+> merged band carrying more of them — but still none of index `> i` on the
+> `a` run. At `i = 1` there is no earlier connect at all, so the fragment is the
+> whole outer band bounded by the face's own rim, and `a_0` / `b_{N+1}` do not
+> exist; the bound `≤ i` still holds, trivially.) This bound holds **whether or not** the intervening pairs were
+> dropped, which is the only thing the rest of the proof needs.
+>
+> For such a fragment to change the verdict of a *later* pair `j > i`, it would
+> have to carry `a_j`. But its `a`-run members all have index `≤ i < j`. It
+> cannot. Hence every query returns the same answer under (a) and (b). ∎
+
+The retained parent is not a counterexample: it *does* carry every remaining
+pair, but it is "the face being re-split" and the rule excludes it by name —
+which is precisely why §7.1's parent-handle convention (above) and this rule are
+stated together.
+
+What the proof does **not** license is extending the same reasoning across
+faces. *Other* faces' splits absolutely do change verdicts — that is the whole of
+§7.1.2 and §7.1.3. The isolation is only between a face and *itself*.
+
+#### 7.1.5 Why the precondition is upstream of connect targeting
 
 > **This precondition reaches beyond the fallback's own fragment count.** It is
 > tempting to file it as "a fallback face may come out as 1 fragment instead of
@@ -2421,6 +2679,27 @@ through §7.0 quietly changes behaviour.
 > precondition is *upstream* of the contest. Implement it before, not after,
 > chasing a carrier-targeting divergence: a missing precondition looks exactly
 > like a mis-ordered fan.
+
+The coupling runs in **both** directions, which is the deeper reason this rule
+cannot be pre-computed. A face's connects change which faces exist; which faces
+exist changes the next face's verdicts (§7.1.2); those verdicts change which
+fragments *that* face mints; and so on down the apply order. The precondition is
+a fixed point of pass three's execution, not a property of the input mesh. Two
+practical consequences:
+
+- **The verdict is order-dependent, and legitimately so.** Two meshes that are
+  isomorphic as *inputs* but differ in face creation order can subdivide to
+  non-isomorphic outputs (§7.1.2's table is exactly that). This is one of the
+  few places the operator is not creation-order-blind, and A/B fixtures for it
+  must pin the creation order explicitly.
+- **Nothing about the verdict may be carried on the pass-one face record.** The
+  five things pass one records (§4.4) are all functions of the input, and this
+  is not one of them. Contrast the flat-corner guard (§4.3.1), which *is* a
+  function of the input geometry and *must* be decided in pass one, because by
+  apply time the cut edges whose angle it measures no longer exist. Two
+  side-conditions on the same fallback, evaluated at opposite ends of the
+  operator, for the same reason in mirror image: each is read where its inputs
+  are still true.
 
 **Output-slot note (§1).** The **two-edge no-template fallback** marks each
 connecting edge it lays down inner, so those edges enter `geom_inner.out`.
@@ -2504,7 +2783,17 @@ Strong A/B cases to cover (building on the fixtures in
 `op_subdivide_edges.rs` drive the operator the standard-subdivide way
 (`use_grid_fill` and `use_single_edge` on, `quad_corner_type =
 STRAIGHT_CUT`), so each face is genuinely re-split; the expected element
-deltas below are the **observed** BMOP outcomes, pinned cross-backend:
+deltas below are the **observed** BMOP outcomes.
+
+Most of the bullets below are pinned **cross-backend** (loopmesh and BMesh
+canonical forms compared, passing). Some are not, and this section says so on
+the bullet, using the same three labels §9.2 uses: **cross-backend** (a live
+A/B pin), **runnable `#[ignore]`d** (a real A/B test held out for a *diagnosed*
+loopmesh divergence, run with `cargo test -- --ignored`), and **oracle-only**
+(the BMOP outcome is pinned, but no loopmesh candidate side is asserted yet,
+because the divergence it would hit is already diagnosed elsewhere). Read an
+unlabelled bullet as cross-backend; every number below is a measured BMOP
+outcome either way.
 
 - **Quad, one edge cut.** `quad` fixture, one perimeter edge selected.
   Pins the §3 midpoint insertion + §5.1 single-edge re-split: +1 midpoint
@@ -2657,7 +2946,7 @@ deltas below are the **observed** BMOP outcomes, pinned cross-backend:
   faces}**. An implementation that models `STRAIGHT_CUT` as a corner
   template passes every topology assertion and fails exactly here.
 
-- **The §7.1 dropped-connect precondition, on manifold input.**
+- **The §7.1.1 dropped-connect precondition, on manifold input.**
   `quad_pentagon_shared_two_edges` — a quad `(0,1,2,3)` and a pentagon
   `(1,0,5,4,2)` sharing the bent two-edge path `0–1–2`. It is edge- **and**
   vertex-manifold (every edge has radial length ≤ 2; the shared corner `1`
@@ -2668,15 +2957,61 @@ deltas below are the **observed** BMOP outcomes, pinned cross-backend:
     fallback, both pass the flat-corner guard (the shared corner is ~63°),
     and *both* drop their connect: not one connecting edge is created and
     neither face re-splits.
-  - The same at `cuts = 3` → **V 12 / E 13 / F 2**, pinning the
-    **all-or-nothing** character (§7.1): every candidate pair of a face has
-    one endpoint on each of the same two cut edges, so the verdict cannot
-    differ between connects. A partially-stripped face is not reachable.
+  - The same at `cuts = 3` → **V 12 / E 13 / F 2**. Every one of the `3 + 3`
+    candidate connects is dropped. Note *why*, because the reason is not the
+    one an earlier revision of this guide gave: neither face is ever re-split,
+    so each is still whole and still carries every one of the other's pairs
+    when the other is reached. It is **not** an all-or-nothing rule producing a
+    uniform verdict — it is `N` independent verdicts that happen to agree here
+    (§7.1.3).
   - **Contrast** (the pin that makes the above mean something): cut `{0,1}`
     together with the quad's *private* edge `{2,3}`. The quad still falls
     through to the strip, but its second cut vert is in no other face, so the
     precondition passes and the connect fires — **V 8 / E 10 / F 3**. The
-    drop is caused by the *shared cut-edge pair*, not by the fixture.
+    drop above is caused by *another face co-holding both endpoints of the
+    pair* — here the still-whole neighbour — not by the fixture, and not by
+    any property of the cut edges as such (§7.1.2).
+
+- **The precondition is a LIVE-MESH query, and it is per connect** (§7.1.2,
+  §7.1.3). Two shapes, both a quad `G` with all four edges cut (so `G`
+  grid-fills) plus a template-less n-gon `F` that shares two of `G`'s edges and
+  therefore lands on the fallback. Both are edge- and vertex-manifold. Each is
+  run in **both face creation orders**, which is what moves `G` before or after
+  `F` in pass three's apply order (§7.0.3(a)) — the outcome differs, and that
+  order-dependence is itself the finding.
+  - **Opposite shared edges** (`F` a 7-gon on `G`'s `{v0,v1}` and `{v2,v3}`),
+    `cuts = 1`. `F` applied first → `G` is whole and carries both of `F`'s cut
+    verts → the connect is dropped: **V 12 / E 17 / F 5**, `[4,4,4,4,9]`
+    (**cross-backend**: both readings of the rule coincide in this order, so
+    loopmesh agrees today). `G` applied first → `G`'s grid has shattered the
+    `m01 – m23` bar and no cell holds both → the connect **fires**:
+    **V 12 / E 18 / F 6**, `[4,4,4,4,5,6]` (**runnable `#[ignore]`d**: loopmesh
+    still decides the verdict off the *input* topology — §7.1.2's retired
+    reduction — and drops the connect here; the oracle numbers are pinned and
+    the divergence is diagnosed, not unknown). This is the arm that kills the
+    edge-pair reduction, and it is the *pair* of orders that pins the
+    order-dependence.
+  - **Adjacent shared edges** (`F` a hexagon on `G`'s `{v0,v1}` and `{v1,v2}`,
+    meeting at the valence-2 pillow corner `v1`), `cuts = 2` and `3`
+    (**oracle-only**, both orders and both cut counts — a loopmesh candidate
+    side would fail here for the *same* already-diagnosed reason as the
+    `#[ignore]`d arm above, so these pin the BMOP outcome and are lifted
+    cross-backend in the cycle that moves loopmesh's query to apply time). `G`
+    applied first, its grid leaves exactly **one** cell — the corner cell at
+    `v1` — carrying a cut vert of each shared edge, and the outside-in pairing
+    puts those two in the **same** pair. So exactly one of `F`'s `N` pairs is
+    dropped and the rest fire: at `cuts = 2`, **V 19 / E 29 / F 11** with `F` →
+    `[5, 7]`; at `cuts = 3`, **V 28 / E 46 / F 19** with `F` → `[4, 5, 7]`.
+    `F` is **partially stripped** — `N` fragments, neither `N + 1` nor `1`.
+    The contrast order (`F` first, `G` whole) drops all `N`: **V 19 / E 28 /
+    F 10** and **V 28 / E 44 / F 17**, `F` whole.
+  - **The `cuts = 1` control on the adjacent shape** — **V 12 / E 16 / F 5** in
+    **both** orders (**cross-backend**: the two readings coincide at `N = 1`, so
+    this arm passes today *and* must still pass after the loopmesh fix). With
+    one pair, that pair *is* the corner cell's pair, so the connect is dropped
+    even after `G` has shattered. The live-mesh query is not a licence to fire:
+    a surviving *fragment* suppresses a connect exactly as the intact parent
+    would.
 
 - **§7.0's fewest-corners rule with two distinct carriers, on manifold input.**
   The same fixture with only the shared edge `{0,1}` cut. The quad takes the
@@ -4658,11 +4993,15 @@ two-edge triangle, an n-gon with two cut edges — is re-split by the
 `N` connecting cuts, yielding exactly **`N + 1` fragments** for every `N`.
 No hub, no tie-break, no odd/even asymmetry.
 
-The one thing that can take that count away is §7.1's precondition: if the
-face's two cut edges have a *second* common face, every one of the `N`
-connects is dropped and the face is left un-split (fragments = 1, not
-`N + 1`). It is all-or-nothing, and it is reachable on manifold input — see
-§7.1.
+The one thing that can take that count away is §7.1.1's dropped-connect
+precondition: each of the `N` pairs is dropped, independently, if **any face
+other than the one being re-split carries both its endpoints at the moment the
+face is reached**. The face then comes out with `N + 1 − dropped` fragments —
+anywhere from `1` (every connect dropped, the face left un-split) to `N + 1`,
+**including the values between**: a partially stripped face is a real,
+reachable outcome (§7.1.3), and the verdict is a live-mesh query, not a
+property of the input topology (§7.1.2). Reachable on ordinary manifold input
+in every one of those forms — see §7.1.1–§7.1.3.
 
 Pinned standard-subdivide outcomes: two-opposite-edge quad at `N = 2`
 **V 8 / E 10 / F 3**, at `N = 3` **V 10 / E 13 / F 4**; two-adjacent-edge
@@ -4825,23 +5164,34 @@ mark on the parent handle) in `geom.out`.
 
 ##### 9.5.3.5 What multi-cut does *not* change
 
-A face's re-split still depends only on **which of its edges were cut** — the
-**cut-edge mask** of the §4.1 dispatch key — on the face's corner count, and — for the
-fallback rows only — on the two side-conditions the fallback carries: the
-§4.3 flat-corner guard and the §7.1 shared-cut-edge-pair precondition. Both
-are `cuts`-independent (the guard reads the input edge directions; the
-precondition reads the cut edges' radial cycles), so a face they suppress is
-suppressed at every `N`. `cuts = N` changes the
-*depth* of each pattern, not which pattern is selected, and it never gives
-a template to a face that had none (an n-gon with one cut edge is left flat
-at every `N`, §4.3). The pattern gates (§1) and `quad_corner_type` strategy
-(§5.2) keep their single-cut meaning; only the surgery laid down behind
-each gate scales up. The flat-corner guard likewise keeps its single-cut
-meaning: it is evaluated on the **input** edges' directions, before any
-cut is inserted, so it is `cuts`-independent — a flat-cornered quad under
-`STRAIGHT_CUT` is left un-re-split at every `N`. With `use_single_edge` **off**, the one-edge
-quad at `cuts = N` is not fanned at all: it stands as a flat-cornered
-`(4 + N)`-gon (at `N = 3`: **V 7 / E 7 / F 1**).
+**Which pattern a face gets** still depends only on **which of its edges were
+cut** — the **cut-edge mask** of the §4.1 dispatch key — and on the face's
+corner count. `cuts = N` changes the *depth* of each pattern, not which pattern
+is selected, and it never gives a template to a face that had none (an n-gon
+with one cut edge is left flat at every `N`, §4.3). The pattern gates (§1) and
+`quad_corner_type` strategy (§5.2) keep their single-cut meaning; only the
+surgery laid down behind each gate scales up.
+
+Of the fallback's **two** side-conditions, exactly **one** is `cuts`-independent,
+and it is important not to lump them together:
+
+- The **§4.3 flat-corner guard** *is* `cuts`-independent. It is evaluated on the
+  **input** edges' directions, before any cut is inserted, so a face it
+  suppresses is suppressed at every `N` — a flat-cornered quad under
+  `STRAIGHT_CUT` is left un-re-split at `cuts = 1` and at `cuts = 9` alike.
+- The **§7.1.1 dropped-connect precondition** is emphatically **not**. It is a
+  **live-mesh, per-pair** query — asked of the mesh as it stands when pass three
+  reaches the face, once earlier faces have already re-split — so its verdict
+  varies with `N` on a *fixed* shape, and it can differ between two pairs of the
+  *same* face. §7.1.3 measures precisely that: on one pillow, all connects drop
+  at `cuts = 1`, while at `cuts = 2` and `3` only **one** of the `N` drops and
+  the rest are laid. An earlier revision of this guide claimed the precondition
+  reduced to a `cuts`-independent property of the cut edges' radial cycles;
+  §7.1.2 refutes that reduction outright. Never precompute it once per face and
+  reuse the verdict across `N` or across pairs.
+
+With `use_single_edge` **off**, the one-edge quad at `cuts = N` is not fanned at
+all: it stands as a flat-cornered `(4 + N)`-gon (at `N = 3`: **V 7 / E 7 / F 1**).
 
 **`use_grid_fill` grid-vs-fan at `cuts ≥ 2`.** This is the one place the
 multi-cut behaviour *qualitatively* differs from single-cut. At
@@ -4890,9 +5240,14 @@ perimeter `P`, with the passes numbered per §4.4:
   connect's first-named vert and, for each candidate face, tests whether the
   second endpoint is on that face's ring. That is O(`fan · ring`) per connect —
   bounded by vertex valence times face size, i.e. O(1) on well-conditioned
-  input but genuinely superlinear in the local degree. The §7.1 fallback does
-  **not** pay this: it splits the parent handle directly (its own precondition
-  is an O(`fan`) scan over the first cut vert's faces).
+  input but genuinely superlinear in the local degree. The §7.1 fallback splits
+  the parent handle directly, so what it saves is the **smallest-carrier
+  minimisation and its tie-break** — not the fan walk. Its own
+  dropped-connect precondition (§7.1.1) is `N` **independent** live-mesh
+  queries, one per candidate pair, each of them the same O(`fan · ring`)
+  disk-walk-and-ring-test shape as the carrier scan. Asymptotically the fallback
+  is therefore in the same class as a template; it is cheaper only by the
+  constant factor of the minimisation.
 - **Attribute interpolation:** O(1) per new vert (a two-source or
   face-wide lerp), O(loops) per re-split face for the per-loop blends.
 
