@@ -134,9 +134,19 @@ prescale, and the segment-count-independence finding — [W] is realised at
 - **`offset > 0`.** A non-positive offset is a no-op: the operator returns with
   the mesh unchanged and the output buffers empty.
 - **Enough incidence.** A vertex bevel needs the vertex to have at least two
-  incident edges; an isolated or single-edge vertex has no corner to round and
-  is skipped. Likewise, in edge mode a selected vertex with no beveled edge
+  incident edges — counting **wire** spokes, which are ordinary disk members in
+  vertex mode (§7.2.1); an isolated or single-edge vertex has no corner to round
+  and is skipped. Likewise, in edge mode a selected vertex with no beveled edge
   incident to it is skipped.
+- **Wire spokes do not disqualify anything.** A **wire** (face-less, radial-0)
+  edge hanging off a beveled vertex is neither a reason to skip that vertex nor a
+  leg of its layout: in edge mode it is filtered out of the disk before any
+  boundvert is placed, and re-attached to the finished ring afterwards. It is
+  **inert** — the bevel is exactly the one the wire-free mesh would get. The disk
+  filter is §7.2.1 (edge mode; vertex mode keeps the wire as a full ring member);
+  the re-attachment (and its count consequences) is §8.3.0.4.
+  A *selected* wire edge is also simply dropped from the bevel selection by the
+  manifold filter above, since a wire edge has radial count 0, not 2.
 
 > **Skipping is not passive — the operator must *untag* the vertex it rejects.**
 > Selected vertices are marked with the **tag** header flag, and the operator's
@@ -730,6 +740,17 @@ policy, so the *capability* is implied; but the standalone free-of-loose-vertex
 kernel call is an undocumented primitive that bevel (and vertex dissolve) both
 rely on. An implementor should treat "free a vertex whose disk is empty" as the
 primitive invoked at this step.
+
+> **The disk must actually be empty first.** The step above is a *free*, not a
+> dissolve: it presumes every incident edge has already been re-pointed away from
+> `v`. In edge mode, the one spoke class the re-stitch of §6 never re-points — because
+> it has no face to re-stitch through — is a **wire** spoke (§7.2.1). If nothing
+> else re-points it, this free destroys the wire edge and its far tip along with `v`.
+> That is why the wire post-pass of §8.3.0.4 runs **before** this free — and, being a
+> *global* phase (it may need a ring at the wire's **far** end too), before the free
+> of **any** beveled vertex, not merely this one. The invariant to assert here is the
+> strong one: `v`'s disk is empty *and* nothing incident to it was dropped on the
+> floor to make it so.
 
 ### 5.2 Customdata on the new geometry
 
@@ -1459,9 +1480,17 @@ output rule is *not* "everything I created". Per domain:
   bevel face.** Not "every edge I created": the withholding of the rebuilt faces is
   paired with a withholding on edges, in the same step. When the operator rebuilds
   an original face it walks that face's edges and *drops* from the edge output every
-  one that touches no minted face. (The lone exception is the **wire** chain a
-  face-less beveled vertex produces, which is reported although it touches no face
-  at all.)
+  one that touches no minted face. (The lone exception is the ring chain of a
+  **face-less beveled vertex** — a beveled vertex with **no incident faces at all**,
+  whose ring is therefore bounded by nothing: no minted face *and* no rebuilt one, so
+  its chain edges bound nothing whatsoever. Those chain edges *are* reported. Read the
+  exception narrowly, and note that the discriminating property is the **vertex**
+  being face-less, not the chain edge merely failing to touch a *minted* face — the
+  §6.2 boundary corner below is precisely a case where the chain edge touches no
+  minted face and is nonetheless **withheld**, because it does bound the rebuilt
+  original. In particular a **wire spoke** re-attached by §8.3.0.4 is **not** reported
+  either — it is incident to no minted face, and it is not even a new edge, merely a
+  re-pointed one.)
 
 **That edge rule has a visible consequence on the uncapped boundary case (§6.2),
 and it is easy to mistake for a bug.** Bevel one corner vertex of an open grid at
@@ -1469,7 +1498,10 @@ and it is easy to mistake for a bug.** Bevel one corner vertex of an open grid a
 below the minimum for a fill — and **no cap face is minted**. The single chamfer
 edge spanning the two ring verts is therefore created only as a side-effect of
 rebuilding the one incident original face, and it touches **no minted face**. So it
-is withheld. The operator returns:
+is withheld — and *this* is why the exception above is scoped to a face-less **vertex**
+and not to a face-less edge: the corner here does have incident faces, its chamfer edge
+does bound the rebuilt original, and the exception must not fire for it. The operator
+returns:
 
 ```
    verts.out : the 2 ring verts
@@ -1989,8 +2021,12 @@ meet at one point with more than one faceless gap between them. There the fan wa
 **restarts**, and a beveled edge that heads a restarted run has no fan-predecessor
 to share a face with — so its arriving face is unresolved and its boundvert yields
 *no* representative. That, and not the mesh boundary, is the degenerate route into
-the template-less mint of §6.6.1.3. (In vertex bevel, a corner with faceless —
-wire — legs is the same degeneracy, and can starve the unbeveled clause too.)
+the template-less mint of §6.6.1.3. (In **vertex** bevel a corner with faceless —
+**wire** — legs is the same degeneracy, and can starve the unbeveled clause too:
+vertex mode keeps wire spokes in the disk and gives each one its own ring vert
+(§7.2.1), so a wire's ring vert is a boundvert with no flanking face to donate from.
+This is vertex mode only — in **edge** mode a wire is not in the disk at all and
+never mints a boundvert, so it cannot starve anything; its whole story is §8.3.0.4.)
 
 ```rust
 fn representative_face_of_boundvert(bnd: BoundVert) -> Option<Face> {
@@ -4687,6 +4723,96 @@ meet-point problem across several incident faces, which is where the
 linear-algebra solver enters. That entire regime is deferred (§7.6). The
 foundational row pins only the terminal-edge endpoints.
 
+#### 7.2.1 Which spokes count — the *face-bearing* disk valence
+
+**Read this before §7.3, §7.5 or §7.6.** Every rule in §7 and §8 that says
+**valence `n`** — the two flanking spokes of a terminal (§7.5), the leg count
+`n − 3` (§8.3.0.2), the boundvert count `n − 1`, the sector count, the ring size —
+reads `n` off "the disk of the beveled vertex". That phrase has to be pinned
+*once*, up front, because it is **not** "the incident edges of `v`". In **edge
+mode** the disk bevel uses is:
+
+```rust
+// The spoke set the whole edge-bevel layout is built on. This is the ONLY
+// definition of "the disk" in §7 and §8; §7.5 and §7.6 both read `n` off it.
+fn bevel_disk(v: VertexKey) -> Vec<EdgeKey> {
+    incident_edges(v)                        // the stored disk cycle
+        .filter(|e| radial_count(*e) >= 1)   // ... minus every face-less spoke
+        .collect()
+}
+// n = bevel_disk(v).len()
+```
+
+A spoke qualifies iff it carries **at least one face**. The stored disk cycle of
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2 supplies the
+*cyclic order* of the survivors; it does not supply the *membership*. Two
+consequences, and they pull in opposite directions:
+
+- **A radial-1 spoke (a mesh-boundary edge) is a full leg.** It has a face, so it
+  is in the disk, it takes its place in the disk order, it is walked, and — if it
+  is not one of the two flanking the beveled edge — it receives its own boundvert
+  exactly like an interior leg. Nothing about the boundary weakens it. (What the
+  boundary *does* change is that the disk order is an **open fan**: the cyclic
+  order still closes up, but one step of the cycle crosses the fan's faceless
+  **gap** rather than a face. §8.3.0.2.2 states what that means for the fill.)
+- **A radial-0 spoke (a wire edge) is not in the disk at all.** It has no face,
+  so it is filtered out *before* the disk order is built. It is **not** a leg: it
+  gets no boundvert, it is not one of the sector-bounding spokes, it is not
+  absorbed into a sector, it is never offset, it never constrains a meet-point,
+  and it does not appear in the ring in any form. It does not raise `n`. As far as
+  the layout is concerned, the wire is not there.
+
+The wire exclusion is easy to get wrong in *either* direction, and both errors are
+observable:
+
+- **Counting the wire as a leg** inflates `n` by one and therefore inflates the
+  boundvert count by one — which, at exactly the valence where the fill's shape
+  turns over (§8.3.0.2's 2 / 3 / ≥4 discriminant), changes a no-fill into a fan or
+  a fan into a whole n-gon. Wrong face count, wrong face sizes.
+- **Refusing to bevel a vertex whose disk carries a wire** is equally wrong: the
+  bevel proceeds normally, and produces *exactly* the answer the same mesh without
+  the wire would produce. The wire is **inert**, not disqualifying.
+
+What happens to the wire *afterwards* is a separate, purely local phase, run once
+every ring exists — see **§8.3.0.4**, which pins the re-attachment rule, its
+count consequences, and its worked oracle. Read that section before implementing
+any of this: the wire is inert during layout but it is **not** untouched, because
+the original vertex it hangs off is consumed.
+
+> **Vertex mode is the exception, and it is pinned.** Under `affect == VERTICES`
+> (§3–§6) the disk is the **full** incident-edge set — wire spokes included — and
+> a wire is an ordinary ring member: it gets its **own** ring vert, slid along
+> itself by the offset (the §4 slide, with the wire as the slide edge), that ring
+> vert is a corner of the cap n-gon like any other, and the wire edge is
+> re-attached to it by the same §8.3.0.4 post-pass (trivially, since its own ring
+> vert lies *on* the segment from the vertex to the far tip and so is the nearest
+> candidate by construction). A wire also counts toward the "at least two incident
+> edges" eligibility test of §2.1, so a vertex with one face-spoke and one wire is
+> eligible in vertex mode. Two further consequences worth stating, because they
+> are where the modes visibly part company:
+>
+> - **Exactly one rebuilt face grows by an extra corner.** The wire's ring vert
+>   sits in *some* sector of the disk order, and the original face spanning that
+>   sector picks it up as an extra corner on top of the two ring verts it already
+>   gains — so that face grows by **two** sides, not one, while every other
+>   rebuilt face grows by one (§6.1). Worked: vertex-beveling the centre of the
+>   3×3 grid-with-wire (10 V / 13 E / 4 F, wire tip above the centre) gives
+>   **14 V / 18 E / 5 F** with face sizes `[5, 5, 5, 6]` + the pentagonal cap —
+>   five ring verts (four legs + the wire), three quads → pentagons, and the one
+>   quad whose sector holds the wire → a hexagon.
+> - **Which** face that is, is **not geometrically determined.** A wire shares no
+>   face with either disk neighbour, so nothing pins its slot in the disk order the
+>   way face-sharing pins a faced spoke's; the reference walks the face chain and
+>   drops the wire in where the chain runs out. Two implementations with different
+>   disk-anchor conventions can legitimately hand the extra corner to *different*
+>   faces from the same input. It is a genuine order-of-construction artefact, not
+>   an invariant — so an A/B comparison of a vertex-mode wire fixture is only
+>   safely asserted up to that choice unless the disk order is matched exactly.
+>   (Contrast §6.6.1, where a wire leg is a *degeneracy* that can starve the
+>   unbeveled-donor clause: same spoke, different failure surface.)
+>
+> The two modes agree on radial-1 spokes, which count in both.
+
 ### 7.3 Placing the four strip verts (single segment, `OFFSET`)
 
 The two strip verts at an endpoint are placed by sliding **perpendicular to the
@@ -4824,10 +4950,16 @@ against the oracle; the canonical-form equality is the real parity check.
 ### 7.5 Closing a terminal endpoint (general valence)
 
 At a terminal endpoint of valence `n` (one beveled edge `E`, `n−1` unbeveled
-edges), the corner closes by walking the disk around the endpoint (the disk cycle
-of [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2). The two
-strip verts of `E` are the two ends of the chamfer at this corner. The **topology**
-of the close depends only on valence:
+edges), the corner closes by walking the **face-bearing disk** around the endpoint
+— the incident spokes with radial count ≥ 1, in stored-disk-cycle order (§7.2.1;
+the cycle itself is [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+§4.2). `n` below is that filtered count, **not** the raw incident-edge count: a
+**wire** spoke on this endpoint's disk is not a leg, does not raise `n`, and takes
+no on-edge vert (§7.2.1) — it is dealt with separately, after the close, by the
+post-pass of §8.3.0.4, which is what keeps the endpoint's consumption from
+destroying it. A radial-1 **boundary** spoke, by contrast, is a full leg here and
+counts. The two strip verts of `E` are the two ends of the chamfer at this corner.
+The **topology** of the close depends only on valence:
 
 - For `n = 3` (the cube case) the single non-`E` face between the two unbeveled
   edges **absorbs** the corner: its endpoint vertex is replaced by the endpoint's
@@ -5131,6 +5263,31 @@ that placement variant is **distilled in §8.8** (the firing condition, the
 meet-on-the-leg placement, and the irregular-junction regime where it differs
 from the §7.6.2 meet); the foundational junction (`loop_slide` off) places every
 boundvert by the meet solve of §7.6.2.
+
+#### 7.6.1.1 Which spokes count at a junction — the face-bearing disk, applied
+
+The `n` of §7.6.1 (and of §8.3.0.2's boundvert count `n − 1`, sector count and
+ring size) is the **face-bearing disk valence of §7.2.1** — the number of incident
+spokes with radial count ≥ 1 — and nothing else. §7.2.1 is the definition; this
+subsection is only its junction-shaped reading, so that a reader who arrived at
+§7.6 does not have to reconstruct it:
+
+- Every **beveled** spoke bounds two sectors and contributes two boundverts' worth
+  of constraint (§7.6.2); every **unbeveled but faced** spoke is either a
+  sector-bounding leg with its own boundvert (a leg of §8.3.0.2) or is absorbed
+  inside a sector (§7.6.1) — but either way it is *in* the disk and *in* the
+  cyclic order.
+- A **radial-1 boundary** spoke is a faced spoke and behaves exactly as above; what
+  its presence changes is that the disk order becomes an **open fan** with one
+  faceless **gap** step, which is a fill question, not a membership question
+  (§8.3.0.2.2).
+- A **radial-0 wire** spoke is *absent* from the junction's disk. It bounds no
+  sector, is absorbed into none, takes no boundvert, and does not raise `n`. There
+  is no such thing as "a leg the fill does not span": no boundvert, no leg. Its
+  entire interaction with the bevel is the post-pass of **§8.3.0.4**, which runs
+  after every ring is final and re-attaches it — do not skip that section, because
+  the junction vertex it hangs off is consumed and an edge cannot outlive an
+  endpoint.
 
 #### 7.6.2 The pairwise offset-line meet-point
 
@@ -6141,10 +6298,22 @@ covers all three:
 
 Two consequences worth naming, because both are silent under a topology-only gate:
 
-- **A boundary terminal inherits nothing.** If `E`'s endpoint is on the mesh
-  boundary — its legs are wire / radial-1 edges and there is no third face to absorb
-  the corner — then there is no rebuilt face, no corner run, and the far-end chain
-  takes the layer default. (An open cone's rim vertex is the standard example.)
+- **A boundary terminal inherits nothing — when the gap falls between `E`'s two
+  flanking legs.** The general rule is the one already stated: a rebuilt face's corner
+  run takes that face's winding-outgoing leg, so **the terminal inherits iff some
+  rebuilt face has a non-empty corner run at all**. A boundary terminal whose faceless
+  **gap** sits directly "behind" `E` — i.e. `E`'s two disk-neighbours *are* the two
+  boundary legs, which forces valence **3** — has no third face to absorb anything: no
+  rebuilt face, no corner run, and the far-end chain takes the layer default. (An open
+  cone's rim vertex is the standard example.) This does **not** generalise to every
+  boundary terminal. A boundary terminal of valence ≥ 4 keeps genuine interior faces —
+  §8.3.0.2.2's worked valence-4 open-fan terminal has `E` flanked by a radial-1 leg on
+  one side and a radial-**2** leg on the other, with a third face that *is* rebuilt and
+  *does* carry a corner run — and that face donates exactly as in regime (2) above.
+  Read "boundary" strictly as radial-1 here: a radial-0 **wire** spoke is a different
+  animal entirely — it is not a leg, it is not in the disk, and it neither donates nor
+  receives anything (§7.2.1, §8.3.0.4 point 5). The two are routinely conflated and
+  must not be.
 - **A plain junction's chain inherits nothing.** At a multi-edge junction the
   re-stitched original faces meet the ring **at a single boundvert each** (§7.6.1) —
   they do not absorb the chain — so the cross-section chains and the whole
@@ -7583,6 +7752,21 @@ valence 6 → 5 (3). Whereas the ring's **size** — its vertex count — mixes 
 
 The two quantities are different functions, and only the first one drives the fill.
 
+**What `n` counts (and what it does not).** `n` is the **face-bearing** disk valence
+of §7.2.1 — the number of incident edges carrying **at least one face**. A
+mesh-**boundary** (radial-1) leg counts, exactly like an interior one. A **wire**
+(radial-0) spoke does **not** count: it is not in the disk, it is not a leg, and it
+contributes **nothing** to `boundverts(n)`, `leg_verts(n)`, or `ring_size` (§8.3.0.4).
+A terminal whose disk carries three faced legs and one wire is a **valence-4**
+terminal for every formula in this subsection — three boundverts, one leg vert, a
+fanned fill — not a valence-5 one.
+
+**Boundary terminals use these same formulas.** Nothing above assumes the terminal's
+fan is closed. A terminal on the mesh boundary — an **open fan**, whose disk order
+closes up across one faceless gap — takes `boundverts(n) = n − 1` and the same
+2 / 3 / ≥4 fill discriminant, with no special case anywhere. §8.3.0.2.2 states this
+explicitly and says what the gap does to the fill's boundary.
+
 **The fan case — three boundverts (valence 4, one leg vert, any `segments`).** The
 ring is `[start, interior_1, …, interior_(segments−1), end, leg]` and it is
 triangulated as a fan **from the leg vert** — never from a chain rung. The triangles
@@ -8048,6 +8232,106 @@ test must build the flat ADJ centre + cap; the terminal fan needs no change beyo
 what the round profile already exercises. See §8.5.5.5 for the adjacency-grid
 centre placement this flat case specialises.
 
+##### 8.3.0.2.2 The boundary (open-fan) terminal — same ring, same fill, no special case
+
+§8.3.0.2 pinned the terminal fill on a terminal whose fan is **closed** (the vertex
+is surrounded by faces). This subsection states the **boundary** terminal — a
+terminal vertex sitting on the mesh boundary, so that its disk is an **open fan**
+(§6.2): the faces around it form one chain, and going the whole way round the disk
+order takes exactly one step across a **gap** with no face in it.
+
+The rule is a non-event, and that is the point — it is stated here because it was
+previously only *inferable*, and an inference the reader could plausibly have made
+the other way:
+
+> **The boundary terminal is built by the very same terminal builder, with the very
+> same numbers.** Its boundvert count is `n − 1` for the same face-bearing valence
+> `n` of §7.2.1; its ring is `[start, interior_1 … interior_(segments−1), end,
+> leg_1 … leg_(n−3)]` in the same order; and its fill is chosen by the same
+> discriminant — **2 boundverts ⇒ no fill, 3 ⇒ fan from the leg vert, ≥ 4 ⇒ emit the
+> ring whole**, with the same custom-profile un-fan exception at 3. There is **no**
+> "don't fill an open fan" clause, no reduced ring, and no reduced boundvert count.
+
+Three things follow, all of which an implementation must get right and none of which
+are new machinery:
+
+1. **The gap contributes no boundvert.** A boundvert is minted per *spoke* (or per
+   *sector*, at a junction) — never per gap. The open fan's gap is the absence of a
+   face between the fan's two end legs; both of those end legs are ordinary faced
+   legs and are counted in `n` as usual. So a valence-4 boundary terminal has
+   **three** boundverts and is **fanned into `segments` triangles**, exactly as an
+   interior valence-4 terminal is; a valence-3 boundary terminal has **two** and gets
+   **no fill**.
+2. **The beveled edge `E` is never gap-adjacent.** `E` is manifold (§2.1) — two
+   faces — so it has a face on *both* of its disk sides, and therefore cannot be an
+   end of the face chain. The gap always falls strictly between two **legs**. At
+   valence 3 those two legs are `E`'s own two flanking legs (the gap sits "behind"
+   `E`); at higher valence it can fall anywhere among the legs. Either way `start`
+   and `end` are placed by the ordinary §7.5.1 leg-meet against faced legs.
+3. **One ring edge spans the gap, and it lands radial-1.** Whichever consecutive
+   pair of ring boundverts straddles the gap, the ring edge joining them has the
+   fill face on one side and *nothing* on the other — it becomes a new **mesh
+   boundary edge** of the result. That is correct and expected: the fill is closing
+   a corner that was itself on the boundary, so the boundary has to continue through
+   it. (It is a useful post-condition to assert in-crate: at a boundary terminal with
+   a fill, exactly one ring edge of the fill is radial-1.) At a valence-3
+   boundary terminal there is no fill, and the sole ring edge `start–end` — the
+   beveled strip's far rung — is the radial-1 one instead, carried by the strip.
+
+```text
+   BOUNDARY TERMINAL, valence 4 (open fan: three faces, one gap), segments = 1.
+   Plan view, looking down on the surface at the terminal vertex `v`.
+   ───────────────────────────────────────────────────────────────────────────
+
+                        leg_a
+                          |
+            ( G A P )     |        f1
+                          |
+             leg_c -------v==================  E   (beveled, manifold)
+                          |
+              f3          |        f2
+                          |
+                        leg_b
+
+   disk order (cyclic):   leg_a → E → leg_b → leg_c → (back to leg_a)
+   faces:                 f1 = (leg_a, E)   f2 = (E, leg_b)   f3 = (leg_b, leg_c)
+   the GAP is the single step  leg_c → leg_a.  Those two legs are disk-CONSECUTIVE
+   — that is what a gap IS: a step of the disk cycle with no face across it. `E`
+   is NOT gap-adjacent: being manifold, it has f1 on one side and f2 on the other.
+
+   Face-bearing valence n = 4 (E + three legs; §7.2.1) ⇒ boundverts n − 1 = 3 and
+   leg verts n − 3 = 1. `start` and `end` are E's two flanking strip verts, landing
+   on legs `leg_a` and `leg_b` respectively (§7.5.1's leg meet); the single leg vert
+   lands on `leg_c`, the only non-flanking leg. Three boundverts ⇒ FAN ⇒ exactly one
+   triangle at segments = 1 — the same discriminant as a closed valence-4 terminal.
+
+   AFTER: the ring, and what each of its three edges crosses
+   ────────────────────────────────────────────────────────────────────────────
+     ring cycle:   start ──▶ end ──▶ leg ──▶ (back to start)
+
+       ring edge        crosses            on its two sides         radial
+       ───────────      ────────────────   ──────────────────────   ──────
+       start – end      E's two sectors    fill | E's strip quad      2
+                        (the strip's far
+                        rung, past E)
+       end   – leg      f3                 fill | rebuilt f3          2
+       leg   – start    the GAP            fill | *nothing*           1   ◀── the
+                                                                          new mesh
+                                                                          boundary
+   Exactly one ring edge is radial-1, and it is the one spanning the gap — because
+   the gap is one step of the disk cycle, and one step of the cycle is straddled by
+   exactly one consecutive pair of boundverts.
+```
+
+**Why an implementation is tempted to get this wrong.** An admission gate phrased as
+"the corner walk must close" (a walk that returns to its starting face) *fails* on an
+open fan, and the easy remedy — decline the corner — is not what the reference does.
+The corner walk is the right tool for recovering the *rotational* disk order, and on
+an open fan it simply runs from one end of the face chain to the other; the disk order
+is that arc, with the cyclic `next` of the last leg being the first. Build the ring
+from the arc, fill by the boundvert count, and let the gap-spanning ring edge be
+radial-1.
+
 ##### 8.3.0.3 The two-sector junction (`s == 2`) at `segments ≥ 2` — the welded chain, and **no fill under either method**
 
 §8.3.0.1 established the rule for terminals: *what fill a corner gets is decided
@@ -8447,6 +8731,458 @@ corner run to feed the chain — which is precisely why the cross weld needs thi
 **extra**, weld-specific donation to exist at all. It is the weld's analogue of the
 §6.5.1 chamfer-edge inheritance rule; §7.7 is the rest of edge bevel's per-edge
 customdata story.
+
+##### 8.3.0.4 Wire spokes on a beveled vertex's disk — inert during layout, re-attached to the nearest boundvert
+
+A **wire** spoke is an incident edge of the beveled vertex with **no faces at all**
+(radial count 0 —
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). §7.2.1 already
+said what it does *not* do in edge mode: it is not in the disk, not a leg, not a
+sector bound, not absorbed, never offset, and it does not raise the valence `n` that
+every count in §8.3.0.2 is keyed on. This subsection says what *does* happen to it,
+because "inert" does not mean "untouched" — the vertex the wire hangs off is
+**consumed** by the bevel (§6.3), and an edge cannot outlive an endpoint.
+
+**The rule, in one sentence.** After **every** beveled vertex's ring is final and
+before **any** beveled vertex is freed, a global post-pass re-attaches each wire
+spoke to the boundvert — of the ring of the beveled vertex it hung off — that lies
+**closest to the wire's far endpoint**, keeping the wire's far endpoint, its
+identity, and its attributes.
+
+**It is a global phase, not a per-vertex one.** This is the ordering an implementor
+gets wrong first. The post-pass may have to consult the ring at the wire's **far**
+end (both ends of a wire can be beveled), so it cannot be interleaved into a
+"build ring, then post-pass, then next vertex" loop: the first of the two vertices
+would see no ring at the far end, conclude the far end survives, and attach the wire
+to a vertex that is about to be consumed — **silently destroying the wire**, which is
+precisely the failure this section exists to prevent. The phase order is (lettered, to
+keep it distinct from §6.3's numbered *teardown* schedule, which phase E is a part of):
+
+```text
+    A.  lay out every beveled vertex's ring          (§7.5 / §7.6 / §8.3.0.2)
+    B.  build the strips and fills                   (§7.1 / §8.3.0.2)
+    C.  re-stitch the original faces                 (§6.1 / §6.2)
+    D.  ---- WIRE POST-PASS: this section ----       every beveled vertex, all rings final
+    E.  free the consumed vertices                   (§5.1.1's loose-vertex free,
+                                                      = §6.3's teardown step 5)
+```
+
+Phases C and D may be interleaved per vertex (neither reads the other's output); phase
+E must not begin until phase D has ended for *all* of them.
+
+```rust
+// The wire post-pass. Runs over every beveled vertex, AFTER every beveled vertex's
+// ring is final and its ring verts are minted, and BEFORE any of them is freed.
+fn reattach_wire_spokes(mesh: &mut Mesh, beveled: &[VertexKey]) {
+    for &v in beveled {
+        let Some(ring) = ring_of(v) else { continue };   // no ring ⇒ nothing to attach to
+        for wire in wire_spokes_of(v) {                  // radial_count(wire) == 0
+            let far = other_vertex(wire, v);
+
+            // Where does the far end live now? If it was beveled too, it is also
+            // about to be consumed, and the wire must land on ITS ring.
+            let (near_vert, far_vert): (VertexKey, VertexKey) = match ring_of(far) {
+                Some(far_ring) => {
+                    // Both ends beveled: pick the closest boundvert PAIR, minimising
+                    // over the full |boundverts| x |far boundverts| product. Note the
+                    // OUTER loop is this vertex's own ring (point 3): the far end runs
+                    // its own visit later, with ITS ring outermost.
+                    let (near_bv, far_bv) = argmin_pair(
+                        ring.boundverts(), far_ring.boundverts(),
+                        |a, b| distance_sq(a.co, b.co));
+                    (near_bv.vert, far_bv.vert)
+                }
+                None => {
+                    // Far end survives untouched: pick the boundvert closest to it.
+                    let near_bv = argmin(
+                        ring.boundverts(),
+                        |b| distance_sq(b.co, position(far)));
+                    (near_bv.vert, far)
+                }
+            };
+
+            // Re-create the wire between the chosen endpoints, carrying the original
+            // edge's attribute block. If that edge already exists (the far end's own
+            // turn in this same pass got there first, and picked the same pair),
+            // reuse it, do not double it. This collapses the two visits into one edge
+            // whenever the pair argmin is STRICT — and, when it is not, deliberately
+            // does not: see point 3.
+            create_edge_if_absent(mesh, near_vert, far_vert, /* attrs from */ wire);
+        }
+    }
+    // The original wire edges die with their vertices in the ordinary sweep (phase E).
+}
+```
+
+Note what both arms scan and what they return. The candidate set is spelled out in the
+code — `ring.boundverts()`, never `ring` — because that *is* the rule (point 1), not a
+convention of these helpers: a scan over the ring's vertices would sweep in the profile
+chain's interior rungs and is the mistake point 1 exists to kill. Both arms bind the
+result at the **same** type — two vertex keys, one from the near ring and one either
+from the far ring or the far end itself — with the boundvert → minted-ring-vertex
+projection (`.vert`) happening in both arms, not one.
+
+Equivalently, and this is the framing to implement if your kernel can do it: the wire
+edge is **re-pointed** — its `v`-side endpoint is swapped from `v` to the chosen ring
+vertex, and everything else about it (identity, flags, crease, bevel weight, every
+per-edge customdata layer) stays put. The delete-and-recreate spelling above and the
+re-point spelling are observationally the same, *provided* the recreated edge carries
+the original's attribute block; a recreate that mints a default-valued edge is a
+per-edge-customdata divergence (§7.7), not a topology one, so it will pass a
+topology-only comparison and fail an attribute-aware one.
+
+**The five things the rule pins.**
+
+1. **Which elements are candidate attachment points: boundverts, and only
+   boundverts.** The attachment set is the ring's **boundverts** — `n − 1` of them at
+   a terminal (§8.3.0.2's count) and `s` of them, one per sector, at a junction
+   (§7.6.1). It is **not** the ring's *vertex* set: the ring also carries the
+   beveled edge's profile-chain **interior rungs** (§8.3.0.2's "peaks"), and those
+   are *not* boundverts (§8.3.0.2, "Boundvert, not a new element class"). Nor is a
+   vmesh-interior or patch vert a candidate. This is what makes the rule
+   `segments`-independent (point 4), and it is **not** merely a simplification: the
+   oracle keeps it even when a **non-boundvert ring vertex** is *strictly nearer* the
+   tip.
+
+   The counterexample is worth stating precisely, because it kills the simplification
+   an implementor actually reaches for — *"argmin over the ring's verts"* — and not a
+   strawman. Bevel the centre-edge of the 3×3 grid-with-wire at `segments = 2` with
+   the tip one unit directly above the centre. The ring is
+   `[start, interior_1, end, leg]`; on this flat grid `interior_1` (the peak) lands on
+   the **midpoint of the `start`–`end` chord**, which is exactly where the consumed
+   centre vertex used to be — distance² **1.0** from the tip, while every one of the
+   three boundverts is at distance² **1.0625**. The strictly nearer vertex is *on the
+   ring*, and the wire still goes to a boundvert. **The argmin is over the ring's
+   boundverts, not over the ring.**
+
+   > **There is no "fill centre" to be tempted by, either.** The terminal fill mints
+   > **no centre vertex at any `segments`**: at three boundverts the ring is fanned
+   > *from the leg vert*, and at four or more it is emitted whole with no diagonals
+   > and no interior at all (§8.3.0.2). If your builder produced a vertex at the
+   > consumed terminal's old position and called it a fan centre, it is over-built —
+   > that position belongs to `interior_1`, and minting a pivot there is the "fan
+   > trap" §8.3.0.2 exists to prevent.
+2. **Which boundvert: the geometrically nearest one to the wire's far end.** The
+   metric is plain Euclidean distance between the boundvert's *final* position (after
+   the width-reconciliation pass of §7.6.4 — the ring is finished before the post-pass
+   runs) and the far endpoint's position. Squared distance gives the same argmin; use
+   it. The scan runs the ring's boundverts in cyclic order, keeping a *strictly*
+   smaller distance — so an exact tie goes to the **earlier** boundvert in that order.
+   The origin of the scan is the ring's head: **`start`** at a terminal (§8.3.0.2's
+   ring order), and at a junction — where there is no `start` — the boundvert of the
+   **first sector the disk walk enters**, `B_0` in §7.6.1's numbering. **Implement the
+   head-anchored strict-`<` scan; do not *assert* its outcome.** The distinction
+   matters: the scan is what the reference does and it makes your own output
+   deterministic, so write it — but neither the tie-break nor the junction's scan origin
+   is an observable you may pin cross-backend, because `B_0` is fixed by where the disk
+   walk was anchored, which is an order-of-construction artefact of exactly the kind the
+   warning below is about. Skipping the scan (leaving junction ties arbitrary) is *not*
+   what this licenses.
+3. **The far end is untouched — unless it is itself beveled.** In the ordinary case
+   the far endpoint is some other vertex of the mesh that the bevel never looks at
+   (typically a valence-1 tip): it is **not** moved, not split, not consumed. If the
+   far end *is* also a beveled vertex, then it too is being consumed, and the wire has
+   to land on a boundvert at *both* ends: the pair chosen is the one minimising the
+   distance **between** the two rings' boundverts (a full `|ring_v| × |ring_far|`
+   argmin — both rings are tiny, so the quadratic scan is free).
+
+   **The wire is visited once per beveled endpoint, and each visit scans the product
+   with its *own* ring as the outer loop.** That is the shape of the rule, and it is
+   load-bearing, so do not "optimise" the double visit into a single dedup'd pass per
+   wire: the two are *not* equivalent. When the pair argmin has a **strict** minimum,
+   the criterion is symmetric, both visits select the same pair, and the
+   `create_edge_if_absent` of the sketch above collapses them into one edge — that is
+   the whole of the ordinary case. When it does **not** — when two distinct candidate
+   pairs are *exactly* equidistant — each visit takes the first minimum **in its own
+   ring's order** under the strict-`<` rule of point 2, the two visits can therefore
+   land on **different** pairs, the dedup has nothing to collapse, and the wire is
+   re-created **twice**: two face-less edges where the untied case has one, i.e.
+   **`+1 E`**.
+
+   **This is measured, not feared.** Take the two-grid wire fixture with a **pure-`x`**
+   shift, so the two centres are `(1, 1, 0)` and `(4, 1, 0)`, and bevel them
+   **towards each other** — grid A's centre along `+x`, grid B's centre along `−x` — so
+   the rings are mirror images across the wire's midpoint (`offset = 0.25`,
+   `segments = 1`):
+
+   ```text
+       ring A (centre (1,1,0), beveled +x)   ring B (centre (4,1,0), beveled −x)
+         −y flank  (1.00, 0.75, 0)             −y flank  (4.00, 0.75, 0)
+         +y flank  (1.00, 1.25, 0)             +y flank  (4.00, 1.25, 0)
+         leg vert  (0.75, 1.00, 0)             leg vert  (4.25, 1.00, 0)
+
+       the product's minimum is d² = 9.0 EXACTLY, and TWO pairs attain it:
+           (A −y flank ↔ B −y flank)      and      (A +y flank ↔ B +y flank)
+       — a tie between pairs that differ in BOTH elements.
+   ```
+
+   The oracle emits **two** wire edges here: `(1, 0.75, 0)–(4, 0.75, 0)` **and**
+   `(4, 1.25, 0)–(1, 1.25, 0)`. A's visit, scanning its own ring outermost, takes the
+   first of the two tied pairs; B's visit, scanning *its* ring outermost, takes the
+   other; neither sees the other's edge as its own. Contrast the *translate*-symmetric
+   arrangement (bevel **both** centres along `+x`): the minimum is again tied, but the
+   two tied pairs **share** their far element (B's leg vert), so both visits break the
+   tie toward the same near boundvert, and the oracle emits **one** wire. The doubling
+   is specific to a tie between pairs that differ in both elements — but it is real, and
+   an implementation that dedups per wire instead of per visit will not reproduce it.
+
+   **This is a closest-*pair* argmin, and that is oracle-probed, not inferred.** The
+   cheaper reading — *each end independently picks the boundvert nearest the far
+   endpoint's **old** position* — agrees with it on every ordinary fixture, because
+   when both rings are small compared with the wire the minimisation separates and the
+   two rules coincide. They part company only when a ring's radius is comparable to
+   the wire's length, and there the oracle takes the closest pair. Worked: two 3×3
+   grids whose centres are `(1, 1, 0)` and `(1.5, 1.6, 0)`, wire between them,
+   `offset = 0.4`, the first grid's centre beveled along `+x` and the second's along
+   `+y` (so the two rings are *not* translates of one another and nothing ties):
+
+   ```text
+       ring A                          ring B
+         −y flank  (1.0, 0.6, 0)         −x flank  (1.1, 1.6, 0)   ◀── the oracle's far end
+         +y flank  (1.0, 1.4, 0)  ◀──    +x flank  (1.9, 1.6, 0)
+         leg vert  (0.6, 1.0, 0)         leg vert  (1.5, 1.2, 0)   ◀── per-end rule's far end
+
+       closest pair over the 3 × 3 product:   (1.0,1.4) ↔ (1.1,1.6)   d² = 0.05
+       per-end argmin to the far old centre:  (1.0,1.4) ↔ (1.5,1.2)   d² = 0.29
+   ```
+
+   The oracle re-points the wire onto `(1.1, 1.6, 0)`. Scan the product.
+4. **`segments ≥ 2` changes nothing.** The boundvert count is a function of the disk
+   alone — `n − 1` at a terminal (§8.3.0.2, "How you count"), `s` at a junction
+   (§7.6.1) — and is independent of `segments`; the attachment set is that boundvert
+   set; and the post-pass is the same. A larger `segments` moves the boundverts (they
+   are the same two flanking verts plus the same leg verts, just with more profile
+   rungs *between* them) and adds interior verts to the fill, but never adds an
+   attachment candidate. In particular the wire never attaches to a profile-chain
+   rung, however much closer to it one might happen to lie (point 1).
+5. **Wire spokes carry nothing across the bevel.** They have no faces, hence no corner
+   run, hence no role in the seam / sharp propagation of §6.7.1.1 (which is an AND over
+   a rebuilt face's corner run) and no role in the customdata donor rules of §6.6.1
+   (which are keyed on faces). A wire spoke is not a donor for anything. What it does
+   keep is its *own* edge attributes, per the re-point framing above.
+
+**Is the re-pointed wire in `edges.out`?** **No.** §6.3's output rule reports a new
+edge iff it is incident to at least one **minted bevel face**, and the re-attached
+wire — still face-less by construction — touches none. It is not "new" in the sense
+the output slots mean, either: it is the *same* edge, re-pointed. §6.3's exception is
+narrower than it may look: it fires for the ring chain of a beveled vertex that has **no
+incident faces at all**, so that its chain bounds nothing whatsoever — not for every
+face-less edge the operator touches. A wire spoke re-attached here hangs off a vertex
+that *did* have faces (that is what gave it a ring to land on), so the exception does
+not reach it. (If you carry §6.3's exception in a form that says "wire edges of the
+bevel are reported", or in a form keyed on the *edge* being face-less rather than the
+*vertex*, tighten it — the §6.2 boundary corner is a face-less-edge case that is
+nonetheless **withheld**.)
+
+---
+
+> ### ⚠ The "nearest boundvert" rule is only well-posed when the argmin **discriminates**
+>
+> The rule is a genuine Euclidean argmin, and on a tip that leans toward one
+> boundvert it is unambiguous and reproducible. But the argmin is over a *ring*, and a
+> ring is (near enough) a circle: a far endpoint lying on the **axis through the
+> beveled vertex** is equidistant from every boundvert, so the argmin is an exact
+> `n − 1`-way tie in exact arithmetic — and in floating point the winner is then
+> decided by rounding noise in coordinates that were produced by **different placement
+> paths** (a flanking strip vert comes from an offset-line meet, §7.5.1; a leg vert
+> comes from a slide along its leg, §4). Two boundverts that are mathematically the
+> same distance away can land ULPs apart.
+>
+> This is **not** a hypothetical. Beveling the centre edge of the 3×3 grid whose
+> centre carries a wire straight up the axis, the three boundverts all sit at
+> distance² `offset² + 1` from the tip — and the oracle's answer *changes with the
+> offset*:
+>
+> ```text
+>   offset   boundvert the wire lands on          why
+>   ──────   ─────────────────────────────────    ────────────────────────────────
+>   0.25     the flanking strip vert at −y        all three distance² EXACTLY equal
+>            (first in ring order)                (0.0625 + 1, exactly representable)
+>                                                 ⇒ the strict-< scan keeps the first
+>   0.30     the flanking strip vert at +y        the three distance² differ by ULPs;
+>            (NOT first in ring order)            +y happens to round a hair smaller
+>   0.30,    the flanking strip vert at −y        same ring, same rule — only the tip
+>   tip 50×  (first in ring order)                moved along the axis; now the +2500
+>   further                                       term rounds the ULP gap away again
+> ```
+>
+> So: **the tie-break in point 2 is real (it is what the reference's strict-`<` scan
+> from the ring's head — `start` here — does), but on an exact tie you are not
+> observing the tie-break — you
+> are observing which of three "equal" numbers happened to round smallest.** It is
+> stable for a given mesh, offset and build, and it is *not* stable across any of
+> them.
+>
+> **Consequences you must act on.**
+>
+> - **Never use an on-axis wire tip as the worked example for the rule, and never
+>   assert *which* boundvert wins for one in an A/B test.** The counts (13/18/6 and
+>   friends, below) are insensitive to the choice, so a count assertion is safe; a
+>   canonical-topology assertion is **not** — it can see which boundvert carries the
+>   wire, and it will fail on a rounding difference that means nothing.
+>
+>   **That count-safety is a statement about the *single-end* tie only.** It holds
+>   because *which* boundvert of one ring receives the wire cannot change how many
+>   elements exist. A **both-ends pair tie** is a different animal and is **not**
+>   count-safe: the two ends' visits can select different tied pairs, the wire is minted
+>   **twice**, and the edge count moves by **`+1 E`** (point 3, with the measured
+>   two-grid case). Do not A/B a tied both-ends configuration on counts either — it is
+>   unassertable on *every* axis, not merely on canonical topology.
+> - **Do test the rule on an off-axis tip**, where one boundvert is the strict nearest
+>   by a wide margin. That is the fixture that actually discriminates, and it is the
+>   one the worked example below leads with.
+> - **Do assert the tie-insensitive parts even on-axis**: the counts, and — the sharp
+>   one — that the wire lands on a *boundvert* at all rather than on the strictly
+>   nearer **interior chain rung** `interior_1`, which is a ring vertex but not a
+>   boundvert (point 1).
+> - Implement the strict-`<` scan from the ring's head anyway. It costs nothing, it is
+>   what the reference does, and it makes your own behaviour deterministic even where
+>   the *comparison* to another implementation cannot be.
+
+---
+
+**Worked oracle — a 3×3 grid with a wire spoke at its centre.** Take the 3×3 vertex
+grid (9 verts, 12 edges, 4 quads; centre vertex `c = (1,1,0)`), add a wire vertex
+`tip` and a wire edge `c–tip`: **10 V / 13 E / 4 F**. Bevel the single edge
+`E = c–b` at `offset = 0.25`, where `b = (2,1,0)` is the mid-right **boundary**
+vertex. Both endpoints of `E` are terminals:
+
+- **At `c`:** the disk has **four** faced spokes (`E` plus three grid legs: `−y`,
+  `−x`, `+y`) and one wire — face-bearing valence `n = 4`, the wire excluded (§7.2.1).
+  So: **3 boundverts** — `start` and `end` flanking `E` (landing on the `−y` and `+y`
+  legs at `(1, 0.75, 0)` and `(1, 1.25, 0)`), plus **1 leg vert** (`n − 3 = 1`) on the
+  one non-flanking leg, the `−x` one, at `(0.75, 1, 0)`. Three boundverts ⇒ a
+  **fanned** fill (§8.3.0.2).
+- **At `b`:** a **boundary** terminal (§8.3.0.2.2) of face-bearing valence `n = 3` —
+  **2 boundverts**, **no fill**.
+
+**Put the tip off-axis, at `(0.4, 1, 1)`** — leaning out over the `−x` leg. Then the
+argmin is decisive, and there is nothing to argue about:
+
+```text
+    distance² from tip (0.4, 1, 1) to each of c's three boundverts
+    ──────────────────────────────────────────────────────────────
+      leg vert   (0.75, 1.00, 0)   0.35² + 0²    + 1  =  1.1225   ◀── strict minimum
+      start      (1.00, 0.75, 0)   0.60² + 0.25² + 1  =  1.4225
+      end        (1.00, 1.25, 0)   0.60² + 0.25² + 1  =  1.4225
+```
+
+and the oracle re-points the wire onto the **leg vert at `(0.75, 1, 0)`** — at
+`segments = 1`, `2` and `3` alike (point 4). Lean the tip the other way, to
+`(1, 1.6, 1)`, and the same mesh hands the wire to the **`+y` flanking strip vert at
+`(1, 1.25, 0)`** instead. Same ring, same rule, different winner, no rounding involved:
+that is what a discriminating fixture buys you.
+
+**The counts, derived.** At `segments = 1`:
+
+```text
+    verts  9 − 1 (c consumed) − 1 (b consumed) + 3 (c's ring) + 2 (b's ring)  = 12
+           + 1 (the wire tip, untouched)                                      = 13
+
+    edges  12 original grid edges
+           − 1  E itself, consumed                               ⇒ 11 survive
+             ·  c's three legs   — RE-POINTED onto ring verts, not new: no delta
+             ·  b's two legs     — likewise: no delta
+           + 3  ring edges at c  (start–end, end–leg, leg–start)
+           + 1  ring edge at b   (its two boundverts joined: start–end)
+           + 2  strip rails      (start_c–start_b, end_c–end_b: the chamfer's sides)
+                                                                 ⇒ 11 + 6 = 17
+           + 1  the wire — re-pointed, so neither created nor destroyed     = 18
+
+    faces  4 rebuilt originals + 1 strip quad + 1 fan triangle                  = 6
+```
+
+**13 V / 18 E / 6 F** — which is exactly what the oracle emits. Note how the edge
+column works: a *leg* is re-pointed (survives, no delta), the beveled edge `E` is
+consumed, and the **new** edges are exactly the ring edges plus the strip rails. That
+is the column implementations most often get wrong, because it is tempting to count
+the legs as new.
+
+The face-size multiset is the sharper check, and it comes out too: `[3, 4, 4, 4, 5, 5]`
+— the fan **triangle**; the strip **quad**; the two faces radial to `E`, which each
+replace one corner at `c` and one at `b` with a single boundvert and so stay **quads**;
+and the two faces *away* from `E`, whose corner at `c` is bounded by two legs that land
+on **different** boundverts (a flank and the leg vert) and so each gain a vertex,
+becoming **pentagons**.
+
+Raising `segments` moves only the strip and the fan — the boundvert count, and hence
+the wire's attachment set, is untouched (point 4). At `segments = s` each terminal's
+ring gains `s − 1` interior verts on the arc from `start` to `end` (§8.3.0.2's
+`interior_1 … interior_(s−1)`):
+
+```text
+    segments = 1:  13 V / 18 E /  6 F     (1 strip quad, 1 fan triangle)
+    segments = 2:  15 V / 22 E /  8 F     (2 strip quads, 2 fan triangles)
+    segments = 3:  17 V / 26 E / 10 F     (3 strip quads, 3 fan triangles)
+```
+
+Each step adds `+2 V / +4 E / +2 F`, and every one of those is placeable:
+
+```text
+    +2 V   one ring-arc interior vert at c, one at b
+    +4 E   +1 ring-arc edge at c   (the start→end arc gains a sub-edge)
+           +1 ring-arc edge at b   (likewise)
+           +1 strip rail           (rails run c-side vert → b-side vert, one per
+                                    profile rung: s + 1 of them, so +1 per step)
+           +1 fan spoke at c       (the fan radiates from the leg vert to every
+                                    ring-arc vert: s + 1 of them, so +1 per step)
+    +2 F   +1 strip quad, +1 fan triangle
+```
+
+In every case: **the wire-free grid's own answer for `E`, plus one vertex and one
+edge.**
+
+**The `+1 V / +1 E` identity, scoped.** Let `M∖w` be the mesh with the wire spoke `w`
+deleted **and its far tip deleted too** — which is only a well-formed comparison when
+that tip is **loose after `w` goes**, i.e. the tip has valence 1. In that case, for
+any bevel selection not containing `w`:
+
+```text
+    bevel(M)  ==  bevel(M∖w)  +  the tip vertex  +  the one wire edge
+                  \__________/
+                   isomorphic, element for element, face size for face size
+```
+
+— i.e. **+1 V / +1 E / +0 F**. If the far tip is *not* loose (the wire is a chord
+between two vertices that are otherwise connected), then `M∖w` is `M` minus the wire
+edge only, and the identity reads **+0 V / +1 E / +0 F**. Either way the wire
+contributes **no face and no ring vert**; only its own two elements, or its one.
+
+The **+0 V / +1 E / +0 F** reading is the one the both-ends case lands in, and it is
+the cleanest statement of what the post-pass has to preserve. Two disjoint 3×3 grids
+joined only by a wire between their centres (18 V / 25 E / 8 F), with one edge beveled
+at each centre so that *both* wire endpoints are consumed, comes out at
+**24 V / 35 E / 12 F** at `segments = 1` — which is exactly twice the wire-free
+single-grid answer (12 V / 17 E / 6 F each) **plus the one wire edge**. The wire's
+elements are conserved, not recreated: get the phase order wrong and the count drops
+to 34 E with the wire silently gone.
+
+Had the wire been counted as a leg, `c` would have read as valence 5 → **4** boundverts
+→ the fill switches from a fan to a **whole n-gon** and the ring gains a vert: `14 V` at
+`segments = 1`, not 13, with a quad where the oracle has a triangle. The identity above
+is therefore not just a count coincidence — it is the observable signature of the wire
+having stayed out of the layout.
+
+**Three ways to get this wrong.**
+
+- **Declining the bevel.** A guard that refuses to build a corner whose disk carries a
+  face-less spoke (typically because the corner-ring walk, being a walk over face
+  corners, cannot *reach* a wire and so fails a "did I cover the whole disk?" check)
+  declines a bevel the reference performs. The guard is asking the right question of the
+  wrong set: the walk must cover every **faced** spoke, and the wire is legitimately not
+  among them. Fix the *denominator* (`n` = face-bearing valence, §7.2.1), do not widen
+  the walk.
+- **Carrying the wire as a "leg the fill does not span".** Tempting, and wrong: it
+  smuggles the wire back into the boundvert count and flips the fill's shape at exactly
+  the valences that matter. There is no such thing as a leg without a boundvert. The wire
+  is not in the layout at all — its entire interaction with the bevel is the post-pass
+  above.
+- **Silently destroying the wire.** The complement of the previous error, and the worst
+  of the three: if the corner walk simply ignores the wire and the original vertex is
+  then freed as "loose", the wire edge and its tip go with it. The post-pass is what
+  stops that; it must run for **every** beveled vertex, not only the ones that got a
+  fill — and, per the phase order above, it must run for every beveled vertex *before*
+  any of them is freed, or a both-ends-beveled wire is destroyed by exactly this route.
 
 #### 8.3.1 The two vertex families
 
@@ -11764,10 +12500,17 @@ fall through to the meet-point (B). Both are addressed below.
   in-plane). An in-plane leg is geometrically inert; the surface runs flat through
   it.
 - **Silhouette (not-in-plane).** The leg's two flanking faces are **not** coplanar
-  (the surface bends across the leg), **or** the leg is missing a flanking face (a
-  boundary/wire leg). Either way it is part of the model's silhouette — the kind of
-  edge `loop_slide` wants to follow. Note the boundary-leg case: an unbeveled leg
-  with only one incident face counts as silhouette, not in-plane.
+  (the surface bends across the leg), **or** the leg is missing a flanking face —
+  i.e. it is a **radial-1 boundary** leg. Either way it is part of the model's
+  silhouette — the kind of edge `loop_slide` wants to follow. Note the boundary-leg
+  case: an unbeveled leg with exactly **one** incident face counts as silhouette, not
+  in-plane.
+
+  A **wire** (radial-0) spoke is **not** a leg at all in edge mode and therefore is
+  not a silhouette candidate — it never reaches this classification, because §7.2.1
+  filtered it out of the disk before any leg was named. `loop_slide` must never slide
+  a boundvert onto a wire: the sliding is defined by the leg's faces, and a wire has
+  none. Read "missing a flanking face" here as **exactly one** face, never zero.
 
 ###### 8.8.2.1 Case A — junction-sector firing (`loop_slide`-gated)
 
@@ -14015,6 +14758,29 @@ input mesh and `offset`, the post-operator meshes are **isomorphic per
   §8 fills (cf. the canonical-form note in
   [`JOIN_TRIANGLES.md`](JOIN_TRIANGLES.md) §8 and
   [`CREATE_VERT.md`](CREATE_VERT.md) §5.1).
+- **Which boundvert an *on-axis* wire spoke re-attaches to (§8.3.0.4).** The
+  re-attachment is a Euclidean argmin over the ring's boundverts, and it is a
+  genuine, assertable invariant **whenever it discriminates** — an off-axis wire
+  tip has one strict nearest boundvert and a canonical comparison may pin it. But
+  a far endpoint lying on the **axis** through the beveled vertex is exactly
+  equidistant from every boundvert, so the winner is decided by float rounding
+  across two different placement paths, and it changes with the offset and with the
+  tip's distance along the axis. **Do not hard-compare a canonical form whose wire
+  sits on the axis** — it can see which boundvert carries the wire and will fail on
+  a rounding difference that means nothing. The counts, the face-size multiset, and
+  the fact that the wire lands on a *boundvert* (rather than on the strictly nearer
+  interior chain rung) are all tie-insensitive and *are* assertable. See the ⚠ box
+  in §8.3.0.4 for the measured evidence.
+
+  **The count-insensitivity above is a *single-end* claim.** When **both** wire
+  endpoints are beveled, the choice is a closest-boundvert-*pair* argmin, the wire is
+  visited once per endpoint, and an exact tie between two candidate pairs that differ
+  in **both** elements makes the two visits mint **different** edges — so the wire
+  survives **twice** and the edge count itself moves (`+1 E`). Measured: two 3×3 grids
+  wired centre-to-centre with a pure-`x` shift, beveled *towards each other*, yields
+  **two** face-less wire edges from the oracle (§8.3.0.4 point 3). A tied both-ends
+  configuration is therefore unassertable on **counts as well as** on canonical
+  topology — pick a shift with a `y` component, which makes the pair argmin strict.
 
 Strong A/B cases for the foundational case (building on
 `bmesh-compat-tests/src/fixtures.rs`):
