@@ -2454,7 +2454,12 @@ that an implementor working from this subsection must not get wrong:
   untextured cube-like fixture. An implementation that applies §6.6.1's positional
   ring-spanning rule at such a corner takes the **wrong** donor whenever the
   candidates differ. (A *non-manifold* leg is **not** covered by this clause
-  unless the fan walk actually failed on it — see §6.6.1.4.)
+  unless the fan walk actually failed on it — see §6.6.1.4.) Note *which*
+  boundary corners have a ring-spanning fill to route: in **vertex** mode every
+  boundary corner from valence 3 up has a cap (§6.2), but in **edge** mode a
+  boundary endpoint needs **valence ≥ 4** — i.e. three or more incident faces —
+  before a distinct terminal fill exists at all (§7.5). §6.6.1.4 spells the
+  consequence out.
 - The override is **scoped per new-face kind**, not applied wholesale: it reaches
   the ring-spanning fills (corner-level test), the **centre quad** of an
   odd-`segments` strip and the single strip quad at `segments = 1` (edge-level
@@ -2606,6 +2611,15 @@ non-reconstructable regime is exactly: *a fully interior corner, all of whose
 incident edges are loop-layer-contiguous.* A corner on the open edge of a plane or
 grid is **not** in it — its donor is deterministic and hard-assertable. Everything
 in the rest of this subsection is conditioned on the seam-free interior corner.
+
+**But a boundary corner only *has* a ring-spanning donor if it mints a
+ring-spanning fill**, and which boundary corners do depends on the affect mode and
+the valence — the two obvious fixtures are dead ends (§6.6.1.4). In **vertex**
+mode you need a boundary vertex of face-bearing valence **≥ 3** (a plane's or
+grid's *corner* vertex is valence 2 and takes **no cap**, §2.3). In **edge** mode
+you need an **open fan's apex** of face-bearing valence **≥ 4** with an *interior*
+spoke beveled (a boundary endpoint with two faces is a valence-3 terminal and
+mints **no fill**, §8.3.0.2.2; and beveling a boundary edge is a no-op, §2.1).
 
 This makes the seam-free interior ring-spanning donor a **legitimately
 non-reconstructable choice for an isomorphism-based parity check.** A consumer
@@ -2786,11 +2800,50 @@ interpolation seam when either of two independent conditions holds:
 Consequences worth internalising, because two of them invert the naive reading:
 
 - **"No UVs ⇒ no seams" is false.** Condition (1) means **every corner that
-  touches the mesh boundary is seamed** on *any* mesh. The terminal fill of an
-  edge bevel on an open two-quad plane or a grid — one of the most ordinary
-  fixtures there is — is a ring-spanning fill at a seamed corner, and takes the
-  tie-break, not the positional donor. It is only the **fully interior,
-  loop-contiguous** corner that stays positional.
+  touches the mesh boundary is seamed** on *any* mesh. So any ring-spanning fill
+  at a boundary corner — the open-fan **cap** of a vertex bevel (§6.2), or the
+  **terminal fill** of an edge bevel at a boundary endpoint (§7.5) — takes the
+  tie-break, not the positional donor, on the plainest untextured fixture there
+  is. It is only the **fully interior, loop-contiguous** corner that stays
+  positional.
+
+  **But mind which corners actually mint a ring-spanning fill**, or you will
+  reach for a fixture that cannot exhibit the rule (both of the obvious ones are
+  dead):
+
+  - The operator bevels only **manifold** edges (§1.2, §2.1), so *beveling a
+    boundary edge* is a no-op. The live edge-bevel arm is an **interior** edge
+    with a **boundary endpoint**.
+  - A boundary endpoint with only **two** incident faces is a **valence-3**
+    terminal, and it mints **no fill face at all** — so there is no ring-spanning
+    donor to observe there. The authority is the **boundvert-count discriminant**
+    of §8.3.0.2.2: a terminal's boundvert count is `n − 1` for face-bearing
+    valence `n` (§7.2.1), and **2 boundverts ⇒ no fill**. Do **not** reach for
+    §7.1 item 3 / §7.5's `n = 3` bullet to justify this — those describe the
+    *interior* (closed-fan) valence-3 terminal, where a genuine **third** face,
+    neither `fL` nor `fR`, absorbs the corner. At a **boundary** valence-3
+    terminal **there is no third face**: the endpoint's two faces *are* `E`'s two
+    flanking faces, and the faceless gap sits directly behind `E`
+    (§8.3.0.2.2 point 2, §7.7.3's first consequence bullet). Nothing absorbs
+    anything and no face is rebuilt with a corner run; the strip's far rung
+    `start–end` closes the corner by itself and becomes a new radial-1 **boundary**
+    edge (§8.3.0.2.2 point 3). The **boundary endpoint** of an open two-quad
+    plane's shared edge is exactly such a corner, and so is the **boundary
+    endpoint** of a quad grid's interior edge. They exercise the seam rule **not
+    at all** in edge mode. (Scope that to the *boundary* endpoint only: a 3×3
+    grid's interior edges also have **interior valence-4** endpoints, which do
+    mint a fill — but those are seam-free interior corners, so their donor is the
+    positional one, not the tie-break.)
+
+  What does exercise it in **edge** mode is a boundary corner with **three or
+  more incident faces** (face-bearing valence ≥ 4) — an **open fan's apex** —
+  with one of its *interior* spokes beveled. And in **vertex** mode the cap
+  exists from valence 3 up, so a boundary corner *is* a live arm there — but name
+  the corner precisely, because the obvious one is dead. An open two-quad plane
+  has **six** boundary vertices; **four** of them are **valence 2** and take
+  **no cap** at all (§2.3 — the trap §9 flags explicitly). The live corners are
+  the **two endpoints of the shared edge**: three spokes, two faces, an open fan
+  that *is* capped (§6.2).
 - **A corner is seamed if *any* of its incident edges is** — beveled or not. A
   single seamed leg at a junction routes **all** of that corner's ring-spanning
   fills through the tie-break.
@@ -2805,8 +2858,12 @@ Consequences worth internalising, because two of them invert the naive reading:
   fills.
 
 **The candidate set.** The tie-break does not range over "the corner's incident
-faces" directly. For a **ring-spanning** fill at corner `v` it is built like this,
-and the construction is part of the rule:
+faces" directly — *as a construction*. (Read that as a statement about the
+mechanism only: the corollary below shows that on the `legs = all_legs(v)` arm
+the construction cannot actually *hide* a face, so the outcome **is** a minimum
+over the incident faces. The mechanism and the outcome differ only when two or
+more legs are beveled.) For a **ring-spanning** fill at corner `v` the set is
+built like this, and the construction is part of the rule:
 
 ```rust
 // Which legs contribute a candidate:
@@ -2868,6 +2925,52 @@ If every key ties, the **first candidate in the order the set was built** wins;
 that order is the corner's leg order, so a total tie re-introduces the fan anchor.
 Faces with coincident bounding-box centres are the only way to reach it, so in
 practice the tie-break is total.
+
+**Corollary — on an untextured, unselected mesh the ring-spanning donor is
+`argmin(material slot)` over the corner's INCIDENT faces.** This is the
+observable form of the rule, and it is the one a parity check should hold the
+implementation to. It follows from three facts, each of which has to be named or
+the collapse looks like a coincidence:
+
+1. **`legs = all_legs(v)`** on the arm that matters — an edge bevel with exactly
+   one beveled leg at `v` (the terminal case), or a vertex bevel at odd
+   `segments` (the cap case). So **every** incident face of `v` flanks at least
+   one *considered* leg, and no incident face is excluded a priori.
+2. **`tie_break` is a total order** (previous paragraph). So the per-leg reduce
+   is a genuine **minimum** of the leg's two flanking faces, not an arbitrary
+   pick — the smaller of the pair always survives it.
+3. **An empty side is not a candidate.** At a fan-end leg — every mesh-boundary
+   leg — one of `prev_face` / `next_face` resolves nothing, so the single face
+   there wins its leg's reduce **unopposed**. An end face of an open fan is
+   therefore never eliminated by the leg it is alone on.
+
+Put together: the **globally minimal** incident face enters at least one reduce
+(by 1) and wins every reduce it enters (by 2) — so it always reaches the second
+pass, and being minimal it wins that too. Fact 3 is what keeps the *other* faces
+honest: at an open fan the two **end** faces are candidates unconditionally, so
+the minimum is being taken over a set that genuinely spans the fan rather than
+one thinned by a missing-face artefact. With **no UV-class loop layer** key 1 is
+inert (§6.6.1.4.1) and
+`degenerate_uv_image` never runs; on an **unselected** fixture key 2 ties. The
+pick therefore reduces to **key 3, the lowest material slot**, over the *whole*
+incident-face set:
+
+> **donor(ring-spanning fill at `v`) = the incident face of `v` with the lowest
+> material slot** — **including a face that does not flank the beveled spoke at
+> all.**
+
+Measured against the reference operator on an open fan of three faces about a
+boundary apex (slots **1 / 5 / 3** in fan order), edge-beveling one *interior*
+spoke: the terminal fill inherits **slot 1** — an *end* face of the fan, which is
+not one of the beveled spoke's two flanking faces. A positional rule (`prev_face`
+of the ring's first boundvert) cannot produce that, and no rule that only looks
+at the beveled edge's own two faces can either.
+
+**Where the collapse stops.** It is specific to the `legs = all_legs(v)` arm.
+When an edge bevel has **two or more beveled legs** at `v`, `legs =
+beveled_legs(v)`, and a face flanking no beveled leg is genuinely excluded — the
+donor is then the minimum over the *beveled legs'* flanking faces, which can be a
+strictly larger slot than the corner's global minimum.
 
 ###### 6.6.1.4.1 The component id — how the faces are numbered
 
@@ -5002,6 +5105,13 @@ sharp crease along `E` with:
    strip verts, turning that face from an `m`-gon into an `(m+1)`-gon. (On the
    cube this is a quad → pentagon.) The general higher-valence endpoint close is
    §7.5; only at valence ≥ 4 does a distinct endpoint fill face appear.
+
+   **Read this as the *interior* (closed-fan) valence-3 endpoint.** A **boundary**
+   valence-3 endpoint has only **two** faces and they *are* `fL` and `fR` — there is
+   no third face, nothing absorbs the corner, and no original face is rebuilt with
+   an extra side. It still mints no fill face, but by the boundvert-count
+   discriminant of §8.3.0.2.2 rather than by absorption: the strip's far rung closes
+   the corner on its own and becomes a new mesh-boundary edge. See §7.5's carve-out.
 4. **Re-stitched incident faces.** `fL` and `fR` each lose their `E` side and
    gain the strip's near long edge instead (`aL–bL` for `fL`, `aR–bR` for `fR`),
    so a quad stays a quad. The endpoints' *third* faces absorb the corner as in
@@ -5012,18 +5122,22 @@ sharp crease along `E` with:
 
 The defining contrast with vertex bevel (§3.1): a vertex shed **one** ring vert
 per incident edge and (interior) **one** cap face; an edge sheds **two** strip
-verts per endpoint and **one** strip face running between the endpoints. At a
-valence-3 endpoint the corner closes for free — absorbed into the surviving third
-face as an extra corner — so the *only* new face for a single isolated valence-3
-edge is the strip quad itself.
+verts per endpoint and **one** strip face running between the endpoints. At an
+**interior** valence-3 endpoint the corner closes for free — absorbed into the
+surviving third face as an extra corner — so the *only* new face for a single
+isolated valence-3 edge is the strip quad itself. (At a **boundary** valence-3
+endpoint the count is the same — still no new face beyond the strip — but for the
+reason given in item 3's carve-out, not by absorption.)
 
 ### 7.2 Why "isolated" is the foundational restriction
 
 The single-edge scope requires that **each endpoint of `E` is the endpoint of no
 other beveled edge**. When that holds, each endpoint sees exactly one beveled
 edge (`E`) surrounded by unbeveled edges, and the corner there closes locally —
-for valence-3 simply by the surviving third face absorbing the two strip verts
-(§7.1 item 3), for higher valence by a small fill spanning the unbeveled-edge
+for an **interior** valence-3 corner simply by the surviving third face absorbing
+the two strip verts (§7.1 item 3; at a **boundary** valence-3 corner there is no
+third face and the strip's far rung closes it instead, §7.5's carve-out), for
+higher valence by a small fill spanning the unbeveled-edge
 on-edge verts (§7.5). This is the "terminal edge" situation: `E` terminates at a
 vertex without continuing into another bevel.
 
@@ -5304,10 +5418,21 @@ destroying it. A radial-1 **boundary** spoke, by contrast, is a full leg here an
 counts. The two strip verts of `E` are the two ends of the chamfer at this corner.
 The **topology** of the close depends only on valence:
 
-- For `n = 3` (the cube case) the single non-`E` face between the two unbeveled
-  edges **absorbs** the corner: its endpoint vertex is replaced by the endpoint's
-  two strip verts directly, growing it by one side (§7.4). No new face, no on-edge
-  vert.
+- For `n = 3` **on a closed fan** (the cube case) the single non-`E` face between
+  the two unbeveled edges **absorbs** the corner: its endpoint vertex is replaced
+  by the endpoint's two strip verts directly, growing it by one side (§7.4). No new
+  face, no on-edge vert.
+
+  **Carve-out — the boundary corner.** This bullet's "third face" exists only
+  because the fan is **closed**. At a **boundary** corner, face-bearing valence 3
+  means only **two** faces, and both of them flank `E`: there is **no third face**,
+  the faceless gap sits directly behind `E`, and nothing absorbs anything. The
+  close is still fill-free, but by the boundvert-count discriminant — **two
+  boundverts ⇒ no fill** — and the ring's sole edge `start–end`, the strip's far
+  rung, closes the corner and lands **radial-1**, i.e. becomes new mesh boundary.
+  Full statement in §8.3.0.2.2 (points 1–3); the customdata consequence — no
+  rebuilt face, hence no corner run and no per-edge inheritance — is §7.7.3's first
+  consequence bullet.
 - For `n ≥ 4` there are two or more non-`E` faces and unbeveled legs between the
   strip sides. Each **unbeveled** incident edge then receives an **on-edge** vert,
   slid the offset distance along that edge away from the endpoint (the §4 slide,
@@ -5315,6 +5440,12 @@ The **topology** of the close depends only on valence:
   verts in disk order) → (strip vert)` closes the gap across the surviving
   unbeveled edges. This is the case where a *distinct* endpoint fill face first
   appears.
+
+  This holds at an **open fan** too, and with the same numbers: a boundary terminal
+  of face-bearing valence ≥ 4 keeps two or more legs' worth of real faces, mints
+  `n − 1` boundverts, and is filled by the same builder — the only difference being
+  that the one ring edge spanning the gap comes out radial-1. There is no
+  "don't fill an open fan" clause. See §8.3.0.2.2 for the worked open-fan terminal.
 
 #### 7.5.1 Where the two terminal strip verts actually go — the leg meet
 
@@ -5482,10 +5613,12 @@ The terminal leg meet is an **offset-line meet**, so the per-mode behaviours tra
   well-defined perpendicular to measure. This mirrors the §8.8.3 `PERCENT` /
   `ABSOLUTE` simplification at a junction.
 
-So the **valence-3** terminal close (the foundational pin) creates **no** new
-face and **no** on-edge vert — the corner is absorbed by the surviving third face
-growing one side (§7.4) — but its two strip verts are placed by the §7.5.1 leg
-meet, **not** the §7.3 perpendicular slide. A *distinct* endpoint fill face, with
+So the **interior valence-3** terminal close (the foundational pin) creates **no**
+new face and **no** on-edge vert — the corner is absorbed by the surviving third
+face growing one side (§7.4) — but its two strip verts are placed by the §7.5.1 leg
+meet, **not** the §7.3 perpendicular slide. (A **boundary** valence-3 terminal also
+creates no new face and no on-edge vert, and its strip verts are likewise placed by
+the leg meet; what it lacks is the absorbing face — §7.5's carve-out.) A *distinct* endpoint fill face, with
 its on-edge verts, first appears only at valence ≥ 4; for `segments ≥ 2` that fill
 becomes the vertex-mesh patch. The general multi-leg (`n ≥ 4`) and multi-segment
 endpoint fills are part of the §7.6 stub; the foundational row pins the valence-3
@@ -6372,8 +6505,10 @@ The junction at `v` differs from the §7.4 / §7.5 **terminal close** precisely 
 how many beveled edges arrive:
 
 - **`s == 1` (terminal edge).** Exactly one beveled edge reaches `v`; the corner
-  is closed by the terminal-edge rule (§7.5) — for a valence-3 endpoint the
-  surviving third face absorbs the two strip verts (no fill), for valence ≥ 4 a
+  is closed by the terminal-edge rule (§7.5) — for an **interior** valence-3
+  endpoint the surviving third face absorbs the two strip verts (no fill; a
+  **boundary** valence-3 endpoint also gets no fill, but by the boundvert count,
+  with the strip's far rung closing it — §7.5's carve-out), for valence ≥ 4 a
   fill spans the unbeveled legs. *No* patch face: there is no second strip to
   meet. But there **is** still a 2-line offset meet at each terminal strip vert —
   the beveled edge met against an adjacent unbeveled **leg** at offset 0 (§7.5.1).
@@ -15414,9 +15549,32 @@ Strong A/B cases for the foundational case (building on
   specific incident face's slot the cap took; assert only that it is one of them.
 
   To pin a ring-spanning donor *exactly*, use a **corner that touches the mesh
-  boundary** on a fixture with **no UV layer** — an open plane, a grid, a strip. A
-  boundary leg is an interpolation seam by definition (§6.6.1.4), so the donor is
-  taken by the tie-break rather than the anchor; and with no UV-class layer present
+  boundary** on a fixture with **no UV layer**. **Choose that corner by affect mode
+  and valence, or the fixture mints no ring-spanning fill at all and the pin is
+  vacuous** (§6.6.1.4 — both of the obvious choices are dead arms):
+
+  - **Vertex** mode: the cap exists from face-bearing valence **3** up, so an open
+    plane / grid / strip *is* a sound fixture — but only at a boundary vertex of
+    valence ≥ 3, e.g. either **endpoint of the shared edge** of a two-quad plane,
+    or a grid's **boundary-edge midpoint**. A plane's or grid's boundary **corner**
+    vertex is **valence 2** and takes **no cap** at all (§2.3; the trap flagged
+    above in this section) — it pins nothing.
+  - **Edge** mode: a distinct terminal fill appears only from face-bearing valence
+    **4** up, so the corner must be an **open fan's apex of valence ≥ 4** with an
+    **interior** spoke beveled (`Fixture::open_disk_fan`). A boundary endpoint with
+    two faces is a valence-3 terminal that mints **no fill** (§8.3.0.2.2 — the
+    strip's far rung closes it and becomes boundary), and beveling a boundary edge
+    is a no-op (§2.1). So a plain plane / grid / strip pins **nothing** in edge
+    mode, however it is decorated.
+
+  With the corner chosen: a boundary leg is an interpolation seam by definition
+  (§6.6.1.4), so the donor is taken by the tie-break rather than the anchor — and
+  on an untextured, unselected fixture the tie-break collapses to **lowest material
+  slot over the corner's incident faces**, *including* faces that do not flank the
+  beveled spoke (§6.6.1.4's corollary). Sweep the decoration so the winning slot
+  sits on a **different** incident face in each arm: a positional donor is a fixed
+  face and cannot track a winner that moves while the topology stays put. With no
+  UV-class layer present
   the tie-break's only non-invariant key (the component id, §6.6.1.4.1) is never
   computed, so the pick reduces to *selection flag → material slot → bbox-centre
   z/x/y* and is a genuine isomorphism invariant. That is the sound hard-equality
