@@ -2376,8 +2376,8 @@ Blender version starts supplying a donor there, this exception disappears and
 
 Every other new-face site named in this guide *does* supply a donor and *is*
 covered by §6.6.1: the vertex cap (§5), the edge strip (§7.1) and its
-multi-segment profile-strip generalisation (§8.2.2 / §8.3.0), the terminal fans
-and poly fills (§7.5 / §8.3.0.1 / §8.3.0.2), the single-segment junction patch
+multi-segment profile-strip generalisation (§8.2.2 / §8.3.0), the terminal fills —
+fanned or whole (§7.5 / §8.3.0.1 / §8.3.0.2) — the single-segment junction patch
 (§7.6.3), the multi-segment ADJ vmesh fill (§8.5) at even and odd `segments`
 alike, the odd-`segments` centre n-gon (§8.5), and both miter fills — the
 inner-miter ring (§8.9.3) and the outer-miter `PATCH` / `ARC` closures (§8.9.2 /
@@ -2631,7 +2631,7 @@ order (§6.6.1.4.1).
 | New face kind | Stage-1 donor (none ⇒ template-less, §6.6.1.3) | Resulting block at `material < 0` | Resulting block at `material >= 0` |
 |---|---|---|---|
 | Vertex-bevel cap (§5) | rep face of the ring's first boundvert = `prev_face` of the fan's head edge (§6.6.1.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten to `material` |
-| Endpoint fill / junction patch / terminal fan / poly fill (§7.5 / §7.6.3 / §8.3.0.1 / §8.3.0.2) | rep face of the ring's first boundvert (§6.6.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten |
+| Endpoint fill / junction patch / terminal fill, fanned or whole (§7.5 / §7.6.3 / §8.3.0.1 / §8.3.0.2) | rep face of the ring's first boundvert (§6.6.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten |
 | Odd-`segments` centre n-gon (§8.5) | rep face of the ring's first boundvert (§6.6.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten |
 | Edge-strip quad (§7.1) | the flanking face whose winding traverses the beveled edge *into* its stored first endpoint = `prev_face(E)` there (§6.6.1) | donor's whole block | donor's whole block, **slot only** overwritten |
 | Multi-segment profile-strip faces (§8.2.2 / §8.3.0) — the `segments ≥ 2` run that generalises the strip quad | **near** flanking face (= the strip quad's donor, `prev_face(E)` at the stored first endpoint) for the quads strictly on its side of the centre line; the **far** flanking face for the quads strictly on the other side. **At odd `segments` one quad straddles the centre line** and belongs to neither half: seam-free, its donor is the **near** flanking face — the same one the `segments = 1` quad takes, *not* the far one its position past the midpoint suggests (§8.2.2, and the note under this table). At a seam it is the §6.6.1.4 tie-break winner. | donor's whole block | donor's whole block, **slot only** overwritten |
@@ -2645,8 +2645,8 @@ order (§6.6.1.4.1).
 the positional donor — it never changes the stage-1/stage-2 structure, only *which*
 face donates — but it does **not** apply uniformly across the rows above. Exactly:
 
-- **Ring-spanning rows** (cap, endpoint fill / junction patch / terminal fan / poly
-  fill, odd-`segments` centre n-gon): a seam on **any** incident edge of the corner
+- **Ring-spanning rows** (cap, endpoint fill / junction patch / terminal fill, fanned
+  or whole, odd-`segments` centre n-gon): a seam on **any** incident edge of the corner
   re-routes the donor. This is the row family where the override is the *norm*, not
   the exception, because a boundary-touching corner is always seamed (§6.6.1.4).
 - **The odd-`segments` centre quad's *seam-free* donor — the one entry above you
@@ -7286,25 +7286,74 @@ the disk so `E` is the beveled edge and walk the disk from `E`:
   chain's `end`.
 - **One on-edge vert per *additional* leg** — for each unbeveled leg that is **not
   adjacent to `E`** (i.e. legs strictly between the two `E`-flanking legs in disk
-  order), one vert slid the plain offset distance along that leg (§7.5). This slide
-  is **profile-independent**: the leg vert lands at the same place whether the
-  cross-section is the round arc or the flat straight chord. (An earlier revision
-  claimed an extra `√2` slide for a flat/straight profile "so the leg clears the
-  profile cell"; that is a **category error** — no such profile-keyed leg slide
-  exists, and the oracle places the flat-profile leg vert at the identical
-  plain-offset point as the round profile. The `√2` that genuinely appears in
-  bevel is the **offset-meet** distance factor `1/sin(θ/2)` at a right-dihedral
-  boundvert — `offset·√2` at `θ = 90°` — a boundvert-geometry factor, not a
-  profile-dependent leg push. See §8.3.0.2's flat-profile subsection for the
-  worked oracle refutation.)
+  order), one vert slid along that leg from the terminal vertex (§7.5). This is an
+  **unbeveled-leg boundvert** in §6.6.1's exact sense — a boundvert like any other,
+  just one placed by a plain slide rather than by a leg-meet solve, and §6.6.1's
+  donor rule (`prev_face` of its unbeveled edge) applies to it unchanged. Where this
+  subsection needs to *name* it, it calls it a **leg vert**; that is a nickname for
+  the fill's fan pivot, not a new element class. Its slide distance is the beveled
+  edge's spec offset, **lengthened by `√2` in two cases and only those two**:
 
-The count of boundverts is therefore `2 + (number of legs not adjacent to E)`:
+  ```text
+     leg_slide_distance = offset_spec(E) · (√2  if profile_type == CUSTOM
+                                                or (profile_type == SUPERELLIPSE
+                                                    and profile < 0.25)
+                                            else 1)
+  ```
 
-| terminal valence (disk edges) | legs not adjacent to `E` | boundverts | fill |
+  **`offset_spec(E)` is the offset *specified* for `E`** — the per-edge width the
+  caller asked for (the operator's `offset`, as modulated by any per-edge weight or
+  `offset_type` conversion, §7.2). It is deliberately **not** the *reconciled* offset
+  that §7.6.4's width-reconciliation pass may have settled on for `E` at a **junction**
+  elsewhere along it: reconciliation can pull `E`'s offsets away from spec at one end
+  and, per §7.6.4.4, that adjustment ripples as far as this terminal — but the leg
+  slide still reads the **unreconciled specified** value. An implementer arriving here
+  straight from §7.6.4 will instinctively reach for the reconciled number; that
+  diverges. Read spec.
+
+  **Why `√2`, geometrically.** Think of the terminal's cross-section in the profile
+  plane as living inside a box: the two `E`-flanking boundverts sit one `offset` out
+  along their respective rim directions, which meet at a right angle in that plane, so
+  every point a profile can sweep lies inside a square of side `offset` anchored at the
+  terminal vertex. The **round and flat** superellipse cross-sections (`profile ≥ 0.25`)
+  bow *towards* the terminal vertex — they stay well inside that square, hugging the
+  chord, so a fill pivot placed a plain `offset` out along the leg already sits outside
+  everything they sweep. The **concave-notch** half of the family (`profile < 0.25`) and
+  an **arbitrary custom** profile do the opposite: they can push out towards the square's
+  far **corner**, and the corner is `offset·√2` from the terminal vertex, not `offset`.
+  A fill pivot left at the plain `offset` would then lie *inside* the swept
+  cross-section, and the fill faces hinged on it would cut through the profile surface.
+  Sliding the pivot to the worst-case corner distance — `offset·√2` — puts it at or
+  beyond anything those profiles can reach, so the fill can never slice into the sweep.
+  The factor is a bound, not a fit: it is the box diagonal, and it is applied to the
+  whole of both families rather than solved per profile.
+
+  Read the gate exactly as written: the test on `profile` is **strict**, so the
+  straight-chord value `profile = 0.25` itself (§8.6.2) does **not** trip it — the
+  whole `profile ≥ 0.25` half of the superellipse family (flat chord, round arc,
+  square) slides the **plain** offset, and only the concave-notch half *below*
+  `0.25`, plus every **custom** profile regardless of its shape, slides `offset·√2`.
+  Do not confuse this with the **offset-meet** factor `1/sin(θ/2)` that places the
+  two `E`-flanking boundverts (§7.5.1) — that one is keyed on the **dihedral
+  angle** (and also yields `offset·√2` at a right dihedral), never on the profile.
+  Two distinct `√2`s, two distinct causes. (§8.3.0.2.1 measures the plain-offset
+  arm at `profile = 0.25` against `profile = 0.5` and finds the leg vert
+  byte-identical, which is what the strict `<` predicts.)
+
+The count of boundverts is therefore `2 + (number of legs not adjacent to E)`, and
+**the boundvert count is the fill's discriminant**: two ⇒ no fill, three ⇒ fan,
+four or more ⇒ one whole n-gon. Since the ring always carries the two `E`-flanking
+boundverts, that count is equivalently "two plus the leg verts", and it is a
+function of the terminal's disk valence alone. Keep it in view; §8.3.0.2 turns it
+into the fill's one discriminant (with a single profile-**type**-keyed exception at
+the three-boundvert case):
+
+| terminal valence (disk edges) | legs not adjacent to `E` (= **leg verts**) | boundverts | fill |
 |---|---|---|---|
-| **3** (1 beveled + 2 legs) | 0 | **2** | **none** |
-| **4** (1 beveled + 3 legs) | 1 | 3 | one fan/poly face |
-| `n` (1 beveled + `n−1` legs) | `n−3` | `n−1` | one fan/poly face |
+| **3** (1 beveled + 2 legs) | **0** | **2** | **none** |
+| **4** (1 beveled + 3 legs) | **1** | **3** | one fill face, **fanned** from the single leg vert — *unless* a **custom** profile puts that leg vert in the profile plane, which emits it whole (§8.3.0.2) |
+| **5** (1 beveled + 4 legs) | **2** | **4** | one fill face, emitted **whole** — no diagonals |
+| `n ≥ 5` (1 beveled + `n−1` legs) | `n−3` | `n−1` | one fill face, emitted **whole**; never fanned |
 
 **The valence-3 case (the cube terminal) — no fill face.** With exactly two legs,
 neither is "between" the two `E`-flanking legs, so **no on-edge vert is added**;
@@ -7338,23 +7387,35 @@ override fires for **every** terminal whose disk has three or more edges, and it
 is a frequent silent divergence: skipping it leaves the far-end interior samples
 lifted a fraction of `offset` off the rim (see the §8.2.2.1 worked reflex-fixture
 numbers). It is independent of what fill (if any) the terminal gets — the
-valence-3 through-strip and the valence-≥4 fan-face terminal both snap.
+valence-3 through-strip and the valence-≥4 fill-face terminal both snap.
 
-**The higher-valence terminal (valence ≥ 4) — one fan/poly face, *not* a cutoff.**
+**The higher-valence terminal (valence ≥ 4) — one fill face, *not* a cutoff.**
 When a third boundvert appears (an on-edge vert on a non-adjacent leg), the ring
-has three or more verts and the terminal *is* given a fill face — but it is built
-as a **single polygon, triangulated as a fan from one corner**, regardless of
-`vmesh_method`. The terminal builder does **not** route through the cutoff (or
-adjacency) machinery; `CUTOFF` and `ADJ` only ever apply at a **multi-beveled-edge
-junction** (two or more beveled edges meeting at the vertex, §7.6 / §8.3). The
-terminal's single fill polygon is
-the ring walk — the chain-owning boundvert, then the chain interior verts, then
-the chain's `end` boundvert, then the on-edge leg vert(s) — closed and fanned into
-triangles. (For the default profile this is the fan; a custom profile may keep it
-an un-fanned n-gon when the extra leg vert lies in the profile plane.) **§8.3.0.2
-pins this fan to implementable depth** — its exact vertex set and count, its fan
-centre, each vert's placement recipe, its winding, and the surrounding re-stitch —
-with worked oracle numbers; the paragraph here is only the shape.
+has three or more verts and the terminal *is* given a fill — the ring walk
+(chain-owning boundvert, chain interior verts, the chain's `end` boundvert, then
+the on-edge leg vert(s)) closed into a polygon, regardless of `vmesh_method`. The
+terminal builder does **not** route through the cutoff (or adjacency) machinery;
+`CUTOFF` and `ADJ` only ever apply at a **multi-beveled-edge junction** (two or
+more beveled edges meeting at the vertex, §7.6 / §8.3).
+
+Whether that closed ring is then **cut into a fan of triangles** or **emitted
+whole as a single n-gon** is decided by the **boundvert count** in the table
+above:
+
+- **three boundverts (valence 4 — exactly one leg vert)** — the ring is fanned
+  from that leg vert. *Exception:* under the **custom** profile type, if the leg
+  vert happens to lie in the profile plane, the ring is emitted whole instead
+  (§8.3.0.2).
+- **four or more boundverts (valence ≥ 5 — two or more leg verts)** — the ring is
+  emitted **whole**, with **no** interior diagonals at all, at every profile type.
+
+The ring's **size** is *not* the discriminant, and the profile **value** is not
+either; the only profile-keyed influence is the profile-**type** exception above.
+Both have been mis-stated here before. **§8.3.0.2 pins the rule, and the fill, to
+implementable depth** — the exact vertex set and count, the boundvert-count rule
+with its counterexample and its custom-profile exception, each vert's placement
+recipe, the winding, and the surrounding re-stitch — with worked oracle numbers;
+the paragraph here is only the shape.
 
 **Consequence for the cube-corner CUTOFF scaffold.** Only the junction vertex
 `v0` (three beveled edges meeting) is a cutoff fill: it alone builds the
@@ -7368,19 +7429,37 @@ over-produce faces and fail the strict A/B; the terminals must be closed by the
 through-strip / absorb path. This is the single most consequential correction to
 the prior framing of this subsection.
 
-##### 8.3.0.2 The valence-≥4 terminal fan, pinned (the poly-fan builder)
+##### 8.3.0.2 The valence-≥4 terminal fill, pinned (the poly-fill builder: when to fan, when not to)
 
-§8.3.0.1 established *that* a valence-≥4 terminal gets one fan/poly face and not a
-cutoff. This subsection pins the fan to the depth an implementer needs, because
-the count is the trap: the "one fan face" framing invites building a **single
-triangle** (three verts) when the real fan carries the beveled edge's whole
-`segments + 1`-wide through-chain plus the leg vert(s). Minting too few verts here
-is exactly the failure a stubbed terminal close produces — the fan is under-built
-and the strict A/B diverges by the missing chain samples.
+§8.3.0.1 established *that* a valence-≥4 terminal gets one fill face and not a
+cutoff. This subsection pins the fill to the depth an implementer needs, because
+there are **three** traps, and they are independent:
+
+1. **The vertex-count trap.** The "one fill face" framing invites building a
+   **single triangle** (three verts) when the real ring carries the beveled edge's
+   whole `segments + 1`-wide through-chain plus the leg vert(s). Minting too few
+   verts here is exactly the failure a stubbed terminal close produces — the ring
+   is under-built and the strict A/B diverges by the missing chain samples.
+2. **The fan trap.** Having built the right ring, it is tempting to *always* fan
+   it into triangles. BMesh does not. **It fans the ring only when the ring has
+   exactly three boundverts** (i.e. exactly one leg vert) — and, under the
+   **custom** profile type, not even always then. With four or more boundverts it
+   emits the ring **whole** — a single n-gon, no diagonals. An implementation that
+   fans unconditionally produces the right verts at the right positions and still
+   fails the A/B, purely on face count and face size. This is a real, measured
+   divergence, and it is what the "The fill's interior edges" rule below exists to
+   prevent.
+3. **The ring-order trap.** The ring listing is the emitted face's loop order, so
+   the *direction* the legs are enumerated in decides whether the face is a simple
+   polygon or a **bow-tie**, and the *sense* of the walk decides whether its normal
+   points out of the solid or into it. Both are free parameters until pinned, and
+   nothing about "one fill face" pins them. "The leg-numbering convention" and "The
+   winding" below do.
 
 **What the terminal builder emits (the vertex set).** At a terminal of disk
-valence `n` (one beveled edge `E`, `n − 1` un-beveled legs), the fan's boundary is
-walked as:
+valence `n` (one beveled edge `E`, `n − 1` un-beveled legs), the fill **ring** is
+walked as (this is the ring whether or not it is later fanned — see the
+boundvert-count rule below):
 
 ```text
    [ chain rung 0, chain rung 1, …, chain rung segments,   // the E through-chain
@@ -7400,58 +7479,289 @@ walked as:
     which fires for every terminal whose disk has ≥ 3 edges). It is the "peak"
     that bulges outward from the `start–end` chord, flat in the rim plane.
 - **One leg vert per non-adjacent leg.** For each un-beveled leg **not** adjacent
-  to `E` in disk order (there are `n − 3` of them), one vert slid the plain offset
-  distance along that leg from the terminal vertex (§7.5). The slide is
-  **profile-independent** — the leg vert lands at the identical point under the
-  round arc and the flat straight chord (there is **no** `√2` profile-keyed slide;
-  see the flat-profile subsection below for the oracle refutation).
+  to `E` in disk order (there are `n − 3` of them), one boundvert slid along that
+  leg from the terminal vertex (§7.5), numbered per the convention below. The slide
+  distance is the beveled edge's spec offset — **plain** for the superellipse family
+  at `profile ≥ 0.25`, and `offset·√2` for the **custom** profile type or for
+  superellipse `profile < 0.25` (strictly below), per §8.3.0.1's `leg_slide_distance`
+  rule. So it is constant across the whole `profile ≥ 0.25` band — the flat straight
+  chord (`0.25`) and the round arc (`0.5`) put the leg vert at the *identical* point,
+  which is what the flat-profile oracle below measures.
 
-So the fan polygon has `(segments + 1) + (n − 3)` boundary verts. The original
+So the fill ring has `(segments + 1) + (n − 3)` boundary verts. The original
 terminal vertex is **consumed** (removed): the leg verts sit on the legs where it
-used to be, and the surrounding faces re-stitch onto the fan. The **net** vertex
+used to be, and the surrounding faces re-stitch onto the ring. The **net** vertex
 delta a valence-`n` terminal contributes is therefore
 `(segments + 1) + (n − 3) − 1` — for the workhorse **valence-4, `segments = 2`**
 case that is `3 + 1 − 1 = 3` new verts (two flanking + one interior + one leg,
 minus the one consumed terminal vertex): the "+3 per terminal" budget.
 
-**The fan centre and triangulation.** The polygon is triangulated as a fan **from
-the leg vert** (the on-edge vert), not from a chain rung. For valence-4 the ring is
-`[start, interior_1, …, interior_(segments−1), end, leg]` and the fan is the run of
-triangles `(leg, start, interior_1), (leg, interior_1, interior_2), …, (leg, end)`.
-At `segments = 2` that is a 4-gon `[start, peak, end, leg]` split by the diagonal
-`leg–peak` into exactly **two** triangles `(start, peak, leg)` and `(peak, end,
-leg)`. **The fan is *always* two triangles at `segments = 2`, for every profile,
-including the flat straight chord.** (An earlier revision claimed a flat/coplanar
-profile "may keep the fan as a single un-fanned n-gon"; that is **wrong** — the
-oracle fans the flat profile into the same two triangles as the round profile, and
-keeps the `peak` rung as a distinct vertex even though at a flat profile `peak`
-lies *on* the `start–end` chord. The flat-profile subsection below dumps the oracle
-that refutes the un-fan claim.)
+<a id="terminal-leg-numbering"></a>
+
+**The leg-numbering convention (pin this before drawing anything).** The legs are
+numbered **in ring order**, which is the disk order continuing *past* `E`, and the
+enumeration direction is not free — get it backwards and the emitted face
+self-intersects. Concretely, walking the disk away from `E` in the ring's traversal
+sense:
+
+```text
+   disk order:  … , leg_(n−3) , [E's preceding leg] , E , [E's following leg] , leg_1 , leg_2 , …
+
+   ring order:  start (= meet of preceding leg and E)
+                chain interiors 1 … segments−1
+                end   (= meet of E and following leg)
+                leg_1 , leg_2 , … , leg_(n−3)
+                → back to start
+```
+
+So **`leg_1` is the vert on the non-adjacent leg nearest `end`** (the first leg met
+after `E`'s following leg) and **`leg_(n−3)` is the one nearest `start`** (the last
+leg before `E`'s preceding leg). `leg_1` is a ring-neighbour of `end`; `leg_(n−3)` is
+a ring-neighbour of `start`. The two `E`-flanking legs never receive a leg vert —
+their contribution is `start` and `end` themselves. Number them the other way round
+while emitting the face in the listed order and the result is a **self-intersecting
+bow-tie n-gon**: right verts, right face count, silently wrong face.
+
+<a id="terminal-fill-winding"></a>
+
+**The winding.** The ring listing above **is** the emitted face's loop order — the
+fill face is created from that vertex sequence directly, with no reversal and no
+normal recalculation — so the ring's traversal sense *is* the fill's orientation, and
+it must be right. The traversal sense is the disk walk that runs
+**counter-clockwise around the terminal vertex as seen from outside the solid** (i.e.
+from the side the surrounding faces' normals point). Equivalently, and this is the
+checkable form: **the fill is wound so its normal points outward, agreeing with the
+faces it replaces** — every edge the fill shares with an arriving strip face, or with
+a surviving face that absorbed a leg vert, is traversed by the two in *opposite*
+directions, the ordinary manifold-consistent winding. An implementation that walks the
+disk the other way emits an inward-facing fill: same verts, same face count, inverted
+normal. The fan triangles, when the ring is fanned, **inherit** this orientation: the
+fill is built as one polygon *first* and only then cut by face splits, and a face
+split hands both halves the parent's traversal direction (the diagonal is walked one
+way in one half and the other way in the other; see `BM_face_split` in
+[BMESH_API.md](../BMESH_API.md)) — so no separate rule is needed for them.
+
+**The fill's interior edges — the boundvert-count rule.** The ring above is closed
+and filled. Whether it is **fanned into triangles** or **emitted whole as one
+n-gon** is decided by a single integer, and this is the rule to get right:
+
+> **Count the ring's boundverts** — *not* its verts. The ring's boundverts are the
+> two `E`-flanking ones (`start`, `end`) plus one per non-adjacent leg (the **leg
+> verts**); the through-chain's interior rungs are *not* boundverts and never count.
+>
+> - **Two ⇒ no fill at all** — the valence-3 through-strip of §8.3.0.1.
+> - **Three ⇒ fan the ring** from its one leg vert. **Exception (custom profile
+>   only):** under `profile_type = CUSTOM` (§8.6.3), if that leg vert lies — within
+>   tolerance — **in the beveled edge's profile plane**, the ring is emitted **whole**
+>   instead. See "the custom-profile un-fan" below.
+> - **Four or more ⇒ emit the ring whole** as a single n-gon, with no interior
+>   diagonals whatsoever, under **every** profile type.
+
+**Boundvert, not a new element class.** "Leg vert" is just this guide's name for the
+**fan pivot** — the boundvert that a non-adjacent leg contributes. It is a boundvert
+in the settled sense of §6.6.1 (and the donor / material rules of §6.6.1 apply to it
+unchanged); it is *not* a separate element class, and it is *not* a through-chain
+rung. The two `E`-flanking boundverts (`start`, `end`) are boundverts too, born of the
+§7.5.1 leg-meet — they simply are not *leg* verts. The interior chain rungs (the
+peaks) are neither.
+
+**How you count.** The boundvert count is a function of the terminal's **disk valence
+alone**, and is *independent of `segments`*:
+
+```text
+    boundverts(n) = n − 1         # n = disk valence of the terminal vertex
+    leg_verts(n)  = n − 3         # = boundverts(n) − 2, the two E-flanking ones
+```
+
+so valence 3 → 2 boundverts (0 leg verts), valence 4 → 3 (1), valence 5 → 4 (2),
+valence 6 → 5 (3). Whereas the ring's **size** — its vertex count — mixes in
+`segments`:
+
+```text
+    ring_size(n, segments) = (segments + 1) + (n − 3)
+```
+
+The two quantities are different functions, and only the first one drives the fill.
+
+**The fan case — three boundverts (valence 4, one leg vert, any `segments`).** The
+ring is `[start, interior_1, …, interior_(segments−1), end, leg]` and it is
+triangulated as a fan **from the leg vert** — never from a chain rung. The triangles
+are the run
+`(leg, start, interior_1), (leg, interior_1, interior_2), …, (leg, interior_(segments−1), end)`
+— that is `ring_size − 2 = segments` triangles, and every diagonal emanates from
+`leg`. (The pivot is the ring's **last** vert, which by the numbering convention
+above is `leg_(n−3)` — here the only leg vert, the one ring-adjacent to `start`. That
+is why the run starts at the triangle `(leg, start, interior_1)`.) At `segments = 1`
+the run **degenerates**: the ring is already the triangle `[start, end, leg]`, there
+are no interior rungs to name, no diagonal is drawn, and the fill is that single
+triangle — consistent with `fill_faces(4, 1) = 1` below. At `segments = 2` the ring
+is the 4-gon `[start, peak, end, leg]`, split by the single diagonal `leg–peak` into
+exactly **two** triangles `(start, peak, leg)` and `(peak, end, leg)`:
+
+```text
+   valence 4, segments = 2 — ONE leg vert ⇒ FAN from it
+
+            peak                          peak
+           /    \                        /  |  \
+      start      end     ==>        start   |   end
+           \    /                        \  |  /
+            leg                            leg
+                                    diagonals: leg–peak
+                                    faces: 2 triangles
+
+   ring: start → peak → end → leg → (back to start);  fan pivot = leg (the
+   ring's last vert), so the diagonals run leg–peak.
+```
+
+**The whole-n-gon case — four or more boundverts (valence ≥ 5, two or more leg
+verts, any `segments`).** The ring is `[start, interior_1, …, end, leg_1, …,
+leg_(n−3)]` and it is emitted **as one face**. No centre is chosen, no diagonal is
+drawn, no triangle is produced. A valence-5 terminal at `segments = 1` has the 4-vert
+ring `[start, end, leg_1, leg_2]` and yields **one quad**; a valence-6 terminal at
+`segments = 1` has the 5-vert ring `[start, end, leg_1, leg_2, leg_3]` and yields
+**one pentagon**. Both diagrams below are drawn **in ring order** — so, per the
+numbering convention, `leg_1` sits next to **`end`** and the last leg vert
+(`leg_2` / `leg_3`) sits next to **`start`**. The diagrams fix *adjacency*, not the
+viewing side; for the face's orientation see "The winding" above:
+
+```text
+   valence 5, segments = 1 — FOUR boundverts (2 leg verts) ⇒ NO FAN, emit whole
+
+      start ────────── end               start ────────── end
+        │                │                 │                │
+        │                │      ==>        │   one quad     │
+        │                │                 │  (no diagonal) │
+      leg_2 ────────── leg_1             leg_2 ────────── leg_1
+
+   ring: start → end → leg_1 → leg_2 → (back to start)
+
+   (An erroneous fan would pivot on the ring's last vert — leg_2, the one next to
+    start — and add the diagonal leg_2–end, splitting this into two triangles.
+    BMesh does NOT do that at four boundverts. The face stays a quad.)
+
+
+   valence 6, segments = 1 — FIVE boundverts (3 leg verts) ⇒ NO FAN, emit whole
+
+              start ─── end                     start ─── end
+             /             \                   /             \
+         leg_3              leg_1    ==>   leg_3  pentagon   leg_1
+             \             /                   \             /
+              \─ leg_2 ──/                      \─ leg_2 ──/
+
+   ring: start → end → leg_1 → leg_2 → leg_3 → (back to start)
+                                            faces: 1 (no diagonals)
+```
+
+Emitting the face in the *listed* order while numbering the legs the other way round
+(putting `leg_1` next to `start`) produces a **self-intersecting, bow-tie n-gon** —
+the same verts, the same face count, and a silently wrong face. Pin the numbering
+convention above before you emit.
+
+**Ring SIZE is not the discriminant — the counterexample that settles it.** It is
+tempting to reach for "small rings get fanned, big ones don't", or for a rule keyed
+on the ring's vertex count. Both are wrong, and one fixture refutes them outright:
+
+| terminal | `segments` | boundverts | leg verts | ring | ring size | BMesh emits |
+|---|---|---|---|---|---|---|
+| **valence 4** | **2** | **3** | **1** | `[start, peak, end, leg]` | **4** | **2 triangles** (fanned from `leg`) |
+| **valence 5** | **1** | **4** | **2** | `[start, end, leg_1, leg_2]` | **4** | **1 quad** (whole, no diagonal) |
+
+Both rings are **4-gons**. The oracle fans the first and does not fan the second.
+No rule keyed on ring size — nor on face count, nor on `segments` — can separate
+those two lines. The **boundvert count** does: three in the first row (one leg
+vert), four in the second (two). (Both rows are **superellipse**-profile rows. The
+first row is the one the profile *type* can flip — under a custom profile it may
+un-fan, per the exception below; the second cannot, because ≥ 4 boundverts are
+emitted whole under every profile type.)
+
+<a id="custom-profile-unfan"></a>
+
+**The one profile-keyed exception — the custom-profile un-fan.** The profile *value*
+is not a discriminant: within a fixed valence and `segments`, sweeping `profile`
+across the superellipse family (§8.6.2) never changes the fill's face structure —
+the flat straight chord and the round arc produce the identical face set and only
+vertex *positions* differ (§8.3.0.2.1 measures this). The profile **type** (§8.6.3),
+however, *is* a discriminant, at exactly one point:
+
+> At the **three-boundvert** case (valence 4, one leg vert) **and only there**, when
+> `profile_type = CUSTOM`, the builder tests whether the leg vert lies in the
+> **profile plane** of `E`'s chain-owning boundvert — the plane
+> (`plane_point`, `mid_plane_normal`) of §8.2.2.1, which at a terminal has already
+> been re-anchored by the terminal-far-end plane snap, so it is the rim plane through
+> the terminal vertex, `start` and `end`. If the leg vert lies **within tolerance** of
+> that plane, the ring is emitted **whole** instead of fanned.
+>
+> **The tolerance is coarse, and its magnitude matters** — this predicate decides
+> `segments` triangles versus a single n-gon, so guessing it wrong is a face-count
+> divergence, not a rounding difference. The test compares the leg vert's **squared**
+> distance to the plane against the **un-squared** coarse geometric epsilon
+> `1e-4` — i.e. `dist_to_plane² < 1e-4`. Note the mismatch and **keep it**: because the
+> left side is squared and the right side is not, the effective *linear* tolerance is
+> the epsilon's square root, a very loose **`1e-2`** in model units. That is the
+> behaviour to reproduce. Do **not** "fix" it into a squared-vs-squared comparison, and
+> do **not** substitute the fine epsilon (`1e-6`) used elsewhere for exactness checks:
+> either change tightens the predicate by orders of magnitude and un-fans rings the
+> oracle fans (or fans rings it emits whole).
+
+The reason is geometric, not bookkeeping: a custom profile can dip inside the
+straight chord, and a fan diagonal drawn from a leg vert that already lies *in* the
+profile plane would then **overhang** the cross-section — a visible spike. Emitting
+the ring whole avoids the overhang. Note what the test is *not*: it is not keyed on
+the profile being flat, and it never fires for the superellipse family however flat
+the `profile` value makes the cross-section. Four-or-more-boundvert rings are emitted
+whole anyway, so the exception has nothing to do there; the two-boundvert case has no
+fill.
+
+(An earlier revision of this subsection claimed *no* profile-keyed un-fan existed at
+all, on the strength of an oracle run at superellipse `profile = 0.25` — which cannot
+reach this branch, since it is keyed on the profile **type**. That retraction was
+itself wrong and is withdrawn: the un-fan is real, it is the clause above, and
+§8.3.0.2.1's flat-profile oracle simply does not exercise it.)
+
+**Face count, in one line.**
+
+```text
+    fill_faces(n, segments) = 0                 if n == 3          # no fill (2 boundverts)
+                            = segments          if n == 4          # fan: ring_size − 2
+                                                                   #   (= 1 at segments == 1)
+                            = 1                 if n >= 5          # whole n-gon
+
+    # exception: at n == 4 with profile_type == CUSTOM and the leg vert in the
+    # profile plane, the fill is 1 whole n-gon, not `segments` triangles.
+```
+
+A terminal-close implementation whose face count disagrees with that table places
+every vertex correctly and still fails the strict A/B, on face count and face size
+alone.
 
 **Vmesh-independence — pinned by oracle (the terminal peak does *not* depend on
 `vmesh_method`).** The terminal builder never routes through the cutoff (§8.3) or
 adjacency-grid (§8.5) machinery; those apply **only** at a multi-beveled-edge
 junction. This is directly observable on the hexagonal-bipyramid apex (see below):
 beveling all six top-apex spokes at `offset = 0.25`, `segments = 2`, the six rim
-**terminal fans come out vert-for-vert identical under `CUTOFF` and `ADJ`** — every
+**terminal fills come out vert-for-vert identical under `CUTOFF` and `ADJ`** (they
+are valence-4 terminals, so here the fill *is* a fan) — every
 flank, peak, and leg vert around each rim vertex lands at the same position on both
 paths. (The apex **junction** fill, by contrast, genuinely differs between the two
 methods: `CUTOFF` mints an extra ring of apex-region interior verts that `ADJ` never
 builds, so the *whole-mesh* counts diverge — `ADJ` yields `38 V / 78 E / 42 F`,
 `CUTOFF` yields `43 V / 84 E / 43 F`. The two methods coincide on the terminals, not
 on the junction — see the diagnostic below.) In particular **the interior peak of
-each terminal fan is at one single position regardless of `vmesh_method`**: for
+each terminal fill is at one single position regardless of `vmesh_method`**: for
 `P = (1, 0, 0)` that position is `(0.921721, 0, 0)`, flat in the rim plane
 (`z = 0`), under both `CUTOFF` and `ADJ`.
 
-A note on scope: the two methods coincide **only on the terminal fans**, not on the
+A note on scope: the two methods coincide **only on the terminal fills**, not on the
 apex junction. Even at this fully-surrounded valence-6 apex the cutoff fill builds a
 different interior than the adjacency grid (the extra apex-region ring counted
 above), exactly as it does at the open cube corner of §8.3.5 — do **not** expect
 `CUTOFF` and `ADJ` to agree on a *junction* fill. What is universal, and what this
-subsection pins, is narrower: **the terminal fan is method-independent**. An
-implementation must gate the fan builder on "terminal (one beveled edge)", never on
-`vmesh_method`, and must place the terminal peak identically on both paths.
+subsection pins, is narrower: **the terminal fill is method-independent** — both its
+face structure (which is decided by the boundvert count and the profile *type*, never
+by `vmesh_method`) and its vert placements. An implementation must gate the terminal
+**fill builder** on "terminal (one beveled edge)", never on `vmesh_method`, must
+decide fan-vs-whole by the boundvert-count rule alone, and must place the terminal
+peak identically on both paths.
 
 **Terminal peak vs. CUTOFF junction ring (a diagnostic for implementers).** Because
 the terminal peak is method-independent, there is exactly one correct terminal peak
@@ -7475,7 +7785,7 @@ normalise-the-down-direction implementation produces (yielding the `xy ×0.9137`
 §8.3.3.1. An implementation must place the
 terminal peak identically on both `CUTOFF` and `ADJ` (as the oracle does — the fan
 builder never routes a terminal through the cutoff-interior slide), and build the
-cutoff junction ring only for the junction, never for a terminal fan vert.
+cutoff junction ring only for the junction, never for a terminal fill vert.
 
 **Worked oracle (hexagonal bipyramid, all six top-apex spokes, `offset = 0.25`,
 `segments = 2`).** Each rim vertex is a valence-4 terminal: its beveled edge `E` is
@@ -7511,15 +7821,22 @@ correct throughout. These numbers — reproduced by this section's own §7.5.1
 line–line leg-meet and §8.2.2.1 cell-sample recipes, and oracle-confirmed — are
 what a loopmesh terminal close is A/B-pinned against.)
 
-The fan is the two triangles `(start, peak, leg)` and `(peak, end, leg)` — i.e.
-fanned from `leg`, diagonal `leg–peak`. Six rim terminals × (+3 net verts) is the
+The fill is the two triangles `(start, peak, leg)` and `(peak, end, leg)` — i.e.
+fanned from `leg`, diagonal `leg–peak`. It is fanned **because this terminal is
+valence 4 and so has exactly three boundverts** (one of them the leg vert), per the
+boundvert-count rule above, **and because the profile type is the superellipse** —
+*not* because terminals are fanned in general, and *not* because the ring happens to
+be a 4-gon. The same 4-gon ring arising at a valence-5 / `segments = 1` terminal is
+emitted whole; and the same valence-4 ring under a *custom* profile whose leg vert
+lands in the profile plane is also emitted whole (the un-fan exception above). Six rim terminals × (+3 net verts) is the
 `+18`-vert budget the whole-solid bevel adds beyond the apex junction; a terminal
 close that mints nothing (or only the single flank triangle) is short by exactly
 this much.
 
-**The surrounding re-stitch.** Three families of faces reconnect onto the fan
-verts, none of them new to this section — they are the ordinary strip/absorb
-stitches of §7.4 / §8.3.0.1 applied at the fan's boundary:
+**The surrounding re-stitch.** Three families of faces reconnect onto the fill's
+ring verts, none of them new to this section — they are the ordinary strip/absorb
+stitches of §7.4 / §8.3.0.1 applied at the fill's boundary (the ring is the same
+whether or not it is fanned, so this re-stitch is common to both cases):
 
 - **Up the beveled-edge strip.** The three through-chain rungs (`start`, `peak`,
   `end`) are the terminal ends of `E`'s three longitudinal profile chains, so the
@@ -7535,27 +7852,63 @@ stitches of §7.4 / §8.3.0.1 applied at the fan's boundary:
   onto `leg` instead of the deleted rim vertex.
 - **Along the two `E`-adjacent legs.** The faces flanking the two rim legs absorb
   the two flank verts (`start`, `end`) at their corner, exactly as the
-  single-segment terminal grows one side (§7.4), widened here to the fan boundary.
+  single-segment terminal grows one side (§7.4), widened here to the fill boundary.
 
-**Generalisation.** For valence `n > 4` the fan gains `n − 3` leg verts (one per
-non-adjacent leg) and the ring becomes `[start, interior…, end, leg_1, …,
-leg_(n−3)]`, still fanned from a leg vert; for `segments > 2` the through-chain
-contributes `segments − 1` interior peaks between `start` and `end`, so the fan
-polygon grows to `(segments + 1) + (n − 3)` verts and, as a fan of a `V`-gon,
-`V − 2 = segments + n − 4` triangles (2 for the valence-4 / `segments = 2` case).
-The `+3`-net-per-terminal figure is the valence-4 / `segments = 2`
-instance of `(segments + 1) + (n − 3) − 1`.
+**Generalisation.** Three axes generalise the worked case, and they do **not**
+generalise the same way:
 
-##### 8.3.0.2.1 The flat/straight profile terminal — pinned by oracle (and two myths retracted)
+- **More `segments`, same valence 4.** The through-chain contributes `segments − 1`
+  interior peaks between `start` and `end`, so the ring grows to
+  `(segments + 1) + (n − 3)` verts. The **boundvert** count is still **3** (the ring's
+  *size* grew, its boundvert count did not), so the ring is still **fanned from that
+  leg vert**, now into `ring_size − 2 = segments` triangles (2 for the `segments = 2`
+  case worked above; 1 — the bare triangle — at `segments = 1`).
+- **Higher valence `n > 4`, any `segments`.** The ring gains `n − 3` leg verts (one
+  per non-adjacent leg) and becomes `[start, interior…, end, leg_1, …, leg_(n−3)]`,
+  with `leg_1` next to `end` and `leg_(n−3)` next to `start` (the numbering convention
+  above). The boundvert count is now **≥ 4**, so the fan **switches off entirely**:
+  the ring is emitted **whole**, as **one** `((segments + 1) + (n − 3))`-gon, with no
+  diagonals. Do not carry the valence-4 fan across this boundary — extending
+  "fanned from a leg vert" to `n > 4` is precisely the measured divergence this
+  subsection exists to prevent: at valence 5 it turns the oracle's single quad into
+  two triangles, and at valence 6 its single pentagon into three.
+- **Custom profile, same valence 4.** The one axis on which the *face structure*
+  moves with the profile: under `profile_type = CUSTOM`, a leg vert that lands in the
+  profile plane un-fans the ring into a single n-gon (the exception above). The
+  superellipse family never does this at any `profile` value; and the leg vert itself
+  also slides `offset·√2` rather than the plain offset under a custom profile
+  (§8.3.0.1), so both its *position* and the fill's *face structure* differ from the
+  worked case.
+
+The `+3`-net-per-terminal vertex figure is unaffected by any of this (it is a
+*vertex* budget, and the fill's diagonals mint no verts): it remains the valence-4 /
+`segments = 2` instance of `(segments + 1) + (n − 3) − 1`.
+
+##### 8.3.0.2.1 The flat/straight profile terminal — pinned by oracle
 
 The default round profile (`profile = 0.5`) is the workhorse pinned above; the
 flat straight-chord profile (`profile = 0.25`, the straight-chord / flat-chamfer
-profile with exponent `r = 1` described in §8.6.2) drives the *same* terminal fan. This subsection pins the flat terminal to
-oracle depth **and retracts two claims** that earlier revisions of §8.3.0.1 /
-§8.3.0.2 carried, both of which the oracle refutes outright. They are called out
-because they are the exact "planted category-error number" trap this operator has
-a history of: a plausible-sounding √2 factor and a plausible-sounding un-fan, both
-of which produce *wrong* geometry.
+profile with exponent `r = 1` described in §8.6.2) drives the *same* terminal fan.
+This subsection pins the flat terminal to oracle depth.
+
+> **Read this subsection at its exact scope, which is narrow.** Every number below
+> comes from **one** arm: superellipse profile type, `profile = 0.25`, valence-4
+> terminals. That arm sits **exactly on the boundary** of the two profile-keyed
+> branches this operator has, and falls on the *plain* side of both:
+>
+> - the leg-vert `√2` slide fires at superellipse `profile` **strictly below**
+>   `0.25` (or for any custom profile) — so at `0.25` it does **not** fire, and the
+>   leg vert here is the plain-offset one (§8.3.0.1);
+> - the un-fan fires only for the **custom** profile type — so no superellipse run,
+>   at any `profile` value, can reach it (§8.3.0.2).
+>
+> This arm therefore *measures* both plain behaviours correctly and **generalises to
+> neither branch**. An earlier revision read these same numbers as proof that no `√2`
+> leg slide and no profile-keyed un-fan exist anywhere in bevel; both of those
+> retractions were wrong and are themselves withdrawn — see the two "what this does
+> **not** show" notes below. What the arm genuinely establishes is that the profile
+> **value**, swept within the `profile ≥ 0.25` superellipse band, moves vertex
+> *positions* only and never the fill's face structure.
 
 **Setup.** All numbers below are dumped from `bms_bevel` on
 `Fixture::hexagonal_bipyramid` (top apex at `(0, 0, 1)`, rim vertex `P = (1, 0, 0)`
@@ -7572,41 +7925,75 @@ BMesh emits, compared side-by-side with the round profile from the table above:
 |---|---|---|---|
 | `start` (rim-`+` flank) | `(0.866369, +0.231455, 0)` | `(0.866369, +0.231455, 0)` | **identical** — the §7.5.1 leg-meet slide is a boundvert-geometry solve against the two arriving edges; it owns no profile term |
 | `end` (rim-`−` flank) | `(0.866369, −0.231455, 0)` | `(0.866369, −0.231455, 0)` | **identical** — mirror of `start` |
-| `leg` (non-adjacent leg vert) | `(0.823223, 0, −0.176777)` | `(0.823223, 0, −0.176777)` | **identical** — `P + 0.25 · unit(bottom-apex spoke)`; plain offset, **no `√2`** |
+| `leg` (non-adjacent leg vert) | `(0.823223, 0, −0.176777)` | `(0.823223, 0, −0.176777)` | **identical** — `P + 0.25 · unit(bottom-apex spoke)`; the **plain** offset, because `profile = 0.25` is *not* strictly below `0.25` and the type is superellipse — both `√2` gates (§8.3.0.1) miss by a hair |
 | `peak` (interior rung 1) | `(0.921721, 0, 0)` | `(0.866369, 0, 0)` | the §8.6.2 straight-chord profile's interior sample at profile-param `1/2` is the **exact midpoint of the chord** `start–end`; `(½)(0.866369 + 0.866369, 0.231455 − 0.231455, 0) = (0.866369, 0, 0)` |
 
 Read the table's own derivations:
 
-- **Myth 1 retracted — no `√2` leg slide.** The `leg` vert is byte-identical
-  between round and flat (`(0.823223, 0, −0.176777)` on both). `P + 0.25 ·
-  unit((0, 0, −1) − (1, 0, 0))`: `unit((0,0,−1) − (1,0,0)) = unit(−1, 0, −1) =
+- **The leg vert does not move between `profile = 0.25` and `profile = 0.5`.** It is
+  byte-identical between round and flat (`(0.823223, 0, −0.176777)` on both). `P +
+  0.25 · unit((0, 0, −1) − (1, 0, 0))`: `unit((0,0,−1) − (1,0,0)) = unit(−1, 0, −1) =
   (−0.707107, 0, −0.707107)`; `P + 0.25·(−0.707107, 0, −0.707107) = (0.823223, 0,
-  −0.176777)`. That is a **plain `0.25` slide**, and it does not change with the
-  profile. There is no `offset·√2` anywhere in the terminal. (The genuine
-  bevel `√2` is the §7.5.1/§8.3.0.1 offset-meet factor `offset/sin(θ/2)` — for a
-  right-angle dihedral, `offset·√2` — a *boundvert* placement geometry factor
-  keyed on the **dihedral angle**, never on the profile. The straight-chord
-  spacing that the flat profile *does* use is **linear** — the interior sample of
-  a `segments`-chain sits at param `k/segments`, i.e. the plain chord subdivision;
-  the only place a `√2` corner-cut term enters the profile sampler at all is the
-  odd-segment corner-cut that only the *square* profiles use, not the straight-chord
-  profile, and never at `segments = 2`.)
-- **Myth 2 retracted — the flat profile still fans into two triangles.** The
-  oracle emits the same two terminal faces as the round profile — `(start, peak,
-  leg)` and `(peak, end, leg)`, fanned from `leg` on the diagonal `leg–peak` — and
-  keeps `peak` as a **distinct vertex**. This holds *even though* the flat `peak =
-  (0.866369, 0, 0)` is **collinear with** `start` and `end` (all three share `x =
-  0.866369`, `z = 0`, differing only in `y`): the flat peak sits exactly on the
-  segment `start–end`. Geometrically the 4-gon `[start, peak, end, leg]` is a
-  triangle `[start, end, leg]` with `peak` subdividing the `start–end` edge — but
-  BMesh does **not** collapse it. `peak` is a **through-chain rung**: it is the far
-  end of `E`'s middle longitudinal profile chain, and the two beveled-edge strip
-  quads at `P` (`[apex-bv, start, peak]`/`[apex-bv, peak, end]`-family, §8.3.0.2
-  re-stitch) bind to it. Dropping `peak` would orphan those strip faces. So the
-  "un-fan when the leg vert is coplanar" rule is false; the terminal fan is
-  structurally profile-invariant at `segments = 2`, and **only the `peak`'s
-  position moves** (bulged out to `x = 0.921721` for the arc, retracted to the
-  chord midpoint `x = 0.866369` for the flat chord).
+  −0.176777)`. That is the **plain `0.25` slide**, exactly as §8.3.0.1's
+  `leg_slide_distance` predicts for the superellipse family at `profile ≥ 0.25`.
+
+  **What this does *not* show — the `√2` slide is real.** It is *not* evidence that
+  no profile-keyed leg slide exists. The gate is `profile < 0.25` **strictly**, and
+  this arm sits precisely *on* `0.25`; run the same fixture at `profile = 0.2`, or at
+  `profile_type = CUSTOM`, and the leg vert slides `offset·√2 ≈ 0.353553` instead.
+  (Applying §8.3.0.1's rule to this fixture — a derivation from the rule, not an
+  oracle dump — that puts the leg vert at
+  `P + 0.353553 · (−0.707107, 0, −0.707107) = (0.75, 0, −0.25)`. Mind which number you
+  pin: the displacement **along the leg** is the difference of the two slide distances,
+  `offset·(√2 − 1) = 0.25 · 0.414214 = 0.103553` ≈ **`0.1036`** further along the spoke
+  than the `profile ≥ 0.25` position above; that resolves to **`0.0732`** in *each* of
+  `x` and `z` separately, since the spoke direction is `(−0.707107, 0, −0.707107)`
+  — `0.823223 → 0.75` and `−0.176777 → −0.25`. The per-axis `0.0732` is not the
+  along-leg distance.) The
+  earlier "no such profile-keyed leg slide exists — category error" retraction was
+  itself the error, and is withdrawn. Note that the terminal now hosts **two**
+  distinct `√2`s and they must not be conflated: this profile-keyed **leg** slide
+  (keyed on profile type / `profile < 0.25`), and the §7.5.1 offset-meet factor
+  `offset/sin(θ/2)` that places the two `E`-flanking **boundverts** (keyed on the
+  **dihedral angle**, `offset·√2` at a right dihedral, never on the profile). The
+  straight-chord *spacing* the flat profile uses is a third thing again, and is
+  **linear**: interior sample `k` of a `segments`-chain sits at param `k/segments`,
+  the plain chord subdivision.
+- **The flat profile still fans into two triangles.** The oracle emits the same two
+  terminal faces as the round profile — `(start, peak, leg)` and `(peak, end, leg)`,
+  fanned from `leg` on the diagonal `leg–peak` — and keeps `peak` as a **distinct
+  vertex**. This holds *even though* the flat `peak = (0.866369, 0, 0)` is
+  **collinear with** `start` and `end` (all three share `x = 0.866369`, `z = 0`,
+  differing only in `y`): the flat peak sits exactly on the segment `start–end`.
+  Geometrically the 4-gon `[start, peak, end, leg]` is a triangle `[start, end, leg]`
+  with `peak` subdividing the `start–end` edge — but BMesh does **not** collapse it.
+  `peak` is a **through-chain rung**: it is the far end of `E`'s middle longitudinal
+  profile chain, and the two beveled-edge strip quads at `P` (`[apex-bv, start,
+  peak]`/`[apex-bv, peak, end]`-family, §8.3.0.2 re-stitch) bind to it. Dropping
+  `peak` would orphan those strip faces. So **the profile *value* is structurally
+  inert**: within the superellipse family only the `peak`'s *position* moves (bulged
+  out to `x = 0.921721` for the arc, retracted to the chord midpoint `x = 0.866369`
+  for the flat chord), and the face set is untouched.
+
+  **What this does *not* show — the profile-keyed un-fan is real.** It is *not*
+  evidence that the fill's face structure is profile-invariant in general. The un-fan
+  is keyed on the profile **type**, not its value: it fires only under
+  `profile_type = CUSTOM`, which this superellipse arm cannot reach at *any* `profile`
+  value. Run the same valence-4 terminal with a custom profile whose leg vert lands in
+  the profile plane and BMesh emits the ring **whole** — one 4-gon, no `leg–peak`
+  diagonal (§8.3.0.2, "the custom-profile un-fan"). The earlier blanket "the un-fan
+  claim is refuted" retraction is withdrawn: what this arm refutes is only the
+  *value*-keyed version of the claim.
+
+  **Read the fan result at its true scope.** It also does **not** say terminals are
+  always fanned. This fixture's terminals are **valence 4** — three boundverts, one
+  leg vert — so they fall in the fan case of §8.3.0.2's boundvert-count rule under
+  both profiles. Change the valence and the fill un-fans regardless of profile: a
+  valence-≥5 terminal has ≥ 4 boundverts and its ring is emitted whole, at every
+  profile type, every profile value and every `segments`. So there are **two** genuine
+  un-fan routes in this operator — the boundvert count (≥ 4 boundverts), and the
+  custom-profile coplanarity exception at exactly 3 boundverts — and neither is keyed
+  on the profile *value*.
 
 **Method-independence carries to the flat terminal (item 4).** Just as for the
 round profile, the flat terminal fan is **identical under `CUTOFF` and `ADJ`** —
@@ -8316,8 +8703,8 @@ regular hexagonal bipyramid (apex at `(0, 0, 1)`; six rim verts at radius 1 in t
 fill. The apex junction is **valence 6**, so its cutoff patch has six sectors and
 six corner verts `C_k` forming one interior ring — and that ring is the *only*
 part of the whole beveled solid whose placement depends on this subsection (the
-terminal fans of §8.3.0.2 are method-independent and place identically under ADJ
-and cutoff). The corner ring sits at sector-bisector azimuths `±30°, ±90°, ±150°`.
+terminal fills of §8.3.0.2 — here, at valence-4 rim terminals, fans — are
+method-independent and place identically under ADJ and cutoff). The corner ring sits at sector-bisector azimuths `±30°, ±90°, ±150°`.
 
 Take the boundvert `B_k` at azimuth `+30°`. After [P]/[S] have run, its ring
 position and the two flanking cell frames are (all oracle-confirmed to `f32`):
@@ -10916,7 +11303,21 @@ curve:
   **reads the curve's tabulated samples** at the requested resolution and uses
   them as the `(u_k, v_k)` chain.
 
-  Two details an implementer must respect:
+  **`profile_type` is not purely a sampling choice — it has two further effects,
+  one on *positions* and one on *topology*.** Both live at the terminal fill
+  (§8.3.0.1 / §8.3.0.2), and both are keyed on the **type**, never on the `profile`
+  value:
+  - **positional:** a non-adjacent leg vert slides `offset·√2` rather than the plain
+    offset (the same lengthening superellipse `profile < 0.25` gets) — the pivot is
+    pushed out to the profile box's far corner, because a custom curve, like a concave
+    notch, can reach that corner and a pivot left at the plain offset would sit inside
+    the swept cross-section (§8.3.0.1 derives the bound);
+  - **topological:** at a three-boundvert terminal, a leg vert lying in the profile
+    plane makes the fill emit its ring **whole** instead of fanning it, so the fill's
+    *face count* depends on `profile_type`. This is the only place in the operator
+    where it does.
+
+  Two further details an implementer must respect:
   - **Resolution request.** The custom curve is asked to produce a sample table
     of exactly the size the consumer needs — `segments + 1` for the final chain,
     and separately a power-of-two-resolution table when the adjacency-grid fill
