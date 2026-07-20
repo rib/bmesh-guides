@@ -7119,9 +7119,10 @@ and "later" meaning position in the (now normalised) stored rotational order, an
 > §7.5.1 computes `cross(second_dir, first_dir)`: *later* crossed with *earlier*,
 > apparently the opposite order. The two agree, because §7.5.1 binds `first_dir`
 > pointing **into** the endpoint while `second_dir` points **out** of it. Writing
-> `a` and `b` for the outward rays along the earlier and later edges,
-> `first_dir = −a` and `second_dir = b`, so
-> `cross(second_dir, first_dir) = cross(b, −a) = cross(a, b)` — earlier-outward
+> `u_earlier` and `u_later` for the outward rays along the earlier and later
+> edges, `first_dir = −u_earlier` and `second_dir = u_later`, so
+> `cross(second_dir, first_dir) = cross(u_later, −u_earlier)
+> = cross(u_earlier, u_later)` — earlier-outward
 > crossed with later-outward, exactly as stated here. The operand swap and the
 > direction reversal cancel. Do **not** "fix" either expression to match the
 > other without also flipping the corresponding direction convention.
@@ -7143,7 +7144,7 @@ inspection before any coordinate is touched.
 > §7.6.2's fact that a face's interior sweeps *positively* about the walk-oriented
 > normal from its outgoing to its incoming edge — which is true only while that
 > sweep is **under 180°**. At a **reflex** sector (wedge angle over `180°`, as
-> viewed from the outward side) the sweep exceeds a half-turn, so `cross(a, b)`
+> viewed from the outward side) the sweep exceeds a half-turn, so `cross(u_earlier, u_later)`
 > lands on the far side of the sector face's normal even though the loop cycle's
 > winding is unchanged. Ballot and dot product then **part company**: the ballot
 > reads `+1` (agrees) while `dot(local_normal, sector_face_normal) < 0` fires and
@@ -7349,18 +7350,195 @@ corner positions.
 
 **Opposite flanks at the two ends (reachable only in the tied-vote case).** The
 strip is *twisted*: its two rungs lie on opposite sides of the original edge
-line. The rebuilt flank faces then take, at their two corners, one slid vert and
-one endpoint-position vert — the diagonally opposite pair from the ones the
-strip's rungs use. The consequence is that **the strip shares no edge with
-either rebuilt flank face**; the three faces meet only at vertices, and the
-result is a cracked, non-watertight surface with the strip visually crossing
-both flanks.
+line. What that costs topologically cannot be read off the picture alone — it
+follows from the rule below, which is what actually fixes the strip quad's two
+long sides.
 
 Naming: the original endpoints `a` at `(1, 0)` and `b` at `(1, 1)` are **killed**
 (§7.8.2), so no output vert is `a` or `b`. The four rung-end verts are called
 `sA` / `cA` at the `a` end and `sB` / `cB` at the `b` end — `s` for the *slid*
 vert, `c` for the *collapsed* one, which is freshly minted **at** the killed
-endpoint's coordinates.
+endpoint's coordinates. These are the same verts §7.8.2's panels name by sector:
+`sA` is Panel A's in-span meet `aL` (the `fL` sector's strip vert at `a`), and
+`cA` is Panel B's clamped meet at `a`; the renaming is only a switch from
+naming a vert by the sector that minted it to naming it by the fate the span
+clamp gave it, which is the axis §7.8.3's caveat box turns on.
+
+##### The side-label pairing rule — what fixes a rail's two ends
+
+A strip quad has four sides of two kinds. Two of them are **rungs**: each spans
+the beveled edge *across* at one endpoint, joining that endpoint's two ring
+verts. The other two are **rails**: each runs the *length* of the beveled edge,
+joining a rung end at `a` to a rung end at `b`. §7.1 fixes the rungs — an
+endpoint's two ring verts for the beveled edge are, by construction, the two ends
+of its rung — and it does state the rail pairing too, as the quad
+`aL—bL—bR—aR` (§7.1, items 2 and 4). What it does **not** do is state it in a
+form that survives mis-winding: the `L` / `R` names presuppose a consistently-wound
+flank pair, so the moment the two flanks disagree they stop naming a side at all
+and the rule they encode becomes unreadable. Restated label-free, which of the
+two ends at `a` a given end at `b` pairs with is a genuine two-way choice: two
+rung ends at each endpoint admit two different rail pairings, giving two
+different quads on the same four verts. Nothing geometric picks between them. The
+rule is combinatorial, and it is **the same rule in every winding regime** — the twist below is not a different
+rule, it is this rule fed differently-labelled input.
+
+**The quantity: a rung end's side label.** At each endpoint `v`, the beveled edge
+`E` occupies one entry of that endpoint's *normalised* rotational order
+(§7.8.1(a)), and that entry carries the two flanking-face slots of §6.6.1 —
+`prev_face(E)` and `next_face(E)`, the faces filling the sectors immediately
+before and after `E` in the order. The endpoint's two ring verts for `E` take one
+slot each: write
+
+- `P(v)` — the ring vert on the `prev_face(E)` side at `v`, and
+- `N(v)` — the ring vert on the `next_face(E)` side at `v`.
+
+Every rung end therefore carries exactly one of two labels. Three properties of
+the label matter:
+
+1. It is **combinatorial and pre-geometric**. The label is fixed by the stored
+   rotational order the moment the ring is laid out, before any offset line is
+   solved. It is not recovered afterwards from where the vert landed.
+2. The **collapse does not relabel**. A rung end that collapses onto the killed
+   endpoint's coordinates (§7.8.2) keeps whichever label its slot gave it. `cA`
+   is not "the collapsed one" as far as pairing is concerned; it is whichever of
+   `P(a)` / `N(a)` it already was.
+3. It is **normalisation-sensitive**. §7.8.1(a)'s reversal swaps every entry's
+   two flanking-face slots, so reversing the order at an endpoint exchanges that
+   endpoint's `P` and `N` wholesale. This is the whole coupling between §7.8.1
+   and this rule, and it is why the slot swap in §7.8.1(a) is load-bearing rather
+   than cosmetic.
+
+**The predicate: a rail joins *opposite* labels.** The two rails are
+
+```
+    rail 1 :  P(a) —— N(b)
+    rail 2 :  N(a) —— P(b)
+```
+
+and never `P(a)—P(b)` / `N(a)—N(b)`. Equivalently, as a face:
+
+```rust
+// The single strip quad (`segments == 1`).  `E = {a, b}` is unordered (§7.1);
+// `a` here means the endpoint stored first in `E`'s own endpoint slots, and the
+// cycle below is emitted starting there, which fixes the quad's winding.  The
+// donor is independent of that emission order: it is `prev_face(E)` read at the
+// stored first endpoint (§6.6.1, donor table, "Edge-strip quad" row) — the flank
+// on the P side of that endpoint — whichever vert the cycle happens to start on.
+fn strip_quad(E: Edge, a: Vertex, b: Vertex) -> [RingVert; 4] {
+    [ring_on_prev_side(E, a),      // P(a)
+     ring_on_next_side(E, b),      // N(b)   <- rail 1 closes here
+     ring_on_prev_side(E, b),      // P(b)   <- rung at b
+     ring_on_next_side(E, a)]      // N(a)   <- rail 2 arrives; the rung at a
+}                                  //            closes back to P(a)
+```
+
+Read around that cycle: sides 1→2 and 3→4 are the **rails** (each crossing from a
+`P` to an `N`), sides 2→3 and 4→1 are the **rungs** (each staying at one
+endpoint). For `segments ≥ 2` it is the two **rungs** that open out into the two
+profile arcs — the profile is laid *across* the beveled edge, not along it
+(§7.8.4, §8.2.2) — each arc carrying `segments + 1` verts, while the two
+rails persist as the outermost two of the `segments + 1` longitudinal edges
+running the length of the edge (indices `0` and `segments`), with `segments − 1`
+new interior longitudinal edges between them (§6.7.5.1).
+The same cross-labelling indexes the two arcs against each other: profile step
+`k` counted **forward** from `P(a)` pairs with step `segments − k` counted
+forward from `P(b)` — equivalently, step `k` forward from `N(b)`. At `k = 0` that
+is `P(a)`–`N(b)`, rail 1, as it must be; at `k = segments` it is `N(a)`–`P(b)`,
+rail 2.
+
+**Why opposite labels, and not alike.** Because the labels are assigned by two
+rotations that face each other. Each endpoint's order is a rotation *about that
+endpoint*, and the sense in which `prev` precedes `next` is fixed relative to the
+outward ray along `E` — which points from `a` toward `b` at `a`, and from `b`
+toward `a` at `b`. The two rays are antiparallel, so a single global rotational
+sense about the edge line presents with **opposite handedness** at the two ends.
+The winding-based reading of §6.6.1 says the same thing without any geometry: on
+a consistently-wound pair, the flank whose winding *leaves* `a` along `E` is by
+definition the flank whose winding *arrives* at `b` along `E`, so it is
+`next_face(E)` at `a` and `prev_face(E)` at `b`. One physical flank, opposite
+labels at the two ends. Cross-label pairing is therefore exactly "follow one
+flank from end to end", and like-label pairing would be the rail that cuts
+diagonally across the strip.
+
+**Why the tied vote breaks it.** The winding reading above is unavailable when
+the flanks are inconsistently wound: both loop cycles traverse `E` the same way,
+so at `a` *both* flanks "leave" and neither "arrives". The labels then fall back
+to their primary, purely-rotational definition — `prev_face(E)` is whatever fills
+the sector before `E` in the stored order — which is still perfectly well-defined
+(the two sectors at `E` are distinct) but is now fixed by the stored order's
+handedness alone. In the **decisive-vote** regime §7.8.1's normalisation still
+pins that handedness at both ends, and it pins it to the *majority* of incident
+faces at each end — which, on a shell with one reversed face, is the same global
+sense at both ends, so the labels come out mirrored as usual and the rails behave
+exactly as on a consistent mesh. In the **tied-vote** regime nothing is
+normalised at either end, and the two ends decide independently. They can
+therefore land on the **same** handedness rather than mirrored ones — and then
+`P(a)` and `P(b)` sit on the *same* flank instead of opposite ones.
+
+**Un-mirrored labels and opposite-flank collapse are the same bit.** These two
+regimes are not merely observed together on this fixture; they are locked to each
+other. Reversing an endpoint's stored order flips exactly one handedness bit at
+that endpoint, and that single bit drives *both* consequences: it negates the
+sign of every sector's ballot there (§7.8.1(b)), hence which of the two flanks
+that endpoint collapses onto, **and** it swaps that endpoint's `P` / `N`
+assignment wholesale (§7.8.1(a)'s slot swap, property 3 above). Flip one
+endpoint's bit and you flip which flank it collapses onto *and* exchange its two
+labels, together. So the labels are mirrored exactly when the two ends collapse
+the **same** flank, and un-mirrored exactly when they collapse **opposite**
+flanks. There is no configuration exhibiting one symptom without the other, which
+is why the crack below can be predicted from either.
+
+**The crack, derived.** A rebuilt flank face reaches the strip at exactly the two
+rung ends on **its own side** — one per endpoint, by definition of the label. The
+whole question is whether that pair of strip-touching verts carries two *opposite*
+labels or two *alike* ones, because the strip's rails are the cross-labelled
+pairs and nothing else. And that is settled by the mirroring: **a flank's pair is
+cross-labelled — hence is a rail, hence watertight — exactly when the two
+endpoints' labels are mirrored, and like-labelled — hence is no rail, hence the
+crack — exactly when they are not.** In detail:
+
+- *Labels mirrored* (consistent winding, or the decisive-vote case). One physical
+  flank is `next_face(E)` at `a` and `prev_face(E)` at `b` (the winding reading
+  above), so the two verts it touches are `N(a)` and `P(b)` — an **opposite**-labelled
+  pair, which is exactly rail 2. The other flank supplies `P(a)` and `N(b)`, rail
+  1. Each rebuilt flank's pair *is* one of the strip's rails, so the two share
+  **one edge element**, and the surface is watertight. This is the §7.1 result,
+  now derived rather than assumed.
+- *Labels un-mirrored* (tied vote, opposite flanks collapsing). A flank now
+  occupies the **same** slot at both ends — it is `prev_face(E)` at `a` and
+  `prev_face(E)` at `b`, or `next` at both — so its pair is `P(a)`+`P(b)` (resp.
+  `N(a)`+`N(b)`): **like**-labelled, precisely the pairing the rail rule
+  excludes. Neither rail is any flank's pair, so **the strip shares no edge with
+  either rebuilt flank**; all three faces meet only at verts. That is the crack,
+  and it is a consequence of the pairing rule, not an extra rule of its own.
+
+Two distinct implementation routes both land on that excluded like-label
+pairing, and they are worth naming separately because they coincide on this
+fixture but are different mistakes:
+
+- **By position.** Building the strip quad from the four ring verts in whatever
+  cyclic order yields a quad that does not self-intersect. In the twisted case
+  that order joins each collapsed vert to the slid vert **on the same flank**.
+- **By flank-face identity.** Keying each rail to one of `E`'s two adjacent
+  faces — "rail 1 is `fL`'s rail, rail 2 is `fR`'s" — so a rail joins the strip
+  vert that flank touches at `a` to the strip vert it touches at `b`. This is
+  exactly the like-label pair whenever the flank occupies the *same* slot at
+  both ends, which is the defining condition of the tied-vote twist.
+
+Both are correct on any consistently-wound mesh, where a flank's slot is
+mirrored between the two ends and the non-self-intersecting cyclic order is the
+cross-labelled one; both fail only here. The fix for either is the same: carry
+the `P`/`N` label on the rung end and pair on it, rather than re-deriving the
+pairing from geometry or from face identity.
+
+Note that collapse status is *not* the trap: "join the two collapsed
+verts, join the two slid verts" happens to reproduce the cross-label rule
+exactly here, because each rail's two ends share a collapse status (rail 1 is the
+two collapsed verts, rail 2 the two slid ones). The symptom of either wrong
+route is a strip quad with the
+right four verts at the right four positions but two fewer edges in the mesh,
+because each wrong rail lands on a rebuilt flank's own strip-side pair and so
+re-uses that existing edge instead of minting a fresh one.
 
 ```
 Twisted strip on the two-quad plane (offset 0.2, beveled edge from a at
@@ -7369,28 +7547,37 @@ corners of the two rebuilt quads are off-diagram left and right.
 
          x = 0.8         x = 1.0         x = 1.2
 
-                           cB               sB
+                        cB = N(b)        sB = P(b)
   y = 1.0                   •───────────────•     rung at b: fR agreed, so sB slid RIGHT
                             │           ╱
-                            │       ╱             strip quad = cA · cB · sB · sA
-                            │   ╱
-                            ╳                     the sB–sA side CROSSES the cA–cB
-                        ╱   │                     side here, at (1.0, 0.5) — the twist
-                    ╱       │
+                            │       ╱             strip quad = P(a) · N(b) · P(b) · N(a)
+                            │   ╱                             =  cA  ·  cB  ·  sB  ·  sA
+                            ╳
+                        ╱   │                     the sB–sA side CROSSES the cA–cB
+                    ╱       │                     side here, at (1.0, 0.5) — the twist
                 ╱           │
   y = 0.0   •───────────────•                     rung at a: fL agreed, so sA slid LEFT
-           sA               cA
+        sA = N(a)        cA = P(a)
 
-  Sides of the strip quad:  cA–cB (the x = 1.0 vertical),  cB–sB (top),
-                            sB–sA (the long diagonal),     sA–cA (bottom).
+  RAILS (cross-labelled, run the length of the edge):
+      rail 1  P(a)–N(b)  =  cA–cB   (the x = 1.0 vertical)
+      rail 2  N(a)–P(b)  =  sA–sB   (the long diagonal)
+  RUNGS (stay at one endpoint):
+      at b    N(b)–P(b)  =  cB–sB   (top)
+      at a    N(a)–P(a)  =  sA–cA   (bottom)
+
   The quad is self-intersecting — that self-crossing IS the twist, and it
-  is why the strip appears to lie across both flanks at once.
+  is why the strip appears to lie across both flanks at once.  Both ends
+  labelled fL as N and fR as P: the SAME handedness, not mirrored ones,
+  which is the tied vote leaving both orders un-normalised.
 
-  fL (rebuilt) reaches sA and cB.   fR (rebuilt) reaches cA and sB.
-  Each rebuilt flank therefore meets the strip at exactly two verts, but at
-  a DIAGONALLY opposite pair — never an adjacent pair — so neither shares an
-  EDGE with it.  The three faces are edge-disjoint and meet only at verts:
-  that is the crack.
+  fL (rebuilt) reaches its own side at both ends: N(a) and N(b) = sA and cB.
+  fR (rebuilt) reaches P(a) and P(b) = cA and sB.
+  Each flank's pair is LIKE-labelled; both rails are CROSS-labelled; the two
+  sets are disjoint, so neither flank shares an EDGE with the strip.  The
+  three faces are edge-disjoint and meet only at verts: that is the crack.
+  (Mirror one end's labels — the consistent case — and fL's pair becomes
+  N(a)+P(b), which IS rail 2, and the crack closes.)
 ```
 
 Concretely, beveling the shared edge of
@@ -7403,6 +7590,23 @@ face-edges are all distinct. The four rung-end positions are `sA = (0.8, 0)`,
 endpoint-position vert per end, on opposite flanks. Note the 8 V still holds
 *because* of the sharing rule: `cA` and `cB` are each a single element used by
 both the strip and a rebuilt flank.
+
+The **10 E** an implementation gets from the like-label pairing is the exact
+signature of getting the rail rule wrong: same 8 V, same positions, same 3 F,
+same face count — only the strip quad's cyclic order differs, and the two
+"missing" edges are the two rails that the like-label pairing re-used from the
+flanks instead of minting fresh. The two cycles to compare are
+
+```
+    cross-label (correct) :  cA · cB · sB · sA     rails cA–cB, sB–sA
+    like-label  (wrong)   :  cA · sB · cB · sA     rails cA–sB, sA–cB
+```
+
+— the same four verts and, crucially, the **same two rungs** in both (`cA–sA` at
+`a`, `cB–sB` at `b`), because §7.1 fixes the rungs and only the rails are in
+question. Any candidate cycle that changes a rung has gone wrong in some other
+way and is not this bug. `sA · cA · sB · cB` is the wrong cycle written from a
+different starting vert; it is the same face.
 
 > **The 12 E is not an invariant — it is a pin against a fixed construction.**
 > This fixture lands in the tied-vote regime, and §7.8.6's first bullet says the
@@ -13699,7 +13903,10 @@ For a sector `k` flanked by beveled edges `g_k` and `g_(k+1)`, `loop_slide` fire
    frame, never a face-plane frame.** Reflex means the swept angle from the first
    edge to the second, viewed from the **junction vertex normal** (the average of
    the faces incident to `v`, vertex-normal fallback if degenerate — the same
-   normal §8.8.3/§7.5.1 use), exceeds `π`: i.e. `cross(dir_first, dir_second) · n_v
+   normal §8.8.3 uses; note this is a *junction-wide* frame and is deliberately
+   **not** §7.5.1's per-sector offset-sign reference, which takes the sector
+   face's own normal and averages nothing — only §7.5.1's no-face
+   vertex-normal fallback is shared), exceeds `π`: i.e. `cross(dir_first, dir_second) · n_v
    < 0`. **Do not** substitute a single sector face's plane normal (or a normal
    obtained by first flattening the two edges into a working plane) for `n_v`. On
    an *irregular, non-planar* junction a sector's flanking faces tilt away from the
