@@ -5879,10 +5879,16 @@ Walk the disk so the beveled edge `E` sits between its two flanking unbeveled le
 contributes **two** strip verts, and each is a leg-vs-`E` meet:
 
 - **Strip vert on the `p` side** = meet of leg `p` (offset 0) against `E`
-  (offset `t`), with `p` taken first in disk order. The strip vert lands where
-  `E`'s offset line crosses `p`'s own line through the endpoint.
+  (offset `t`), with `p` taken **first** in disk order. Because `p` is the first
+  line and carries offset 0, this strip vert lands **on `p`'s own line** through
+  the endpoint.
 - **Strip vert on the `q` side** = meet of `E` (offset `t`) against leg `q`
-  (offset 0), with `E` taken first in disk order.
+  (offset 0), with `E` taken **first** in disk order. Because `E` is the first
+  line here, this strip vert lands **on `E`'s offset line** — exactly `t` off
+  `E`'s own line — and, at a non-planar terminal, *not* on `q`.
+
+The two bullets are deliberately not mirror images: see "Which line is 'first'"
+below. They coincide only when the two lines are coplanar.
 
 Both meets use one self-contained construction, evaluated for **one beveled and
 one zero-offset edge**:
@@ -5894,7 +5900,15 @@ one zero-offset edge**:
 //
 // Build an offset line for each edge and intersect them. Because one offset is 0,
 // that edge's offset line passes through the endpoint itself — it IS the leg's own
-// line — so the meet is where the beveled edge's offset line crosses the leg.
+// line. Where the RESULT lands, however, depends on which side that leg was passed
+// in on, because the meet is the closest-approach point on the FIRST line:
+//
+//   * leg passed as `first`  -> the meet is on the leg's own line;
+//   * leg passed as `second` -> the meet is on the BEVELED edge's offset line,
+//     laterally `offset` away from the leg — it touches the leg's line only when
+//     the two lines happen to be coplanar (which is every case except regime 2).
+//
+// See "Skew resolution" and "Which line is `first`" below.
 fn terminal_strip_vert(endpoint_vert: Vertex,       // the terminal vertex itself
                        endpoint: Vec3,             // == endpoint_vert.position()
                        sector_face: Option<Face>,  // the face filling the sector
@@ -5957,32 +5971,104 @@ fn terminal_strip_vert(endpoint_vert: Vertex,       // the terminal vertex itsel
     // Offset line 2: base at endpoint pushed sideways by `second_off`, along `second`.
     let first_base  = endpoint + first_perp  * first_off;  // 0 for an unbeveled leg
     let second_base = endpoint + second_perp * second_off; // ⇒ base sits on endpoint
-    let meet = meet_two_lines(first_base,  first_base  + first_dir,
-                              second_base, second_base + second_dir);
+    // Closest-approach of the two lines. This returns a PAIR of points, one on
+    // each line; the meet is the point on the FIRST line. See "Skew resolution".
+    let (meet, _on_second) =
+        closest_approach(first_base,  first_base  + first_dir,
+                         second_base, second_base + second_dir);
 
     // Clamp: when an offset is 0, do not let the meet slide off that edge's own
-    // span (§7.5.2). The zero-offset leg's line is the leg itself; an out-of-span
-    // meet snaps back to the nearer endpoint of that leg.
+    // span (§7.5.2). The test is on the meet's PROJECTION onto the zero-offset
+    // leg's direction — which is well defined whichever of the two lines the meet
+    // landed on — and an out-of-span meet is snapped bodily onto the nearer
+    // endpoint of that leg, lateral component and all.
     clamp_zero_offset_meet(meet, first, first_off, second, second_off)
 }
 ```
 
-**Skew resolution.** At the non-planar terminal this section targets, the leg's
-line and `E`'s offset line are built in two *different* planes (the leg lies in
-the surface; `E`'s offset line is pushed off the edge-cross perpendicular), so in
-general they are **skew** — they do not cross. `meet_two_lines` therefore returns
-not a crossing but the two **closest-approach points**, one on each line; the meet
-is their **midpoint** (the same closest-points-midpoint resolution §7.6.2 uses for
-its skew sectors). Unlike the junction, the terminal does *not* then run a
-face-drop: one of the two lines is a **real unbeveled edge** (the leg), so the
-terminal anchors the meet to that edge directly via the §7.5.2 span clamp instead
-of projecting onto a sector face. The clamp is the terminal's on-surface anchor —
-it keeps the midpoint pinned to the leg it is meeting, which is what produces the
-oracle target (e.g. the `≈ (-2.07, …)` strip vert on the valence-3 irregular
-corner of [`Fixture::irregular_apex_junction`](../../bmesh-compat-tests/src/fixtures.rs)
-at `offset ≈ 0.3`). When the two lines happen to be coplanar and *do* cross
-(a planar terminal), the closest-approach points coincide and their midpoint is
-exactly the crossing, so this resolution degrades gracefully to the planar case.
+**Skew resolution — take the point on the *first* line.** At the non-planar
+terminal this section targets, the leg's line and `E`'s offset line are built in
+two *different* planes (the leg lies in the surface; `E`'s offset line is pushed
+off the perpendicular the regime dispatch selected), so in general they are
+**skew** — they do not cross. The closest-approach solve therefore returns not a
+crossing but a **pair** of points, one on each line, and the meet is
+
+> the closest-approach point on the **first** line — the line built from the edge
+> whose direction is taken **into** the endpoint (`first` in the pseudocode) —
+> **not** the midpoint of the pair, and not a projection of any midpoint.
+
+When the two lines happen to be coplanar and *do* cross (a planar terminal), the
+two closest-approach points coincide, so this rule degrades gracefully to the
+plain crossing. Unlike the junction, the terminal does *not* run a face-drop: it
+holds the meet in range along the zero-offset leg via the §7.5.2 span clamp
+instead — a clamp stated on a projection, precisely so that it stays well defined
+for the strip vert that does **not** land on a leg.
+
+> ⚠️ **This paragraph previously prescribed the midpoint of the closest pair.
+> That was wrong**, and it was wrong in a way that hid for a long time: at a
+> terminal, a skew pair is reachable **only through regime 2** (below). Regime 3's
+> normal is `cross(second_dir, first_dir)`, which is perpendicular to both edge
+> directions, so both offset directions lie in `span(first_dir, second_dir)`, both
+> lines stay coplanar, and they genuinely cross — where midpoint and first-line
+> point are the same answer. Only the shallow branch, which takes the plane normal
+> from the sector *face*, tilts the two lines out of a common plane. The rule was
+> generalised from §7.6.2's **junction** measurement, which is a different code
+> path with a genuinely different resolution (see the box after the regimes).
+
+**Which line is "first" is a disk-order fact, and the two terminal strip verts do
+not agree on it.** The terminal solves its two boundverts with the *same*
+"first = the disk predecessor" convention, applied at two consecutive positions:
+
+```text
+   disk order at the terminal vertex:   … → leg_prev → E → leg_next → …
+
+   strip vert on the leg_prev side:  meet(first = leg_prev,  second = E)
+                                     ⇒ lands on LEG_PREV'S OWN LINE
+                                       (leg_prev carries offset 0, so its
+                                        offset line is the leg itself)
+
+   strip vert on the leg_next side:  meet(first = E,  second = leg_next)
+                                     ⇒ lands on E'S OFFSET LINE
+                                       (i.e. exactly `offset` away from E's own
+                                        line, at whatever station the solve picks)
+```
+
+So a non-planar terminal is **asymmetric by construction**: one strip vert rides
+the unbeveled leg, the other rides the beveled edge's offset line. Do not
+"symmetrise" this — an implementation that puts both verts on their respective
+legs, or both on `E`'s offset line, matches the reference on exactly one of the
+two.
+
+Both halves are pinned by measurement on
+[`Fixture::shallow_terminal_quad_pair_both_legs(8.0)`](../../bmesh-compat-tests/src/fixtures.rs)
+at `offset = 0.1`, whose terminal vertex `(0, 1, 0)` has *both* legs shallow and
+tilted out of plane in opposite senses, so both sectors reach regime 2:
+
+```text
+   leg_prev = {1,2}, from (0,1,0) to (-0.09742, 1.99027,  0.09742)
+   leg_next = {1,4}, from (0,1,0) to ( 0.09742, 1.99027, -0.09742)
+       (those are ABSOLUTE positions of each leg's far end. The DISPLACEMENT
+        from the endpoint each implies is (∓0.09742, 0.99027, ±0.09742), of
+        length 0.99981, so the unit directions are (∓0.09744, 0.99046,
+        ±0.09744) — do not read the displacement's 0.99027 y-component, which
+        is the un-normalised cos 8°, as a unit-vector component)
+   E's own line = the y axis
+
+   leg_prev-side strip vert  (-0.05118, 1.52023,  0.05118)
+       exactly leg_prev's line, at 0.5253 of the way along the leg
+       SEGMENT (i.e. the parameter that §7.5.2 clamps to [0, 1]).  ✔ on the leg
+
+   leg_next-side strip vert  ( 0.09997, 1.52023, -0.00239)
+       distance from the y axis = 0.10000 = the offset, exactly.  ✔ on E's
+       offset line — and NOT on leg_next's line, which at that same station
+       would be (0.05118, 1.52023, -0.05118).
+```
+
+The midpoint rule cannot produce either of these: on the `leg_prev` side it lands
+at `(-0.07558, 1.52024, 0.02678)`, half the closest-approach gap off the leg.
+Note that both verts share the station `y = 1.52023` — the *station* is symmetric,
+so a test that only samples the along-leg parameter cannot see this at all. It is
+the lateral component that discriminates.
 
 **Surface normal at the terminal.** The orientation reference (`reference` in the
 pseudocode, built by `orientation_reference(sector_face, endpoint)` in prose
@@ -6067,10 +6153,75 @@ because
 regime 2 hands the perpendicular the mis-wound face's own normal, which already
 points to the wrong side — the flip that regime 3 reaches via a failed sign test,
 regime 2 reaches by construction. The two regimes agree on the *outcome* under
-inconsistent winding; they differ only in how the normal is obtained. Neither
-regime is pinned by an oracle measurement in this document at a
-shallow-direction-angle terminal; regime 2's boundary is stated from the rule,
-not from a fixture.
+inconsistent winding; they differ only in how the normal is obtained.
+
+Regime 2 also carries the whole weight of the skew resolution above, because
+**it is the only branch that can make the terminal's two lines skew at all** —
+regime 3's normal is perpendicular to both edge directions, so its two lines are
+always coplanar and always cross. Regime 2's normal comes from the sector *face*,
+which is not in general perpendicular to either direction, and that is what tips
+the lines out of a shared plane.
+
+Both the regime-2 *station* and the skew resolution are pinned by oracle
+measurement, on two arms of the same fixture family at `8°` / `offset = 0.1`:
+
+- the **station** — the sector-face normal puts the strip vert at `y = 1.52023`,
+  where the edge-cross normal would put it at `y = 1.71876` — is asserted on
+  [`Fixture::shallow_terminal_quad_pair_both_legs`](../../bmesh-compat-tests/src/fixtures.rs),
+  in the *running* arm
+  `bevel_edge_shallow_terminal_skew_meet_takes_the_first_line_oracle`. (The
+  single-leg [`Fixture::shallow_terminal_quad_pair`](../../bmesh-compat-tests/src/fixtures.rs)
+  carries the same station assertion, but inside the `#[ignore]`d cross-backend
+  arm, so it is not what keeps the number honest day to day.)
+- the **skew resolution** — one vert on its leg, the other exactly `offset` off
+  `E` — needs *both* sectors shallow and non-planar and so is only assertable on
+  the `_both_legs` variant.
+
+Regime 2's **upper boundary** is fixture-pinned too, from the ordinary side: the
+`10.5°` near-miss arm
+(`bevel_edge_ordinary_direction_angle_terminal_just_past_small_ang`) shows the
+same fixture one and a half degrees outside the band taking regime 3's edge-cross
+station `1.54503` rather than the sector-face normal's `1.39721`, which is what
+makes `SMALL_ANG = 10°` an exclusive bound by measurement rather than by
+assertion.
+
+> **Where the closest-points *midpoint* is genuinely the rule — and where it is
+> not.** There is **no single project-wide skew convention**. Each site designates
+> one of the two lines and takes the closest-approach point on it (or takes the
+> midpoint); this guide states which, **per site**, and an implementor should read
+> the site rather than generalise from a neighbour. The roll-up:
+>
+> - **The terminal leg meet (this section)** — the point on the **first** line,
+>   where "first" means the **disk predecessor** of the pair. *Oracle-pinned* (see
+>   the regimes discussion above).
+> - **§7.6.2's junction meet, when the face-drop step does not run** (the sector has
+>   no out-of-plane in-between edges, *or* either flanking offset is `0`) — the
+>   point on the **first** line. **Not oracle-pinned**: at a terminal that gate is
+>   always taken and *is* pinned, but the junction's own no-face-drop path has not
+>   been measured separately. Treat it as the guide's reading, not as a measurement.
+> - **§8.2.2.1's arc `mid`** (the foot on `E`) and **§8.5.5.5's pass-1
+>   parallel-offset proposals** (the "centreline seeds" pass; the foot on the
+>   bounding edge's line) — each takes
+>   the point on the line it names, and each names the **edge**'s line. **Not
+>   oracle-pinned as an instance of the terminal rule.** They are stated as
+>   *per-site* rules and nothing more: §7.5.1 defines "first" by **disk order**,
+>   which neither of those sites has any notion of, so "they just pass the edge in
+>   first" is an unverifiable claim about argument order and is not made here.
+> - **§7.6.2's junction meet, when the face-drop step *does* run** — the
+>   **midpoint**, but only as an explicitly *provisional* point that is then
+>   projected onto an in-sector face. It survives as the boundvert in exactly one
+>   circumstance: when **no** candidate face's projection lands in-wedge, the
+>   provisional midpoint stands as-is (see "The face-drop step").
+> - **§8.5.5.5's patch-interior lattice** — the **midpoint**, as the final answer,
+>   with no face-drop after it. Argued there from the geometry (two swept offset
+>   lines that are symmetric peers, neither an edge to stay anchored to), not from
+>   a code path.
+>
+> If you find a claim that an *offset-line meet* places a **final boundvert or
+> strip vert** at the closest-points midpoint anywhere else in this document, it is
+> a fossil of the retracted rule. (Statements that a *provisional* or *intermediate*
+> point is the midpoint — §7.6.2's pre-drop point, and the worked examples that
+> compute it — are correct and are not what this sweep is about.)
 
 **Why the per-sector form matters only under inconsistent winding.** On a
 consistently-wound mesh every incident face normal lies in the same hemisphere,
@@ -6095,19 +6246,110 @@ of [`Fixture::irregular_apex_junction`](../../bmesh-compat-tests/src/fixtures.rs
 
 #### 7.5.2 The zero-offset span clamp
 
-Because the leg carries offset 0, its offset line *is* the leg's own line. The
-two-line intersection can therefore land **past the leg's far endpoint** — e.g.
-when the beveled edge's offset line is nearly parallel to the leg, or when the
-offset is large relative to the leg length, or when the angle between `E` and the
-leg exceeds 180° (a reflex corner). That is geometrically wrong: a terminal strip
-vert must not be flung beyond the unbeveled edge it is meeting. After the
-intersection, **for whichever input carries offset 0**, test whether the meet lies
-outside that edge's span (the segment from the endpoint to the leg's other end);
-if it does, snap the meet to the **nearer endpoint of that leg**. (When both
-inputs carry nonzero offset this clamp is inert — but at a terminal exactly one
-input, the leg, is always zero-offset, so the clamp is always armed on the leg
-side.) This is the terminal analogue of the §7.6.2 **zero-offset overshoot
-guard** and is what keeps an oblique or short-leg terminal from blowing up.
+Because the leg carries offset 0, its offset line *is* the leg's own line, and the
+meet can run **past the leg's far endpoint** — e.g. when the beveled edge's offset
+line is nearly parallel to the leg, or when the offset is large relative to the leg
+length, or at a reflex corner. That is geometrically wrong: a terminal strip vert
+must not be flung beyond the unbeveled edge it is meeting.
+
+**The clamp is stated on a projection, not on containment.** "Does the meet lie
+outside the leg's span" is only a well-posed question for the strip vert that lands
+*on* the leg — and by §7.5.1 exactly one of the two does. The strip vert **after**
+`E` in disk order lands on `E`'s offset line, laterally `offset` away from the leg,
+and is never inside the leg's segment in the set-containment sense. The clamp
+parameter is therefore the **along-leg projection**:
+
+```rust
+// `leg` is whichever of the two inputs carries offset 0 (at a terminal, always
+// the leg; at a junction this clamp is inert unless a flanking offset is 0).
+// `meet` is the §7.5.1 result — on the leg's line or on `E`'s offset line,
+// whichever the first-line rule produced.
+let leg_vec = leg.other_end() - endpoint;          // NOT normalised: its length
+let leg_len_sq = dot(leg_vec, leg_vec);            // is the span being clamped to
+let s_leg = dot(meet - endpoint, leg_vec) / leg_len_sq;  // fraction of the leg
+
+if s_leg < 0.0 { return endpoint; }                // nearer end = the endpoint
+if s_leg > 1.0 { return leg.other_end(); }         // nearer end = the leg's far vert
+meet                                               // in span: keep the §7.5.1 meet
+```
+
+> **Notation.** The along-leg projection is written `s_leg` throughout, *not* `s`.
+> Elsewhere in this document `s` is the count of beveled edges meeting at a vertex
+> (§7.6.1, §8.2 — a terminal is `s == 1`) and, in §8.8.4, the flank-sine ratio.
+> The three are unrelated quantities.
+
+Three properties make this the right statement, and each matters to an
+implementor:
+
+1. **It is well defined for both strip verts**, because a projection needs no
+   containment. This is the whole reason the clamp is phrased this way rather than
+   as "is the meet inside the segment".
+2. **It is independent of which of the two closest-approach points the meet is.**
+   The segment joining the two closest points of a skew pair is perpendicular to
+   *both* line directions, so it is perpendicular to `leg_vec` in particular, and
+   the projection `s_leg` is therefore **identical** whether you measure the point
+   on the first line or the point on the second. An implementation may compute
+   `s_leg`
+   from the meet it already has, or from the along-leg parameter the
+   closest-approach solve returns for the leg's line, and it will get the same
+   number to floating-point noise. There is no third answer to worry about.
+3. **The snap discards the lateral component.** When `s_leg` leaves `[0, 1]` the result
+   is the leg's endpoint **itself**, a point *on* the leg — not the leg's endpoint
+   pushed sideways onto `E`'s offset line, and not the meet slid back along `E`'s
+   offset line. So the clamp can move the after-`E` strip vert **off** `E`'s offset
+   line entirely: the "lands exactly `offset` from `E`'s line" property of §7.5.1 is
+   a property of the *unclamped* meet only.
+
+**Oracle-measured, on `Fixture::shallow_terminal_quad_pair_both_legs(8.0)`** (both
+sectors shallow, both non-planar, both regime 2, leg length `0.99981`). Sweeping
+the offset moves both strip verts up their legs in lockstep, and the two sectors'
+projections agree to five decimals at every offset — property (2), observed:
+
+```text
+   offset   s_leg (both sectors)   after-E vert's distance from E's own line
+   0.05     0.26268            0.05000   = offset      (unclamped)
+   0.10     0.52534            0.10000   = offset      (unclamped)
+   0.15     0.78802            0.15000   = offset      (unclamped)
+   0.18     0.94562            0.18000   = offset      (unclamped)
+   0.1890   0.99290            0.18900   = offset      (unclamped)
+   0.1903   0.99974            0.19030   = offset      (unclamped — just inside)
+   0.1910   CLAMPED            0.13777   = the leg endpoint's own distance
+   0.30     CLAMPED            0.13777   ← both verts sit on their leg's far end
+```
+
+**Read the intermediate rows as a sweep, not as regression targets.** Only the
+`0.10` and `0.30` rows are pinned by a test; the rest were sampled ad hoc and are
+quoted to measurement noise (the `s_leg` column is collinear only to about `1e-5`,
+which is f32 slop in the closest-approach solve, not a real departure from
+linearity). Reproduce the *shape* and the flip point, not the last digit of an
+intermediate row.
+
+The flip happens where `s_leg` crosses `1`, i.e. at `offset ≈ 0.19035` on this
+fixture (`1 / 5.2534`), and `s_leg` is linear in the offset
+(`s_leg ≈ 5.2534 · offset` here). Past the
+flip **both** strip verts sit exactly on their own leg's far vertex, coincident
+with it — including the after-`E` one, whose distance from `E`'s line drops from
+`0.19` to the leg endpoint's own `0.13777`. That is property (3) in a number: the
+clamped after-`E` vert is emphatically *not* on `E`'s offset line any more. The
+`s_leg > 1` branch is pinned by
+`bevel_edge_shallow_terminal_span_clamp_snaps_both_verts_onto_their_legs`; the
+`s_leg < 0` branch is the same rule read the other way and is exercised — as a
+topological outcome rather than as a coordinate sweep — by the mis-wound collapse
+of §7.8.2, which is exactly an `s_leg < 0` snap to the endpoint.
+
+The clamp is **per sector**: each strip vert is tested against *its own* adjacent
+leg, and one may clamp while the other does not (the single-leg
+`Fixture::shallow_terminal_quad_pair` at `3°` clamps only its shallow sector). When
+both inputs carry nonzero offset the clamp is inert — but at a terminal exactly one
+input, the leg, is always zero-offset, so it is always armed on the leg side. This
+is the terminal analogue of the §7.6.2 **zero-offset overshoot guard** and is what
+keeps an oblique or short-leg terminal from blowing up.
+
+> **Vacuity warning for anyone writing a regime test.** Once the clamp fires, the
+> regime-2 and regime-3 normals both land past the span and snap to the *same* leg
+> endpoint, so a clamped fixture cannot discriminate which normal — or which skew
+> rule — was used. Keep discrimination arms strictly inside the span (`s_leg < 1`); at
+> `8°` that means `offset < 0.19`.
 
 #### 7.5.3 `loop_slide`, `PERCENT`, and `ABSOLUTE` at a terminal
 
@@ -6115,8 +6357,10 @@ The terminal leg meet is an **offset-line meet**, so the per-mode behaviours tra
 §7.6.2 / §8.8 rather than §7.3's "rescale the perpendicular slide":
 
 - **`loop_slide`** does **not** change the terminal strip verts' *placement recipe*
-  — the §7.5.1 leg meet anchors them to the legs (on the leg line at a planar
-  terminal, on the §7.5.1 skew-midpoint at a non-planar one) in **both** flag
+  — the §7.5.1 leg meet places each of them against its adjacent leg (on the leg's
+  line at a planar terminal; at a non-planar one, on the leg's line for the strip
+  vert *before* `E` and on `E`'s offset line for the one *after* it, per §7.5.1's
+  first-line rule) in **both** flag
   states. This is the unconditional **case B** of the firing condition (§8.8.2.2):
   a terminal has only one beveled edge, so there is no two-strip meet-point for the
   flag to toggle between. The *recipe* is flag-independent — but the *position* it
@@ -6129,7 +6373,7 @@ The terminal leg meet is an **offset-line meet**, so the per-mode behaviours tra
   Only when the firing junction is **symmetric** (ratio `1`, width pass a no-op), or
   the beveled edge runs to no firing junction at all, do the terminal strip verts
   stay genuinely identical between on and off. **Caution for a unified
-  implementation:** do **not** decide a terminal strip vert's on-leg landing by
+  implementation:** do **not** decide a terminal strip vert's placement by
   asking the case-(A) junction question ("`loop_slide` on *and* flanked by two
   beveled edges *and* exactly one silhouette leg?"). That question answers *no* at a
   terminal (one beveled edge, not two) and would drop the strip vert back onto the
@@ -6452,9 +6696,12 @@ cases**:
    one.
    §7.5.1's "Three regimes" states the same dispatch for the terminal leg meet and
    is the fuller treatment; the ordering there — near-degenerate, then shallow,
-   then ordinary — applies verbatim here. As there, this exception is **not pinned
-   by any oracle measurement in this document**: its boundary is stated from the
-   rule, not read off a fixture.
+   then ordinary — applies verbatim here. **Unlike** there, though, this exception
+   is **not pinned by any oracle measurement in this document**: §7.5.1's
+   *terminal* form is fixture-pinned on both sides of the band (the `8°` regime-2
+   station, and the `10.5°` near-miss that makes `SMALL_ANG` an exclusive bound),
+   but the **junction's** shallow branch has not been measured separately. Its
+   boundary here is stated from the rule, not read off a fixture.
 
 2. **In-between edges, but all of them in-plane (the out-of-plane count is
    zero).** Because every in-between face is coplanar with its neighbours, the
@@ -6510,15 +6757,33 @@ each with a defined result:
 - **Skew (the lines do not meet, only come closest).** This is the normal
   outcome of the non-planar sector above: the two offset lines live in two
   non-coplanar sector corners and pass each other without crossing. The line-line
-  routine returns the **two closest points**, one on each line. Take their
-  **midpoint** as the provisional meet, then run the **face-drop** step below.
+  routine returns the **two closest points**, one on each line, and *which* of
+  them is consumed depends on whether the face-drop step below runs:
+
+  - **Face-drop runs** (the sector has **out-of-plane in-between edges** *and* both
+    flanking offsets are `> 0` — the case this subsection's non-planar sectors are
+    about): take the **midpoint** of the two closest points as a *provisional*
+    meet, then project it onto an in-sector face per "The face-drop step" below.
+    The midpoint is scaffolding, and it survives as the boundvert only in the
+    face-drop's own fall-through case — when no candidate face's projection lands
+    in-wedge, in which case the provisional midpoint stands.
+  - **Face-drop does not run** (no out-of-plane in-between edges, or either
+    flanking offset is `0` — the latter being always the case at a terminal,
+    §7.5.1): take the closest-approach
+    point on the **first** line, the one built from the edge taken *into* `v`.
+    No midpoint, no projection.
+
+  Getting this split wrong is invisible on every sector where the two lines happen
+  to be coplanar (they then have a single crossing and all readings agree), and
+  shows up only on a genuinely skew pair.
 
 ##### The face-drop step (non-planar sectors only)
 
 A provisional midpoint between two skew offset lines floats in space, not on the
-surface. When the sector has out-of-plane in-between edges and both flanking
-offsets are positive, the meet is **dropped onto a face that actually lies inside
-the sector**:
+surface. When the sector has **out-of-plane in-between edges** *and* both flanking
+offsets are `> 0` — the same gate, phrased identically, as the "Face-drop runs"
+bullet above — the meet is **dropped onto a face that actually lies inside the
+sector**:
 
 - Walk the sector's edges **in disk order starting from the first flanking
   beveled edge `g_k` itself** and advancing edge by edge up to (but not
@@ -7619,18 +7884,44 @@ instead of into its own.
 > angle with a sector face — **no sign test runs at all**: the sector face's
 > normal *is* the plane normal, and on a mis-wound flank that normal already
 > points to the wrong side. The push therefore lands in the same wrong half-plane
-> by construction rather than by a failed test, and everything downstream in this
-> subsection (the backwards meet, the armed span clamp, the snap to `a`) follows
-> unchanged. Wherever this subsection says "the sign test flips", read "regime 3
-> flips via the sign test; regime 2 arrives flipped".
+> by construction rather than by a failed test. Wherever this subsection says "the
+> sign test flips", read "regime 3 flips via the sign test; regime 2 arrives
+> flipped".
+>
+> **What does *not* carry over verbatim is where the meet lands.** Regime 2 is the
+> only branch that makes the terminal's two lines genuinely skew (§7.5.1), and the
+> `fR` sector is precisely the one whose leg `q` is the disk **successor**, so `E`
+> is the first line there and the meet lands on **`E`'s offset line**, not on
+> `q`'s line extended. The collapse still happens, and for the same reason, but the
+> reason has to be read off the **projection** rather than off containment — see
+> the re-derivation immediately below, which is written to cover both regimes.
 
-The meet with the leg is still computed, and it still lands on the leg's line —
-but on the leg's line **extended backwards past the endpoint**, because the leg
-runs away from the edge on the near side and the offset line now crosses that
-line on the far side of the endpoint. The leg carries offset 0, so the §7.5.2
-span clamp is armed on exactly that input: the meet is required to lie within
-the leg's own segment, it does not, and it is snapped to the **nearer end of the
-leg** — which is the endpoint itself.
+The meet with the leg is still computed, and it lands **behind the endpoint** —
+on the far side of `a` from the leg — because the leg runs away from the edge on
+the near side while the flipped offset line has been pushed to the other side
+entirely. Stated in the terms §7.5.2 actually clamps in: the meet's **along-leg
+projection `s_leg` comes out negative**. The leg carries offset 0, so the §7.5.2
+clamp is armed on exactly that input, `s_leg < 0` fails the span test, and the meet is
+snapped to the **nearer end of the leg** — which is the endpoint `a` itself.
+
+**This argument is regime-independent, and deliberately so.** It does not depend on
+the meet lying on the leg's line, which is true only where the leg is `E`'s disk
+**predecessor**:
+
+- In the `fL` sector the leg `p` *is* the predecessor, so it is the first line and
+  the meet does land on `p`'s own line — the familiar reading, and the one Panel A
+  draws.
+- In the `fR` sector the leg `q` is the **successor**, so `E` is the first line and
+  the meet lands on `E`'s offset line, laterally `offset` away from `q`'s line. It
+  is *not* "on `q`'s line extended backwards". Under regime 3 the two lines are
+  coplanar and the distinction is invisible (the meet is the crossing either way);
+  under regime 2 it is real.
+
+In **both** cases the clamped quantity is the same projection `s_leg = dot(meet − a,
+q_vec) / |q_vec|²`, which is negative whenever the flipped push has thrown the meet
+behind `a`, and which §7.5.2 shows is the same number whichever of the two
+closest-approach points you measure it from. So the collapse follows for regime 2
+and regime 3 alike, and the panels below can be read as planar schematics of both.
 
 The two panels below draw **one sector at a time**, because the sign reference is
 per sector and the two sectors of a mis-wound edge behave differently. The
@@ -7646,13 +7937,16 @@ Legend
   ┊        E's offset line for the sector under discussion — E's line
            translated sideways by `offset`, in the direction the sector's
            sign test chose
-  ●        a strip vert: the meet, landing INSIDE the leg's own segment
-  ✗        the meet, landing OUTSIDE the leg's own segment
+  ●        a strip vert: the meet, whose along-leg projection lands INSIDE
+           the leg's own span (0 ≤ s_leg ≤ 1)
+  ✗        the meet, whose along-leg projection lands OUTSIDE it (here
+           s_leg < 0)
   aL       the name of Panel A's meet point — the strip vert the fL sector
            mints at endpoint `a`; it labels the `●` on the line above, which
            sits one column to the right of the label's own first character
   ✔        marks the in-span verdict: the span clamp of §7.5.2 tested this
-           meet against the zero-offset leg's segment and did NOT fire
+           meet's along-leg projection against the zero-offset leg's span
+           and did NOT fire
   ▶        (Panel B only) the span clamp firing: the arrow runs from the
            out-of-span meet to the vertex it is snapped to
 ```
@@ -7667,8 +7961,17 @@ Panel A — the fL sector (agreeing flank; identical in the consistent case)
          ┊       b
 
   E's offset line (┊) is pushed LEFT, into fL's own half-plane.
-  It meets p's line at aL, which lies ON the p—a segment: in span. ✔
+  p is the disk PREDECESSOR here, so p is the first line and the meet aL
+  lands on p's own line — at 0 < s_leg < 1, in span. ✔
   No clamp fires.  This is the ordinary §7.5.1 terminal meet.
+
+  (Same regime-2 caveat as Panel B, mirrored.  This 2-D panel draws aL at
+  the CROSSING of p's line with E's offset line (┊), which is exact only
+  where the two are coplanar — regime 3, or any planar terminal.  Under
+  regime 2 the lines are skew: aL is still exactly on p's line — that is
+  what the first-line rule guarantees, and it is the part this panel is
+  making — but it sits laterally off ┊ by an `offset`-scale amount, so do
+  not read the drawn ┊-intersection as its position.)
 ```
 
 ```
@@ -7690,14 +7993,21 @@ Panel B — the fR sector when fR is MIS-WOUND
   half-plane — instead of right into fR's.
 
   q's line still runs through a; the diagonal below a is that same line
-  EXTENDED BACKWARDS past the endpoint.  The offset line crosses it there,
-  at ✗ — on q's line, but on the far side of a from q, so OUTSIDE the q—a
-  segment.  q carries offset 0, so the §7.5.2 span clamp is armed:
+  EXTENDED BACKWARDS past the endpoint.  The meet ✗ sits down there, BEHIND
+  a — its along-leg projection onto q is NEGATIVE.  (This 2-D panel draws ✗
+  at the crossing of the two lines, which is exact under regime 3 and under
+  any coplanar terminal.  Under regime 2 the lines are skew and ✗ is instead
+  the closest-approach point on E'S OFFSET LINE — q is the disk successor
+  here, so E is the first line — laterally `offset` off the diagonal.  The
+  projection onto q, and therefore the verdict below, is identical either
+  way; §7.5.2 property (2).)  q carries offset 0, so the clamp is armed:
 
          ✗ ────▶ a
 
   snap to the nearer end of q's span, which is a itself.  The fR strip
-  vert is minted at a's coordinates.
+  vert is minted at a's coordinates — bodily on a, lateral component
+  discarded (§7.5.2 property (3)), which is why the collapse is exact and
+  not merely "near a".
 ```
 
 In the consistently-wound case Panel B is the mirror of Panel A: the offset line
@@ -8274,8 +8584,9 @@ vertex `v` and visiting its `s` beveled edges in order, there is exactly one
 `g_k → g_(k+1)`, giving a cycle of `s` boundverts `B_0, …, B_(s-1)`. Each `B_k`
 is placed at the **pairwise meet-point** of the two flanking strips' offset
 lines — the 2-line intersection of §7.6.2 (a local solve over just that sector's
-two beveled edges; skew lines resolve to their closest-points midpoint dropped
-onto an in-sector face, never a global fit over all incident faces).
+two beveled edges; skew lines resolve per §7.6.2 — to their closest-points midpoint
+dropped onto an in-sector face *when* the face-drop step runs, otherwise to the
+point on the first line — never a global fit over all incident faces).
 
 For `segments ≥ 2`, **none of that changes**:
 
@@ -9212,12 +9523,27 @@ describes, because it has two profiles to reconcile instead of one. That case is
 **The boundvert ring at a terminal (the single-beveled-edge builder).** Number
 the disk so `E` is the beveled edge and walk the disk from `E`:
 
-- **First boundvert** — the meet of `E`'s preceding leg and `E` (the §7.6.2 solve
-  against the face between them, which for a single arriving edge degenerates to a
-  planar offset-in-plane, §7.5). This boundvert **owns `E`'s profile chain**
-  (it is the chain's `start`).
-- **Second boundvert** — the meet of `E` and `E`'s following leg. This is the
-  chain's `end`.
+- **First boundvert** — the meet of `E`'s preceding leg and `E`, placed by the
+  **terminal leg meet of §7.5.1** (`terminal_strip_vert`, called with
+  `first = leg_prev`, the disk **predecessor**). This is *not* §7.6.2's junction
+  solve and does *not* use §7.6.2's perpendicular recipe: the two offset lines are
+  built from the **local normal the three-regime dispatch selects** (§7.5.1,
+  "Three regimes") — an edge-cross normal in the ordinary regime, the sector
+  face's own normal in the shallow regime — and the meet is the closest-approach
+  point on the **first** line, here `leg_prev`'s own line (which, carrying
+  offset 0, is the leg itself). Nothing about a single arriving edge makes this
+  planar: at a **regime-2** terminal the two lines are genuinely skew, and there
+  is no plane containing the leg for a "planar offset-in-plane" to happen in.
+  This boundvert **owns `E`'s profile chain** (it is the chain's `start`).
+- **Second boundvert** — the meet of `E` and `E`'s following leg, the *same*
+  §7.5.1 solve at the next disk position, so here `first = E` and the meet lands
+  on **`E`'s offset line**, laterally `offset` off `leg_next` — not on
+  `leg_next`'s line. The terminal ring is asymmetric by construction; see
+  §7.5.1's "Which line is 'first'" for the measurement that pins it. Only when
+  the two lines happen to be coplanar (a planar terminal, or any regime-3 sector)
+  do the two readings coincide. This is the chain's `end`.
+- Both flanking boundverts are then subject to the **zero-offset span clamp** of
+  §7.5.2, which can snap either of them bodily onto its leg's far endpoint.
 - **One on-edge vert per *additional* leg** — for each unbeveled leg that is **not
   adjacent to `E`** (i.e. legs strictly between the two `E`-flanking legs in disk
   order), one vert slid along that leg from the terminal vertex (§7.5). This is an
@@ -9754,10 +10080,23 @@ oracle constant, which would not generalise to other fixtures or offsets:
 
 | fan vert | position | recipe |
 |---|---|---|
-| `start` (rim-neighbour-`+` flank) | `(0.866369, +0.231455, 0)` | §7.5.1 leg-meet **meet-point** slide of `≈0.2673` from `P` along the `+` rim leg — the §7.5.1 line–line offset meet (the unbeveled `+` rim leg at offset 0 against `E`'s offset line, resolved as the closest-approach midpoint), **not** a plane–plane intersection; *longer* than the plain `0.25` offset because `E` climbs out of the rim plane at the terminal. Lands on the rim-leg line at `z = 0` |
+| `start` (rim-neighbour-`+` flank) | `(0.866369, +0.231455, 0)` | §7.5.1 leg-meet **meet-point** slide of `≈0.2673` from `P` along the `+` rim leg — the §7.5.1 line–line offset meet of the unbeveled `+` rim leg at offset 0 against `E`'s offset line — which here is a genuine **crossing**, not a skew pair, so it is *not* the midpoint of any closest pair and the §7.5.1 first/second designation is moot (see the regime-3 note below and §7.5.1 "Skew resolution") — **not** a plane–plane intersection; *longer* than the plain `0.25` offset because `E` climbs out of the rim plane at the terminal. Lands on the rim-leg line at `z = 0` |
 | `peak` (interior rung 1) | `(0.921721, 0, 0)` | the §8.2.2.1 45° cell sample of the **leg-meet** flanks (via the `+z` `v_term`-snapped plane, `mid = (0.933184, 0, 0.066816)`), projected to `z = 0` — reproduces `0.92172077` to full `f32`, identical to the terminal-fan sample the `ADJ` path computes; **derive it, do not hardcode**. Bulges `+x` past the flank chord (`x = 0.866369`) by `0.055352`, flat at `z = 0`; sits `0.078279` in from `P`. **Not** a fresh oracle constant: the earlier `≈0.9268` figure is the *same* §8.2.2.1 45° cell sample taken on the retracted plain-`0.25` flanks `(0.875, ±0.216506)` — it evaluates to `0.9267767`, off by `≈5.1e-3`; it is a fossil of the retracted flank error, not a property of any simplified recipe |
-| `end` (rim-neighbour-`−` flank) | `(0.866369, −0.231455, 0)` | mirror of `start` on the `−` rim leg |
+| `end` (rim-neighbour-`−` flank) | `(0.866369, −0.231455, 0)` | mirror of `start` on the `−` rim leg — **and the mirror is legitimate here only because this terminal is regime 3**; see the note below |
 | `leg` (non-adjacent leg vert) | `(0.823223, 0, −0.176777)` | `P + 0.25 ·` unit(bottom-apex spoke); exact plain-offset slide, `z < 0` |
+
+**Why `end` may be stated as a mirror of `start`, when §7.5.1's rule is
+asymmetric.** §7.5.1's first-line rule makes a terminal's two strip verts land on
+*different* lines in general — one on its leg, one on `E`'s offset line — and only
+one of the two rim legs here can be `E`'s disk predecessor, so a blanket "mirror"
+would be wrong at a regime-2 terminal. It is right at *this* terminal because this
+terminal is **regime 3**: `E` (the spoke to the top apex, taken into `P`) and each
+rim leg (taken out of `P`) enclose a direction angle of about `110.7°`, far past
+`SMALL_ANG = 10°`, so the local normal is the sign-fixed edge-cross product, both
+offset lines stay **coplanar**, and the pair genuinely *crosses*. When the lines
+cross, the two closest-approach points coincide and the first/second designation is
+invisible — which is exactly why both flanks land on their own rim legs at `z = 0`,
+and why the mirror holds. Do not carry the mirror over to a shallow terminal.
 
 (A note on the table's history, because these numbers have flip-flopped: an
 intermediate revision "corrected" the flanks to `(0.875, ±0.216506, 0)` (a plain
@@ -12988,6 +13327,17 @@ intersection pattern of **parallel offset lines**. Its shape:
                      parallel -> interpolate (i,0,k) toward CL_{i-1}[k] by j/h
 ```
 
+> **The `midpoint` above is deliberate, and is one of only two sites that use it.**
+> The other skew meets in this document each designate one of the two lines and
+> take the closest-approach point on it — at the terminal leg meet that is the
+> **first** line, the disk predecessor (§7.5.1, "Skew resolution"). This lattice is
+> a genuine exception, argued from the geometry rather than from any code path:
+> the two swept offset lines are symmetric peers — neither is an edge the vert has
+> to stay anchored to — so the midpoint is the final answer here, with no
+> face-drop after it. The other exception is §7.6.2's junction meet when the
+> face-drop step runs, and there the midpoint is only provisional. Do **not**
+> generalise this site's rule back to the offset-line meets of §7.5.1 / §7.6.2.
+
 So sector `i`'s patch is the **quad spanned by `B_i`, `C_i`, `v`, `C_{i−1}`**: two of
 its sides are the straight rows above, the far two are the ends of the two
 centrelines, and its interior is a lattice of line meets. Both centrelines terminate
@@ -13100,8 +13450,13 @@ or an arc never gets a sharp evaluation):
 
    Each candidate is the point **on the bounding edge's own line** — when the two
    lines are skew, take the foot on the edge line, not the midpoint of the closest
-   pair. If a pair is parallel and does not meet at all, that candidate is simply not
-   proposed (the other one still is).
+   pair. (This is stated as a **per-site** rule, and this site names the bounding
+   **edge**'s line. It is *not* claimed here to be an instance of §7.5.1's
+   first-line rule: §7.5.1 defines "first" by **disk order**, which this site has no
+   notion of, and only the terminal has been oracle-measured. §8.2.2.1's arc `mid`
+   likewise names `E`'s line, on its own authority.) If a pair
+   is parallel and does not meet at all, that candidate is simply not proposed (the
+   other one still is).
 4. **Anything else** — a straight or reflex boundvert, or one that does not have two
    bounding edges. It proposes nothing; its centrelines are left to pass 2.
 
@@ -14347,17 +14702,22 @@ Each strip vert is the offset-line meet
 of `E` (carrying the bevel offset) against its adjacent leg taken at **offset 0**.
 Because the leg has zero offset its offset line passes through `v` and *is* the
 leg's own line, so the leg-relative landing depends on whether the terminal is
-planar:
+planar and on **which of the two lines is the `first` one** (§7.5.1, "Skew
+resolution"):
 
 - **Planar terminal** — leg line and `E`'s offset line are coplanar and cross, so
-  the meet lands **exactly on the leg's line** (the symmetric cube terminal of §7.4).
-- **Non-planar terminal** — the two lines are **skew** (§7.5.1), so the meet is the
-  **midpoint of their two closest-approach points**: anchored to the leg by the
-  along-leg span clamp (§7.5.2) but sitting **off the leg line by half the
-  closest-approach gap** (no perpendicular projection is applied).
+  the meet lands **exactly on the leg's line** for both strip verts (the symmetric
+  cube terminal of §7.4). The first/second distinction is invisible here.
+- **Non-planar terminal** — the two lines are **skew** (§7.5.1), and the meet is
+  the closest-approach point **on the first line**, then held in range by the
+  along-leg span clamp (§7.5.2). Because `first` is the disk *predecessor*, the two
+  strip verts land on different lines: the one before `E` rides **its leg's line**,
+  the one after `E` rides **`E`'s offset line** (exactly `offset` off `E`). It is
+  **not** the midpoint of the closest pair — that was a retracted rule, refuted on
+  `Fixture::shallow_terminal_quad_pair_both_legs`; see §7.5.1.
 
-The load-bearing property is **not** an "always on the leg line" guarantee — a
-correct non-planar terminal is itself off the leg line — but that the placement
+The load-bearing property is **not** an "always on the leg line" guarantee — one of
+the two verts at a correct non-planar terminal is off the leg line — but that the placement
 *recipe* is `loop_slide`-**independent**: the same §7.5.1 construction runs with the
 flag on or off, with no silhouette/in-plane selection and no "exactly one leg"
 count. Each strip vert pairs with its **single immediately-adjacent** leg,
@@ -14729,8 +15089,28 @@ cross-backend dump, the failure modes have **distinct** signatures:
   modes by **magnitude and recipe**: a small on ≠ off shift that tracks the
   reconciled offset, same §7.5.1 recipe both sides, is *correct*; on == off where
   the oracle ripples is the missing-ripple bug; a gross relocation that swaps the
-  construction is the routing bug. Leg-relative position is uninformative for any of
-  them — a non-planar terminal is off the leg line in both states regardless.
+  construction is the routing bug.
+
+**Leg-relative position *is* diagnostic — but asymmetrically.** An earlier reading
+of this section called it uninformative, on the premise that a non-planar terminal
+is off the leg line in both flag states. §7.5.1's corrected first-line rule
+retracts that: the strip vert **before** `E` in disk order lands *exactly* on its
+leg's line (the oracle pin asserts it to `< 1e-4`), in both states, because that
+leg is the first line. So:
+
+- **Before-`E` strip vert off its leg's line, by more than clamp-scale noise** —
+  a genuine defect, in *either* flag state. It rules out the small width-pass
+  ripple as an explanation, since the ripple moves the vert *along* the leg (it
+  changes the offset fed to the meet, not the line the meet lands on). Suspect the
+  skew resolution (midpoint instead of first-line) or a §7.5.2 clamp that snapped
+  laterally instead of onto the leg endpoint.
+- **After-`E` strip vert** — off its leg's line is *expected*, not a signal; it
+  rides `E`'s offset line. What is diagnostic there is its distance from **`E`'s
+  own line**, which must equal the reconciled offset exactly while unclamped, and
+  must equal the leg endpoint's own distance once §7.5.2 fires.
+
+What remains uninformative is comparing the two verts to *each other* for symmetry:
+a correct non-planar terminal is asymmetric by construction (§7.5.1).
 
 ##### 8.8.6 Dependency summary
 
