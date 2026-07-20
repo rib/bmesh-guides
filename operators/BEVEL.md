@@ -5486,7 +5486,9 @@ one zero-offset edge**:
 // Build an offset line for each edge and intersect them. Because one offset is 0,
 // that edge's offset line passes through the endpoint itself — it IS the leg's own
 // line — so the meet is where the beveled edge's offset line crosses the leg.
-fn terminal_strip_vert(endpoint: Vec3,
+fn terminal_strip_vert(endpoint_vert: Vertex,       // the terminal vertex itself
+                       endpoint: Vec3,             // == endpoint_vert.position()
+                       sector_face: Option<Face>,  // the face filling the sector
                        first: Edge,  first_off: f32,
                        second: Edge, second_off: f32) -> Vec3 {
     // `first_dir` points INTO the endpoint along `first`;
@@ -5494,16 +5496,50 @@ fn terminal_strip_vert(endpoint: Vec3,
     let first_dir  = endpoint - first.other_end();
     let second_dir = second.other_end() - endpoint;
 
+    // The orientation reference is PER SECTOR: the sector face's own normal, with
+    // the endpoint's vertex normal used ONLY when the sector has no face at all.
+    // It is not a per-vertex quantity and not an average — see the "surface normal
+    // at the terminal" paragraph below and §7.8.2.
+    let reference = match sector_face {
+        Some(f) => f.normal(),
+        None    => endpoint_vert.normal(),
+    };
+
+    // The DIRECTION angle (see "Three regimes" below): the angle between the two
+    // directions as bound above — one taken in, one taken out — so a SMALL value
+    // means the two edges run nearly straight through the endpoint, and a value
+    // near 180° means they double back on each other. This is NOT the wedge
+    // ("opening") angle of §7.6.2's `t / sin(θ/2)` identity, which is its
+    // supplement.
+    let direction_angle = angle_between(first_dir, second_dir);
+
+    // Regime 1 (near-degenerate): within EPS_ANG = 2° of 0 or of 180°. Neither
+    // offset line is well defined, so hand off to §7.6.2's near-collinear
+    // (perpendicular push) / doubled-back (slide along the common line)
+    // placements. This guard is what keeps the two branches below reachable only
+    // on the bands they actually describe — without it, `< SMALL_ANG` would
+    // swallow the whole near-collinear band into regime 2.
+    if direction_angle < EPS_ANG || direction_angle > PI - EPS_ANG {
+        return degenerate_terminal_placement(endpoint, first, first_off,
+                                             second, second_off, reference);
+    }
+
     // The perpendicular ("sideways") direction is built from a LOCAL normal — the
     // cross product of the two edge directions — oriented to the surface's outward
     // side, NOT from either adjacent face's own plane normal. At a non-planar
-    // terminal these differ, and that difference is the whole bug §7.3 hit. The
-    // outward orientation reference, `surface_normal_at(endpoint)`, is pinned in
-    // §7.5.1's "surface normal at the terminal" paragraph below.
-    let mut local_normal = cross(second_dir, first_dir).normalize();
-    if dot(local_normal, surface_normal_at(endpoint)) < 0.0 {
-        local_normal = -local_normal;          // face the outward side
-    }
+    // terminal these differ, and that difference is the whole bug §7.3 hit.
+    //
+    // EXCEPT on the shallow branch (regime 2): when a sector face exists AND the
+    // direction angle is under SMALL_ANG (10°), the edge-cross product is
+    // numerically near-degenerate and can come out almost square to the surface,
+    // so the sector face's normal is used DIRECTLY as the plane normal instead of
+    // merely fixing the sign. See "Three regimes" below.
+    let local_normal = if sector_face.is_some() && direction_angle < SMALL_ANG {
+        reference                              // regime 2: used directly, no sign test
+    } else {
+        let n = cross(second_dir, first_dir).normalize();   // regime 3
+        if dot(n, reference) < 0.0 { -n } else { n }   // face the outward side
+    };
 
     let first_perp  = cross(first_dir,  local_normal).normalize(); // square to `first`
     let second_perp = cross(second_dir, local_normal).normalize(); // square to `second`
@@ -5539,15 +5575,101 @@ at `offset ≈ 0.3`). When the two lines happen to be coplanar and *do* cross
 (a planar terminal), the closest-approach points coincide and their midpoint is
 exactly the crossing, so this resolution degrades gracefully to the planar case.
 
-**Surface normal at the terminal.** `surface_normal_at(endpoint)` is the outward
-reference used only to fix the *sign* of `local_normal` (the edge-cross product is
-sign-ambiguous; the surface normal picks the outward branch). Compute it the same
-way §7.6.2's parallel case does: **average the unit normals of the faces incident
-to the endpoint** (here, all faces around the disk), and **fall back to the vertex
-normal** if that average is degenerate (near-zero length). Because it only sets a
-sign, any reference within the outward hemisphere gives the same result; pinning
-it to the incident-face-normal average (vertex-normal fallback) makes the flip
-reproducible across implementations.
+**Surface normal at the terminal.** The orientation reference (`reference` in the
+pseudocode, built by `orientation_reference(sector_face, endpoint)` in prose
+terms) is what fixes the *sign* of `local_normal` on the ordinary path — the
+edge-cross product is sign-ambiguous, and the reference picks the outward branch.
+It is a **per-sector** quantity, not a per-vertex one: it is **the sector face's
+own normal** — the normal of the single face filling the sector between the two
+edges being met — and it falls back to the **endpoint's vertex normal** only when
+that sector has no face at all. Nothing is averaged on this path. Do not code it
+as "the vertex normal", and do not hoist it out of the per-sector loop: on a
+mis-wound flank the two readings disagree, and that disagreement is the whole of
+§7.8.
+
+> **Do not confuse this with the near-parallel fallback.** §7.6.2's parallel
+> branch (the two edges within `EPS_ANG` of collinear, so there is no
+> well-defined meet plane) *does* average: it takes the mean of the unit normals
+> of the sector faces spanned between the two edges and falls back to the vertex
+> normal only when that span contains no face. That averaging form belongs to the
+> near-degenerate branch alone. The ordinary terminal leg meet documented here
+> uses the single sector face's normal with a **direct vertex-normal fallback**,
+> which is reachable in the wire-terminal territory of §7.2.1 / §8.3.0.4 where a
+> sector genuinely has no face. Implementations that reuse the averaging recipe
+> on the ordinary path will still agree on every consistently-wound mesh — the
+> two readings pick the same hemisphere there — and will diverge exactly on the
+> meshes of §7.8.
+
+**Three regimes, selected by the direction angle.** The sector face's normal
+enters the construction in *two different roles*, and which role it plays is
+decided by the **direction angle** — the angle between the two edge directions
+*as the pseudocode binds them*: the first taken **into** the endpoint, the second
+taken **out** of it. Under that convention a **small** direction angle means the
+two edges run nearly **straight through** the endpoint (they are near-collinear
+and point opposite ways out of it), and a direction angle near `180°` means they
+**double back** on each other (they point nearly the same way out of it, enclosing
+a near-zero-area sliver).
+
+> **"Direction angle" is not the "opening angle".** §7.6.2 uses *opening angle*
+> for the **wedge** the two edges enclose at the vertex — the `θ` of the
+> `t / sin(θ/2)` bisector identity (§7.6.2, "Intersecting the two offset lines").
+> The two are supplements: `θ_wedge = 180° − θ_direction`. Every threshold in
+> this section and in §7.6.2's shallow-opening exception is stated on the
+> **direction** angle. Reading them as wedge angles inverts the dispatch — it
+> would fire the shallow branch on a razor-pinched corner instead of a
+> near-straight one.
+
+Test the direction angle first and dispatch, in this order:
+
+1. **Near-degenerate (direction angle within `EPS_ANG = 2°` of `0` or of
+   `180°`).** No
+   meet plane is well defined, so neither offset line is built: the near-collinear
+   (small-direction-angle) case pushes straight out perpendicular to both edges by
+   `offset / cos(θ_direction/2)`, and the doubled-back
+   (direction angle near `180°`) case slides along the common line. This is the
+   branch §7.6.2's "Parallel and anti-parallel special cases" describes and the
+   box above warns about; it is the only branch that ever averages incident face
+   normals, and it does so only when the sector has no single face to consult.
+2. **Shallow (direction angle at least `2°` but under `SMALL_ANG = 10°`, *and* the
+   sector has a face — i.e. the two edges are still nearly straight through the
+   endpoint, just outside the degenerate band).** The two edge directions are
+   close enough that their
+   cross product is numerically fragile — small perturbations swing it wildly,
+   and it can end up nearly square to the surface, which produces a visibly
+   wrong perpendicular. So the sector face's normal is used **directly** as the
+   plane normal for *both* offset lines. It is not sign-fixing an edge-cross
+   product here; it *is* the normal. No sign test runs, because there is nothing
+   ambiguous left to orient. When the sector has **no** face this regime is
+   unreachable and the angle falls through to regime 3.
+3. **Ordinary (direction angle at least `10°` and at most `180° − 2°`, or any
+   direction angle in the non-degenerate band with no
+   sector face).** The full construction of the pseudocode above: local normal =
+   cross product of the two edge directions, **sign-fixed** against the
+   orientation reference. This is the regime §7.5.1's argument and all of §7.8
+   are about.
+
+Regime 2 is easy to miss because it is invisible on the fixtures that motivate
+this section — a terminal's leg and beveled edge typically turn well past `10°`
+away from straight-through. It matters for near-collinear legs (a chain of
+nearly-straight edges, a
+high-segment-count circular profile) and it matters for §7.8 in one specific way:
+**a mis-wound flank whose direction angle is under `10°` still collapses**,
+because
+regime 2 hands the perpendicular the mis-wound face's own normal, which already
+points to the wrong side — the flip that regime 3 reaches via a failed sign test,
+regime 2 reaches by construction. The two regimes agree on the *outcome* under
+inconsistent winding; they differ only in how the normal is obtained. Neither
+regime is pinned by an oracle measurement in this document at a
+shallow-direction-angle terminal; regime 2's boundary is stated from the rule,
+not from a fixture.
+
+**Why the per-sector form matters only under inconsistent winding.** On a
+consistently-wound mesh every incident face normal lies in the same hemisphere,
+so the sector normal, any other incident face's normal, and their average all
+pick the same branch, and the choice is unobservable. They part company exactly
+when the two flank faces are wound *inconsistently* across the beveled edge, and
+that parting is the whole mechanism behind the one-sided strip of **§7.8**.
+Implement the per-sector form.
 
 The decisive difference from §7.3 is the **normal used to build the
 perpendicular**. §7.3 used *each adjacent face's own plane normal*, so the slide
@@ -5902,6 +6024,29 @@ cases**:
    §8.9.2 arc-end reposition into every downstream miter vertex. Use the edge-span
    cross product.
 
+   **One exception, at a shallow direction angle.** The rule above holds while the
+   two flanking beveled edges have a **direction angle** of at least
+   `SMALL_ANG = 10°` — that is, while they turn at least `10°` away from running
+   straight through `v`. (The dispatch quantity is the direction angle of §7.5.1's
+   "Three regimes", with the first direction taken *into* `v` and the second *out*
+   of it; it is the **supplement** of the wedge/opening angle `θ` used in the
+   `t / sin(θ/2)` identity below. Do not test the wedge angle here — that inverts
+   the branch.) Below `10°` (but
+   still outside the `2°` near-collinear branch of "Parallel and anti-parallel
+   special cases"), and *only* when the sector actually has a face, the edge-span
+   cross product is numerically fragile — the two directions are nearly the same,
+   so their cross product is short and its direction swings under small
+   perturbations, sometimes ending up close to square to the surface. In that
+   window the shared face's normal is used **directly** as the sector normal for
+   both offset lines, with no sign test: the exact thing the paragraph above tells
+   you not to do at a wide direction angle is the right thing to do at a shallow
+   one.
+   §7.5.1's "Three regimes" states the same dispatch for the terminal leg meet and
+   is the fuller treatment; the ordering there — near-degenerate, then shallow,
+   then ordinary — applies verbatim here. As there, this exception is **not pinned
+   by any oracle measurement in this document**: its boundary is stated from the
+   rule, not read off a fixture.
+
 2. **In-between edges, but all of them in-plane (the out-of-plane count is
    zero).** Because every in-between face is coplanar with its neighbours, the
    whole sector still lies in one plane, so it is handled **exactly like case 1**:
@@ -5931,7 +6076,10 @@ Compute the closest-approach of the two offset lines. There are three outcomes,
 each with a defined result:
 
 - **Crossing (the lines meet).** The intersection point is the meet point. With
-  equal offset `t` on both sides and opening angle `θ` between the edges, this is
+  equal offset `t` on both sides and **opening (wedge) angle** `θ` between the two
+  edges *as rays out of `v`* — the supplement of the direction angle used to
+  dispatch the branches, see the convention note under "Parallel and anti-parallel
+  special cases" below — this is
   the classic corner-offset identity: the meet lies along the angle bisector at
 
   ```text
@@ -6168,38 +6316,50 @@ wrong). The `2°` budget is exactly what threads both.
 ##### Parallel and anti-parallel special cases
 
 Before the line-line solve, two near-degenerate edge angles are handled directly,
-because two parallel edges give offset lines that never cross:
+because two collinear edges give offset lines that never cross:
 
-- **Edges nearly parallel (angle ≈ 0 between the two edge directions).** Here the
-  two flanking edges point almost the *same* way out of `v` (note this is the
-  angle between the edge **directions**, distinct from the opening angle of the
-  crossing case). The two offset lines are then almost parallel and have no
-  well-defined crossing, so the meet is placed straight out from `v`,
-  perpendicular to both edges. Sum the two edge directions to get the common
-  direction, cross that with a sector normal to get the perpendicular, and push
-  out along it by
+**The convention, stated once.** Both branches are selected on the **direction
+angle** `θ_dir` (§7.5.1, "Three regimes"): the first edge's direction is taken
+**into** `v`, the second's **out** of `v`. Under that convention a direction angle
+near `0` means the two edges run nearly **straight through** `v` (they point
+opposite ways out of it — `v` is an interior point of a nearly straight line), and
+a direction angle near `180°` means they **double back** (they point almost the
+*same* way out of `v`, enclosing a near-zero-area sliver). This is *not* the
+wedge/opening angle `θ` of the `t / sin(θ/2)` crossing identity above, which is
+its supplement: `θ_wedge = 180° − θ_dir`. The vendor-neutral names below —
+"parallel" / "anti-parallel" — refer to the two **directions** as bound by that
+convention, not to the two edges as rays out of `v`.
+
+- **Directions nearly parallel — `θ_dir ≈ 0` — the straight-through corner.**
+  The two edges are nearly collinear *through* `v`, so the two offset lines get
+  pushed sideways the same way, land on top of each other, and have no isolated
+  crossing. The meet is therefore placed straight out from `v`, perpendicular to
+  both edges. Sum the two directions to get the common direction, cross that with
+  a sector normal to get the perpendicular, and push out along it by
 
   ```text
-     d = offset / cos(θ/2)
+     d = offset / cos(θ_dir / 2)
   ```
 
-  where `θ` is the (small) angle between the two edge directions. As `θ → 0`,
-  `cos(θ/2) → 1`, so `d → offset`: a straight perpendicular push of one `offset`
-  out from `v`. This is a **finite** placement — it does *not* reduce to the
-  crossing case's `t / sin(θ/2)` bisector identity, which instead diverges as the
-  edges become parallel; the two formulas describe different geometries (a
-  perpendicular push here versus a bisector crossing there) and are not limits of
-  each other. The `offset` used is the **larger** of the two sides' offsets, so
-  symmetric situations elsewhere on the mesh resolve consistently regardless of
-  which edge played which role. When no single sector face is available, average
-  the normals of the sector's in-between faces (or fall back to the vertex normal)
-  to get the plane to build the perpendicular in.
+  As `θ_dir → 0`, `cos(θ_dir/2) → 1`, so `d → offset`: a straight perpendicular
+  push of one `offset` out from `v`, which is exactly right for a point sitting
+  mid-line. Note this is the **same** identity as the crossing case's
+  `t / sin(θ_wedge/2)` written in the supplementary angle
+  (`sin(θ_wedge/2) = cos(θ_dir/2)`), so the branch agrees with the general case in
+  the limit and does not introduce a discontinuity. It exists for **numerical**
+  reasons — the line-line solve is what degenerates as the two offset lines
+  coincide, not the geometry. The `offset` used is the **larger** of the two
+  sides' offsets, so symmetric situations elsewhere on the mesh resolve
+  consistently regardless of which edge played which role. When no single sector
+  face is available, average the normals of the sector's in-between faces (or fall
+  back to the vertex normal) to get the plane to build the perpendicular in.
 
-- **Edges nearly anti-parallel (opening angle ≈ 180°).** The two edges are nearly
-  a straight line, so the chamfer runs into a near-zero-area sliver. Place the
-  meet **on the common edge line**, slid out from `v` by the larger of the two
-  offsets (the §7.3 slide). There is no perpendicular offset to take — the meet
-  just sits along the line.
+- **Directions nearly anti-parallel — `θ_dir ≈ 180°` — the doubled-back corner.**
+  The two edges leave `v` in almost the same direction and lie back on one
+  another, so the chamfer runs into a near-zero-area sliver and there is no wedge
+  to bisect. Place the meet **on the common edge line**, slid out from `v` along
+  the second edge by the larger of the two offsets (the §7.3 slide). There is no
+  perpendicular offset to take — the meet just sits along the line.
 
 ##### The zero-offset overshoot guard
 
@@ -6858,6 +7018,515 @@ index on the new faces (§6.6), or the seam / sharp **flags**, which take this c
 as their base and then gate it (§6.7 for the single-segment rules, §6.7.5.2 for the
 `segments ≥ 2` restatement). The one edge-bevel per-edge copy *not* in this
 subsection is the cross weld's, §8.3.0.3.
+
+### 7.8 Inconsistently-wound flanks — the one-sided strip
+
+Everything in §7.1–§7.7 assumes the beveled edge's two flank faces are **wound
+consistently** across it: walking each face's loop cycle, the two traverse the
+shared edge in **opposite** directions (the contiguity condition of
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). When they are
+not — when both loop cycles run the shared edge the *same* way — the strip
+construction does **not** produce the symmetric two-sided strip of §7.1. It
+produces a **one-sided** strip: at each endpoint, one of the two strip verts is
+placed exactly **on the original endpoint**, at zero effective offset, and only
+the other one slides.
+
+This is not a special case anywhere in the algorithm. There is no
+"inconsistent-winding" branch. The one-sided result falls out of two rules that
+are already stated — the sign convention of the leg meet (§7.5.1) and the
+zero-offset span clamp (§7.5.2) — interacting. This subsection states the trigger
+in computable terms, the topology that results, and how it composes with
+`segments` and with the attribute rules. An implementation aiming at parity must
+reproduce it; it is reachable from any mesh a user can build.
+
+#### 7.8.1 The trigger: a flank whose winding disagrees with its endpoint's orientation
+
+Two quantities decide it, both local to a single endpoint.
+
+**(a) The endpoint's rotational orientation.** Every beveled endpoint stores its
+incident edges in a rotational order around the vertex (the disk walk of
+§7.6.1). Each stored entry carries, besides the edge, the **two flanking-face
+slots** for that edge — the face on the sector *preceding* it in the order and
+the face on the sector *following* it (§6.6.1's `prev_face` / `next_face`). The
+stored order has a handedness that the disk walk does not fix; the operator
+normalises it before any placement runs.
+
+*What is counted.* One ballot per **sector**, i.e. per adjacent pair of entries
+in the stored cyclic order (entry `i` with entry `i+1`, wrapping the last back to
+the first). The face consulted for a sector is the one already recorded in that
+sector's flanking-face slot — the *following*-side slot of the earlier entry.
+
+*What the ballot measures, in loop-cycle terms.* This is the part an implementor
+cannot guess. Within that sector face, find the **loop whose edge is the earlier
+entry's edge** and the **loop whose edge is the later entry's edge**. There is at
+most one of each: a face traverses a given edge once. Now ask a purely
+loop-cycle question — is the later edge's loop the **immediate predecessor** of
+the earlier edge's loop in that face's loop cycle? Equivalently: does stepping
+`next` once from the later edge's loop arrive at the earlier edge's loop? If yes
+the ballot is `+1`; if no (they are adjacent the other way round) it is `−1`. The
+"same sense" being measured is therefore not against any geometric normal — it is
+the face's own loop-cycle direction compared against the stored order's direction
+of travel from entry `i` to entry `i+1`.
+
+*What abstains.* A sector with no recorded face casts nothing. So does a sector
+whose recorded face somehow presents no loop for one of the two edges. Abstention
+is a zero contribution, not a `−1`.
+
+*What the sign means, and what a flip does.* Sum every ballot. A **strictly
+negative** total means the stored order runs against the majority of the incident
+faces' own loop cycles, and only then is the stored order **reversed**. Zero — a
+tie — changes nothing, and neither does a positive total. After a reversal the
+entries appear in the opposite cyclic sequence, and each entry's two
+flanking-face slots must **swap with it**: the invariant to preserve is that the
+sector lying between positions `i` and `i+1` after the reversal is still the
+sector that lay between those same two edges before it. Every entry's
+preceding-slot and following-slot exchange roles, including the entry that stays
+in place when the count is odd. An implementation that reverses the sequence but
+leaves the slots as they were will read every sector's face off by one and get
+the §7.8.2 sign test wrong on *consistently*-wound meshes too.
+
+*Valence 1.* An endpoint with a single incident edge has no adjacent pair and so
+no sector at all. There is nothing to vote on and no normalisation step; the
+stored order is trivially what it is. The vote is skipped outright below valence
+2.
+
+On a consistently-wound mesh every sector face votes the same way, so the total
+is `±(number of face-sectors)` and the normalisation is decisive. On an
+inconsistently-wound one the ballots disagree.
+
+**(b) Which flank disagrees.** After normalisation, a flank face either agrees
+with the endpoint's orientation or it does not. The per-face predicate is the
+**same ballot as (a), read for one sector instead of summed**: take the sector
+the flank fills — for a terminal, the sector between the beveled edge `E` and
+one of its two legs — and ask (a)'s loop-cycle question of that one sector. A
+`+1` ballot is *agrees*; a `−1` is *disagrees*. Nothing new is measured; (b) is
+just (a)'s per-sector term after the sum has already decided whether to reverse
+the stored order.
+
+When the beveled edge's two flanks are inconsistently wound with each other,
+**exactly one of them disagrees at each endpoint** — they cannot both agree,
+since they disagree with each other. That flank is the one that collapses.
+
+*Why a combinatorial ballot settles a geometric sign test.* The two are the same
+question asked twice, and the bridge is worth stating mechanically, because it is
+the one step §7.8.2 assumes rather than derives. The sign test of §7.8.2 builds
+its local normal as a **cross product of two edge directions taken in a fixed
+order** — the earlier entry's direction crossed with the later entry's, "earlier"
+and "later" meaning position in the (now normalised) stored rotational order, and
+**both directions taken pointing outward from the endpoint**.
+
+> **Operand order versus §7.5.1's pseudocode — a deliberate double negation.**
+> §7.5.1 computes `cross(second_dir, first_dir)`: *later* crossed with *earlier*,
+> apparently the opposite order. The two agree, because §7.5.1 binds `first_dir`
+> pointing **into** the endpoint while `second_dir` points **out** of it. Writing
+> `a` and `b` for the outward rays along the earlier and later edges,
+> `first_dir = −a` and `second_dir = b`, so
+> `cross(second_dir, first_dir) = cross(b, −a) = cross(a, b)` — earlier-outward
+> crossed with later-outward, exactly as stated here. The operand swap and the
+> direction reversal cancel. Do **not** "fix" either expression to match the
+> other without also flipping the corresponding direction convention.
+
+Which of the sector's two bounding edges is *first* in that product is therefore
+decided by the stored order alone. Swapping the two operands negates the cross
+product, so a sector whose face traverses its two bounding edges in the sequence
+*opposite* to the stored order yields a local normal pointing to the other side
+of that face's supporting plane. That is exactly what the ballot detects: a `−1`
+sector is one where the face's own loop cycle runs the two edges against the
+stored order's direction of travel, hence one whose edge-cross normal lands on
+the far side of the sector face's normal — and hence one where §7.8.2's
+`dot(local_normal, sector_face_normal) < 0` test fires and flips. The
+combinatorial vote and the geometric dot product are two readings of a single
+handedness, which is why the operator can settle the sign by loop-cycle
+inspection before any coordinate is touched.
+
+> **The equivalence holds only at a convex sector.** The argument above rests on
+> §7.6.2's fact that a face's interior sweeps *positively* about the walk-oriented
+> normal from its outgoing to its incoming edge — which is true only while that
+> sweep is **under 180°**. At a **reflex** sector (wedge angle over `180°`, as
+> viewed from the outward side) the sweep exceeds a half-turn, so `cross(a, b)`
+> lands on the far side of the sector face's normal even though the loop cycle's
+> winding is unchanged. Ballot and dot product then **part company**: the ballot
+> reads `+1` (agrees) while `dot(local_normal, sector_face_normal) < 0` fires and
+> flips.
+>
+> This is not a defect in the sign test — the flip is *wanted* at a reflex corner,
+> because there the perpendicular must be pushed to the opposite side to stay on
+> the inward side of the corner, and the reference operator flips there
+> deliberately. What it means is that the geometric sign test is **not** a pure
+> winding test: it is a handedness test that fires on *either* a mis-wound flank
+> *or* a reflex wedge, and on a reflex-and-mis-wound sector the two causes cancel
+> and it does not fire at all. So the combinatorial shortcut of this subsection —
+> "predict which flank collapses by counting ballots" — is valid only when the
+> sectors involved are convex. The reflex junctions of §8.9.1 / §8.9.2 are
+> first-class in this document, so check the wedge before relying on the ballot.
+> None of §7.8's fixtures combine a reflex sector with inconsistent winding, so
+> the combined case is **unpinned** here.
+
+Two regimes follow from the vote:
+
+- **Decisive vote (≥ 3 face-sectors at the endpoint).** The
+  inconsistently-wound face is outvoted by its neighbours, so the orientation
+  settles on the majority and the **minority (mis-wound) face is the
+  disagreeing flank, deterministically**. On a closed shell with one reversed
+  face, every endpoint of every edge of that face collapses on the *reversed
+  face's* side.
+- **Tied vote (exactly 2 face-sectors at the endpoint — the beveled edge's own
+  two flanks and nothing else).** The two votes cancel, no normalisation
+  happens, and the stored order keeps whatever handedness the disk walk
+  happened to have. *Which* flank disagrees is then decided by the endpoint's
+  stored disk order, not by geometry — and the two endpoints of the same edge
+  decide **independently**, so they can disagree. See §7.8.3 for the twisted
+  topology that results and §7.8.6 for what it costs in pinnability.
+
+#### 7.8.2 Why the disagreeing flank collapses
+
+Recall the terminal leg meet (§7.5.1): each strip vert is the meet of the
+beveled edge's offset line against the adjacent unbeveled leg's line, and the
+*sideways* direction that pushes `E`'s offset line off the edge is built from a
+local normal whose **sign** is fixed against an orientation reference. That
+reference is **per sector**: it is the normal of the face filling the sector the
+meet is being computed in, and only when there is no such face does it fall back
+to the endpoint's **vertex normal**.
+
+> **Relation to §7.5.1's sign paragraph.** §7.5.1 now states this reference in
+> the same terms — sector face normal, direct vertex-normal fallback — so there
+> is nothing to override here. The point worth repeating is *why* the choice is
+> invisible on ordinary meshes: whenever the incident faces agree, every one of
+> them lies in the outward hemisphere, so the sector normal and any surrogate
+> for it pick the same branch. Under inconsistent winding they no longer agree,
+> and only the **sector face's own normal** gives the reference the operator
+> actually uses. Do not substitute an average of the incident face normals: that
+> averaging recipe belongs to the near-parallel branch (§7.5.1's box), and on a
+> mis-wound flank it cancels towards the wrong hemisphere or towards zero.
+
+For the disagreeing flank, that sector face's normal points to the *opposite*
+side of the surface from the one the endpoint's orientation implies. The sign
+test therefore flips the local normal, the perpendicular flips with it, and
+`E`'s offset line is pushed off the edge **into the other flank's half-plane**
+instead of into its own.
+
+> **This describes regime 3 (§7.5.1).** Under regime 2 — a shallow direction
+> angle with a sector face — **no sign test runs at all**: the sector face's
+> normal *is* the plane normal, and on a mis-wound flank that normal already
+> points to the wrong side. The push therefore lands in the same wrong half-plane
+> by construction rather than by a failed test, and everything downstream in this
+> subsection (the backwards meet, the armed span clamp, the snap to `a`) follows
+> unchanged. Wherever this subsection says "the sign test flips", read "regime 3
+> flips via the sign test; regime 2 arrives flipped".
+
+The meet with the leg is still computed, and it still lands on the leg's line —
+but on the leg's line **extended backwards past the endpoint**, because the leg
+runs away from the edge on the near side and the offset line now crosses that
+line on the far side of the endpoint. The leg carries offset 0, so the §7.5.2
+span clamp is armed on exactly that input: the meet is required to lie within
+the leg's own segment, it does not, and it is snapped to the **nearer end of the
+leg** — which is the endpoint itself.
+
+The two panels below draw **one sector at a time**, because the sign reference is
+per sector and the two sectors of a mis-wound edge behave differently. The
+endpoint is `a`; the beveled edge `E` runs from `a` down the page to `b`; the
+unbeveled leg `p` leaves `a` to the left, the unbeveled leg `q` leaves `a` up and
+to the right. `fL` is the sector between `p` and `E`; `fR` is the sector between
+`E` and `q`.
+
+```
+Legend
+  ───  ╱   an unbeveled leg, drawn along its own infinite line
+  │        the beveled edge E, from a down to b
+  ┊        E's offset line for the sector under discussion — E's line
+           translated sideways by `offset`, in the direction the sector's
+           sign test chose
+  ●        a strip vert: the meet, landing INSIDE the leg's own segment
+  ✗        the meet, landing OUTSIDE the leg's own segment
+  aL       the name of Panel A's meet point — the strip vert the fL sector
+           mints at endpoint `a`; it labels the `●` on the line above, which
+           sits one column to the right of the label's own first character
+  ✔        marks the in-span verdict: the span clamp of §7.5.2 tested this
+           meet against the zero-offset leg's segment and did NOT fire
+  ▶        (Panel B only) the span clamp firing: the arrow runs from the
+           out-of-span meet to the vertex it is snapped to
+```
+
+```
+Panel A — the fL sector (agreeing flank; identical in the consistent case)
+
+   p ────●───────a
+        aL       │
+         ┊       │ E
+         ┊       │
+         ┊       b
+
+  E's offset line (┊) is pushed LEFT, into fL's own half-plane.
+  It meets p's line at aL, which lies ON the p—a segment: in span. ✔
+  No clamp fires.  This is the ordinary §7.5.1 terminal meet.
+```
+
+```
+Panel B — the fR sector when fR is MIS-WOUND
+
+                           q
+                         ╱
+                       ╱
+                     ╱
+                   ╱
+         ┊       a
+         ┊     ╱ │
+         ┊   ╱   │ E
+         ┊ ╱     │
+         ✗       b
+
+  fR's own face normal points to the opposite side of the surface, so the
+  sign test flips and E's offset line (┊) is pushed LEFT again — into fL's
+  half-plane — instead of right into fR's.
+
+  q's line still runs through a; the diagonal below a is that same line
+  EXTENDED BACKWARDS past the endpoint.  The offset line crosses it there,
+  at ✗ — on q's line, but on the far side of a from q, so OUTSIDE the q—a
+  segment.  q carries offset 0, so the §7.5.2 span clamp is armed:
+
+         ✗ ────▶ a
+
+  snap to the nearer end of q's span, which is a itself.  The fR strip
+  vert is minted at a's coordinates.
+```
+
+In the consistently-wound case Panel B is the mirror of Panel A: the offset line
+is pushed **right**, meets `q`'s line between `a` and `q`, and lands in span with
+no clamp — the symmetric two-sided rung of §7.1. The collapse is entirely the
+consequence of Panel B's flipped push.
+
+So the disagreeing flank's strip vert is a real, freshly created strip vert that
+happens to sit at the original endpoint's coordinates. **The original endpoint
+is still killed** — §7.1 item 5 is unchanged; the endpoint's position is
+*reproduced*, not the element retained. No canonical form built from topology
+and position can distinguish the two readings, but an implementation that
+"keeps" the endpoint element instead of minting a coincident strip vert will
+diverge on element identity and on the attribute rules of §5.2.3 / §7.7.
+
+The clamp snaps to the *nearer* end of the leg, so when the offset exceeds the
+leg's length the snap can instead land on the leg's **far** vertex. That is the
+same overshoot behaviour §7.5.2 already describes and it is not special to this
+subsection.
+
+#### 7.8.3 The resulting topology
+
+Per endpoint, the strip's rung shrinks from "two slid verts straddling the edge"
+to "one slid vert and the endpoint's own position". The rung is therefore only
+**half-width** and lies entirely on the agreeing flank's side.
+
+**One vert element per rung end, shared by everything that touches it.** This is
+the single most load-bearing implementation fact in this subsection, and it is
+not special to inconsistent winding — it is §7.1's general rule, restated here
+because the collapse makes it easy to get wrong. Each endpoint mints exactly
+**one new vert element per boundary position** in its ring, and *every* face that
+needs that position — the strip, and each rebuilt flank — is stitched onto the
+**same element**. In particular the collapsed rung end, sitting at the original
+endpoint's coordinates, is **one** vert: the strip uses it, and the rebuilt flank
+whose corner lands there uses **that very element**, not a second coincident vert
+of its own. Minting two is the classic wrong turn, and it is silent — the
+positions look right, the face count looks right, and only the vertex and edge
+counts (and the watertightness) betray it. On the two-quad fixture below, two
+verts per collapsed end would give 12 V instead of 8.
+
+What the whole strip looks like depends on whether the two endpoints collapsed
+the *same* flank or *opposite* flanks — the §7.8.1(b) regimes:
+
+**Same flank at both ends (the decisive-vote case).** The strip is a clean quad
+of width `offset` lying wholly inside the agreeing flank. The disagreeing flank
+is rebuilt with its corners at their original positions — i.e. it comes out
+**unchanged**. The visible result is a bevel that ate one face and left the
+other alone. It is a valid, edge-connected mesh: the strip's long edge on the
+collapsed side runs between the two collapsed rung-end verts, and by the sharing
+rule above those are the *same two elements* the rebuilt flank uses for that
+side of itself — so the strip and the untouched flank genuinely share **one edge
+element**, and nothing cracks. The **count delta is identical to the consistent
+case** — same `V`, `E`, `F` — and only the positions differ. Beveling one edge
+of the reversed face of
+[`Fixture::cube_one_face_inverted`](../../bmesh-compat-tests/src/fixtures.rs) at
+`offset = 0.2` gives `10 V / 15 E / 7 F`, exactly as the plain `cube()` does,
+but with both strip verts on the reversed face's side sitting at the unmoved
+corner positions.
+
+**Opposite flanks at the two ends (reachable only in the tied-vote case).** The
+strip is *twisted*: its two rungs lie on opposite sides of the original edge
+line. The rebuilt flank faces then take, at their two corners, one slid vert and
+one endpoint-position vert — the diagonally opposite pair from the ones the
+strip's rungs use. The consequence is that **the strip shares no edge with
+either rebuilt flank face**; the three faces meet only at vertices, and the
+result is a cracked, non-watertight surface with the strip visually crossing
+both flanks.
+
+Naming: the original endpoints `a` at `(1, 0)` and `b` at `(1, 1)` are **killed**
+(§7.8.2), so no output vert is `a` or `b`. The four rung-end verts are called
+`sA` / `cA` at the `a` end and `sB` / `cB` at the `b` end — `s` for the *slid*
+vert, `c` for the *collapsed* one, which is freshly minted **at** the killed
+endpoint's coordinates.
+
+```
+Twisted strip on the two-quad plane (offset 0.2, beveled edge from a at
+(1, 0) to b at (1, 1)).  Only the four rung-end verts are drawn; the outer
+corners of the two rebuilt quads are off-diagram left and right.
+
+         x = 0.8         x = 1.0         x = 1.2
+
+                           cB               sB
+  y = 1.0                   •───────────────•     rung at b: fR agreed, so sB slid RIGHT
+                            │           ╱
+                            │       ╱             strip quad = cA · cB · sB · sA
+                            │   ╱
+                            ╳                     the sB–sA side CROSSES the cA–cB
+                        ╱   │                     side here, at (1.0, 0.5) — the twist
+                    ╱       │
+                ╱           │
+  y = 0.0   •───────────────•                     rung at a: fL agreed, so sA slid LEFT
+           sA               cA
+
+  Sides of the strip quad:  cA–cB (the x = 1.0 vertical),  cB–sB (top),
+                            sB–sA (the long diagonal),     sA–cA (bottom).
+  The quad is self-intersecting — that self-crossing IS the twist, and it
+  is why the strip appears to lie across both flanks at once.
+
+  fL (rebuilt) reaches sA and cB.   fR (rebuilt) reaches cA and sB.
+  Each rebuilt flank therefore meets the strip at exactly two verts, but at
+  a DIAGONALLY opposite pair — never an adjacent pair — so neither shares an
+  EDGE with it.  The three faces are edge-disjoint and meet only at verts:
+  that is the crack.
+```
+
+Concretely, beveling the shared edge of
+[`Fixture::two_quads_shared_edge_noncontiguous`](../../bmesh-compat-tests/src/fixtures.rs)
+(6 V / 7 E / 2 F) at `offset = 0.2` gives **8 V / 12 E / 3 F**, against the
+consistent fixture's 8 V / **10** E / 3 F. The two extra edges are exactly the
+crack: none of the three output faces shares an edge with another, so the twelve
+face-edges are all distinct. The four rung-end positions are `sA = (0.8, 0)`,
+`cA = (1, 0)`, `cB = (1, 1)`, `sB = (1.2, 1)` — one slid vert and one
+endpoint-position vert per end, on opposite flanks. Note the 8 V still holds
+*because* of the sharing rule: `cA` and `cB` are each a single element used by
+both the strip and a rebuilt flank.
+
+> **The 12 E is not an invariant — it is a pin against a fixed construction.**
+> This fixture lands in the tied-vote regime, and §7.8.6's first bullet says the
+> tied-vote flank choice follows the endpoint's stored disk order, hence the
+> order the mesh was built in. A mesh isomorphic to this one but constructed
+> differently can collapse the **same** flank at both ends instead, which is the
+> uncracked regime above: the strip then shares an edge with each rebuilt flank
+> and the result is **8 V / 10 E / 3 F**, the same counts as the consistently-
+> wound fixture. Both outcomes are correct behaviour. Treat 12 E as a property of
+> `two_quads_shared_edge_noncontiguous` *as constructed*, never as "what
+> inconsistent winding does to the edge count", and prefer the decisive-vote
+> fixtures when pinning the rule itself.
+
+Both regimes are, in the ordinary sense, *wrong-looking* output. They are also
+what the operator does, and they are stable and reproducible; parity means
+reproducing them, not repairing them. An implementation that "fixes" the input
+by re-winding a flank first will diverge on every such mesh.
+
+#### 7.8.4 Interaction with `segments`
+
+None, beyond the obvious. The strip's profile is laid across the rung's span, and
+the rung's span is now the **half-width** from the surviving slid vert to the
+endpoint-position vert. `segments` subdivides *that* span, giving `segments`
+strip quads exactly as usual — the profile is simply half as wide and sits
+entirely on one flank. There is **no even/odd exception**: the collapse
+reproduces identically at every `segments`, including the even counts where no
+odd-`segments` centre-quad question arises.
+
+On the two-quad plane at `offset = 0.2`, the profile samples run `0.8, 0.9, 1.0`
+at `segments = 2` on one end and `1.0, 1.1, 1.2` on the other; at
+`segments = 3` they run `0.8, 0.8667, 0.9333, 1.0` and `1.0, 1.0667, 1.1333,
+1.2`. When the two ends collapsed opposite flanks, the strip quads pair
+sample `k` at one end with sample `segments − k` at the other, which is the
+per-quad expression of the twist in §7.8.3.
+
+#### 7.8.5 Attributes, donors, and the interpolation seam
+
+Three separate points, none of which needs a new rule.
+
+**The edge is unconditionally an interpolation seam — if the mesh carries any
+loop layer at all.** The condition that fires is §6.6.1.4's condition **(2)**, the
+layers-agree test. It is emphatically *not* condition (1): that one is the purely
+topological fan-walk test, and it does not fire here, because an
+inconsistently-wound *manifold* edge still resolves a face into both of its
+flanking-face slots — winding plays no part in filling them.
+
+Condition (2) asks whether the math-carrying
+loop layers agree across the edge. Answering it requires pairing each flank's
+corner at one endpoint with the other flank's corner at the *same* endpoint, and
+that pairing is exactly what an inconsistently-wound radial pair makes
+impossible: both flanks' loops at the edge start at the *same* vertex, so there
+is no correspondence to compare. The predicate cannot be evaluated and reports
+**not contiguous**, i.e. **seam**, regardless of what the layers actually hold —
+including when they hold identical values. Two consequences worth pinning:
+
+- The gate is *any* loop layer, not any *math* loop layer. The
+  layers-agree check short-circuits to "contiguous" when the mesh has **no loop
+  layers whatsoever**; that short-circuit is taken before the pairing is
+  attempted, so a mesh with no loop layers has no seam here even under
+  inconsistent winding. Add a single loop layer of any kind — even one with no
+  interpolation math — and the pairing is attempted, fails, and the edge becomes
+  a seam.
+- Because the predicate fires, the odd-`segments` **straddle-quad donor
+  tie-break** of §6.6.2 runs on this edge just as it would on any seamed edge.
+  It is not bypassed and it is not divergent.
+
+**But the donor's *observable* flank assignment follows the collapsed strip.**
+The tie-break chooses between the two flank faces by the §6.6.1.4 ordering, and
+the chosen face then interpolates the straddling quad. What changes under
+collapse is not the choice but the **geometry it is applied to**: the strip no
+longer straddles the original edge line, so classifying strip quads as "near
+flank" / "far flank" by their position relative to that line — the natural way
+to *measure* the donor from the output — no longer means what it means in the
+consistent case. Any A/B assertion phrased in terms of measured flank position
+must be re-derived against the one-sided strip, not against §6.6.2's symmetric
+picture. If an implementation matches §7.8.1–§7.8.3 and still matches the
+§6.6.1.4 tie-break, the donor observation follows.
+
+**This confounding applies only to the seamed case, and the distinction matters
+when triaging a divergence.** Split by whether the mesh carries a loop layer:
+
+- **At least one loop layer (the edge *is* a seam).** The tie-break genuinely
+  runs, and the flank it picked is read back off a strip that no longer straddles
+  the original edge line. A donor mismatch here is not independent evidence of a
+  donor divergence — it is confounded with the placement, and it must be
+  re-measured after §7.8.1–§7.8.3 placement matches.
+- **Zero loop layers (the edge is *not* a seam at all).** Condition (2)
+  short-circuits before the pairing is attempted, so the tie-break must never
+  run and the straddle quad stays on the positional near flank. An
+  implementation whose seam predicate fires here is diverging on the
+  **predicate**, wholly independently of placement: the confounding argument
+  above does not reach this case, because there is no tie-break result to be
+  confounded with. Treat it as its own defect and fix it without waiting on
+  placement.
+
+**Per-edge and per-vertex customdata are unchanged.** §7.7's block copies are
+stated in terms of which new edge descends from which original, and the collapse
+changes no descent relation — only where verts land. Likewise the §5.2.3
+per-vertex blend still runs from the endpoint towards the far end of the leg the
+strip vert sits on; for the collapsed vert the blend parameter is simply 0, so
+it takes the endpoint's block unblended.
+
+#### 7.8.6 Scope and what is *not* pinned
+
+- **The tied-vote flank choice is order-dependent, not geometric.** At an
+  endpoint with exactly two face-sectors, which flank collapses follows the
+  endpoint's stored rotational edge order, which in turn follows the order the
+  mesh's disk cycles were built in. Two meshes that are isomorphic but were
+  *constructed* in a different order can therefore collapse opposite flanks.
+  This is the same class of artefact as §7.2.1's wire-spoke host choice: pin it
+  only against a fixed construction sequence, and prefer the decisive-vote
+  (≥ 3 face-sector) fixtures when the intent is to pin the *rule*.
+- **A tie at a higher-valence endpoint is unexplored.** An endpoint with four
+  face-sectors of which exactly two are mis-wound also ties. Nothing here
+  predicts it beyond "the stored order survives"; it has no oracle measurement
+  behind it.
+- **Junctions are out of scope.** Everything above is the *terminal* (§7.5)
+  endpoint — one beveled edge at the endpoint. When two or more beveled edges
+  meet at an inconsistently-wound endpoint, the sector meets of §7.6.2 are
+  involved instead of the leg meet, and while the same sign convention drives
+  them, the resulting boundvert ring is not measured here.
+- **Non-manifold flanks are a different exclusion.** An edge with other than two
+  faces is not beveled at all (§2.1); this subsection is only about a manifold
+  radial pair that happens to disagree on direction.
 
 ---
 
