@@ -1233,6 +1233,92 @@ blendable. That coarse test only avoids paying for a merge that could not
 possibly write anything; it does not license writing to any layer that (a)
 excludes.
 
+**(e) Byte-width colour is a full member of the set, and its storage width is
+not a licence to treat it differently.** The blendable list of
+[`BEVEL.md`](BEVEL.md) §6.6.1.4.0(a) admits colour twice: once at four-float
+precision and once at four-**byte** precision (a single four-byte slot, one
+unsigned lane per channel, not four floats). Both are read by the step-5 gate,
+both are written by steps 6–8, and neither is privileged over the other. Two
+consequences an implementation has to get right:
+
+- **Membership is keyed on the layer type, exactly as for every other row.**
+  [`BEVEL.md`](BEVEL.md) §6.6.1.4.0(a) is normative and admits no exception
+  here: membership is a property of the *type*, never of the layer's name,
+  role, or run-time contents. Byte RGBA is **one closed-list type row**, and a
+  role annotation on such a layer neither adds nor removes membership — a bare
+  byte-RGBA layer and a colour-roled one are the same row and both merge. The
+  contrast worth drawing is therefore against a *different byte-carrying type*,
+  not against a role: the 8-bit integer layer of that table's non-blendable
+  half is off the list because it is a **different type**, in the same way the
+  original-space 2-float auxiliary is a different type from the UV 2-float
+  layer despite the identical storage shape (§6.6.1.4.0(a), the float2-gate
+  disambiguation). Do not compute membership from the crate's own interpolation
+  policy. A port whose byte-vector type defaults to "do not interpolate" must
+  *not* conclude that such a layer is off the merge list; that default is a
+  fact about the port's blending machinery, whereas byte colour's membership is
+  settled by its being a row of the closed list. (One may add that the
+  reference's byte-colour type carries a full arithmetic vocabulary — equality,
+  accumulate, scale, min/max seed and extend — at the type level, but
+  [`BEVEL.md`](BEVEL.md) §6.6.1.4.0(a) is explicit that this vocabulary story is
+  "an explanatory aside, not the rule", and warns to "implement the list, not
+  the story". The operative authority for byte colour's membership is the
+  closed list itself; the vocabulary is a mnemonic for why the list has the
+  boundary it has, and a port whose types supply a different vocabulary will
+  derive the wrong set from it.) See the note on rebake-versus-gate below for
+  where a port's interpolation policy legitimately *does* bite.
+- **Its step-5 threshold is the colour threshold, applied on the raw lane
+  scale**, and on that scale it is vacuous. This is stated normatively, with
+  the worked comparison, in [`BEVEL.md`](BEVEL.md) §6.6.1.4.0(b), which is the
+  primary statement; read it there. The one inset-specific consequence: because
+  the threshold cannot admit any band, byte colour merges at step 5 exactly
+  when its rim pair is bit-identical and declines otherwise — so byte colour
+  can never produce the *partial* merge that float colour's real tolerance band
+  produces, and a fixture in the shape of the float-RGBA band arms has no byte
+  analogue. An implementation that normalises byte lanes to `0..=1` before
+  comparing would silently acquire a **wide** tolerance the reference does not
+  have: the same `1e-3` constant then admits roughly **8 lane steps** of
+  disagreement in a single component, or about 4 in each of the four at once
+  (the test being whole-vector) — see [`BEVEL.md`](BEVEL.md) §6.6.1.4.0(b),
+  which works the arithmetic. That band is multi-unit and therefore perfectly
+  byte-expressible, which is what makes the divergence *measurable*; see the
+  Confidence note below.
+
+> **Membership gate versus re-bake: two mechanisms, do not conflate.** §6.3.0's
+> blendable gate decides *which layers the merge may read and write*, and is
+> type-keyed as above. Phase four's per-face re-bake (§7) is a different
+> mechanism: it *interpolates* values, and so depends on the layer type having
+> an interpolation rule at all. In the reference both come off the same type
+> descriptor, so the distinction is invisible. In a port whose value types are
+> more generic than the reference's layer types — where a four-byte vector is a
+> storage shape that colour is only one use of — they come apart: the port's
+> generic four-byte vector may carry no interpolation policy of its own ("leave
+> untouched") even though the reference layer type it stands for, byte RGBA, is
+> a blendable row. There the port needs some per-layer marker (a colour role,
+> say) to recover the reference's type-level interpolation, and that marker
+> belongs to the §7 re-bake path **only**.
+>
+> **The distinction that makes this consistent with the type-keyed rule.** A
+> per-layer marker used to *recover which reference layer type a port layer
+> stands for* is not role-dependent membership; it is type identification by
+> another name, and it is unavoidable in any port whose storage types are
+> coarser than the reference's layer types. Role-dependent membership is the
+> different thing §6.6.1.4.0(a) forbids: letting the role change the answer
+> **once the type is fixed**, so that two layers of the same reference type
+> land on opposite sides of the gate. Identify the type by whatever means the
+> port has; then consult only the type.
+>
+> **And a port-level choice, labelled as such.** Once a port has fixed how its
+> generic four-byte vector maps onto reference layer types, membership follows.
+> loopmesh makes that mapping total — *every* `Vec4U8` loop layer stands for
+> byte RGBA and is therefore blendable, roled or not. That is a defensible
+> choice (byte RGBA is the reference's only four-`u8`-lane loop layer type, so
+> nothing else competes for the shape), but it is a **choice about the port's
+> type mapping**, not something the reference dictates; a port that later grew
+> a second four-byte-vector meaning would have to revisit it. What the
+> reference *does* dictate is the part after the mapping: consulting the colour
+> role in the §6.3.0 gate — to make a roled byte layer merge and a bare one not
+> — reintroduces exactly the role-dependent membership §6.6.1.4.0(a) forbids.
+
 **Confidence.** (a), (b) and (d) are pinned by **running cross-backend
 assertions**, on three topologies. Two A/B arms decorate the L-shape merge
 fixture with a second, **non**-blendable loop layer — one scalar float, one
@@ -1254,6 +1340,116 @@ arm, `inset_interpolate_corner_merge_gate_is_per_layer_not_conjunctive_l_shape`:
 two blendable 2-float layers on one mesh, one gate pair agreeing within
 threshold and one disagreeing grossly, and both backends merge the first while
 declining the second in the same operator call.
+
+(e) is measured only in part, and the two halves need separating carefully.
+What **is** pinned cross-backend is byte colour's *survival and round-trip*:
+`inset_interpolate_byte_rgba_loop_layer_round_trips_l_shape` decorates the same
+L-shape merge fixture with a byte-colour loop layer and requires both backends
+to produce identical lanes at every surviving corner after a `use_interpolate`
+inset, compared exactly on the raw `0..=255` scale so a one-unit rounding
+disagreement fails it, with non-vacuity guards against the layer being absent
+or flattened on either side. That establishes byte colour is carried through
+§7's re-bake and §6.3.0's per-layer merge at all — the prior question.
+
+What that arm does **not** measure is (e)'s **membership** claim. It seeds a
+single colour-roled byte layer and never contrasts it against a bare byte-RGBA
+layer, so it is equally consistent with the type-keyed rule and with a
+role-dependent one; it discriminates the membership claim in neither direction.
+The membership contrast is pinned **in-crate only**, by loopmesh's
+`merge_gate_byte_rgba_membership_is_role_independent`, which asserts a bare and
+a colour-roled byte-RGBA layer open the gate alike while their interpolation
+policies differ. A cross-backend arm for it would need a backend pair that can
+express a *non-colour* byte-carrying layer type on both sides; that is the
+natural follow-up.
+
+(e)'s **threshold** claim — that the comparison happens on the raw `0..=255`
+lane scale, which makes `1e-3` vacuous there — **is** measured cross-backend,
+and it is worth being precise about what can and cannot be pinned, because an
+earlier version of this section over-claimed the impossibility.
+
+What cannot be built is a fixture *of the float-RGBA band arms' shape*: those
+straddle a tolerance band from below and above, and a byte layer cannot express
+the sub-unit disagreement the lower side would need. That is a genuine
+inexpressibility, but it is narrow — and it is **not** the claim under test.
+The claim is about the *scale*, and the two candidate readings disagree over a
+wide, multi-unit, perfectly byte-expressible band: had the lanes been
+normalised to `0..=1` first, the same `1e-3` would admit ≈8 steps in one
+component. So any disagreement of 1–8 lane steps **merges under the wrong
+reading and declines under the reference's**, and that is directly fixturable.
+
+Two arms pin the **declining** side of it, both on the same L-shape merge
+fixture with the carrier field mapped onto the byte lane scale:
+`inset_interpolate_corner_merge_byte_rgba_three_lane_steps_decline_l_shape`
+(three steps: `9.0` raw, versus `1.38e-4` normalised) and
+`..._byte_rgba_one_lane_step_declines_l_shape` (one step: `1.0` raw, versus
+`1.5e-5` normalised — the sharpest form, since it shows the tolerance is not
+merely narrow but vacuous). Both backends decline in both arms, and the
+verdict is asserted on each backend independently.
+
+Reading the verdict needed a different probe from the float arms. Those key on
+the §7-rebaked value `0.551` surviving at the concave corner, which byte
+quantisation makes unreliable — distinct corners collide onto one lane value.
+The byte arms instead read the merge **structurally, at the loops the merge
+actually writes**: the two **moved inset corners** flanking the concave corner —
+the `v` of §6.3, canonical `(0.15, 1.0)` and `(0.85, 0.85)`, off-grid by
+construction since the fixture's original vertices sit at integer coordinates.
+The probe counts the distinct carrier values across *every* loop incident to
+each of those corners: one when the merge's writes (steps 6–8) drive them
+together, more than one when it declines. Note the anchoring carefully — the
+step-5 **gate** loops are the rim pair at the far, untagged rim vertex, and the
+merge never writes them (§6.3, the layout block); the probe deliberately reads
+the other end of the side edge. That read is layer-kind agnostic, which is what
+lets two float-RGBA control arms —
+`..._concave_corner_read_reports_a_fired_merge_l_shape` and
+`..._reports_a_declined_merge_l_shape` — establish that it reports *both*
+verdicts on this fixture family. Without them, "byte colour declines" would be
+consistent with a probe that never reports a merge at all.
+
+One caveat on the probe, worth recording because it bounds what a "declined"
+reading proves: the decline branch also reports "declined" if any *unrelated*
+loop at those corners happens to keep a distinct value, so it is not by itself
+evidence that the gate closed. Its non-vacuity rests on the float "fired"
+control sharing the same carrier field and the same fixture, which establishes
+that a single-value outcome is reachable at those corners at all.
+
+**Only the declining direction is measured for byte colour.** That is the
+direction where the two readings of the scale differ, and the one- and
+three-lane-step arms pin it. Byte colour's **firing** direction — that a
+bit-identical rim pair actually opens the gate *and* that steps 6–8's writes at
+`v` are then observable — is **unmeasured with the present carrier**, and no arm
+in the suite asserts it.
+
+The reason is a property of the carrier field, not of the claim. Every merge-gate
+fixture carries the same scalar field `s = 0.5 + 0.02x + 0.04y` plus a
+per-face `offset` applied to one tagged face, mapped onto the byte lane scale as
+`20 + 20x + 40y (+ offset)`. The `offset` is the *only* discontinuity in the
+field, and it is simultaneously (i) the disagreement the step-5 gate reads at the
+rim pair and (ii) the only thing that could make the loops at `v` differ from
+each other. Zeroing it to obtain a bit-identical gate pair therefore also makes
+the field **globally affine with no discontinuity anywhere** — and §7's per-face
+re-bake reproduces an affine field exactly on both backends, at both probed
+corners onto exact integer lanes (`63` and `71`), so quantisation cannot split
+them either. Every loop at those corners already carries one value *before*
+steps 6–8 write anything, and the moved-corner probe reports "fired"
+unconditionally: it would report the same had the merge declined, or had the
+merge been deleted from the implementation outright. An arm built that way
+asserts nothing.
+
+Note that this is a limitation of *this fixture family*, not an
+inexpressibility: the argument that the firing direction cannot be fixtured at
+all was made in an earlier version of this section and was wrong, for the reason
+given above — the gate loops and the written loops are different loops, so a
+bit-identical rim pair does not by itself force the written loops to agree. A
+real firing arm needs a carrier whose discontinuity sits **where the merge
+writes** (`behind_B`, the step-7 walk targets at `v`, `corner_wall`/`corner_B`)
+while the step-5 rim pair remains bit-identical at the far untagged rim vertex
+the gate reads. The present affine carrier collapses those two conditions into
+one; separating them requires a carrier that is not a function of position
+alone. That fixture is the natural follow-up (tracked in
+`bmesh-parity/FOLLOWUPS.md`); until it lands, treat byte colour's firing
+direction as normative-only, inherited from
+[`BEVEL.md`](BEVEL.md) §6.6.1.4.0(b)'s statement of the predicate rather than
+established by measurement.
 
 > **A seeding trap for anyone adding arms here.** Seed a non-blendable
 > scalar-float layer at *small, exactly-representable* magnitudes —
