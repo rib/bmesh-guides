@@ -1053,8 +1053,10 @@ Then the algorithm, in execution order:
    loop carries the snapshot of its inset face's original seam-corner value,
    the two agree when the original mesh carried a **continuous** UV
    across that rim corner, and differ when the user had placed a deliberate
-   UV seam there. If they differ, the merge is **skipped entirely**,
-   preserving the user's seam. (This is why a fixture with a *continuous* UV
+   UV seam there. If they differ, the merge is **skipped entirely for that
+   layer** (the gate is evaluated per blendable layer against that layer's own
+   rim pair — see §6.3.0(c)), preserving the user's seam. (This is why a
+   fixture with a *continuous* UV
    exercises the merge-fires path and a fixture with a per-face-constant or
    island-boundary UV at the rim exercises the merge-skips path — see
    §6.3.2.) The gate is reached only after the step-4 early-out has let the
@@ -1087,10 +1089,19 @@ Then the algorithm, in execution order:
    2. a plain **copy** of `behind_wall` **onto `behind_B`**, which
       immediately **overwrites the midpoint just written in (1)**.
 
+   Both writes are **per blendable layer**, not whole-customdata-block
+   operations: read "copy" here as "copy this layer's value", and read the
+   whole of steps 6–8 as the body of a loop over the blendable layers. A
+   literal block copy of `behind_wall` onto `behind_B` would drag the
+   non-blendable layers along with it and diverge — §6.3.0(a) states the
+   write scope normatively.
+
    The net effect is that **the midpoint is dead — computed, then clobbered
-   the very next line.** After step 6 both behind loops carry
-   **`behind_wall`'s original §7 value** — a *single* behind-face value, not
-   an average of the two. `behind_wall` here is the loop reached by crossing
+   the very next line.** After step 6 both behind loops carry, **in each
+   blendable layer**, **`behind_wall`'s original §7 value** for that layer — a
+   *single* behind-face value, not an average of the two. Non-blendable layers
+   at `behind_B` are untouched and keep their own §7 values.
+   `behind_wall` here is the loop reached by crossing
    wall A's inset edge (step 2), i.e. the **A-side** behind loop of *this*
    invocation.
    The reconciled value the invocation then propagates (`data_src`) is this
@@ -1128,15 +1139,16 @@ Then the algorithm, in execution order:
      values** carried by this invocation — `corner_wall`'s or `corner_B`'s
      value as they stand at the moment the walk begins (the reconciled value
      copied onto matching loops is `behind_wall`'s value from step 6). These
-     two comparison values are the **corner-pair** values at `v`, read while they still hold
-     the value they carried *into* this invocation: the merge writes the
+     two comparison values are the **corner-pair** values at `v`, read while
+     they still hold the value they carried *into* this invocation: the merge
+     writes the
      reconciled value onto the corner pair only *after* this walk completes
      (step 8 below), so reading the corner-pair values during the walk
      naturally sees their incoming values. An implementation that re-orders
      the writes — copying the reconciled value onto `corner_wall`/`corner_B`
      *before* the walk — must instead cache the two comparison values up
-     front, or it will compare against the reconciled value and poison the value-match so
-     it either matches nothing or matches everything. The value-match guard
+     front, or it will compare against the reconciled value and poison the
+     value-match so it either matches nothing or matches everything. The value-match guard
      is what stops the propagation from clobbering an unrelated UV island
      that happens to share the corner vertex — but it is a *tolerant* guard:
      a loop within the layer's epsilon of a comparison value is collapsed, a
@@ -1149,6 +1161,116 @@ Then the algorithm, in execution order:
    *local* write to the two corner-pair loops of **this** invocation — it does
    **not** ripple out to collapse the whole hub fan (see the empirical note
    below).
+
+#### 6.3.0 The scope of the merge's writes — per layer, blendable set only
+
+Steps 5–8 above are written in the singular ("its value", "the reconciled
+value") as if a loop carried one value. It does not: a loop carries one value
+*per loop layer*, and the merge's scope over those layers is the part an
+implementation most easily gets wrong, because getting the **reads** right
+(§6.6.1.4.0(a)'s blendable set) does not by itself get the **writes** right.
+The rule, stated normatively:
+
+**(a) Every write is confined to the blendable set.** Each of the merge's
+writes — the step-6 mix, the step-6 copy that clobbers it, the step-7
+propagation copy, and both step-8 corner-pair copies — touches **only** the
+storage of a blendable layer ([`BEVEL.md`](BEVEL.md) §6.6.1.4.0(a)'s closed
+four-type list). Every non-blendable loop layer is left **exactly** at the
+value it carried **into** the merge, at every loop the merge touches —
+including the two corner loops, the two behind loops, and every loop the
+step-7 walk visits. For an inset-face loop that incoming value is what phase
+four (§7) rebaked into it; for a **wall**-side loop (`corner_wall`, and
+`corner_B` when B is a wall) §7 never wrote there at all — the value is the
+one §6.2 copied in from the inset face's post-§7 loops. Either way the merge
+leaves it untouched. So a merged corner is a *mixture*: its UV (or colour)
+carries the reconciled value, while its scalar-float, 3-vector, integer and
+boolean layers still carry whatever the independent per-face resample of §7
+produced (or, on a wall loop, whatever §6.2 copied across) — including the
+tiny inter-face disagreements that resample leaves in them. The merge does not repair those and must not overwrite them.
+
+> **This is the trap.** §6.6.1.4.0(a) is phrased in [`BEVEL.md`](BEVEL.md) as a
+> *read* scope, because in bevel's condition (2) reading is all that happens.
+> Here the same set bounds the writes as well. An implementation that respects
+> the set when deciding *whether* to merge but then performs the merge with a
+> whole-customdata-block copy (copying every layer's bytes from source loop to
+> destination loop in one call) satisfies the read rule and still diverges: it
+> silently propagates the source loop's non-blendable values across the corner,
+> clobbering values the gate had just correctly refused to even look at. Write
+> **layer by layer**, over the blendable layers only; do not reach for a
+> block-copy primitive anywhere in steps 6, 7 or 8.
+
+**(b) There are no per-step differences.** Steps 6, 7 and 8 all obey (a)
+identically. There is no step that is broader than the others, and in
+particular the step-8 corner seeding is not a whole-block copy even though it
+is described as "copies the reconciled value onto both corner loops".
+
+**(c) The whole merge is per-layer, and layers are independent.** Read steps
+5–8 as the *body of a loop over the blendable loop layers*, not as one pass
+that decides once and then writes many layers. Each blendable layer runs its
+own step-5 gate against **its own** rim-pair values, and merges (or is skipped)
+on that verdict alone. Consequences worth stating explicitly:
+
+- With two blendable layers present, a rim-pair disagreement in the *first*
+  does **not** veto the merge of the *second*. The step-5 gate is **not** a
+  conjunction across layers. An implementation whose gate is "all blendable
+  layers agree" is wrong in the direction of under-merging; one whose gate is
+  "any blendable layer agrees" is wrong in the direction of over-merging.
+- The step-7 propagation walk's value-match guard is likewise per-layer
+  *(inferred from the same loop structure, not measured — see **Confidence**
+  below)*: a loop may match the comparison values in the UV layer (and so be
+  overwritten there) while failing to match in a colour layer (and so keep its rebaked
+  colour). The walk is not a per-loop all-or-nothing decision.
+- The *topology* the merge computes, by contrast, is layer-independent and
+  computed once: the three loop pairs (§6.3's steps 1–3), the step-4
+  same-behind-face early-out, and step 7's edge-adjacency test are all pure
+  topology and are shared by every layer's pass. Only the gate, the
+  comparisons, and the writes are per-layer.
+
+**(d) The operator-level precondition is a disjunction, not a conjunction.**
+Whether the merge runs *at all* for a given inset is decided once, before any
+of this: it runs if `use_interpolate` is set **and at least one** loop layer is
+blendable. That coarse test only avoids paying for a merge that could not
+possibly write anything; it does not license writing to any layer that (a)
+excludes.
+
+**Confidence.** (a), (b) and (d) are pinned by **running cross-backend
+assertions**, on three topologies. Two A/B arms decorate the L-shape merge
+fixture with a second, **non**-blendable loop layer — one scalar float, one
+`i32` — alongside the blendable 2-float layer that drives the merge
+(`inset_interpolate_corner_merge_scalar_float_layer_does_not_veto_l_shape` and
+`..._int32_layer_does_not_veto_l_shape`), and both backends agree in leaving
+the non-blendable layer at its §7 value at the merged corner while writing the
+blendable one. Both arms once surfaced the loopmesh write-scope divergence that
+(a) describes and were `#[ignore]`d for it; that fix has landed and both arms
+now run un-ignored and pass. They cover the concave corner of the L-shape
+selection — steps 6 and 8 — and are joined by three `disk_fan(8)` arms that
+reach corners of higher valence and, for the first time, the **step-7
+propagation** write:
+`inset_interpolate_corner_merge_step7_write_scope_disk_fan_5_of_8`,
+`..._6_of_8`, and
+`inset_interpolate_corner_merge_step8_write_scope_disk_fan_4_of_8`.
+(c)'s first bullet — the non-conjunctive gate — is likewise a cross-backend
+arm, `inset_interpolate_corner_merge_gate_is_per_layer_not_conjunctive_l_shape`:
+two blendable 2-float layers on one mesh, one gate pair agreeing within
+threshold and one disagreeing grossly, and both backends merge the first while
+declining the second in the same operator call.
+
+> **A seeding trap for anyone adding arms here.** Seed a non-blendable
+> scalar-float layer at *small, exactly-representable* magnitudes —
+> `0.125·k` — not at magnitude ~100. §7's independent per-face resample
+> leaves inter-face disagreements of order 1e-5 absolute in these layers
+> (anticipated by (a) above); at a large seed magnitude that noise straddles
+> the canonical form's quantisation step and the two backends land on
+> different quantised buckets, producing a spurious one-unit difference that
+> looks like a write-scope bug and is not.
+
+
+
+The one part of (c) **not** measured is its second bullet — the step-7
+propagation walk's value-match being per-layer as well. That follows from the
+same per-layer loop structure and is stated normatively here, but no fixture
+yet drives one loop to match a comparison value in one blendable layer and miss
+in another. Noted rather than guessed.
 
 > **What the merge actually does at a fan hub — and what it does *not*.**
 > An earlier version of this section claimed the per-invocation merge

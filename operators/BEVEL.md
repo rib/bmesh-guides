@@ -3147,6 +3147,14 @@ exact.
 
 **(a) Which loop layers are consulted — the blendable set.**
 
+> **Read *and* write, where the caller writes.** This section is phrased as a
+> *read* scope because condition (2) only ever reads. The set itself is not
+> read-only: callers that both consult and modify loop layers — the corner
+> merge of [`INSET.md`](INSET.md) §6.3 is the case in point — bound their
+> **writes** by the same list, leaving every non-member layer untouched. See
+> [`INSET.md`](INSET.md) §6.3.0. Do not read "consulted" as licensing a
+> whole-block write once the set has approved the operation.
+
 **The normative statement is a closed list keyed on layer type.** A loop layer
 participates in condition (2) if and only if its *type* is one of the four
 **blendable** kinds below; every other loop-layer type is skipped entirely and its
