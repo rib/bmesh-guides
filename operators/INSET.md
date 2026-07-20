@@ -918,9 +918,17 @@ The merge is gated on the mesh having a **math layer** — and "math layer" here
 is a *different* predicate from "layer whose type defines an interpolation"
 ([`../BMESH.md`](../BMESH.md) §10.1.4). A math layer is one whose type supports
 the *arithmetic* the merge itself needs — pairwise add and scalar multiply, so
-two corner values can be averaged. The float family (UVs, colours) qualifies;
+two corner values can be averaged. UVs and colours qualify;
 the integer and boolean layers do **not**, even though they *are* interpolable
 by the resample of §7. So the merge simply never runs on them.
+
+**This is the same predicate [`BEVEL.md`](BEVEL.md) §6.6.1.4.0(a) calls
+*blendable*, and it is normatively specified there** — as a closed list of four
+layer *types*, decided by type alone and not by the layer's name, role, or
+contents. Read that list rather than the two-operation phrasing above, which is a
+loose gloss: taken literally it would admit a scalar float or 3-component float
+vector loop layer, and neither gate does. Do not build two predicates; there is
+one class, named twice.
 
 That gate is well matched to the need. The divergence the merge repairs arises
 between two *fractionally rebaked* values, and on a per-face-uniform layer of

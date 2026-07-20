@@ -1163,7 +1163,7 @@ For each new-face kind:
     `mark_seam` flag); **or**
   - the fill is the odd-`segments` vertex-bevel case and the extra **vertex-level**
     contiguity check of §6.6.1.4 fires (the loops around `v` disagree on an
-    interpolable layer even though no single leg does).
+    **blendable** layer (§6.6.1.4.0(a)) even though no single leg does).
 
   This is a single boolean on `v`, computed before any face is built, and it is
   **all-or-nothing for the entire ring-spanning fill**: if `v` is seam-carrying,
@@ -2282,14 +2282,33 @@ walk that orders the ring-verts, §4 / §5.1; its *direction* is fixed by the
 outward normal, so it is not a bookkeeping artifact — only its *starting edge*
 is, §6.6.1.2). Two faces flank each fan edge `e`: the one **CCW-before** `e` (the
 wedge between `e`'s predecessor and `e`) and the one **CCW-after** it. Call them
-`prev_face(e)` and `next_face(e)`. Both have an equivalent winding-based
-characterisation that is often easier to evaluate, and which ties this rule to
-the one §6.5.1 already uses for edges:
+`prev_face(e)` and `next_face(e)`. On a **consistently wound** flank pair — and
+*only* there — both have an equivalent winding-based characterisation that is
+often easier to evaluate, and which ties this rule to the one §6.5.1 already uses
+for edges:
 
+> **Valid only when `e`'s two flanking faces are consistently wound** (their two
+> loops at `e` run in opposite directions along it). Under that hypothesis:
 > `next_face(e)` is the incident face whose **winding leaves `v` along `e`** (`e`
 > is that face's winding-*outgoing* edge at the corner); `prev_face(e)` is the
 > incident face whose **winding arrives at `v` along `e`** (`e` is its
 > winding-*incoming* edge at the corner).
+
+**Do not promote that equivalence to a definition.** The definition is the
+fan-order one above it, which is **winding-blind**: it asks only which face
+occupies the wedge before / after `e`, an incidence question. On an
+**inconsistently wound** radial-2 edge the two flanks present the *same*-direction
+loop at one endpoint, so the winding phrasing finds two arriving faces and no
+departing one (or vice versa) and reports an **empty slot** — while the fan-order
+definition fills both slots. Resolving the primitive by winding is therefore a
+real mis-implementation, and it is the one §6.6.1.4's winding-blind box rules out
+by name: it mis-files such a leg as a condition-(1) interpolation seam and
+re-routes the corner's ring-spanning donors through the tie-break on a mesh the
+reference leaves positional. Every winding-phrased restatement of `prev_face` /
+`next_face` below inherits this qualifier — specifically the **open-fan fallback**
+paragraph in this subsection, the **strip-quad donor** bullet, and the **§6.6.2
+table**. Where a later restatement is phrased in winding terms without repeating
+the hedge, read it as hedged.
 
 **A boundvert's representative face is `prev_face` of the boundvert's own edge.**
 "Its own edge" is the **beveled** edge it sits on when it has one, and otherwise
@@ -2307,7 +2326,13 @@ modes** — an unbeveled-leg boundvert is *not* a vertex-bevel-only phenomenon:
   the rule is the same: `prev_face` of the boundvert's (unbeveled) edge.
 
 **The open-fan fallback.** `prev_face(e)` is the face whose winding *arrives* at
-the corner along `e`. On the **first leg of an open fan** (§6.2) — i.e. at a
+the corner along `e` — again **only on a consistently wound flank pair**, per the
+qualifier box above; the fan-order definition is what actually decides whether the
+slot is empty, and the fallback chain below is entered only when *it* resolves
+nothing. (Evaluating this paragraph's winding phrasing literally at an interior
+corner of an inconsistently wound pair reports a spurious empty slot and takes a
+fallback branch that, on such an input, must never be reached.) On the **first
+leg of an open fan** (§6.2) — i.e. at a
 corner on the mesh boundary — no face arrives along that leg, so the primitive
 degrades in a fixed order. The degradation exists **only in the unbeveled
 clause**, and it can, because of a hard invariant of this operator:
@@ -2334,6 +2359,56 @@ vertex mode keeps wire spokes in the disk and gives each one its own ring vert
 (§7.2.1), so a wire's ring vert is a boundvert with no flanking face to donate from.
 This is vertex mode only — in **edge** mode a wire is not in the disk at all and
 never mints a boundvert, so it cannot starve anything; its whole story is §8.3.0.4.)
+
+**But the wire route is pre-empted by the seam override *for the ring-spanning
+fills only*, and you must read the two rules together — and mind the scope.** A
+wire leg is a condition-(1) interpolation seam **unconditionally** (§6.6.1.4, the
+wire-leg bullet — both of its flanking slots are empty), so a corner carrying one
+is seam-carrying, and its **ring-spanning** fills leave the positional rule
+entirely for the tie-break. Those fills take the `legs = all_legs(v)` arm exactly
+when the bevel is an **edge** bevel with a single beveled leg at `v` **or** a
+**vertex** bevel at odd `segments` (§6.6.1.4 states the arm; do not shorten it to
+the vertex case alone). On that arm the tie-break's candidate set is built from
+*every* incident leg, so it returns a donor as soon as the corner has **any**
+faced leg at all (§6.6.1.4's incident-face corollary). So for the ring-spanning
+fills the starved-boundvert route into a template-less mint does **not** fire at
+an ordinary wire-plus-faces corner: it survives only where the tie-break has no
+faced candidate to return — in the limit, the **full wire star** of §6.2.1, a
+beveled vertex with no incident face whatsoever (and there the cap has no
+original neighbour to inherit from in any case).
+
+> **Two scope notes, both of which an implementor will otherwise get wrong.**
+>
+> - **The complementary arm is never reached with an empty leg set, so
+>   `tie_break(&[])` does not arise.** The worry is the even-`segments` vertex
+>   bevel, where no leg is beveled and `beveled_legs(v)` would be empty. It does
+>   not arise, because in **vertex** mode the ring-spanning fill *is* the centre
+>   n-gon (the single-segment cap being its `segments = 1` instance), and that
+>   fill exists **only at odd `segments`** — the even case builds no ring-spanning
+>   fill to need a donor at all. On the edge-bevel side the else-arm is only
+>   selected when two or more legs are beveled, which is non-empty by
+>   construction. The empty-candidate-set question is therefore vacuous rather
+>   than merely unstated.
+> - **The pre-emption covers ring-spanning fills only — the `segments ≥ 2`
+>   per-sector faces are *not* overridden.** Those take their donors from the
+>   positional primitive directly (§6.6.1's grid rule: each sector quad's corners
+>   are fed from the **next** boundvert's representative, one diagonal corner
+>   excepted where it takes its own boundvert's when that leg is not a seam), with
+>   no tie-break anywhere in the path. Worse, the whole stage-1 inherit *and* the
+>   per-corner interpolation are gated on the **first** corner slot alone: if that
+>   slot is empty the face is minted fully template-less even when the other three
+>   slots hold real faces. So a starved wire boundvert would structurally empty
+>   the first slot of the sector before it. This is **not** a pinnable second
+>   route into §6.6.1.3's mint, though, and it is not a counter-example to it: the
+>   positional primitive is itself **under-defined** at a boundvert whose only leg
+>   is face-less — no branch of it yields a face and the reference settles on no
+>   particular value — so the wire-plus-faces corner at `segments ≥ 2` is
+>   **unspecified territory, out of A/B scope**, not documented behaviour. Read
+>   §6.6.1.3's "single residual route" as scoped to the **ring-spanning** fills
+>   (which at `segments = 1` is every fill there is).
+>
+> Treat the paragraph above the box as describing the *positional* primitive's
+> behaviour in isolation, not the donor a ring-spanning fill actually receives.
 
 ```rust
 fn representative_face_of_boundvert(bnd: BoundVert) -> Option<Face> {
@@ -2383,10 +2458,13 @@ With that, the donor of each new-face kind:
 - **Edge-bevel strip quad (§7.1), and the profile-strip run that generalises it
   at `segments ≥ 2` (§8.2.2).** The strip runs along the beveled edge `E` between
   its two flanking original faces. Its donor is **`prev_face(E)` evaluated at the
-  endpoint the strip is anchored on** — equivalently, and this is the useful
-  form: **the flanking face whose winding traverses `E` *into* that endpoint**.
-  The two flanking faces of a manifold edge traverse it in opposite directions,
-  so this names exactly one of them. Unlike the ring-spanning fills, **no fan
+  endpoint the strip is anchored on** — equivalently, **on a consistently wound
+  flank pair**, and this is the useful form: **the flanking face whose winding
+  traverses `E` *into* that endpoint**. Two *consistently wound* flanking faces of
+  a manifold edge traverse it in opposite directions, so this names exactly one of
+  them; on an **inconsistently wound** pair the winding form names both or neither
+  and must not be used — fall back to the fan-order definition, which stays
+  well-defined (§6.6.1's qualifier box). Unlike the ring-spanning fills, **no fan
   anchor enters** — `prev_face(E)` is fixed by the fan's *direction*, which the
   outward normal determines. The only bookkeeping input is *which endpoint of `E`
   the strip is anchored on*; the operator uses the edge's **stored first
@@ -2665,7 +2743,7 @@ genuine isomorphism invariant — and the ring-spanning donor therefore hard-A/B
 assertable — is the one where **every candidate face lies in the same
 interpolation component**, so the leading key ties and the pick falls to the
 remaining keys (selection flag, material slot, bounding-box centre), all of which
-are invariants. That regime includes, importantly, **any mesh with no UV-class
+are invariants. That regime includes, importantly, **any mesh with no float2
 loop layer at all** — where the component key is not even computed — which is
 exactly where a **boundary-leg-seamed** corner lives. So the sharpest
 hard-assertable pin available today is a **boundary-touching corner on an
@@ -2719,6 +2797,29 @@ chain, a beveled edge heading a restarted run has no arriving face, its boundver
 yields no representative, and a fill fed from it is minted template-less by the
 same mechanism. That is a degenerate-input corner, not a fill kind — and note that
 it is **not** the mesh boundary, which resolves normally.
+
+**Why "single", given that §6.6.1 also describes a wire leg starving the
+unbeveled clause — and the scope that qualifier carries.** A wire leg does starve
+the *positional* primitive, but for a **ring-spanning** fill it never reaches this
+mint: a wire leg is a condition-(1) seam unconditionally (§6.6.1.4), so those
+fills take the tie-break instead, and on the `legs = all_legs(v)` arm — an edge
+bevel with a single beveled leg at `v`, **or** a vertex bevel at odd `segments` —
+that returns a donor whenever the corner has any faced leg. The wire route bottoms
+out only at the **full wire star** of §6.2.1, where no incident face exists to
+donate from at all — a vacuous case rather than a second live route.
+
+Two scopes are therefore doing work in "single residual route", and both are
+load-bearing (§6.6.1's box sources them):
+
+- *Single route on an input with faces at the corner* — the full wire star is the
+  vacuous escape.
+- *Single route among the **ring-spanning** fills.* The tie-break override does
+  not reach the `segments ≥ 2` **per-sector** faces, which read the positional
+  primitive un-overridden, so a starved boundvert is not pre-empted there. That
+  does not make it a second *documented* route: the positional primitive is
+  under-defined at a boundvert whose only leg is face-less, so the
+  wire-plus-faces corner at `segments ≥ 2` is unspecified and out of A/B scope
+  rather than a template-less mint this section should claim.
 
 Both of the cutoff fill's face kinds (§8.3.2) are affected:
 
@@ -2774,10 +2875,60 @@ interpolation seam when either of two independent conditions holds:
    - **Legs at a fan-broken corner** — a non-manifold vertex whose fan walk restarts
      (§6.6.1). The leg heading a restarted run has no fan-predecessor, so its
      arriving side is empty.
+   - **Wire legs**, in **vertex** bevel only. A *wire leg* is an incident edge
+     carrying **no** faces at all (radial-0) — a bare spoke, not a boundary edge,
+     which has one. Vertex mode keeps wire spokes in the disk and mints a boundvert
+     for each (§7.2.1, §6.6.1's fallback discussion), so a wire leg is present at
+     the corner with **both** flanking slots empty and is a seam a fortiori. In
+     **edge** mode a wire is not in the disk and never mints a boundvert, so it
+     cannot make the corner seam-carrying at all (§8.3.0.4).
    - **Not** a merely non-manifold *edge*. An edge with three or more faces does
      not "miss" a face; if the fan walk assigned it both an arriving and a departing
      face, this clause does **not** fire and the test falls through to condition (2).
-2. **Its two flanking faces disagree on an interpolable loop layer.** This test
+   - **Not** an **inconsistently wound** flank pair. The fan's slot-filling is
+     winding-independent, exactly as the edge's own radial slots are (§7.8.5); the
+     two sites do **not** disagree on this axis. See the box immediately below,
+     which settles it — this used to be the guide's most tempting wrong inference.
+
+   **Condition (1) is winding-blind — the fan's slots and the edge's slots agree.**
+   Both stages that fill a leg's two flanking-face slots ask only *incidence*
+   questions, never *direction* ones:
+
+   - **Ordering the corner's legs.** The cyclic leg order is grown one leg at a
+     time by asking, of the leg just placed, "which not-yet-placed leg of this
+     corner shares a face with it, meeting it at this corner?" — answered by
+     walking each face's corner cycle and taking the *other* corner-edge of the
+     loop sitting at the beveled vertex. That step reads the loop in whichever
+     direction the face happens to be wound; both windings answer.
+   - **Assigning a face to each gap.** For each adjacent pair of legs, the gap
+     between them takes a face that carries **consecutive corners on both legs** —
+     again a pure adjacency test. Where more than one face qualifies (a
+     non-manifold gap), one whose corner is *anchored at the beveled vertex* is
+     preferred. That is a **preference among candidates**, not a filter: it can
+     change *which* face lands in the slot, never whether the slot is filled.
+
+   So a radial-2 edge whose two flanks are wound **inconsistently** still resolves
+   a face into both of its endpoints' fan slots, and condition (1) does not fire on
+   it at the **corner** level any more than it does at the **edge** level. A leg is
+   a condition-(1) seam only when the gap beside it genuinely holds **no face**: a
+   mesh-boundary gap, the gap at which a fan-broken corner's walk restarts, or a
+   wire leg (vertex mode only) — the three affirmative bullets above, in list
+   order.
+
+   The mis-implementation this rules out: resolving a leg's arriving / departing
+   face by *winding* (take the flank whose loop runs out of the vertex along the
+   leg, and the flank whose loop runs into it) reports an **empty** slot at one
+   endpoint of an inconsistently wound radial-2 edge — because both flanks present
+   the same-direction loop there — and so mis-files that leg as a condition-(1)
+   seam. That routes the corner's ring-spanning fills through the tie-break on a
+   mesh the reference leaves positional, and it does so on an **untextured**
+   fixture, where condition (2)'s zero-loop-layer short-circuit would otherwise
+   guarantee "not a seam".
+2. **Its two flanking faces disagree on a *blendable* loop layer.** ("Blendable"
+   is a strictly narrower class than "interpolable" — the 32-bit integer and
+   boolean loop layers *are* interpolable
+   ([`../BMESH.md`](../BMESH.md) §10.1.4) yet are **not** consulted here.
+   §6.6.1.4.0(a) gives the closed list.) This test
    short-circuits to "contiguous" — *not a seam* — the moment the mesh has **zero
    loop layers**, before any topology is examined. That short-circuit is why
    condition (1) is the only one that can fire on an untextured mesh. When at least
@@ -2787,10 +2938,10 @@ interpolation seam when either of two independent conditions holds:
    edge** with three or more loops, or a pair of flanking faces wound
    inconsistently — is a **seam** on that ground alone, whatever its layer values.
    Otherwise, compare at *both* endpoints of the edge the two faces' loop values on
-   every per-loop layer that carries *interpolable* (math-valued) data — UVs above
-   all, but vertex colours and any other float-valued loop layer count too. Any
-   disagreement makes the edge a seam. The archetype is an edge on a **UV-island
-   boundary**.
+   every **blendable** per-loop layer. Any disagreement makes the edge a seam. The
+   archetype is an edge on a **UV-island boundary**. Which layers count as
+   blendable, and what "disagreement" means numerically, are both narrower and more
+   forgiving than they look — see §6.6.1.4.0, which settles them.
 
    The corollary an implementor must not miss: **a fan-resolved non-manifold edge
    is a seam iff the mesh has at least one loop layer.** On a zero-loop-layer mesh
@@ -2849,7 +3000,7 @@ Consequences worth internalising, because two of them invert the naive reading:
   fills through the tie-break.
 - **A vertex-level check exists too, but only for odd-`segments` vertex bevel.**
   There the corner is *additionally* declared seamed when the loops around the
-  vertex disagree on an interpolable layer even though no single edge does (a
+  vertex disagree on a **blendable** layer (§6.6.1.4.0(a)) even though no single edge does (a
   discontinuity that only shows up as a fan-wide inconsistency). Edge bevel does
   not run this check.
 - The **edge-level** form of the test — is *this* beveled edge a seam — is what the
@@ -2891,7 +3042,7 @@ tie_break(&candidates)          // second application: the donor
 
 Two details in there matter. `degenerate_uv_image` drops a candidate whose UV
 image of the corner's boundary collapses to (near-)zero area — it is applied
-**only when a UV-class layer is present**, and if it eliminates *every* candidate
+**only when a float2 loop layer is present** (the type gate of §6.6.1.4.0(a)), and if it eliminates *every* candidate
 the first per-leg winner is used regardless. And `tie_break` is applied **twice**:
 once per leg to pick between its two flanking faces, once over the survivors.
 
@@ -2905,12 +3056,26 @@ keep the smallest; the first key that separates them wins. Nulls are not
 candidates.
 
 1. **Lowest interpolation-layer component id** (§6.6.1.4.1). **This key exists
-   only when a UV-class (float2) loop layer is present *and* `segments` is odd.**
-   In every other configuration — no UV layer, or an even segment count — it is a
-   constant and **ties for every candidate**. Note the corollary: a *colour-only*
-   discontinuity still marks the edge a seam (so the override fires) but leaves
-   this key tied, because the component partition is computed from UV-class layers
-   alone.
+   only when the mesh carries at least one loop layer of the 2-float type** —
+   the type gate of §6.6.1.4.0(a), decided by the layer's **type alone**, *not*
+   its name, role, or run-time contents — ***and* `segments` is odd.** In every
+   other configuration — no float2 loop layer, or an even segment count — it is
+   a constant and **ties for every candidate**.
+
+   Note the corollary, and note precisely how far it reaches: what the float2
+   gate decides is whether the partition is **built at all**, keyed on the mesh's
+   *layer inventory*; it does **not** decide which layers the partition's edges
+   are read from — those are the full blendable set (§6.6.1.4.1). So a
+   *colour-only* discontinuity marks the edge a seam (the override fires) either
+   way, but:
+   - on a mesh carrying **no float2 loop layer at all**, no partition is built,
+     so key 1 ties and the pick falls through to keys 2–4;
+   - on a mesh that **does** carry a float2 loop layer, the partition is armed
+     and its edges see the colour discontinuity, so the colour-only
+     discontinuity **does** split components and key 1 is **live**.
+
+   "Colour-only ⇒ key 1 tied" is therefore a statement about *float2-free
+   meshes*, not about colour.
 2. **Selected beats unselected.** This reads the candidate face's **own selection
    header flag** — the bit a fixture sets with `with_face_select` — not
    membership in the operator's input geometry. On an unselected-everything
@@ -2949,7 +3114,7 @@ Put together: the **globally minimal** incident face enters at least one reduce
 pass, and being minimal it wins that too. Fact 3 is what keeps the *other* faces
 honest: at an open fan the two **end** faces are candidates unconditionally, so
 the minimum is being taken over a set that genuinely spans the fan rather than
-one thinned by a missing-face artefact. With **no UV-class loop layer** key 1 is
+one thinned by a missing-face artefact. With **no float2 loop layer** key 1 is
 inert (§6.6.1.4.1) and
 `degenerate_uv_image` never runs; on an **unselected** fixture key 2 ties. The
 pick therefore reduces to **key 3, the lowest material slot**, over the *whole*
@@ -2972,6 +3137,229 @@ beveled_legs(v)`, and a face flanking no beveled leg is genuinely excluded — t
 donor is then the minimum over the *beveled legs'* flanking faces, which can be a
 strictly larger slot than the corner's global minimum.
 
+###### 6.6.1.4.0 Condition (2) in detail — which layers are read, and how values are compared
+
+Condition (2) has two free parameters that the prose above deliberately leaves to
+this section, because both are counter-intuitive and an implementor who guesses
+gets them wrong in *opposite* directions: the **set of layers** consulted is
+narrower than "float-valued", and the **comparison** is far more forgiving than
+exact.
+
+**(a) Which loop layers are consulted — the blendable set.**
+
+**The normative statement is a closed list keyed on layer type.** A loop layer
+participates in condition (2) if and only if its *type* is one of the four
+**blendable** kinds below; every other loop-layer type is skipped entirely and its
+values are never read here. Membership is a property of the *type*, not of the
+layer's name, role, or run-time contents — and it is **not** the same as "carries
+floats".
+
+| Kind | Blendable? |
+|---|---|
+| UV — a 2-component float layer | **yes** |
+| RGBA colour, 4 floats | **yes** |
+| RGBA colour, 4 bytes | **yes** |
+| Original-space loop coordinate (a 2-float auxiliary) | **yes** |
+| Scalar float | no |
+| 3-component float vector | no |
+| 32-bit integer, 8-bit integer, boolean, string | no |
+
+*Why those four and not others — an explanatory aside, not the rule.* The list is
+not arbitrary: the kinds on it are exactly those whose type carries a full
+arithmetic vocabulary — its own equality predicate, an accumulate, a scale by a
+scalar, and the pair of bounds primitives that seed and extend a running min/max.
+A kind short of any one of those is off the list. That story is useful for
+remembering the boundary, but **implement the list, not the story**: a crate whose
+types happen to supply a different vocabulary will derive a different set.
+
+**Two nested terms, kept straight.** The containment is two-tier and strict —
+*interpolable* ⊋ *blendable* — and there is no third predicate hiding between
+them:
+
+- **Interpolable** ([`../BMESH.md`](../BMESH.md) §10.1.4) — the widest: any layer
+  type customdata knows how to interpolate at all. Includes the **32-bit** integer
+  and boolean layers (as [`INSET.md`](INSET.md) §6.3 notes in passing). It does
+  **not** extend to the rest of the integer family: the 8-bit integer layer and
+  the integer-vector types define no interpolation at all, and §10.1.4 names
+  guessing the policy per-family as a divergence mechanism in its own right.
+- **Blendable** (here) — strictly narrower: the four-row closed list above. This
+  is the **same class** [`INSET.md`](INSET.md) §6.3 calls a **math layer** and
+  gates `use_interpolate`'s corner merge on. Same list, same five-part vocabulary
+  test. INSET's *phrasing* there ("supports pairwise add and scalar multiply") is
+  a loose gloss on that test — read literally on its own it would admit a scalar
+  or 3-vector float layer, which neither gate does — but INSET's worked examples
+  (UVs, colours) and its integer / boolean exclusions name exactly this set. Do
+  not build two predicates: implement the list once and use it for both.
+
+The genuine contrast to hold onto is therefore against *interpolable* only: a
+32-bit integer or boolean loop layer **is** interpolable but is **not** blendable,
+so it is read by neither condition (2) here nor INSET §6.3's merge gate.
+
+Read the two halves of the blendable table together, because each is surprising on
+its own:
+
+- **A float-valued layer is not automatically consulted.** A *scalar* float loop
+  layer and a *3-vector* float loop layer are both skipped. The 3-vector case is
+  the sharpest: it does supply a scale and an accumulate, but not its own
+  equality nor the bounds pair, so it falls out of the set. "Float ⇒ consulted"
+  is therefore false, and an implementation that consults every float layer will
+  seam edges the reference calls contiguous.
+- **Integer and boolean loop layers are not consulted either** — in the negative
+  direction this settles the question outright. A discontinuous boolean loop
+  layer, or a discontinuous **32-bit** integer loop layer — the two that *are*
+  interpolable, so the two an "interpolable ⇒ consulted" reading would wrongly
+  admit — does **not** make an edge an interpolation seam, no matter how large
+  the disagreement. Neither does a
+  discontinuous scalar float layer. An implementation that decides membership
+  from "does this layer's type define *some* blend rule" will admit all three
+  families (the 32-bit integer layer blends and rounds, booleans blend by
+  disjunction) and again over-seam.
+
+The safe reading, then, is a **closed list keyed on layer type**, not a predicate
+computed from the crate's own interpolation policy. Two texture-space kinds (UV,
+original-space) and two colour kinds; nothing else.
+
+**The float2-layer gate — a narrower *type* test, not a role test.**
+Two places elsewhere in §6.6.1.4 arm a behaviour on a layer-inventory condition:
+the `degenerate_uv_image` candidate filter, and the component-id key 1 with its
+whole partition (§6.6.1.4.1). That gate is **not** blendability. It is satisfied
+by exactly **one** row of the table above:
+
+| Kind | Blendable (condition 2) | Arms the float2-layer gate |
+|---|---|---|
+| The **2-float loop layer type** (the UV layer type) | yes | **yes** |
+| RGBA colour, 4 floats | yes | no |
+| RGBA colour, 4 bytes | yes | no |
+| Original-space loop coordinate (a *distinct* type holding two floats) | yes | no |
+| everything else | no | no |
+
+So the gate is "the mesh carries at least one loop layer of the **2-float
+type**". Like blendability, this is decided by the layer's **type alone** — the
+normative sentence at the top of this subsection applies unchanged: *not* the
+layer's name, role, or run-time contents. In particular the gate is **not** "is
+this layer used as a UV map": a float2 loop layer named or roled as anything at
+all arms it, and an implementation that gates on a *UV role* will silently fail
+to arm on such a layer. The original-space auxiliary does **not** arm the gate
+— not because it fails some "2-float-ness" test, which it would pass, but
+because it is a **different layer type** that merely happens to store two
+floats. That distinct-type exclusion is the whole content of the disambiguation;
+there is no role predicate anywhere in it.
+
+Note what the gate is *keyed on*: the mesh's **layer inventory**, not the layer
+that carried a given discontinuity. It switches key 1's partition and
+`degenerate_uv_image` on or off wholesale; once on, the partition's own edges are
+read from the **full blendable set** (§6.6.1.4.1), colours included. So the
+correct scoping of key 1's corollary is: a *colour-only* discontinuity seams the
+edge (condition 2 fires) and leaves key 1 tied **only on a mesh with no float2
+loop layer at all**, where the partition is never built and
+`degenerate_uv_image` never runs. Add a float2 layer anywhere on that mesh and
+both arm — the colour discontinuity then splits components and key 1 goes live,
+even though no float2 value disagrees anywhere.
+
+**A trap in the interaction with the zero-layer short-circuit.** Condition (2)'s
+opening short-circuit — "no loop layers at all ⇒ contiguous" — counts **every**
+loop layer, blendable or not. So a mesh carrying only a *non-blendable* loop
+layer (an integer flag, say) does **not** take the short-circuit: the winding /
+pairing precondition still runs, and a fan-resolved non-manifold edge or an
+inconsistently wound flank pair on such a mesh **is** a seam, even though not one
+layer value is ever read. The corollary stated earlier — "a fan-resolved
+non-manifold edge is a seam iff the mesh has at least one loop layer" — means
+*any* loop layer, and this is the case that shows the distinction has teeth.
+
+**(b) How two values are compared — tolerant, absolute, whole-vector.**
+
+Each blendable type brings its **own** equality predicate, and every one of them
+is tolerant. The shape is uniform: form the difference vector, sum the squares of
+its components, and call the two values equal when that sum is **strictly below a
+fixed constant**. Three properties follow, and all three matter:
+
+- **Absolute, not relative.** The constant does not scale with the magnitude of
+  the values. UVs at `1000.0` are compared against the same threshold as UVs at
+  `0.001`.
+- **Whole-vector, not per-component.** The test is on the summed squared
+  difference across all components at once, so a large disagreement in one
+  component can be reached by accumulating small ones across several.
+- **Not ulp-scaled.** The thresholds are *coarse* relative to float precision —
+  they are "these two corners were painted to the same place" tolerances, not
+  round-trip-noise tolerances.
+
+The constants, expressed as the largest disagreement still counted as agreement:
+
+| Kind | Threshold on the summed squared difference | Equivalent distance |
+|---|---|---|
+| UV (2 floats) | `1e-5` | ≈ `3.16e-3` |
+| Original-space loop coordinate | `1e-5` | ≈ `3.16e-3` |
+| RGBA colour, 4 floats | `1e-3` | ≈ `3.16e-2` |
+| RGBA colour, 4 bytes | `1e-3`, components on the `0..=255` scale | effectively **exact** |
+
+The byte-colour row is worth reading twice: because its components are compared
+on the integer `0..=255` scale, a difference of even one step contributes `1` to
+the sum, which already exceeds `1e-3`. The tolerance is vacuous there, and byte
+colour compares exactly. Every *float*-valued blendable kind, by contrast, has a
+genuinely wide tolerance band.
+
+In original pseudocode. Note the byte-colour arm: its components are **widened**
+to `f32` and compared on the raw `0..=255` scale — they are **not** normalised to
+`0..=1`. That single choice is what makes the byte row's tolerance vacuous, so it
+belongs in the code, not only in the prose:
+
+```rust
+/// A blendable value, in the numeric scale its own equality predicate uses.
+enum Value<'a> {
+    Floats(&'a [f32]),   // UV, original-space, float RGBA — as stored
+    Bytes(&'a [u8]),     // byte RGBA — widened to f32 on `0..=255`, NOT /255.0
+}
+
+fn as_compared_components(v: Value<'_>) -> Vec<f32> {
+    match v {
+        Value::Floats(xs) => xs.to_vec(),
+        Value::Bytes(bs) => bs.iter().map(|&b| b as f32).collect(),  // 0..=255
+    }
+}
+
+fn values_agree(kind: BlendableKind, a: Value<'_>, b: Value<'_>) -> bool {
+    let (a, b) = (as_compared_components(a), as_compared_components(b));
+    let sum_sq: f32 = a.iter().zip(&b).map(|(x, y)| (x - y) * (x - y)).sum();
+    sum_sq < kind.equality_threshold()          // strict `<`, one constant per kind
+}
+```
+
+Had the byte arm instead normalised to `0..=1`, the same `1e-3` constant would
+admit ≈8 steps of disagreement in a single component (or ≈4 in each of the four
+at once, the summed-square test being whole-vector) — a materially different
+operator, seaming far fewer edges. It does not; one step of difference already
+contributes `1.0` to the sum and separates the values.
+
+**Why this is observable, and in which direction an exact compare fails.** An
+implementation that compares exactly (`!=` on the raw values) reports *more*
+seams than the reference: it seams every edge whose two flanks were painted to
+UVs `2e-3` apart **in Euclidean distance over the whole 2-vector** (summed squared
+difference `4e-6 < 1e-5`), or float colours `2e-2` apart **in Euclidean distance
+over the whole 4-vector** (`4e-4 < 1e-3`), both of which the reference treats as
+one continuous island. Read those margins as *whole-vector distances*, not
+per-component slack: a per-component gap of `2e-2` on all four colour components
+sums to `1.6e-3`, which **exceeds** `1e-3` and is a genuine disagreement. Downstream that shows as the wrong **donor** — the tie-break
+override fires where the reference stayed positional. On a two-face strip whose
+flanks carry distinct material slots, a sub-tolerance colour discontinuity is
+enough to separate the two answers, and it separates them at `segments = 1`.
+
+**NaN.** The strict `<` against the threshold is **false** whenever the sum is
+NaN, and the difference-and-square chain propagates NaN out of either operand.
+So a NaN component on either side is a **disagreement** — including NaN compared
+against the *bit-identical* NaN. Consequences:
+
+- A NaN in a blendable loop layer seams **every** edge whose flanking corners
+  touch it. It seams the **vertex** too — but only where the vertex-level fan-wide
+  variant of the check actually runs, i.e. **odd-`segments` vertex bevel**; edge
+  bevel does not run that variant at all (§6.6.1.4), so there a NaN reaches the
+  corner only via its incident edges.
+- The reference does not special-case this; NaN-seaming is simply what falls out
+  of the arithmetic. An implementor should reproduce it rather than "fix" it.
+- This is the one point where an **exact** comparison happens to reach the same
+  answer as the reference, since `NaN != NaN` is likewise true. Do not read that
+  coincidence as evidence the compare is exact — the tolerance question is
+  settled by the table above, on ordinary finite values.
+
 ###### 6.6.1.4.1 The component id — how the faces are numbered
 
 Key 1 is the only key that is not a local property of the candidate face, and it
@@ -2979,11 +3367,19 @@ is the only one that is **not an isomorphism invariant**. It must be spelled out
 because "the components are numbered" is not implementable.
 
 The partition itself is the obvious one: two faces are in the same component when
-they are joined by a chain of edges across each of which the interpolable loop
+they are joined by a chain of edges across each of which the **blendable** loop
 layers agree (condition 2 of the seam test above, read as its negation). It is
 computed once, for the **whole mesh**, before any bevel surgery — and **only when
-a UV-class layer exists and `segments` is odd**; otherwise no partition is built
-at all and key 1 is inert.
+a float2 loop layer exists and `segments` is odd** — where the float2-layer gate
+is the one-row *type* test of §6.6.1.4.0(a), *not* any blendable layer and *not*
+a UV-role test. A mesh whose only blendable layers are colours (or the
+original-space auxiliary, which is a different type) does **not** arm it.
+Otherwise no partition is built at all and key 1 is inert.
+
+Note the asymmetry this creates, since it decides observable donor behaviour:
+the partition's *edges* are decided by the full blendable set (a colour
+discontinuity does split components), but the partition is only **computed** when
+a float2 loop layer is present.
 
 The **numbering** is where the construction order leaks in:
 
@@ -3038,11 +3434,16 @@ orders can label the same partition differently and hence pick different donors.
 isomorphism invariants (a header flag, a slot number, a bounding box). Key 1 is
 not. Therefore:
 
-- **When all candidates lie in the same interpolation component, the donor is a
-  genuine isomorphism invariant** and is **hard A/B assertable**. Key 1 ties, and
-  keys 2–4 decide. This covers *every* mesh with **no UV-class layer** (key 1 is
-  never even computed), *every* even-`segments` bevel, and any single-UV-island
-  fixture.
+- **When all candidates lie in the same component of the *blendable* partition,
+  the donor is a genuine isomorphism invariant** and is **hard A/B assertable**.
+  Key 1 ties, and keys 2–4 decide. This covers *every* mesh with **no float2
+  loop layer** (key 1 is never even computed) and *every* even-`segments` bevel.
+  It does **not** follow from a single UV island alone: once a float2 layer arms
+  the partition, its edges are read from the whole blendable set, so a
+  *colour* discontinuity splits components even though every float2 value
+  agrees. On a float2-bearing fixture the condition is "one blendable
+  component", which additionally requires the colour and original-space layers
+  to be **continuous or absent**.
 - **When the candidates straddle two interpolation components** — which is exactly
   the UV-island-boundary fixture that a naive reading of this subsection would
   reach for to "pin the cap exactly" — the pick is only **reproducible given the
@@ -3085,7 +3486,7 @@ order (§6.6.1.4.1).
 | Vertex-bevel cap (§5) | rep face of the ring's first boundvert = `prev_face` of the fan's head edge (§6.6.1.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten to `material` |
 | Endpoint fill / junction patch / terminal fill, fanned or whole (§7.5 / §7.6.3 / §8.3.0.1 / §8.3.0.2) | rep face of the ring's first boundvert (§6.6.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten |
 | Odd-`segments` centre n-gon (§8.5) | rep face of the ring's first boundvert (§6.6.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten |
-| Edge-strip quad (§7.1) | the flanking face whose winding traverses the beveled edge *into* its stored first endpoint = `prev_face(E)` there (§6.6.1) | donor's whole block | donor's whole block, **slot only** overwritten |
+| Edge-strip quad (§7.1) | `prev_face(E)` at the beveled edge's stored first endpoint (§6.6.1); on a *consistently wound* flank pair only, equivalently the flanking face whose winding traverses `E` *into* that endpoint — the winding form is undefined on an inconsistently wound pair, the fan-order form is not (§6.6.1) | donor's whole block | donor's whole block, **slot only** overwritten |
 | Multi-segment profile-strip faces (§8.2.2 / §8.3.0) — the `segments ≥ 2` run that generalises the strip quad | **near** flanking face (= the strip quad's donor, `prev_face(E)` at the stored first endpoint) for the quads strictly on its side of the centre line; the **far** flanking face for the quads strictly on the other side. **At odd `segments` one quad straddles the centre line** and belongs to neither half: seam-free, its donor is the **near** flanking face — the same one the `segments = 1` quad takes, *not* the far one its position past the midpoint suggests (§8.2.2, and the note under this table). At a seam it is the §6.6.1.4 tie-break winner. | donor's whole block | donor's whole block, **slot only** overwritten |
 | Per-sector [V-ADJ] grid faces (§8.5), inner-miter ring (§8.9.3) | **affect-mode-specific, no anchor enters:** under **edge bevel**, that sector's *own* boundvert's rep face; under **vertex bevel**, the **next** boundvert's rep face (§6.6.1) | donor's whole block | donor's whole block, **slot only** overwritten |
 | [V-ADJ] **centre column** of a sector at **odd `segments`** (`k == segments/2`, §8.5) — edge bevel only | the sector's own boundvert's rep **iff** that boundvert has a beveled edge that is *not* an interpolation seam; **otherwise** the §6.6.1.4 tie-break winner between **this** and the **next** boundvert's reps — no anchor enters either way | donor's whole block | donor's whole block, **slot only** overwritten |
@@ -7653,8 +8054,10 @@ topological fan-walk test, and it does not fire here, because an
 inconsistently-wound *manifold* edge still resolves a face into both of its
 flanking-face slots — winding plays no part in filling them.
 
-Condition (2) asks whether the math-carrying
-loop layers agree across the edge. Answering it requires pairing each flank's
+Condition (2) asks whether the **blendable**
+loop layers agree across the edge (§6.6.1.4.0(a) fixes that set — it is a closed
+list of four layer *types*, not "the float-valued ones"; §6.6.1.4.0(b) fixes the
+tolerant compare). Answering it requires pairing each flank's
 corner at one endpoint with the other flank's corner at the *same* endpoint, and
 that pairing is exactly what an inconsistently-wound radial pair makes
 impossible: both flanks' loops at the edge start at the *same* vertex, so there
@@ -7662,7 +8065,7 @@ is no correspondence to compare. The predicate cannot be evaluated and reports
 **not contiguous**, i.e. **seam**, regardless of what the layers actually hold —
 including when they hold identical values. Two consequences worth pinning:
 
-- The gate is *any* loop layer, not any *math* loop layer. The
+- The gate is *any* loop layer, not any *blendable* loop layer. The
   layers-agree check short-circuits to "contiguous" when the mesh has **no loop
   layers whatsoever**; that short-circuit is taken before the pairing is
   attempted, so a mesh with no loop layers has no seam here even under
@@ -16425,7 +16828,7 @@ Strong A/B cases for the foundational case (building on
   specific incident face's slot the cap took; assert only that it is one of them.
 
   To pin a ring-spanning donor *exactly*, use a **corner that touches the mesh
-  boundary** on a fixture with **no UV layer**. **Choose that corner by affect mode
+  boundary** on a fixture with **no float2 loop layer**. **Choose that corner by affect mode
   and valence, or the fixture mints no ring-spanning fill at all and the pin is
   vacuous** (§6.6.1.4 — both of the obvious choices are dead arms):
 
@@ -16450,7 +16853,7 @@ Strong A/B cases for the foundational case (building on
   beveled spoke (§6.6.1.4's corollary). Sweep the decoration so the winning slot
   sits on a **different** incident face in each arm: a positional donor is a fixed
   face and cannot track a winner that moves while the topology stays put. With no
-  UV-class layer present
+  float2 loop layer present
   the tie-break's only non-invariant key (the component id, §6.6.1.4.1) is never
   computed, so the pick reduces to *selection flag → material slot → bbox-centre
   z/x/y* and is a genuine isomorphism invariant. That is the sound hard-equality
@@ -16459,8 +16862,13 @@ Strong A/B cases for the foundational case (building on
   tie-break but activates the component key, whose numbering depends on the mesh's
   **face-enumeration order** (§6.6.1.4.1). That pin is only sound against a fixture
   both engines build in the same face order, and it is not what the canonical form
-  models. (A single-island UV decoration is fine — it leaves the component key
-  tied.)
+  models. (A single UV *island* is **not** by itself enough to keep the component
+  key tied — once any float2 loop layer is present the partition is armed and its
+  edges read the **full blendable set**, so a colour discontinuity splits
+  components with every UV value agreeing. The sound condition is "all candidates
+  in one **blendable** component": on a float2-bearing fixture that means the
+  colour and original-space layers must be continuous or absent too. Simplest is
+  to leave the fixture undecorated by any float2 layer at all.)
 
   Second, prefer a **uniformly-materialed** neighbourhood for arms (1)–(3): it makes
   every donor agree, so the pins above become anchor-*and*-tie-break-independent and
