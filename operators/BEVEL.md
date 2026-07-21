@@ -1439,7 +1439,11 @@ verts split into three classes by *who writes them last*:
   onto it — not as any blend over a face.
 
   **This class is not isomorphism-invariant, and a test must not pin it
-  hard.** Which of the sectors writes the shared apex last, and hence which edge
+  hard** — but read that as the *conservative* statement for the whole class.
+  §5.2.4.2 refines it for the vertex-mode ADJ fill at even `segments ≥ 4`, where the
+  sector-*private* diagonal interior verts **are** isomorphism-invariant and
+  hard-pinnable; only the welded apex and the even-`segments` seam verts stay
+  order-dependent. Which of the sectors writes the shared apex last, and hence which edge
   it snapped to, depends on the ring's boundvert enumeration order — the same
   family of order-dependence §6.6.1.2 documents for the ring-spanning per-face
   donors. On a symmetric corner the three candidate answers are genuinely
@@ -1554,6 +1558,131 @@ apex **customdata** distinguishes the traversals. Two consequences for a test au
    a quad donor (first bullet of §5.2.4) and whose values are fixed by isomorphism. Pin
    those hard unconditionally; treat the apex as a separate, ring-order-conditioned pin.
 
+##### 5.2.4.2 The chain-interior verts of the [V-ADJ] vmesh fill (vertex mode, even `segments ≥ 4`)
+
+§5.2.4.1 pinned the *one* interior vert a `segments = 2` vertex cap owns — the
+welded apex. From `segments = 4` up, the [V-ADJ] fill (§8.5.5) of a vertex-mode
+corner mints **more** interior verts than the apex, and §5.2.4's blanket
+"patch-interior is not isomorphism-invariant" is too coarse for them: some are
+hard-pinnable and some are not, and the split is decided by the *same* snap/donor
+machinery §5.2.4.1 used for the apex — now applied per corner of each fill quad
+rather than to a single welded vertex. This subsection states the per-vertex
+customdata rule for those verts to implementable depth. It uses the §8.5 grid
+index `(i, j, k)` — sector, ring, chain — and its seam equivalences (§8.5.2); write
+`h = ⌊segments/2⌋`.
+
+Two facts carry over from §5.2.1 unchanged. First, **every** interior grid vert of
+the fill — not only the re-stitched `j = 0` boundary chain verts of §5.2.4's first
+two bullets — is minted by §5.2.1 step 1 **from the beveled vertex `v`**. So a
+`NoInterp` layer on any interior vert keeps `cd(v)` and never falls to a layer
+default; the fill *does* supply a donor (unlike the template-less cutoff of §5.2.4),
+but the mint baseline is still `v`, and a layer the blend cannot touch keeps that
+baseline. Second, each interior vert's final value is the mean-value blend of
+[`../BMESH.md`](../BMESH.md) §10.1 written by its **last** writing quad corner —
+"last write wins" (§5.2.1 fact (c)), now resolved per fill-quad corner in the
+fill's fixed `(j, k)` emission order.
+
+**The per-corner donor and snap.** A [V-ADJ] fill quad in sector `i` writes each of
+its four corners by the per-vertex reading of §6.6.1's grid rule and the diagonal
+qualification recorded there:
+
+- **Off the sector diagonal (`j ≠ k`).** The corner blends from the **next
+  boundvert's representative face `f2`** — `bnd.next`'s rep, not the sector's own —
+  at the corner's own position, with **no snap**. This is the plain vertex-mode
+  donor of §6.6.1's grid row.
+- **On the sector diagonal (`j == k`), the sector edge not a seam.** The corner
+  blends from the **sector's own representative face `f`** (`bnd`'s rep), and —
+  load-bearing — its **position is first snapped onto the sector's own boundvert
+  edge `e_i`** — that sector's own boundvert's incident edge, the original edge the
+  ring vert `B_i` slid along (§4, exactly as named in §5.2.4.1) — before the
+  §10.1 weights are taken. Exactly as in §5.2.4.1, snapping the sample onto `e_i`
+  drops it onto a *donor boundary edge*, so §10.1's boundary short-circuit collapses
+  the blend to the edge-linear `cd(v) + t·(cd(far) − cd(v))` of that one edge, with
+  `far` its far endpoint and `t` the projection parameter. When the sector edge
+  *is* an interpolation seam the diagonal corner falls back to the off-diagonal rule
+  (donor `f2`, no snap); the §6.6.1.4 seam tie-break governs the donor there.
+
+Because a given `(j, k)` vert is a corner of several quads — and, at the `j = h`
+seam row and the apex, of quads in *different* sectors — the interior verts
+partition by **who writes them last**, just as the apex did in §5.2.4.1.
+
+**Invariance classification (extends §5.2.4.1's testing trap).** Take the smallest
+case that exhibits the whole zoo: the valence-3 corner at `segments = 4`
+(`s = 3`, `h = 2`). Its per-sector index-canonical interior block is:
+
+```text
+   sector i, index-canonical interior block (segments = 4, h = 2):
+
+        k=0        k=1        k=2 (= h)
+   j=0  B_i ------ c1 ------- c2            j=0 row: endpoint B_i is §5.2.2-class (on an
+        |          |          |                      orig edge); c1, c2 are §5.2.4 profile
+                                                     verts (in a face, not on any edge)
+   j=1  n --------(1,1)------(1,2)          (1,0) = n is sector (i−1)'s chain vert
+        |          |          |                     (== (i−1, 0, 3)), not interior
+   j=2   ·         ·        [ apex ]        apex = (i,2,2), welded across all sectors
+
+   sector diagonal  j == k :   B_i ,  (1,1) ,  apex
+      (1,1)  snapped to e_i, donor f          — sector-private
+      apex   snapped to *each* sector's e_i   — welded
+   off-diagonal interior :  (1,2) == (i+1,2,1)  donor f2, no snap
+```
+
+The seven genuinely-interior verts (`j ≥ 1` and not a relabelled `j = 0` chain vert
+of a neighbour) split three ways:
+
+- **Sector-private interior verts** (`j, k` both `< h`, e.g. `(i, 1, 1)`).
+  Written by sector `i`'s quads **only** — and *that* is what makes them invariant:
+  a single writing sector has no disagreeing co-writer, so the value cannot depend on
+  ring order. (Its diagonal-ness fixes only *what* value it takes, not *whether* the
+  value is order-independent.) In this smallest case `(i, 1, 1)` happens to lie on the
+  sector diagonal (`j == k`), so every quad touching it snaps it onto **the same** edge
+  `e_i` and blends from **the same** rep `f`, giving the edge-linear blend on sector
+  `i`'s own boundvert edge. These are **isomorphism-invariant and hard-pinnable** — a
+  function of the sector alone, independent of ring-enumeration order. There are `s` of
+  them, one per sector.
+- **Even-`segments` seam verts** (the inner column/row shared between two adjacent
+  sub-patches, e.g. `(i, 1, 2) ≡ (i+1, 2, 1)`). This single vertex is a corner of a
+  quad in sector `i` — where it is `(i, 1, 2)`, *off*-diagonal — **and** of a quad
+  in sector `i+1` — where it is `(i+1, 2, 1)`, also *off*-diagonal. Neither writer
+  snaps, and the two use **different** `f2` (each sector's own next-boundvert rep),
+  so the final value is **last-write-wins order-dependent** — the same
+  non-invariance as the apex, now applying to `s` extra verts (one per adjacent-sector
+  pair in the valence-`s` cycle).
+- **The welded apex** (`(i, h, h)`, all `s` sectors' `(i, 2, 2)` welded to one
+  vertex). On the diagonal in *every* sector, so every sector snaps it — but each to
+  **its own** `e_i`, a *different* edge per sector — so the writes disagree and
+  last-write-wins takes the last-visited sector's edge. This is §5.2.4.1 verbatim.
+  There is one.
+
+So a `segments = 4` valence-3 vertex cap has **seven** interior verts, of which
+**three are hard-pinnable** (the private diagonal verts) and **four are
+order-dependent** (three seam verts *plus* the apex) — not the single
+order-dependent apex a reader of §5.2.4.1 alone would expect. A whole-mesh
+customdata pin that hard-asserts all seven is unsound for the four. Pin the three
+private verts unconditionally; treat the seam verts exactly as §5.2.4.1 treats the
+apex (candidate-set, or a ring-order-conditioned pin known to reproduce BMesh's
+traversal). The topology-plus-position isomorphism pin passes for all seven
+regardless of ring order and so — again — carries **no** evidence about the four
+order-dependent values.
+
+The count generalises, and the discriminator that survives the generalisation is
+**private vs shared**, *not* on- vs off-diagonal. A vert is isomorphism-invariant iff
+it is **private** — written by a single sector's quads, which therefore have no
+co-writer to disagree with — and order-dependent iff it is **shared** by several
+sectors whose writes disagree on donor or snap edge. Diagonal-ness only fixes the
+*value* a vert takes (whether it snaps to `e_i` with donor `f`, or blends from `f2`
+unsnapped); it says nothing about invariance. The trap this closes: at `segments ≥ 6`
+a fully-below-`h` *off*-diagonal **private** vert — e.g. `(i, 1, 2)` at `h = 3` — is
+written only by sector `i` from the same `f2`, so it is every bit as
+isomorphism-invariant as the on-diagonal private verts, even though it is off the
+diagonal. An "on-diagonal ⇒ invariant" reading would wrongly leave it under-pinned. So
+at larger even `segments` and higher valence the fully-below-`h` verts — on- and
+off-diagonal alike — grow the **private** (invariant) set; the `j = h` seam rows,
+shared between adjacent sectors, grow the **shared** (order-dependent) set; and the
+single welded apex, shared by all `s` sectors, stays order-dependent. **Odd**
+`segments` replaces the welded apex with a central n-gon (§8.5) whose donor is a
+separate stub (§5.2.5), and is out of this subsection's scope.
+
 #### 5.2.5 The per-loop half, and what remains scoped out
 
 The per-loop blend is the *same call* as the per-vertex blend — same donor, same
@@ -1582,14 +1711,20 @@ Scoped out here, deliberately:
   that the per-face blends left disagreeing across an edge the mesh does not
   consider a seam. It runs after everything in §5–§8 and can only *change* per-loop
   values, never per-vertex ones. Not distilled here.
-- **The apex / patch-interior donor and snap-edge selection at general
-  `segments`, valence, and miter mode.** §5.2.4 states the *shape* (per-corner
-  donor + optional weight-snap edge, last write wins) and its non-invariance; it does
-  not enumerate the selection per fill. That enumeration belongs with the fills
-  themselves (§8.5, §8.9) and is a stub there. **Note what is *not* scoped out
-  here**: the weight-snap edge at the **cap** — including at `segments = 1` — *is*
-  specified, in §5.2.1.1's seamed branch. `snap_to` is a foundational device, not
-  a §8-fill device.
+- **The patch-interior donor and snap-edge selection *beyond* the vertex-mode ADJ
+  even-`segments` cap.** §5.2.4 states the *shape* (per-corner donor + optional
+  weight-snap edge, last write wins) and its non-invariance for the whole
+  patch-interior class. Two arms of it are now enumerated to implementable depth:
+  the `segments = 2` welded apex in §5.2.4.1, and the **vertex-mode [V-ADJ]
+  chain-interior verts at even `segments ≥ 4`** in §5.2.4.2 (the per-corner
+  `f2`/`f` donor, the diagonal snap onto `e_i`, and the private/seam/apex
+  invariance split). What remains stubbed is narrower: the **odd-`segments` centre
+  n-gon** donor (§8.5), the **edge-bevel** grid's per-corner selection beyond
+  §6.6.1's own-vs-next rule, and the **miter fills** (the §8.9.3 inner-miter ring).
+  Those enumerations belong with the fills themselves and are stubs there. **Note
+  what is *not* scoped out here**: the weight-snap edge at the **cap** — including
+  at `segments = 1` — *is* specified, in §5.2.1.1's seamed branch. `snap_to` is a
+  foundational device, not a §8-fill device.
 - **Vertex-group / shape-key layers.** Vertex groups are treated as ordinary
   per-vertex layers by the block blend; no bevel-specific behaviour. Shape-key
   *coordinate* layers are out of scope for the topological kernel
