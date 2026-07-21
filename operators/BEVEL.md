@@ -11815,9 +11815,13 @@ This collapse is a **3-way-only** special case — with four or more sectors the
 corner verts generally do *not* all coincide, so the bottom face is built
 regardless of profile. The coincidence test is fully deterministic for a given fixture,
 offset, and profile: it yields either the apex form (one apex, no bottom face) or
-the uncollapsed form (`s` corner verts, one bottom n-gon), with no third outcome.
-This determinism is exactly what makes the 3-way cutoff **combinatorially forced**
-(§8.3.5).
+the uncollapsed form (`s` corner verts, one bottom n-gon). Those are the only two
+outcomes of the *collapse test itself* — but note they are not the only two
+outcomes of the cutoff *fill*: an anti-parallel opposite pair pre-empts the cut
+faces entirely and re-tiles the corner as an all-quad grid (§8.3.4.1), a branch
+that is decided before the collapse test is even reached. Within the ordinary
+(non-pipe) fill this determinism is what makes the 3-way cutoff **combinatorially
+forced** (§8.3.5).
 
 The `s == 3` here is the **junction's beveled-edge count**, i.e. the number of
 cut faces / corner verts at a multi-beveled-edge junction — **not** the disk
@@ -11828,6 +11832,228 @@ at all, so this collapse test does not apply there: there is no terminal apex to
 collapse. In the cube-corner scaffold the apex collapse is decided once, at `v0`,
 and the three terminals are closed by the through-strip path with no corner verts
 of their own.
+
+##### 8.3.4.1 The anti-parallel opposite-pair re-tile (the "pipe" override)
+
+The 3-way collapse above is the *first* way a cutoff ring can stop producing the
+ordinary uncollapsed fill of §8.3.2. There is a **second**, independent, and
+easily-missed one: when the ring carries an **exactly anti-parallel opposite
+pair** of beveled edges — two beveled spokes that are *collinear through* `v`,
+their rays out of `v` pointing in exactly opposite directions — cutoff abandons
+its per-sector n-gon fill entirely and re-tiles the whole corner as an **all-quad
+adjacency grid**. This is not a variant of the cut faces; it is a wholesale
+replacement of the fill, and it changes the connectivity at a **fixed** `s` and
+`segments` (which is why §8.3.5 below has to be narrowed).
+
+Call the two collinear spokes a **pipe**: viewed edge-on, the beveled edge enters
+`v` from one side and leaves collinearly on the other, so the beveled region
+sleeves a straight tube passing through `v`. The override fires only for the
+compact, planar pipe configurations, under **all three** of the following
+conditions:
+
+1. **Ring count is 3 or 4.** The boundvert ring has exactly 3 or 4 members, and
+   the junction has 3 or 4 beveled edges. (Larger junctions never take this path —
+   at `s ≥ 5` the ordinary uncollapsed cut faces of §8.3.2 are still built, even
+   if an anti-parallel pair is present.)
+2. **A collinear opposite pair exists.** Among three *consecutive* ring members
+   with beveled edges, the first and third have collinear edges — i.e. the
+   direction *into* `v` along one equals the direction *out of* `v` along the
+   other, to an angular tolerance. This is the anti-parallel pair.
+3. **The incident faces are parallel to the pipe axis.** Every face touching the
+   junction's edges has its normal perpendicular to the common pipe direction —
+   the pipe genuinely runs *straight through* a locally flat neighbourhood, rather
+   than turning a corner.
+
+When all three hold, the vertex mesh is built as if `vmesh_method == ADJ` had been
+requested: the corner is filled with the rounded **adjacency quad grid** (§8.5),
+snapped onto the pipe's profile, rather than sliced flat. The **cut faces and the
+bottom face are never created.** The name "cutoff" is, for this one ring shape, a
+misnomer — the user asked for cutoff and got the adjacency grid.
+
+**What the re-tile looks like — and the one wrinkle that trips implementors.**
+The ordinary cutoff fill for `s` sectors, `segments` segments is `s` cut n-gons
+(each `segments + 3` corners when the bottom face is present) plus one bottom
+n-gon, meeting at `s` distinct corner verts (§8.3.2). The pipe re-tile discards
+all of that and lays a quad grid over the same boundvert ring, welding **new
+shared interior "hub" verts** where the sectors meet. The grid has the standard
+even/odd central-cap parity of the adjacency fill (§8.2.3, §8.5): an even
+`segments` closes on a shared hub vertex, an odd `segments` on a small central
+cap.
+
+The connected fill the re-tile produces is **exactly the from-scratch adjacency
+grid** for the same ring — same faces, same edges, same connected vertices, **and
+the same vertex positions**. (The pipe conditions of §8.3.4.1 force a locally flat
+neighbourhood — condition 3 makes every incident face parallel to the pipe axis —
+so snapping the grid onto the pipe profile lands the interior verts at the very
+positions a plain `vmesh_method == ADJ` fill would have produced. The connected
+components are byte-identical.) Were that the whole story, cutoff-on-a-pipe would
+be indistinguishable from asking for ADJ directly.
+
+It is *not* the whole story, and the difference is the wrinkle: **the re-tile also
+leaves behind a fixed number of loose, wholly-disconnected leftover vertices.**
+Because the fill was *requested* as cutoff, the machinery first laid down — per
+beveled boundvert — the `segments − 1` interior points of that boundvert's profile
+arc as real vertices, *before* the anti-parallel-pair test fired and redirected the
+fill to the adjacency grid. The adjacency builder then minted its own fresh
+boundary arc and never consumed those pre-placed points. They are not welded into
+the grid and not deduplicated against it; they persist in the mesh as **valence-0
+verts belonging to no edge and no face**. This is the concrete, count-bearing
+rule:
+
+```text
+   V(pipe re-tile)  =  V(from-scratch ADJ)  +  (segments − 1) · s
+   E(pipe re-tile)  =  E(from-scratch ADJ)                            (unchanged)
+   F(pipe re-tile)  =  F(from-scratch ADJ)                            (unchanged)
+
+   where  s = the beveled-edge count at the junction
+              (the number of boundverts carrying a beveled edge; 3 or 4 here)
+```
+
+So the surplus over a from-scratch ADJ fill is **never** in the connected
+structure — that matches ADJ exactly, topology and position. It is entirely the
+`(segments − 1) · s` orphan verts. An implementation that builds the ADJ grid and
+stops there reproduces `E` and `F` and every *connected* vertex, yet lands `s ·
+(segments − 1)` vertices short of the canonical total; the fix is to additionally
+mint that many loose verts, not to re-place any connected vertex.
+
+**Where the loose verts sit (why `segments = 2` looks like a weld and `segments ≥
+3` does not).** At `segments = 2` each beveled boundvert contributes exactly one
+leftover — the single interior arc point, i.e. the profile *midpoint*. The
+midpoint of a symmetric profile arc is profile-independent, so the cutoff-minted
+midpoint lands *coincident* with the adjacency grid's own mid-edge ring node: the
+`s` leftovers appear as `s` duplicate verts sitting exactly on top of `s` ring
+nodes. At `segments ≥ 3` a boundvert contributes `segments − 1 ≥ 2` leftovers, and
+the interior arc points the cutoff pass sampled differ from the adjacency grid's
+own interior samples, so the leftovers sit at their **own distinct positions** and
+coincide with nothing. In both regimes they remain loose; only their coincidence
+with existing nodes changes, which is why a coincident-vertex scan sees the
+`segments = 2` leftovers but not the `segments = 3` ones even though the count rule
+`(segments − 1) · s` is identical.
+
+Two ring shapes carry the witnesses:
+
+- **4-way cross (`s == 4`, two perpendicular collinear pairs — a "plus").** The
+  fill is a full `segments × segments` quad grid over the ring. At `segments = 2`
+  that is a 2×2 block — **4 quads** meeting at **one** shared hub vert; at
+  `segments = 3` it is a 3×3 block — **9 quads** over 4 interior hub verts.
+
+  ```text
+     ordinary cutoff (s = 4, seg = 2)        pipe re-tile (s = 4, seg = 2), top-down
+     — 4 pentagons + 1 bottom quad —         — 4 quads around one hub, PLUS 4 loose —
+     (projected side view: only the 2         (all 9 connected nodes lie in-plane;
+      front pentagons face the viewer)         P⁺ = ring node with a coincident
+                                               loose leftover vert folded onto it)
+
+         P···P···P···P                            P·····P⁺·····P
+         :  cut  :  cut :                         :  q  :  q  :
+         P  pent P  pent P                        P⁺····H····P⁺   (H = shared hub)
+         :   \   |   /   :          ⇒             :  q  :  q  :
+         C----C--+--C----C                        P·····P⁺·····P
+          bottom quad
+     (4 distinct corner verts C, cut          connected fill: 4 corner P + 4 mid-edge
+      faces are pentagons — the other          P⁺ + 1 hub H = 9 nodes, 12 edges,
+      2 sit behind in this view)               4 quads — identical to a from-scratch
+                                               ADJ grid (topology AND position).
+                                               leftover: 4 loose verts (not drawn
+                                               separately — coincident with P⁺), one
+                                               sitting on each mid-edge node P⁺,
+                                               wired to nothing.
+
+                                               local node total: 9 connected + 4 loose
+                                               = 13. whole mesh: 33 V = 29 (ADJ) + 4
+                                               (loose); E = 52 and F = 24 unchanged
+                                               from ADJ.
+  ```
+
+  At `seg = 3` the same picture gains a ring: the connected fill is the `3 × 3`
+  ADJ block (16 connected nodes locally), and the leftover count doubles to
+  `(3 − 1) · 4 = 8` loose verts — but now, per the note above, those 8 sit at
+  their own distinct cutoff-profile positions rather than on top of the `P⁺`
+  ring nodes. Whole mesh: `48 V = 40 (ADJ) + 8 (loose)`, with `E = 72` and
+  `F = 33` unchanged from ADJ.
+
+- **3-way pipe (`s == 3`, one collinear pair plus one transverse spoke).** The
+  fill is an `s`-quad **wheel** around a shared hub. At `segments = 2` that is
+  **3 quads** around one hub vert; at `segments = 3` the odd-parity central cap
+  appears as **one central triangle** plus **6 quads**.
+
+**The counts the rule reproduces.** Because the ordinary strip-and-ring geometry
+outside the fill is identical either way, the whole-mesh count is the ordinary
+outer geometry plus the pipe grid instead of the cutoff fill. The three columns
+below are the ordinary (counterfactual) cutoff fill, the from-scratch ADJ fill,
+and the pipe re-tile the oracle actually produces; the pipe column is the ADJ
+column plus `(segments − 1) · s` loose leftover verts (the count rule above),
+with `E` and `F` matching ADJ exactly. On a flat 12-spoke fan with the four spokes
+`1/4/7/10` beveled (`offset = 0.2`, default profile — two perpendicular collinear
+pairs, so `s == 4`):
+
+| `segments` | ordinary cutoff (n-gon fill) | from-scratch ADJ | pipe re-tile (ADJ + loose) |
+|---|---|---|---|
+| 2 | 32 V / 56 E / 25 F — 12 tris, 9 quads, **4 pentagons** | 29 V / 52 E / 24 F | **33 V / 52 E / 24 F** = 29 + `1·4` loose |
+| 3 | 40 V / 68 E / 29 F — 12 tris, 13 quads, **4 hexagons** | 40 V / 72 E / 33 F | **48 V / 72 E / 33 F** = 40 + `2·4` loose |
+
+and on a 3×3 grid whose centre vertex has its three faced spokes beveled — the
+left/right pair collinear through the centre, the third spoke transverse
+(`offset = 0.25`, `s == 3`):
+
+| `segments` | ordinary cutoff (n-gon fill) | from-scratch ADJ | pipe re-tile (ADJ + loose) |
+|---|---|---|---|
+| 2 | 23 V / 36 E / 14 F — pentagons + 1 terminal tri | 21 V / 33 E / 13 F | **24 V / 33 E / 13 F** = 21 + `1·3` loose |
+| 3 | 29 V / 45 E / 17 F — hexagons + 1 terminal tri | 29 V / 48 E / 20 F | **35 V / 48 E / 20 F** = 29 + `2·3` loose |
+
+The whole-mesh face makeup of the pipe column matches ADJ: `segments = 2` on the
+grid is all quads (13 F), `segments = 3` is 1 tri + 19 quads (20 F — the tri is
+the §8.5 odd-parity central cap), and the fan is `12 tris + 12 quads` /
+`12 tris + 21 quads`. The only quantity that departs from ADJ is the vertex count,
+and it departs by exactly the loose-leftover term:
+
+```text
+   pipe − ADJ  =  ( +(segments − 1)·s  V,  0 E,  0 F )
+```
+
+so `+4 V / 0 E / 0 F` (fan, `seg 2`), `+8 V / 0 E / 0 F` (fan, `seg 3`),
+`+3 V / 0 E / 0 F` (grid, `seg 2`), `+6 V / 0 E / 0 F` (grid, `seg 3`). The `E`
+and `F` deltas are **zero** against ADJ — an earlier framing of this override as
+a `±E`/`±F` change was measuring against the *ordinary cutoff* baseline, which is
+the wrong reference for an implementor whose fill path is ADJ. Measured against
+the ADJ fill it actually builds, the override is a pure vertex-count addition.
+
+**Don't confuse the pipe surplus with a wire-spoke surplus.** The grid figures
+above are for the *bare* 3×3 grid, whose junction carries exactly its three faced
+spokes. A witness that also hangs a **face-less wire spoke** off the same centre
+vertex (a fourth, faceless edge — the shape §8.3.0.4 covers) adds that wire's own
+**one vertex and one edge** *on top of* the pipe result, in **both** the ADJ and
+the pipe columns, because the wire re-attachment is orthogonal to the fill choice.
+So a wire-decorated `seg = 2` grid reads `22 V / 34 E / 13 F` from-scratch ADJ and
+`25 V / 34 E / 13 F` pipe re-tile — the pipe surplus is still exactly the
+`1 · 3 = 3` loose verts (`22 → 25`), and the extra `+1 V / +1 E` over the bare
+grid is the wire, not the pipe. This decomposition matters because an
+implementation that both (a) skips the `(segments − 1) · s` loose leftovers **and**
+(b) drops the wire vertex will land `4` verts short of the wire-decorated oracle
+(`21 → 25`) and read it as a single "+4" gap; it is really two independent gaps —
+`3` from the pipe override (this section) and `1` from wire re-attachment
+(§8.3.0.4) — and they are fixed in different places.
+
+**A subtlety worth pinning: the connected fill is from-scratch ADJ; only the loose
+leftovers are extra.** It is tempting to think the pipe re-tile must lay its grid
+over the *cutoff*-configured profile (measured from the full profile-cell
+diagonal, §8.3.3) and therefore land its connected verts at different positions
+than a plain `vmesh_method == ADJ` fill would. On the flat pipe configurations
+this override fires in, that is **not** what happens: the pipe conditions force a
+locally flat neighbourhood (condition 3, §8.3.4.1), so snapping the grid onto the
+pipe profile reproduces the ADJ interior positions exactly. The connected
+component of the pipe re-tile is **byte-identical to a from-scratch ADJ bevel** of
+the same ring — same topology *and* same positions. The correct implementation is
+therefore to **delegate the connected fill to the ordinary ADJ path** and then
+additionally mint the `(segments − 1) · s` loose leftover verts (valence-0, in no
+edge and no face) at the CUTOFF profile-arc interior sample points, per beveled
+boundvert — see the "Where the loose verts sit" paragraph above; for `segments ≥
+3` these do **not** coincide with the ADJ ring nodes — to match the canonical
+vertex total. An implementation that
+builds ADJ and stops matches `E`, `F`, and every connected vertex but lands
+`(segments − 1) · s` verts short; one that instead tries to re-place connected
+verts onto a distinct "cutoff profile" drifts positions off the oracle for no
+gain. The surplus is orphan verts, not moved verts.
 
 #### 8.3.5 When cutoff is combinatorially canonical (strict A/B) — and when it isn't
 
@@ -11844,12 +12070,32 @@ to the invariant-only comparison the [V-ADJ] grid needs):
   §8.3.2 degenerate to the one shared apex, so each face loop lists the apex
   exactly once: `apex → P_0 … P_segments → apex`), sharing one apex. Forced ⇒
   strict A/B.
-- **`s`-way junction, uncollapsed (bottom face present).** Each sector gets one
-  cut face; the corner ring is closed by one bottom n-gon. The connectivity is
-  again fully determined by `s` and `segments` (no interior triangulation
-  choice — the cut faces and the single bottom face are n-gons, not triangulated
-  grids). Forced ⇒ strict A/B, *provided* the comparison tolerates the n-gon
-  bottom face as a single face rather than expecting a particular triangulation.
+- **`s`-way junction, uncollapsed (bottom face present) — *and no anti-parallel
+  opposite pair*.** Each sector gets one cut face; the corner ring is closed by one
+  bottom n-gon. The connectivity is then determined by `s` and `segments` (no
+  interior triangulation choice — the cut faces and the single bottom face are
+  n-gons, not triangulated grids). Forced ⇒ strict A/B, *provided* the comparison
+  tolerates the n-gon bottom face as a single face rather than expecting a
+  particular triangulation.
+
+  **The carve-out — connectivity is *not* a function of `s` and `segments`
+  alone.** The clause above holds only when the ring carries no exactly
+  anti-parallel opposite pair. When it does (and `s ∈ {3, 4}` with the pipe
+  conditions of §8.3.4.1 met), the same `s` and the same `segments` produce a
+  *different* connectivity: the all-quad adjacency grid, not the n-gon cut faces.
+  So two rings that agree on `s` and `segments` can differ in fill, and "forced by
+  `s` and `segments`" is false in general. The fill is still forced — it is a
+  deterministic function of the ring *geometry* (whether a collinear opposite pair
+  is present, which the pipe test reads off) — just not of the `(s, segments)`
+  pair. The strict A/B still holds for both branches — on the flat pipe the grid
+  is **forced**: the locally flat neighbourhood (condition 3, §8.3.4.1) removes
+  the cubic-subdivision position freedom that makes a *general* ADJ grid
+  invariant-only, and the fill is a plain all-quad grid (with at most one
+  determined central triangle at odd parity) that carries no triangulation choice,
+  so strict full-canonical A/B applies to the pipe branch even where a general ADJ
+  grid needs invariant-only. It is only the *predictor* "same counts ⇒ same fill"
+  that fails. See §8.3.4.1 for the override and its
+  reproduced counts.
 
 Where cutoff is **not** strictly canonical:
 
