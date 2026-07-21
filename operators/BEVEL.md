@@ -6749,10 +6749,20 @@ each with a defined result:
 
 - **Collinear (the lines coincide).** The two offset lines lie on top of each
   other (e.g. the two edges are nearly parallel and offset onto the same line).
-  There is no isolated crossing; pick a defined point on the line — the base
-  point of the first offset line — as the result. (This is a rare degenerate
-  recovery, not the normal path; the parallel/anti-parallel special cases below
-  usually catch this geometry first.)
+  There is no isolated crossing; pick a defined point on the line — the **base
+  point of the first offset line**, which is `v` pushed *sideways* by the first
+  offset (`v + first_perp · first_off`). That base point is the
+  **perpendicular-offset point sitting one offset out along the sector's leg** —
+  it is **not** a point slid along the *common edge* line. Read "pick a point on
+  the line" with care: the line meant is the coincident **offset** line, which
+  runs *perpendicular* to the two edges out of `v`, not the edge line the two
+  beveled edges lie on. (This is a rare degenerate recovery reached only when the
+  two special cases below have not already fired under a slightly different
+  epsilon. When the geometry is two beveled edges running straight *through* `v`,
+  the **parallel** branch below fires first and produces this same
+  perpendicular-offset point, so the two paths agree — see the trap note under
+  the convention below for why that geometry is the *parallel*, not the
+  anti-parallel, case.)
 
 - **Skew (the lines do not meet, only come closest).** This is the normal
   outcome of the non-planar sector above: the two offset lines live in two
@@ -7004,12 +7014,35 @@ its supplement: `θ_wedge = 180° − θ_dir`. The vendor-neutral names below �
 "parallel" / "anti-parallel" — refer to the two **directions** as bound by that
 convention, not to the two edges as rays out of `v`.
 
+> **The trap this convention exists to avoid — oracle-pinned.** Two **collinear
+> beveled edges that form a straight line through `v`** — their rays out of `v`
+> pointing in *opposite* directions, which one is tempted to call "anti-parallel
+> edges" — are the **`θ_dir ≈ 0` PARALLEL** branch (bullet 1), **not** the
+> `θ_dir ≈ 180°` anti-parallel branch (bullet 2). Taking the first direction
+> *into* `v` and the second *out* of `v` folds the two opposite rays onto the
+> *same* vector, so `θ_dir → 0`. This is exactly the config at the middle vertex
+> of a straight run of edges when the two opposite spokes are both beveled (e.g.
+> the interior vertex of a flat grid where the two collinear spokes are beveled,
+> leaving two flat half-plane sectors, each holding one perpendicular in-plane
+> leg). BMesh places such a boundvert by the **perpendicular push** of bullet 1:
+> it lands one offset out *along the sector's leg* (the base point of the
+> coincident offset lines), perpendicular to the beveled edges. It does **not**
+> slide along the common edge line. Misclassifying this as anti-parallel and
+> applying bullet 2's slide is a parity bug — it puts the boundvert on the wrong
+> axis entirely, along the beveled edges instead of perpendicular to them. The
+> "Collinear (the lines coincide)" bullet above resolves to the same
+> perpendicular-offset point, so all three descriptions agree *for this
+> geometry*; the only wrong answer is the anti-parallel slide.
+
 - **Directions nearly parallel — `θ_dir ≈ 0` — the straight-through corner.**
-  The two edges are nearly collinear *through* `v`, so the two offset lines get
-  pushed sideways the same way, land on top of each other, and have no isolated
-  crossing. The meet is therefore placed straight out from `v`, perpendicular to
-  both edges. Sum the two directions to get the common direction, cross that with
-  a sector normal to get the perpendicular, and push out along it by
+  The two edges are nearly collinear *through* `v` (their rays out of `v` point
+  in *opposite* directions — this is the config of two beveled spokes on a
+  straight run of edges, **not** the double-back of bullet 2, per the trap note
+  above), so the two offset lines get pushed sideways the same way, land on top
+  of each other, and have no isolated crossing. The meet is therefore placed
+  straight out from `v`, perpendicular to both edges. Sum the two directions to
+  get the common direction, cross that with a sector normal to get the
+  perpendicular, and push out along it by
 
   ```text
      d = offset / cos(θ_dir / 2)
@@ -7028,12 +7061,33 @@ convention, not to the two edges as rays out of `v`.
   face is available, average the normals of the sector's in-between faces (or fall
   back to the vertex normal) to get the plane to build the perpendicular in.
 
+  **Oracle pin (exactly collinear, planar sector).** Bevel the two collinear
+  spokes meeting at `v = (2, 2, 0)` on a flat grid — the spokes run along `x`, so
+  each half-plane sector's in-plane leg runs along `y` — at `offset = 0.25`. This
+  is `θ_dir = 0` exactly, so `d = offset / cos(0) = 0.25`, and the two sectors
+  place their boundverts at `(2, 2.25, 0)` and `(2, 1.75, 0)` — one offset out
+  *along the `y` leg*, perpendicular to the beveled `x` spokes. Sliding along the
+  common edge line (bullet 2's rule) would instead give the wrong `(1.75, 2, 0)`
+  and `(2.25, 2, 0)`; the perpendicular push is what BMesh does here, at every
+  segment count.
+
 - **Directions nearly anti-parallel — `θ_dir ≈ 180°` — the doubled-back corner.**
   The two edges leave `v` in almost the same direction and lie back on one
   another, so the chamfer runs into a near-zero-area sliver and there is no wedge
   to bisect. Place the meet **on the common edge line**, slid out from `v` along
   the second edge by the larger of the two offsets (the §7.3 slide). There is no
   perpendicular offset to take — the meet just sits along the line.
+
+  **This is *only* the double-back config** — both edges leaving `v` on the
+  *same* side (`θ_dir ≈ 180°`), enclosing a near-zero-area sliver. It is **not**
+  the case of two collinear beveled edges running straight *through* `v`
+  (opposite rays, `θ_dir ≈ 0`), even though one might loosely call those
+  "anti-parallel edges": that config takes bullet 1's perpendicular push, per the
+  trap note above. The slide is correct here precisely *because* a doubled-back
+  pair has no leg sticking out perpendicular to slide off of — the whole sector
+  is the degenerate sliver, so the only defined direction left is along the
+  shared line. When there *is* a perpendicular leg (the straight-through case),
+  the slide is the wrong answer.
 
 ##### The zero-offset overshoot guard
 
@@ -15350,9 +15404,15 @@ junction whose beveled edges genuinely leave a `> 180°` sector (e.g. beveling
 three of the six fan edges at a vertex, so the three span `120°` and the gap
 spans `240°`).
 
-- **Straight.** The two edge directions are nearly (anti-)parallel. No miter
-  fires; the sector keeps its single §7.6.2 meet-point. (A nearly-parallel
-  sector is the §7.6.2 collinear/anti-parallel special case.)
+- **Straight.** The two edge directions are nearly collinear — either straight
+  *through* `v` (opposite rays, direction angle `θ_dir ≈ 0`) or doubled *back*
+  (same-side rays, `θ_dir ≈ 180°`). No miter fires; the sector keeps its single
+  §7.6.2 meet-point, taken from the matching special case there — the
+  **parallel** (perpendicular-push) branch for the straight-through geometry, the
+  **anti-parallel** (slide) branch for the doubled-back geometry (§7.6.2,
+  "Parallel and anti-parallel special cases"). The two are not
+  interchangeable: only the doubled-back sector slides along the common edge
+  line; a straight-through sector gets the perpendicular push.
 - **Non-reflex (the narrow-swept-angle case).** The sector spans less than 180° —
   the common case (every cube-corner / closed-fan sector is non-reflex).
   `miter_inner` governs it.
