@@ -1278,13 +1278,15 @@ For each new-face kind:
   ```
 
   **Scope of the pseudocode.** At `segments = 1` the ring-spanning fill's corners
-  *are* the boundverts, and the above is complete. At `segments ≥ 3` the odd-parity
-  centre n-gon (§8.5) additionally threads the intermediate **profile** corners of
-  each beveled leg through the same list, and *their* weight-snap rule is not the
-  internal-boundvert rule above — it keys on the corner's index along the profile
-  run, not on a point-in-polygon test. That selection is part of the §8 fill stub
-  (§5.2.5); the branch choice, the override face, and the boundverts' own snap
-  edges are exactly as specified here at every `segments`.
+  *are* the boundverts, and the above is complete. At odd `segments ≥ 3` the
+  vertex-bevel cap is a grid closed by a central `s`-gon (§8.5.5.4), and that
+  central face reuses **this exact rule** — the branch choice, the override face,
+  and the point-in-polygon / nearest-incident-edge snap — applied to the innermost
+  grid verts `(i, h, h)` instead of the boundverts. It is *not* a distinct
+  profile-run-index selection (an earlier reading supposed one; source verification
+  refutes it). §5.2.4.3 distils that central-face case in full, including its
+  invariance split; the branch choice, the override face, and the boundverts' own
+  snap edges are exactly as specified here at every `segments`.
 
 - **Re-stitched original faces (§6).** Every corner's donor is **the face itself,
   pre-bevel**; no weight-snap edges. See the §6.6 carve-out.
@@ -1680,8 +1682,153 @@ at larger even `segments` and higher valence the fully-below-`h` verts — on- a
 off-diagonal alike — grow the **private** (invariant) set; the `j = h` seam rows,
 shared between adjacent sectors, grow the **shared** (order-dependent) set; and the
 single welded apex, shared by all `s` sectors, stays order-dependent. **Odd**
-`segments` replaces the welded apex with a central n-gon (§8.5) whose donor is a
-separate stub (§5.2.5), and is out of this subsection's scope.
+`segments` replaces the welded apex with a central n-gon (§8.5), whose corner
+verts follow a *different* rule than either the private grid verts or the seam
+verts above — that rule is §5.2.4.3.
+
+##### 5.2.4.3 The centre n-gon corner verts of the [V-ADJ] vmesh fill (vertex mode, odd `segments ≥ 3`)
+
+At **odd** `segments` the welded apex of §5.2.4.2 does not exist: no interior
+sample lands on the corner's centre. In its place the innermost ring closes with a
+single **central `s`-gon** face (§8.5.5.4; generalised to valence `s` in
+§8.5.5.5(e)) — a triangle at `s = 3`, a quad at `s = 4`, and so on. This
+subsection states the per-vertex customdata rule for that face's **corner verts**
+to implementable depth. It reuses §5.2.4.2's grid index `(i, j, k)` — sector, ring,
+chain — and writes `h = ⌊segments/2⌋`.
+
+**Which verts these are.** The central `s`-gon has exactly `s` corners: the
+innermost grid vert `(i, h, h)` of each sector, one per sector, taken in ring
+order. (For `segments = 3`, `h = 1`, so they are the `(i, 1, 1)` verts.) Each such
+corner is a **seam vert shared between two adjacent sectors** — sector `i`'s
+`(i, h, h)` is sector `i−1`'s `(i−1, h, h+1)` under the §8.5.2 seam equivalence —
+*and* it is a corner of the central `s`-gon face itself. So each corner is written
+by three faces: sector `i`'s innermost grid quad, sector `i−1`'s innermost grid
+quad, and the central face. As in §5.2.4.2, all of them are minted from `v` by
+§5.2.1 step 1, so a `NoInterp` layer keeps `cd(v)` and never falls to a layer
+default; the rule below governs only the **interpolable** overwrite.
+
+```text
+   Innermost ring of a valence-3 corner at segments = 3  (s = 3, h = 1):
+   the central s-gon (a triangle here) and its 3 corner verts, one per
+   sector, taken in ring order. Each corner is BOTH a seam vert shared by
+   two adjacent sectors (the §8.5.2 dual index) AND a corner of the central
+   face:
+
+                        C0 = (0,1,1) ≡ (2,1,2)
+                               ●
+                 sector 0     ╱ ╲     sector 2
+                  grid  ───► ╱   ╲ ◄───  grid
+                            ╱ cen. ╲
+                           ╱ s-gon  ╲
+                          ●─────────●
+            C1 = (1,1,1)               C2 = (2,1,1)
+               ≡ (0,1,2)                  ≡ (1,1,2)
+            seam: sectors 0 & 1       seam: sectors 1 & 2
+              (C0 seams sectors 2 & 0, at top)
+
+   Three faces write each corner (i, h, h); the central s-gon is built LAST
+   and therefore wins (§5.2.1 fact (c)):
+       · sector i   innermost grid quad  — writes it as (i,   h, h)
+       · sector i−1 innermost grid quad  — writes it as (i−1, h, h+1)  [seam dual]
+       · the central s-gon               — deterministic last writer
+```
+
+**The one fact that settles everything: the central face is built last.** The fill
+emits every grid quad of every sector first, and the central `s`-gon **after** all
+of them. Per-vertex customdata is last-write-wins (§5.2.1 fact (c); the per-corner
+blend writes the corner vertex's block, not only the loop's, [`../BMESH.md`](../BMESH.md)
+§10.1.4). Because the central face is the *deterministic* last writer of each
+`(i, h, h)` — not a co-writer racing the grid quads — the earlier grid-quad writes
+(§5.2.4.2's off-diagonal `f2`/no-snap and diagonal `f`/snap-to-`e_i` values) are
+**overwritten and do not survive**. The final per-vertex value of a centre-n-gon
+corner is therefore governed **solely by the central face's own per-corner donor
+and snap**, and nothing in §5.2.4.2's grid rule reaches it.
+
+**Source-verification: distinct fill, not a straddle of the grid rule.** The open
+question §5.2.5 flagged — whether the odd centre falls out of the same grid-corner
+rule plus a centre-quad *straddle* handling (mirroring the per-face strip-donor
+straddle of §6.6.2) — resolves in the source **against** the straddle reading. The
+vertex-mode odd centre is a **separate, dedicated fill** that builds one genuine
+`s`-gon face by its own routine, run after the grid; there is *no* straddle quad in
+the vertex-mode centre, and the §6.6.2 straddle treatment is a different axis (the
+edge-bevel per-**face** block donor for profile-strip quads, not the per-vertex
+blend on cap interior verts). Do not model the vertex-mode centre corner as "the
+grid diagonal rule with a tie-break at `k == h`”: model it as the §5.2.1.1
+ring-spanning cap rule reapplied at the innermost ring `(i, h, h)` — which sits
+`h = ⌊segments/2⌋` rings inward (`h = 2` at `segments = 5`, and so on), not a
+literal single ring in.
+
+**The donor and snap rule — the §5.2.1.1 cap rule, reused on the innermost verts.**
+The central face's corner list has the *same two branches* as the single-segment
+vertex cap (§5.2.1.1), chosen once for the whole face by whether `v` is
+**seam-carrying** (§5.2.1.1's boolean — including the odd-`segments` vertex-level
+contiguity arm of §6.6.1.4):
+
+- **`v` not seam-carrying.** Corner `i`'s donor is **boundvert `i`'s own
+  representative face** `f` (§6.6.1's `representative_face_of_boundvert` — the
+  *own*-sector rep, **not** the next-boundvert rep `f2` that §5.2.4.2's off-diagonal
+  grid verts used), and **no weight-snap edge is supplied**. The value is the plain
+  §10.1 mean-value blend of `f`'s pre-bevel corners sampled at `(i, h, h)`'s
+  position — an *interior* blend (the innermost vert sits well inside `f`, so no
+  §10.1.3 boundary short-circuit fires). This is a per-sector-private computation:
+  corner `i` depends only on sector `i`'s rep and sector `i`'s own centre position.
+  Because each corner reads its **own** boundvert's rep (`prev_face` of `e_i`), this
+  per-vertex value is anchor-free by the very argument §5.2.2 makes for the
+  single-segment ring verts — and the **(anchor)** mark the §6.6.2 summary table (via
+  §6.6.1.2) attaches to *this same face* sits on a **different axis**: it constrains
+  only the face's per-**face-block** inherit, taken off the ring's *first* boundvert,
+  never the per-**vertex** corner value, taken off each corner's *own* boundvert. So
+  the per-vertex value stays a hard invariant even where the face's block donor does
+  not.
+- **`v` seam-carrying.** The positional per-corner list is replaced by a **single
+  override donor face** `F` — the §6.6.1.4 tie-break winner over the corner's
+  candidate flank faces — used for **every** corner, exactly as at the cap. Each
+  corner then takes the **§5.2.1.1.1 weight-snap rule verbatim**: `F` has two edges
+  incident to `v`; snap the corner's position onto whichever of the two is nearer by
+  **segment** distance (§5.2.1.1.1(i), strictly-nearer-else-second), **except** the
+  (at most three, §5.2.1.1.1(iii)) corners whose innermost vert projects **inside**
+  `F` by the ray-crossing parity test on `F`'s axis-dominant projection
+  (§5.2.1.1.1(ii)) — those get **no snap**. A snapped corner drops onto one of `F`'s
+  boundary edges at `v`, so §10.1.3's boundary short-circuit collapses its blend to
+  the edge-linear `cd(v) + t·(cd(far) − cd(v))` on that edge; an unsnapped
+  (projected-inside) corner takes the interior mean-value blend in `F`.
+
+So the "one new selection key" §5.2.1.1's scope note *guessed* at — a profile-run
+index — is **not** what the source does: the centre corners are not intermediate
+profile corners threaded through a list, they are the innermost cap verts, and
+their snap is the cap's own point-in-polygon / nearest-incident-edge rule, not a
+1-D chain position. (Nor is it §5.2.4.2's `(j == k)` diagonal test.) The scope-note
+hint is superseded by this subsection.
+
+**Invariance classification (corrects the "apex race" expectation).** Because the
+last writer is deterministic, the centre corners are **not** last-write-wins
+order-dependent the way §5.2.4.2's seam verts and the even-`segments` apex are —
+there is no co-writer to lose the race to. Invariance instead splits on the two
+branches:
+
+- **`v` not seam-carrying → isomorphism-invariant, hard-pinnable.** Every corner is
+  a function of its own sector's rep and its own position; there is no cross-sector
+  contention and no ring-order dependence. All `s` corners can be hard-asserted by
+  an isomorphism (topology + position + per-vertex value) pin.
+- **`v` seam-carrying → reproducible, but *not* strictly isomorphism-invariant**, in
+  the **§6.6.1.4 sense** (not the apex-race sense). Two order dependencies enter, and
+  both are the cap's own: the single override donor `F` is the §6.6.1.4 tie-break
+  winner, which is an isomorphism invariant only when the candidate faces share an
+  interpolation component and is otherwise reproducible only given the same
+  face-enumeration order (§6.6.1.4.1); and the ≤3 internal-boundvert exemption walks
+  the ring and **caps at three in ring order** (§5.2.1.1.1(iii)), so at a corner with
+  more than three boundverts projecting inside `F` — reachable only with miter
+  splits — *which* three are exempted is ring-order-dependent. An A/B pin on the
+  seam branch must therefore use the same candidate-set / same-traversal-order
+  comparison §5.2.4.2 prescribes for its shared verts, **not** hard equality — even
+  though the underlying cause here is the tie-break/cap enumeration, not an
+  inter-sector write race.
+
+The upshot for an implementor: build the `s` grid sectors, then build the central
+`s`-gon **last**; give its corner list the §5.2.1.1 cap donors and the §5.2.1.1.1
+snap edges (own-rep/no-snap when `v` is seam-free, override-face/nearest-incident
+otherwise); let the per-corner blend of §10.1.4 write the corner vertices' blocks;
+and the earlier grid writes fall away by construction.
 
 #### 5.2.5 The per-loop half, and what remains scoped out
 
@@ -1715,12 +1862,15 @@ Scoped out here, deliberately:
   even-`segments` cap.** §5.2.4 states the *shape* (per-corner donor + optional
   weight-snap edge, last write wins) and its non-invariance for the whole
   patch-interior class. Two arms of it are now enumerated to implementable depth:
-  the `segments = 2` welded apex in §5.2.4.1, and the **vertex-mode [V-ADJ]
+  the `segments = 2` welded apex in §5.2.4.1, the **vertex-mode [V-ADJ]
   chain-interior verts at even `segments ≥ 4`** in §5.2.4.2 (the per-corner
   `f2`/`f` donor, the diagonal snap onto `e_i`, and the private/seam/apex
-  invariance split). What remains stubbed is narrower: the **odd-`segments` centre
-  n-gon** donor (§8.5), the **edge-bevel** grid's per-corner selection beyond
-  §6.6.1's own-vs-next rule, and the **miter fills** (the §8.9.3 inner-miter ring).
+  invariance split), and the **vertex-mode odd-`segments` centre n-gon corner
+  verts** in §5.2.4.3 (the last-built central face's own cap-style donor/snap and
+  its no-seam-invariant / seam-reproducible split). What remains stubbed is
+  narrower still: the **edge-bevel** centre n-gon and grid per-corner selection
+  beyond §6.6.1's own-vs-next rule, and the **miter fills** (the §8.9.3 inner-miter
+  ring).
   Those enumerations belong with the fills themselves and are stubs there. **Note
   what is *not* scoped out here**: the weight-snap edge at the **cap** — including
   at `segments = 1` — *is* specified, in §5.2.1.1's seamed branch. `snap_to` is a
