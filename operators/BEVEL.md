@@ -7424,36 +7424,57 @@ nor right-angled. Two consequences, split by segment count:
   segment.
 
 - **`segments ≥ 2`.** The cap is the [V-ADJ] vertex-mesh of §8.5 rather than a
-  flat patch, and here the reflex-ness is *decisive for which sub-path fills the
-  cap*. The closed-form **tri-corner** snap (§8.5.1–§8.5.4) qualifies only for a
-  right-angle, equal-offset, near-planar 3-corner; a reflex sector's dihedral
-  fold always fails §8.5.1's non-degeneracy clause (the corner is neither the
-  convex right-angled octant nor the near-planar 3-corner that clause requires).
-  An oblique/reflex ring therefore **falls through to the general
-  adjacency grid of §8.5.5.5** — the fullness-seeded, subdivide-once-then-
-  resample cap that assumes no symmetry. That path fills the junction with a
-  **centre vertex plus one quad per sector** (the `s`-quad pinwheel of
-  §8.5.5.5(a)); nothing about the reflex sector suppresses a spoke or a face.
-  Oracle (offset `0.2`, `segments = 2`): the reflex fixture's sharp bevel is
-  **17 V / 28 E / 13 F** (`χ = 2`), the apex cap being three boundverts + three
-  mid-chain (spoke) samples + one centre vertex, closed by three quads meeting
-  at the centre. The centre is the §8.5.5.5(b) fullness-seeded point carried
-  through the **mandatory single subdivision round** (§8.5.5.5(c)/(d), the
-  "always subdivide once, even at `segments = 2`" rule) — oracle centre
-  `(0, 0.176, 0.863)`, distinct from the raw fullness seed `≈ (0, 0.102, 0.921)`
-  precisely *because* that one relaxation round moved it. Its exact position is
-  the deterministic once-subdivided Sabin centre of §8.5.5.7; the load-bearing invariant remains the **topology** —
-  centre vertex present, three cap quads, junction closed.
+  flat patch. Which **sub-path** fills that cap is decided by the **tri-corner
+  gate of §8.5.1** — and that gate is **reflex-agnostic**. A reflex sector does
+  **not** by itself force the general grid: what routes a 3-boundvert junction is
+  the §8.5.1 dihedral band (no edge folded past `3·π/4`, exactly `edgecount − 3`
+  edges near-flat, the signed dihedrals summing within `π/4` of `3·π/2`, equal
+  offsets on the beveled edges), which never inspects ring convexity. Two
+  outcomes, and getting the split wrong is a position-only parity bug (the cap
+  **topology is identical either way** — three boundverts, three spoke rim
+  samples, one centre, three quads — so counts match and only positions move):
 
-The rule for an implementor: route any junction whose boundvert ring carries a
-reflex (`> 180°`) sector through the **general** cap fill (§7.6.3 patch at one
-segment, §8.5.5.5 general grid at two or more), never through a convex-only fast
-path that assumes every sector caps on the near side of `v` or that the ring is
-the symmetric cube corner. The reflex sector is a full participant in the ring
-and the cap; only the closed-form symmetric snap is unavailable to it. This is
-independent of the `miter_outer` parameter: `miter_outer = SHARP` (the default)
-still closes the reflex junction as described here — the miter modes of §8.9
-*reshape* that closed cap, they do not *create* the closure.
+    - **Reflex junction that *passes* the §8.5.1 gate → the cube-corner cap.**
+      The valence-4 fixture below is exactly this: apex `v = (0, 0, 0.7)`, three
+      beveled spokes at azimuth `20°/90°/160°` on the unit rim, and one
+      **unbeveled** leg folded to `z = −0.6`, **absorbed** (§7.6.1) into the
+      `> 180°` reflex sector between the `160°` and `20°` spokes. Its edge
+      dihedrals (`≈ 83.8°, 43.8°, 66.5°, 68.6°`) clear the band, so BMesh caps it
+      with the **tri-corner cube-corner construction** of §8.5.1 — every cap vert
+      placed by the fixed unit-cube map on `(B_0, B_1, B_2, v)` and snapped to the
+      corner superellipsoid, **not** by the per-sector profile cells of §8.2.2.1
+      and **not** by the general grid. Oracle (`offset 0.2`, `segments = 2`):
+      **18 V / 30 E / 13 F** — `χ = 1` here, and expectedly so: unlike the closed
+      `χ = 2` minimal fixture above, this valence-4 fixture is an **open** test mesh
+      (the dangling folded leg leaves one boundary loop), so `χ = 1` is the correct
+      open-mesh characteristic, not a dropped reflex cap; the two reflex-flank rim
+      samples land at
+      `(−0.15165, 0.01791, 0.53448)` and `(0.11083, 0.01791, 0.53448)` — sharing
+      `(y, z)` and differing only in world-`x`, which is the *signature of the
+      cube-corner map* (they are the images of the unit arcs `‖(0,1,1)‖` and
+      `‖(1,0,1)‖`), **not** the signature of a shared cross-section plane — and the
+      centre at `(−0.00863, 0.08679, 0.54741)`. The general grid instead misses
+      each of these by `0.015–0.056` world units.
+
+    - **Reflex junction that *fails* the §8.5.1 gate → the general grid of
+      §8.5.5.5.** A wider or harder-folded reflex — one whose fold reaches the
+      `≥ 3·π/4` crease bailout, or whose signed dihedral sum leaves the `±π/4`
+      window — drops through to the fullness-seeded, subdivide-once-then-resample
+      general cap (§8.5.5.5(a), the `s`-quad pinwheel; centre carried through the
+      mandatory single subdivision round of §8.5.5.5(c)/(d) to the once-subdivided
+      Sabin centre of §8.5.5.7). Nothing about the reflex sector suppresses a
+      spoke or a face on this path either.
+
+The rule for an implementor: **do not** route a junction to the general cap fill
+merely because its boundvert ring carries a reflex (`> 180°`) sector — run the
+§8.5.1 tri-corner gate first, and honour its verdict. A 3-boundvert junction that
+passes the gate (including one with an absorbed leg and a reflex sector) takes the
+cube-corner cap; only one that *fails* the gate falls through to §8.5.5.5. The
+reflex sector is a full participant in the ring and the cap under **both** paths;
+what it is *not* is an automatic disqualifier for the closed-form cube-corner cap.
+This is independent of the `miter_outer` parameter: `miter_outer = SHARP` (the
+default) still closes the reflex junction as described here — the miter modes of
+§8.9 *reshape* that closed cap, they do not *create* the closure.
 
 #### 7.6.7 Out-of-scope this subsection (deferred stubs)
 
@@ -9044,6 +9065,26 @@ run through `cell_to_3d` and the projection. The cutoff fill (§8.3) consumes th
 resulting 3-D chain verts directly, and the cutoff height (§8.3.3) is read off
 the same cell corners.
 
+**When this cell is bypassed entirely — the tri-corner cap.** Everything above
+governs a boundvert whose sector cross-section is built *from its own beveled
+edge*. But at a **3-boundvert junction that passes the §8.5.1 tri-corner gate**,
+the cap is not assembled from per-boundvert profile cells at all: the cube-corner
+construction (§8.5.1) places **every** cap vert by the fixed unit-cube map on
+`(B_0, B_1, B_2, v)` and the superellipsoid snap (§8.5.5.3), overriding whatever
+these cells would have produced. This matters for the *reflex-flank* case
+specifically. When a junction's boundvert ring carries a reflex sector that
+absorbs a folded leg **yet still clears the §8.5.1 dihedral band** (the §7.6.6
+valence-4 fixture), the two cross-sections flanking that sector are **not** framed
+by this subsection's cells — so an implementation that reaches for a special
+"folded-flank shared cross-section plane" here is solving the wrong problem. Their
+two rim samples do come out sharing `(y, z)` and differing only in world-`x`, but
+that is the **signature of the cube-corner map** (they are the images of the unit
+arcs `‖(0,1,1)‖` and `‖(1,0,1)‖` under one affine map), not of any shared profile
+plane. The fix for that class lives in the **routing** (§7.6.6 / §8.5.1: send the
+junction to the cube-corner cap), not in a new frame rule here. The per-edge cell
+of this subsection remains correct for every boundvert whose cap is filled by the
+strip / cutoff / general-grid path.
+
 ###### 8.2.2.1.1 The [V-ADJ] boundary resample — the emitted chain is not the raw profile
 
 The placement above — interior sample `k` at the cell coordinate `(u_k, v_k)`
@@ -9090,13 +9131,18 @@ has nothing to say about it:
   **Why writing `max(4, ·)` on both fills is nevertheless harmless — and why you
   must not "unify" the two by deleting the general fill's forced first doubling.**
   The `4` floor is only ever load-bearing at `segments = 2`, and at `segments = 2`
-  the tri-corner cap is *unobservably* indifferent to it: the §8.5.1 trigger
-  (three boundverts, equal offsets, right-angled octant) **forces a symmetric
-  cell**, and gate part (ii)'s `segments = 2` corollary says a symmetric cell's
-  single interior sample has chord fraction `0.5` on both polylines — so the
-  4 → 2 resample the floor would invent is the **identity**, and the snap that
-  follows lands on the same curve point either way. Both readings emit the same
-  vertex. The *converse* edit is a real bug: an implementor who instead deletes
+  the tri-corner cap is *unobservably* indifferent to it in its **canonical
+  symmetric form**: the equal-offset, right-angled octant sub-case of the §8.5.1
+  trigger (three boundverts, symmetric sectors) **forces a symmetric cell**, and
+  gate part (ii)'s `segments = 2` corollary says a symmetric cell's single interior
+  sample has chord fraction `0.5` on both polylines — so the 4 → 2 resample the
+  floor would invent is the **identity**, and the snap that follows lands on the
+  same curve point either way. Both readings emit the same vertex. (An **oblique**
+  or **reflex-sector** corner admitted by §8.5.1's looser dihedral band does *not*
+  force a symmetric cell, but it is capped by the cube-corner map + superellipsoid
+  snap of §8.5.1/§8.5.5.3 — its rim samples ride the same unit-octant arcs, not
+  this resample argument, so the floor stays inert there for the same net reason:
+  the emitted rim is the snapped superellipsoid point regardless.) The *converse* edit is a real bug: an implementor who instead deletes
   the general fill's "always doubles once" rule so that one formula (`N = next
   pow2 ≥ segments`, no floor) fits both fills will **break the general fill's
   `segments = 2` apex** — that forced round is precisely what relaxes the
@@ -9217,8 +9263,12 @@ below is unchanged). Then:
    resample ran. Step 3's output lies on a *chord* of the source polyline, hence
    strictly **inside** the profile curve; whether it stays there depends on which
    [V-ADJ] fill owns the cap:
-   - **Tri-corner closed-form cap** (the §8.5.1 trigger: `s = 3`, equal offsets,
-     right-angled corner, `affect == EDGES`, default superellipse). The fill
+   - **Tri-corner closed-form cap** (the §8.5.1 trigger: `s = 3`, equal offsets, a
+     3-boundvert corner that **clears the §8.5.1 dihedral band** — no fold past
+     `3·π/4`, exactly `edgecount − 3` near-flat edges, signed dihedrals summing
+     within `π/4` of `3·π/2` — **not** merely a right-angled corner, since an
+     oblique or reflex ring that clears that band takes this path too (§7.6.6);
+     `affect == EDGES`, default superellipse). The fill
      finishes with the **superellipsoid snap** of §8.5.5.3, and that snap covers
      the *emitted boundary chain* as well as the interior. So the chord point is
      projected radially back out onto the corner superellipsoid:
@@ -9230,10 +9280,14 @@ below is unchanged). Then:
      the circular default. The net effect is that the emitted sample stays on the
      profile curve but at a **shifted arc angle** — the chord-fraction
      reparametrisation is *angular*, not radial.
-   - **General cap** (§8.5.5.5 — any other valence, oblique frame, unequal
-     offsets, reflex ring, and every outer-miter cap). There is **no**
-     superellipsoid, hence **no snap**: the emitted sample is step 3's chord point
-     verbatim, sitting inside the profile curve.
+   - **General cap** (§8.5.5.5 — any other valence, unequal offsets, a 3-boundvert
+     corner whose oblique frame or reflex ring **fails** the §8.5.1 dihedral band
+     (a fold past `3·π/4`, the wrong near-flat count, or a signed-dihedral sum
+     outside the `±π/4` window), and every outer-miter cap). Obliqueness or a
+     reflex sector is **not** by itself a general-cap condition — a band-passing
+     oblique/reflex corner takes the tri-corner path above (§7.6.6). On the general
+     cap there is **no** superellipsoid, hence **no snap**: the emitted sample is
+     step 3's chord point verbatim, sitting inside the profile curve.
 
    This is the *only* place the two fills differ on the boundary. Both resample;
    only the tri-corner one re-projects.
@@ -9370,8 +9424,10 @@ identical rule to `(0.47085, 0.02978, 0.46459)`.
 > conditional in the whole rule is "does this cap take the §8.5.1 closed-form
 > tri-corner path?". If yes, the emitted rim is snapped back onto the corner
 > superellipsoid and every rim vert satisfies §8.5.5.6 invariant (2). If no —
-> valence `≠ 3`, unequal offsets, oblique corner, reflex ring, or *any*
-> outer-miter cap (§8.9.5.3 builds those as general valence-`(s+1)` grids) — the
+> valence `≠ 3`, unequal offsets, a 3-boundvert corner whose oblique frame or
+> reflex ring **fails** the §8.5.1 band (an oblique or reflex ring that *clears*
+> the band is still snapped, §7.6.6), or *any* outer-miter cap (§8.9.5.3 builds
+> those as general valence-`(s+1)` grids) — the
 > rim is emitted as the bare chord point and sits inside the profile curve. A gate
 > keyed on "is this an outer-miter cap" instead is **over-broad in one direction
 > and under-broad in the other**: it skips the resample on the tri-corner cap
@@ -12002,22 +12058,82 @@ spanning the ring. Everything below reduces to that when `segments = 1`.
 
 #### 8.5.1 The tri-corner special case (what makes the cube corner forced)
 
-A 3-way junction whose three sectors are **symmetric and equal-offset** — the
-defining shape of the cube corner — is filled by a dedicated **tri-corner**
-construction rather than the general relaxation. The trigger conditions, all of
-which the default-profile equal-offset cube corner meets, are:
+A **3-boundvert** junction that clears the dihedral-band gate below — the
+symmetric equal-offset cube corner is its *defining* shape, but not its *only*
+one — is filled by a dedicated **tri-corner** construction rather than the general
+relaxation. The trigger conditions, all of which the default-profile equal-offset
+cube corner meets (and which an oblique, absorbed-leg, or reflex-sector corner can
+also meet — see the note after this list), are:
 
-- the junction has exactly **3 boundverts** (`s == 3`);
-- all three beveled edges carry the **same offset** (within tolerance);
-- the corner is a genuine convex octant — the three beveled edges' dihedral
-  angles sum to roughly `3·(π/2)` (a right-angled corner), and none is so flat or
-  so folded that the corner degenerates;
+- the junction has exactly **3 boundverts** (`count == 3`). This counts
+  **boundverts, not beveled edges**. A junction with a fourth, *unbeveled* leg
+  **absorbed** into one sector (§7.6.1) still has three boundverts and still
+  qualifies — its `edgecount` is `4` while its boundvert count stays `3`. The
+  test keys on the ring, not the disk.
+- all **beveled** edges carry the **same offset** (within tolerance); an
+  unbeveled absorbed leg imposes no offset constraint of its own;
+- the corner sits in an **admissible dihedral band**, measured **per edge over
+  *all* the vertex's edges** (beveled and unbeveled alike, so the absorbed leg's
+  own fold is one of the measured edges):
+    - classify each edge by the magnitude of its **signed face dihedral** — the
+      deviation-from-flat angle between its two incident faces (`0` when the two
+      faces are coplanar). An edge is *in-plane* when that magnitude is `≤ π/4`
+      and *too-folded* when it is `≥ 3·π/4`;
+    - **no** edge may be too-folded (`≥ 3·π/4`): one hard crease at the vertex
+      disqualifies the whole corner;
+    - **exactly `edgecount − 3`** edges may be in-plane (`≤ π/4`). For a bare
+      3-edge corner that is zero; for a 3-beveled-plus-one-absorbed-leg corner it
+      is exactly **one** near-flat edge;
+    - the **signed dihedrals sum to within `π/4` of `3·(π/2)`**
+      (`|Σ − 3·π/2| ≤ π/4`, with the convex-positive sign convention the disk
+      walk uses, §7.6.2; the window tightens to `π/16` for the square profile).
 - `affect == EDGES` (the tri-corner snap is an edge-bevel construction) and the
   profile is the default superellipse family (not a custom curve).
 
 When these hold, the fill is built in a **canonical unit frame** and mapped into
 the actual corner, which is exactly why it is forced: the connectivity is fixed
 by the construction, independent of the corner's precise geometry.
+
+**The "right-angled octant" is the *canonical* trigger, not the *only* one — a
+reflex sector does not disqualify a corner.** The equal-offset convex cube corner
+is the shape the construction was designed around and the easiest to picture, but
+the gate above is strictly looser than "convex right-angled octant": it admits
+**oblique** corners, corners with an **absorbed unbeveled leg**, and — the case
+that most often trips an implementation — corners whose boundvert ring carries a
+**reflex (`> 180°`) sector**. Nothing in the gate inspects ring convexity; the
+fold that opens a reflex sector is just one more edge in the per-edge band, and as
+long as that fold is neither too-folded (`≥ 3·π/4`) nor large enough to pull the
+signed sum out of the `±π/4` window, the corner **is** tri-corner-eligible and
+BMesh fills its cap with the cube-corner construction, **not** the general grid of
+§8.5.5.5. Routing such a corner to the general grid instead — on the assumption
+that "only the symmetric cube corner qualifies", or that "any reflex sector forces
+the general fill" — is a **parity bug**: the two fills place the interior cap verts
+at materially different positions (the topology is identical, so counts match and
+the divergence is position-only), and BMesh takes the tri-corner one. §7.6.6 works
+this exact case — a valence-4 junction whose wide reflex sector absorbs a folded
+leg — against the oracle.
+
+**Worked routing check (the valence-4 absorbed-folded-leg reflex junction, §7.6.6).**
+Apex `v = (0, 0, 0.7)`, three beveled spokes toward azimuth `20°/90°/160°` on the
+unit rim, and one **unbeveled** leg folded down to `z = −0.6` and absorbed into the
+`> 180°` reflex sector between the `160°` and `20°` spokes (`offset = 0.2`,
+`segments = 2`). Its four edges' dihedral **magnitudes** are `≈ 83.8°, 43.8°,
+66.5°, 68.6°` — exactly one (`43.8°`) is `≤ 45°` (in-plane), matching
+`edgecount − 3 = 1`; none reaches `135°`. The sum test the gate applies is over
+the **signed** dihedrals (convex-positive convention), not the magnitudes — and
+here that distinction is inert **because all four signed dihedrals are
+convex-positive**: every fold, the absorbed folded leg included, creases the same
+way, so none flips sign and the signed sum coincides with the magnitude sum. That
+signed sum, `≈ 262.7°`, sits `≈ 7.3°` off `270°`, inside the `±45°` window. (An
+implementor recomputing under the signed convention reproduces this pass; the
+coincidence with the magnitude sum holds only because no leg is signed-negative
+here — a corner with a concave leg would need the signed sum, not the magnitude
+sum, to avoid a spurious fail.) The gate **passes**,
+so despite the reflex sector this junction is capped by the cube corner of this
+subsection — reproducing the oracle cap (both reflex-flank rim samples at
+`(y, z) = (0.01791, 0.53448)`, differing only in world-`x`; centre at
+`(−0.00863, 0.08679, 0.54741)`) exactly, whereas the general grid of §8.5.5.5
+misses every interior cap vert by `0.015–0.056` world units.
 
 **The unit frame.** Build the grid first for the **unit sphere octant** — the
 corner with its three boundverts at the axis points `(1,0,0)`, `(0,1,0)`,
@@ -12046,6 +12162,21 @@ inward edge directions, so the three axis images sum back to `v − c`. Keeping 
 row in view is the cheapest way to catch the natural mis-statement
 `(0,0,0) -> v`, which would put the unit sphere's centre *at the corner* and so
 place every grid vert (the apex included) at twice its true distance from `v`.
+
+**For an oblique / absorbed-leg / reflex corner, evaluate the map from its four
+control points directly — do not first solve for `c`.** The map is the **fixed
+unit-cube map determined by the four points `(B_0, B_1, B_2, v)`**: its three axis
+columns are `½(B_i − B_j − B_k + v)` (each `i` with the other two `j, k`), and its
+origin column — the `(0,0,0)` image — is `½(B_0 + B_1 + B_2 − v)`. On the symmetric
+equal-offset right-angled corner that origin image *coincides* with the sphere
+centre `c` above, which is why the `c`-centred description is exact there. On a
+corner admitted only by the looser §8.5.1 gate (oblique, absorbed leg, or reflex
+sector) the two need not coincide, but the construction still evaluates the **same
+fixed formula** on `(B_0, B_1, B_2, v)` — so an implementor should build the map
+from those four points and never route the general-fill centre solve into this
+path. This four-point map, evaluated on the canonical unit-octant grid (§8.5.2) and
+finished by the superellipsoid snap (§8.5.5.3), is exactly what reproduces the
+§7.6.6 reflex-junction oracle.
 
 Every grid vert is placed in the unit octant and then run through this one map.
 Because the map is shared by all grid verts, the grid's *connectivity* never
@@ -12335,12 +12466,22 @@ Two scope facts about this step, both load-bearing and both oracle-pinned
   §8.2.2.1.1 step 3, and it is what step 4 of that rule invokes. Order matters:
   resample-then-snap and snap-then-resample give different rim positions, and the
   oracle emits the former.
-- **It exists only on this path.** The closed-form centre `c` and radius `R`
-  below are available only to the §8.5.1 **tri-corner** corner (three mutually
-  perpendicular equal-offset edges). The general fill (§8.5.5.5) has no such
-  surface and performs **no** snap at all — see §8.5.5.5 ("The emitted boundary"). So "is there a
-  superellipsoid to snap onto?" and "did we take the tri-corner path?" are the
-  same question, and that question is the gate.
+- **It exists only on the tri-corner path — but on *all* of it, not just its
+  symmetric sub-case.** The **closed-form** centre `c` and radius `R` below are
+  available only to the **symmetric equal-offset sub-case** (three mutually
+  perpendicular equal-offset edges), where the corner superellipsoid is a metric
+  sphere of radius `offset`. An **oblique or reflex** tri-corner corner that clears
+  the §8.5.1 band still snaps — but onto the *affine image* of the unit-octant
+  superellipsoid under the four-point map (§8.5.1), not onto a world-frame sphere;
+  the closed-form `c`/`R` are simply the special case where that affine image is a
+  metric sphere. So an oblique/reflex band-passing corner **does** have a
+  superellipsoid to snap onto — do **not** read "no closed-form `c`/`R`" as
+  "oblique/reflex ⇒ no superellipsoid ⇒ general grid." What genuinely has no snap
+  surface is the **general fill** (§8.5.5.5 — valence `s ≠ 3`, or a 3-boundvert
+  corner that *fails* the band): it performs **no** snap at all — see §8.5.5.5
+  ("The emitted boundary"). So "is there a superellipsoid to snap onto?" and "did
+  we take the tri-corner path (band-passing)?" are the same question, and that
+  question is the gate.
 
 For the default circular profile (`r = 2`, §8.6.2) the superellipsoid is the
 **sphere** of the §8.5.2 corner frame — centre `c` and radius `R`. For the
@@ -12411,14 +12552,21 @@ face closes. The boundvert ring stays `s = 3` verts regardless of parity (§8.2.
 
 ##### 8.5.5.5 The general grid — non-symmetric and general-valence corners
 
-The cube-corner path of §8.5.5.1–§8.5.5.4 leaned on two pieces of symmetry that no
-longer hold at a general junction: the **unit-octant control net** (§8.5.1, only a
-right-angle equal-offset 3-way corner maps onto it) and the **closed-form sphere
-snap** (§8.5.5.3, only an orthonormal corner has a sphere of radius `offset` to
-snap onto). A general corner — valence `s ≠ 3`, unequal boundvert spacing, oblique
-(non-right-angle) edge frame, or a **reflex** ring whose one sector sweeps
-`> 180°` (§7.6.6; its dihedral fold always fails the §8.5.1 tri-corner test, so a
-reflex valence-3 ring routes here, not to the closed-form snap) — has neither.
+The cube-corner path of §8.5.5.1–§8.5.5.4 leaned on two pieces that no longer
+hold at a general junction: the **unit-octant control net** (§8.5.1) and the
+**closed-form sphere snap** (§8.5.5.3, whose world-frame `c`/`R` exist only for an
+orthonormal equal-offset corner). Neither of these is an *obliqueness* or
+*reflexness* gate: the control net's four-point map (§8.5.1) accepts **any** three
+boundverts and their junction vertex `(B_0, B_1, B_2, v)` — oblique and reflex
+rings included — onto the octant grid, and a band-passing oblique/reflex corner
+snaps onto the *affine image* of the unit-octant superellipsoid (§8.5.5.3). What
+routes a corner **here** is therefore not obliqueness or a reflex sector per se but
+one of: valence `s ≠ 3` (no three-boundvert octant exists at all), unequal
+boundvert spacing / unequal offsets, or a 3-boundvert corner that **fails the
+§8.5.1 dihedral band** — a fold past `3·π/4`, the wrong near-flat count, or a
+signed-dihedral sum outside the `±π/4` window. A reflex valence-3 ring whose fold
+*clears* that band is capped by the closed-form tri-corner snap, **not** here
+(§7.6.6; §8.5.5.5(f.1) keeps such a band-passing corner on the tri-corner family).
 This subsection distils the fill that
 covers all of them: a **finite subdivision-relaxation stencil** seeded by a
 **centre-fullness blend**, with the profile-chain boundary pinned exactly as
