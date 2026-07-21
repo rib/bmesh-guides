@@ -6405,6 +6405,128 @@ on-edge verts, and only then cut faces. With a single isolated edge there is no
 adjacent-bevel interaction to protect against, but the discipline is what lets
 the foundational code extend cleanly to junctions later.
 
+#### 7.5.4 The zero-length beveled edge — bevel it, and pin its boundverts to the endpoint
+
+A beveled edge can have **coincident endpoints** — its two ends occupy the exact
+same coordinate, so the edge has zero length and no direction. This only arises
+from an already-degenerate input mesh (two coincident vertices joined by a real
+edge), but it is a legal edge, the selection can name it, and the close is
+**deterministic**, so parity requires reproducing it rather than refusing it.
+
+**The rule is: do not decline.** It is tempting to filter such an edge out of the
+bevel set up front — "a zero-length edge has no offset line, so there is nothing to
+place it against, skip it." That is the wrong call. A zero-length beveled edge is
+beveled like any other: it sheds a strip, its boundverts are minted, its faces are
+built, and the mesh grows. The only thing special about it is **where its
+boundverts land**, and that falls out of the same leg-meet construction (§7.5.1)
+run on a degenerate input — no special decline branch, and no special placement
+branch either.
+
+**Why the boundverts collapse to the endpoint.** The §7.5.1 **dispatch is
+unchanged**: there is no up-front decline branch and no special placement branch,
+and the zero-length edge flows through the **same terminal leg-meet path** as any
+other edge. What must change is *inside* the **numeric primitives** that path calls.
+§7.5.1 builds an offset line entirely from the edge's direction, and the primitives
+that do so — the **direction-angle test**, the **unit perpendicular** (a normalized
+cross-product), and the **two-line meet solve** — are all written for a well-formed,
+**unit-length** direction. Handed a **zero** direction they normalize a zero vector,
+whose result is **undefined/NaN**, not a clean zero. So each of these primitives
+must carry a **degenerate guard**: recognize a zero-direction input and resolve it
+to the **endpoint base point**, rather than propagating the NaN. With that guard in
+place the collapse is exact:
+
+- The load-bearing fact is that the beveled edge's offset line has **zero direction
+  and a base at the endpoint**. A zero direction means it is not a line at all: it
+  degenerates to a **single point at the endpoint**. This is the mechanism that
+  collapses the boundverts — the meet against a degenerate (point) line returns that
+  point.
+- The **unit perpendicular** and the **direction-angle test** are precisely the
+  primitives that go undefined here: derived from the edge direction, they normalize
+  a zero vector and yield NaN. An implementer who wires the untouched §7.5.1
+  primitives to this edge gets **NaN, not the endpoint**. The degenerate guard is
+  what makes them return the endpoint instead — and since the offset line is already
+  pinned to the endpoint by the point above, there is no sideways offset to push and
+  no angle to measure.
+
+When one of the two inputs to the meet-point solve is that degenerate point, there
+is no genuine two-line intersection to compute. The solve falls back to the
+**endpoint base point** — the point the degenerate input collapsed to. Both of the
+strip verts the zero-length edge contributes at this endpoint therefore land
+**exactly on the shared endpoint coordinate**, regardless of the first/second
+disk-order designation that §7.5.1 uses to decide which offset line a normal strip
+vert rides:
+
+- The strip vert taken as the meet with the zero-length edge **second** would ride
+  the neighbouring leg's line (leg first) — but the leg's line passes *through* the
+  endpoint, and the closest approach on it to the collapsed point is the endpoint
+  itself.
+- The strip vert taken as the meet with the zero-length edge **first** would ride
+  the zero-length edge's own offset line — which *is* the collapsed endpoint point.
+
+Both readings return the endpoint. This is a **different degeneracy** from the
+zero-offset span clamp of §7.5.2: that clamp fires when a *well-formed* meet runs
+past the far end of a **leg** and snaps it back onto the leg's span; here the
+beveled edge itself has no direction, so the meet never forms in the first place
+and the fallback is to the **endpoint**, not to a leg endpoint. Do not route the
+zero-length case through the §7.5.2 clamp — the trigger, the input that is
+degenerate, and the point snapped to are all different. (It is also distinct from
+the §7.5.2-adjacent regime-1 near-degenerate *direction-angle* dispatch of §7.5.1,
+which handles two well-formed legs that run nearly straight or double back; there
+the edge has a direction, here it has none.)
+
+**Every other disk edge is placed normally.** Only the boundverts contributed by
+the zero-length edge collapse. The unbeveled legs at each endpoint have ordinary
+directions, so they receive ordinary **on-edge verts** slid the offset distance
+along the leg (§7.5, `n ≥ 4` bullet), and their fill face is built as usual. The
+collapse is local to the degenerate edge's own boundverts; it does not perturb the
+rest of the corner.
+
+**What the strip looks like.** Because a zero-length edge's *two* endpoints are at
+the same coordinate, and the two boundverts at *each* endpoint pin to that
+endpoint, **all four corners of the strip coincide** at the single shared point:
+
+```text
+        a well-formed edge strip              the zero-length edge strip
+        (two distinct endpoints)              (endpoints A and B coincide)
+
+     s0 ────────────────── s1                       s0 = s1
+      │                    │                         = s2 = s3         (one point)
+      │      strip quad    │                     all four corners at the
+      │                    │                     shared endpoint coordinate
+     s3 ────────────────── s2                     — a zero-AREA strip
+      A                    B                          A ≡ B
+```
+
+The strip quad has zero area, but **no topology is dropped**: the two boundverts
+per endpoint, the strip's edges, and its face are all created exactly as for a
+non-degenerate edge bevel. The degeneracy is purely positional. A canonical
+comparison that buckets coincident vertices (§9) will bucket the four coincident
+boundverts to a **single vertex**, so the reported *vertex* count does **not**
+reflect four distinct corners; but the **edge and face** counts still reflect a
+fully-built strip.
+
+**Counts (oracle-pinned).** On the flat-fan fixture whose rim vertex is moved onto
+the fan apex so one spoke has zero length, beveling that lone zero-length spoke at
+`offset = 0.2` grows the mesh from **8 V / 14 E / 7 F** (canonical, with the
+coincident pair bucketed to one vertex) to:
+
+- **14 V / 22 E / 9 F** at `segments = 1`, and
+- **16 V / 25 E / 10 F** at `segments = 2`.
+
+The non-degenerate spokes at the beveled endpoints take ordinary on-edge verts at
+the offset distance and ordinary fills; only the zero-length spoke's own boundverts
+collapse. An implementation that declines the edge instead returns the pristine fan
+(7 F) — the wrong answer.
+
+**For the implementor, in one line:** drop any up-front "zero-length edge → skip"
+guard and route the edge through the **same** §7.5.1 leg-meet orchestration as any
+other edge (no decline branch, no special placement branch), but give the numeric
+primitives it calls — the direction-angle test, the unit perpendicular, and the
+two-line meet solve — a **zero-direction → endpoint degenerate guard**: each must
+resolve a zero-direction input to the endpoint base point rather than normalizing a
+zero vector into NaN, so that the zero-length edge's offset line collapses to the
+single endpoint point and its boundverts mint exactly there.
+
 ### 7.6 The single-segment multi-edge junction
 
 A **junction** is a vertex `v` where **two or more beveled edges meet**. Each
