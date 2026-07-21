@@ -3562,6 +3562,35 @@ Consequences worth internalising, because two of them invert the naive reading:
   vertex disagree on a **blendable** layer (§6.6.1.4.0(a)) even though no single edge does (a
   discontinuity that only shows up as a fan-wide inconsistency). Edge bevel does
   not run this check.
+
+  **This check is guarded, and the guard makes it inert as a donor-routing
+  rule.** It can only *add* a seam to a corner where no incident edge has already
+  registered a condition-(1) or per-edge condition-(2) seam — so it runs only on
+  corners the edge-level tests already left contiguous, purely to ask whether the
+  fan as a whole is still consistent. On a connected manifold fan it can never
+  flip such a corner: if every edge-adjacent loop pair agrees, the whole ring is
+  equal by transitivity, so any fan-wide disagreement must force at least one
+  adjacent pair to disagree — and that pair is a per-edge condition-(2) seam that
+  trips the guard first. An **open / boundary fan** — an apex on a radial-1
+  **boundary** edge, the live vertex-mode arm — folds into this same branch: read
+  as a *chain* rather than a closed ring, its transitivity argument is identical,
+  so a fan-wide disagreement still forces some adjacent interior loop-pair to
+  disagree and mints a per-edge condition-(2) seam. And independently — even
+  before that chain argument is invoked — a boundary-touching apex is already a
+  condition-(1) seam (the boundary-seam rule above, ~condition (1)), so the guard
+  never sees such a corner as contiguous in the first place and the fan-wide check
+  is inert there on that ground alone. A fan that is *connected* but non-manifold at an **edge**
+  — a fan-resolved edge carrying **three or more loops** — is the same story from
+  the other side: it never reaches the transitivity step as a clean manifold fan,
+  but that fan-resolved edge is itself a per-edge condition-(2) seam (§6.6.1.4
+  condition (2)), because a loop layer is present by this check's own precondition
+  (odd-`segments` vertex bevel with a blendable layer), and a fan-resolved edge of
+  three-plus loops is a seam on that ground alone. The only ring that can disagree
+  with *no* per-edge condition-(2) seam is a non-manifold pinch (two fans sharing
+  only the apex), whose walk necessarily crosses the fan-broken gap between the two
+  fans — and that gap is itself a condition-(1) seam. So there is no observable *fan-wide-only* seam: every corner
+  this check would mark is already seam-carrying by an edge-level condition, and
+  interpolation-donor parity needs no separate fan-wide seam handling.
 - The **edge-level** form of the test — is *this* beveled edge a seam — is what the
   strip's centre quad (§8.2.2) and the [V-ADJ] centre column (§8.5) key on, as
   opposed to the corner-level "any incident edge" form used by the ring-spanning
