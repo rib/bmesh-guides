@@ -3118,8 +3118,14 @@ With that, the donor of each new-face kind:
     at **odd `segments`**, routes that *same* neighbour rep through the tie-break
     at its single centre column (against the next boundvert's rep — the tie-break
     is a *choice* between the two and need not return `B_1`'s own candidate). The
-    inner miter splits its narrow sector by the same two-boundvert primitive;
-    §8.9.3 works its centre-column case.
+    inner miter splits its narrow sector by the **same** two-boundvert primitive,
+    with the **same** edge ownership: its arc *start* `B_1` is the edge-less end
+    (tie-break centre column), and its arc *end* `B_3` **owns** its trailing
+    beveled edge (own-rep centre column) — `B_3` is *not* edge-less, and must not
+    be routed through the tie-break. §8.9.3.1 works the inner case through, and
+    also pins the separate donor of the junction's odd-`segments` centre n-gon
+    (the **(anchor)** first-boundvert rep unless a genuine interpolation seam is
+    present — a material boundary alone is not one).
 
 - **Re-stitched original faces (§6.1 / §7.1).** For the *per-face* block: not
   donors' business — they keep their own whole block (§6.6, "two things stage 2
@@ -4137,7 +4143,7 @@ order (§6.6.1.4.1).
 | Odd-`segments` centre n-gon (§8.5) | rep face of the ring's first boundvert (§6.6.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten |
 | Edge-strip quad (§7.1) | `prev_face(E)` at the beveled edge's stored first endpoint (§6.6.1); on a *consistently wound* flank pair only, equivalently the flanking face whose winding traverses `E` *into* that endpoint — the winding form is undefined on an inconsistently wound pair, the fan-order form is not (§6.6.1) | donor's whole block | donor's whole block, **slot only** overwritten |
 | Multi-segment profile-strip faces (§8.2.2 / §8.3.0) — the `segments ≥ 2` run that generalises the strip quad | **near** flanking face (= the strip quad's donor, `prev_face(E)` at the stored first endpoint) for the quads strictly on its side of the centre line; the **far** flanking face for the quads strictly on the other side. **At odd `segments` one quad straddles the centre line** and belongs to neither half: seam-free, its donor is the **near** flanking face — the same one the `segments = 1` quad takes, *not* the far one its position past the midpoint suggests (§8.2.2, and the note under this table). At a seam it is the §6.6.1.4 tie-break winner. | donor's whole block | donor's whole block, **slot only** overwritten |
-| Per-sector [V-ADJ] grid faces (§8.5), inner-miter ring (§8.9.3), outer-miter cap grid (§8.9.5.3) | **affect-mode-specific, no anchor enters:** under **edge bevel**, that sector's *own* boundvert's rep face; under **vertex bevel**, the **next** boundvert's rep face (§6.6.1). **"Own boundvert's rep" is `representative_face_of_boundvert` of the sub-patch's anchoring boundvert — resolved through whichever arm of the primitive that boundvert's edge state selects.** The **outer-miter split** replaces the reflex sector's meet-point with **two** boundverts, and they resolve **asymmetrically** (§6.6.1's miter-split bullet, §8.9.5.3): the arc *end* that **owns** the reflex sector's trailing beveled edge `g_(k+1)` takes `prev_face(g_(k+1))` = the **reflex face** (§6.6.1's own-beveled-edge arm); the arc *start*, whose own beveled edge was cleared but which keeps the **leading** flank edge `g_k` as a plain leg, takes `prev_face(g_k)` = the **non-reflex sector adjacent across `g_k`** (§6.6.1's `first_edge` arm) — *not* the reflex face. So exactly **one** of the two arc ends (the reflex-owning end) carries the reflex block; the other inherits the same neighbour block its adjacent non-reflex meet-point sub-patch does. The inner miter splits its narrow sector by the same primitive (§8.9.3). | donor's whole block | donor's whole block, **slot only** overwritten |
+| Per-sector [V-ADJ] grid faces (§8.5), inner-miter ring (§8.9.3), outer-miter cap grid (§8.9.5.3) | **affect-mode-specific, no anchor enters:** under **edge bevel**, that sector's *own* boundvert's rep face; under **vertex bevel**, the **next** boundvert's rep face (§6.6.1). **"Own boundvert's rep" is `representative_face_of_boundvert` of the sub-patch's anchoring boundvert — resolved through whichever arm of the primitive that boundvert's edge state selects.** The **outer-miter split** replaces the reflex sector's meet-point with **two** boundverts, and they resolve **asymmetrically** (§6.6.1's miter-split bullet, §8.9.5.3): the arc *end* that **owns** the reflex sector's trailing beveled edge `g_(k+1)` takes `prev_face(g_(k+1))` = the **reflex face** (§6.6.1's own-beveled-edge arm); the arc *start*, whose own beveled edge was cleared but which keeps the **leading** flank edge `g_k` as a plain leg, takes `prev_face(g_k)` = the **non-reflex sector adjacent across `g_k`** (§6.6.1's `first_edge` arm) — *not* the reflex face. So exactly **one** of the two arc ends (the reflex-owning end) carries the reflex block; the other inherits the same neighbour block its adjacent non-reflex meet-point sub-patch does. The **inner** miter splits its narrow sector by the **same** primitive with the **same** edge ownership (§8.9.3.1): its arc *end* `B_3` likewise **owns** its trailing beveled edge — so `B_3`'s centre column takes its own rep directly, and only the edge-less arc *start* `B_1` tie-breaks. `B_3` is *not* edge-less; do not route it through the tie-break. (The junction's odd-`segments` **centre n-gon** is a *separate* face with its own donor — the **(anchor)** first-boundvert rep unless an interpolation seam routes it to the junction-wide pick; the centre-n-gon row above, and §8.9.3.1, cover it. A material-only inner-miter junction's centre polygon is the §6.6.1.2 anchor divergence, not a §6.6.1.4 tie-break.) | donor's whole block | donor's whole block, **slot only** overwritten |
 | [V-ADJ] **centre column** of a sector at **odd `segments`** (`k == segments/2`, §8.5) — edge bevel only | the sector's own boundvert's rep **iff** that boundvert has a beveled edge that is *not* an interpolation seam; **otherwise** the §6.6.1.4 tie-break winner between **this** and the **next** boundvert's reps — no anchor enters either way | donor's whole block | donor's whole block, **slot only** overwritten |
 | Outer-miter fill faces (§8.9.2 `PATCH` / `ARC` closures) — the flat patch strip / stand-alone arc fill in the non-grid framing, **not** the §8.9.5.3 cap grid, which is the `[V-ADJ]` grid row above | the rep face of the boundvert the miter split **produced** — i.e. of the sector the fill closes (§6.6.1) — no anchor enters | donor's whole block | donor's whole block, **slot only** overwritten |
 | **§8.3 CUTOFF cut face and bottom face (§8.3.2)** | **none — template-less (§6.6.1.3); stage 1 does *not* run** | **layer defaults; slot = `0`** | **layer defaults; slot = `material`** |
@@ -4177,11 +4183,15 @@ face donates — but it does **not** apply uniformly across the rows above. Exac
   positional donor. **Which** miter-split boundvert hits that tie-break is
   decided by the ordinary centre-column rule (the row above / §6.6.1.4), read
   against each boundvert's own edge state: a boundvert with **no own beveled
-  edge** — the outer-miter arc *start*, whose `own_beveled_edge` is cleared — tie-breaks
+  edge** — the outer-miter arc *start*, whose `own_beveled_edge` is cleared, **and
+  equally the inner-miter arc *start*** (§8.9.3.1) — tie-breaks
   *unconditionally* at odd `segments`, no seam required; a boundvert that
-  **owns** a (non-seam) beveled edge — including the outer-miter arc *end*,
-  which keeps `g_(k+1)` — takes its own rep **directly** at the centre column,
-  exactly like a clean-junction meet-point.
+  **owns** a (non-seam) beveled edge — including the outer-miter arc *end*
+  which keeps `g_(k+1)`, **and the inner-miter arc *end* `B_3`**, which owns its
+  trailing beveled edge just the same (§8.9.3.1) — takes its own rep **directly**
+  at the centre column, exactly like a clean-junction meet-point. The inner
+  arc-end is **not** edge-less; the only edge-less end of *either* miter is the
+  arc *start*.
   **And "keeps its positional donor" is not "keeps the reflex face."** The
   positional donor is that sub-patch's anchoring boundvert's §6.6.1 rep, and at
   an outer miter those two reps **split**: the arc *end* (owns `g_(k+1)`)
@@ -17187,6 +17197,105 @@ its worked cube-corner numbers show the single `segments = 2` bulge vertex landi
 at `(0.66213, −1, −0.66213)`, pulled in along the corner diagonal from the stored
 corner `(0.75, −1, −0.75)`. Placing the bulge *at* the stored corner is the
 common implementation mistake — the arc midpoint is not the meet-point.
+
+###### 8.9.3.1 Per-face donors at the inner miter — edge ownership, centre columns, and the centre polygon
+
+§8.9.3 so far only *places* the inner arc; this subsection settles the per-face
+donor (§6.6) for every new face an inner-miter sector spawns — the working the
+§6.6.2 `[V-ADJ]` row and the §6.6.1 miter-split bullet cite §8.9.3 for. Resolve
+one tempting-but-wrong symmetry read before anything else.
+
+**The inner arc-end `B_3` is *not* edge-less: it owns its trailing beveled edge,
+exactly as the outer arc-end does.** The inner miter builds its arc by the *same*
+two-boundvert split the outer miter uses (§8.9.2): the meet-point boundvert
+becomes the **arc start `B_1`** with its own beveled edge **cleared**, keeping
+only the sector's **leading** flank edge as a plain (unbeveled-style) leg; and a
+**new** boundvert, the **arc end `B_3`**, is minted on the **trailing** flank and
+is handed that trailing beveled edge *as its own*. So of the two it is `B_1` — the
+arc *start* — that is edge-less, and `B_3` — the arc *end* — that owns an edge.
+Reusing the "same primitive" does **not** flip which end owns the edge: the inner
+and outer arcs are identical here (§8.9.5.3). An implementation that treats the
+inner `B_3` as the edge-less one, and routes it through the §6.6.1.4 tie-break,
+**inverts the rule** and mis-donates the sector.
+
+Why the inversion is tempting: both flanks of the inner arc are *shared* with a
+neighbour. The trailing beveled edge that `B_3` owns is *also* the **leading**
+flank of the **next** sector — and whatever sits on the opposite side of that
+same edge keeps it as a plain leading leg. What sits opposite depends on the
+neighbour: the next sector's arc start when that sector is itself inner-mitered,
+otherwise its sharp meet-point or the reflex sector. So the one edge carries
+**two** boundverts, one on each side: `B_3` (this sector, owns it as a beveled
+edge) and the opposite boundvert (next sector, keeps it as a plain leg, and —
+when it is itself an arc start — *is* the edge-less one). Reading "the trailing
+edge is claimed as a leading leg by the neighbour" as "so `B_3` has no edge" is
+the inversion above — whatever sits opposite — a next arc start, a sharp
+meet-point, or the reflex sector — does not strip `B_3`'s ownership; the two
+coexist on opposite sides of the edge. This is the same open-fan sharing that
+§6.6.1's `representative_face_of_boundvert` already resolves: `B_3` takes the
+own-beveled-edge arm (`prev_face` of the trailing edge), the opposite boundvert
+takes the `first_edge` arm (`prev_face` of that same edge read as its leading
+leg) — two different arms, generally two different faces.
+
+With ownership fixed, the inner miter's two donor questions resolve by rules
+already stated for the outer miter and the ordinary grid:
+
+- **Per-sector centre columns split exactly as the outer miter's (§8.9.5.3).**
+  The arc-*start* `B_1`, being edge-less, routes the centre column of **its**
+  sector (the arc itself) through the §6.6.1.4 tie-break **unconditionally** at
+  odd `segments` — no seam required — because the centre-column rule (§6.6.2's
+  `[V-ADJ]` row / §6.6.1) sends any boundvert with no own beveled edge to the
+  tie-break between its own and the next boundvert's rep. The arc-*end* `B_3`,
+  owning a **non-seam** beveled edge, takes **its own** rep directly at the centre
+  column of **its** sector (the trailing edge's cross-section strip), exactly like
+  a clean-junction meet-point. **Do not send `B_3` through the tie-break.**
+
+- **The split-sector flank quads are ordinary per-sector own-rep faces; mirror
+  sectors carrying different materials therefore donate different slots.** Every
+  non-centre grid face in a sector takes that sector's own boundvert rep (§6.6.1,
+  edge bevel) — no anchor, no tie-break. When two inner-miter sectors are mirror
+  images but were painted from originals with **different** material slots, their
+  flank quads inherit those different slots: the pair is **asymmetric**, the same
+  way the outer miter's two arc ends resolve to different faces (§8.9.5.3). This
+  is not a special miter rule — it is the plain per-sector rule applied to two
+  sectors that happen to differ. An implementation that forces the two mirror
+  flanks onto one shared donor (e.g. by routing both split partners through a
+  uniform tie-break) collapses the asymmetry and mis-donates one of the pair.
+
+- **The odd-`segments` centre n-gon has its *own* donor — *not* the per-sector
+  centre-column rule.** The single innermost polygon closing the whole mitered
+  junction (one face, `s` sides for an `s`-boundvert ring) inherits from the
+  **ring's first boundvert's** representative when the junction carries **no**
+  interpolation seam, and from a junction-wide deterministic pick (over the
+  beveled edges' reps) only when it **does** (§6.6.2's centre-n-gon row). The
+  first-boundvert branch is the **fan-anchor** donor of §6.6.1.2: it depends on
+  which boundvert the ring enumeration started from, so on a seam-free junction
+  whose incident originals carry different materials it is **not** an isomorphism
+  invariant — two backends that seed the ring at different boundverts can
+  legitimately stamp the centre polygon with different slots. Treat a
+  **material-only** inner-miter junction's centre polygon as the known
+  **(anchor)** divergence, *not* as a §6.6.1.4 tie-break: the tie-break enters
+  this polygon only through a genuine interpolation seam (a UV/colour
+  discontinuity, or a fan-walk gap — §6.6.1.4), which a pure material boundary is
+  not.
+
+*Worked donors — the two-material single-face reflex junction (edge bevel,
+`miter_inner = ARC`, `spread = 0.3`, `segments = 3`).* Bevel the three apex edges
+of a junction with two narrow non-reflex sectors — one painted from a slot-1
+original, its mirror from a slot-2 original — and one wide reflex sector left
+sharp (`miter_outer = SHARP`). Each narrow sector splits (arc start + arc end),
+giving a **five**-boundvert ring and a **pentagonal** centre polygon. Then:
+
+- Each split sector's flank quad takes its **own** sector's rep, so the slot-1
+  sector's flank quad donates slot 1 and its slot-2 mirror donates slot 2 — the
+  two mirror flanks are **asymmetric**. Routing both through one donor (making
+  them both slot 1, say) is the classic mis-fix.
+- The pentagonal centre polygon takes the **ring's first boundvert's** rep — the
+  junction raises no interpolation seam (material alone raises none), so this is
+  the **(anchor)** branch. Its slot is whichever the enumeration-seeded first
+  boundvert resolves to, and it is *not* invariant under a re-seeded ring; it is
+  the §6.6.1.2 anchor divergence, not a tie-break outcome. An implementor chasing
+  parity on this one face should recognise it as the anchor case rather than
+  installing a fresh tie-break path for it.
 
 ##### 8.9.4 `spread`
 
