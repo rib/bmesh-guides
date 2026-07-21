@@ -1445,7 +1445,11 @@ verts split into three classes by *who writes them last*:
   donors. On a symmetric corner the three candidate answers are genuinely
   different values. Pin the boundverts and the profile verts; assert of the apex
   only that it lies in the convex hull of `{cd(v)} ∪ {cd(far_i)}`, or compare it
-  under an explicit tolerance-and-candidates check.
+  under an explicit tolerance-and-candidates check. **The *shape* is stubbed only
+  as to which candidate wins; the winner itself is a deterministic function of the
+  ring traversal, and §5.2.4.1 names it for the one configuration where that
+  determinism is most often mistaken for noise — the even-`segments` vertex-mode
+  welded apex.**
 
 - **The template-less fill (§6.6.1.3).** The §8.3 CUTOFF fill hands the shared
   face-construction step **no donor**, and the blend of §5.2.1 step 2 is skipped
@@ -1458,6 +1462,97 @@ verts split into three classes by *who writes them last*:
   block for a vertex. (Observable only at a vertex the cutoff fill *exclusively*
   writes; a vertex it shares with a donor-fed strip is overwritten by that
   strip.)
+
+##### 5.2.4.1 The reproducible selection for the even-`segments` vertex-mode welded apex
+
+The paragraph above says the apex snap-edge choice is not isomorphism-invariant and
+warns off a hard pin. That warning is about *portability across implementations*: two
+correct bevels that happen to enumerate the ring from a different start, or in the
+opposite direction, will snap the shared apex to different edges and so assign it
+different customdata, all while producing isomorphic meshes. But for a **fixed**
+implementation the choice is not noise — it is a deterministic function of the ring
+traversal, and for the most common case that trips people up (the even-`segments`
+**vertex** bevel of a low-valence corner, whose cap is the welded apex of §8.11.4 /
+§8.5.5.4) the rule is simple enough to state in full. Naming it lets an implementation
+that *reproduces the traversal* pin the apex hard, and lets a test author who is not
+sure the traversals agree fall back to the candidate set knowing exactly what the
+candidates are.
+
+Recall the cap structure at even `segments` (§8.5.2, §8.11.4): each of the corner's
+`s` sectors contributes one quad, and all `s` quads meet at a **single welded apex**
+vertex — the shared `(i, ⌊segments/2⌋, ⌊segments/2⌋)` of every sector. The apex is
+therefore a corner of `s` different fill quads, and the shared face-construction step
+(§5.2.1 step 2) runs once per quad, **each writing the apex's per-vertex block**. Last
+write wins, so the apex's final value is the one contributed by the **last sector the
+ring traversal visits**.
+
+Within one sector's quad, the apex corner is written with:
+
+- **snap edge** = *that sector's own boundvert's incident edge* — the original edge
+  the sector's ring vert `B_i` slid along (§4). The apex's position is first projected
+  onto that edge segment (`closest-point`, clamped to the segment), and the weights are
+  taken at the projected point;
+- **donor face** — a per-face donor for the whole quad on the vertex-mode branch. Its
+  identity is *immaterial to the apex value here*: the projected point lands on a
+  boundary edge shared by whichever face is chosen, and (as shown next) §10.1.3's
+  boundary short-circuit collapses the resample to an edge-linear blend of that edge's
+  two endpoints regardless of which face donates the interior. The general-fill donor
+  selection is scoped as a stub in §5.2.4 / §5.2.5 and does not need to be pinned down
+  to determine this value.
+
+Because the projected point lies **on a boundary edge of the donor face**, the
+polygon resample degenerates to the boundary short-circuit of
+[`../BMESH.md`](../BMESH.md) §10.1.3: the interior weights vanish and the value is the
+straight **edge-linear blend** of that edge's two endpoints. Writing `far` for the
+edge's other end (the original vertex across the beveled edge from `v`) and `t` for the
+projection parameter along `v → far`, the apex comes out as
+
+```text
+   cd(apex) = cd(v) + t · (cd(far) − cd(v))
+```
+
+exactly the §5.2.4 form, with the **snap edge = the last-visited sector's boundvert
+edge** and **`far` = that edge's far endpoint**. The three sectors of a symmetric
+corner project the apex to the *same* `t` (the apex sits on the corner's diagonal,
+equidistant from all three edges), so the sectors differ only in `far`, and the winner
+is fixed purely by *which boundvert is last in the traversal* — concretely, the
+last-visited boundvert in the ring, i.e. the predecessor of the ring's start, since
+the traversal runs from the start vertex forward and stops when it returns to it.
+
+**Worked (the load-bearing cube-corner arm).** Bevel cube corner `v = (1, −1, −1)`
+at `affect = Vertices`, `segments = 2`, `offset = 0.25`, per-vertex tint
+`{0.11, 0.23, 0.37, 0.05, 0.19, 0.41, 0.29, 0.31}` on cube verts `0…7`. The valence-3
+corner's three incident edges run to cube verts `1`, `3`, `4`. The welded apex lands on
+the body diagonal at `(0.9579, −0.9579, −0.9579)`, which projects to `t ≈ 0.02104` on
+**every** one of the three edges (the diagonal is symmetric). The three candidate
+values are therefore
+
+```text
+   snap to edge {v,1}:  0.11 + 0.02104·(0.23 − 0.11) = 0.112525
+   snap to edge {v,3}:  0.11 + 0.02104·(0.05 − 0.11) = 0.108738
+   snap to edge {v,4}:  0.11 + 0.02104·(0.19 − 0.11) = 0.111683
+```
+
+and the oracle assigns **`0.108738`** — the edge-`{v,3}` blend. So for this fixture the
+last-visited sector is the one whose boundvert slid along edge `{v,3}`. An
+implementation that walks the ring from the same start in the same direction reproduces
+that choice exactly; the value is not a tolerance band but a single determined number.
+
+**The testing trap this resolves.** The apex's *position* is on the corner diagonal and
+is invariant under the corner's rotational symmetry — it is byte-identical whichever
+sector the traversal happens to visit last. So a **topology + position** isomorphism
+pin (the kind that already pins the coarse-net vmesh) passes *regardless of ring order*
+and therefore carries **no** evidence about which edge the apex would snap to. Only the
+apex **customdata** distinguishes the traversals. Two consequences for a test author:
+
+1. A hard whole-mesh customdata pin on the apex is sound **only** if the candidate
+   implementation is known to reproduce BMesh's ring start and direction. The existing
+   position pin does not establish that and cannot be leaned on for it.
+2. The genuinely isomorphism-invariant, hard-pinnable discriminator of the weight
+   *scheme* (mean-value vs triangle-fan barycentric) is **not** the apex at all — it is
+   the profile-vert class `(i, 0, k)`, `0 < k < segments`, which are interior samples of
+   a quad donor (first bullet of §5.2.4) and whose values are fixed by isomorphism. Pin
+   those hard unconditionally; treat the apex as a separate, ring-order-conditioned pin.
 
 #### 5.2.5 The per-loop half, and what remains scoped out
 
@@ -17695,6 +17790,13 @@ Stages 1–2 are vertex-mode-specific (the §4 ring and the `mid = v` / `project
 unconditionally because of stage (c). An implementor who has the §8.5.5.5 grid and
 the §8.6 sampler in hand needs only the stage-1 ring and the stage-2 profile pin to
 complete the vertex-mode cap.
+
+**Customdata on the cap.** Stages 1–5 place the cap's *positions*; the per-vertex and
+per-loop customdata of the new cap verts follow §5.2. The boundverts and profile verts
+take the §5.2.4 blends (isomorphism-invariant, hard-pinnable), and the **welded central
+apex** of an even-`segments` cap takes the deterministic edge-linear snap named in
+**§5.2.4.1** — snap to the last-visited sector's boundvert edge, blend along it — whose
+`t` and candidate values that subsection works for the cube corner.
 
 ---
 
