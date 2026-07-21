@@ -1844,20 +1844,24 @@ have to be read twice:
   write the per-loop code from this section alone: same call, blending the donor's
   per-**corner** blocks instead of its per-**vertex** blocks.
 - **It is open exactly where the per-vertex one is open**: at the §8 fills whose
-  *donor* is still stubbed (§5.2.4's patch-interior class), and — additionally,
-  and only for per-loop — at the **UV-merge post-pass** below, which has no
-  per-vertex counterpart.
+  *donor* is still stubbed (§5.2.4's patch-interior class). One further concern is
+  **per-loop-only**, with no per-vertex counterpart — the **UV-merge post-pass** of
+  §5.2.6 — but its algorithm is now distilled there, so it is documented, not open.
 
-The per-loop row is tracked separately in the parity matrix because of that second
-bullet, not because the value rule is unstated.
+The per-loop row is tracked separately in the parity matrix because of that
+per-loop-only post-pass, not because the value rule is unstated.
+
+**No longer scoped out — the UV-merge post-pass.** After all faces are built and
+the beveled verts are freed, a final correction pass reconciles the per-loop
+values of the new faces *around* each beveled corner, merging loops that the
+per-face blends left disagreeing where the mesh treated the surrounding original
+faces as one UV island. It runs after everything in §5–§8 and can only *change*
+per-loop values, never per-vertex ones. This pass was previously scoped out here;
+it is now distilled in §5.2.6 — see there for the bucket-then-average algorithm,
+its pre-pass, and its two worked values.
 
 Scoped out here, deliberately:
 
-- **The UV-merge post-pass.** After all faces are built, a final pass reconciles
-  the per-loop values of the new faces *around* each beveled corner, merging loops
-  that the per-face blends left disagreeing across an edge the mesh does not
-  consider a seam. It runs after everything in §5–§8 and can only *change* per-loop
-  values, never per-vertex ones. Not distilled here.
 - **The patch-interior donor and snap-edge selection *beyond* the vertex-mode ADJ
   even-`segments` cap.** §5.2.4 states the *shape* (per-corner donor + optional
   weight-snap edge, last write wins) and its non-invariance for the whole
@@ -1881,6 +1885,181 @@ Scoped out here, deliberately:
   ([`../BMESH.md`](../BMESH.md) §10.3), and the shape-key **origin-index** layer is
   the one layer the mint of §5.2.1 step 1 does *not* copy from `v` (it is reset to
   "no original").
+
+#### 5.2.6 The UV-merge post-pass — reconciling per-loop values around a beveled corner
+
+The per-face blends of §5.2 write each new loop independently, from whatever donor
+its face was given (§5.2.1.1) and whatever weight-snap edge that donor implied
+(§5.2.1.1.1). Two loops that meet at the *same* new vertex — a cap loop and a
+re-stitched-original loop, say — are therefore free to disagree, even when the
+original faces around the beveled vertex formed a single continuous UV island. The
+**UV-merge post-pass** is the deterministic correction that closes that gap: it
+groups the new loops that *should* have agreed and overwrites each group with its
+own mean.
+
+It is a **bucket-then-average** pass, and it is the one part of the customdata
+story that is a genuine *post*-pass. It runs **once, at the very end** — after
+every face in §5–§8 has been built and after the beveled verts have been freed —
+and it can only ever *change* per-loop values: never per-vertex values, never
+topology.
+
+**Scope — every 2-float loop layer, chosen by type alone.** The pass runs on
+**every** loop layer of the 2-component-float type — the same type test §6.6.1.4.0(a)
+calls the float2 gate, decided by the layer's *type*, not its name, role, or
+run-time contents. A UV-role layer is subject to it; so is any *other* 2-float loop
+layer that happens not to be a UV map. That generality is deliberate and lives
+entirely in the type test — there is no UV-role predicate — which is why a non-UV
+float2 layer sees exactly the same reconciliation. Colour layers, the
+original-space auxiliary, scalar and 3-vector floats, and every integer / boolean
+layer are untouched by this pass.
+
+**The pre-pass: island buckets at each beveled vertex.** Before any new face is
+built — at the same boundary-build time the ring is laid out — the operator
+records, for each beveled original vertex `ov`, how the *original* faces around
+`ov` grouped into UV islands. **This record is built once *per float2 layer*, from
+that layer's own values** — there is one island partition per layer, not one
+shared partition across all of them. So on a mesh with two float2 layers whose UVs
+diverge at `ov`, the two layers get two independent partitions and are reconciled
+separately; every step of this post-pass (pre-pass partition, incremental
+bucketing, and the mean) is the identical computation repeated per layer, differing
+only in which layer's values it reads. An implementor builds *N* partitions for *N*
+float2 layers.
+
+For a single layer, walk the original loops incident to `ov` and partition them
+into **buckets** by coincidence of that layer's 2-float value: two loops share a
+bucket when their values agree within a tolerance of **`1e-4`** on the summed
+squared difference. This is a public engine constant governing UV connectivity;
+note it is a *distinct, coarser* threshold from the `1e-5` of §6.6.1.4.0(b)'s seam
+test — the post-pass has its own tolerance and does not reuse the seam one. This
+partition is itself **greedy first-match, not transitive closure** (the same
+discipline the incremental bucketing below uses): a loop joins the *first* existing
+bucket that already holds some within-tolerance member — the tolerance is tested
+against any member of the bucket, not a single representative — and buckets are
+never merged afterwards. So under near-tolerance drift where `A ≈ B` and `B ≈ C`
+but `A ≉ C`, whether `A` and `C` land together depends on the loop-walk order (they
+do if `B` is bucketed before `C` and pulls `C` in; they do not if `C` is visited
+before `B` opens `B`'s bucket), and that order-dependence must be reproduced rather
+than resolved into a union-find. The result is a record, per layer per beveled
+vertex, of which surrounding original faces were value-contiguous (one island, no
+seam between them at `ov`) versus which sat on distinct islands.
+
+**Each new face carries a representative donor face.** As faces are built, each new
+face remembers a single **representative donor face** — its stage-1 representative
+donor (§6.6.1): the *first* entry of the per-corner donor list when a per-corner
+list was used (§5.2.1.1), or the single face-representative otherwise. This is a
+quantity the blends already compute; the post-pass only reads it. For a re-stitched
+original face the representative donor is the face itself (§6.6's carve-out), and
+for a seam-carrying cap it is the single §6.6.1.4 override donor face that the
+whole cap took (§5.2.1.1).
+
+**Incremental bucketing at each new vertex.** The pass then walks the new loops
+and, for each new loop `l` sitting at new vertex `nv` (a ring or cap vertex that
+originated from beveled vertex `ov`), assigns `l` to a bucket held *at `nv`*:
+
+- Scan the buckets already open at `nv`, in creation order. Join the **first**
+  bucket that contains some neighbour loop `l2` whose face is *island-connected* to
+  `l`'s face at `ov`. Two faces are island-connected at `ov` when either:
+  - they have the **same representative donor face** (this branch is layer-
+    independent — it compares face identities, not values); or
+  - their two representative donor faces' **corners at `ov` fell in the same
+    pre-pass bucket** — i.e. those donors were value-contiguous / seam-free at
+    `ov`. Because the pre-pass partition is per layer, this branch is evaluated
+    against *the current layer's* partition; the same donor pair can be connected
+    for one float2 layer and disconnected for another.
+- If no open bucket qualifies, start a new bucket at `nv` holding `l` alone.
+
+This is **greedy first-match, not transitive closure**: `l` joins the first
+island-connected bucket the walk finds and stops. If `l` is island-connected to
+more than one already-open bucket, the walk order decides which one it lands in —
+buckets are never retroactively merged. That order-dependence is intrinsic to the
+rule and must be reproduced, not "fixed" into a union-find.
+
+**The merge: mean per bucket.** Finally, for every bucket holding **two or more**
+loops, compute the **arithmetic mean** of the bucket's loop values and write it
+back to *every* loop in the bucket. Singleton buckets are left untouched. Each
+float2 layer buckets and averages independently, on its own values.
+
+```rust
+/// One float2 loop layer; run once, after all faces exist and the beveled verts
+/// have been freed. Repeat per float2 layer.
+fn uv_merge_post_pass(layer: Float2Layer) {
+    for nv in new_ring_and_cap_verts() {
+        let ov = originating_beveled_vertex(nv);
+        let mut buckets: Vec<Vec<Loop>> = Vec::new();       // held at nv, creation order
+        for l in loops_at(nv) {
+            let joined = buckets.iter_mut().find(|b| {
+                b.iter().any(|l2| island_connected_at(layer, ov, l.face, l2.face))
+            });
+            match joined {
+                Some(b) => b.push(l),                       // greedy first match
+                None => buckets.push(vec![l]),              // start a new bucket
+            }
+        }
+        for b in &buckets {
+            if b.len() >= 2 {
+                let mean = mean_of(b.iter().map(|l| layer.value(l)));
+                for l in b { layer.set_value(l, mean); }    // overwrite every loop
+            }
+        }
+    }
+}
+
+fn island_connected_at(layer: Float2Layer, ov: Vertex, fa: Face, fb: Face) -> bool {
+    let (ra, rb) = (representative_donor(fa), representative_donor(fb));
+    // `prepass_bucket(layer, ov, f)` looks up the island id recorded for face `f`'s
+    // corner around `ov` at boundary-build time, in *this layer's* per-layer
+    // partition (ov itself is freed by now). The `ra == rb` branch is layer-
+    // independent; the pre-pass-bucket branch is keyed on `layer`, so the two
+    // partitions of a two-UV-layer mesh can disagree here.
+    ra == rb || prepass_bucket(layer, ov, ra) == prepass_bucket(layer, ov, rb)
+}
+```
+
+**Non-invariance — two seams, and when they are benign.** Like the component-id key
+of the §6.6.1.4 tie-break (§6.6.1.4.1), this pass is **not a pure isomorphism
+invariant**. Two independent construction seams enter, and both must be reproduced
+rather than smoothed away:
+
+- **(a) the greedy first-match join order** — the loop-walk and bucket-creation
+  order at `nv` decide the outcome whenever a loop is island-connected to more than
+  one open bucket; and
+- **(b) the `1e-4` tolerance** — an absolute, magnitude-independent threshold
+  (§6.6.1.4.0(b) gives the shape of such tolerances), so a fixture engineered with
+  sub-tolerance UV drift can bucket differently under a different build order or a
+  different float path.
+
+Both are benign on the fixtures that matter for A/B pinning. Whenever every relevant
+ring vert has **exactly two** candidate loops — the common single-segment boundary
+corner, one cap loop and one re-stitched-original loop — the bucketing is
+unambiguous: the two loops either connect at `ov` or they do not, and the result is
+reproducible on a fixture built by the same script on both sides. That is what
+makes the worked values below A/B-pinnable. The general multi-loop case is only
+*reproducible given the same build order*, not invariant, exactly as in §6.6.1.4.1.
+
+**Worked values.** Both are single-segment vertex bevels at a boundary corner. The
+corner is seam-carrying by §6.6.1.4 condition (1), so the whole cap takes the single
+override donor face (§5.2.1.1's seamed branch) with the §5.2.1.1.1 weight-snap,
+while the re-stitched original blends affinely on its own edge (§6.6). At each ring
+vert the cap loop and the re-stitched loop are the *only* two candidates; both
+originate from the same `ov`, and their donors sit on one island — so they land in a
+single bucket and the pass writes their mean:
+
+- **Two-quad plane**, ring vert at world `(1.2, 0)`: the cap corner's pre-merge UV
+  is `[0.5, 0]` (override donor = the left quad, the corner weight-snapped onto that
+  quad's incident edge at the vertex per §5.2.1.1.1); the re-stitched
+  right-pentagon corner's pre-merge UV is `[0.6, 0]` (affine on its own edge). Same
+  `ov`, single island ⇒ one bucket ⇒ mean **`[0.55, 0]`**.
+- **Grid**, boundary vert: the cap's pre-merge UV is `[1.5, 2.125]`; the re-stitched
+  pentagon's pre-merge UV is `[1.625, 2.15625]`. Same `ov`, single island ⇒ one
+  bucket ⇒ mean **`[1.5625, 2.140625]`**.
+
+**The gap-leg corner is *not* a special case.** A mesh-boundary or gap leg is a
+§6.6.1.4 condition-(1) interpolation seam *unconditionally*, so the whole cap —
+including the corner adjacent to the gap leg — takes the single override donor and
+the §5.2.1.1.1 snap, and *then* runs through this post-pass alongside every other
+cap corner. There is no separate "gap-leg value source" to look for: the
+seam-carrying branch (§5.2.1.1) plus this pass fully determine the gap-leg corner's
+final per-loop value.
 
 ---
 
