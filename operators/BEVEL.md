@@ -15085,6 +15085,31 @@ it assumed symmetry.
 > and §8.9.5.1 cite; it applies to the **interior** only, and only to a symmetric /
 > near-congruent ring (see below).
 
+> **The (d) resample is symmetry-preserving; a symmetric ring's cap does not become
+> asymmetric inside it.** Feed the §8.5.5.5(d) read-back (in *any* faithful form — the
+> raw-profile chord-fraction axis, or the source-boundary chord-length axis over the
+> `−1/6`-sharpened subdivided boundary the oracle actually stores) a mirror-symmetric
+> per-sector control net — mirror-paired boundverts, mirror-paired chain profiles, a
+> mirror-invariant fullness centre — and the interior it emits is mirror-symmetric to
+> within a **couple of quanta** (the residue is the oracle's own interior-fraction
+> interpolation snap, the same jitter its small centre-placement epsilon offset rides). The resample's
+> `j`-axis-reads-the-previous-ring directionality does **not** break the symmetry,
+> because on a symmetric ring the previous and next rings carry the same chord-fraction
+> distribution. **Consequence for diagnosis:** if two backends' caps on a *collinear /
+> pipe* ring (§8.5.5.5(f.6)) disagree by *tens or hundreds* of quanta with a clean
+> mirror-symmetry-break signature — one backend's cap perfectly uniform along the tube,
+> the other's cross-section drifting station-to-station — the divergence is **not** in
+> the (d) chord-fraction parametrisation. It is upstream, in the **collinear sector's
+> profile construction** (§8.2.2.1's degenerate-mid rescue and the profile plane it
+> re-planes onto): the oracle re-planes each pipe sector with a fixed rotational
+> handedness, so its two axial sectors' curved profiles are *not* exact mirror images
+> even when the junction geometry is, and that small per-sector profile asymmetry —
+> amplified by the pipe snap that re-seats each interior vert on the cross-section curve
+> — is what a mirror-clean implementation cannot reproduce by correcting the resample.
+> A cap that is *perfectly* uniform along a straight tube is the more faithful surface,
+> but it is not what the oracle emits, so it is a genuine parity gap at the Tier-2 tolerance boundary,
+> not a resample bug to be chased in §8.5.5.5(d).
+
 **The centre apex is *not* a free choice — it is a deterministic once-subdivided
 Sabin extraordinary centre.** The free-kernel framing above applies to the
 *emitted interior triangulation's* fine sample positions (the Tier-2 band just
