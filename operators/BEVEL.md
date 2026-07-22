@@ -6868,14 +6868,26 @@ assertion.
 >   point on the **first** line. **Not oracle-pinned**: at a terminal that gate is
 >   always taken and *is* pinned, but the junction's own no-face-drop path has not
 >   been measured separately. Treat it as the guide's reading, not as a measurement.
-> - **§8.2.2.1's arc `mid`** (the foot on `E`) and **§8.5.5.5's pass-1
->   parallel-offset proposals** (the "centreline seeds" pass; the foot on the
->   bounding edge's line) — each takes
->   the point on the line it names, and each names the **edge**'s line. **Not
->   oracle-pinned as an instance of the terminal rule.** They are stated as
->   *per-site* rules and nothing more: §7.5.1 defines "first" by **disk order**,
->   which neither of those sites has any notion of, so "they just pass the edge in
->   first" is an unverifiable claim about argument order and is not made here.
+> - **§8.5.5.5's pass-1 parallel-offset proposals** (the "centreline seeds" pass;
+>   the foot on the bounding edge's line) — takes the point on the **edge**'s line,
+>   where that line is the **full original mesh edge** (through the edge's far
+>   endpoint and the junction) and the companion parallel line runs through the
+>   proposing boundvert in the direction of the *other* bounding edge (again the raw
+>   endpoint-to-endpoint mesh-edge vector, not a trimmed or boundvert-anchored
+>   direction). ***Oracle-pinned*** at a strongly-oblique valence-4 sharp junction:
+>   with the two flanking proposals resolved by the closer-to-`v` tiebreak
+>   (§8.5.5.5(f.5)), every placed centreline seed reproduces the measured BMesh
+>   position. The measurement lives on the `oblique_valence4_flat_apex` fixture, via
+>   the passing cross-backend A/B arms
+>   `bevel_edge_square_grid_near_flat_ring_seed_diverges_even_segments_2` and
+>   `..._parallel_offset_diverges_even_segments_4`. It remains a *per-site* rule (it
+>   names the edge's line directly) and is **not** claimed as an instance of the
+>   terminal §7.5.1 "first = disk predecessor" rule — but the foot it places is now
+>   measured, not merely asserted.
+> - **§8.2.2.1's arc `mid`** (the foot on `E`) — takes the point on the **edge**'s
+>   line, on its own authority. Stated as a *per-site* rule; **not oracle-pinned as
+>   an instance of the terminal rule** (§7.5.1 defines "first" by disk order, which
+>   this site has no notion of) and not separately measured here.
 > - **§7.6.2's junction meet, when the face-drop step *does* run** — the
 >   **midpoint**, but only as an explicitly *provisional* point that is then
 >   projected onto an in-sector face. It survives as the boundvert in exactly one
@@ -14831,15 +14843,35 @@ or an arc never gets a sharp evaluation):
           line of edge_in(i)    ∩   line through B_i parallel to edge_out(i)
    ```
 
-   Each candidate is the point **on the bounding edge's own line** — when the two
-   lines are skew, take the foot on the edge line, not the midpoint of the closest
-   pair. (This is stated as a **per-site** rule, and this site names the bounding
-   **edge**'s line. It is *not* claimed here to be an instance of §7.5.1's
-   first-line rule: §7.5.1 defines "first" by **disk order**, which this site has no
-   notion of, and only the terminal has been oracle-measured. §8.2.2.1's arc `mid`
-   likewise names `E`'s line, on its own authority.) If a pair
-   is parallel and does not meet at all, that candidate is simply not proposed (the
-   other one still is).
+   Each candidate is the point **on the bounding edge's own line**, computed as the
+   foot of the closest approach between that edge's line and the companion parallel
+   line — when the two are skew, keep the foot **on the edge line**, not the midpoint
+   of the closest pair. Two details are load-bearing and are stated here without
+   hedging, because getting either wrong slides the seed by a large fraction of a
+   spoke length at an oblique junction:
+
+   - **The edge's line is the full, original mesh edge** — the infinite line through
+     the beveled edge's two mesh vertices (its far endpoint and the junction `v`) —
+     *not* a line trimmed to the boundvert or re-anchored on it.
+   - **The companion line passes through `B_i` in the direction of the *other*
+     bounding edge**, and that direction is the **raw mesh-edge vector** of that other
+     edge (endpoint to endpoint), *not* a boundvert-to-`v` direction and *not* an
+     offset-line direction. Magnitude and sign are irrelevant — it defines an
+     infinite line — but the *direction* is not.
+
+   This is a **per-site** rule: this site names the bounding **edge**'s line
+   directly, and it is *not* an instance of §7.5.1's first-line rule (§7.5.1 defines
+   "first" by **disk order**, which this site has no notion of). It is now
+   **oracle-pinned**: measured at a strongly-oblique valence-4 sharp junction, the
+   foot this rule places — resolved against its sibling proposal by the closer-to-`v`
+   tiebreak below — reproduces BMesh's placed centreline seed at *every* spoke, to
+   the canonical position quantum. The backing measurement lives on the
+   `oblique_valence4_flat_apex` fixture, exercised by the passing cross-backend A/B arms
+   `bevel_edge_square_grid_near_flat_ring_seed_diverges_even_segments_2` and
+   `..._parallel_offset_diverges_even_segments_4`. (§8.2.2.1's arc `mid` likewise names `E`'s line,
+   on its own authority, and has not been separately measured.) If a pair is parallel
+   and does not meet at all, that candidate is simply not proposed (the other one
+   still is).
 4. **Anything else** — a straight or reflex boundvert, or one that does not have two
    bounding edges. It proposes nothing; its centrelines are left to pass 2.
 
@@ -14850,6 +14882,23 @@ have been seeded already by a patch or an arc. Whenever a proposal lands on a
 centreline that is already set, the surviving seed is whichever of the two is
 **closer to `v`**. This rule is uniform: it does not care whether the incumbent came
 from a patch, an arc, or the other sharp neighbour.
+
+> **The tiebreak is gross, not fine, at an oblique junction — and both proposals
+> must actually be generated.** Do not treat closer-to-`v` as a rounding-level
+> nicety, and do not treat "propose for both adjacent centrelines" as optional. At a
+> strongly-oblique sharp junction — one very-open (near-flat) sector flanked by
+> tighter ones — the two proposals a single centreline receives can sit **far** apart
+> along the shared edge: the proposal contributed by the open sector's boundvert
+> lands near `v`, while the proposal from the boundvert on the other side lands deep
+> toward the far base vertex, a whole fraction of the spoke away. Keeping the wrong
+> one — the *farther* — misplaces that centreline, and every rim row and interior
+> sample it seeds, by that full distance. Measured at such a junction, BMesh keeps
+> the near-`v` proposal at every spoke; the counter-case is the ordinary convex ring,
+> where the two proposals for each centreline nearly coincide and the tiebreak is
+> unobservable. A build that generates only one of the two proposals per centreline
+> (e.g. only the `edge_out`/"after" proposal), or that breaks the tie the other way,
+> agrees with BMesh on a regular ring and diverges **only** at the near-flat sector —
+> exactly the signature to watch for.
 
 **Pass 2 — fill the centrelines still unseeded.** Every centreline `CL_i` that pass 1
 left untouched (straight/reflex sectors, and the sectors that patch and arc starts
