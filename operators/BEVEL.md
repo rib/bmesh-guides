@@ -14694,6 +14694,25 @@ intersection pattern of **parallel offset lines**. Its shape:
 > face-drop step runs, and there the midpoint is only provisional. Do **not**
 > generalise this site's rule back to the offset-line meets of §7.5.1 / §7.6.2.
 
+**"Parallel" here means parallel-*but-distinct*, not coincident — and it is a real
+case, not an input guard.** The lattice's `parallel` branch is reachable as a
+sector opens toward flat: as the sector's dihedral widens, its two swept offset-line
+families rotate toward a shared direction while their base points stay on two
+*different* rim rows (`(i, 0, k)` on `B_i → C_i`, `(i, j, 0)` on `B_i → C_{i−1}`), so
+the `k`-th and `j`-th lines become parallel yet never coincide. This is distinct from
+two offset lines lying on the *same* line (equal direction **and** a shared point),
+which does not arise on this lattice — the two families are cast from different rim
+rows to different centrelines. The distinction is load-bearing for an implementor: a
+line-intersection routine that reserves its "interpolate" outcome for *coincident*
+lines only — recognising a shared direction **and** a shared base point — will miss
+the parallel-but-distinct meet and fall through to whatever its skew / degenerate
+branch returns, which is **not** the `(i, 0, k) → CL_{i−1}[k]` interpolation this
+lattice wants. Route on the **directions alone**: aligned directions ⇒ interpolate,
+whether or not the base points also coincide. This case surfaces only on
+strongly-oblique / near-flat rings — a regular or mildly-asymmetric ring keeps the two
+families crossing cleanly, so it is rare, but a sufficiently skewed junction reaches
+it, and there the fall-through produces a visibly wrong interior cap.
+
 So sector `i`'s patch is the **quad spanned by `B_i`, `C_i`, `v`, `C_{i−1}`**: two of
 its sides are the straight rows above, the far two are the ends of the two
 centrelines, and its interior is a lattice of line meets. Both centrelines terminate
