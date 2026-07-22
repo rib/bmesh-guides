@@ -14024,12 +14024,14 @@ grid wins):
    2. the junction passes the PIPE test
         -> the grid step 4 would have built, post-snapped to the pipe profile  (f.6)
 
-   3. valence 3  and  the tri-corner test FIRES (§8.5.1)
+   3. valence 3  and  the tri-corner test FIRES (§8.5.1, EDGE bevel only)
         -> the tri-corner family, itself dispatched on the exponent:
                r == EXP_SQUARE     -> the closed-form three-square grid  (f.5)
                r == EXP_SQUARE_IN  -> the square-in chain layout, which the
-                                      degenerate weld then consumes      (f.4)
+                                      degenerate weld then consumes      (f.4a)
                otherwise           -> the smooth unit-octant grid        (f.2)
+      (vertex bevel never reaches step 3 — the tri-corner test refuses it — so a
+       vertex-mode square-in corner takes step 4's general grid instead: (f.4b))
 
    4. otherwise
         -> the general fullness grid of (a)-(e), seeded by fullness      (f.3)
@@ -14045,12 +14047,26 @@ three-way branch on `r`, and steps 1 and 4 gate on it as well. All of these comp
 `r` for **exact float equality** against the snapped values of §8.6.2, which is what
 that snap exists for; see (f.1a).
 
+**Steps 1 and 3 are edge-bevel only; the affect mode is part of the dispatch.**
+The tri-corner test of §8.5.1 (step 3's gate, and step 4's re-test) **refuses a
+vertex-mode bevel outright** — `affect == VERTICES` returns the same hard *refused*
+verdict a custom profile does, before any geometry is examined (see (f.1)'s
+three-valued predicate below). Step 1 likewise fires only for the square exponent
+under edge bevel. So at a **vertex-mode** valence-3 corner *no* exponent takes the
+tri-corner family: every profile — the smooth band, the two square sentinels, and
+square-in among them — falls through to **step 4's general fullness grid**, because
+step 4's internal shortcut back into the tri-corner family also honours the refusal.
+This matters most for square-in, whose edge-mode closed form (the (f.4a) weld) is a
+*different object* from what vertex mode builds; (f.4) now splits the two. Read step
+3's `r == EXP_SQUARE_IN -> weld` row as **edge-mode only**, and never let a
+vertex-mode square-in corner reach it.
+
 Four subtleties, all easy to get backwards:
 
 - **The tri-corner family is not one grid.** Reaching step 3 does *not* mean the
   smooth octant grid of (f.2) runs: at a square exponent the construction is (f.5)'s
   three closed-form flat unit squares (no subdivision, no snap), and at square-in it
-  is (f.4)'s chain layout. An implementation that codes step 3 as "build the octant
+  is (f.4a)'s chain layout. An implementation that codes step 3 as "build the octant
   grid" silently builds a *smooth* cap at `r = 1e4` — a different object from three
   flat squares, and one whose numerics are dubious besides (see (f.2)'s snap).
 - **…but the flat chamfer is not one of the exceptions.** `r == 1.0` is *not* a
@@ -14061,16 +14077,26 @@ Four subtleties, all easy to get backwards:
   `flat_chamfer` arms of §8.5.5.8 — so resist the symmetry argument that a flat
   profile "obviously" deserves a planar closed form here the way it does in the
   general ring's `fullness` law (F2, (f.3)).
-- **Square-in routes *through* the tri-corner branch, and what it builds is the
-  weld, not a discarded grid.** The chain layout of (f.4) is what step 3 constructs
-  for it (in octant coordinates, then affinely mapped to the corner like any other
-  tri-corner grid); the weld then reads that layout and emits the corner's faces
-  directly. Nothing smooth is built and thrown away. Do not "fix" this by routing
-  square-in to the general fullness grid: a square-in corner has **no interior grid
-  at all**, and the general grid would invent one.
+- **Square-in's behaviour is *affect-mode split*, and only the edge-mode arm is the
+  weld.** Under **edge** bevel a valence-3 square-in corner that passes the tri-corner
+  gate routes *through* the tri-corner branch, and what it builds is the **weld**, not
+  a discarded grid: the chain layout of (f.4a) is what step 3 constructs for it (in
+  octant coordinates, then affinely mapped to the corner like any other tri-corner
+  grid), and the weld then reads that layout and emits the corner's faces directly —
+  nothing smooth is built and thrown away, and the corner has **no interior grid at
+  all**. Under **vertex** bevel the tri-corner gate refuses the corner (see above), so
+  square-in falls to step 4's **general fullness grid** and *does* get a full interior
+  grid — the square-in profile only shapes its boundary ring and pushes its centre
+  inward (a negative `fullness`); the topology is the ordinary general grid. That
+  vertex-mode grid is (f.4b). So "route square-in to the general grid" is **wrong in
+  edge mode** (it would invent an interior the weld deletes) and **exactly right in
+  vertex mode**. The dispatch already encodes this: don't collapse the two arms.
 - **The tri-corner predicate is three-valued** — *fires* / *doesn't apply* /
   *refused* — and the two negative answers are **not** interchangeable.
-  *Refused* means any of: unequal offsets among the beveled edges; an edge whose
+  *Refused* means any of: **the bevel is in vertex mode** (`affect == VERTICES`) or
+  **the profile is custom** — both are unconditional refusals checked *first*, before
+  any offset or dihedral is looked at, so a vertex-mode corner is refused no matter
+  how perfectly orthonormal it is; unequal offsets among the beveled edges; an edge whose
   signed face angle folds past roughly `3π/4` (**135°**, not a right angle — the
   corner is allowed to be a good deal sharper than orthonormal before the
   construction gives up); an **in-plane edge count mismatch** — counting an edge as
@@ -14146,7 +14172,7 @@ octant construction below reproduces every *smooth* exponent, circular included.
 **Scope.** This is the tri-corner family's *smooth* member — the `otherwise` arm of
 (f.1) step 3, i.e. every `r` that is neither `EXP_SQUARE` nor `EXP_SQUARE_IN`
 (circle and the genuinely curved band). The two square exponents take (f.5)'s and
-(f.4)'s closed forms from the same branch and never build this grid; don't read the
+(f.4a)'s closed forms from the same branch and never build this grid; don't read the
 steps below as running at `r = 1e4`.
 
 The map (from §8.5.2, restated in the form this part needs):
@@ -14297,7 +14323,7 @@ Why each branch is load-bearing, in the order an implementation gets them wrong:
   the square case is an **axis snap**, expressed in the *clamped unit square*, not a
   norm at all. It is also strictly **2-D**: the only caller that reaches it is the
   pipe post-pass (f.6), which snaps in a plane, and (f.1) step 3 keeps a square
-  exponent away from this 3-D path entirely by handing it to (f.5)/(f.4).
+  exponent away from this 3-D path entirely by handing it to (f.5)/(f.4a).
 - **`land_on_corner` only exists for branch S.** It is the "land on the corner of the
   square, not on the nearer wall" override that (f.6) needs; branches C and R ignore
   it. See (f.6) for exactly which verts set it.
@@ -14429,13 +14455,34 @@ Two facts those numbers make unavoidable:
   is `0.647` from F2; `n = 13` (circle) is `0.5777` from F3. The law genuinely steps
   down. Do not smooth it.
 
-**(f.4) `square-in` (`profile = 0`) — the degenerate weld, not a grid.** At
-`r = 0` the profile is not a curve at all: the cross-section runs *in* along one
+**(f.4) `square-in` (`profile = 0`) — two different fills, split by affect mode.**
+At `r = 0` the profile is not a curve at all: the cross-section runs *in* along one
 axis to the corner's interior and back *out* along the other, so the "arc" between
-two boundverts is a pair of straight legs meeting at the sector's inner point. The
-consequence at a corner is that the fill has **no interior grid whatsoever** — the
-sectors' chains meet each other and are welded, and the only face the corner
-contributes (if any) is a single central `s`-gon on odd `segments`.
+two boundverts is a pair of straight legs meeting at the sector's inner point. What
+the *fill* does with that concave profile is **not** the same in the two affect
+modes, and the original single-construction reading of this part was wrong for
+vertex bevel:
+
+- **Edge bevel** (`affect == EDGES`) at a valence-3 corner that passes the tri-corner
+  gate builds the **degenerate weld** — no interior grid, welded legs, at most one
+  central `s`-gon. This is (f.4a) below and is the closed form the (f.1) dispatch's
+  step-3 `EXP_SQUARE_IN` row selects.
+- **Vertex bevel** (`affect == VERTICES`) never reaches the weld: the tri-corner gate
+  refuses vertex mode outright (§8.5.1, and (f.1)'s three-valued predicate), so the
+  corner falls to the **general fullness grid** — a *full* interior grid, identical in
+  topology to the ordinary round general grid, with the square-in profile only shaping
+  the boundary ring and pushing the centre inward. This is (f.4b) below.
+
+The dividing line is exactly the tri-corner gate's affect check; nothing about the
+`r = 0` profile itself forces the weld. An implementation that welds in *both* modes
+(or grids in both) diverges on precisely the fixtures that hold a valence-3 square-in
+corner — the whole-mesh counts differ, not just positions.
+
+**(f.4a) The edge-mode weld — no interior grid.** Under edge bevel the concave
+profile's consequence at a tri-corner-eligible corner is that the fill has **no
+interior grid whatsoever** — the sectors' chains meet each other and are welded, and
+the only face the corner contributes (if any) is a single central `s`-gon on odd
+`segments`.
 
 The chain, in octant coordinates (the tri-corner case; the general ring is the same
 weld run over `s` sectors):
@@ -14496,6 +14543,73 @@ complete). On **odd** `n` the innermost points are `s` distinct verts (one per
 sector, since no sample lands on the origin) and exactly **one central `s`-gon**
 closes the hole — a triangle at the cube corner. That single face is the *entire*
 face output of a square-in corner.
+
+<a id="square-in-vertex-grid"></a>
+
+**(f.4b) The vertex-mode [V-ADJ] square-in grid — the general grid, square-in
+shaped.** A **vertex** bevel of a valence-3 corner at `profile = 0` builds the
+ordinary general adjacency grid of §8.5.5.5(a)–(e) — *not* the weld. There is no
+special square-in path in vertex mode; the corner takes the same code every curved
+and circular vertex-mode corner takes, and square-in enters only through two knobs:
+
+1. **The boundary ring is the square-in profile.** Each of the corner's `s` profile
+   arcs is sampled by the square-in *sampler* (§8.6.4): two straight legs meeting at
+   the notch bottom (the profile "middle"), with the `√2` odd-`segments` correction.
+   So the ring carries the same `s · segments` vertices any general grid ring does —
+   `s` boundverts plus `segments − 1` samples per arc — none of them coincident. The
+   concavity is a *position* of these ring verts, not a change to their count.
+2. **The centre is seeded inward by a negative `fullness`.** The general grid's coarse
+   centre is `boundvert_centroid + fullness · (v − boundvert_centroid)` (§8.5.5.5(b)).
+   The square-in `fullness` comes from law **F3** of (f.3) at `profile = 0`, and is
+   **negative**: `≈ −0.6266 − 3·10⁻⁶·n` (even `n`) and `≈ −0.6060 + 1.52·10⁻⁴·n`
+   (odd `n`). A negative `fullness` places the coarse centre on the *far* side of the
+   boundvert centroid from `v` — i.e. pushed **into** the corner — which is what gives
+   the vertex-mode square-in cap its inward, notched shape. Do not clamp `fullness` to
+   `[0, 1]`; the negative value is the whole point here.
+
+Everything else is the general grid unchanged: build the coarse `segments = 2` control
+net, seed that centre, subdivide (§8.5.5.1) up to the target segment count, resample to
+a non-power-of-two count if needed (§8.5.5.2), and re-pin the boundary to the exact
+profile samples afterward. **No superellipsoid or surface snap is applied** — the
+general grid never snaps (§8.5.5.5 summary table; the snap is the tri-corner path's
+alone), so the interior is a plain subdivision blend of the square-in ring and the
+inward centre.
+
+**The topology is the ordinary general grid, so the even/odd parity of §8.5.5.4
+applies verbatim.** Even `segments`: the three sectors' innermost samples converge on
+**one** shared centre vertex (the welded *apex* of §8.5.5.4 — a single interior vert,
+**not** the (f.4a) leg-weld), and the innermost ring quads meet it directly, no central
+face. Odd `segments`: the innermost ring is `s = 3` distinct verts closed by **one
+central triangle**, every other cap face a quad. The full interior ring of quads is
+present in *both* parities — that is exactly what the weld deletes and the grid keeps.
+
+**Counts at the valence-3 cube corner** (the A/B fixture: bevel one corner vertex of a
+cube, `offset = 0.25`, `vmesh_method = ADJ`, `profile = 0`). The cap contribution and
+the whole-mesh totals (cube starts at 8 V / 12 E / 6 F; beveling vertex `v` removes `v`
+and the mesh stays closed, so V − E + F = 2 holds throughout):
+
+```text
+   segments = 2  (even):
+      cap ring         : s·segments = 3·2 = 6 boundary verts
+      cap centre       : 1 welded apex vertex (single interior vert)
+      cap verts total  : 7          cap faces: 3 quads      cap edges: 9
+      whole mesh       : 14 V / 21 E / 9 F     (delta +6 V / +9 E / +3 F)
+
+   segments = 3  (odd):
+      cap ring         : s·segments = 3·3 = 9 boundary verts
+      cap centre       : 3 verts forming the central triangle
+      cap verts total  : 12         cap faces: 6 quads + 1 triangle = 7
+      cap edges        : 18
+      whole mesh       : 19 V / 30 E / 13 F    (delta +11 V / +18 E / +7 F)
+```
+
+Contrast with the **edge-mode weld** (f.4a) on the same corner, which the guide
+previously mis-applied to vertex mode: the weld's cap is **1 triangle and 0 interior
+verts** on odd `segments = 3` (welded legs, no ring quads) and **0 faces, a welded
+apex** on even `segments = 2`. That produces the smaller totals (7 F / 13 V odd, 6 F /
+11 V even) an implementation gets if it welds in vertex mode — the divergence this
+part corrects. Both counts are worth keeping in view: the weld is right for edge mode,
+the grid for vertex mode.
 
 **(f.5) `square` (`profile ≥ 0.95`).** Two constructions, picked by (f.1).
 
