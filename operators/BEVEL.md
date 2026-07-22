@@ -9364,9 +9364,10 @@ sub-stages, in dependency order, are:
   `segments = 2` 3-way (cube-corner) case in §8.5, the larger-`segments` cube
   corner in §8.5.5.1–§8.5.5.4, and the general non-symmetric / general-valence
   relaxation grid in §8.5.5.5, and the curved / square / square-in / pipe profile
-  grid variants in §8.5.5.5(f)** — the [V-ADJ] fill is distilled bar **one** named
-  facet: the square (parallel-offset) grid's arc- and patch-sector centreline seeds,
-  i.e. its interaction with the outer miter (the scope note in §8.5.5.5(f.5)).
+  grid variants in §8.5.5.5(f)** — the [V-ADJ] fill is distilled in full, including
+  the square (parallel-offset) grid's arc- and patch-sector centreline seeds, i.e.
+  its interaction with the outer miter (§8.5.5.5(f.5)'s arc/patch seed-input
+  resolution).
 - **[M] Miters (`miter_outer` / `miter_inner` / `spread`)** — reshape the
   boundverts and patch at reflex / non-reflex junctions (`SHARP` / `PATCH` /
   `ARC`). Reuses the [P] meet-point; reshapes the [V-\*] fill. **Distilled in
@@ -13017,8 +13018,8 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   the curved exponent, square, square-in and pipe). The **curved-exponent
   tri-corner cap** ((f.2), worked in §8.5.5.8) has since been implemented and is
   strictly A/B-pinned to BMesh; what remains is the loopmesh *implementation* of
-  the other variants, plus one documented facet of the square grid (its arc- and
-  patch-sector centreline seeds, (f.5)).
+  the other variants (the square grid's arc- and patch-sector centreline seeds now
+  pinned in §8.5.5.5(f.5)'s [arc/patch seed-input resolution](#arc-patch-seed-inputs)).
 - **Miters (`miter_outer`, `miter_inner`, `spread`).** The corner treatment
   where beveled edges meet at reflex / non-reflex angles: `SHARP` / `PATCH` /
   `ARC`, spread by `spread`. **Now documented to implementable depth in §8.9**:
@@ -13030,9 +13031,9 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   per-sector count deltas (§8.9.6). It rides the [V-ADJ] fill (the `CUTOFF` fill
   forces sharp miters); the general non-symmetric / general-valence grid it
   inherits is now distilled (§8.5.5.5), profile-grid variants included
-  (§8.5.5.5(f)); what is outstanding is its loopmesh implementation, and — the one
-  place [M] and the profile grids genuinely still meet — the square grid's arc- and
-  patch-sector centreline seeds ((f.5)'s scope note).
+  (§8.5.5.5(f), the square grid's arc- and patch-sector centreline seeds now
+  pinned in §8.5.5.5(f.5)'s [arc/patch seed-input resolution](#arc-patch-seed-inputs));
+  what is outstanding is its loopmesh implementation.
 - **`clamp_overlap`.** Reduce the effective offset so adjacent bevels (or the two
   ends of one bevel) never collide. **Documented for the single-segment
   vertex-bevel regime in §4.4** (the global collision-offset clamp and its
@@ -13465,8 +13466,10 @@ blend* and a *finite subdivision-relaxation stencil*. §8.5.5.5(f) then covers t
 runs — the circular sphere-snap is a special case of it, not the other way round),
 the **square** and **square-in** grids, the **pipe**, and the full `fullness` law
 with its coefficients. §8.5.5.8 works the curved cube corner numerically end to
-end. One named facet of the [V-ADJ] fill is still open — the square grid's arc- and
-patch-sector centreline seeds (§8.5.5.5(f.5)'s scope note) — and nothing else.
+end. The last named facet of the [V-ADJ] fill — the square grid's arc- and
+patch-sector centreline seeds — is now pinned in §8.5.5.5(f.5)'s
+[arc/patch seed-input resolution](#arc-patch-seed-inputs); the whole [V-ADJ] fill is
+covered.
 
 ##### 8.5.5.1 The control net and refinement by subdivision
 
@@ -14849,25 +14852,118 @@ the edge between them — clamped to the segment, not to the infinite line.
 > **Scope note — what is and is not pinned.** The **seeding machinery** above is
 > pinned in full: the boundvert-granularity pass, the sharp boundvert's two
 > candidates and which centreline each lands on, the closer-to-`v` arbitration, the
-> skip-ahead, and every branch of pass 2. What is **not** pinned here is the input
-> that cases 1 and 2 read: **what makes a boundvert a patch start or an arc start, and
-> what an arc's profile *middle* control point is.** Both come out of the outer-miter
-> construction of §8.9.2 / §8.9.2.1, which this section does not distil. So:
+> skip-ahead, and every branch of pass 2. The input that cases 1 and 2 read —
+> **what makes a boundvert a patch start or an arc start, and what an arc's profile
+> *middle* control point is** — comes out of the outer-miter construction of §8.9.2 /
+> §8.9.2.1 and is now pinned to implementable depth in the *arc/patch seed-input
+> resolution* immediately below (see [that subsection](#arc-patch-seed-inputs)). So:
 >
 > - **A ring with no arc starts and no patch starts** — every boundvert sharp,
->   straight, or reflex — is buildable end-to-end from this section alone: pass 1's
->   case 3 and case 4, pass 2's last branch, and the patch lattice above. That is the
->   case a first `loopmesh` implementation should target, and it is *not* a
->   toy: straight and reflex sectors occur routinely in such a ring and are fully
->   covered.
-> - **A ring carrying an arc or a patch** is **not** buildable from this section: the
->   two seed formulas are stated, but their inputs (the classification, and the miter
->   profile's middle point) are the §8.9.2 gap. Pass 2's first two branches are
->   likewise unreachable without that classification. This is tracked as its own row
->   in `bevel_vmesh.md`.
+>   straight, or reflex — is buildable end-to-end from pass 1's case 3 and case 4,
+>   pass 2's last branch, and the patch lattice above. That is the case a first
+>   `loopmesh` implementation should target, and it is *not* a toy: straight and
+>   reflex sectors occur routinely in such a ring and are fully covered.
+> - **A ring carrying an arc or a patch** is **also** buildable now: the arc/patch
+>   classification and the arc's middle control point are resolved below, so cases 1
+>   and 2 and pass 2's reachable arc branch all have their inputs. The one remaining
+>   dead path is pass 2's two-arc branch, which no single junction can reach (at most
+>   one reflex sector per junction, §8.9.1).
 >
 > (Note that "straight sector" is a specific angle classification — the sector whose
 > two bounding edges are collinear through `v` — not a synonym for "unmitered".)
+
+<a id="arc-patch-seed-inputs"></a>
+
+**Resolving cases 1 and 2 — the arc-start / patch-start seed inputs.** The two
+skip-ahead cases of the pass above each read one input the seeding machinery does
+not itself compute: *which* boundvert is a patch start or an arc start, and — for
+the arc — *what point* case 2 seeds its one centreline to. Both come straight out
+of the outer miter (§8.9.1, §8.9.2), and are pinned here to the depth cases 1 and 2
+need. This closes the last gap in the square parallel-offset grid: a ring carrying
+an arc or a patch is now buildable, not only the arc-free / patch-free ring of the
+scope note above.
+
+**Classification — at most one such boundvert per ring.** A boundvert is an
+arc/patch start exactly when it is the reflex sector's leading meet-point boundvert
+`B_1` (§8.9.2) *and* the outer miter fires there. Three conditions gate it, all
+already stated in §8.9:
+
+1. the junction has `s ≥ 3` beveled edges — fewer forces `SHARP` regardless of the
+   parameter (§8.9.2);
+2. the sector is *the* reflex sector by §8.9.1's **signed 3-D test**
+   (`cross · n_ref < 0`, evaluated in the genuine vertex-normal frame, past the
+   firing margin — a merely-`216°` gap does not qualify);
+3. `miter_outer` is not `SHARP`.
+
+When all three hold, that reflex sector's `B_1` is tagged:
+
+- a **patch start** if `miter_outer = PATCH`. The miter has already inserted the two
+  extra boundverts `B_2`, `B_3` (§8.9.2), so the ring reads `… B_1 B_2 B_3 …`
+  across the sector, and `B_i = B_1`, `B_{i+1} = B_2`, `B_{i+2} = B_3` in case 1's
+  indexing.
+- an **arc start** if `miter_outer = ARC`. The miter has inserted the single partner
+  `B_3`, so the ring reads `… B_1 B_3 …`, and `B_i = B_1`, `B_{i+1} = B_3` in case
+  2's indexing.
+
+Because a junction has **at most one reflex sector** (§8.9.1), a ring carries **at
+most one** arc-or-patch start; every other boundvert falls to case 3 (sharp) or case
+4. This is what actually closes the classification: the input the pass reads is not a
+per-boundvert angle computation but a single *"is this the fired reflex `B_1`?"* test,
+answered once for the whole ring.
+
+**The arc's profile middle control point — case 2's `C_i`.** For `ARC`, the outer
+miter stores the reflex sector's **original §7.6.2 meet-point** — the crossing of the
+two flanking beveled edges' offset lines, *before* the end-reposition slides `B_1`
+and `B_3` back — as the arc profile's **middle control point** (§8.9.2: the stored
+arc midpoint, the circumscribing-square corner; a control point, not a point on the
+arc). That stored point is exactly what case 2 seeds:
+
+```text
+   C_i  =  the reflex sector's stored §7.6.2 meet-point
+        =  the arc-start B_1's profile MIDDLE control point
+```
+
+so the centreline of the arc sector (the span `B_1 → B_3`) starts at the
+un-repositioned reflex crossing and then, like every other centreline, sweeps to `v`
+in `h` steps. Two cautions carry over intact from §8.9.2:
+
+- It is the **pre-reposition** crossing. The reposition step moves the arc *ends*
+  `B_1` and `B_3`; it does **not** move this stored midpoint. So the seed reads the
+  stored value directly — never `B_1`'s or `B_3`'s final (slid-back) position.
+- The crossing must be built with §7.6.2 **case-1's edge-span cross-product** normal,
+  not the reflex face's Newell normal. A reflex sector is a non-planar single-face
+  sector, which is exactly where that choice bites: §8.9.2's worked failure mode
+  starts the point `~0.3` unit off along the edge with the wrong normal, and that
+  error then rides into every centreline vert the seed feeds. Fix it upstream in
+  §7.6.2, not here.
+
+**Case 1's seeds read no new input beyond the classification.** For `PATCH`, case
+1's two centreline seeds are the plain midpoints already stated — with the indexing
+above they are `C_i = mid(B_1, B_2)` and `C_{i+1} = mid(B_2, B_3)`. `B_2` is the
+retained meet-point promoted to a real ring vertex (§8.9.2.1); the two midpoints
+straddle it. No arc control point is consulted — a patch's centreline seeds are
+midpoints, full stop.
+
+**Pass 2's arc-dependent branches — one reachable, one defensive.** With the
+arc-start predicate pinned, pass 2's first two branches resolve:
+
+- **`B_{i-1}` alone is an arc start** — the sector *immediately after* the arc, whose
+  predecessor boundvert is the arc start `B_1` (so its own earlier boundvert is the
+  arc end `B_3`). This **fires** and seeds `C_i` from the *earlier* boundvert, exactly
+  as the branch is written. It is reachable at any single-junction arc — it is how the
+  sector trailing an arc gets its centreline.
+- **`B_{i-1}` and `B_{i+1}` are BOTH arc starts** — a sector flanked by two arcs. This
+  requires **two** arc starts on one ring, which §8.9.1 forbids (at most one reflex
+  sector per junction, hence at most one arc start). So on a single beveled junction
+  this branch **does not fire**; it is defensive. Keep it for faithfulness, but do not
+  hunt for a fixture that reaches it — none exists at a single junction.
+
+> **What is now buildable.** With the classification and the arc middle control point
+> pinned, the (f.5) parallel-offset square grid is buildable end-to-end for a ring
+> carrying **one** arc start (case 2 plus the reachable pass-2 branch) or **one** patch
+> start (case 1), in addition to the arc-free / patch-free ring already covered by the
+> scope note above. The only path left unexercised is the two-arc pass-2 branch, which
+> no single junction reaches.
 
 **(f.6) The pipe.** A *pipe* junction is one where the bevel runs **straight
 through** the vertex: two of the beveled edges are collinear (they continue each
@@ -14969,17 +15065,17 @@ Two details that are not optional:
   - every **other** sector interpolates along its ring, between `(i, j, 0)` and
     `(i, j, n)`, at fraction `k / n`.
 
-**Still deferred after this part.** Exactly one facet:
-
-- **The parallel-offset square grid's arc-start and patch-start centreline seeds** —
-  cases 1 and 2 of (f.5)'s seeding pass, and pass 2's two arc-dependent branches. The
-  *seeding machinery* is pinned in full (boundvert-granularity pass, both sharp
-  candidates and their centreline indices, the closer-to-`v` arbitration, the
-  skip-ahead, and pass 2's no-arc branch); what is missing is the **input** those two
-  cases read — the arc/patch classification and the miter profile's middle control
-  point, both of which belong to the outer miter of §8.9.2 / §8.9.2.1. Consequence, in
-  plain terms: **a ring with no arcs and no patches is buildable from (f.5) alone; a
-  ring carrying either is not.**
+**Nothing on the square grid is deferred after this part.** The parallel-offset
+square grid's arc-start and patch-start centreline seeds — cases 1 and 2 of (f.5)'s
+seeding pass, and pass 2's reachable arc branch — are now pinned in the *arc/patch
+seed-input resolution* above: the seeding machinery (boundvert-granularity pass, both
+sharp candidates and their centreline indices, the closer-to-`v` arbitration, the
+skip-ahead, and pass 2's branches) *and* the inputs cases 1 and 2 read — the
+arc/patch classification (the fired reflex `B_1` of §8.9.1 / §8.9.2) and the arc's
+profile middle control point (the stored §7.6.2 reflex meet-point). A ring with no
+arcs and no patches, a ring carrying one arc, and a ring carrying one patch are all
+buildable from (f.5); only the two-arc pass-2 branch is unreachable at a single
+junction and stays defensive.
 
 A second facet that *looks* like a deferral is not one, and is recorded here so it
 isn't re-opened. **Unequal offsets need no `fullness` re-fit.** The control-net
@@ -18208,8 +18304,9 @@ non-symmetric / general-valence adjacency grid of §8.5.5.5** (centre-fullness s
 subdivision-relaxation stencil), *not* the forced tri-corner fill (§8.9.5 works the
 inner-miter apex through it). So both miters are implementable against documented
 fills; the remaining gap is the loopmesh implementation of that general grid and of
-the profile-grid variants (§8.5.5.5(f) — distilled bar the square grid's arc- and
-patch-sector centreline seeds, (f.5)), not a missing algorithm.
+the profile-grid variants (§8.5.5.5(f); the square grid's arc- and patch-sector
+centreline seeds are now pinned in §8.5.5.5(f.5)'s
+[arc/patch seed-input resolution](#arc-patch-seed-inputs)), not a missing algorithm.
 
 ---
 
