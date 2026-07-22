@@ -14831,9 +14831,10 @@ or an arc never gets a sharp evaluation):
    `C_{i+1}`, the sector *trailing* the arc: that centreline stays open to a pass-1
    proposal from the still-live `B_{i+2}` under the usual closer-to-`v` arbitration,
    and falls to pass 2 only if nothing proposes for it.
-3. **Sharp boundvert** — the angle at `v` between `edge_in(i)` and `edge_out(i)` is
-   convex. Proposes a candidate for **both** adjacent centrelines, one per bounding
-   edge, and this is the case the name "parallel offset" is about:
+3. **Sharp or reflex boundvert** — the angle at `v` between `edge_in(i)` and
+   `edge_out(i)` is well-defined and non-collinear, whether **convex** *or* **reflex**.
+   Proposes a candidate for **both** adjacent centrelines, one per bounding edge, and
+   this is the case the name "parallel offset" is about:
 
    ```text
       candidate for CL_i        (the sector AFTER B_i):
@@ -14872,8 +14873,26 @@ or an arc never gets a sharp evaluation):
    on its own authority, and has not been separately measured.) If a pair is parallel
    and does not meet at all, that candidate is simply not proposed (the other one
    still is).
-4. **Anything else** — a straight or reflex boundvert, or one that does not have two
-   bounding edges. It proposes nothing; its centrelines are left to pass 2.
+4. **Straight or degenerate boundvert** — the two bounding edges are **collinear**
+   through `v` (a *straight* corner), or the boundvert lacks a well-defined second
+   bounding edge (a missing / zero-direction edge). In either geometry case 3's
+   companion parallel line runs (anti)parallel to the bounding edge's own line, so their
+   closest-approach foot is at infinity: no candidate is proposed, and the affected
+   centreline is left to pass 2. (This is the "parallel pair, not proposed" fall-through
+   already noted at the end of case 3.)
+
+   A **reflex** boundvert is emphatically *not* this case. Its two bounding edges meet at
+   a well-defined, non-collinear angle, so case 3's foot-on-edge-line **is** defined and
+   the reflex boundvert **proposes for both of its adjacent centrelines exactly as a
+   convex one does**. The parallel-offset proposal is therefore *unconditional in the
+   corner's convex/reflex classification* — only the collinear/degenerate geometry above
+   suppresses it. This matters most at a strongly-oblique near-flat junction, where the
+   reflex (very-open) sector's boundvert contributes the **near-`v`** foot that the
+   closer-to-`v` arbitration below keeps as the survivor; skipping the reflex boundvert
+   there would strand its shared centreline on the far proposal. It is oracle-pinned by
+   the passing cross-backend A/B arms
+   `bevel_edge_square_grid_near_flat_ring_seed_diverges_even_segments_2` and
+   `..._parallel_offset_diverges_even_segments_4`.
 
 **Arbitration: closer to `v` wins.** `CL_i` can receive proposals from *both* of the
 boundverts that bound sector `i` — from `B_i` via its `edge_out`, and from `B_{i+1}`
@@ -14886,7 +14905,7 @@ from a patch, an arc, or the other sharp neighbour.
 > **The tiebreak is gross, not fine, at an oblique junction — and both proposals
 > must actually be generated.** Do not treat closer-to-`v` as a rounding-level
 > nicety, and do not treat "propose for both adjacent centrelines" as optional. At a
-> strongly-oblique sharp junction — one very-open (near-flat) sector flanked by
+> strongly-oblique sharp-or-reflex junction — one very-open (near-flat) sector flanked by
 > tighter ones — the two proposals a single centreline receives can sit **far** apart
 > along the shared edge: the proposal contributed by the open sector's boundvert
 > lands near `v`, while the proposal from the boundvert on the other side lands deep
@@ -14901,8 +14920,9 @@ from a patch, an arc, or the other sharp neighbour.
 > exactly the signature to watch for.
 
 **Pass 2 — fill the centrelines still unseeded.** Every centreline `CL_i` that pass 1
-left untouched (straight/reflex sectors, and the sectors that patch and arc starts
-skipped past) is seeded here, from sector `i`'s shared edge `E = edge_out(i)`. There
+left untouched (straight/degenerate sectors — those whose bounding boundverts all
+proposed nothing — and the sectors that patch and arc starts skipped past) is seeded
+here, from sector `i`'s shared edge `E = edge_out(i)`. There
 is no arbitration in this pass — it only fires where nothing was set:
 
 ```text
@@ -14921,9 +14941,11 @@ is no arbitration in this pass — it only fires where nothing was set:
 ```
 
 The last branch is the one a first implementation lives in, and it is worth reading
-twice: with no arcs anywhere on the ring, a straight or reflex sector seeds its
-centreline by projecting **the later of its two boundverts** onto the **segment** of
-the edge between them — clamped to the segment, not to the infinite line.
+twice: with no arcs anywhere on the ring, a straight or degenerate sector (one no
+boundvert proposed for) seeds its centreline by projecting **the later of its two
+boundverts** onto the **segment** of the edge between them — clamped to the segment,
+not to the infinite line. (A reflex sector does *not* reach here: its boundvert
+proposed in pass 1, case 3 — see case 4.)
 
 > **Scope note — what is and is not pinned.** The **seeding machinery** above is
 > pinned in full: the boundvert-granularity pass, the sharp boundvert's two
@@ -15026,9 +15048,10 @@ arc-start predicate pinned, pass 2's first two branches resolve:
 - **`B_{i-1}` alone is an arc start** — the sector *immediately after* the arc, whose
   predecessor boundvert is the arc start `B_1` (so its own earlier boundvert is the
   arc end `B_3`). This fires **only when that sector received no pass-1 proposal** —
-  that is, when the sector's *later* boundvert is non-sharp (straight or reflex) and so
-  proposed nothing. When that later boundvert **is** sharp, pass 1 has already seeded
-  the centreline from its parallel-offset proposal under the closer-to-`v` arbitration,
+  that is, when the sector's *later* boundvert is straight or degenerate and so
+  proposed nothing. When that later boundvert **proposes** (sharp *or* reflex — case 3's
+  foot-on-edge-line is defined for both), pass 1 has already seeded the centreline from
+  its parallel-offset proposal under the closer-to-`v` arbitration,
   and this pass-2 branch is skipped (pass 2 only ever fires where nothing was set). When
   it does fire, it seeds `C_i` from the *earlier* boundvert (the arc end), exactly as
   the branch is written.
@@ -15041,7 +15064,8 @@ arc-start predicate pinned, pass 2's first two branches resolve:
 > **What is now buildable.** With the classification and the arc middle control point
 > pinned, the (f.5) parallel-offset square grid is buildable end-to-end for a ring
 > carrying **one** arc start (case 2, its trailing sector seeded by a pass-1 proposal
-> or — when that sector's later boundvert is non-sharp — the pass-2 arc branch) or
+> or — when that sector's later boundvert is straight or degenerate — the pass-2 arc
+> branch) or
 > **one** patch start (case 1), in addition to the arc-free / patch-free ring
 > already covered by the scope note above. The only path left unexercised is the
 > two-arc pass-2 branch, which
