@@ -9363,8 +9363,9 @@ sub-stages, in dependency order, are:
   meet, now placing the `segments ≥ 2` boundvert ring. **Not** a new solver. The
   ring is the patch boundary everything else stands on. **Distilled in §8.2.**
 - **[S] Profile sampling** — the `profile` / `profile_type` cross-section: a
-  superellipse (or custom curve) sampled at `seg + 1` even-arc-length parameters
-  along each strip. Invisible at one segment. **Distilled in §8.6** (the
+  superellipse sampled at `seg + 1` even-arc-length parameters along each strip,
+  or a custom curve sampled by a different rule (even in Bézier *parameter*, not
+  arc length — see §8.6.3.1). Invisible at one segment. **Distilled in §8.6** (the
   superellipse family, the `profile → r` exponent map, `custom_profile`, and the
   even-chord sampler, reducing to the §8.3.6 circular default).
 - **[V-ADJ] / [V-CUT] vmesh fill (`vmesh_method`)** — tile the patch interior:
@@ -10507,6 +10508,9 @@ the disk so `E` is the beveled edge and walk the disk from `E`:
   whole `profile ≥ 0.25` half of the superellipse family (flat chord, round arc,
   square) slides the **plain** offset, and only the concave-notch half *below*
   `0.25`, plus every **custom** profile regardless of its shape, slides `offset·√2`.
+  The slide is keyed on the profile *type* alone, never on the custom curve's
+  sample chain — the chain itself (however the control points evaluate to it, per
+  §8.6.3.1) does not enter this decision.
   Do not confuse this with the **offset-meet** factor `1/sin(θ/2)` that places the
   two `E`-flanking boundverts (§7.5.1) — that one is keyed on the **dihedral
   angle** (and also yields `offset·√2` at a right dihedral), never on the profile.
@@ -14427,7 +14431,8 @@ with
 Each branch, and what it costs to get wrong:
 
 - **F1 (custom).** `(x_i, y_i)` are the custom profile's 2-D samples at the target
-  segment count `n` (§8.6.3) — the same `n + 1` samples the chains are built from.
+  segment count `n` (§8.6.3, produced by the evaluation model of §8.6.3.1) — the
+  same `n + 1` samples the chains are built from.
   The sum runs over `i = 0 ..= n-1`: it **includes** the `i = 0` endpoint `(0, 1)`
   and **excludes** the `i = n` endpoint `(1, 0)`, and the divisor is `2·n`, not
   `2·(n+1)`. That asymmetric range is not a typo to be tidied up — it is the value
@@ -15767,20 +15772,182 @@ curve:
   - **Resolution request.** The custom curve is asked to produce a sample table
     of exactly the size the consumer needs — `segments + 1` for the final chain,
     and separately a power-of-two-resolution table when the adjacency-grid fill
-    needs a denser subsample (the `seg_2` resolution of §8.2.2 / the larger grid).
+    needs a denser subsample (the `seg_2` resolution of §8.2.2 / the larger grid;
+    `seg_2` is the same power-of-two count §8.2.2.1 calls `N`, floored at `4`).
     The curve resamples itself to each requested count; [S] just copies the
-    resulting points.
+    resulting points. **How** the curve produces a chain of an arbitrary
+    requested length from its control points is the evaluation model of
+    §8.6.3.1.
   - **Axis convention.** The curve widget stores its samples in its own
     `(x, y)`; mapping into the cell's `(u, v)` is a fixed coordinate swap (the
     widget's `y` becomes the cell `u`, its `x` becomes the cell `v`), so that the
     curve's start/end land on the cell's `(0,1)`/`(1,0)` ring corners the same
     way the analytic quadrant does. Pin the swap once and the rest of the
     pipeline (§8.2.2.1's `cell_to_3d`, the projection) is identical to the
-    analytic path.
+    analytic path. §8.6.3.1 restates the swap precisely against the widget's
+    own start/end corners.
 
   A custom profile has **no closed-form spacing shortcut and no superellipse
   exponent**; it bypasses §8.6.2 and §8.6.4 entirely and supplies its chain
-  directly.
+  directly. The one new piece of machinery — turning a control-point definition
+  into that chain — is distilled in §8.6.3.1.
+
+<a id="custom-profile-evaluation-model"></a>
+
+##### 8.6.3.1 The custom-profile evaluation model: control points → sample chain
+
+§8.6.3 treats the custom profile's sample chain as a given. This subsection is
+the one canonical home for **how that chain is produced from the curve's
+control-point definition** — everything downstream of the chain (the axis swap,
+§8.2.2.1's `cell_to_3d`, the projection) is identical to the analytic path, so
+the control-point→chain evaluation is the *only* new machinery a custom profile
+introduces. A reader must be able to reproduce the chain for a given
+control-point set (or named preset) from this section alone.
+
+**(1) The control-point definition.** A custom profile is an **ordered list of
+profile points** in the widget's `(x, y)` space (the unit square, with the
+default start point at `(1, 0)` and end point at `(0, 1)`). Each profile point
+carries:
+
+- a **position** `(x, y)`;
+- a **pair of per-side interpolation flags**, one for the segment arriving at the
+  point (`h1`, the "left" side) and one for the segment leaving it (`h2`, the
+  "right" side). Each flag is one of four handle kinds, reusing the Bézier
+  handle vocabulary: **vector** (the handle points one-third of the way toward
+  the neighbouring control point, producing a straight segment), **auto** (the
+  handle is derived from the neighbours to give a smooth tangent — the math is
+  in step (2)), **free** (an explicit, independently-placed handle position),
+  and **aligned** (an explicit handle whose opposite is forced collinear through
+  the point). The built-in presets use only **vector** and **auto**; free /
+  aligned matter only for user-authored curves;
+- for the free / aligned kinds, an explicit **handle location** on each side.
+
+There are also curve-level option flags. Two affect *evaluation*: a
+"sample straight edges" flag (whether purely-straight segments get interior
+samples, off by default) and a "sample by even lengths" flag (whether the final
+resample is by arc-length rather than by parameter, off by default). Bevel
+leaves both **unset**, which fixes the spacing rule stated in step (4). A
+"clip" flag keeps control points inside the unit square but does not change the
+evaluated shape.
+
+The definition also names a **preset** (step (3)) and carries two derived,
+recomputable tables — a dense internal table and the exact-length **segment
+table** the bevel sampler copies from. Neither derived table is part of the
+definition; both are regenerated from the control points on demand.
+
+**(2) Per-segment interpolation.** Consecutive control points `P_i` and
+`P_{i+1}` are joined by a **cubic Bézier segment** whose four control values are
+`P_i`, the *right* handle of `P_i`, the *left* handle of `P_{i+1}`, and
+`P_{i+1}`. The handle positions are derived from the flags before sampling:
+
+- **Vector handle.** Placed one-third of the way from its point toward the
+  relevant neighbour: the right handle of `P_i` sits at
+  `P_i + (P_{i+1} − P_i)/3`, the left handle of `P_{i+1}` at
+  `P_{i+1} + (P_i − P_{i+1})/3`. A segment whose *both* bordering handles are
+  vector handles is therefore a straight chord.
+- **Auto handle.** Let `a = P − P_prev` and `b = P_next − P` (each length
+  floored to `1` when zero). The tangent direction is the sum of the two unit
+  vectors, `t = a/|a| + b/|b|`, and a scale `L = |t| · 2.5614` sets the handle
+  reach (the constant `2.5614` is a fixed auto-handle tuning factor with no
+  simpler closed form — reproduce it verbatim for parity). When `L ≠ 0` the left
+  handle is `P − t·(|a|/L)` and the right handle is `P + t·(|b|/L)`, so a longer
+  adjacent segment gets a proportionally longer handle. This is the standard
+  smooth "auto" tangent; a run of auto points reproduces a Catmull-Rom-like
+  curve.
+- **Endpoints.** The first and last control points have only one real
+  neighbour. The missing neighbour is a **phantom reflection** of the real one
+  through the point: for the first point `P_prev := 2·P₀ − P₁`, for the last
+  `P_next := 2·P_{last} − P_{last−1}`. Auto handles at the ends are then computed
+  by the same rule against the phantom.
+- **Free / aligned handles** use their stored locations directly (aligned keeps
+  the opposite-side handle mirrored through the point).
+
+**(3) Presets → control points.** A preset is just a named starting
+control-point set. The reproducible ones (a test can predict their samples):
+
+- **Line** (the default when a custom profile is first enabled): two points,
+  `(1, 0)` and `(0, 1)`, both auto. With the phantom-endpoint rule the auto
+  handles fall on the line, so the evaluated segment is the straight diagonal
+  chord — identical to the superellipse `r = 1` (line) case of §8.6.4. This is
+  the trivially-predictable preset for a first A/B pin.
+- **Supports** (a rounded quarter with flat "support loops" either side): a
+  dynamic point count `n` (at least 5, otherwise `segments + 1`). The two points
+  nearest each end are pinned with vector handles to make the flat tangent
+  run-ups `(1, 0)`, then the near-end support, up to `(0.5, 1)` and `(0, 1)`;
+  the interior points, with auto handles, lie on a quarter arc parametrised by
+  `θ_i = (i / (n−3))·(π/2)`, at
+  `x_i = 1 − ½(1 − cos θ_i)`, `y_i = ½ + ½ sin θ_i`. The overall shape is a
+  quarter circle bracketed by two straight support shoulders.
+- **Steps** (a staircase, dynamic count `n`, all vector handles): point `i` sits
+  at `x_i = 1 − 2·⌊(i+1)/2⌋ / X`, `y_i = 2·⌊i/2⌋ / Y`, where `X = n`, `Y = n−2`
+  for even `n` and `X = Y = n−1` for odd `n`. Because every handle is a vector
+  handle, each segment is a straight tread or riser.
+- **Cornice** and **crown** are two fixed decorative-moulding presets — a
+  hand-authored table of `13` and `11` control points respectively, mixing
+  vector corners with auto-smoothed curves. Their exact coordinates are literal
+  design data; a test that needs them should read the constructed profile's
+  control points back through the FFI rather than hard-coding a predicted chain.
+
+**(4) Resampling to a requested length.** Given a requested sample count `n`
+(the consumer's `segments`), the curve is resampled to a chain of **`n + 1`
+points** running corner-to-corner, by this budget-and-fill procedure:
+
+1. **Distribute the budget across the control-point segments.** Let `E` be the
+   number of segments (`points − 1`). Rank the segments by curvature — the angle
+   between the segment's two bordering *inward* handle directions (right handle
+   of the start point vs. the direction into the left handle of the end point);
+   a wider angle means a more-curved segment. Then, with straight-edge sampling
+   **off** (bevel's case):
+   - if `n ≥ E`: count the *curved* segments (a segment is curved when either
+     bordering handle is not a vector handle; if none are curved, treat all as
+     curved). Reserve **one** sample for each straight segment, split the
+     remaining budget **evenly** among the curved segments, and hand the leftover
+     remainder out **one at a time to the most-curved segments** in the ranking;
+   - if `n < E`: there is not enough budget for every segment, so the whole
+     budget goes one-per-segment to the `n` most-curved segments.
+2. **Sample each segment at even parameter.** A segment allotted `m` samples is
+   evaluated at `m + 1` Bézier points at **evenly-spaced parameter**
+   `t = 0, 1/m, …, 1` (a forward-difference evaluation). Consecutive segments
+   **share** their boundary sample (the `t = 1` point of one equals the `t = 0`
+   point of the next, both being the shared control point), so the segment
+   budgets sum to `n` interior advances and the filled chain has exactly `n + 1`
+   entries, its ends pinned to the first and last control points.
+
+   The spacing to state precisely: **within a segment the samples are even in
+   Bézier parameter, not even in arc length.** (The curve widget *does* have an
+   even-arc-length resample mode — it walks a dense internal table accumulating
+   chord length and interpolates at equal arc-length stops — but that mode is
+   gated on the "sample by even lengths" flag, which bevel leaves off. So the
+   bevel oracle's chain is parameter-spaced, and this is what determines the
+   sample positions.)
+
+The dense **internal table** mentioned above is built by the *same* procedure at
+a fixed resolution — roughly `16` samples per control-point segment, capped at
+`512` total. Bevel does not read this table directly for its chain; it exists to
+back the (unused-by-bevel) even-length mode and the widget display. Bevel
+obtains **both** of its chains — the `segments + 1` final chain and the denser
+`seg_2 + 1` adjacency-grid subsample, where `seg_2` is the power of two at least
+`segments` and at least `4` (§8.2.2; this is §8.2.2.1's `N` with the floor-of-`4`
+applied) — by re-running the resample of step (4)
+directly at the requested count. The two chains differ only in `n`; there is no
+separate algorithm for the denser one.
+
+**(5) Tie-back to the cell.** The chain produced by step (4) is in the widget's
+`(x, y)`. Mapping into the cell's `(u, v)` is the fixed swap of §8.6.3:
+`u_k = y_k`, `v_k = x_k`. With the default corners this sends the widget start
+`(1, 0)` to the cell corner `(u, v) = (0, 1)` and the widget end `(0, 1)` to
+`(1, 0)` — the same ring corners the analytic quadrant pins. From there the
+chain `(u_k, v_k)` feeds §8.2.2.1's `cell_to_3d` and the projection with no
+further work: **the custom path and the analytic path are identical downstream
+of the chain.** The chain values are also exactly the `(x_i, y_i)` the fullness
+law reads in branch `F1` (§8.5.5.5(f.3)) — but note that F1 names its samples in
+the **post-swap cell frame**, so its `(x_i, y_i)` are these `(u_k, v_k)` (start
+`(0, 1)`, end `(1, 0)`), not the widget `(x_k, y_k)` of steps (1)–(4) (start
+`(1, 0)`, end `(0, 1)`). The distinction is harmless to F1's value, whose sum
+`x_i + y_i` is swap-invariant, but an implementer cross-referencing the two
+frames must not read F1's `(x_i, y_i)` as widget coordinates. The terminal
+effects of §8.3.0.1 / §8.3.0.2 key on the *type* being `CUSTOM`, never on the
+chain values.
 
 #### 8.6.4 The spacing rule: even arc-length along the cross-section
 
