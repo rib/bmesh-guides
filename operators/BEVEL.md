@@ -9567,6 +9567,18 @@ points — two of them already placed by [P], one derived:
   cell corner `(0, 1)`.
 - **`end`** — the chain's `segments`-end ring boundvert `P_segments = B_(k+1)`.
   Fixes cell corner `(1, 0)`.
+
+  > The `start = B_k` / `end = B_(k+1)` assignment here pins the chain's two
+  > **endpoints** to the two ring corners, and that is all a *symmetric*
+  > cross-section (every analytic superellipse) needs — its samples are invariant
+  > under reflection across the cell diagonal `u = v`. An **asymmetric custom
+  > profile** additionally needs to know which physical boundvert its shape-start
+  > leans toward; that handedness bit is not fixed here, and it is **not** a local
+  > property of this corner's two boundverts (in particular **not** their world
+  > `z`). It is decided by the network-wide consistent-orientation walk of
+  > §8.6.3.1(6) — one seed bit per connected beveled-edge component, then a
+  > sense-flip per walk step — which may feed the chain in mirrored (`u =
+  > v`-reflected, index-reversed) order without moving these endpoints.
 - **`mid`** (the *bulge control point*) — the cell's `(1, 1)` corner, the point
   the arc bulges out toward. This is the missing piece: two ring endpoints alone
   do **not** fix a quarter-circle center, and `mid` is what supplies the third
@@ -15798,11 +15810,16 @@ curve:
 
 §8.6.3 treats the custom profile's sample chain as a given. This subsection is
 the one canonical home for **how that chain is produced from the curve's
-control-point definition** — everything downstream of the chain (the axis swap,
-§8.2.2.1's `cell_to_3d`, the projection) is identical to the analytic path, so
-the control-point→chain evaluation is the *only* new machinery a custom profile
-introduces. A reader must be able to reproduce the chain for a given
-control-point set (or named preset) from this section alone.
+control-point definition** and **how it is oriented onto the ring's two
+boundverts** — everything else downstream of the chain (the axis swap,
+§8.2.2.1's `cell_to_3d`, the projection) is identical to the analytic path. A
+custom profile therefore introduces two pieces of new machinery: the
+control-point→chain evaluation (steps (1)–(4)), and — because an asymmetric
+curve is not diagonal-symmetric the way a superellipse quadrant is — a
+handedness/orientation decision (step (6)) that the analytic path never needs. A
+reader must be able to reproduce the chain for a given control-point set (or
+named preset) *and* pin its orientation onto the boundvert pair from this section
+alone.
 
 **(1) The control-point definition.** A custom profile is an **ordered list of
 profile points** in the widget's `(x, y)` space (the unit square, with the
@@ -15936,7 +15953,10 @@ separate algorithm for the denser one.
 `(x, y)`. Mapping into the cell's `(u, v)` is the fixed swap of §8.6.3:
 `u_k = y_k`, `v_k = x_k`. With the default corners this sends the widget start
 `(1, 0)` to the cell corner `(u, v) = (0, 1)` and the widget end `(0, 1)` to
-`(1, 0)` — the same ring corners the analytic quadrant pins. From there the
+`(1, 0)` — the same ring corners the analytic quadrant pins. This swap fixes the
+chain *endpoints*; for an **asymmetric** custom curve it does **not** by itself
+fix which physical boundvert the interior leans toward — that handedness is the
+subject of step (6), and it can re-route the chain into the cell mirrored. From there the
 chain `(u_k, v_k)` feeds §8.2.2.1's `cell_to_3d` and the projection with no
 further work: **the custom path and the analytic path are identical downstream
 of the chain.** The chain values are also exactly the `(x_i, y_i)` the fullness
@@ -15948,6 +15968,143 @@ the **post-swap cell frame**, so its `(x_i, y_i)` are these `(u_k, v_k)` (start
 frames must not read F1's `(x_i, y_i)` as widget coordinates. The terminal
 effects of §8.3.0.1 / §8.3.0.2 key on the *type* being `CUSTOM`, never on the
 chain values.
+
+**(6) The handedness rule — which physical boundvert each chain end ties to
+(asymmetric profiles only).** Step (5)'s swap fixes the chain's two *endpoints*
+to the two ring corners — chain index `0` (widget start `(1, 0)`) to cell
+`(0, 1) = start = B_k`, chain index `N` (widget end `(0, 1)`) to cell
+`(1, 0) = end = B_(k+1)`, exactly the corners §8.2.2.1 pins. That is the *whole*
+story for an analytic superellipse, because the superellipse quadrant is
+**symmetric across the cell diagonal `u = v`**: feeding its chain forward or
+feeding it reflected-and-reversed lands the *same* set of 3-D samples, so the
+analytic path never has to decide *which* physical corner an asymmetric bulge
+leans toward. A custom curve — e.g. the control net `(1, 0) → (0.5, 0.25) →
+(0, 1)` — is **not** diagonal-symmetric, so that decision becomes observable and
+must match, or the whole interior mirrors: every rim mid-vert lands at chord
+fraction `f` along `B_k → B_(k+1)` where the correct answer is `1 − f` (the
+classic symptom is `0.375` vs `0.625`, with the welded apex shifting in step).
+
+The decision is a single bit, `reverse`, taken per beveled edge per end-vertex
+(so a profile can never flip against itself mid-chain):
+
+- **`reverse = false` (forward).** Chain sample `k` feeds cell coordinates
+  `(u_k, v_k) = (y_k, x_k)` — the step-(5) swap exactly as written. The profile's
+  own shape-start (its first control point, widget `(1, 0)`, chain index `0`)
+  ties to `B_k`.
+- **`reverse = true` (mirrored).** Chain sample `k` feeds
+  `(u_k, v_k) = (x_(N−k), y_(N−k))` — the *same* chain read from the far end with
+  the axis swap **dropped**. This reflects every interior sample across the cell
+  diagonal `u = v` and reverses the index order, so the profile's shape-start now
+  ties to `B_(k+1)` instead. The two endpoints are unaffected (they are pinned to
+  `start` / `end` directly by the `k = 0` / `k = N` special cases).
+
+**How `reverse` is fixed — the consistent-orientation pass.** `reverse` is
+`!is_start_side(B_k)`, where `is_start_side` is a mark carried by the
+profile-**owning** boundvert `B_k` (the sector's ring `start` corner, the
+boundvert whose beveled edge this sector rounds — §8.2.2.1). The mark is laid
+down by a single pass whose whole job is to give every profile in one *connected
+run of beveled edges* one **consistent physical handedness**, so that two
+cross-sections meeting along a shared edge present the *same* physical flank as
+their `start` rather than mirroring against each other. The pass runs **only**
+for `profile_type = CUSTOM`; the analytic path skips it entirely.
+
+The load-bearing correction — and the thing an implementer must internalise — is:
+
+> **A sector's handedness is a property of the beveled-edge *network*, not of
+> that sector's own two flanking corners.** It is fixed by *where the sector sits
+> in the orientation walk*. Only a **single seed bit per connected component** is
+> settled by anything geometric; every other sector inherits its sense from the
+> **parity of walk steps** between it and that seed.
+
+- **Seed — one bit for the whole component (the only surviving use of a world
+  axis).** The walk is anchored at one chosen beveled edge of the connected run,
+  at one chosen end-vertex of that edge. There, and *only* there, a geometric
+  tie-break picks which of that edge-end's two flanking boundverts is the start
+  side: the one **lower in `z`** (mesh-space vertical), ties resolving one fixed
+  way. This settles a **single bit** — the absolute handedness of the entire
+  component. The choice of axis is deliberately arbitrary (any fixed rule would
+  serve); its sole purpose is to make the component's overall handedness
+  reproducible. It is applied at **exactly one edge-end in the component** and
+  **nowhere else does a boundvert's `z` enter the decision.** In particular it is
+  *not* re-evaluated per sector: the `z` of a given sector's own flanking
+  boundverts carries **no** information about that sector's handedness unless that
+  sector happens to *be* the seed edge-end itself.
+- **Propagation — the parity walk fixes every other sector.** From the seed the
+  pass walks the connected beveled-edge network outward in both directions, by two
+  kinds of step:
+  - **hop to the far end of the same beveled edge** — the sector on the *other*
+    end-vertex of the current beveled edge; and
+  - **step across a beveled vertex** to the beveled edge whose line most nearly
+    *continues* the current edge's line — accepted only when one candidate wins
+    the "most collinear" contest by a clear angular margin (roughly ten degrees);
+    otherwise that arm of the walk stops. (At a valence-1 terminal end there is
+    nothing to continue to; at a vertex with exactly one other beveled edge that
+    edge is taken unconditionally.)
+
+  **Every step flips the start-side sense.** The flip is exactly what keeps the
+  *same physical flank* of the running cross-section as its `start` all along the
+  run: crossing into a sector whose local ring `start`/`end` are labelled the
+  opposite way round, the mark must invert to compensate. So a sector's
+  `is_start_side` equals `seed_bit XOR (parity of the step-count from the seed to
+  that sector)`. Arms that cannot continue unambiguously stop; any beveled edges
+  left unreached are re-seeded as fresh components by the same rule.
+
+**Why the discarded world-`z` characterization was wrong (and how the true rule
+reduces on the cap).** An earlier revision of this section claimed the seed rule
+*was* the entire answer for an isolated beveled edge, and that a valence-3
+terminal cap was "precisely this case" — so a sector's handedness could be read
+off by comparing its own two flanking boundverts' `z` (`reverse = (B_k.z ≥
+B_(k+1).z)`). **That is wrong and is retracted.** Two reasons it fails:
+
+- A valence-3 cap is **not** an isolated edge. Its three cap sectors belong to
+  **three different beveled edges**, and each reaches the cap through a *different*
+  step-count from the component seed — so their senses are set by walk parity,
+  which a per-sector `z` compare cannot see.
+- Even a genuinely lone beveled edge has **two** sectors (one at each end-vertex)
+  whose senses are *opposite*, because the single hop between them flips the
+  parity. The far sector's `z` (a different pair of boundverts entirely) never
+  governs it.
+
+On the worked cap — corner `(1,-1,-1)` with boundverts `4 (0.75,-1,-1)`,
+`8 (1,-1,-0.75)`, `11 (1,-0.75,-1)` and cap sectors `(4,8)`, `(4,11)`, `(8,11)`
+at `segments = 2` — comparing flanking-boundvert `z` lands the *correct* sense on
+the two sectors incident to boundvert `4`, but for different and equally
+uninformative reasons: on `(4,8)` boundverts `4` and `8` have `z = -1` and
+`z = -0.75`, so there is a genuine `z` ordering that coincides with the walk
+parity, while on `(4,11)` both boundverts sit at `z = -1`, so the compare is a
+flat **tie** that gets resolved one fixed way — and that fixed way happens to
+match the walk parity too. Neither sector's correctness comes from `z` carrying
+real information. The compare is then **anti-correlated** on `(8,11)`, the sector
+on the `x = 1` face: its boundverts' heights `(−0.75, −1)` run *opposite* to the
+walk's traversal, so the `z` compare picks the wrong start side and the whole
+interior mirrors — BMesh's rim mid `(1,-0.875,-0.8125)` becomes the flipped
+`(1,-0.8125,-0.875)`. Running the parity walk instead lands all three sectors
+correctly, `(8,11)` included.
+
+**What to seed from, and what to stop using.** Reconstruct `is_start_side` from
+quantities loopmesh already owns, in this order of authority:
+
+1. **Ring / network adjacency — authoritative for per-sector handedness.** The
+   ordered boundvert ring at each cap names, for every beveled edge, its `start`
+   corner `B_k` and `end` corner `B_(k+1) = B_k.next` (§8.2.2.1); the
+   beveled-edge adjacency (each beveled edge's two end beveled vertices, and the
+   disk order of beveled edges around each beveled vertex, used to find the
+   most-collinear continuation) lets you run the two-move walk and accumulate the
+   flip parity. A
+   sector's handedness is `seed_bit XOR walk_parity`. **Stop comparing a sector's
+   own flanking boundverts' `z` — that is the retracted rule.**
+2. **The single seed bit — one per connected component.** Break the one arbitrary
+   per-component tie with the lower-`z` boundvert at the chosen seed edge-end. This
+   is the *only* place a world axis survives, and it fixes one bit for the whole
+   component, not per sector. For bit-exact parity the seed edge and the end at
+   which the tie is taken must be picked in the same deterministic order the walk
+   uses (the *relative* handedness among a component's sectors is intrinsic and
+   independent of that choice, but the component's *absolute* sense — observable
+   as a mirror of an asymmetric profile — is not).
+
+**Read `reverse` as an input to step (5), not a post-hoc fix:** run the walk
+first, settle each owner boundvert's `is_start_side`, then feed each chain into
+its cell forward or mirrored per the two `reverse` bullets above.
 
 #### 8.6.4 The spacing rule: even arc-length along the cross-section
 
