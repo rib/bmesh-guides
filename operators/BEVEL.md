@@ -14787,11 +14787,19 @@ or an arc never gets a sharp evaluation):
 
 1. **Patch start** (§8.9.2.1) — `B_i` opens a patch. Seeds **two** centrelines in one
    step, each the plain midpoint of its sector's two boundverts:
-   `C_i = mid(B_i, B_{i+1})` and `C_{i+1} = mid(B_{i+1}, B_{i+2})`. The pass then
-   resumes at `B_{i+3}`; `C_{i+2}` is left unseeded for pass 2.
+   `C_i = mid(B_i, B_{i+1})` and `C_{i+1} = mid(B_{i+1}, B_{i+2})`. It also **consumes**
+   `B_{i+1}` and `B_{i+2}` (the two boundverts the patch swallowed), so they get no
+   sharp evaluation, and the pass resumes at `B_{i+3}`. It does **not** reserve
+   `C_{i+2}`, the sector *trailing* the patch: that centreline stays open to a pass-1
+   proposal from the still-live `B_{i+3}` under the usual closer-to-`v` arbitration,
+   and falls to pass 2 only if nothing proposes for it.
 2. **Arc start** (§8.9.2) — `B_i` opens an outer-miter arc running to `B_{i+1}`. Seeds
-   **one** centreline: `C_i = ` the arc's profile *middle* control point. The pass
-   resumes at `B_{i+2}`; `C_{i+1}` is left unseeded for pass 2.
+   **one** centreline: `C_i = ` the arc's profile *middle* control point. It also
+   **consumes** only `B_{i+1}` (the arc partner it swallowed), so that boundvert gets
+   no sharp evaluation, and the pass resumes at `B_{i+2}`. It does **not** reserve
+   `C_{i+1}`, the sector *trailing* the arc: that centreline stays open to a pass-1
+   proposal from the still-live `B_{i+2}` under the usual closer-to-`v` arbitration,
+   and falls to pass 2 only if nothing proposes for it.
 3. **Sharp boundvert** — the angle at `v` between `edge_in(i)` and `edge_out(i)` is
    convex. Proposes a candidate for **both** adjacent centrelines, one per bounding
    edge, and this is the case the name "parallel offset" is about:
@@ -14949,9 +14957,13 @@ arc-start predicate pinned, pass 2's first two branches resolve:
 
 - **`B_{i-1}` alone is an arc start** — the sector *immediately after* the arc, whose
   predecessor boundvert is the arc start `B_1` (so its own earlier boundvert is the
-  arc end `B_3`). This **fires** and seeds `C_i` from the *earlier* boundvert, exactly
-  as the branch is written. It is reachable at any single-junction arc — it is how the
-  sector trailing an arc gets its centreline.
+  arc end `B_3`). This fires **only when that sector received no pass-1 proposal** —
+  that is, when the sector's *later* boundvert is non-sharp (straight or reflex) and so
+  proposed nothing. When that later boundvert **is** sharp, pass 1 has already seeded
+  the centreline from its parallel-offset proposal under the closer-to-`v` arbitration,
+  and this pass-2 branch is skipped (pass 2 only ever fires where nothing was set). When
+  it does fire, it seeds `C_i` from the *earlier* boundvert (the arc end), exactly as
+  the branch is written.
 - **`B_{i-1}` and `B_{i+1}` are BOTH arc starts** — a sector flanked by two arcs. This
   requires **two** arc starts on one ring, which §8.9.1 forbids (at most one reflex
   sector per junction, hence at most one arc start). So on a single beveled junction
@@ -14960,9 +14972,11 @@ arc-start predicate pinned, pass 2's first two branches resolve:
 
 > **What is now buildable.** With the classification and the arc middle control point
 > pinned, the (f.5) parallel-offset square grid is buildable end-to-end for a ring
-> carrying **one** arc start (case 2 plus the reachable pass-2 branch) or **one** patch
-> start (case 1), in addition to the arc-free / patch-free ring already covered by the
-> scope note above. The only path left unexercised is the two-arc pass-2 branch, which
+> carrying **one** arc start (case 2, its trailing sector seeded by a pass-1 proposal
+> or — when that sector's later boundvert is non-sharp — the pass-2 arc branch) or
+> **one** patch start (case 1), in addition to the arc-free / patch-free ring
+> already covered by the scope note above. The only path left unexercised is the
+> two-arc pass-2 branch, which
 > no single junction reaches.
 
 **(f.6) The pipe.** A *pipe* junction is one where the bevel runs **straight
