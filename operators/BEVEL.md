@@ -9575,9 +9575,13 @@ points — two of them already placed by [P], one derived:
   > profile** additionally needs to know which physical boundvert its shape-start
   > leans toward; that handedness bit is not fixed here, and it is **not** a local
   > property of this corner's two boundverts (in particular **not** their world
-  > `z`). It is decided by the network-wide consistent-orientation walk of
-  > §8.6.3.1(6) — one seed bit per connected beveled-edge component, then a
-  > sense-flip per walk step — which may feed the chain in mirrored (`u =
+  > `z`). §8.6.3.1(6) settles it, and it splits on *what is being beveled*: a
+  > profile carried across a beveled **edge** gets its sense from the network-wide
+  > consistent-orientation walk (one seed bit per connected beveled-edge
+  > component, then a sense-flip per walk step); a **vertex-bevel** cap sector,
+  > which crosses no beveled edge, takes one uniform handedness shared by the whole
+  > cap (a single winding-dependent bit, whose value follows the implementation's
+  > own ring-feed order — §8.6.3.1(6)). Either way the chain may be fed in mirrored (`u =
   > v`-reflected, index-reversed) order without moving these endpoints.
 - **`mid`** (the *bulge control point*) — the cell's `(1, 1)` corner, the point
   the arc bulges out toward. This is the missing piece: two ring endpoints alone
@@ -15984,8 +15988,9 @@ must match, or the whole interior mirrors: every rim mid-vert lands at chord
 fraction `f` along `B_k → B_(k+1)` where the correct answer is `1 − f` (the
 classic symptom is `0.375` vs `0.625`, with the welded apex shifting in step).
 
-The decision is a single bit, `reverse`, taken per beveled edge per end-vertex
-(so a profile can never flip against itself mid-chain):
+The decision is a single bit, `reverse`, taken once per sector — per
+profile-owning boundvert `B_k` (so a profile can never flip against itself
+mid-chain):
 
 - **`reverse = false` (forward).** Chain sample `k` feeds cell coordinates
   `(u_k, v_k) = (y_k, x_k)` — the step-(5) swap exactly as written. The profile's
@@ -15998,37 +16003,43 @@ The decision is a single bit, `reverse`, taken per beveled edge per end-vertex
   ties to `B_(k+1)` instead. The two endpoints are unaffected (they are pinned to
   `start` / `end` directly by the `k = 0` / `k = N` special cases).
 
-**How `reverse` is fixed — the consistent-orientation pass.** `reverse` is
-`!is_start_side(B_k)`, where `is_start_side` is a mark carried by the
-profile-**owning** boundvert `B_k` (the sector's ring `start` corner, the
-boundvert whose beveled edge this sector rounds — §8.2.2.1). The mark is laid
-down by a single pass whose whole job is to give every profile in one *connected
-run of beveled edges* one **consistent physical handedness**, so that two
-cross-sections meeting along a shared edge present the *same* physical flank as
-their `start` rather than mirroring against each other. The pass runs **only**
-for `profile_type = CUSTOM`; the analytic path skips it entirely.
+**How `reverse` is fixed — and why it splits on *what is being beveled*.**
+`reverse` is `!is_start_side(B_k)`, where `is_start_side` is a mark carried by
+the profile-**owning** boundvert `B_k` (the sector's ring `start` corner,
+§8.2.2.1). How that mark is settled depends on whether a beveled **edge** carries
+the profile between two junctions, or the profile is a cap sector of a **vertex**
+bevel. These are two genuinely different regimes, and conflating them is the
+error every prior revision of this section made. The whole pass runs **only** for
+`profile_type = CUSTOM`; the analytic path skips it entirely.
 
-The load-bearing correction — and the thing an implementer must internalise — is:
+> **The load-bearing split.** A profile carried across a beveled **edge** gets its
+> handedness from a *network-wide* consistent-orientation walk (one seed bit per
+> connected run of beveled edges, then a sense-flip per step). A profile that is a
+> **vertex-bevel** cap sector gets **one uniform handedness shared by the whole
+> cap** — there is no beveled edge to walk, so there is no walk, no seed, and no
+> per-sector geometry. Both regimes reduce to a *single* `is_start_side` per
+> sector; they differ only in how that bit is produced.
 
-> **A sector's handedness is a property of the beveled-edge *network*, not of
-> that sector's own two flanking corners.** It is fixed by *where the sector sits
-> in the orientation walk*. Only a **single seed bit per connected component** is
-> settled by anything geometric; every other sector inherits its sense from the
-> **parity of walk steps** between it and that seed.
+**Regime A — edge bevels: the consistent-orientation walk.** When a beveled edge
+carries the profile (an *edge* bevel: `affect = Edges`), the mark is laid down by
+a single pass whose whole job is to give every profile in one *connected run of
+beveled edges* one **consistent physical handedness**, so that two cross-sections
+meeting along a shared edge present the *same* physical flank as their `start`
+rather than mirroring. A sector's handedness is then a property of the
+beveled-edge **network**, not of that sector's own two flanking corners: it is
+fixed by *where the sector sits in the walk*.
 
-- **Seed — one bit for the whole component (the only surviving use of a world
-  axis).** The walk is anchored at one chosen beveled edge of the connected run,
-  at one chosen end-vertex of that edge. There, and *only* there, a geometric
-  tie-break picks which of that edge-end's two flanking boundverts is the start
-  side: the one **lower in `z`** (mesh-space vertical), ties resolving one fixed
-  way. This settles a **single bit** — the absolute handedness of the entire
-  component. The choice of axis is deliberately arbitrary (any fixed rule would
-  serve); its sole purpose is to make the component's overall handedness
-  reproducible. It is applied at **exactly one edge-end in the component** and
-  **nowhere else does a boundvert's `z` enter the decision.** In particular it is
-  *not* re-evaluated per sector: the `z` of a given sector's own flanking
-  boundverts carries **no** information about that sector's handedness unless that
-  sector happens to *be* the seed edge-end itself.
+- **Seed — one bit for the whole component (the only use of a world axis).** The
+  walk is anchored at one chosen beveled edge of the connected run, at one chosen
+  end-vertex of that edge. There, and *only* there, a geometric tie-break picks
+  which of that edge-end's two flanking boundverts is the start side: the one
+  **lower in `z`** (mesh-space vertical), ties resolving one fixed way. This
+  settles a **single bit** — the absolute handedness of the entire component. The
+  choice of axis is deliberately arbitrary (any fixed rule would serve); its sole
+  purpose is to make the component's overall handedness reproducible. It is
+  applied at **exactly one edge-end in the component** and **nowhere else does a
+  boundvert's `z` enter the decision.** In particular it is *not* re-evaluated per
+  sector.
 - **Propagation — the parity walk fixes every other sector.** From the seed the
   pass walks the connected beveled-edge network outward in both directions, by two
   kinds of step:
@@ -16049,62 +16060,138 @@ The load-bearing correction — and the thing an implementer must internalise �
   that sector)`. Arms that cannot continue unambiguously stop; any beveled edges
   left unreached are re-seeded as fresh components by the same rule.
 
-**Why the discarded world-`z` characterization was wrong (and how the true rule
-reduces on the cap).** An earlier revision of this section claimed the seed rule
-*was* the entire answer for an isolated beveled edge, and that a valence-3
-terminal cap was "precisely this case" — so a sector's handedness could be read
-off by comparing its own two flanking boundverts' `z` (`reverse = (B_k.z ≥
-B_(k+1).z)`). **That is wrong and is retracted.** Two reasons it fails:
+**Regime B — vertex bevels: one uniform handedness, no walk.** When the beveled
+element is a *vertex* (`affect = Vertices`), **no beveled edge carries any profile
+at all.** Each boundvert is an offset point sitting *on* one of the vertex's
+original edges, and each cap sector's profile rounds the **face-corner** between
+two consecutive offset points — its cell's bulge `mid` comes from §8.2.2.1's
+tier-1 / tier-2 rescue (the original vertex, or the meet of the two flanking
+offset lines), *never* from a beveled edge's own line. There is therefore nothing
+for the Regime-A walk to hop along or step across: it never runs, and every
+profile keeps its **default** orientation.
 
-- A valence-3 cap is **not** an isolated edge. Its three cap sectors belong to
-  **three different beveled edges**, and each reaches the cap through a *different*
-  step-count from the component seed — so their senses are set by walk parity,
-  which a per-sector `z` compare cannot see.
-- Even a genuinely lone beveled edge has **two** sectors (one at each end-vertex)
-  whose senses are *opposite*, because the single hop between them flips the
-  parity. The far sector's `z` (a different pair of boundverts entirely) never
-  governs it.
+That default is **one constant handedness shared by every sector of the cap**:
 
-On the worked cap — corner `(1,-1,-1)` with boundverts `4 (0.75,-1,-1)`,
-`8 (1,-1,-0.75)`, `11 (1,-0.75,-1)` and cap sectors `(4,8)`, `(4,11)`, `(8,11)`
-at `segments = 2` — comparing flanking-boundvert `z` lands the *correct* sense on
-the two sectors incident to boundvert `4`, but for different and equally
-uninformative reasons: on `(4,8)` boundverts `4` and `8` have `z = -1` and
-`z = -0.75`, so there is a genuine `z` ordering that coincides with the walk
-parity, while on `(4,11)` both boundverts sit at `z = -1`, so the compare is a
-flat **tie** that gets resolved one fixed way — and that fixed way happens to
-match the walk parity too. Neither sector's correctness comes from `z` carrying
-real information. The compare is then **anti-correlated** on `(8,11)`, the sector
-on the `x = 1` face: its boundverts' heights `(−0.75, −1)` run *opposite* to the
-walk's traversal, so the `z` compare picks the wrong start side and the whole
-interior mirrors — BMesh's rim mid `(1,-0.875,-0.8125)` becomes the flipped
-`(1,-0.8125,-0.875)`. Running the parity walk instead lands all three sectors
-correctly, `(8,11)` included.
+> **Vertex-bevel rule.** Every cap sector of a vertex bevel shares **one uniform
+> handedness** — a single `is_start_side` bit applied identically to every sector,
+> so a cap can never flip against itself sector-to-sector. There is **no** world
+> `z`, **no** seed, and **no** per-sector decision of any kind. What is normative
+> here is only that the bit is **uniform across the cap**. The *value* of that
+> uniform bit is **not** universal: it is fixed by the rotational sense in which
+> the implementation actually feeds each sector's `start`/`end` pair into the cell
+> (see "Which uniform value" below), and only that implementation's A/B test can
+> pin the concrete value.
 
-**What to seed from, and what to stop using.** Reconstruct `is_start_side` from
-quantities loopmesh already owns, in this order of authority:
+The per-sector differences you *see* in a vertex-bevel cap's output come entirely
+from each sector's own **cell frame** — which physical corners are its `start` /
+`end` and where its bulge `mid` sits — not from any per-sector orientation bit.
+Feeding the *same* uniform bit through three differently-oriented cells already
+produces three different rim positions; re-deciding `reverse` per sector on top of
+that is double-counting, and it is what corrupts the cap.
 
-1. **Ring / network adjacency — authoritative for per-sector handedness.** The
-   ordered boundvert ring at each cap names, for every beveled edge, its `start`
-   corner `B_k` and `end` corner `B_(k+1) = B_k.next` (§8.2.2.1); the
-   beveled-edge adjacency (each beveled edge's two end beveled vertices, and the
-   disk order of beveled edges around each beveled vertex, used to find the
-   most-collinear continuation) lets you run the two-move walk and accumulate the
-   flip parity. A
-   sector's handedness is `seed_bit XOR walk_parity`. **Stop comparing a sector's
-   own flanking boundverts' `z` — that is the retracted rule.**
-2. **The single seed bit — one per connected component.** Break the one arbitrary
-   per-component tie with the lower-`z` boundvert at the chosen seed edge-end. This
-   is the *only* place a world axis survives, and it fixes one bit for the whole
-   component, not per sector. For bit-exact parity the seed edge and the end at
-   which the tie is taken must be picked in the same deterministic order the walk
-   uses (the *relative* handedness among a component's sectors is intrinsic and
-   independent of that choice, but the component's *absolute* sense — observable
-   as a mirror of an asymmetric profile — is not).
+> **Which uniform value — and why it is not universal.** The uniform bit resolves
+> to one of the two `reverse` values by the same rule that governs every cell in
+> this document: `reverse` measures whether the implementation feeds a sector's
+> `start`/`end` pair into the cell in the **same** rotational order this document's
+> canonical convention assumes (step (5)'s forward swap, `reverse = false` ⇒
+> shape-start on `B_k`) or in the **index-reversed mirror** of it. An
+> implementation whose per-sector feed matches the canonical order reproduces the
+> worked table below directly with the canonical value; an implementation whose
+> feed is the mirror of the canonical order requires the **complementary** value to
+> land the *same* rim positions. Neither value is "the" vertex-bevel constant — the
+> correct one is a property of the implementation's own ring construction, not of
+> this document, and only its A/B test can pin it. The two are genuinely
+> complementary: choosing the wrong one lands every cap sector on the mirrored
+> chord fraction (`0.625` instead of `0.375`), the classic mirror symptom. This
+> guide therefore fixes the *shape* of the rule (uniform bit, mirror-complementary
+> pair) and computes the worked table under one stated winding; it deliberately
+> does **not** assert which of the two values any particular implementation needs.
 
-**Read `reverse` as an input to step (5), not a post-hoc fix:** run the walk
-first, settle each owner boundvert's `is_start_side`, then feed each chain into
-its cell forward or mirrored per the two `reverse` bullets above.
+**The retracted rules, and the worked cap.** Two earlier characterisations are
+**retracted**:
+
+- The **world-`z` per-sector compare** (`reverse = (B_k.z ≥ B_(k+1).z)`), read off
+  a sector's own two flanking boundverts. Wrong: a sector's own `z` carries no
+  information about its handedness.
+- The claim that the **Regime-A walk "lands all three cap sectors"** of a
+  valence-3 vertex-bevel cap. Also wrong: that cap runs **no** walk (Regime B). It
+  is not "an isolated beveled edge", nor three beveled edges reached at different
+  step-counts — it has **no beveled edges** at all. The walk's machinery simply
+  does not apply to it.
+
+The worked example is a **vertex** bevel: corner `(1,-1,-1)`, `offset = 0.25`,
+`segments = 2`, boundverts `4 (0.75,-1,-1)` (on the `−x` edge), `8 (1,-1,-0.75)`
+(`+z` edge), `11 (1,-0.75,-1)` (`+y` edge), ring order `4 → 8 → 11`, three cap
+sectors `(4,8)` across the `y = −1` face, `(8,11)` across `x = 1`, `(11,4)` across
+`z = −1`. The table below is computed **under this document's canonical winding**:
+each sector's `start`/`end` pair is fed **forward**, in the ring order shown,
+exactly as step (5)'s swap writes it — which in this document's cell convention is
+the `reverse = false` reading. (An implementation whose actual per-sector feed is
+the index-reversed mirror of this order reproduces the *same* rim positions with
+the complementary bit; see "Which uniform value" above. Which of the two a given
+implementation needs is settled by its own ring construction and pinned by its A/B
+test, not by this fixture.) Applying the uniform vertex-bevel rule to **all three**
+sectors, each sector's single interior sample takes cell coordinate
+`(u, v) = (0.25, 0.5)` (the profile control point `(0.5, 0.25)` under the plain
+`(u, v) = (y, x)` swap), which through each sector's own cell map gives:
+
+| Sector | Face | `start → end` | Rim mid (canonical winding) |
+|---|---|---|---|
+| `(4,8)`  | `y = −1` | `4 → 8`  | `(0.8125, −1, −0.875)` |
+| `(8,11)` | `x = 1`  | `8 → 11` | `(1, −0.875, −0.8125)` |
+| `(11,4)` | `z = −1` | `11 → 4` | `(0.875, −0.8125, −1)` |
+
+These three positions are a **single orbit of the corner's three-fold rotational
+symmetry** — the rotation that cycles the three edges `−x → +y → +z` and maps the
+corner to itself. It sends `(0.8125, −1, −0.875) → (0.875, −0.8125, −1) →
+(1, −0.875, −0.8125)` and back. A vertex bevel of this corner genuinely *is*
+three-fold symmetric (nothing in the construction breaks it — the default
+handedness is identical for every sector), so the three rim mids **must** form
+this orbit. Any rule that assigns *different* `reverse` bits to different sectors
+necessarily breaks the symmetry and lands at least one sector on the *mirrored*
+chord fraction (`0.625` from `start` instead of `0.375`).
+
+That is exactly how the retracted world-`z` compare fails. It reads `false` on
+`(4,8)` (`−1 ≥ −0.75` is false — correct by luck), but `true` on `(8,11)`
+(`−0.75 ≥ −1`) and `true` on `(11,4)` (`−1 ≥ −1`, the flat tie) — mirroring
+**two** of the three sectors: `(8,11)`'s rim mid becomes the flipped
+`(1, −0.8125, −0.875)` (the divergence from BMesh's `(1, −0.875, −0.8125)` that
+first exposed the bug) and `(11,4)`'s becomes `(0.8125, −0.875, −1)`. Only `(4,8)`
+survives. Earlier writeups caught only the `(8,11)` divergence because that sector
+had a concrete reference value; the `(11,4)` mirror hides behind an **isoceles**
+cell (its two legs `C→4` and `C→11` are both length `0.25`) and a **flat `z`
+tie**, so it looks "resolved correctly" while being just as mirrored. The lesson
+— and the reason two prior attempts failed here — is that a rule read off one
+sector of a symmetric cap **over-generalises**: the cap is one symmetric object
+and must be oriented uniformly, not sector-by-sector.
+
+**Validated vs. extrapolated.** The **uniform-handedness** vertex-bevel rule — one
+bit shared by the whole cap, no walk, no per-sector decision — is *validated*
+directly against BMesh on the orthogonal valence-3 cube corner above (all three rim
+positions, tabulated under the canonical winding). It *extrapolates* to
+vertex-bevel caps of other valences and edge geometries on the single ground that
+holds independently of this fixture: the uniform handedness is applied identically
+to every sector — there is no per-boundvert quantity that could make it vary, so
+whatever value an implementation's ring feed fixes for one sector is the value for
+all of them. What does **not** extrapolate — and must not be asserted as fact — is
+the concrete *value* of that bit for any particular implementation: it depends on
+that implementation's own ring-feed order (whether it matches the canonical winding
+or mirrors it) and is pinned by its A/B test, not by this fixture. The rule is
+**not** extrapolated to any *edge*-bevel cap: an edge bevel of three edges meeting
+at a
+vertex is Regime A (the walk runs, and its seed-plus-parity output is genuinely
+non-uniform), a different construction that this section's Regime-A branch covers
+and that the worked vertex-bevel cap must not be read as an instance of.
+
+**Read `reverse` as an input to step (5), not a post-hoc fix.** Decide the regime
+first (is a beveled *edge* carrying this profile?). In Regime A, run the walk and
+settle each owner boundvert's `is_start_side` from `seed_bit XOR walk_parity`. In
+Regime B, apply the **one uniform bit** to every sector outright — the *same* value
+for all of them, fixed by the implementation's ring-feed order per "Which uniform
+value" above and pinned by its A/B test, never re-decided per sector. Then feed
+each chain into its cell forward or mirrored per the two `reverse` bullets above.
+**Stop comparing a sector's own flanking boundverts' `z` — that is the retracted
+rule, and it is wrong in *both* regimes.**
 
 #### 8.6.4 The spacing rule: even arc-length along the cross-section
 
