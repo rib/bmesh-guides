@@ -9577,12 +9577,18 @@ points — two of them already placed by [P], one derived:
   > property of this corner's two boundverts (in particular **not** their world
   > `z`). §8.6.3.1(6) settles it, and it splits on *what is being beveled*: a
   > profile carried across a beveled **edge** gets its sense from the network-wide
-  > consistent-orientation walk (one seed bit per connected beveled-edge
-  > component, then a sense-flip per walk step); a **vertex-bevel** cap sector,
-  > which crosses no beveled edge, takes one uniform handedness shared by the whole
-  > cap (a single winding-dependent bit, whose value follows the implementation's
-  > own ring-feed order — §8.6.3.1(6)). Either way the chain may be fed in mirrored (`u =
-  > v`-reflected, index-reversed) order without moving these endpoints.
+  > consistent-orientation walk — the beveled edges decompose into
+  > consistent-orientation *runs*, each run's absolute handedness is settled by a
+  > single deterministic `z` tie-break at its seed sector, and every sector's
+  > orientation *relative* to that is derivable as the parity of its walk-distance
+  > (so two edges continuing through a junction share a run and are consistently
+  > oriented, while branches diverging at the junction are separate runs with
+  > independent seed bits — §8.6.3.1(6) A.1–A.4); a **vertex-bevel**
+  > cap sector, which crosses no beveled edge, takes one uniform handedness shared
+  > by the whole cap (a single winding-dependent bit, whose value follows the
+  > implementation's own ring-feed order — §8.6.3.1(6)). Either way the chain may be
+  > fed in mirrored (`u = v`-reflected, index-reversed) order without moving these
+  > endpoints.
 - **`mid`** (the *bulge control point*) — the cell's `(1, 1)` corner, the point
   the arc bulges out toward. This is the missing piece: two ring endpoints alone
   do **not** fix a quarter-circle center, and `mid` is what supplies the third
@@ -11409,6 +11415,16 @@ edges adjacent in the disk, and a valence-4 vertex with two beveled edges
 > and there are no interior verts to place. The closing **attribute note**, on the
 > other hand, governs the single-segment weld exactly as it governs the
 > multi-segment one — see its own scope box.
+
+> **Custom-profile orientation at a weld (`profile_type = CUSTOM`, asymmetric
+> curve).** The weld does **not** introduce a handedness decision of its own. A
+> `s == 2` weld *is* a valence-2 cross-vertex continuation of the consistent-
+> orientation walk (§8.6.3.1(6) A.1), so its two welded arcs are in the **same**
+> run and are consistently oriented by the walk's parity (A.3): the two halves of
+> the welded chain present the *same* physical flank as their shape-start, with no
+> mirror at the join. Each half's `reverse` bit is just its owner boundvert's, read
+> straight from the walk; the weld concatenates the two arcs unchanged (A.5). A
+> symmetric (superellipse) profile is mirror-invariant and needs none of this.
 
 > **The single exception is a miter.** The dispatch keys on the *ring count*,
 > and an **inner miter** (`miter_inner != SHARP`, §8.9) inserts extra boundverts
@@ -14984,9 +15000,10 @@ proposed in pass 1, case 3 — see case 4.)
 >   reflex sectors occur routinely in such a ring and are fully covered.
 > - **A ring carrying an arc or a patch** is **also** buildable now: the arc/patch
 >   classification and the arc's middle control point are resolved below, so cases 1
->   and 2 and pass 2's reachable arc branch all have their inputs. The one remaining
->   dead path is pass 2's two-arc branch, which no single junction can reach (at most
->   one reflex sector per junction, §8.9.1).
+>   and 2 and pass 2's reachable arc branch all have their inputs. Pass 2's two-arc
+>   branch needs two arc starts flanking one sector, which the outer miter alone
+>   cannot supply (§8.9.1) but two adjacent firing **inner** miters can — a narrow
+>   trigger, not a dead path (see the classification below).
 >
 > (Note that "straight sector" is a specific angle classification — the sector whose
 > two bounding edges are collinear through `v` — not a synonym for "unmitered".)
@@ -15002,10 +15019,13 @@ need. This closes the last gap in the square parallel-offset grid: a ring carryi
 an arc or a patch is now buildable, not only the arc-free / patch-free ring of the
 scope note above.
 
-**Classification — at most one such boundvert per ring.** A boundvert is an
-arc/patch start exactly when it is the reflex sector's leading meet-point boundvert
-`B_1` (§8.9.2) *and* the outer miter fires there. Three conditions gate it, all
-already stated in §8.9:
+**Classification — a boundvert is tagged exactly where a miter fires.** There are
+**two** tagging paths, not one, and only the first is limited to a single boundvert
+per ring. Both are already stated in §8.9; what is new here is that *either* of them
+supplies cases 1 and 2 with their input.
+
+**Path 1 — the outer miter (at most one per ring).** The reflex sector's leading
+meet-point boundvert `B_1` (§8.9.2) is tagged when three conditions hold:
 
 1. the junction has `s ≥ 3` beveled edges — fewer forces `SHARP` regardless of the
    parameter (§8.9.2);
@@ -15024,11 +15044,36 @@ When all three hold, that reflex sector's `B_1` is tagged:
   `B_3`, so the ring reads `… B_1 B_3 …`, and `B_i = B_1`, `B_{i+1} = B_3` in case
   2's indexing.
 
-Because a junction has **at most one reflex sector** (§8.9.1), a ring carries **at
-most one** arc-or-patch start; every other boundvert falls to case 3 (sharp) or case
-4. This is what actually closes the classification: the input the pass reads is not a
-per-boundvert angle computation but a single *"is this the fired reflex `B_1`?"* test,
-answered once for the whole ring.
+Because a junction has **at most one reflex sector** (§8.9.1), path 1 tags **at most
+one** boundvert per ring.
+
+**Path 2 — the inner miter (any number per ring).** This is the path an earlier
+revision of this subsection missed, and it is the reason the pass-2 two-arc branch is
+not dead code. When `miter_inner ≠ SHARP`, the leading boundvert of **every
+non-reflex ("inner") corner** of the ring — non-reflex, and not *straight*, in
+§8.9.1's own three-way classification, since a straight sector fires no miter at all
+— is tagged an **arc start**, and the miter inserts that corner's single partner
+boundvert after it, exactly as the `ARC` case of path 1 does. Two differences from
+path 1 matter here:
+
+- **No `s ≥ 3` gate.** The `s ≥ 3` condition suppresses the *outer* miter only; an
+  inner miter fires at a beveled-valence-2 junction as readily as at a wide one.
+- **No uniqueness.** There is only ever one reflex sector, but a ring can have many
+  non-reflex corners, and the inner miter fires at *each* of them independently.
+  A ring carrying `m` firing inner miters carries `m` arc starts.
+
+There is no inner *patch* form: `PATCH` and `ARC` coincide at an inner corner (see
+the `miter_inner` row of §1.2's parameter table, and §8.9.3), so path 2 only ever
+produces arc starts, never patch starts.
+
+**The ring-level count, then.** A ring carries at most one **outer** arc-or-patch
+start and any number of **inner** arc starts; every boundvert neither path tags falls
+to case 3 (sharp) or case 4. So the input the seeding pass reads is still not a
+per-boundvert angle computation — it is a per-corner *"did a miter fire here?"* test,
+answered once per corner while the ring is built, and cases 1 and 2 simply read the
+resulting tags. (§8.6.3.1(6) A.6 reads the *same* tags for a different purpose: a
+tagged boundvert's custom profile bypasses the orientation walk and samples forward
+from the miter spacing.)
 
 **The arc's profile middle control point — case 2's `C_i`.** For `ARC`, the outer
 miter stores the reflex sector's **original §7.6.2 meet-point** — the crossing of the
@@ -15056,6 +15101,27 @@ in `h` steps. Two cautions carry over intact from §8.9.2:
   error then rides into every centreline vert the seed feeds. Fix it upstream in
   §7.6.2, not here.
 
+**The same seed, for an *inner* arc start.** Path 2's arc starts have a `C_i` of
+exactly the same kind, and it is read the same way. §8.9.3 rebuilds each firing
+non-reflex sector "exactly like an outer `ARC`": the sector's meet-point boundvert
+`B_1` becomes the arc start with **its original position stored as the arc midpoint**,
+and a partner `B_3` is added on the far flank. That stored value is the same object
+as the outer miter's — the pre-reposition §7.6.2 meet-point of the corner's two
+flanking beveled edges, carrying the same circumscribing-square-corner semantics
+(§8.9.3: a control point the arc bulges *toward* without reaching). So case 2 seeds
+an inner arc start's centreline from that stored midpoint, and the first caution
+above carries over verbatim: the inner reposition slides `B_1` and `B_3` out along
+their beveled edges by `spread` and does **not** move the stored midpoint, so read
+the stored value, never a final slid-back position.
+
+The *second* caution does **not** transfer. It is specific to the reflex sector's
+non-planar single-face geometry, which is what forces the edge-span cross product
+over the face's Newell normal. An inner corner is not reflex and is an ordinary
+sector, so its meet-point is built by §7.6.2's **ordinary case selection** — the
+case chosen by its own in-between-edge counts, with case 1's shallow-direction-angle
+exception applying as written. No override, and no reflex-specific normal choice, at
+an inner arc start.
+
 **Case 1's seeds read no new input beyond the classification.** For `PATCH`, case
 1's two centreline seeds are the plain midpoints already stated — with the indexing
 above they are `C_i = mid(B_1, B_2)` and `C_{i+1} = mid(B_2, B_3)`. `B_2` is the
@@ -15077,20 +15143,29 @@ arc-start predicate pinned, pass 2's first two branches resolve:
   it does fire, it seeds `C_i` from the *earlier* boundvert (the arc end), exactly as
   the branch is written.
 - **`B_{i-1}` and `B_{i+1}` are BOTH arc starts** — a sector flanked by two arcs. This
-  requires **two** arc starts on one ring, which §8.9.1 forbids (at most one reflex
-  sector per junction, hence at most one arc start). So on a single beveled junction
-  this branch **does not fire**; it is defensive. Keep it for faithfulness, but do not
-  hunt for a fixture that reaches it — none exists at a single junction.
+  requires **two** arc starts on one ring, which the *outer* miter alone cannot supply
+  (§8.9.1: one reflex sector per junction, hence one outer start). It is nevertheless
+  **reachable**, via path 2 above: two *consecutive* non-reflex corners both firing
+  inner miters put an arc start on each side of the sector between them (that sector
+  runs from the first miter's inserted partner boundvert to the second miter's tagged
+  corner boundvert). Whether pass 2 then actually *fires* on that sector is a further
+  condition — pass 2 only seeds centrelines pass 1 left untouched — so the branch is
+  rare rather than dead. Treat it as live code with a narrow trigger: `miter_inner =
+  ARC` plus two adjacent inner corners.
 
 > **What is now buildable.** With the classification and the arc middle control point
 > pinned, the (f.5) parallel-offset square grid is buildable end-to-end for a ring
-> carrying **one** arc start (case 2, its trailing sector seeded by a pass-1 proposal
+> carrying an arc start (case 2, its trailing sector seeded by a pass-1 proposal
 > or — when that sector's later boundvert is straight or degenerate — the pass-2 arc
-> branch) or
-> **one** patch start (case 1), in addition to the arc-free / patch-free ring
-> already covered by the scope note above. The only path left unexercised is the
-> two-arc pass-2 branch, which
-> no single junction reaches.
+> branch) or a patch start (case 1), in addition to the arc-free / patch-free ring
+> already covered by the scope note above. Counts are no longer a restriction: path 2
+> admits **`m`** inner arc starts on one ring, and the same case-2 machinery simply
+> applies **per start** — each tagged corner seeds its own centreline from its own
+> stored middle control point (the inner form of `C_i`, pinned in *"The same seed, for
+> an inner arc start"* above), and the starts do not interact except where two of them
+> are adjacent. That adjacency is exactly the two-arc pass-2 branch, which needs the
+> narrower `miter_inner = ARC` + adjacent-inner-corners trigger described above and
+> is not exercised by the outer-miter fixtures.
 
 **(f.6) The pipe.** A *pipe* junction is one where the bevel runs **straight
 through** the vertex: two of the beveled edges are collinear (they continue each
@@ -16014,7 +16089,7 @@ error every prior revision of this section made. The whole pass runs **only** fo
 
 > **The load-bearing split.** A profile carried across a beveled **edge** gets its
 > handedness from a *network-wide* consistent-orientation walk (one seed bit per
-> connected run of beveled edges, then a sense-flip per step). A profile that is a
+> run of beveled edges, then a sense-flip per step). A profile that is a
 > **vertex-bevel** cap sector gets **one uniform handedness shared by the whole
 > cap** — there is no beveled edge to walk, so there is no walk, no seed, and no
 > per-sector geometry. Both regimes reduce to a *single* `is_start_side` per
@@ -16022,43 +16097,605 @@ error every prior revision of this section made. The whole pass runs **only** fo
 
 **Regime A — edge bevels: the consistent-orientation walk.** When a beveled edge
 carries the profile (an *edge* bevel: `affect = Edges`), the mark is laid down by
-a single pass whose whole job is to give every profile in one *connected run of
-beveled edges* one **consistent physical handedness**, so that two cross-sections
+a single pass whose whole job is to give every profile in one *run of beveled edges*
+(A.1's operational run, not a graph component) one **consistent physical
+handedness**, so that two cross-sections
 meeting along a shared edge present the *same* physical flank as their `start`
 rather than mirroring. A sector's handedness is then a property of the
 beveled-edge **network**, not of that sector's own two flanking corners: it is
 fixed by *where the sector sits in the walk*.
 
-- **Seed — one bit for the whole component (the only use of a world axis).** The
-  walk is anchored at one chosen beveled edge of the connected run, at one chosen
-  end-vertex of that edge. There, and *only* there, a geometric tie-break picks
-  which of that edge-end's two flanking boundverts is the start side: the one
-  **lower in `z`** (mesh-space vertical), ties resolving one fixed way. This
-  settles a **single bit** — the absolute handedness of the entire component. The
-  choice of axis is deliberately arbitrary (any fixed rule would serve); its sole
-  purpose is to make the component's overall handedness reproducible. It is
-  applied at **exactly one edge-end in the component** and **nowhere else does a
-  boundvert's `z` enter the decision.** In particular it is *not* re-evaluated per
-  sector.
-- **Propagation — the parity walk fixes every other sector.** From the seed the
-  pass walks the connected beveled-edge network outward in both directions, by two
-  kinds of step:
-  - **hop to the far end of the same beveled edge** — the sector on the *other*
-    end-vertex of the current beveled edge; and
-  - **step across a beveled vertex** to the beveled edge whose line most nearly
-    *continues* the current edge's line — accepted only when one candidate wins
-    the "most collinear" contest by a clear angular margin (roughly ten degrees);
-    otherwise that arm of the walk stops. (At a valence-1 terminal end there is
-    nothing to continue to; at a vertex with exactly one other beveled edge that
-    edge is taken unconditionally.)
+The rest of this Regime-A block is written to be **reproducible per sector**, and —
+unlike Regime B — it is reproducible all the way down: given this document's ring
+conventions (§8.2.2.1), every sector's bit is **derived**, from boundvert positions
+and edge/ring adjacency alone. It has no free constant, and — again unlike Regime B —
+**no residual dependence on which rotational sense an implementation's ring runs in**:
+A.0 shows that mirroring the ring flips every sector's bit and that sector's
+`start`/`end` labelling *together*, so the physical outcome is unchanged either way.
+What matters most is the **relative** structure, because getting that wrong mirrors
+one flank of a junction against another — a visible kink, not a subtle offset.
 
-  **Every step flips the start-side sense.** The flip is exactly what keeps the
-  *same physical flank* of the running cross-section as its `start` all along the
-  run: crossing into a sector whose local ring `start`/`end` are labelled the
-  opposite way round, the mark must invert to compensate. So a sector's
-  `is_start_side` equals `seed_bit XOR (parity of the step-count from the seed to
-  that sector)`. Arms that cannot continue unambiguously stop; any beveled edges
-  left unreached are re-seeded as fresh components by the same rule.
+**A.0 — the profile owner, the edge-end vocabulary, and the physical invariant.**
+A beveled edge carries **two** cross-section arcs, not one: each of its two end
+junctions builds its own sector across the edge, and each of those two arcs is owned
+by *that end's* ring `start` corner `B_k` (§8.2.2.1), whose `end` is the immediate
+ring successor `B_(k+1)`. So the unit the orientation pass works in is not a whole
+edge but an **edge-end** — the pair (beveled edge, which of its two ends), equally
+readable as "one half of a beveled edge". Every beveled edge contributes exactly two
+edge-ends, and the pass writes the `is_start_side` bit onto each edge-end's owner
+boundvert and nowhere else.
+
+Boundverts that own no beveled-edge arc are never written by the pass and keep its
+default, `is_start_side = false`. **That default is a Regime-A statement only, and
+it is about the pass's own mark, not about how an implementation should feed its
+cells.** The pass does not run at all for a vertex bevel — it is gated on the edge
+branch, and a cap has no beveled edge to walk — so a cap boundvert's handedness is
+not something this default *decides*; it is Regime B's single uniform bit, whose
+*value* this document deliberately neither asserts nor denies (see "Which uniform
+value" below, and the open question recorded in `bmesh-parity/FOLLOWUPS.md` under
+the `bevel:custom_profile` runway). Miter-tagged owners are a further exception even
+inside Regime A — they are overridden outright and never read the pass's mark at all
+(A.6).
+
+> **The physical invariant.** Orient each run of beveled edges (pick any travel
+> direction). Then **every** beveled edge in the run ties its profile shape-start to
+> the *same physical flank* of the running cross-section (e.g. the "left-of-travel"
+> side for all of them). Which of the two physical flanks that is — the run's
+> absolute handedness — is one determination per run, settled by the deterministic
+> tie-break of A.2. Its *consistency across the whole run* is the normative part.
+
+**Feed order — what `reverse` measures locally, and why the bit alternates.** The
+pass realises the invariant above as `is_start_side = seed_bit XOR walk_parity`
+(A.2, A.3). The `XOR walk_parity` is **not** a physical alternation. It compensates
+for a geometric fact about the `start`/`end` labelling itself: *both* kinds of walk
+step swap which physical flank the ring calls `start`.
+
+- Across a **same-edge hop**, the two end junctions' boundvert rings wind oppositely
+  as seen along the edge, so the sector at one end has its `start` on the flank that
+  is the *other* end's `end`.
+- Across a **cross-vertex step**, the two sectors that meet at the junction lie on
+  opposite sides of the ring's turn, so again the leading corner of one sits on the
+  physical flank opposite the leading corner of the other.
+
+A flipping bit is therefore what holds the *physical* flank constant. This also
+fixes what `reverse` measures locally: it says whether an implementation feeds a
+sector's `start`/`end` pair into the cell in this document's canonical rotational
+order (step (5)'s forward swap, `reverse = false` ⇒ shape-start on `B_k`) or in the
+index-reversed mirror of it. An implementation whose per-sector feed does **not**
+alternate step-to-step realises the same physical invariant with a `reverse`
+sequence that need not alternate. **What you reproduce is the physical flank, not a
+particular bit sequence.**
+
+**Regime A is ring-sense-independent — the mirror cancels, structurally.** The "or
+its mirror" alternative in the previous paragraph looks like a free choice that
+Regime A would have to nail down. It is not one, and the reason is worth stating up
+front because it is what makes Regime A *derivable* where Regime B is not:
+
+- **A.2's seed bit is read over the ring *pair*, not over one labelled corner.** It
+  compares the seed sector's `start` against its `end`. Mirror the ring and the two
+  physical corners exchange those two labels, so the compare's answer flips — but the
+  labelling it is read against flipped with it. The physical corner the shape-start
+  ties to is the same corner either way.
+- **A.3's parity is a step count**, taken along the edge-end walk of A.1, which is
+  built from beveled-edge adjacency and edge directions alone. Nothing in it looks at
+  a ring's rotational sense, so it is unchanged.
+
+Every sector's bit therefore flips exactly in step with its own `start`/`end`
+labelling, and the two cancel: the physical flank that carries the shape-start —
+which is the entire observable — is identical under either ring sense. This is also
+the cleanest account of *why* Regime A validated against the reference while Regime
+B's uniform bit did not: Regime B's single constant is not read from a `start`/`end`
+compare, so it has no such self-cancelling structure — mirror that ring and the
+labelling flips while the constant does not, which is exactly the complementary-
+constant discrepancy recorded below.
+
+> **Supporting note — the canonical sense is separately pinned anyway.** Independent
+> of the cancellation, this document does define its rotational order: **§7.6.2**,
+> *"The sense of the disk walk — fix it before reading any sign below"*, walks the
+> disk in the sense in which each forward face is entered through its winding-outgoing
+> edge at `v`, and states explicitly that this is what "disk order" means everywhere
+> else in this document, **including the boundvert indexing of §7.6.1** that `B_k` /
+> `B_(k+1)` refer to. So a ring built per §7.6.2 *is* the canonical order and
+> `reverse = false` means shape-start on `B_k` literally. Treat this as a convenience
+> for reading the bits below, **not** as a premise Regime A rests on — the
+> cancellation above already covers the case of a ring chained in whatever direction
+> the mesh's build order produced. (You should still canonicalise such a ring, but for
+> §7.6.2's own reasons: the meet-point placement genuinely does depend on the sense,
+> and §7.6.2 explains why a normal-facing check will not detect the error.)
+
+**A.1 — the continuation relation and the walk (fully derivable from geometry).**
+The pass moves between beveled **edge-ends** by two kinds of step:
+
+- **same-edge hop** — from one edge-end of a beveled edge to the *other* end of the
+  same edge. Always available, and symmetric.
+- **cross-vertex step** — from a beveled edge-end at junction vertex `V` to another
+  beveled edge-end at `V`, namely the one whose edge line is the nearest straight
+  continuation of the incoming edge through `V`. This step is **directed**, and it
+  is where all the geometry lives.
+
+Two short-circuits precede the cross-vertex contest, both keyed on `V`'s
+**beveled valence** — the number of *beveled* edges incident to `V`; its unbeveled
+edges never take part:
+
+- **beveled-valence 1** (`V` is a terminal end of the run): no continuation.
+- **beveled-valence 2**: the unique other beveled edge is taken **unconditionally** —
+  no dot product, no margin test, however sharply it folds back. (This is the
+  §8.3.0.3 weld case; see A.5.)
+
+At beveled valence `≥ 3` the contest runs:
+
+```rust
+// `V` is the junction vertex and `E` the beveled edge we arrived along; the
+// contestants are the *other* beveled edges at `V`. All directions are unit.
+let dir_in = unit(V.pos - E.far_end_from(V).pos);            // points INTO V
+
+let mut ranked: Vec<Contestant> = other_beveled_edges_at(V)
+    .map(|edge| {
+        let dir_out = unit(edge.far_end_from(V).pos - V.pos); // points OUT OF V
+        Contestant { edge, dot: dot(dir_out, dir_in) }
+    })
+    // A fold-back is not a contestant at all, however open the field is.
+    .filter(|c| c.dot > 0.0)
+    .collect();
+ranked.sort_by(|a, b| b.dot.total_cmp(&a.dot));               // descending
+
+const SMALL_ANG_DOT: f32 = 1.0 - cos(10_deg);                 // ≈ 0.0152
+
+match ranked.as_slice() {
+    // Nothing turns forward through `V`: the run stops here.
+    [] => NoContinuation,
+    [winner, rest @ ..] => {
+        // The runner-up is FLOORED AT ZERO, so even a lone contestant is contested.
+        let second = rest.first().map_or(0.0, |c| c.dot).max(0.0);
+        if (winner.dot - second).abs() <= SMALL_ANG_DOT {
+            NoContinuation                                    // too close to call
+        } else {
+            Continue(winner.edge.end_at(V))
+        }
+    }
+}
+```
+
+Three properties of that contest change the decomposition and are each easy to miss:
+
+1. **Only strictly positive dots are candidates.** A beveled edge that folds back
+   past a right angle (`dot ≤ 0`) is not eligible at all. If *every* other beveled
+   edge at `V` folds back, there is **no continuation**, even at beveled valence 5.
+   The least-bad fold-back does not win by default.
+2. **The runner-up is floored at zero.** A *unique* positive candidate therefore
+   still faces the margin test against `0`, so it is accepted only if its own dot
+   exceeds `1 − cos 10° ≈ 0.0152` — i.e. a lone continuation that turns by more than
+   about `89.13°` is **rejected**. A lone candidate does not automatically win.
+3. **The margin is a closeness test on the dot values, not on an angle.** Use the
+   cosine-difference form `|best − second| ≤ 1 − cos 10°`; comparing the two
+   candidates' *angles* to a `10°` gap is a different predicate and disagrees with
+   this one near the boundary, which is exactly where it matters.
+
+**The relation is directed, and that is a reproduction hazard.** It is tempting to
+read the above as building an undirected graph and then taking connected components.
+It is not: `X` continuing to `Y` does **not** imply `Y` continues to `X`. A minimal
+counter-example, entirely within the rules above. At junction `O` take incoming `E1`
+with `dir_in = +x`, and two candidates: `E2` leaving `O` along `+x` (dot `1.0`) and
+`E3` leaving `O` at `5°` from `+x` (dot `0.99619`).
+
+- **From `E1`:** both candidates are positive, `best = 1.0`, `second = 0.99619`, and
+  `|1.0 − 0.99619| = 0.0038 ≤ 0.0152` → **rejected**. `E1` has no continuation.
+- **From `E2`** (`dir_in = −x`): `E1` leaves `O` along `−x`, dot `1.0`; `E3` leaves at
+  `5°` from `+x`, dot `−0.99619` — negative, so not a candidate at all. Hence
+  `second = 0`, `|1.0 − 0| = 1.0 > 0.0152` → **accepted**, `E2 → E1`.
+
+So the link exists one way and not the other.
+
+**The walk, and what a "run" is.** Because the relation is asymmetric, runs are
+defined *operationally*, by a walk with visited marks and a seed sweep — not by graph
+components:
+
+```rust
+for edge in mesh_order(beveled_edges) {
+    let seed = edge.end_at_fixed_side();       // a fixed one of the edge's two ends
+    if seed.visited { continue; }
+    seed.owner.is_start_side = seed_bit(seed); // A.2
+    seed.visited = true;
+    // Two arms: one leaves the seed by a cross-vertex step, the other by the
+    // same-edge hop. Each then alternates step kinds until it runs out.
+    for first_step in [CrossVertex, SameEdge] {
+        let mut node = step(seed, first_step);
+        let mut kind = first_step;
+        while let Some(n) = node.filter(|n| !n.visited) {
+            n.owner.is_start_side = ...;       // A.3's parity
+            n.visited = true;
+            kind = kind.other();
+            node = step(n, kind);
+        }
+    }
+}
+```
+
+A **run** is the set of edge-ends one seeding visits. A run is a chain (its arms
+stop at beveled-valence-1 terminals, or wherever the contest declined) or a cycle
+(the second arm walks back into the visited seed).
+
+**Order-dependence — state it plainly.** Wherever the continuation relation is
+*mutual*, the run decomposition is independent of the seed sweep, and an
+implementation may seed anywhere. Wherever it is **not** mutual — the counter-example
+above — run membership depends on which edge-end the sweep reached first, and so
+therefore does every mark inside those runs. Reach `O` along `E1` first and the arm
+stops dead there, leaving `E2` unvisited to seed a run of its own with its own A.2
+bit; reach `O` along `E2` first and the arm takes `E2 → E1`, putting both edges in
+one run with `E1`'s bit derived from `E2`'s seed. An implementation that
+wants mark-for-mark agreement with the reference in this regime must reproduce the
+sweep order and the visited-marking, not just the geometry. (The *physical invariant*
+of A.0 survives either way — every run is still internally consistent — but which
+sectors are in which run does not.)
+
+**Cycles are always even, so the parity is always consistent.** If a run closes into
+a loop of `N` beveled edges, it contains `2N` edge-ends and the walk returns to the
+seed after `2N` steps — an even count — so A.3's parity assignment closes on itself
+without contradiction. There is no odd-cycle frustration to resolve.
+
+**A.2 — the seed bit (one determination per run, and it is derivable).** Each run's
+marks are anchored by a single decision taken at its seed edge-end: which physical
+flank is the shape-start side. The rule is a world-axis tie-break, and it is
+expressible with **no** implementation dependence at all, because §8.2.2.1 already
+fixes the two corners it reads — the seed sector's `start = B_k` (the owner) and
+`end = B_(k+1)` (the immediate ring successor):
+
+```
+is_start_side(start)  =  (start.z  <  end.z)
+```
+
+That is: of the seed sector's two ring corners, the one **lower in world `z`** is
+the start side. An exact `z` tie yields `false` — a tie is *not* the start side — so
+a fixture lying flat in `z` (every boundvert at one height) makes every seed bit
+`false`, deterministically rather than arbitrarily. Three notes:
+
+- **The axis is arbitrary and consulted exactly once per run.** It carries no
+  geometric meaning; its only job is to make the run's absolute handedness
+  deterministic. Nothing else in the pass reads `z`, and in particular no *other*
+  sector's `z` is ever compared (see the retracted rule at the end of this section).
+- **`end` is the ring successor even at a mitered corner.** A firing miter inserts
+  its extra boundverts immediately *after* the corner boundvert it tags, so it never
+  lands one between an owner and that owner's successor; and a tagged owner is
+  overridden by A.6 regardless. The other half of the argument, which is what makes
+  the seed rule *safe* rather than merely harmless: the tagged corner has its own
+  beveled edge **cleared** by the miter split (§8.9.2, §8.9.3.1 — it keeps only the
+  sector's leading flank edge, as a plain leg), so it owns no beveled-edge arc, is
+  therefore never an edge-end owner, and can therefore never be a **seed**. A seed
+  sector's two corners are always ordinary ring corners. There is no special case to
+  write here.
+- **Which edge-end seeds.** The sweep walks the mesh's beveled edges in mesh order
+  and seeds each at a fixed one of its two ends, skipping any already visited. Where
+  the continuation relation is mutual, the choice of seed only rotates the run's
+  absolute bit and never disturbs a *relative* orientation, so an implementation may
+  seed anywhere; where it is not mutual, A.1's order-dependence applies and the sweep
+  must be reproduced.
+
+So Regime A, unlike Regime B, keeps **no** A/B-pinned constant of its own: the bit is
+computed. The one dependence that remains is the ring-feed sense of A.0's *Feed
+order* paragraph, which is shared with Regime B and is a property of the
+implementation's ring construction rather than an extra degree of freedom per run.
+
+**A.3 — propagation is a parity (fully derivable).** Given the seed bit, every
+other sector in the run is determined: it presents the **same physical flank**.
+Under this document's `start`/`end` labelling that reads
+
+```
+is_start_side(node) = seed_bit  XOR  (number of walk steps from seed to node, mod 2)
+```
+
+The parity flips on **both** step kinds — per A.0's *Feed order* paragraph, a
+same-edge hop and a cross-vertex step each swap which physical flank the ring calls
+`start`, so each contributes one flip. For an implementation whose feed does not
+alternate, the operative rule is simpler: **assign the same physical flank to every
+edge in the run**, then read off each sector's own `reverse` from *its* local feed
+order (A.0, *Feed order*). Either way the *relative* orientation of any two sectors
+in one run is the parity of the walk distance between them, and depends on nothing
+outside this document.
+
+**A.4 — across a divergent junction, branches are *separate* runs.** This is the
+point most easily got wrong. At a genuine multi-edge junction the walk continues
+**only** into the near-collinear branch that wins the A.1 contest; every *other*
+beveled edge at that vertex is left unvisited and is later **seeded as its own fresh
+run**, with its **own** A.2 determination. Therefore:
+
+- Two beveled edges that continue through a junction near-straight (or meet at a
+  beveled-valence-2 weld, A.5) are in the **same** run ⇒ their relative orientation
+  is **derivable** (parity), and an asymmetric bulge leans the *same* physical way
+  on both.
+- Two beveled edges that branch apart at a junction (non-collinear, folded back past
+  a right angle, or a near-tie the margin test rejects) are in **different** runs ⇒
+  their relative orientation is set by **two independent** A.2 determinations, read
+  off two different seed sectors' `z` compares, and is **not** parity-derivable from
+  one another.
+
+So the parity argument holds **within** a run; **between** runs meeting at a junction
+the two anchors are independent. An implementation reproduces the reference by (i)
+reproducing the directed walk, its visited-marking and its seed sweep exactly as A.1
+prescribes — which is what fixes run membership, including in the asymmetric case —
+and (ii) taking each run's seed bit from A.2.
+
+**A.5 — the weld is not special.** A "weld" (§8.3.0.3) at a beveled-valence-2
+junction vertex is precisely the A.1 beveled-valence-2 cross-vertex step (taken
+unconditionally): the two beveled edges it joins are in the *same* run, and their two
+profiles are consistently oriented by the A.3 parity with **no** weld-specific
+reversal. The welded chain concatenates the two owners' arcs; each arc carries its
+own owner's `reverse`. There is no separate handedness decision at the weld.
+
+**A.6 — the site-specific twist is the miter override, and it is the only one.**
+Junction-sector and weld chain builders consume `reverse` exactly as A.3 assigns
+it. **Miters are the one exception:** an *active* miter boundvert bypasses the
+orientation decision entirely. Concretely, when the profile is custom, a boundvert
+that is a miter **arc start** or **patch start** always samples **forward**
+(`reverse = false`) from the *miter* profile spacing, and the walk's mark on it is
+ignored. Which corners those are:
+
+- **Outer miter** (`miter_outer = ARC` or `PATCH`, at a reflex `s ≥ 3` sector **that
+  is past §8.9.1's firing margin** — a merely-`216°` gap is observably inert, so no
+  tag and no override): its lead boundvert is an arc/patch start ⇒ overridden,
+  `reverse = false`, miter spacing.
+- **Inner miter** when `miter_inner ≠ SHARP` (i.e. `ARC`): its boundvert is an arc
+  start ⇒ overridden, `reverse = false`, miter spacing.
+- **Sharp inner corner** (`miter_inner = SHARP`, the default) is **not** a miter
+  start — it is an ordinary **non-reflex** sector and takes the normal A.3 `reverse`.
+
+So the **inner**-miter and **outer**-miter fill chains do not participate in the
+parity walk's *output*; they always feed forward from their own (miter) spacing. Only
+ordinary junction sectors, sharp inner corners, and welds read `reverse` from the
+walk. Note the asymmetry in how many of each a ring can carry: at most one outer
+miter, but **any number** of inner miters (§8.9.3's classification, §8.9's
+postcondition) — so a single ring can have several overridden owners. (See §8.9 for
+the miter constructions themselves.)
+
+**A.7 — worked example: a `T`-junction that mixes both cases.**
+
+*The fixture, in full.* Eight vertices, three faces, beveled at `offset = 0.25`,
+`segments = 2`, `vmesh_method = ADJ` (nothing in the arithmetic below depends on
+the vmesh method, but the measured numbers were taken with it). In plan (looking
+down `−z`):
+
+```
+        P(−1,1,0)      C(0,1,0)       Q(1,1,0)
+           +--------------+--------------+
+           |              |              |
+           |    F_ul      |E_T   F_ur    |     F_ul, F_ur lie in z = 0
+           |              |              |
+  A(−1,0,0)+----E_L-------+O(0,0,0)-E_R--+B(1,0,0)   <- the fold line
+           |                             |
+           |            F_low            |     F_low lies in z = −y,
+           |                             |     tilted 45° upward
+           +-----------------------------+
+       R(−1,−1,1)                     S(1,−1,1)
+```
+
+The four outer corners are lettered `P`, `Q`, `R`, `S` so that no vertex letter
+collides with an edge name (`E_L`, `E_R`, `E_T`) or a face name (`F_low`,
+`F_ul`, `F_ur`). Against the `folded_tee_junction` fixture's own `0..7` indexing
+the letters map `A = 0`, `O = 1`, `B = 2`, `C = 3`, `P = 4`, `Q = 5`, `R = 6`,
+`S = 7`.
+
+Three faces, wound CCW as drawn: `F_low = (R, S, B, O, A)`, the pentagon over
+`y ≤ 0`, planar in the tilted plane `z = −y`; `F_ul = (A, O, C, P)` and
+`F_ur = (O, B, Q, C)`, both flat in `z = 0`. The three beveled edges are the
+interior ones — `E_L = A–O`, `E_R = O–B`, `E_T = O–C` — each shared by exactly two
+of those faces. `O` has beveled valence `3`; `A`, `B` and `C` each have beveled
+valence `1` (their other two edges are unbeveled boundary edges), so they are the
+run terminals. "Flank" is concrete here: the two flanks of the `±x` run are the
+`−y` side (into `F_low`) and the `+y` side (into the upper faces).
+
+> **Why the lower region is folded — do not build this fixture flat.** `E_L` and
+> `E_R` are `135°` creases between the tilted `F_low` and the flat upper faces, and
+> that fold is load-bearing. Lay all three faces in one plane and every beveled edge
+> becomes a `180°` seam, which costs the fixture its observable — but **not** by the
+> shortcut "a `180°` seam gives a straight chord". §8.2.2.1 is explicit that initial
+> collinearity of `start`, `mid`, `end` triggers **tier 1** unconditionally and never
+> collapse directly; reading it the other way makes every planar corner emit straight
+> chords where a curved profile is required. Route the argument through the tiers
+> instead, and note that the flat variant fails them *twice over*:
+>
+> - **At a terminal whose two legs are collinear** — which is what flattening makes of
+>   `A` and `B`, and is already true of `C`. The cross-section starts collinear, so
+>   tier 1 fires and puts `mid` at the terminal vertex itself. Tier 2's gate does not
+>   open (a terminal's two flanking edges are unbeveled legs), so the re-derived
+>   triangle is tested as-is — and with collinear legs the terminal vertex lies **on**
+>   the chord (at flattened `A` the legs are the `+y` and `−y` rays; §8.2.2.1 names
+>   collinear legs as exactly the condition that defeats the
+>   tier-1 rescue). So tier 3 is reached, the profile is flagged linear, and the
+>   interior sample is the even straight subdivision: measured on the flat variant,
+>   `A`'s cross-section comes out `(−1,−0.25,0)`, `(−1,0,0)`, `(−1,0.25,0)` — the
+>   sample exactly at the chord **midpoint**, identical under either feed order.
+> - **At the junction cross-section of a seam whose two disk neighbours are beveled**
+>   (`E_T` at `O`). Here tier 2's gate *does* open — both disk-neighbour edge-halves of
+>   `E_T` at `O` are beveled and `s = 3` — but the two neighbour directions are `−x`
+>   and `+x`, i.e. **anti-parallel**, so the meet fails and *that* failure is what
+>   yields tier 3. Same collapse, different route.
+>
+> With every cross-section collapsed to a straight chord the handedness has no
+> observable at all, and a flat fixture "passes" any orientation rule whatsoever.
+> `E_T` in *this* fixture is still such a flat seam — both upper faces lie in `z = 0`,
+> so it collapses at `O` by the second bullet and at `C` by the first.
+>
+> **That collapse is load-bearing for the whole-mesh mirror assertion, not just a
+> convenience.** The branch lies *in* the mirror plane, so `E_T`'s sector at `O` runs
+> between `(−0.25, 0.25, 0)` and `(+0.25, 0.25, 0)` — a **self-mirrored** sector whose
+> own two corners exchange under the reflection. A *curved* asymmetric profile on such
+> a sector would put its interior sample at fraction `0.375` from one corner and
+> `0.625` from the other, i.e. **off** the mirror plane, and an assertion applied to
+> *every* output vertex would fail for reasons that have nothing to do with the `±x`
+> walk. What prevents that today is exactly the second bullet's tier-3 collapse: the
+> branch's sample lands at the chord midpoint, which is on the plane. So a test may
+> assert mirror symmetry over the whole vertex set — branch included — **only while
+> `E_T` stays flat**.
+>
+> Leaving it flat is a deliberate design choice, not a forced one, but the alternative
+> costs more than it first appears. Lifting `C` to `z = h` would tilt `F_ul` and
+> `F_ur` into mirror-image normals and make `E_T` a genuine ridge crease; the *input*
+> mesh would remain `x`-mirror-symmetric, but the beveled **output** would not — the
+> branch's now-curved self-mirrored cross-section breaks the global assertion by the
+> paragraph above — and it would additionally change the faces flanking `E_L` and
+> `E_R`, perturbing the very `±x` cross-sections the measurement reads. `E_T` is left
+> flat so the run being measured stays a clean `135°` fold and the branch contributes
+> no asymmetry of its own; it still contests at `O` and still gets beveled, it simply
+> carries no observable of its own. Measure on the `±x` run.
+
+Profile: the asymmetric control net `(1, 0) → (0.5, 0.25) → (0, 1)` at
+`segments = 2`, so each sector has exactly **one** interior rim sample. Its cell
+coordinate is `(u, v) = (0.25, 0.5)` fed forward and the diagonal reflection
+`(0.5, 0.25)` fed mirrored — two distinctly different 3-D points (on the flat-chord
+reading of §8.6.3.1(6)'s opening, chord fractions `0.375` and `0.625`). That single
+displacement is the whole observable.
+
+*Run decomposition (A.1).* At `O` three beveled edges meet, so the contest runs.
+Arriving along `E_L` (direction into `O` is `+x`), the candidates are `E_R` (out of
+`O` is `+x`, dot `= 1`) and `E_T` (out of `O` is `+y`, dot `= 0` — not strictly
+positive, so **not a candidate**). Hence `winner = 1`, `second = 0`, and
+`|1 − 0| = 1 > 1 − cos 10°`: the contest **accepts** and the walk continues
+`E_L → E_R`. The relation is *mutual* here — arriving along `E_R` (direction into
+`O` is `−x`), `E_L` gives dot `1` and `E_T` gives `0`, same result — so A.1's
+order-dependence hazard does not bite on this fixture and the decomposition is
+independent of the sweep order. Arriving along `E_T` (direction into `O` is `−y`),
+**both** `E_L` and `E_R` give dot `0`: no positive candidate at all, so there is no
+continuation, and the branch never links to the run. Two runs result:
+
+| Run | Seed | Edge-ends, in walk order | Steps from seed | `is_start_side` |
+|---|---|---|---|---|
+| 1 (the `±x` run) | `E_L@A` | `E_L@A`, `E_L@O`, `E_R@O`, `E_R@B` | `0, 1, 2, 3` → parity `0, 1, 0, 1` | `s₁, ¬s₁, s₁, ¬s₁` |
+| 2 (the branch) | `E_T@O` | `E_T@O`, `E_T@C` | `0, 1` → parity `0, 1` | `s₂, ¬s₂` |
+
+`s₁` and `s₂` are the two runs' seed bits, each computed by A.2's `z` compare at its
+*own* seed sector; nothing in the *relative* argument below depends on their values.
+(The seed *edge-end* shown in each row is the one a mesh-order sweep happens to reach
+first; seeding elsewhere in a run only rotates that run's bit, since the relation is
+mutual here.)
+
+*The seed bit `s₁`, worked numerically — a self-check on A.2's inequality.* The
+relative argument does not need `s₁`, but an implementer does need to know which way
+A.2's `<` points, and this fixture settles it in two lines. Run 1's seed sector is
+`E_L@A`, whose ring at the terminal has exactly two corners, one on each unbeveled
+leg of `A`. (§7.5.1's two terminal meets are deliberately **not** mirror images:
+only the disk-order-*first* leg's strip vert is guaranteed to land on its own leg;
+the other lands on `E`'s offset line and, at a non-planar terminal, *off* its leg.
+At *this* terminal the exception does not bite — each leg is coplanar with `E_L`
+inside its own face, so the two constructions coincide and both corners do land on
+their legs.)
+
+```text
+  on the +y leg  A→P  (in z = 0):        (−1,  0.25,      0      )   z = 0
+  on the fold leg A→R (in z = −y):       (−1, −0.176777,  0.176777)   z = 0.25/√2
+```
+
+A.2 reads `is_start_side(start) = (start.z < end.z)` over exactly this pair, so —
+whichever of the two the ring happens to call `start` — the bit resolves to "**the
+lower-`z` corner is the shape-start side**": if `start` is the `z = 0` corner then
+`0 < 0.176777` is true, `s₁ = true`, `reverse = false`, and the shape-start ties to
+`start`; if `start` is the fold-leg corner then `0.176777 < 0` is false, `s₁ = false`,
+`reverse = true`, and the shape-start ties to `end` — the `z = 0` corner again. The
+inequality's *direction* is therefore checkable against a measurement, and it checks
+out: BMesh puts `A`'s single interior rim sample at `(−1, 0.099112, 0.088388)`, whose
+**foot on the chord** — its perpendicular projection, which is what "chord fraction"
+means throughout this subsection — is at fraction `0.375` from the `z = 0` corner and
+`0.625` from the fold-leg corner. (The sample itself is not *on* the chord: it stands
+`0.0239` off it, which is the profile's bulge. Evaluating `start + 0.375·(end − start)`
+gives the foot `(−1, 0.089959, 0.066291)`, not the sample.) So the shape-start does tie
+to the lower-`z` corner. Reverse the inequality and every rim sample in the run swaps
+to the complementary fraction.
+
+*What is derivable.* Within run 1 the two junction sectors that actually meet at `O`
+are `E_L@O` (parity 1) and `E_R@O` (parity 0) — **opposite** parities, i.e. opposite
+`is_start_side` bits. That opposite-bit pair is exactly what keeps the *same physical
+flank* as the shape-start across the crossing: per A.0's *Feed order* paragraph, the
+ring's leading corner for `E_L`'s sector at `O` and the ring's leading corner for
+`E_R`'s sector at `O` sit on **opposite** flanks of the `±x` strip, so the bit has to
+flip to compensate. Concretely: whichever way run 1's seed bit falls, if `E_L@O`'s
+interior sample leans toward the `+y` flank then `E_R@O`'s leans toward `+y` too.
+The two cross-sections meeting at `O` present **matching** flanks — one physical
+orientation for the whole run — and their rim samples land at corresponding positions,
+not mirrored ones. An implementation that mis-parities the walk — most plainly, one
+that hands the whole run a single uniform bit — feeds `E_R@O` the diagonal-reflected
+cell coordinate `(0.5, 0.25)` where the reference feeds `(0.25, 0.5)` (measured from
+the same physical corner) and the junction visibly kinks.
+
+*The same statement, as something a test can measure.* This fixture is
+**mirror-symmetric in `x`**: the reflection swaps `E_L` with `E_R`, swaps terminals
+`A` and `B`, swaps `F_ul` with `F_ur` and the two folded-up corners `R` and `S`, and fixes `O`, `C` and the
+branch. A reflection is orientation-reversing, so it carries a sector's ring `start`
+corner onto its image sector's **`end`** — which means the beveled result comes out
+`x`-mirror-symmetric **exactly when** the paired sectors carry *opposite* bits. Run
+1's pairs do (`E_L@A` ↔ `E_R@B`: steps 0 and 3, hence parities 0 and 1; `E_L@O` ↔
+`E_R@O`: steps 1 and 2, hence parities 1 and 0), so the `±x` half of the output *is*
+mirror-symmetric — and a build that gave the whole run one uniform bit would break
+that symmetry by the full mirror displacement of the rim sample. That is the
+load-bearing assertion, and it needs no way to read a bit back out.
+
+*What that assertion discriminates — and what it is structurally blind to.* Be
+precise about its reach, because a mirror-symmetric fixture is a weaker discriminator
+than it first looks:
+
+- **It catches** any orientation rule that is **not mirror-covariant** — above all the
+  uniform-per-run bit (one bit for the whole run, no parity flip), which mirrors one
+  arm against the other and displaces a terminal rim sample by the full chord-fraction
+  swap; and equally any parity slip that leaves the two mirror-paired edge-ends
+  carrying the *same* bit.
+- **It is blind to** any per-sector rule that is *itself* mirror-covariant, because
+  the reflection then transforms the rule's output exactly as it transforms the walk's.
+  The retracted per-sector `z` compare is the concrete case: `z` is mirror-invariant
+  while the reflection swaps `start` and `end`, so on this fixture — where every
+  edge-end of the `±x` run has its `F_low`-flank corner at `z ≈ +0.176777` and its
+  upper-flank corner at `z = 0` — the local compare flips exactly when the ring's
+  `start` swaps flanks, i.e. it agrees with the walk at **every** edge-end of run 1.
+  The **symmetry assertion** cannot separate the two on *any* `x`-mirror-symmetric
+  fixture, however the run is shaped.
+
+Read that last claim narrowly: it is about the *assertion*, not about the class of
+fixtures. A mirror-symmetric fixture can still expose a mirror-covariant per-sector
+rule through a **different** observable. Take an `x`-symmetric fixture whose run
+**twists in `z`** — the lower-`z` flank changing sides part-way along the run, which
+nothing about mirror symmetry forbids. There the per-sector rule and the walk
+genuinely disagree at some edge-ends, so a plain full-mesh canonical comparison
+against the reference separates them, even though *both* outputs remain
+mirror-symmetric and the symmetry assertion stays silent on both. Separating them
+**by that assertion** is what needs a **non**-mirror-symmetric fixture plus
+**absolute** position pins (a named rim-sample coordinate at a named terminal). The
+symmetry assertion remains the right *first* pin — it is the one that catches the
+failure that matters — but it should not be advertised as ruling out local rules in
+general.
+
+*What is **not** derivable from run 1.* The branch's orientation. `s₂` is settled by
+a `z` compare at `E_T`'s own seed sector and has no relation to `s₁`; the through-run
+`±x` orientation does **not** constrain `E_T`, because the walk never linked them.
+This is the concrete proof that Regime A does **not** reduce to a single uniform
+constant the way Regime B does: the two junction sectors `E_L@O` and `E_R@O` carry
+*opposite* bits (so the junction is not uniform), yet their relative orientation is
+fixed (so it is derivable) — while the branch that shares the very same junction
+vertex sits on a *second, independent* determination.
+
+*Non-uniformity, stated plainly.* If the whole junction took one uniform bit (the
+Regime-B rule), `E_L@O` and `E_R@O` would share it and — since their leading corners
+are on opposite flanks — one of the two would come out mirrored, kinking the run. The
+parity XOR is precisely what a multi-edge run needs and a single-cap vertex bevel does
+not. Regime B is uniform because a vertex-bevel cap has *no beveled edge to walk*;
+Regime A alternates because it walks.
+
+> **What an A/B test can and cannot see here.** A sector's resolved orientation is
+> not directly observable — it shows up only in *where the rim samples land*. The
+> derivable half of this section is therefore the part a test can state sharply: two
+> same-run sectors must present **matching, not mirrored**, flanks, which on a
+> mirror-symmetric fixture reduces to a single symmetry assertion on the output
+> positions (above). The absolute per-run bit shows up only as which of the two
+> mirror images the whole run settles into, and a test that fixes it is pinning a
+> position, not a bit. Write the relative-flank assertion first; it is the one that
+> catches the failure that matters (one flank of a junction mirrored against the
+> other). Pair it with a **non-vacuity** check that the asymmetric control net
+> actually displaces a rim sample off its chord midpoint — otherwise a flattened
+> cross-section (see the fold caution above) satisfies the symmetry trivially.
+>
+> Then note what the symmetry assertion leaves **unpinned**: flipping the *whole*
+> run's bit maps the output to itself, so A.2's absolute sense — the direction of its
+> `<` — survives the assertion untouched, as does any mirror-covariant per-sector rule
+> (previous paragraph). The only thing that pins the absolute bit is an **absolute
+> rim-position assertion at one terminal**: fix the terminal's rim sample to a named
+> chord fraction measured from a named flank (here, `0.375` from the `z = 0` corner at
+> `A` — the numeric self-check above). That costs one extra assertion, is worth taking,
+> and is what the paired scaffold adds alongside the symmetry pin.
 
 **Regime B — vertex bevels: one uniform handedness, no walk.** When the beveled
 element is a *vertex* (`affect = Vertices`), **no beveled edge carries any profile
@@ -16094,7 +16731,15 @@ that is double-counting, and it is what corrupts the cap.
 > this document: `reverse` measures whether the implementation feeds a sector's
 > `start`/`end` pair into the cell in the **same** rotational order this document's
 > canonical convention assumes (step (5)'s forward swap, `reverse = false` ⇒
-> shape-start on `B_k`) or in the **index-reversed mirror** of it. An
+> shape-start on `B_k`) or in the **index-reversed mirror** of it. That canonical
+> convention is **§7.6.2**'s disk-walk sense — derived from face winding, and the
+> same sense §7.6.1's boundvert indexing uses — so an implementation that builds its
+> cap ring per §7.6.2 is by construction on the canonical side; the mirror
+> alternative is the §7.6.2 hazard (a ring chained in mesh-build order), not a second
+> legal convention. (There is an open question here, recorded rather than resolved:
+> the worked table below is computed under the canonical winding, yet the reference
+> it was validated against carries the *complementary* cap bit — see
+> `bmesh-parity/FOLLOWUPS.md` under the `bevel:custom_profile` runway.) An
 > implementation whose per-sector feed matches the canonical order reproduces the
 > worked table below directly with the canonical value; an implementation whose
 > feed is the mirror of the canonical order requires the **complementary** value to
@@ -16184,14 +16829,23 @@ non-uniform), a different construction that this section's Regime-A branch cover
 and that the worked vertex-bevel cap must not be read as an instance of.
 
 **Read `reverse` as an input to step (5), not a post-hoc fix.** Decide the regime
-first (is a beveled *edge* carrying this profile?). In Regime A, run the walk and
-settle each owner boundvert's `is_start_side` from `seed_bit XOR walk_parity`. In
-Regime B, apply the **one uniform bit** to every sector outright — the *same* value
-for all of them, fixed by the implementation's ring-feed order per "Which uniform
-value" above and pinned by its A/B test, never re-decided per sector. Then feed
-each chain into its cell forward or mirrored per the two `reverse` bullets above.
-**Stop comparing a sector's own flanking boundverts' `z` — that is the retracted
-rule, and it is wrong in *both* regimes.**
+first (is a beveled *edge* carrying this profile?). In Regime A, walk the beveled
+edge-ends into consistent-orientation runs (A.1), take **one** seed bit per run from
+the seed sector's `z` compare (A.2), and settle every other owner boundvert's
+`is_start_side` from that bit plus the parity of its walk-distance (A.3) —
+equivalently, assign the same physical flank to every edge of the run and read each
+sector's `reverse` from its own feed order (A.0, *Feed order*). Remember that
+branches diverging at a junction are **separate runs** with **independent** seed
+bits (A.4), that where the continuation relation is asymmetric the run membership
+itself depends on the seed sweep (A.1), and that active miters bypass the walk and
+always feed forward from the miter spacing (A.6). In Regime B, apply the **one
+uniform bit** to every sector outright — the *same* value for all of them, fixed by
+the implementation's ring-feed order per "Which uniform value" above and pinned by
+its A/B test, never re-decided per sector. Then feed each chain into its cell forward
+or mirrored per the two `reverse` bullets above. **Stop comparing a sector's own
+flanking boundverts' `z` — that is the retracted rule, and it is wrong in *both*
+regimes.** (The `z` axis survives only as Regime A's per-*run* seed tie-break,
+A.2 — one sector per run, never per sector.)
 
 #### 8.6.4 The spacing rule: even arc-length along the cross-section
 
