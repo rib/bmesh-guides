@@ -14465,9 +14465,27 @@ Each branch, and what it costs to get wrong:
 - **F1 (custom).** `(x_i, y_i)` are the custom profile's 2-D samples at the target
   segment count `n` (§8.6.3, produced by the evaluation model of §8.6.3.1) — the
   same `n + 1` samples the chains are built from.
-  The sum runs over `i = 0 ..= n-1`: it **includes** the `i = 0` endpoint `(0, 1)`
-  and **excludes** the `i = n` endpoint `(1, 0)`, and the divisor is `2·n`, not
-  `2·(n+1)`. That asymmetric range is not a typo to be tidied up — it is the value
+  The sum runs over `i = 0 ..= n-1`: it **includes** the `i = 0` endpoint and
+  **excludes** the `i = n` endpoint, and the divisor is `2·n`, not
+  `2·(n+1)`. (Those endpoints are the cell corners `(0, 1)` and `(1, 0)` whenever
+  the chain runs corner-to-corner, which per §8.6.3.1(4) — its preamble, with the
+  shared-boundary mechanism in (4).2 — is the `n ≥ E` case, where `E` is the
+  custom curve's **control-segment count**; when `segments` is below `E` the
+  sub-chain branch §8.6.3.1(4).3 fires and the chain's
+  ends are **not guaranteed to be** those corners — they are wherever the
+  surviving control segments happen to start and finish, which may or may not
+  include a corner — and F1 reads whatever `i = 0` turns out to be.) Two further
+  properties of a custom chain that F1's sum inherits, both absent from the
+  analytic branches:
+  - **A custom sample can lie outside the unit cell**, so `x_i + y_i` is not
+    bounded by the cell diagonal and a custom `fullness` can exceed what any
+    superellipse produces. The mechanism is the auto-handle reach across a
+    zero-length control segment (§8.6.3.1(2)/(3)); it is reachable from a stock
+    preset. Do not clamp the samples to "fix" it.
+  - **A sample may be repeated**, when the curve's control-point path carries a
+    duplicated point (§8.6.3.1(3), the supports preset), so the sum is over a
+    multiset of positions, not a set of distinct ones.
+  That asymmetric range is not a typo to be tidied up — it is the value
   the oracle computes, and "the average height of the profile's samples" is only a
   description of it, not a definition. A custom `fullness` is also consumed
   *differently* (doubled, and blended from the reflected point `2·centroid − v`) —
@@ -15839,7 +15857,9 @@ curve:
 - **`CUSTOM`** — the cross-section is a **user-authored curve in profile space**,
   carried by `custom_profile`. Conceptually the custom profile is a 1-D curve in
   the same `(u, v)` cell, presented to the sampler as an already-tabulated chain
-  of `segments + 1` sample points `(x_i, y_i)` running corner-to-corner. The
+  of `segments + 1` sample points `(x_i, y_i)` — running corner-to-corner
+  whenever `segments` reaches the curve's control-segment count, and a
+  *sub-chain* with unpinned ends when it does not (§8.6.3.1(4).3). The
   curve widget owns its own internal spacing (the user shapes it directly), so
   [S] does **not** run the even-arc-length solve for a custom profile — it
   **reads the curve's tabulated samples** at the requested resolution and uses
@@ -15906,9 +15926,10 @@ default start point at `(1, 0)` and end point at `(0, 1)`). Each profile point
 carries:
 
 - a **position** `(x, y)`;
-- a **pair of per-side interpolation flags**, one for the segment arriving at the
-  point (`h1`, the "left" side) and one for the segment leaving it (`h2`, the
-  "right" side). Each flag is one of four handle kinds, reusing the Bézier
+- a **pair of per-side interpolation flags** — the **arriving-handle kind**
+  (governing the segment that arrives at the point, i.e. its "left" side) and the
+  **leaving-handle kind** (governing the segment that leaves it, its "right"
+  side). Each flag is one of four handle kinds, reusing the Bézier
   handle vocabulary: **vector** (the handle points one-third of the way toward
   the neighbouring control point, producing a straight segment), **auto** (the
   handle is derived from the neighbours to give a smooth tangent — the math is
@@ -15941,15 +15962,32 @@ definition; both are regenerated from the control points on demand.
   `P_i + (P_{i+1} − P_i)/3`, the left handle of `P_{i+1}` at
   `P_{i+1} + (P_i − P_{i+1})/3`. A segment whose *both* bordering handles are
   vector handles is therefore a straight chord.
-- **Auto handle.** Let `a = P − P_prev` and `b = P_next − P` (each length
-  floored to `1` when zero). The tangent direction is the sum of the two unit
-  vectors, `t = a/|a| + b/|b|`, and a scale `L = |t| · 2.5614` sets the handle
-  reach (the constant `2.5614` is a fixed auto-handle tuning factor with no
-  simpler closed form — reproduce it verbatim for parity). When `L ≠ 0` the left
-  handle is `P − t·(|a|/L)` and the right handle is `P + t·(|b|/L)`, so a longer
-  adjacent segment gets a proportionally longer handle. This is the standard
-  smooth "auto" tangent; a run of auto points reproduces a Catmull-Rom-like
-  curve.
+- **Auto handle.** Let `a = P − P_prev` and `b = P_next − P`, and write `|a|`,
+  `|b|` for their lengths **each floored to `1` when the vector itself is zero**.
+  The tangent direction is the sum of the two unit vectors,
+  `t = a/|a| + b/|b|`, and a scale `L = |t| · 2.5614` sets the handle reach (the
+  constant `2.5614` is a fixed auto-handle tuning factor with no simpler closed
+  form — reproduce it verbatim for parity). When `L ≠ 0` the left handle is
+  `P − t·(|a|/L)` and the right handle is `P + t·(|b|/L)`. For two ordinary
+  neighbours that means a longer adjacent segment gets a proportionally longer
+  handle. This is the standard smooth "auto" tangent; a run of auto points
+  reproduces a Catmull-Rom-like curve.
+
+  **The zero-length floor is not merely a division guard, and where it bites it
+  inverts the length rule.** The floored length appears in *two* places: inside
+  the unit vectors that set the tangent **direction**, and again in the reach
+  factors `|a|/L`, `|b|/L` that set the handle **lengths**. A zero neighbour
+  vector therefore contributes **nothing to `t`** — the zero vector divided by
+  the floor is still the zero vector, so `t` collapses to the other side's unit
+  vector alone — while contributing a **unit** length to its own reach. Take
+  `b = 0`: then `t = a/|a|` is a unit vector, `L = 2.5614` exactly, and the right
+  handle sticks out by `1/2.5614 ≈ 0.3904`. That is the *longest* reach any
+  handle can take on a curve confined to the unit square, and it is handed to the
+  side whose neighbour is the *shortest* possible. Read the "proportionally
+  longer" sentence above as applying to non-degenerate neighbours only. This
+  configuration is reachable from a stock preset, not only from hand-built nets
+  (step (3), **supports**), and it is what lets a custom profile's sample chain
+  leave the unit square — see step (3)'s supports bullet and step (5).
 - **Endpoints.** The first and last control points have only one real
   neighbour. The missing neighbour is a **phantom reflection** of the real one
   through the point: for the first point `P_prev := 2·P₀ − P₁`, for the last
@@ -15959,25 +15997,82 @@ definition; both are regenerated from the control points on demand.
   the opposite-side handle mirrored through the point).
 
 **(3) Presets → control points.** A preset is just a named starting
-control-point set. The reproducible ones (a test can predict their samples):
+control-point set. Throughout this step, `points` is the preset's **control-point
+count** and `E = points − 1` its control-segment count; the *requested sample
+count* of step (4) is a different quantity and is called `n` there, never here.
+The reproducible presets (a test can predict their samples):
 
 - **Line** (the default when a custom profile is first enabled): two points,
   `(1, 0)` and `(0, 1)`, both auto. With the phantom-endpoint rule the auto
   handles fall on the line, so the evaluated segment is the straight diagonal
   chord — identical to the superellipse `r = 1` (line) case of §8.6.4. This is
   the trivially-predictable preset for a first A/B pin.
-- **Supports** (a rounded quarter with flat "support loops" either side): a
-  dynamic point count `n` (at least 5, otherwise `segments + 1`). The two points
-  nearest each end are pinned with vector handles to make the flat tangent
-  run-ups `(1, 0)`, then the near-end support, up to `(0.5, 1)` and `(0, 1)`;
-  the interior points, with auto handles, lie on a quarter arc parametrised by
-  `θ_i = (i / (n−3))·(π/2)`, at
-  `x_i = 1 − ½(1 − cos θ_i)`, `y_i = ½ + ½ sin θ_i`. The overall shape is a
-  quarter circle bracketed by two straight support shoulders.
-- **Steps** (a staircase, dynamic count `n`, all vector handles): point `i` sits
-  at `x_i = 1 − 2·⌊(i+1)/2⌋ / X`, `y_i = 2·⌊i/2⌋ / Y`, where `X = n`, `Y = n−2`
-  for even `n` and `X = Y = n−1` for odd `n`. Because every handle is a vector
-  handle, each segment is a straight tread or riser.
+- **Supports** (a rounded quarter with flat "support loops" either side). Its
+  control-point count `points` is **fixed when the preset is built**, from the
+  segment count in force at that moment: `points = 5` if that count is below `4`,
+  otherwise `count + 1`. It is *not* re-derived when the profile is later
+  resampled at a different `segments`, so a supports profile built before a
+  segment count was chosen stays at `points = 5` however many segments the
+  consumer asks for. The layout, by index:
+  - index `0` = `(1, 0)`, vector handles — the start corner;
+  - indices `1 … points−3` = a quarter arc with **auto** handles,
+    `θ_i = (i / (points−3))·(π/2)`, `x_i = 1 − ½(1 − cos θ_i)`,
+    `y_i = ½ + ½ sin θ_i`;
+  - index `points−2` = `(0.5, 1)`, vector handles, and index `points−1` =
+    `(0, 1)`, vector handles — the end shoulder and the end corner.
+
+  Two properties of that layout are load-bearing and easy to predict wrongly
+  from the shape's name. First, **the path carries no `(1, 0.5)` control point at
+  all** — the near-start "support" the name suggests is simply not there; index
+  `1` is occupied by the arc's own first sample. For a large `points` that
+  sample *approaches* `(1, 0.5)`, but with **auto** rather than vector handles,
+  and for a small `points` it is nowhere near it. Second, the arc's last sample
+  lands at `θ = π/2`, i.e. exactly `(0.5, 1)` — the same position as the
+  vector-handled end shoulder. The path therefore always carries a **duplicated
+  point and a zero-length control segment** between indices `points−3` and
+  `points−2`.
+
+  That zero-length segment is not an inert artefact; it is the **highest-ranked
+  segment of the whole preset**, deterministically. Its arrival tangent (item 1
+  of step (4)) is the zero vector, because the shoulder's vector arriving handle
+  is placed one-third of the way toward a *coincident* neighbour and so sits on
+  the shoulder itself. Its departure is perfectly well defined — the degeneracy is
+  entirely in the arrival, because the arc point's *leaving* handle is an **auto**
+  handle, not a vector one — and by the normalisation convention stated with the
+  `turn` pseudocode in step (4) item 1, a segment with **exactly one** zero
+  endpoint tangent scores a **fixed `π/3` = 60°, independent of geometry**. (That
+  reading is specific to the *exactly one* case; a duplicated control point whose
+  two facing handles are *both* vector handles has **both** tangents zero and
+  scores `0°`, the opposite end of the ranking. Item 1 states both cases.) At
+  `points = 5` the two segments flanking `P₁` measure `≈ 28.88°` each and the end
+  shoulder `0°`, so the degenerate segment outranks every other segment of the
+  preset outright. Two consequences follow, and both are observable in the
+  sampled chain:
+  - on the sub-budget branch (step (4) item 3) it is the **first** segment the
+    top-`n` cut takes — at `segments = 1` a supports profile samples nothing but
+    that zero-length segment, returning the pair `(0.5, 1) · (0.5, 1)`;
+  - on the `n ≥ E` branch it is first in line for **leftover advances**, and any
+    segment allotted two or more advances is evaluated at interior Bézier
+    parameters. Its start handle reaches `≈ 0.39` in the direction the arc was
+    travelling (step (2)'s degenerate reach), so those interior samples land
+    **outside the unit square**. At `segments = 5` the even split plus the single
+    leftover give it two advances and one interior sample, `(0.36474, 1.05603)`;
+    at `segments = 8` the even split alone gives it two and the leftover takes it
+    to three, for the interior pair `(0.33969, 1.06640)` and `(0.41985, 1.03320)`.
+    This is a general property of the CUSTOM path, not a supports
+    curiosity; steps (5) and §8.5.5.5(f.3) carry the consequence.
+
+  At `points = 5` the whole control path reads
+  `(1, 0) · (0.85355, 0.85355) · (0.5, 1) · (0.5, 1) · (0, 1)`. All of the above
+  is pinned against the reference in `bmesh-compat-tests/tests/op_bevel.rs`
+  (`bevel_custom_profile_supports_preset_sub_budget_chain_stops_short_of_the_corner`
+  and
+  `bevel_custom_profile_degenerate_control_segment_is_the_sharpest_of_the_preset`).
+- **Steps** (a staircase, dynamic `points`, all vector handles): point `i` sits
+  at `x_i = 1 − 2·⌊(i+1)/2⌋ / X`, `y_i = 2·⌊i/2⌋ / Y`, where `X = points`,
+  `Y = points−2` for even `points` and `X = Y = points−1` for odd `points`.
+  Because every handle is a vector handle, each segment is a straight tread or
+  riser.
 - **Cornice** and **crown** are two fixed decorative-moulding presets — a
   hand-authored table of `13` and `11` control points respectively, mixing
   vector corners with auto-smoothed curves. Their exact coordinates are literal
@@ -15985,8 +16080,26 @@ control-point set. The reproducible ones (a test can predict their samples):
   control points back through the FFI rather than hard-coding a predicted chain.
 
 **(4) Resampling to a requested length.** Given a requested sample count `n`
-(the consumer's `segments`), the curve is resampled to a chain of **`n + 1`
-points** running corner-to-corner, by this budget-and-fill procedure:
+(the consumer's `segments`), the curve is resampled to a chain of **exactly
+`n + 1` points**, by this budget-and-fill procedure. The chain runs
+corner-to-corner — first control point to last — **only when `n ≥ E`**, where `E`
+is the control-segment count (`E = points − 1` in step (3)'s naming); when
+`n < E` the chain is a *sub-chain* whose ends are wherever the surviving segments
+happen to start and finish. That branch is easy to miss and is set out in full in
+item 3 below.
+
+> **Naming, because two counts collide here.** In this step `n` is always the
+> **requested sample count**, never a control-point count — step (3)'s
+> control-point count is `points`, and the two are related only through
+> `E = points − 1`. Read "`n < E`" as "*fewer samples were requested than the
+> curve has control segments*". Because the chain holds `n + 1` samples indexed
+> `0 … n`, **`n` is also the chain's last index**, and it is the only symbol this
+> subsection uses for that — steps (5) and (6) say "index `n`" and mean the final
+> sample. (Do not read it as §8.2.2.1's `N`, which is the *power-of-two* grid
+> resolution `seg_2` of §8.6.3 — a different quantity that happens to be derived
+> from the same `segments`.) The three numbered items below are cited from
+> elsewhere in this document as **§8.6.3.1(4).1**, **(4).2** and **(4).3**, in
+> that order.
 
 1. **Distribute the budget across the control-point segments.** Let `E` be the
    number of segments (`points − 1`). Rank the segments by **turn magnitude**,
@@ -16012,6 +16125,88 @@ points** running corner-to-corner, by this budget-and-fill procedure:
    magnitude, not a signed quantity; left and right turns of the same size rank
    equally.)
 
+   > **`angle_between` is normalise-*then*-compare, and that convention decides
+   > the degenerate case — which is not hypothetical.** The measure does **not**
+   > evaluate `acos(dot / (|departure|·|arrival|))` on the raw inputs. It
+   > **normalises each input first**, to `d̂` and `â`, and then reads the angle off
+   > a *chord* between unit vectors, branching on the sign of `dot(d̂, â)`:
+   >
+   > ```text
+   > dot(d̂, â) ≥ 0   (acute half, the boundary inclusive):
+   >     turn = 2·asin(|d̂ − â| / 2)          — the difference chord
+   > dot(d̂, â) < 0   (obtuse half):
+   >     turn = π − 2·asin(|d̂ + â| / 2)      — the SUM chord
+   > ```
+   >
+   > Note which input the obtuse arm negates: **exactly one**, giving the *sum*
+   > chord. Negating *both* leaves `|d̂ − â|` unchanged and turns that arm into
+   > `π − turn` — the clean rank inversion the sanity anchor below exists to catch,
+   > this time baked into the formula rather than into the direction of `arrival`.
+   > (For unit vectors at angle `θ`, `|d̂ − â| = 2 sin(θ/2)` and
+   > `|d̂ + â| = 2 cos(θ/2)`; both arms then return `θ`.) A segment whose two
+   > endpoint tangents point more than a right angle apart — a segment that curls
+   > back on itself, which a two-sharp-corner control net produces easily — is
+   > scored by the obtuse arm, and *only* by the obtuse arm, so getting it wrong
+   > inverts the rank of exactly those segments and of nothing else. **No worked
+   > example in this section catches that:** every net below is acute throughout,
+   > and the supports conclusions survive even the `120°` misreading described
+   > next, because `120 > 28.88` picks the same segment. The obtuse arm therefore
+   > gets a fixture of its own, cited at the end of this blockquote.
+   >
+   > The **`≥ 0` on the branch condition is load-bearing, not a tie-breaking
+   > detail**, because the degenerate case sits at `dot = 0` *exactly*. Normalising
+   > the zero vector yields the **zero vector** — no error, no NaN, no rejection —
+   > so a zero input gives `dot(d̂, â) = 0`, which takes the **acute** arm. With one
+   > input zero the difference chord is the surviving unit vector's own length, `1`:
+   >
+   > ```text
+   > turn = 2·asin(1/2) = π/3 = 60°     — a fixed constant,
+   >                                      independent of the other input
+   > ```
+   >
+   > Do not paraphrase the branch as "when the two point apart" and read that as
+   > "not strictly the same way": the obtuse arm is strictly `dot < 0`. Take the
+   > `dot = 0` degenerate case down the obtuse arm instead and it scores
+   > `π − 60° = 120°` — which, as noted above, no worked example here would catch.
+   >
+   > **That `60°` is the *exactly one zero tangent* case**, and it is the one
+   > step (3)'s **supports** preset always contains: the segment's arrival tangent
+   > is zero (a vector arriving handle placed one-third of the way toward a
+   > coincident neighbour lands on the point itself) while its departure, coming
+   > off an auto handle, is not. Such a segment does **not** score `0` and it does
+   > **not** score `π`; it scores exactly `60°`, which on a typical smooth net
+   > *outranks the genuinely curved segments*. **Both tangents zero is a different
+   > answer:** a duplicated control point carrying **vector** handles on *both*
+   > facing sides makes the departure zero as well, the difference chord is
+   > `|0 − 0| = 0`, and the segment scores **`0°`** — the ranking's minimum, tied
+   > with every straight chord. Both configurations are reachable; do not
+   > generalise the `60°` to "a zero-length control segment".
+   >
+   > Three readings a reader is likely to reach for get this wrong in load-bearing
+   > ways, and the third is the one this blockquote's own phrasing most invites:
+   >
+   > - `atan2(cross, dot)` on the raw inputs returns `0` and ranks the degenerate
+   >   segment as maximally straight, tying it with every straight chord;
+   > - `acos(dot / (|d|·|a|))` on the raw inputs returns `NaN` and poisons the
+   >   comparator;
+   > - **normalise first and then `acos(dot(d̂, â))`** — the natural reading of
+   >   "normalises each input first" — returns `acos(0) = 90°`. Neither `0`, nor
+   >   `NaN`, nor `60°`. On the supports preset it happens to preserve every
+   >   selection pinned below (`90 > 28.88`), so an implementation carrying it
+   >   passes those pins and diverges only on a net with a genuine turn between
+   >   `60°` and `90°`.
+   >
+   > The `60°` case is on the path of a stock preset at a stock segment count, not
+   > an exotic corner. Both halves of the convention, and the obtuse arm, are pinned
+   > against the reference in `bmesh-compat-tests/tests/op_bevel.rs`:
+   > `bevel_custom_profile_degenerate_control_segment_is_the_sharpest_of_the_preset`
+   > (one zero tangent ⇒ `60°`),
+   > `bevel_custom_profile_both_zero_tangents_score_zero_not_sixty_degrees_oracle`
+   > (both zero ⇒ `0°`) and
+   > `bevel_custom_profile_obtuse_turn_outranks_its_acute_neighbours_oracle` (a
+   > `≈ 170°` segment outranks its two `≈ 85°` flanks, which the `π − turn`
+   > misreading inverts).
+
    > **Sanity anchor — the direction of `arrival` is the whole failure mode
    > here, so check this before trusting an implementation.** A perfectly
    > straight segment (both bordering handles vector handles, or any collinear
@@ -16035,7 +16230,73 @@ points** running corner-to-corner, by this budget-and-fill procedure:
      the even split always leaves each curved segment at least one sample, so
      the reservation can never starve a curved segment.)
    - if `n < E`: there is not enough budget for every segment, so the whole
-     budget goes one-per-segment to the `n` segments with the largest `turn`.
+     budget goes one-per-segment to the `n` segments with the largest `turn`
+     — **ranked over every control segment, straight ones included**, and with
+     no per-segment reservation of any kind. The curved/straight distinction
+     that shapes the `n ≥ E` branch plays **no part** here: it is a plain
+     top-`n` cut of the same descending-`turn` ranking. Each selected segment
+     receives **exactly one** advance (so no segment on this branch is ever
+     sampled at an interior Bézier parameter — see item 3), and every segment
+     outside the cut receives **zero** and is skipped entirely.
+
+     > **Restricting the cut to the curved segments is a real, silent bug.**
+     > A straight segment scores `turn = 0` exactly (the sanity anchor above), so
+     > while `n ≤ curved_count` the top-`n` cut lands on curved segments anyway
+     > and the two readings agree — a straight segment can only sneak into such a
+     > cut by tying with a curved segment that itself scores `0`. The moment
+     > `curved_count < n < E` they
+     > diverge: the reference hands the surplus advances to straight segments and
+     > still produces `n` of them, whereas a curved-only cut produces only
+     > `curved_count`, and the chain comes out **short** — fewer than `n + 1`
+     > samples, hence a ring with the wrong vertex count. Nothing about that
+     > failure is loud: the budget still "sums" to what the filtered ranking
+     > offered, so a shortfall shows up only as a mesh that does not match. Rank
+     > over all `E` segments.
+     >
+     > Worked, on a five-point net with **two straight and two curved** control
+     > segments — the **mixed net**
+     > `P₀(1,0) → P₁(0.80,0.05) → P₂(0.50,0.40) → P₃(0.15,0.85) → P₄(0,1)`. Its
+     > handles, stated per point as `(arriving, leaving)` so the net can be rebuilt
+     > exactly (there are **four** auto handles, spread over three points):
+     >
+     > ```text
+     > P₀ (vector, vector)     P₁ (vector, auto)     P₂ (auto, auto)
+     > P₃ (auto,   vector)     P₄ (vector, vector)
+     > ```
+     >
+     > A segment is curved when *either* bordering handle is non-vector, so
+     > segments `1` (`P₁→P₂`) and `2` (`P₂→P₃`) are curved and segments `0` and
+     > `3` are straight chords. `E = 4`, `curved_count = 2`, and the measured
+     > turns are
+     >
+     > ```text
+     > segment    0        1         2        3
+     > turn      0°     19.04°     2.20°     0°
+     > ```
+     >
+     > — note the two curved segments are **far apart** in the ranking, so
+     > `n = 1` and `n = 2` are fully determinate. Sampled chains:
+     >
+     > ```text
+     > n   reference chain                                                    length
+     > 1   (0.80,0.05) (0.50,0.40)                                              2
+     > 2   (0.80,0.05) (0.50,0.40) (0.15,0.85)                                  3
+     > 3   ‹tie› — length 4, contents not derivable (see below)                 4   ←
+     > 4   (1.00,0.00) (0.80,0.05) (0.50,0.40) (0.15,0.85) (0.00,1.00)          5
+     > ```
+     >
+     > At `n = 3` the cut has run out of curved segments and takes a **straight**
+     > one, giving the required four samples. A curved-only cut would stop at the
+     > two curved segments and return a three-sample chain — one short. *Which*
+     > straight segment is taken is the tie question below: segments `0` and `3`
+     > both score `0`, so `{0,1,2}` (chain `(1.00,0.00) (0.80,0.05) (0.50,0.40)
+     > (0.15,0.85)`) and `{1,2,3}` (chain `(0.80,0.05) (0.50,0.40) (0.15,0.85)
+     > (0.00,1.00)`) are **equally admissible and differ at both ends** — which is
+     > why the row above prints a placeholder rather than one arbitrary
+     > resolution. That the cut takes one of them, and that the chain is four
+     > long, is not in doubt, and the length is what the pin asserts:
+     > `bmesh-compat-tests/tests/op_bevel.rs`
+     > (`bevel_custom_profile_sub_budget_cut_reaches_into_straight_control_segments`).
 
    **When the ranking is observable.** The ranking only moves a sample when
    there is a remainder to place. On the `n ≥ E` branch with no straight
@@ -16108,6 +16369,24 @@ points** running corner-to-corner, by this budget-and-fill procedure:
    > multiple of `E` lands there. Before claiming parity on straight-heavy
    > profiles, pin the tie behaviour empirically against the reference; these
    > fixtures do not pin it, and this section does not define it.
+   >
+   > **On the `n < E` branch the tie zone is structural, not incidental.** There
+   > the cut is a plain top-`n` over all segments, and every straight segment
+   > scores exactly `0` — the ranking's *minimum*. So the cut can only fall inside
+   > a block of equal scorers once `n` exceeds the curved-segment count, and from
+   > that point on *which* straight segments are taken is undefined. Two
+   > consequences worth separating, because only one of them is unpinnable:
+   >
+   > - **How many** advances are handed out is fully defined: exactly `n`, hence a
+   >   chain of exactly `n + 1` samples, whatever the tie order does. An
+   >   implementation can and must reproduce that.
+   > - **Which** straight segments are taken — and therefore the sub-chain's
+   >   actual point positions — is not derivable when `curved_count < n < E`.
+   >
+   > For an all-straight net (the **steps** preset) at `n < E`, *nothing* about
+   > the resulting sub-chain is derivable: every segment scores `0`, so the entire
+   > selection, including both of its unpinned ends (item 3), comes out of the
+   > undefined order.
 
 2. **Sample each segment at even parameter.** A segment allotted `m` samples is
    evaluated at `m + 1` Bézier points at **evenly-spaced parameter**
@@ -16115,7 +16394,11 @@ points** running corner-to-corner, by this budget-and-fill procedure:
    **share** their boundary sample (the `t = 1` point of one equals the `t = 0`
    point of the next, both being the shared control point), so the segment
    budgets sum to `n` interior advances and the filled chain has exactly `n + 1`
-   entries, its ends pinned to the first and last control points.
+   entries. When **every** segment is allotted at least one advance — which is
+   exactly the `n ≥ E` branch, and only that branch — those shared boundaries
+   chain all `E` segments together and the result runs from the first control
+   point to the last. A segment allotted **zero** advances contributes nothing
+   and is stepped over silently; item 3 is what that does to the chain.
 
    The spacing to state precisely: **within a segment the samples are even in
    Bézier parameter, not even in arc length.** (The curve widget *does* have an
@@ -16124,6 +16407,195 @@ points** running corner-to-corner, by this budget-and-fill procedure:
    gated on the "sample by even lengths" flag, which bevel leaves off. So the
    bevel oracle's chain is parameter-spaced, and this is what determines the
    sample positions.)
+
+3. **What the chain contains when segments are skipped (`n < E`) — there are no
+   forced endpoints.** This is the branch where the chain stops being a
+   corner-to-corner traversal of the curve, and the rule is *not* "sample the
+   whole curve coarsely". It is worth stating mechanically, because the shape it
+   produces is surprising and an implementation that "helpfully" pins the ends
+   will diverge.
+
+   Write the selected segments — the top-`n` of item 1 — in **ascending index**
+   order as `s₀ < s₁ < … < s_{n−1}`. Each holds exactly one advance, so each
+   contributes its own `t = 0` and `t = 1` samples, which for a single advance are
+   just its two bounding control points. Those contributions are laid down
+   consecutively with the *shared-boundary overlap of item 2 still applied* — the
+   next segment's `t = 0` sample is written over the previous one's `t = 1`
+   sample, whether or not the two segments are actually adjacent on the curve.
+   The chain that falls out is therefore:
+
+   ```text
+   chain[j]  =  P[s_j]           for j = 0 … n−1
+   chain[n]  =  P[s_{n−1} + 1]
+   ```
+
+   In words: **the start point of every selected segment, in curve order, then
+   the end point of the last selected segment.** Three consequences:
+
+   - **Every sample is a control point.** No interior Bézier evaluation happens
+     anywhere on this branch, so the handle rule of step (2) affects the chain
+     only through the ranking of item 1, never through a sampled position.
+   - **Neither end is pinned.** `chain[0]` is the first control point only if
+     segment `0` was selected; `chain[n]` is the last control point only if
+     segment `E−1` was selected. Otherwise the chain simply begins and ends
+     partway along the curve. Do **not** overwrite `chain[0]` / `chain[n]` with
+     the outer control points — that is a divergence, and the sole cheap way to
+     get this branch wrong.
+   - **A skipped run becomes a jump, not a shortcut through it.** When the
+     selected set is non-contiguous the chain steps straight from `P[s_j]` to
+     `P[s_{j+1}]`, and the control points strictly between them never appear.
+
+   ```text
+   E = 4, n = 2, selected = {0, 3}   (segments 1 and 2 outranked)
+   selected spans drawn ──solid──, skipped spans drawn ┄┄dashed┄┄
+
+       P0 ──seg0── P1 ┄┄seg1┄┄ P2 ┄┄seg2┄┄ P3 ──seg3── P4    control net
+       ▲                                   ▲           ▲
+       │                                   │           │
+    chain[0]                            chain[1]    chain[2]
+     = P[s₀]                             = P[s₁]    = P[s₁+1]
+       └───────────── one jump ────────────┘
+             P1 and P2 never appear — for different reasons:
+               P1 : seg0 WAS selected and P1 is its t = 1 sample, but seg3's
+                    t = 0 sample lands on the same chain slot and overwrites it
+               P2 : never written at all — seg2 was not selected
+   ```
+
+   The two vanished control points vanish for **different reasons**, and
+   conflating them is how the rule gets mis-stated:
+
+   - `P2` sits at the far end of an *unselected* segment. Nothing ever writes it.
+   - `P1` is the `t = 1` sample of segment `0`, which **was** selected — segment
+     `0` genuinely contributes it. It disappears because item 2's shared-boundary
+     overlap makes the *next* contribution, segment `3`'s `t = 0` sample `P3`,
+     land on the same chain slot and overwrite it. Adjacency on the curve is not
+     consulted; the overlap is applied unconditionally.
+
+   So a selected segment does **not** guarantee that both of its endpoints appear
+   in the chain — only its start point does (and the last selected segment's end
+   point, which nothing follows to overwrite).
+
+   A control net that produces exactly this — the **split net**: `(1, 0) →
+   (0.90, 0.40) → (0.60, 0.55) → (0.10, 0.60) → (0, 1)`, with vector handles
+   everywhere except `P₁`'s arriving handle and `P₃`'s leaving handle. That makes
+   the two *outer* segments the curved ones (`turn ≈ 24.70°` and `≈ 35.13°`) and
+   the two middle segments straight (`turn = 0`), so the top-2 cut takes `{0, 3}`
+   with no tie at the cut. The reference chains, confirming both the jump and the
+   count:
+
+   ```text
+   n   selected     chain                                                 length
+   1   {3}          (0.10,0.60) (0.00,1.00)                                 2
+   2   {0,3}        (1.00,0.00) (0.10,0.60) (0.00,1.00)     ← the jump      3
+   4   {0,1,2,3}    (1.00,0.00) (0.90,0.40) (0.60,0.55)                        5
+                    (0.10,0.60) (0.00,1.00)          ← n = E: corner-to-corner
+   ```
+
+   (`n = 3` is omitted deliberately: it must take one of the two tied straight
+   segments, so which of `P₁` / `P₂` reappears is not derivable — see the tie
+   blockquote in item 1.) Pinned against the reference in
+   `bmesh-compat-tests/tests/op_bevel.rs`
+   (`bevel_custom_profile_sub_budget_skipped_segments_become_a_jump`).
+
+   **Worked verification (reproducible).** The same two mirror-image all-auto
+   nets as item 1 (`E = 3`; turn order `0 < 1 < 2` for `LATE_TURN`, `2 < 1 < 0`
+   for `EARLY_TURN`), now driven below their control-segment count. The reference
+   chains are:
+
+   ```text
+   n   selected   LATE_TURN chain
+   1   {2}        (0.20,0.35) (0.00,1.00)
+   2   {1,2}      (0.85,0.10) (0.20,0.35) (0.00,1.00)
+   3   {0,1,2}    (1.00,0.00) (0.85,0.10) (0.20,0.35) (0.00,1.00)   n = E: corner-to-corner
+
+   n   selected   EARLY_TURN chain
+   1   {0}        (1.00,0.00) (0.35,0.20)
+   2   {0,1}      (1.00,0.00) (0.35,0.20) (0.10,0.85)
+   3   {0,1,2}    (1.00,0.00) (0.35,0.20) (0.10,0.85) (0.00,1.00)   n = E: corner-to-corner
+   ```
+
+   The pair is again what makes this conclusive, and it separates the two halves
+   of the endpoint question cleanly: `LATE_TURN` at `n = 2` starts at `(0.85,
+   0.10)` — the widget corner `(1, 0)` is **absent**, so the start is not pinned;
+   `EARLY_TURN` at `n = 2` ends at `(0.10, 0.85)` — the widget corner `(0, 1)` is
+   **absent**, so the end is not pinned either. Both are pinned against the
+   reference in `bmesh-compat-tests/tests/op_bevel.rs`
+   (`bevel_custom_profile_sub_budget_chain_has_no_forced_endpoints`).
+
+   **This branch is reachable from a stock preset, not only from hand-built
+   nets.** The **supports** preset of step (3), built before a segment count is
+   chosen, has `points = 5` control points and therefore `E = 4`; ask it for
+   `segments = 3` and, since `3 < E = 4`, the sub-budget branch fires. Its four
+   turns are, in full (step (3) derives them):
+
+   ```text
+   segment    0         1         2                     3
+              P0→P1     P1→P2     P2→P3 (zero-length)   P3→P4
+   turn       28.88°    28.88°    60.00°                0°
+                └── tied ──┘        ↑                   ↑
+                                    │                   └─ the only straight
+                                    │                      (vector–vector) segment
+                                    └─ degenerate: its arrival tangent is the
+                                       zero vector and its departure tangent is
+                                       not ⇒ a fixed 60° (item 1). Had *both*
+                                       been zero — a duplicated point with vector
+                                       handles on both facing sides — it would
+                                       score 0°, not 60°.
+   ```
+
+   Three consequences of that ranking, which have to be kept apart — two
+   determinate, one not:
+
+   - **The `n = 3` cut is tie-free at its boundary.** The end shoulder is the
+     preset's only straight segment and is *uniquely* the lowest-ranked, so the
+     top-3 cut is `{0, 1, 2}` however the three above it are ordered among
+     themselves. The chain is
+
+     ```text
+     (1.00,0.00) (0.85355,0.85355) (0.50000,1.00000) (0.50000,1.00000)
+     ```
+
+     — four samples, starting at the widget corner `(1, 0)` but **ending at
+     `(0.5, 1)`**, with the widget corner `(0, 1)` absent, and with the last two
+     samples coincident because the preset's path duplicates that point. An
+     implementation that pins `chain[n]` to the last control point writes
+     `(0, 1)` there and diverges on a stock preset at a stock segment count.
+     Pinned in `bmesh-compat-tests/tests/op_bevel.rs`
+     (`bevel_custom_profile_supports_preset_sub_budget_chain_stops_short_of_the_corner`).
+   - **`n = 1` is also tie-free, and it is the sharper pin.** The zero-length
+     segment scores `60°` — strictly above everything else — so the top-1 cut is
+     `{2}` and the entire chain is the coincident pair
+     `(0.50000,1.00000) (0.50000,1.00000)`. A profile whose degenerate segment
+     were scored `0` instead (the `atan2` reading warned against in item 1) would
+     take segment `0` and return `(1.00000,0.00000) (0.85355,0.85355)` — a
+     completely different chain, at the cheapest possible segment count. Pinned
+     as `bevel_custom_profile_degenerate_control_segment_is_the_sharpest_of_the_preset`.
+   - **`n = 2` is *not* derivable and must not be pinned.** The two segments
+     flanking `P₁` (segments `0` and `1`; `P₀ = (1, 0)` is the start corner, not
+     an arc sample — the arc's `θ = 0` point `(1, 0.5)` is the one step (3) shows
+     is absent) score **equally, exactly**: `P₁`'s auto tangent is the bisector of
+     the two unit chord directions meeting at `P₁`, and `P₂`'s auto tangent
+     collapses onto the incoming unit chord direction (its other neighbour is the
+     zero-length segment, step (2)), so each of the two spans exactly *half* the
+     control polyline's turn at `P₁`. They are the same angle by construction, not
+     by coincidence. Float evaluation separates them by around `10⁻⁶` degrees, and
+     the reference's observed `n = 2` pick is the opposite of what a naive
+     single-precision replay of the measure predicts — which is the tie
+     blockquote of item 1 in its purest form. Treat `segments = 2` on this preset
+     as undefined.
+
+   **Where the unpinned ends are and are not visible.** Step (6)'s ring fill
+   overrides chain index `0` and index `n` with the sector's two boundvert
+   positions, so a chain whose ends are not the outer control points still
+   produces a ring anchored at the right two corners; the *interior* samples
+   `chain[1 … n−1]` are the ones that reach geometry. The unpinned `chain[0]`
+   does, however, feed the custom `fullness` law **F1** (§8.5.5.5(f.3)), whose
+   sum runs over `i = 0 … n−1` — so F1's remark that index `0` is the cell corner
+   `(0, 1)` holds on the `n ≥ E` branch only. On the `n < E` branch F1 reads
+   whatever control point `s₀` starts at, and a chain that has been "corrected"
+   to pin its ends will therefore land a different `fullness` even though its ring
+   looks right. That is the mechanism by which this defect leaks out of the branch
+   it lives in.
 
 The dense **internal table** mentioned above is built by the *same* procedure at
 a fixed resolution — roughly `16` samples per control-point segment, capped at
@@ -16140,7 +16612,28 @@ separate algorithm for the denser one.
 `(x, y)`. Mapping into the cell's `(u, v)` is the fixed swap of §8.6.3:
 `u_k = y_k`, `v_k = x_k`. With the default corners this sends the widget start
 `(1, 0)` to the cell corner `(u, v) = (0, 1)` and the widget end `(0, 1)` to
-`(1, 0)` — the same ring corners the analytic quadrant pins. This swap fixes the
+`(1, 0)` — the same ring corners the analytic quadrant pins. (When the chain's
+own ends are *not* the widget corners — the `n < E` sub-chain of item (4).3 —
+the ring corners are still hit, because step (6)'s fill writes the boundvert
+positions into chain index `0` and index `n` outright rather than mapping the
+samples there.)
+
+> **A custom chain is not confined to the unit cell — do not clamp it.** The swap
+> is a relabelling, so whatever left the unit square in the widget frame leaves
+> the unit cell in `(u, v)` too, and `cell_to_3d` will happily map a coordinate
+> above `1` to a point *beyond* the cell's own corner. This is not a defect to be
+> corrected at the mapping: it is the auto-handle reach across a zero-length
+> control segment (step (2)), it is reachable from the stock **supports** preset
+> (step (3), whose widget sample `(x, y) = (0.36474, 1.05603)` at `segments = 5`
+> becomes the cell coordinate `(u, v) = (1.05603, 0.36474)`), and the analytic superellipse
+> can never produce it, so nothing upstream of the cell mapping is prepared for
+> it. Two places feel it: the 3-D sample simply lands slightly outside the
+> profile box, and law **F1** (§8.5.5.5(f.3)) sums `x_i + y_i` over the chain, so
+> an out-of-cell sample lifts a custom `fullness` above the value the cell
+> diagonal would bound it to. An implementation that clamps the chain to `[0, 1]²`
+> — a very natural-looking hardening — diverges in *both* places at once.
+
+The swap fixes the
 chain *endpoints*; for an **asymmetric** custom curve it does **not** by itself
 fix which physical boundvert the interior leans toward — that handedness is the
 subject of step (6), and it can re-route the chain into the cell mirrored. From there the
@@ -16158,9 +16651,19 @@ chain values.
 
 **(6) The handedness rule — which physical boundvert each chain end ties to
 (asymmetric profiles only).** Step (5)'s swap fixes the chain's two *endpoints*
-to the two ring corners — chain index `0` (widget start `(1, 0)`) to cell
-`(0, 1) = start = B_k`, chain index `N` (widget end `(0, 1)`) to cell
-`(1, 0) = end = B_(k+1)`, exactly the corners §8.2.2.1 pins. That is the *whole*
+to the two ring corners — the chain's **first sample** (index `0`) to cell
+`(0, 1) = start = B_k`, its **last sample** (index `n`) to cell
+`(1, 0) = end = B_(k+1)`, exactly the corners §8.2.2.1 pins. (On the `n ≥ E`
+branch those two samples *are* the widget corners `(1, 0)` and `(0, 1)`, i.e. the
+curve's first and last control points. On the `n < E` sub-chain of item (4).3
+they are **not guaranteed to be** those corners — they are wherever the surviving
+control segments start and finish, which may or may not include a corner; per
+(4).3, `chain[0]` *is* the first control point exactly when segment `0` was
+selected, and `chain[n]` the last exactly when segment `E−1` was — and, when they
+are not, the ring corners are still hit only because the `k = 0` / `k = n` special
+cases below overwrite them outright. Everything in this step is about the chain's
+*first and last sample*, never about which control point that sample happens to
+be.) That is the *whole*
 story for an analytic superellipse, because the superellipse quadrant is
 **symmetric across the cell diagonal `u = v`**: feeding its chain forward or
 feeding it reflected-and-reversed lands the *same* set of 3-D samples, so the
@@ -16177,14 +16680,15 @@ mid-chain):
 
 - **`reverse = false` (forward).** Chain sample `k` feeds cell coordinates
   `(u_k, v_k) = (y_k, x_k)` — the step-(5) swap exactly as written. The profile's
-  own shape-start (its first control point, widget `(1, 0)`, chain index `0`)
-  ties to `B_k`.
+  own **shape-start** — meaning chain index `0`, which is the curve's first
+  control point on the `n ≥ E` branch and the first *surviving* segment's start
+  point on the `n < E` branch — ties to `B_k`.
 - **`reverse = true` (mirrored).** Chain sample `k` feeds
-  `(u_k, v_k) = (x_(N−k), y_(N−k))` — the *same* chain read from the far end with
+  `(u_k, v_k) = (x_(n−k), y_(n−k))` — the *same* chain read from the far end with
   the axis swap **dropped**. This reflects every interior sample across the cell
   diagonal `u = v` and reverses the index order, so the profile's shape-start now
   ties to `B_(k+1)` instead. The two endpoints are unaffected (they are pinned to
-  `start` / `end` directly by the `k = 0` / `k = N` special cases).
+  `start` / `end` directly by the `k = 0` / `k = n` special cases).
 
 **How `reverse` is fixed — and why it splits on *what is being beveled*.**
 `reverse` is `!is_start_side(B_k)`, where `is_start_side` is a mark carried by
