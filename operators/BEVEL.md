@@ -9684,6 +9684,8 @@ at the arc's 45° point in the cell — `(u, v) = (sin 45°, cos 45°) ≈ (0.70
 0.707)` — mapped through `cell_to_3d` and projected, **not** at the straight
 chord midpoint.
 
+<a id="degenerate-mid"></a>
+
 **The degenerate-`mid` rescue — two tiers, then collapse.** Everything above rests
 on the `start`–`mid`–`end` triangle having **area**. The cell's two axes are that
 triangle's legs (`a_axis = mid − start`, `b_axis = mid − end`) and its normal is
@@ -14732,7 +14734,21 @@ Why each branch is load-bearing, in the order an implementation gets them wrong:
   it. See (f.6) for exactly which verts set it.
 - **A vert already on the surface is a fixed point** in every branch, so the snap is
   safe to apply to the boundverts and to any rim sample that happens to be exact. On
-  this path it is applied to all of them unconditionally.
+  this path it is applied to all of them unconditionally. *In exact arithmetic* — see
+  the next bullet, which is the one exception and it is not a small one.
+- **Branch R is ill-conditioned for `r < 1`, in a coordinate that is near zero.** The
+  `r`-norm's `t ↦ t^r` is a violent expansion of small `t` when `r` is small:
+  `(10⁻⁷)^{0.35} ≈ 3.5·10⁻³`. So a coordinate that *should* be zero but carries a
+  rounding of relative size `ε` pulls the whole snapped point inward by
+  `(1 + ε^r)^{1/r} − 1 ≈ ε^r / r` — percent-level at a deep-concave exponent, from a
+  one-ulp input. On the 3-D grid paths every coordinate is either a genuine `O(1)` octant
+  coordinate or a **literal** zero the construction wrote, and this never bites. It bites
+  on the (f.6) pipe replant, whose third coordinate and whose corner-coincident in-plane
+  coordinate are **mathematically zero but arrive as the residue of a solve** — the
+  distinction that matters is not "is this coordinate zero?" but "was it *written* as
+  zero or *computed* to be zero?", because only the second carries a rounding for `t ↦
+  t^r` to amplify. The full account, with the magnitude table and the rule for
+  budgeting it, is [(f.6.2)](#pipe-replant-conditioning).
 
 Branch R is still worth recognising for what it is — **the superellipsoid is the
 unit ball of the `r`-norm**, and the snap is normalisation in that norm — as long as
@@ -15635,7 +15651,8 @@ rather than a control-flow recipe:
    branches C, S, R's 2-D behaviour is exercised), and carry the result back out of
    the cell. The post-condition is the useful statement: **the replanted vert lies on
    the profile curve of `p`'s station**, and its position within that curve is the one
-   the cell map assigns to `p`.
+   the cell map assigns to `p`. Which curve that is, and at which exponent, is
+   [settled below](#pipe-replant-curve) — read that before writing the snap.
 4. **Two shapes admit no curve, and both collapse to a nearest-point rule.** If the
    profile's `start` and `end` coincide the cross-section is a single point and every
    vert replants onto it. If the projected control points are collinear (or otherwise
@@ -15643,6 +15660,147 @@ rather than a control-flow recipe:
    `start'–end'` and the vert replants onto the point of that *segment* nearest it.
    These are not error paths — a pipe through a flat-chamfer profile takes the second
    one routinely — so an implementation must produce the same fallbacks, not assert.
+
+<a id="pipe-replant-curve"></a>
+
+**Which curve the replant snaps onto — the *un-mapped* superellipse, at the operation's
+exponent unless the profile collapsed.** State this before writing any code, because
+there are two
+plausible readings of "the profile curve" in this guide and only one of them is the
+rule:
+
+```text
+   the replant evaluates    u^r + v^r = 1        (§8.6.1, superellipse_v)
+   it NEVER evaluates       1 - superellipse_v(1 - u, r)   (§8.6.4's working_v)
+```
+
+Three facts, in the order they close the question:
+
+- **The replant does not sample a chain at all, so §8.6.4 never enters.** §8.6.4
+  solves for *even-chord spacing* — where to put `segments + 1` points along the
+  cross-section. The replant asks a different question entirely: given a point that is
+  already somewhere near the cross-section, **where on the cross-section does it
+  land?** That is (f.2)'s [surface snap](#superellipsoid-snap), and the property that
+  closes the question is that **all three of its branches are point queries on the
+  curve's own description** — each reads the description directly (branch R and branch
+  C an *equation*; branch S the walls of the clamped unit square) and none of them
+  reads a *parametrisation*. Say it branch by branch, because they are not one rule and
+  this is the caller where conflating them does damage:
+
+  ```text
+     BRANCH C   point query: radial projection in the 2-norm,  a ↦ a/‖a‖₂
+     BRANCH R   point query: radial projection in the r-norm,  a ↦ a/‖a‖_r
+     BRANCH S   point query: an AXIS SNAP in the clamped unit square — NOT a norm,
+                             not a projection, and (f.2) says so explicitly
+  ```
+
+  Branch S is the branch this very post-pass is the *only* caller of — (f.2) says so —
+  so "the replant normalises in the `r`-norm" is exactly the summary to avoid here: at a
+  square or square-in exponent it is false, and acting on it collapses the square
+  cross-section into a wedge. What the three branches *do* share — and it is all this
+  argument needs — is that none of them walks the curve. Nothing about spacing,
+  even-chord or otherwise, plays any part in the placement: the snapped position is a
+  function of the vert's cell coordinates and the exponent alone, so two grid verts
+  entering the snap at the same cell coordinates land on the same point regardless of
+  how the chains were sampled. Step 3 above therefore says "apply the **three-branch**
+  surface snap", and it means all three.
+- **§8.6.4's working curve is strictly internal to §8.6.4.** The anti-diagonal
+  reflection `A` and the step-5 un-map are a **change of variables inside the chord
+  solver**, adopted only because the concave quadrant's gradient is unbounded and the
+  solver's advance bracket needs a bounded one. Working coordinates never leave that
+  solver: everything downstream — the emitted chain, (f.2)'s snap, and this replant —
+  sees real `(u, v)`. §8.6.4's [scope statement](#working-curve-scope) says the same
+  thing from the other end. An implementation that reaches for `working_v` here has
+  imported a solver-local device into a consumer that never calls the solver.
+- **The exponent is the operation's `r` — unless this profile is flagged linear.**
+  There is no per-boundvert exponent field to look up, and looking for one is a wasted
+  search: §8.2.2.1's profile record carries the three control points, the projection
+  setup (`plane_point`, `mid_plane_normal`, `projection_dir`) and a **linear flag**, and
+  §8.6.2 derives `r` from the operation-wide `profile` scalar. So the rule is a one-bit
+  override rather than a lookup. A profile whose
+  [degenerate-`mid` rescue](#degenerate-mid) reached tier-3 **collapse** is flagged
+  linear, hence evaluated at `r = 1` — the same exponent §8.6.2's `EXP_LINE` names, but
+  reached per-profile by the flag and not by that gate, which reads the operation-wide
+  `profile` scalar only — and keeps that flag whatever the user's `profile`
+  slider says, so a pipe whose cross-section profile collapsed replants onto a straight
+  chord even at `profile = 0.9`. Every other pipe replants at the operation's `r`.
+
+  **Reading the flag is a cheap early-out, not an independent branch — a collapse
+  *implies* step 4's second fallback.** Tier-3 sets `mid` to the plain midpoint of
+  `start–end` (§8.2.2.1), so the control triple is collinear; the station projection is
+  an orthogonal projection, hence affine, so the *projected* triple `start'`, `mid'`,
+  `end'` is collinear too, at **every** station; so step 4's "collinear projected
+  control points → nearest point on the `start'–end'` segment" fallback fires
+  unconditionally and no cell is ever built. §8.2.2.1 states the same thing from the
+  other end — a collapsed profile does not use the cell map at all. An implementation
+  may therefore test the flag up front and go straight to the chord, or test nothing and
+  let step 4 catch it; the two agree by construction, and the flag test merely saves the
+  per-station collinearity check. What an implementation must **not** do is invent a
+  per-boundvert exponent, or read anything but the operation's `r` on a profile that did
+  not collapse.
+
+**A corollary worth stating separately, because it is what a wrong reading looks like on
+a mesh.** For `r < 1` the true superellipse dips **inside** the chord `u + v = 1`, and
+its anti-diagonal image bulges **outside** it. So the two readings are not "slightly
+different placements": a working-curve replant puts every replanted vert at
+`u + v ≥ 1` — the cap bulges *out* of the tube where the profile is a concave notch —
+while the correct replant puts them at `u + v ≤ 1`. At `profile = 0.1` the deepest point
+of the correct curve is `(√profile, √profile) = (0.31623, 0.31623)`, i.e. `u + v =
+0.632`, against `1.368` for the mirror image. That gap is the discriminator the pin
+[`bevel_edge_pipe_replant_lands_inside_the_unmapped_superellipse_chord`](../../bmesh-compat-tests/tests/op_bevel.rs)
+asserts on the oracle: every cap vert of a concave-profile pipe junction sits at
+`u + v ≤ 1`, and the replanted ones sit on `u^r + v^r = 1`.
+
+So a deep-concave pipe divergence that puts a replanted vert **outside** the chord is
+always this mistake and never arithmetic — the conditioning error of (f.6.2) is a
+*shrink*, always **inward relative to the chord**, so it cannot produce an outside
+point. Be precise about which quantity is unsigned: the **displacement** the
+conditioning causes has a fixed sense (inward), but the **delta between two
+backends** does not, because each backend shrinks a different subset of verts by a
+different amount and neither subset contains the other. So "moves every replanted vert
+*not at a cell corner* outward past the chord" is the wrong-curve fingerprint — the
+corner exclusion is exact, because the anti-diagonal reflection fixes both ring corners
+(§8.6.1's [near-miss blockquote](#not-a-branch)), and it is what makes the two
+fingerprints act on disjoint vert sets; "moves one or two verts by a
+percent, inward on this backend and not on that one" is the arithmetic, and its
+[fingerprint list](#pipe-conditioning-fingerprint) is in (f.6.2).
+
+**The third cell coordinate is identically zero — force it, do not carry a residual.**
+The station plane is *defined* to pass through `p` (step 2), and the three control
+points are projected into that same plane, so `p`'s out-of-plane cell coordinate is
+zero as a matter of construction, not as an approximation. Feed the snap `(u, v, 0)`
+with a literal zero. The reason to be emphatic about a coordinate that "is obviously
+zero" is that the surface snap raises each coordinate to the power `r`, and for a
+concave `r` the map `t ↦ t^r` turns a rounding-level residual into a first-order
+term — `(10⁻⁷)^{0.35} ≈ 3.5·10⁻³`, not `10⁻⁷`. See
+[(f.6.2)](#pipe-replant-conditioning), which is entirely about that amplification.
+
+> **Which third coordinate? — a completion the rule then makes irrelevant.**
+> §8.2.2.1's cell map is `cell_to_3d(u, v)`, **2-D → 3-D**: the guide defines no third
+> cell axis, and there is nothing to "invert" to obtain one. A snap written as a 3-D
+> routine nevertheless needs a third slot, so complete the map the obvious way —
+>
+> ```text
+>    cell_to_3d_w(u, v, w) = cell_to_3d(u, v) + w · station_normal
+> ```
+>
+> — a **unit** third axis alongside the two `offset`-scale in-plane axes `a_axis`,
+> `b_axis`. Name that axis carefully: it is the **station** plane's normal, i.e. the
+> unit pipe direction (equivalently, §8.2.2.1's normal recomputed from the *projected*
+> control triple), and **not** the `mid_plane_normal` stored on the profile record.
+> That stored field is the normal of the *un*-projected profile plane — the one
+> §8.2.2.1 zeroes on a tier-3 collapse and repoints on a rescue — and the two coincide
+> only when the profile plane happens to be perpendicular to the pipe axis. That holds
+> on the straight-tube fixtures and is not established in general; if it held in
+> general, step 2's projection would degenerate to a translation, which it does not.
+> Under `w = 0` the choice is unobservable either way, and the completion is stated only
+> so that "the third cell coordinate" names something definite. It is worth pinning
+> anyway because [(f.6.2)](#pipe-replant-conditioning)'s first channel does arithmetic
+> in this frame — its "a world out-of-plane displacement `δ` arrives as third cell
+> coordinate `δ`" is exact under the pipe-axis reading and picks up a `1/cos θ` (plus
+> cross-talk into `u`, `v`) under the stored-normal one — and because that channel is
+> about what happens when an implementation lets `w` be *computed* through this
+> completion instead of written.
 
 <a id="pipe-replant-window"></a>
 
@@ -15875,6 +16033,15 @@ here, and the sector reading names the wrong chains:
   ladder. This exemption is *forced*, not incidental: §8.2.2.1's rescue tiers collapse
   such a chain's profile cell to the straight chord before any sampler runs, so no
   exponent and no valence can put curvature back into it.
+
+  > **"Identity" is exact-arithmetic identity, and that is where the conditioning band
+  > lives.** An exempt chain lies on the axis-parallel line through one of the profile's
+  > two endpoints, so its window samples `⌊n/2⌋+1 … n−1` enter the replant's snap at the
+  > cell corner `(0, 1)` or `(1, 0)` — the worst-conditioned point of (f.2) branch R at a
+  > concave exponent. They contribute nothing to the mirror-break ladder above (the snap
+  > returns them unchanged) and everything to
+  > [(f.6.2)](#pipe-corner-coincident-verts)'s divergence band (the snap returns them
+  > *almost* unchanged). Same verts, two different questions.
 
   > **Do not restate this as "a chain across a 180° (coplanar-faces) *sector*".** The
   > straight tube has a genuine 180° sector — on the valence-3 junction it is the sector
@@ -16224,6 +16391,386 @@ on a ring that is not symmetric, and the cap it produces is correspondingly
 approximate **in the oracle too**. Match the oracle; do not "improve" it. (Driving
 genuinely per-edge unequal offsets into BMesh at all also needs the per-element
 weight path — an orthogonal FFI matter, §8.7.)
+
+<a id="pipe-replant-conditioning"></a>
+
+###### 8.5.5.5(f.6.2) The deep-concave conditioning band — why the replant cannot be bit-matched below `r ≈ 2/3` (`profile ≈ 0.125`)
+
+The rule in [(f.6)](#pipe-replant-curve) is exact and unambiguous. Its *evaluation* is
+not: the surface snap of [(f.2)](#superellipsoid-snap) branch R is **catastrophically
+ill-conditioned for `r < 1`** in any coordinate that should be zero, and the pipe replant
+is the one caller whose zeros are *computed* rather than *literal* — arrived at by
+cancellation in a coordinate solve, so they arrive as `±10⁻⁷` instead of `0.0`. (The 3-D
+grid paths also feed the snap coordinates that are zero — a ring vert on an octant seam —
+but those are literal zeros written by the construction, and a literal zero has no
+rounding to amplify.) Read "the one caller whose zeros are computed" as a statement about
+the code being *described*: (f.6) requires the implementation to close the
+out-of-plane channel outright by passing a literal `0`, which leaves the in-plane
+channel — where the zero genuinely is a solve residue on both sides — as the one that
+survives the rule. The consequence is a divergence band that
+no implementation can close by being more correct, so it has to be budgeted rather than
+chased. This subsection states the law, the magnitude, and the fingerprint.
+
+**The amplification law.** Branch R returns `a / ‖a‖_r` with
+`‖a‖_r = (a_u^r + a_v^r + a_w^r)^{1/r}`. Suppose one coordinate should be exactly zero
+and instead carries a relative rounding `ε` (i.e. it is `ε` times the leading
+coordinate). The norm picks up a term `ε^r`, and the point is pulled **inward**, toward
+the cell origin, by the relative amount
+
+```text
+   shrink(ε, r)  =  (1 + ε^r)^(1/r) − 1   ≈   ε^r / r          (ε^r ≪ 1)
+```
+
+(The snap returns `a/(1 + shrink)`, so the *actual* fractional pull is
+`shrink/(1 + shrink)` — marginally smaller than `shrink` itself, `1.4 %` smaller on the
+first row below. Quoting `shrink` therefore errs on the conservative side, which is what
+a bound wants; the witness at the end of this subsection uses the exact reciprocal form.)
+
+Read what `t ↦ t^r` does to a small `t` when `r` is small: it is **not** a contraction,
+it is a violent expansion. At `ε = 3·10⁻⁷` — two or three `f32` ulps, `f32`'s epsilon
+being `1.19·10⁻⁷` —
+
+| `profile` | `r` | `ε^r` | `shrink` | world at `offset = 0.2`, **upper bound** |
+|---|---|---|---|---|
+| `0.02` | `0.35437` | `4.9·10⁻³` | `1.38 %` | `≤ 277` quanta |
+| `0.05` | `0.46276` | `9.6·10⁻⁴` | `0.207 %` | `≤ 41.4` quanta |
+| `0.075` | `0.53519` | `3.2·10⁻⁴` | `0.060 %` | `≤ 12.1` quanta |
+| `0.10` | `0.60206` | `1.2·10⁻⁴` | `0.020 %` | `≤ 3.9` quanta |
+| `0.125` | `0.66667` | `4.5·10⁻⁵` | `0.0067 %` | `≤ 1.34` quanta |
+| `0.25` | `1.00000` | `3.0·10⁻⁷` | `3.0·10⁻⁵ %` | `≤ 0.006` quanta |
+
+**The last column is a bound, not a prediction, and the word matters.** `shrink` as
+derived above measures `ε` *relative to the leading coordinate*, and then converts the
+result as if that leading coordinate were `1`. A vert whose leading coordinate is
+`c < 1` picks up `ε^r·c^r` instead, i.e. a world displacement smaller by `c^r` — and
+`c^r` is itself far from negligible at these exponents (`c = 0.5` at `r = 0.354` already
+costs a factor `0.78`). So every figure is the worst case over the cap, which is exactly
+what a tolerance wants and exactly what a *prediction* must not be quoted as. The column
+is `shrink · offset / 10⁻⁵`; one cell unit is one `offset` of world.
+
+**Declare the norm, because at the top row the two norms fall on opposite sides of the
+bound.** The bound column is a **radial (L2)** length: `shrink` pulls the vert along the
+ray from the cell origin, so the figure is the length of that one displacement vector.
+The pins measure in **max-component (L∞)**, the same norm
+§8.5.5.5[(f.6.1)](#pipe-replant-window) pins for its sagitta ladder. `L∞ ≤ L2`, so that
+substitution errs in the direction a bound-check wants: an L∞ reading **over** the bound
+is a real overshoot, while an L∞ reading under it does not by itself certify that the L2
+displacement is under. Quoting L∞ therefore never raises a false alarm — and the first
+row is where that stops being pedantry and starts being load-bearing. Swept on the
+straight tube at `offset = 0.2` (valence-3 and valence-4 × both `vmesh_method`s
+(`ADJ`, `CUTOFF`) × `segments ∈ {2, 3, 4, 5, 6, 8}`), the worst readings are
+
+| `profile` | bound (L2) | worst `L∞` | `L2` of that pair |
+|---|---|---|---|
+| `0.02` | `276.70` | `257` | `296.6` |
+| `0.05` | `41.44` | `24` | `27.8` |
+| `0.075` | `12.07` | `7` | `8.1` |
+| `0.10` | `3.93` | `2` | `2.8` |
+| `0.125` | `1.34` | `1` | `1.4` |
+| `0.25` | `0.006` | `1` | `1.0` |
+
+and the top row **straddles its bound**: `L∞ 257` clears `276.70` with 7 % to spare,
+while the Euclidean length of that same vertex pair, `296.6`, exceeds it by about the
+same 7 %. Read the columns for what they are before concluding anything from that
+overshoot. Both readings are per-vert quantities — the worst single pair over the sweep,
+not a whole-mesh aggregate — so they *are* directly comparable to the per-vert bound (a
+maximum over a set each below a bound is below the bound); the L2 column is simply the
+same pair measured in the bound's own norm. And the overshoot is small enough to be an
+`ε` statement rather than a broken law: inverting `296.6` back through `shrink` puts the
+mover's in-plane residue at `ε ≈ 3.6·10⁻⁷` rather than the `3·10⁻⁷` the table assumes —
+a hair over three `f32` ulps against the table's three, which is precisely the
+sensitivity the next paragraph says to expect and to be generous about. Quote the norm alongside
+any measurement compared against this table, or the paragraph below will misattribute a
+units mismatch to a lossy solve — or, at the top row, an `ε` a shade over three ulps to a
+wrong rule.
+
+**The one way an observation can come in *higher* is a larger `ε`, and that is why the
+table assumes three ulps rather than one.** Everything above holds `ε` fixed and asks
+what the exponent does with it, but `ε` is the relative residue of a **solve**, not of a
+single rounding: several `f32` operations compose in the cell-coordinate read-back, so
+two to three ulps is the honest figure and one ulp would make the table a bound that its
+own witness violates (the witness below reads back at `ε ≈ 2.9·10⁻⁷`). Because `shrink`
+is a *power* of `ε` with a **small** exponent, the bound is strikingly insensitive to
+that assumption — halving `ε` at `r = 0.354` lowers the bound only by a factor
+`2^r ≈ 1.28` — and the asymmetry is the reason to be generous with it: a generous `ε`
+costs the tolerance almost nothing, while a stingy one buys almost nothing and is
+violated by the first extra rounding in anyone's solve. Read a measured
+residual **above** its table row as evidence about the *solve* — that this
+implementation is losing more than three ulps reaching the cell coordinates, which the
+first bullet of "What follows for parity" says how to fix — never as evidence against
+the rule of (f.6).
+
+The decay is **exponential in `r`** — `shrink ≈ exp(r·ln ε)/r`, with `ln ε < 0` — and is
+therefore *not* a power law in `profile`. Composing with §8.6.2's logarithmic
+`profile → r` map gives the decay in the user-facing parameter directly,
+
+```text
+   shrink  ≈  exp( 2·ln 2 · ln ε / ln(1/profile) ) / r
+```
+
+whose exponent collapses as `profile` rises, which is why the band falls off a cliff
+between `profile = 0.05` and `profile = 0.1` rather than tapering.
+
+**Where the `ε` comes from — two channels, both unavoidable in `f32`.**
+
+- **The out-of-plane coordinate — the smaller channel, and the avoidable one.** A snap
+  written as a 3-D routine has to be *called* with some third coordinate, and if that
+  coordinate is computed through the completion of (f.6)'s blockquote rather than
+  written as `0`, what reaches the norm is the residual of projecting three control
+  points into a plane and reading the vert back against them — a rounding, of either
+  sign, and only the positive ones survive the snap's `max(0, ·)` clamp. Note which way
+  the scaling runs, because the intuition points the wrong way: the completion's third
+  axis is a **unit** normal while the two in-plane axes are the cell's own,
+  `offset`-scale ones. A world out-of-plane displacement `δ` therefore arrives as third
+  cell coordinate `δ` — exactly `δ`, and only under the pipe-axis reading of the third
+  axis fixed in [(f.6)'s completion blockquote](#pipe-replant-curve); a tilted third
+  axis would add a `1/cos θ` and cross-talk into `u, v` — whereas the *same* world
+  displacement in-plane arrives as `δ/offset`. Against a `≈ 1` leading in-plane
+  coordinate the unit normal therefore **deflates** the out-of-plane residual by a
+  factor `offset` — for the sub-unit offsets these fixtures use; the point is the ratio
+  `offset : 1` between the axes, and it only runs this way while `offset < 1`. It is not
+  an amplifier, and the table's flat `ε = 3·10⁻⁷` carries no `1/offset` factor for
+  exactly that reason. The
+  channel is nonetheless real, and it is the one (f.6)'s closing paragraph tells you to
+  shut off outright by passing a literal zero, which costs nothing.
+- **The in-plane coordinates — the channel that survives the rule.** A vert that
+  coincides with a **projected** control point has cell coordinates `(0, 1)` or `(1, 0)`
+  exactly — but only in exact arithmetic. Whichever way the cell-coordinate solve rounds,
+  the coordinate that should be `0` comes out at `±10⁻⁷`-ish, and its **sign** decides
+  everything: a negative one is clamped to zero and the vert lands exactly on the cell
+  corner, a positive one of the same magnitude shrinks it by the table above. Nothing in
+  the rule distinguishes the two; the arithmetic does.
+
+  <a id="pipe-corner-coincident-verts"></a>
+
+  **Which verts these are — and why (f.6.1) does not exclude them.** This is the step
+  the argument stands or falls on, so name the verts rather than the condition.
+  [(f.6.1)](#pipe-replant-window) is emphatic that the replant domain excludes sample
+  `0` and sample `n` of every chain, *because those are the boundverts* `B_i`/`B_{i+1}`
+  — and the projected control points `start'`/`end'` **are** boundvert images. If those
+  were the only verts that could land on a projected control point there would be
+  nothing left to amplify once the third coordinate is a literal zero, and the whole
+  budget below would be vacuous. They are not, and the reason is that the cross-section
+  is *constant along the tube*: the control points' images are the same two points at
+  **every** station, so a vert coincides with one whenever it lies on the axis-parallel
+  line through `start` or through `end` — which is a condition on the vert's **transverse**
+  position alone, and says nothing about which chain or which station it belongs to.
+
+  On the straight tube of (f.6.1)'s ladder those two lines are populated, and by a
+  nameable set. `start` and `end` are the pipe boundvert itself and the next boundvert
+  round the ring (§8.2.2.1's `(0,1)` and `(1,0)` cell corners), and on this fixture they
+  sit at the two **extreme transverse** positions of the cap. The **exempt
+  circumferential chains**
+  of (f.6.1)'s last exemption — the chains crossing a coplanar-flanked beveled edge,
+  whose profile collapsed to a straight chord *parallel to the pipe axis* — lie
+  **entirely** on those two lines, at every one of their samples. Their second-half
+  samples `⌊n/2⌋+1 … n−1` are ordinary members of the replant domain (they are sample
+  `0`/`n` of nothing), they belong to a **different sector** from the pipe boundvert
+  whose profile is being replanted onto, and they sit at a **different station** from
+  it — so every clause of (f.6.1)'s exclusion passes over them, and each one enters the
+  snap at cell coordinates `(0, 1)` or `(1, 0)` in exact arithmetic. They are also
+  precisely the verts (f.6.1) says the replant is *the identity* on: in exact arithmetic
+  the chord slides along the line and the snap returns the corner unchanged. In `f32`
+  the corner is where the snap is worst-conditioned, so "the replant does nothing here"
+  and "this is where the whole band comes from" are the same verts.
+
+  **The count this gives is a count of *candidates*, not of divergences.** The
+  candidate set is `⌈n/2⌉ − 1` window samples per exempt chain × the number of exempt
+  chains — **1** on the valence-3 tube, **2** on the valence-4 one — so it *grows* with
+  `segments` (1 and 2 respectively at `segments = 3`; 4 and 8 at `segments = 9`). The
+  number that actually diverges is smaller and does not track it, for the reason the
+  bullet above gives: only a candidate whose solve rounded to the **positive** side of
+  the clamp shrinks at all, and a candidate that rounded negative is clamped to zero
+  and lands exactly on the corner. Which candidates round which way is a property of one
+  backend's arithmetic on one fixture, so the observed count is a rounding-dependent
+  subset — typically one or two — of a growing candidate set. Do not turn either number
+  into a regression assertion; assert the *class* (a corner-coincident window sample of
+  an exempt chain) and the *bound* (the table).
+
+  **The witness.** At `profile = 0.02` (`r = 0.35437`) and `offset = 0.2` on that
+  fixture, a replanted vert reported at transverse coordinates `(0.89865, 0.17087)`
+  reads back into the station cell as `(u, v) = (0.98651, ~0)`. Its **true** cell
+  position is the `(1, 0)` corner — it is a second-half sample of an exempt chain,
+  sitting on the axis line through `end`. The `u` shortfall is `shrink` exactly:
+  `0.98651 = 1/(1 + ε^r)^{1/r}` at `ε ≈ 2.9·10⁻⁷`, i.e. two to three `f32` ulps of the
+  in-plane solve — just under the `3·10⁻⁷` the table assumes, with no free parameter
+  left over. A vert reported at that position is
+  **not** evidence of a wrong rule; a vert reported at the same cell coordinates with
+  `v` far from zero is.
+
+  **Provenance: measured, not pinned — and the mover has since changed sides.** The
+  transverse coordinates above are a reading recorded by
+  `bevel_edge_pipe_deep_concave_exponent_cross_section_replant_straight_tube`
+  (`bmesh-compat-tests/tests/op_bevel.rs`), which sweeps the deep-concave `profile` band
+  on the straight tube at `offset = 0.2`; the read-back into cell coordinates and the
+  inversion to `ε` are done *here*, not asserted there. They were the **candidate**-side
+  reading when first recorded, and they are not any more. Once the candidate's
+  cell-coordinate solve moved to double precision (first bullet of *"What follows for
+  parity"* below), the candidate went to `(0.90000, 0.17321)` — the exact `(1, 0)` corner,
+  where exact arithmetic puts it — and the mover became the **oracle**, at
+  `(0.89890, 0.17130)`, cell `u ≈ 0.98900`, inverting to `ε ≈ 1.6·10⁻⁷`: about `1.4` `f32`
+  ulps, comfortably inside the three the table assumes. (The three `ε` figures quoted in
+  this subsection — `2.9`, `1.6` and `3.6·10⁻⁷` — do not conflict: `ε` is the residue of
+  **one** solve at **one** vert, so it varies vert to vert across the sweep, and one to
+  three-odd ulps is the whole spread. That spread is the reason the table fixes `ε` at the
+  generous end rather than at a measured value.) Keep both readings, because the
+  *swap* is the evidence. The witness's arithmetic is untouched by it — same law, same
+  inversion, a residue of the same order — and only the authorship moved, which is exactly
+  what the double-precision bullet predicts and the whole reason that bullet is worth
+  doing.
+
+  The pin's ladder moved the same way, and instructively **not uniformly**: at
+  `segments = 3` the gap fell `234 → 95` (our shrink removed at the verts we had been the
+  mover on), while the ladder *maximum* **rose**, to `257` at `segments = 8`, where the
+  candidate set is larger and every surviving delta is oracle-authored. A maximum that
+  rises while individual entries fall is what the bound's shape predicts rather than a
+  contradiction of it: the bound is **per-vert** and the ladder reading is a
+  worst-over-sweep, so enlarging the candidate set raises the observed maximum without any
+  displacement growing. What changed is *who* moves, not *how far*.
+
+  Both cautions this paragraph used to carry about the pin's own notes — a `profile → r`
+  column that disagreed with §8.6.2's map on the concave rows, and a `loopmesh-bug`
+  classification that the law above supersedes — have since been corrected there; the pin
+  now derives `r` from §8.6.2 and classifies the band as conditioning.
+
+**What follows for parity, stated plainly.** Two independent implementations of the
+*same* rule will disagree in this band by up to `shrink(ε, r)` per replanted vert.
+Be careful which quantity is unsigned. The **displacement** is signed and always the
+same sense: `shrink` is a shrink, so a mis-conditioned vert always moves **inward**,
+toward the cell origin and away from the chord. What has no systematic sign is the
+**delta between the two backends**, because each side shrinks only the verts where
+*its own* rounding landed on the positive side of the clamp — so at a given fixture
+some verts have this side inside and others have that side inside. This is not a bug
+in either side and cannot be removed by matching the rule more carefully. Two things
+an implementation *should* do anyway:
+
+- **Pass a literal zero for the third cell coordinate** and carry the cell-coordinate
+  solve (and, if convenient, the `r`-norm) in **double precision**. That drives *this*
+  side's `ε` from `10⁻⁷` to `10⁻¹⁶`, which by the law above buys a factor `(10⁻⁹)^r` —
+  at `r = 0.354`, a factor `6.5·10⁻⁴`, so our own displacement drops from `277` quanta
+  to well under one.
+
+  **Be precise about what that does and does not do to the A/B number, because the
+  acceptance bar depends on it.** It removes *our* contribution, not the divergence: the
+  oracle keeps its own `f32` `ε` and keeps shrinking the verts its rounding put on the
+  positive side of the clamp, so **the observed delta stays at roughly the full table
+  row**. What changes is authorship — every surviving delta is now a vert the *oracle*
+  moved and we did not — and that is a diagnostic gain, not a numeric one. "Halved" is
+  the wrong word for a per-vert maximum: the fix removes the verts where our side was
+  the mover, it does not scale a magnitude. An implementer who reads the first paragraph
+  as a promise that the deep-concave gap closes after the fix will re-run the pin, see
+  `≈ 250` quanta, and re-open a diagnosis this subsection has already closed. Do the fix
+  because it is correct and because it strikes our side out of the mover set; do not
+  re-scope the acceptance bar around it.
+
+  **The pin this is about, and what became of it.** The measurement is
+  `bevel_edge_pipe_deep_concave_exponent_cross_section_replant_straight_tube`, which was
+  `#[ignore]`d against strict equality when this subsection was written. The fix above did
+  **not** un-ignore it, and was never going to: by the paragraph just above, the observed
+  delta stays at roughly the table row. What un-ignored it was re-scoping its assertion to
+  the allowance below — the class check
+  ([corner-coincident window sample of an exempt chain](#pipe-corner-coincident-verts))
+  plus the table's bound for the `profile` under test. Both have since happened: the
+  double-precision solve landed (our own residual shrink at `profile = 0.02` fell to
+  `≈ 0.05` quanta, comfortably the "well under one" this bullet promised), the pin was
+  re-scoped to the published bound, and it now runs un-`#[ignore]`d and **passes** — at
+  `93 %` of the top row's allowance, and for the right reason.
+- **Budget the rest, and budget it here.** The replant's A/B tolerance in the concave
+  band is `≈ offset · shrink(3·10⁻⁷, r)` per replanted vert — an **upper** bound, per
+  the note under the table, and the table is the numeric form of it. This is a
+  **rim-scoped allowance that (f.6.2) introduces**, and it must not be sourced from
+  anywhere else in this guide:
+  - §8.5.5.7's `≤ 8`-quantum Tier-2 band is an **interior** band, granted to a
+    symmetric / near-congruent ring's interior kernel; its opening blockquote is
+    explicit that the emitted boundary is deterministic and strictly pinnable and that
+    "nothing in this subsection licenses deviation on the emitted boundary". The verts
+    this band covers are exactly the wrong kind for that appeal: they are second-half
+    window samples of **ring chains** — rim samples reached through the seam alias,
+    which the replant *writes through* to storage ([(f.6.1)](#pipe-replant-window)). So
+    the allowance is genuinely new, and it is this subsection's to own.
+  - Its scope is correspondingly narrow, and quoting it outside that scope is an abuse:
+    a **pipe** junction, a **concave** exponent, and a replanted vert of the
+    corner-coincident candidate class [named above](#pipe-corner-coincident-verts).
+    Every other emitted vert of the cap — every rim sample of a general ring, every
+    replanted vert away from a projected control point — is pinned strictly, exactly as
+    §8.5.5.7 says. A cap that needs this allowance at a vert outside the class is
+    failing the [fingerprint](#pipe-conditioning-fingerprint), not exercising the band.
+
+  The threshold to quote is `profile ≈ 0.125`: the bound crosses one quantum just above
+  `r = 2/3`, at `r ≈ 0.685` (`profile ≈ 0.132`). `0.125` is the conservative **lower**
+  edge of that crossing, and it is conservative for one of the two claims only. As
+  "below this, budget the allowance" it is safe — it keeps the allowance in force
+  slightly *past* the point where the bound drops under a quantum. It does **not** mark
+  the point above which the ordinary comparison applies unchanged: on `[0.125, 0.132)`
+  the bound still runs `1.34 → 1.00` quanta, so the residue there is a quantum or so, not
+  zero. For that complementary claim — "from here up, compare strictly" — the round
+  number to quote is `profile ≈ 0.15`, where the bound is `≈ 0.47` quanta.
+  It is emphatically not `0.1`: at `profile = 0.10` the bound is the table's
+  `≈ 3.9` quanta, several times a quantum, and needs this allowance in full.
+
+<a id="pipe-conditioning-fingerprint"></a>
+
+**The fingerprint — how to tell this apart from a wrong rule.** Every one of these is a
+consequence of the law above, and a *rule* error matches none of them:
+
+- **`V`/`E`/`F` are exact** and only a handful of vertex *positions* move — in practice
+  one or two, always drawn from the corner-coincident candidate set
+  [named above](#pipe-corner-coincident-verts). A wrong curve, a wrong window, or a
+  wrong cell moves many verts and usually the census with them.
+- **Every conditioning displacement is inward; what varies is *which backend* it hits.**
+  A wrong curve (working-vs-true, [(f.6)](#pipe-replant-curve)) displaces every
+  replanted vert **not at a cell corner** the *same* way — **outward past the chord**,
+  so a replanted vert outside the chord is always a rule error and never conditioning.
+  The corner exclusion is worth its four words, because it says the two failure modes
+  act on **disjoint** vert sets: the anti-diagonal reflection `A` fixes both ring corners
+  (§8.6.1's [near-miss blockquote](#not-a-branch), and assertion 2 of the
+  `..._lands_inside_the_unmapped_superellipse_chord` pin excludes corners for exactly
+  that reason), so a working-curve replant moves everything *except* the
+  corner-coincident verts — and the corner-coincident verts are precisely the ones
+  conditioning moves. A cap where both sets have moved has two faults, not one.
+  Conditioning can only
+  pull a vert **inward**, and it does so on whichever *backend* happened to round onto
+  the positive side of the clamp: at one vert of a cap this backend is the inside one,
+  at another vert the other backend is, and the unsigned quantity is the delta, not the
+  motion. ("Side" here means backend, never a side of the cap.)
+- **The per-vert magnitude is flat in `segments`** and tracks the table's `r` column
+  instead. An accumulating error (a bad subdivision round, a wrong resample) grows with
+  `segments`; a per-sample evaluation difference does not. (The *candidate* set grows
+  with `segments` — see the count note above — but no individual displacement does, and
+  it is the displacement this fingerprint is about.)
+- **`segments = 2` is exact**, because [(f.6.1)](#pipe-replant-window)'s window is empty
+  there and nothing is replanted at all.
+- **The non-pipe general rings are clean at the same exponents — and for a stronger
+  reason than "their zeros are literal".** They run **no surface snap at all**: there is
+  no superellipsoid on a general cap, so branch R is never entered ((f.1) step 3's
+  dispatch table, and §8.5.5.7's "there is no superellipsoid, so §8.2.2.1.1 step 4's
+  snap does not run"). Nothing about them can be snap conditioning, at any exponent, on
+  any fixture. Get the reason right, because it is the reason and not the conclusion
+  that an implementer acts on: a general-ring divergence implicates the **chain sampler**
+  (§8.6.1's `1 − u^r` cancellation) and **cannot** implicate the snap. The one other path
+  that *does* enter branch R — the smooth 3-D unit-octant grid of (f.2) — is clean for
+  the separate reason this subsection opened with: its near-zero coordinates are literal
+  zeros the construction wrote, not the residue of a solve, so there is nothing to
+  amplify. ((f.5) is **not** in that list: its closed-form flat unit squares run no
+  subdivision and no snap at all, so it belongs with the general caps of this bullet, not
+  with (f.2).)
+
+  > **This is not in tension with §8.6.1's small-`r` cancellation warning, though it
+  > reads that way if you meet the two in the other order.** §8.6.1 documents a
+  > *different* small-`r` hazard in a *different* routine: evaluating the curve
+  > `v = (1 − u^r)^{1/r}` cancels in `1 − u^r` and the outer `1/r` power then multiplies
+  > the surviving relative error, which afflicts the **chain sampler** on every path,
+  > general rings included. (f.6.2)'s hazard is in the **snap**, which never evaluates
+  > that expression — it forms `a/‖a‖_r` from coordinates it is handed. So "the general
+  > rings are clean" means clean *of this*, i.e. of snap conditioning — which on that
+  > fill is vacuous, since no snap runs there at all — and it makes no claim whatever
+  > about their sampler. §8.6.1's remedy (widen the intermediate precision) is
+  > orthogonal to this one (write the zero rather than compute it). A fixture that is
+  > noisy on the general rings implicates the **sampler**, and only the sampler; one
+  > that is noisy only on the pipe cap implicates the replant's inputs.
+
+If a deep-concave pipe divergence fails **any** of those five, it is not this — go back
+to [(f.6)](#pipe-replant-curve) and [(f.6.1)](#pipe-replant-window).
 
 With (f) in place, the forced `segments = 2` cube corner (§8.5.4), the
 larger-`segments` cube corner (§8.5.5.1–§8.5.5.4), the general stencil
@@ -19338,6 +19885,60 @@ after step 5 has un-mapped.
 The output is the full `(u_0, v_0) … (u_segments, v_segments)` chain, ends pinned
 to the ring corners, interior evenly chord-spaced. It feeds §8.2.2.1's
 `cell_to_3d` + projection with no further work.
+
+<a id="working-curve-scope"></a>
+
+> **Scope of the working curve: it is local to this solver, and nothing outside it
+> ever sees working coordinates.** The question this blockquote answers is the one an
+> implementor asks *after* getting the chain right — "when some other part of the
+> operator wants a point on the concave cross-section, does it work on `working_v` and
+> un-map, or on `superellipse_v` directly?" — and the answer is unconditional:
+>
+> ```text
+>    working_v  exists from step 1 through the un-map at the END of step 5,
+>               and nowhere else in the operator.
+>    Every consumer, without exception, sees real (u, v) on  u^r + v^r = 1.
+> ```
+>
+> **Both ends of that range are easy to get wrong by one, and each mistake has a
+> victim.** At the front, **step 1 is already inside**: its diagonal crossing
+> `m = 1 − (1/2)^(1/r)` for `r < 1` is the *working* curve's crossing, annotated as
+> such there, and a reader who starts the scope at step 2 will take that `m` for a real
+> coordinate — it is not, and step 1 says so in the same breath by giving the emitted
+> value `(1/2)^(1/r)`. At the back, **the un-map is the last thing step 5 does, not
+> something that happens before it**: step 5's first half, the `u = v` mirror fill, is
+> explicitly performed *within* working coordinates, and only then is `A` applied to all
+> `segments + 1` samples at once. Ending the scope at step 4 therefore claims working
+> coordinates are already gone at the exact moment step 5 is still filling samples in
+> within them.
+>
+> The reason is that `A` buys exactly one thing — a bounded gradient for the *chord
+> advance* of step 3 — and only a routine that walks the curve by chord length needs
+> it. Concretely, for the two kinds of consumer this guide has:
+>
+> - **Chain consumers** (the five families listed under "[S] produces the *raw* chain"
+>   below, plus §8.2.2.1.1's boundary resample) read the **emitted** chain, i.e. the
+>   post-step-5 one. They cannot see working coordinates even in principle; step 5 has
+>   already run.
+> - **Point-query consumers** — §8.5.5.5[(f.2)](#superellipsoid-snap)'s surface snap
+>   and the §8.5.5.5[(f.6)](#pipe-replant-curve) pipe replant that calls it — **never
+>   call this solver at all**. They ask "given this point, which point of the
+>   cross-section does it resolve to?", and every branch of (f.2) answers that from the
+>   curve's own *description* rather than from a parametrisation of it: branch R by
+>   normalising in the `r`-norm, branch C by normalising in the 2-norm, and branch S —
+>   the square sentinel, whose **only** caller is the (f.6) replant — by an axis snap in
+>   the clamped unit square, which is **not a norm at all**. What matters here is the
+>   property they share: no chord walk, hence no gradient to bound, hence nothing for
+>   `A` to buy. Applying `A` in any of them would simply place the result on the wrong
+>   curve — the anti-diagonal mirror, which for `r < 1` bulges *outside* the chord
+>   `u + v = 1` where the profile is a notch *inside* it.
+>
+> So: `working_v` never appears outside step 1 – step 5's un-map, and `superellipse_v`
+> is the only curve any other section of this guide means when it says "the profile
+> curve".
+> §8.6.1's [near-miss blockquote](#not-a-branch) makes the same point from the
+> algebraic side; this one is the *scope* statement, which is what a downstream reader
+> needs.
 
 <a id="concave-worked-chain"></a>
 
