@@ -9363,9 +9363,9 @@ sub-stages, in dependency order, are:
   meet, now placing the `segments ≥ 2` boundvert ring. **Not** a new solver. The
   ring is the patch boundary everything else stands on. **Distilled in §8.2.**
 - **[S] Profile sampling** — the `profile` / `profile_type` cross-section: a
-  superellipse sampled at `seg + 1` even-arc-length parameters along each strip,
+  superellipse sampled at `seg + 1` even-**chord** parameters along each strip,
   or a custom curve sampled by a different rule (even in Bézier *parameter*, not
-  arc length — see §8.6.3.1). Invisible at one segment. **Distilled in §8.6** (the
+  by chord equalisation at all — see §8.6.3.1). Invisible at one segment. **Distilled in §8.6** (the
   superellipse family, the `profile → r` exponent map, `custom_profile`, and the
   even-chord sampler, reducing to the §8.3.6 circular default).
 - **[V-ADJ] / [V-CUT] vmesh fill (`vmesh_method`)** — tile the patch interior:
@@ -9421,11 +9421,11 @@ construction, and §6.6.1 / §6.6.1.3 / §6.6.2 now answer the *donor* question 
 every §8 fill this guide distils — the multi-segment profile strip, the ADJ grid,
 the CUTOFF fill, the centre n-gon, and both miter fills. Nothing about `material`
 is blocked on the patch machine or on anything else.) A pragmatic first cycle is
-**[P] + [S] + [V-CUT]** (placement, profile arc-sampling, plus the simpler
+**[P] + [S] + [V-CUT]** (placement, profile chord-sampling, plus the simpler
 cutoff fill, canonical → strict A/B at the default profile) before the harder
 adjacency-grid relaxation [V-ADJ]. Note this is **[P] + [S] + [V-CUT]**, not
 [P] + [V-CUT] alone: §8.2.2 establishes that the default-profile cutoff consumes
-[S]'s arc-spaced interior samples, so [S] is a genuine dependency of the cutoff
+[S]'s chord-spaced interior samples, so [S] is a genuine dependency of the cutoff
 fill at the default profile, not only of the adjacency grid.
 
 The next subsections distil **[P] multi-segment boundvert placement** (§8.2),
@@ -9433,7 +9433,7 @@ the **[V-CUT] cutoff fill** (§8.3, with the **[S] dependency** it carries in
 §8.3.6), the **[V-ADJ] adjacency-grid fill** for the forced `segments = 2`
 3-way (cube-corner) case (§8.5), and the **full [S] profile sampler** — the
 general superellipse cross-section, the `profile → r` exponent map,
-`custom_profile`, and the even-arc-length spacing (§8.6), **[W] per-element
+`custom_profile`, and the even-chord spacing (§8.6), **[W] per-element
 bevel weights** (§8.7, the offset prescale that is realised at `segments = 1`
 independent of the fill), and **[L] `loop_slide`** (§8.8, the silhouette-leg
 boundvert slide that is likewise realised at `segments = 1` on the landed
@@ -9540,11 +9540,12 @@ they lie on the **profile curve**:
 
 The consequence for the cutoff fill (§8.3): cutoff **adopts whatever chain it is
 handed** and does not itself decide interior spacing — but the chain it is handed,
-for the default profile, is **arc-sampled by [S]**. So the cutoff fill at the
-default profile is **not** implementable from [P] alone; it consumes [S]'s
-arc-spaced interior samples to place its cut-face boundaries. This corrects an
+for the default profile, is **even-chord-sampled by [S]** (§8.6.4 — even chord,
+which for the circle alone coincides with even angle and even arc). So the cutoff
+fill at the default profile is **not** implementable from [P] alone; it consumes
+[S]'s chord-spaced interior samples to place its cut-face boundaries. This corrects an
 earlier framing that treated cutoff as straight-subdivided and therefore [P]-only:
-the interior spacing the default cutoff inherits is the same even-arc-length
+the interior spacing the default cutoff inherits is the same even-chord
 superellipse sampling the adjacency grid uses, so **[V-CUT] depends on [P] *and*
 [S]** for the default profile, the regime the strict-position A/B scaffold
 exercises. The only sub-case where cutoff *is* [P]-only is the flat straight-line
@@ -9553,7 +9554,7 @@ the default and not the scaffolded case.
 
 ##### 8.2.2.1 The profile cell and its 3-D frame
 
-The "unit cell" the arc sample lives in is a unit square in `(u, v)` coordinates,
+The "unit cell" the profile sample lives in is a unit square in `(u, v)` coordinates,
 and the chain's 3-D placement is a single affine map of that square into space.
 This subsection pins that map to implementable depth: its three control points,
 its four corners, the two in-plane axes, and the projection that flattens it onto
@@ -9941,7 +9942,8 @@ symmetric far end over the apex's third edge lands at `(0, 1.35435, 0)` — matc
 the oracle's flat-on-rim placement exactly.
 
 With this frame the whole chain is placeable: endpoints from [P], each interior
-sample `k` from its cell coordinate `(u_k, v_k)` (the [S] arc spacing, §8.3.6)
+sample `k` from its cell coordinate `(u_k, v_k)` (the [S] even-chord spacing,
+§8.6.4; §8.3.6 for the circular default, where it coincides with even angle)
 run through `cell_to_3d` and the projection. The cutoff fill (§8.3) consumes the
 resulting 3-D chain verts directly, and the cutoff height (§8.3.3) is read off
 the same cell corners.
@@ -10091,9 +10093,15 @@ S(θ) = cell(sin θ, cos θ)          S(0°) = start ,  S(90°) = end
 ```
 
 for the projected point at cross-section arc angle `θ`, measured **from the
-`start` end** (the circular default's even-arc-length parametrisation, §8.6.4; a
+`start` end** (the circular default's even-chord parametrisation, which for the
+circle alone coincides with even angle and even arc, §8.6.4; a
 non-circular profile substitutes its own even-chord parametrisation and everything
-below is unchanged). Then:
+below is unchanged). **Read `θ` as a *label for the sample index*, not as a
+geometric angle, at any `r ≠ 2`**: at every other exponent the substituted
+parametrisation moves the point off `(sin θ, cos θ)` entirely, so `θ` survives
+only as the index it was computed from — never re-derive a sample by feeding an
+angle back through `cell(sin θ, cos θ)` unless the profile is the circular
+default. Then:
 
 1. **Materialise the profile at the source resolution `N`.** With
    `N = next power of two ≥ max(4, segments)`, build the `N + 1` projected
@@ -10101,14 +10109,52 @@ below is unchanged). Then:
    ```text
    Q_m = S( 90°·m / N )      m = 0 … N       (Q_0 = start ,  Q_N = end)
    ```
-   These are the exact even-arc-length samples of the *`N`-segment* profile, each
-   mapped and projected through the same cell. (**Custom profile:** substitute the
-   custom curve's **`doubled`** chain — §8.6.3.1(4).4's `doubled_resolution` *is*
-   this `N`, and that item is where the two chains and their strides are defined. The
-   substitution is exactly the "non-circular profile substitutes its own
-   parametrisation" clause above, but note that the substituted `Q_m` are *not*
-   even-arc-length and are *not* obtainable by resampling the curve at the
-   intermediate resolutions the cascade visits.) If `N == segments`, **skip to step
+   These are the exact even-**chord** samples of the *`N`-segment* profile, each
+   mapped and projected through the same cell.
+
+   > **`Q_m` is a chain at resolution `N`, and — except at four exponents — it is
+   > *not* a refinement of the chains at the resolutions the cascade visits.**
+   > Even-chord spacing is refinement-consistent only at the line, circle, square
+   > and square-in exponents (§8.5.5.5(c)'s
+   > [refinement-consistency table](#refinement-consistent-exponents)). For **any
+   > curved analytic `r`** — and for a custom curve, which is never
+   > refinement-consistent — striding `Q_m` and re-solving the sampler at an
+   > intermediate resolution give **different points**. That is why this step
+   > materialises the chain **once** at `N`, and why every consumer that asks for
+   > a resolution *other than* `segments` strides it rather than re-solving; do
+   > not "optimise" an intermediate round into a fresh sampler call at its own
+   > resolution.
+   >
+   > **"Strides it" is not universal — read §8.6.3.1(4).4's branch order before
+   > coding this.** A read at resolution `m` takes the `m == segments` arm
+   > *first*, returning the `segments`-resolution chain **raw**, and only
+   > otherwise strides `Q_m`. Two consumers documented in this guide take that
+   > first arm: **step 2 immediately below**, which builds `T_k` at resolution
+   > `segments` as a genuinely fresh chain (row 4 of §8.6.3.1(4).4's per-consumer
+   > table), and every non-[V-ADJ] sector, which reads the `segments` chain raw
+   > (row 6). The one count at which the branch order **changes an answer** is
+   > `segments = 2`, and only for `profile_type = CUSTOM`: the floor in `N` makes
+   > that curve's two chains differ, so the coarse control net's read at `m = 2`
+   > must return the raw `segments` chain, not `Q_{N/2}`. **On the analytic
+   > superellipse there is nothing to decide at that count** — §8.6.4 step 1's
+   > construction puts index `N/2` of an even-resolution chain exactly on the
+   > `u = v` diagonal, so the raw two-chain's lone interior sample and `Q_{N/2}`
+   > are the same point and both arms return it, at every one of the four snapped
+   > exponents as well. §8.5.5.5(a)'s blockquote scopes the coarse mid the same
+   > way, and §8.6.3.1(4).4's own statement of the hazard is likewise about
+   > custom bevels. **Code the branch order regardless** — it costs nothing on
+   > the analytic path and is the whole answer on the custom one.
+   > §8.6.3.1(4).4 states the schedule, the strides and that branch order.
+   >
+   > **Custom profile:** substitute the
+   > custom curve's **`doubled`** chain — §8.6.3.1(4).4's `doubled_resolution` *is*
+   > this `N`, and that item is where the two chains and their strides are defined. The
+   > substitution is exactly the "non-circular profile substitutes its own
+   > parametrisation" clause above, with the additional wrinkle that the
+   > substituted `Q_m` are not even-chord *either* — a tabulated curve is sampled
+   > in the widget's own parameter, not by chord equalisation at all.
+
+   If `N == segments`, **skip to step
    4** — no chord resample runs (part (i) of the gate), and the chain entering
    step 4 is this raw chain. (**Do not return here.** Step 4 is a *grid-level*
    step that this rule merely invokes, not a fourth step of the chord resample: on
@@ -10409,7 +10455,9 @@ corner with its own boundvert ring (§7.6.1 / §8.2.1) and its own profile chain
 - At endpoint `p`, edge `E` owns a chain `P_0^p, P_1^p, …, P_segments^p` running
   across the patch-boundary edge on `E`'s side of `p`'s ring. `P_0^p` and
   `P_segments^p` are two of `p`'s boundverts (the two flanking `E`, §7.6.1); the
-  interior `P_1^p … P_(segments−1)^p` are the [S] arc samples (§8.2.2).
+  interior `P_1^p … P_(segments−1)^p` are the [S] profile-chain samples
+  (§8.2.2) — even-**chord** samples of the profile curve at the general `r`
+  (§8.6.4), which coincide with even-arc samples only on the circular default.
 - At endpoint `q`, symmetrically, `E` owns a chain `P_0^q, …, P_segments^q`.
 
 **The strip is `segments` quads stacked along the edge.** Number the rungs so
@@ -12964,8 +13012,8 @@ Where cutoff is **not** strictly canonical:
 - **Custom profiles whose interior sampling is non-unique.** With a custom
   profile the interior strip-vert spacing is an [S] concern; cutoff inherits
   whatever chain [S] produced, so any [S] non-determinism propagates. The default
-  superellipse profile samples deterministically (even-arc-length on the circular
-  arc), so the default-profile cutoff is **combinatorially** forced — but note
+  superellipse profile samples deterministically (even-chord, which on the
+  circular arc is even angle), so the default-profile cutoff is **combinatorially** forced — but note
   that "forced connectivity" does **not** mean "[P]-only positions": the default
   chain's interior *positions* are arc samples [S] produces (§8.3.6), so the
   *position* half of the strict A/B still requires [S]. Forced topology, [S]-fixed
@@ -12998,7 +13046,12 @@ The reasoning chain:
    (§8.2.2).
 3. For the **default profile** (`profile = 0.5`, the circular-arc superellipse),
    the interior samples lie on a **circular arc**, spaced by equal arc-angle —
-   **not** on a straight chord. At `segments = 2` the lone interior sample is the
+   **not** on a straight chord. (The spacing rule [S] actually applies is equal
+   **chord**, §8.6.4; the circle is one of the four exponents at which equal
+   chord, equal angle and equal arc coincide, which is the only reason "equal
+   arc-angle" is a correct description here. Do **not** carry it to a
+   non-default `profile` — see §8.6.4's even-chord blockquote.) At
+   `segments = 2` the lone interior sample is the
    arc's 45° point (≈ `(0.707, 0.707)` in the profile cell), ≈ `0.21` of a cell
    away from the straight midpoint (§8.2.2). That gap is far above the
    position-bucket tolerance the canonical form uses, so the arc sample and the
@@ -13018,7 +13071,7 @@ case. The scaffold
 in hand.
 
 **[S] for `segments = 2`, default profile, is small but real.** The full [S]
-stage is the even-arc-length superellipse solver (an iterative chord-equalisation
+stage is the even-chord superellipse solver (an iterative chord-equalisation
 for general `profile`); but for the **circular-arc default** there is a
 closed-form shortcut — the samples are pure angle spacing, sample `k` at angle
 `θ_k = k · (π/2) / segments` on the quarter arc, giving the **cell coordinate**
@@ -13033,7 +13086,7 @@ mid-plane. So an implementer targeting only the default profile at `segments = 2
 needs just that one-line circular sample (`(sin θ, cos θ)` at `θ = π/4 ≈ (0.707,
 0.707)`) fed through §8.2.2.1's `cell_to_3d` + projection — not the general
 iterative solver, and not a [P] chord-midpoint. The general-`profile`
-even-arc-length solve, and the custom-curve sampling, remain the full [S] stub
+even-chord solve, and the custom-curve sampling, remain the full [S] stub
 (§8.4).
 
 **Consequence for the dependency DAG.** The prerequisite decomposition
@@ -13076,7 +13129,7 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   `profile`, or a user-supplied `custom_profile` curve. The full [S]
   profile-sampling stage — the superellipse cross-section, the `profile → r`
   exponent mapping, the `profile_type` / `custom_profile` modes, and the
-  even-arc-length spacing sampler (with the closed-form circular shortcut as the
+  even-chord spacing sampler (with the closed-form circular shortcut as the
   `profile = 0.5` special case) — is now **documented in §8.6**, reducing cleanly
   to the §8.3.6 circular default. The profile-consuming [V-ADJ] relaxation grid
   that turns the sampled chain into faces is now documented through the general
@@ -13548,7 +13601,17 @@ meeting at a valence-3 centre (the §8.5.3 pinwheel).
 The control net already *is* a `segments = 2` grid, and each subdivision round
 doubles the segment count (`2 → 4 → 8 → …`). So to reach a target
 `segments = 2^m` requires `m − 1` rounds — in general `⌈log₂(target / 2)⌉` rounds
-(target `2 → 0` rounds, `4 → 1`, `8 → 2`), matching §8.5.5.5(c). Each round
+(target `2 → 0` rounds, `4 → 1`, `8 → 2`). **This is the closed-form tri-corner
+count and it differs from the general fill's at exactly one target in the range
+that matters.** The general fill of §8.5.5.5(c) doubles *before* testing, so it
+runs `⌈log₂(max(4, target) / 2)⌉` rounds — the same number at every
+`target ≥ 3`, but **one** round at `target = 2` where this count is zero. (The
+two also disagree at `target = 1`, where the bare form gives `−1` and the
+`max(4, ·)` form gives `1`; that is vacuous, since `segments = 1` builds no grid
+at all — §8.6.3.1(4).4's `doubled_resolution` table reads `—` there for the same
+reason. Scope the "sole target" claim to `target ≥ 2`.) §8.5.5.5(d)'s "always
+subdivides at least once" blockquote is the same statement, and the extra round
+is what the §8.9.5 apex pull-in measures. Each round
 refines the quad mesh by the standard Catmull-Clark stencil:
 
 - **Face point.** For each quad, a new point at the average of its four corners.
@@ -13567,7 +13630,7 @@ structure outside the corner grid and must not be smoothed away from it:
   refined by the generic boundary stencil. Instead, **after each doubling round**
   the boundary of the refined grid is **re-set directly from the [S] profile
   sampler** (§8.6) at the round's own *doubled* resolution `N = 2^(r+1)`:
-  `N + 1` even-arc-length samples along each sector's cross-section. So the
+  `N + 1` even-chord samples along each sector's cross-section. So the
   boundary the grid *carries while it is being subdivided* is exactly on the
   profile arc, at the resolution `N` of the round that just ran.
 
@@ -13807,39 +13870,219 @@ is the boundary plus the stencil.
 by repeated **cubic (Catmull–Clark-style, Sabin-modified) subdivision**, doubling
 `segments` each round until `segments ≥ target`; a non-power-of-two target is
 finished by one resample pass (d). Each round is a single local averaging pass —
-this is a *finite, deterministic* relaxation, not an iterate-to-tolerance smooth:
+this is a *finite, deterministic* relaxation, not an iterate-to-tolerance smooth.
+Two rules in this subsection are the ones implementations get wrong, and both are
+called out in blockquotes below: the boundary is read as an **index stride** of one
+densely-sampled chain, not resampled afresh
+([refinement-consistency table](#refinement-consistent-exponents)), and the
+sharpening tap that prepares the stencil's boundary input reaches only the
+**first half** of each ring chain ([half-chain mask](#half-chain-mask)). The rules
+are:
 
-- **Boundary (the profile chains): pinned *at the round's own resolution*.** After
-  each round the chain boundary `(i, 0, k)` is re-set directly from the [S] profile
-  sampler (§8.6) at that round's **doubled** resolution `N` — so the boundary the
-  grid carries *while subdividing* is exactly on the profile curve at resolution
-  `N`, the fixed (Dirichlet) condition the interior relaxes against.
+- **Boundary (the profile chains): pinned *at the round's own resolution*.** Each
+  round takes the grid at an **input resolution** `N_in` and leaves it at the
+  **output resolution** `N_out = 2·N_in`; the cascade starts at `N_in = 2` (the
+  coarse net of (b)). Two different resolutions therefore matter inside one round,
+  and they are **not** interchangeable — this bullet writes them as `N_in` and
+  `N_out` throughout, and every downstream rule names which one it means. After
+  the round the chain boundary `(i, 0, k)` is re-set from the profile chain
+  (§8.6) at `N_out` — so the boundary the grid carries *while subdividing* is
+  exactly on the profile curve at resolution `N_out`, the fixed (Dirichlet)
+  condition the next round's interior relaxes against.
 
-  > **"Sampled at resolution `N`" means something specific for a *custom* profile,
-  > and it is not "resample the curve at `N`".** For the analytic superellipse the
-  > two readings coincide, because even-arc-length spacing is refinement-consistent
-  > (every other sample of the `2m`-chain is the `m`-chain), so this bullet can be
-  > read literally and nothing moves. A custom chain is **not** refinement-consistent
-  > — its per-`n` budget partition is recomputed from scratch — and the operator
-  > reads each intermediate round's rim as an **index stride of the single
-  > `doubled` chain** (materialised once at `doubled_resolution`). The schedule and
-  > the exact strides are
-  > **§8.6.3.1(4).4**; consult it before implementing this bullet for
-  > `profile_type = CUSTOM`, because a literal reading here diverges on every
-  > `segments` whose cascade has more than one round.
+  <a id="refinement-consistent-exponents"></a>
 
-  **This pins the grid's working rim at `N`; it does not describe the chain the
-  fill emits.** When `N` overshoots the target `segments` (i.e. always, except at
-  `segments ∈ {4, 8, 16, …}`), the *emitted* rim is read back off this
-  `N`-resolution polyline **by chord fraction** — landing on a chord, strictly
+  > **"Re-set from the profile chain at `N_out`" means an index STRIDE of the
+  > single `doubled`-resolution chain — never a fresh call to the [S] sampler at
+  > `N_out`.** The chain is materialised **once**, at
+  > `doubled_resolution = next power of two ≥ max(4, segments)`, and every
+  > intermediate round reads it at stride `doubled_resolution / N_out`. The
+  > schedule and the exact strides are **§8.6.3.1(4).4**.
+  >
+  > **This distinction is *not* custom-profile-only — the older reading of this
+  > bullet was wrong for the analytic superellipse too.** Even-chord spacing is
+  > refinement-consistent at exactly **four** exponents and no others. (The rows
+  > are keyed on the **exponent** `r`, not the user-facing `profile` scalar;
+  > §8.6.2 is the map between them, and §8.6.2's `#exponent-snap` is what makes
+  > `r == 1` and `r == 2` reachable as exact equalities at all.)
+  >
+  > | exponent | stride vs. a fresh resample at the same resolution |
+  > |---|---|
+  > | line (`r = 1`) | **coincide** — spacing is linear in `u`; every other sample of the `2m`-chain is the `m`-chain |
+  > | circle (`r = 2`) | **coincide** — even chord **is** even angle, and halving the angle step is exact |
+  > | square / square-in (`r = ∞` / `0`) | **coincide at even `m`** — spacing is linear along each straight leg, with the split fixed at the diagonal. At **odd** `m` the corner-straddling chord enters through §8.6.4 step 3's [closing term](#closing-chord-term) (whose closed-form consequence is §8.5.5.5(f.4a)'s `b = 2/(2·⌊n/2⌋+√2)`), so the odd `m`-chain is *not* every other sample of the `2m`-chain. Harmless here — the cascade only ever asks for powers of two — but do not quote this row for an odd resolution |
+  > | *any other `r`* | **differ** — equal chords at `2m` do not pair up into equal chords at `m` on a genuinely curved arc |
+  >
+  > So for a curved exponent, "resample the profile at the round's resolution"
+  > and "stride the `doubled` chain" are two different chains, and only the
+  > second is the operator's. The divergence is confined to the **intermediate**
+  > rounds (the final round always reads the `doubled` chain at stride `1`, and
+  > the emitted rim is re-pinned from it afterwards), so it is invisible whenever
+  > the cascade runs a single round — i.e. at `segments ≤ 4` — and appears from
+  > `segments = 5` up. Measured on the `offset = 0.25` cube-corner vertex cap at
+  > `segments = 8`, resampling afresh instead of striding displaces the worst
+  > interior vertex by `47` position quanta at `profile = 0.7`, `19` at
+  > `profile = 0.9`, `2` at `profile = 0.3` — and **`0` at `profile = 0.5`**,
+  > because the circle is one of the four refinement-consistent exponents. A
+  > circular-only implementation therefore cannot discover this rule at all;
+  > that is exactly why it went unnoticed.
+
+  **This pins the grid's working rim at `doubled_resolution` (the last round's
+  `N_out`); it does not describe the chain the fill emits.** When
+  `doubled_resolution` overshoots the target `segments` (i.e. always, except at
+  `segments ∈ {4, 8, 16, …}`), the *emitted* rim is read back off that
+  polyline **by chord fraction** — landing on a chord, strictly
   inside the curve — and on *this* (general) fill nothing projects it back out.
   The emission rule is §8.2.2.1.1 (step 4 and "The emitted boundary" below); what
   the pinning here supplies is that rule's **source polyline** `Q_m`. Do not read
   this bullet as "the emitted rim is the raw profile sample at `segments`".
 
-  (For the *input* to the interior stencil the chain
+  <a id="half-chain-mask"></a>
+
+  > **The sharpening tap below covers only the FIRST HALF of each ring chain.**
+  > This is the single most consequential asymmetry in the whole general fill, and
+  > it is invisible to any reasoning about the *curve*: it comes from the grid's
+  > **storage**, not from the profile. The tap runs on the round's **input**
+  > chain, so every resolution named in this blockquote is an `N_in` — never the
+  > `N_out` the round re-pins the boundary at afterwards. Ring edge `i`'s input
+  > chain occupies the grid slots `(i, 0, k)` for `k = 0 … N_in`. Only
+  > `k ≤ N_in/2` is stored in sector `i`'s own `j = 0` row; the samples
+  > `k > N_in/2` are **the same storage as the lower half of sector `i+1`'s
+  > `k = 0` column** — `(i, 0, k) ≡ (i+1, N_in − k, 0)`, and since `k > N_in/2`
+  > the aliased row index `N_in − k` is always `< N_in/2`, so only that column's
+  > lower half is involved — which the round's boundary-mask pass never writes.
+  > So:
+  >
+  > ```text
+  >    chain index k        1 … N_in/2        masked      (sector i's own row storage)
+  >    chain index k    N_in/2+1 … N_in−1     NOT masked  (sector i+1's column storage)
+  >    chain index k        0  and  N_in      never       (the boundverts)
+  > ```
+  >
+  > **Consequences an implementor must plan for:**
+  >
+  > - The cap is **rotationally** symmetric (order `s`) but **not mirror**
+  >   symmetric, *even on a perfectly symmetric corner*. A fill that masks the
+  >   whole chain produces a mirror-symmetric cap and is wrong — prettier, but not
+  >   the operator's answer. This is the fastest way to test an implementation:
+  >   see the worked symmetry pin below.
+  > - **The half-vs-whole *distinction* is a no-op at `N_in = 2`** — the *tap* is
+  >   not, and it does move `k = 1` there (§8.9.5's worked apex arithmetic depends
+  >   on exactly that). What goes inert is only the masking choice, because the
+  >   coarse chain's only interior sample sits exactly at `k = N_in/2 = 1` and so
+  >   falls inside the masked half either way. So the first round is symmetric,
+  >   and the asymmetry first bites in the **second** round (`N_in = 4`, where
+  >   `k = 3` escapes). Since the cascade runs `⌈log₂(max(4, segments) / 2)⌉`
+  >   rounds, that means: **invisible at `segments ≤ 4`, live from `segments = 5`
+  >   up**, growing as more rounds add more escaping indices. (This is the same
+  >   distinction the polyline-exponent bullet below insists on; do not collapse
+  >   "the mask is inert" into "the tap is inert" in either place.)
+  > - **At the polyline exponents it is the half-vs-whole *distinction* that goes
+  >   inert — which is not the same as the tap going inert, and the difference
+  >   matters.** Take the three cases apart:
+  >   - **line** (`r = 1`, `profile ≈ 0.25` within the §8.6.2 snap window): the
+  >     whole chain is collinear, every second difference vanishes, and the tap
+  >     itself is identically zero. Masking half or all of it is the same no-op.
+  >   - **square and square-in** (`r = ∞` / `0`; §8.6.2's `#exponent-snap` puts
+  >     **every** `profile ≥ 0.95` on the square sentinel, and square-in at
+  >     `profile = 0` exactly): the chain is collinear along each straight leg but
+  >     bends at the **corner sample**, whose second difference is emphatically
+  >     *not* zero. The tap **does** move that sample. What is inert is only the
+  >     half-vs-whole choice, because the corner sample sits at `k = N_in/2` and
+  >     every cascade resolution `N_in` is even — so the corner is inside the
+  >     masked half at every round, and masking the whole chain would move nothing
+  >     extra.
+  >
+  >   The practical warning is the second case: an implementation that reads "no-op
+  >   at the polyline exponents" as licence to **skip the tap** at
+  >   `profile ≥ 0.95` or `profile = 0` moves the corner sample and is wrong,
+  >   even though its *symmetry* is right. Combined with the previous bullet, an
+  >   implementation that masks the whole chain (but still applies the tap) can be
+  >   exactly right on `profile = 0`, on `profile ≈ 0.25`, and on the whole
+  >   `profile ≥ 0.95` band at every `segments`, and on every `profile` at
+  >   `segments ≤ 4`, while being wrong everywhere else.
+  >
+  > **Worked symmetry pin.** Unit cube, vertex bevel of the `(1, −1, −1)` corner,
+  > `offset = 0.25`, `affect = VERTICES`, `vmesh_method = ADJ`, default
+  > `profile = 0.5`. Let `R` be the 3-fold rotation that cycles the corner's three
+  > axes and `M` the reflection that swaps two of them (both exact symmetries of
+  > the *input*):
+  >
+  > ```text
+  >    segments = 4    cap is R-invariant to 0 quanta   AND   M-invariant to 0 quanta
+  >    segments = 8    cap is R-invariant to 0 quanta   BUT   M-invariant only to 220 quanta
+  > ```
+  >
+  > with witness vertex `(0.97929, −0.98941, −0.87331)`, whose mirror image
+  > `(0.97929, −0.87331, −0.98941)` is **absent** from the cap (nearest cap vertex
+  > `220` quanta away). Masking the whole chain instead makes both rows read `0`,
+  > and moves that vertex by exactly those `220` quanta. Those two rows and that
+  > witness are pinned by
+  > `adj_cap_general_grid_boundary_mask_covers_only_the_first_half_chain`, whose
+  > three arms are exactly `segments = 4 @ profile = 0.5`, `segments = 8 @
+  > profile = 0.5`, and `segments = 8 @ profile = 0.25`.
+  >
+  > The same measurement swept across the profile band at `segments = 8` —
+  > **measured, not pinned**, except for the `0.5` and `0.25` columns which are
+  > the pin's second and third arms:
+  >
+  > ```text
+  >    profile   0.0   0.25   0.3   0.4   0.5   0.6   0.7   0.9   1.0
+  >    quanta      0      0    51   149   220   246   208    60     0
+  > ```
+  >
+  > The three zero columns are the polyline exponents of the bullet above
+  > (`0.0` square-in, `0.25` line, `1.0` square — the last via §8.6.2's
+  > `#exponent-snap`, which puts every `profile ≥ 0.95` on the square sentinel);
+  > the interior columns show the asymmetry peaking near `profile ≈ 0.6` and
+  > falling away toward both polyline ends. Use the sweep for triage; use the
+  > pin's three arms as the falsifiable statement.
+  >
+  > The rule is about **which samples** the tap is applied to. Everything the next
+  > paragraph says about the tap's *weights*, its *sign*, its
+  > [update order](#tap-update-order), and what it does and does not change is a
+  > separate axis and is unaffected — though the mask is what makes the update
+  > order matter, since it turns the tapped indices into one contiguous run.
+
+  **The tap itself.** For the *input* to the interior stencil the chain
   copy is passed through the three-tap mask
-  `cur += −(1/6)·(prev − 2·cur + next)`. Expanded, the three weights are
+  `cur += −(1/6)·(prev − 2·cur + next)`.
+
+  <a id="tap-update-order"></a>
+
+  > **The tap is applied SIMULTANEOUSLY, not in place.** Every tap reads `prev`,
+  > `cur` and `next` from the round's **unmodified input chain** and writes its
+  > result to a *separate* output buffer; no tap ever sees a neighbour that an
+  > earlier tap in the same pass has already moved. In numerical-method terms it
+  > is a Jacobi sweep, not a Gauss–Seidel one — coding it as an ascending in-place
+  > update (`chain[k] += −(1/6)·(chain[k−1] − 2·chain[k] + chain[k+1])` over a
+  > single array) is a divergence, because `chain[k−1]` has already absorbed its
+  > own tap by the time index `k` reads it.
+  >
+  > This is load-bearing precisely because of the half-chain mask above. When the masked range
+  > is the contiguous run `k = 1 … N_in/2`, an in-place ascending pass would chain
+  > each tapped sample into the next, compounding the sharpening along the run;
+  > the simultaneous rule keeps each tap a *local* function of three raw chain
+  > samples. The distinction is invisible at `N_in = 2` (the mask's only tapped
+  > index is `k = 1`, whose two neighbours are the untapped boundverts), which is
+  > exactly the resolution §8.9.5's worked apex exercises — so **the worked apex
+  > cannot disambiguate this and must not be read as doing so**. The rule bites
+  > from `N_in = 4` up, i.e. `segments ≥ 5`.
+  >
+  > **Provenance: measured, not pinned.** No test in the suite discriminates the
+  > two update orders, and none can be read as doing so. In particular the
+  > half-chain mask pin
+  > (`adj_cap_general_grid_boundary_mask_covers_only_the_first_half_chain`)
+  > asserts an output **symmetry**, and an ascending in-place pass would break
+  > that symmetry too — so a failure there cannot be attributed to this rule. The
+  > rule's evidence is the same independent reimplementation that established the
+  > mask and the stride: a model carrying all three reproduces the oracle cap to
+  > `≤ 1` quantum across `profile ∈ {0.1 … 0.9}` × `segments ∈ {4, 8, 16}`.
+  > Treat it as a hard spec line with a **measurement**, not a pin, behind it,
+  > and see §8.9.5's boundary-sharpening bullet for the tap written out in full
+  > (at a resolution where this rule and the mask are both inert).
+
+  Expanded, the three weights are
   `(−1/6, +4/3, −1/6)` — the discrete Laplacian **subtracted** (coefficient
   `−1/6`), a mild curvature *sharpening*, **not** the `(1/6, 2/3, 1/6)` B-spline
   smoothing average. The weights sum to `1`, but the centre coefficient is
@@ -13850,7 +14093,7 @@ this is a *finite, deterministic* relaxation, not an iterate-to-tolerance smooth
   oracle (it lands `0.85378` instead of `0.85982`). The mask changes only the
   **stencil input** — the boundary row the interior relaxes against — and never
   the boundary row the grid stores; it therefore has no bearing on what the rim is
-  emitted as. A custom profile is not masked at all.) The
+  emitted as. A custom profile is not tapped at all. The
   boundverts `(i, 0, 0)` never move — they are the
   segment-count-independent §7.6.2 meet-points.
 - **Interior face point:** the centroid of a coarse quad's four corners.
@@ -13909,9 +14152,18 @@ this is a *finite, deterministic* relaxation, not an iterate-to-tolerance smooth
   enough to break the A/B comparison. Where the cube corner used a closed-form
   apex, the general centre uses this stencil.
 
-  **Convergence.** The process is bounded: `⌈log₂(target / 2)⌉` doubling rounds
+  **Convergence.** The process is bounded: `⌈log₂(max(4, target) / 2)⌉` doubling
+  rounds
   (plus at most one resample), each a single linear pass — there is no fixed-point
-  iteration and no tolerance. "Convergence" is to the subdivision limit surface as
+  iteration and no tolerance. **The `max(4, ·)` is not cosmetic**: the general
+  fill doubles the coarse net *before* testing against the target, so the count is
+  `1` at `target = 2` where the bare `⌈log₂(target / 2)⌉` of §8.5.5.1 gives `0`.
+  That is the sole target **`≥ 2`** at which the two differ (they also disagree
+  vacuously at `target = 1`, which builds no grid — §8.5.5.1), it is the one (d)'s "always
+  subdivides at least once" blockquote singles out, and the half-chain mask bullet
+  above uses this same `max(4, ·)` form. Do not read §8.5.5.1's count as licence to
+  skip the round at `segments = 2`.
+  "Convergence" is to the subdivision limit surface as
   rounds → ∞, but the fill stops the moment it reaches the target resolution. The
   pinned boundary makes each round well-posed (the interior is the once-relaxed
   image of a fixed rim plus a fixed centre fullness).
@@ -13920,9 +14172,26 @@ this is a *finite, deterministic* relaxation, not an iterate-to-tolerance smooth
 only. For any other target, subdivide to the smallest power of two `≥ target`, then
 resample each sector's grid to exactly `target + 1` samples per parametric
 direction — interpolating the dense grid (bilinearly within each source quad)
-against per-ring arc-length fractions on one axis and profile-arc fractions on the
-other. The interpolation kernel is the **interior non-uniqueness** (§8.5.5.2): this
-is why the general grid is Tier-2, not strictly isomorphic.
+against **cumulative chord-length fractions of a polyline on both axes**.
+**Both axes run the same construction** — an `f`-against-`g` pair per axis,
+exactly the `f_k` and `g_m` of §8.2.2.1.1 steps 2–3. Per axis: the *query*
+fractions are that axis's own profile-chain cumulative chord fractions at the
+**target** resolution (the `f_k`), and the *scale they are read against* is
+that axis's stored ring polyline's cumulative chord fractions at the **source**
+(dense) resolution (the `g_m`). The axes differ only in *whose* chain each is:
+the `k` axis is this sector's own chain, and the `j` axis is the
+**neighbouring** sector's chain traversed in reverse —
+`(i, j, 0) == (i−1, 0, N_source − j)` under §8.5.2's
+[seam rule](#index-canonical) — the same storage aliasing (c)'s
+[half-chain mask](#half-chain-mask) turns on, written from the other side. Do
+**not** read the axes as carrying two different *kinds* of
+fraction (a "per-ring" kind on `j` against a "profile-chain" kind on `k`);
+there is one kind, applied twice. **Both axes are chord, not arc**, and the
+carve-out blockquote below (which fixes the rim by chord fraction) is
+describing the *same* parametrisation on the `k` axis, not a different one —
+which is exactly why the `j = 0` row degenerates to a pure `k`-axis 1-D
+read-back. The interpolation kernel is the **interior non-uniqueness**
+(§8.5.5.2): this is why the general grid is Tier-2, not strictly isomorphic.
 
 > **Carve-out: the `j = 0` boundary row is *not* part of this free resample.** The
 > free kernel applies to the grid's **interior** rows (`j ≥ 1`) only. The `k`
@@ -14624,7 +14893,15 @@ weld run over `s` sectors):
 so each sector's chain walks *down* its own axis toward the octant origin, turns,
 and walks back *up* the next axis. The odd-`n` step `b` is smaller than the even one
 (`√2 > 2·½`), which is what leaves room for the single corner-cutting chord across
-the turn — the same `√2` correction the square-in *sampler* applies (§8.6.4).
+the turn. `b` is not an independent rule: it is the closed-form solution of
+§8.6.4 step 3's [closing term](#closing-chord-term) on two straight unit legs,
+i.e. that section's convergence identity *odd straddling chord == leg chord*.
+With `⌊n/2⌋` steps of size `b` walked down each leg, the innermost sample of
+each half sits at `1 − ⌊n/2⌋·b`, so the chord straddling the turn is
+`√2·(1 − ⌊n/2⌋·b)`; setting that equal to the leg step `b` gives the `b`
+printed above. That closing-term formula is the one normative statement of the
+odd-`n` `√2` bookkeeping — quote `b`; do not re-derive it from a prose
+paraphrase of the weighting.
 
 The two halves of sector `i`'s chain therefore lie on the **two axes bounding that
 sector**, not on an arc between them. Taking `n = 4` (`⌊n/2⌋ = 2`, `b = 0.5`), so the
@@ -15458,9 +15735,27 @@ it assumed symmetry.
 > near-congruent ring (see below).
 
 > **The (d) resample is symmetry-preserving; a symmetric ring's cap does not become
-> asymmetric inside it.** Feed the §8.5.5.5(d) read-back (in *any* faithful form — the
-> raw-profile chord-fraction axis, or the source-boundary chord-length axis over the
-> `−1/6`-sharpened subdivided boundary the oracle actually stores) a mirror-symmetric
+> asymmetric inside it.**
+>
+> > **Retraction (2026-07-27).** An earlier revision of this blockquote offered
+> > "two faithful forms" of the (d) read-back — a raw-profile chord-fraction axis
+> > *and* "the source-boundary chord-length axis over the `−1/6`-sharpened
+> > subdivided boundary the oracle actually stores". **There is only one axis, and
+> > the sharpened boundary is not it.** The sharpening tap of §8.5.5.5(c) touches
+> > only the *stencil input* — see that bullet's scope limit, "[the mask] never
+> > [changes] the boundary row the grid stores; it therefore has no bearing on what
+> > the rim is emitted as" — and each round ends by re-pinning the whole output
+> > boundary row from the profile chain at `N_out`, so no sharpened value ever
+> > survives into storage. The read-back's source polyline is therefore the **raw**
+> > profile polyline throughout: exactly §8.2.2.1.1 step 3's `Q_m` with its
+> > chord-length accumulation `g_m`. This matters because it is the question an
+> > implementor must answer while wiring the tap — *does it write back to the
+> > stored rim?* — and the answer is **no**; a wrong emitted rim is the **hard A/B
+> > failure** this subsection's opening blockquote sizes at ≈490 quanta at
+> > `segments = 3`, not Tier-2 noise.
+>
+> Feed the §8.5.5.5(d) read-back — on its one source axis, the raw-profile
+> chord-fraction axis just named — a mirror-symmetric
 > per-sector control net — mirror-paired boundverts, mirror-paired chain profiles, a
 > mirror-invariant fullness centre — and the interior it emits is mirror-symmetric to
 > within a **couple of quanta** (the residue is the oracle's own interior-fraction
@@ -15820,20 +16115,96 @@ for `v`:
    superellipse_v(u, r) = (1 − u^r)^(1/r)
 ```
 
-A numerical caution that matters for an implementation: evaluating
-`(1 − u^r)^(1/r)` directly is unstable for `r < 1` (the inner power and the outer
-root both crowd near the endpoints). Exploit the curve's symmetry about the
-`u = v` diagonal instead — for `r < 1`, evaluate the *mirror* form and reflect
-the result back across `u = v`:
+That one expression is the whole curve, at **every** `r`. There is no second
+branch: `superellipse_v` is single-valued on `[0, 1]` and `u ↔ v` symmetric
+(`superellipse_v(superellipse_v(u, r), r) = u`), and the concave band `r < 1` is
+no exception.
 
-```text
-   superellipse_v(u, r) =
-       (1 − u^r)^(1/r)                         if r ≥ 1
-       1 − (1 − (1 − u)^r)^(1/r)               if r < 1   // mirror across u = v
-```
+<a id="not-a-branch"></a>
 
-Both branches describe the same algebraic curve; the second is just the
-numerically well-behaved way to sample its `r < 1` (concave) half.
+> **A near-miss to recognise and reject: `1 − (1 − (1 − u)^r)^(1/r)`.** An
+> implementor meeting the concave band will sooner or later write that expression
+> down, and it is easy to mistake for a "numerically better branch of
+> `superellipse_v` for `r < 1`". It is not a branch of anything. Unfold it:
+>
+> ```text
+>    1 − (1 − (1 − u)^r)^(1/r)   ==   1 − superellipse_v(1 − u, r)
+> ```
+>
+> — the same function, evaluated at the **complemented argument** and then
+> **complemented again on the way out**. Complementing both coordinates of a point
+> is the map
+>
+> ```text
+>    C(u, v) = (1 − u, 1 − v)     // 180° POINT reflection about the cell centre (½, ½)
+>    S(u, v) = (v, u)             // reflection in the diagonal u = v
+>    A(u, v) = (1 − v, 1 − u)     // reflection in the ANTI-diagonal u + v = 1
+>    A = S ∘ C = C ∘ S            // the three are related, and NOT interchangeable
+> ```
+>
+> so the substitution's graph transformation is `C`, the **point** reflection —
+> *not* `A`. Getting from one to the other takes a second, separate fact, and it
+> is worth spending the line on it because the whole `r < 1` solver rests on the
+> distinction. Two steps:
+>
+> - **Step one, the identity.** `(u, v)` satisfies `v = 1 − superellipse_v(1 − u,
+>   r)` **iff** `1 − v = superellipse_v(1 − u, r)`, i.e. **iff** its point image
+>   `C(u, v) = (1 − u, 1 − v)` lies on the superellipse.
+> - **Step two, the symmetry.** The superellipse is `u ↔ v` symmetric, so it is
+>   invariant under `S` **as a set**: `C(u, v)` lies on it iff `S(C(u, v)) =
+>   A(u, v)` does. Hence the expression's graph is `C`(superellipse) =
+>   `A`(superellipse) — the two maps carry the curve to the *same* set of points.
+>
+> The expression therefore traces a *different curve* — the anti-diagonal mirror
+> image of the superellipse, which for `r < 1` bulges *outside* the chord where
+> the superellipse dips *inside* it.
+>
+> **`C` and `A` agree on the curve as a set and disagree on index order — use
+> `A`.** `A` fixes both ring corners (`(0,1) ↦ (0,1)`, `(1,0) ↦ (1,0)`), so it
+> carries a chain running start-corner-to-end-corner to a chain running the same
+> way; `C` swaps the two corners and so reverses the chain end-for-end. §8.6.4
+> step 5 un-maps with `A` for exactly that reason, and an implementor who reads
+> "complement both coordinates" as the operative map will emit samples on the
+> right curve **running from the wrong corner** — a silent failure on any chain
+> whose two ends are not interchangeable (every skewed cell, every miter, every
+> non-symmetric [V-ADJ] sector).
+>
+> Concretely, at `r = 0.602060` (`profile = 0.1`) and `u = 0.09565`:
+>
+> ```text
+>    superellipse_v(0.09565, r)          = 0.62923      // on u^r + v^r = 1
+>    1 − superellipse_v(1 − 0.09565, r)  = 0.99098      // NOT on it
+> ```
+>
+> It is also not a numerical improvement. The right-hand side *calls*
+> `superellipse_v`, so it inherits exactly the same evaluation — the genuine
+> hazard for small `r` is that `u^r` sits close to `1` across most of the domain,
+> so `1 − u^r` cancels, and the outer `1/r` power then multiplies the surviving
+> relative error by `1/r`. Complementing the argument only relocates *which end*
+> of the domain is worst; it does not remove the cancellation, and for genuinely
+> small `r` the whole domain is affected either way. Widen the intermediate
+> precision if the loss matters — do not reach for an algebraic "branch".
+>
+> The expression is nonetheless load-bearing, for a **geometric** reason that has
+> nothing to do with stability: it is the *working curve* the `r < 1` even-chord
+> solver of §8.6.4 runs on, chosen because the anti-diagonal image has a bounded
+> gradient where the concave original does not. §8.6.4 names it `working_v` and
+> requires every sample it produces to be pushed back through the same reflection
+> before emission. Treating it as an alternative spelling of `superellipse_v` —
+> and therefore skipping that un-map — emits a convex bulge where the profile is
+> a concave notch. See [§8.6.4's working-curve blockquote](#concave-working-curve)
+> and [the worked concave chain](#concave-worked-chain).
+>
+> **The map to use is `A`, across `u + v = 1` — not `S` across `u = v`, and not
+> `C` about the centre.** All three are involutions that leave the superellipse's
+> point *set* somewhere recognisable, which is what makes the confusion easy and
+> the consequence silent, but they differ where it counts:
+>
+> ```text
+>    S (u = v)          : leaves a working sample OFF the superellipse entirely
+>    C (centre point)   : right curve, chain REVERSED end-for-end
+>    A (u + v = 1)      : right curve, chain order PRESERVED   <-- the un-map
+> ```
 
 #### 8.6.2 Mapping the `profile` scalar to the exponent `r`
 
@@ -15899,7 +16270,7 @@ The four cases in words, and why their tolerances are *not* symmetric:
   equalities** despite the logarithm, so the closed-form samplers and the
   branches keyed on them can compare with `==`.
 
-Outside those tolerance bands the general even-arc-length solver (§8.6.4) runs on
+Outside those tolerance bands the general even-chord solver (§8.6.4) runs on
 the exact `r`.
 
 #### 8.6.3 `profile_type` and `custom_profile`
@@ -15908,7 +16279,7 @@ the exact `r`.
 curve:
 
 - **`SUPERELLIPSE`** — the analytic case. The cross-section is the `u^r + v^r = 1`
-  quadrant; the sampler (§8.6.4) places `segments + 1` even-arc-length points on
+  quadrant; the sampler (§8.6.4) places `segments + 1` even-chord points on
   it. This is the case the `profile` scalar and §8.6.2 govern.
 - **`CUSTOM`** — the cross-section is a **user-authored curve in profile space**,
   carried by `custom_profile`. Conceptually the custom profile is a 1-D curve in
@@ -15917,7 +16288,7 @@ curve:
   whenever `segments` reaches the curve's control-segment count, and a
   *sub-chain* with unpinned ends when it does not (§8.6.3.1(4).3). The
   curve widget owns its own internal spacing (the user shapes it directly), so
-  [S] does **not** run the even-arc-length solve for a custom profile — it
+  [S] does **not** run the even-chord solve for a custom profile — it
   **reads the curve's tabulated samples** at the requested resolution and uses
   them as the `(u_k, v_k)` chain.
 
@@ -16755,7 +17126,9 @@ item 3 below.
    > interpolation happens here.
    >
    > **The branch order is load-bearing, and `segments = 2` is the only count at
-   > which it is observable.** The `m == segments` arm wins. At
+   > which it is observable — on this item's custom table.** (On the analytic
+   > superellipse it is never observable at all; §8.2.2.1.1 step 1's blockquote
+   > states why.) The `m == segments` arm wins. At
    > `segments ∈ {4, 8, 16, …}` that priority is *vacuous* — the two chains are one
    > table there (bracketed columns above), so both arms return the same points and
    > the ordering cannot be tested. The one count where the two arms **denote
@@ -16767,13 +17140,24 @@ item 3 below.
    > everywhere else — which is exactly the shape of defect that survives a test
    > suite built on `segments ∈ {4, 8}`. Worked and oracle-pinned below.
 
-   **Why this is invisible on the analytic path and fatal on a custom curve.**
-   Even-arc-length spacing is *refinement-consistent*: every other sample of the
-   even-arc-length `2m`-chain **is** the even-arc-length `m`-chain, so for a
-   superellipse striding and re-evaluating agree exactly, and §8.5.5.5(c)'s
-   "re-set from the profile sampler at that round's resolution" can be read either
-   way without consequence. The custom resample of items 1–3 is **not**
-   refinement-consistent: item 1's budget is an integer partition over control
+   **Why this is survivable on four analytic exponents and fatal everywhere else,
+   custom curves included.** The tempting simplification — "even-chord spacing is
+   refinement-consistent, so for a superellipse striding and re-evaluating agree
+   and §8.5.5.5(c) can be read either way" — is **true at exactly four
+   exponents and false at every other one**. Even-chord spacing is
+   refinement-consistent (every other sample of the `2m`-chain **is** the
+   `m`-chain) only for the **line**, the **circle**, the **square** and the
+   **square-in** exponents; §8.5.5.5(c)'s
+   [refinement-consistency table](#refinement-consistent-exponents) is the
+   derivation and states
+   why each of the four coincides. On a genuinely curved `r` — anything not
+   snapped to those four by §8.6.2's `#exponent-snap` — equal chords at `2m` do
+   **not** pair up into equal chords at `m`, so the analytic path carries the same
+   two-different-chains hazard this section describes for custom curves, and
+   §8.5.5.5(c)'s wording must be read as the **stride**, never as a fresh
+   resample. What is special about the custom resample of items 1–3 is only that
+   it is refinement-*in*consistent at **every** control net, with a much larger
+   error: item 1's budget is an integer partition over control
    segments recomputed from scratch for each `n`, so halving `n` can move samples
    onto entirely different control segments. Worked, on the four-point all-auto
    **LATE_TURN** net of item 1 (`E = 3`), at `segments = 8`
@@ -17901,19 +18285,40 @@ flanking boundverts' `z` — that is the retracted rule, and it is wrong in *bot
 regimes.** (The `z` axis survives only as Regime A's per-*run* seed tie-break,
 A.2 — one sector per run, never per sector.)
 
-#### 8.6.4 The spacing rule: even arc-length along the cross-section
+#### 8.6.4 The spacing rule: even chord length along the cross-section
 
 Given the cross-section curve and a segment count, [S] must place `segments + 1`
 points on it. The placement rule is **even chord spacing**: the `segments`
-straight chords joining consecutive samples are made equal length, so the chain
-divides the curve into equal-arc-length (to the chord approximation) pieces. This
+straight chords joining consecutive samples are made equal length. This
 is what makes the rounded fillet look uniform; naively spacing by `u` would crowd
 samples where the curve runs steep.
+
+> **Even chord, *not* even arc — and the difference is load-bearing, not a
+> rounding.** On a genuinely curved arc the two rules place different points, and
+> every consequence this guide draws from the spacing rule depends on which one
+> it is. Two in particular:
+>
+> - **Refinement consistency.** Every other sample of an equal-**arc** `2m`-chain
+>   is trivially an equal-arc `m`-chain, on *any* curve. Equal **chords** have no
+>   such property: they are refinement-consistent at exactly four exponents (line,
+>   circle, square, square-in) and nowhere else. That is the entire content of
+>   §8.5.5.5(c)'s [refinement-consistency table](#refinement-consistent-exponents)
+>   and of the stride-vs-resample rule of §8.6.3.1(4).4. A reader who carries
+>   "even arc" out of this section will conclude striding and resampling always
+>   agree, and skip the stride rule.
+> - **The square-in odd-`segments` chain.** Equal arc at `segments = 3` would put
+>   three pieces of `2/3` on the two unit legs; equal chord shortens the leg steps
+>   to `2 − √2` so the diagonal straddling chord matches them. See the
+>   square/square-in bullet immediately below and §8.5.5.5(f.4a)'s `b`.
+>
+> "Equal chord approximates equal arc, and the approximation improves with
+> `segments`" is true, and is *not* the rule. Do not implement the limit.
 
 **The closed-form shortcuts (no iteration needed).** For the special exponents,
 even-chord spacing has a known closed form and the iteration below is skipped:
 
-- **Circle (`r = 2`).** Equal arc-length is equal *angle*. Sample `k` at
+- **Circle (`r = 2`).** Even chord is even *angle* (the circle is one of the four
+  exponents where even chord and even arc coincide). Sample `k` at
   `θ_k = k · (π/2) / segments` gives `(u_k, v_k) = (sin θ_k, cos θ_k)`. This is
   exactly the §8.3.6 default; the general sampler must reduce to it at
   `profile = 0.5`.
@@ -17922,59 +18327,428 @@ even-chord spacing has a known closed form and the iteration below is skipped:
 - **Square (`r = ∞` sentinel) and square-in (`r = 0` sentinel).** The curve is
   two straight legs meeting at a corner; even spacing distributes points linearly
   along each leg, splitting the budget at the diagonal. (At odd `segments` one
-  chord straddles the corner; it is given a `√2/2`-weighted share so the diagonal
-  crossing chord matches the leg chords in length.)
+  chord straddles the corner, and it enters the average as the
+  [closing term](#closing-chord-term) of step 3 below — half the straddling
+  chord — so that at convergence the straddling chord itself matches the leg
+  chords in length. That is the *only* statement of the `√2` bookkeeping in this
+  guide; everything here follows from it.) In closed form the leg step is
+  §8.5.5.5(f.4a)'s
+
+  ```text
+     b = 2 / n                        (n even)
+       = 2 / (2·⌊n/2⌋ + √2)           (n odd)
+  ```
+
+  — so at `n = 3` the step is `b = 2 − √2 = 0.585786`, **not** the equal-arc
+  `2/3`. Quote `b`; do not re-derive by splitting the two legs evenly.
+
+> **These four are also exactly the *refinement-consistent* exponents**, i.e. the
+> only ones for which every other sample of the `2m`-chain is the `m`-chain. That
+> is a separate and load-bearing fact: the [V-ADJ] fill's intermediate subdivision
+> rounds read a **stride** of one densely-sampled chain rather than re-solving at
+> each resolution, and the two only agree here. See §8.5.5.5(c)'s
+> [refinement-consistency table](#refinement-consistent-exponents); do not
+> generalise the coincidence to a curved `r`.
+
+<a id="concave-working-curve"></a>
+
+> **Before reading the solver: for `r < 1` it does not run on the curve you want.**
+> A concave exponent leaves the start corner `(0, 1)` **vertically** and reaches the
+> end corner `(1, 0)` **horizontally**, so the chord-advance bracket the solver
+> relies on (§8.6.4 step 3, "the gradient stays between `−1` and `1`") is simply
+> false there. The standard fix is to solve on the concave quadrant's reflection
+> through the **anti-diagonal** `u + v = 1` — a curve on which the gradient *is*
+> bounded — and map the finished chain back. That reflection is
+>
+> ```text
+>    A(u, v) = (1 − v, 1 − u)             // reflection in the line u + v = 1
+>    A ∘ A = identity                     // it is its own inverse
+>    ‖A(p) − A(q)‖ = ‖p − q‖              // it is an ISOMETRY
+> ```
+>
+> Two consequences, and the second is the one implementations get wrong:
+>
+> - Because `A` is an isometry, equal chords on the working curve are equal chords
+>   on the real one. Solving on the reflection is *exactly* equivalent — it is a
+>   **change of variables**, not an approximation. (It buys a *geometric*
+>   property — a bounded gradient — and nothing else; in particular it is **not**
+>   a numerically better way to evaluate the same curve. §8.6.1's
+>   [near-miss blockquote](#not-a-branch) takes that misreading apart.)
+> - Because `A` is a **change of coordinates**, every sample the solver produces is
+>   expressed in *working* coordinates and **must be pushed back through `A`**
+>   before it is emitted. This is the whole content of step 5 below, and skipping
+>   it is not a small error: it emits a *convex* chain bulging toward `(1, 1)`
+>   where the profile is a *concave notch*, i.e. the wrong shape, not a
+>   mis-spaced version of the right one. The
+>   [worked concave chain](#concave-worked-chain) below makes the failure legible,
+>   and [the fingerprint that follows from it](#concave-unmap-fingerprint) says
+>   exactly which `segments` counts can and cannot see it (answer: all of them
+>   except `segments = 1`).
+>
+> **The un-map is across the anti-diagonal `u + v = 1` — not across `u = v`, and
+> not "complement both coordinates".** Reflecting a working-coordinate sample
+> across `u = v` (i.e. swapping its two components) leaves it off the
+> superellipse entirely. Complementing both coordinates, `(u, v) ↦ (1 − u, 1 − v)`,
+> *does* land on the superellipse — it is the centre point reflection, which
+> carries the working curve to the same set `A` does — but it **reverses the
+> chain end-for-end**, emitting the right samples from the wrong corner. Only `A`
+> is both on-curve and order-preserving; §8.6.1's
+> [near-miss blockquote](#not-a-branch) takes the three maps apart.
 
 **The general iterative solver.** For any other `r`, there is no closed form for
-equal-arc-length parametrisation, so the samples are placed by iteration. The
+equal-**chord** parametrisation, so the samples are placed by iteration. The
 shape is a fixed-point chord-equalisation, exploiting the curve's symmetry about
-`u = v` so only **half** the chain is solved and the rest mirrored:
+`u = v` so only **half** the chain is solved and the rest mirrored. Every step
+below is stated in **working coordinates**: for `r > 1` those are the real
+coordinates; for `r < 1` they are the anti-diagonal reflection of the blockquote
+above, and step 5 converts back.
 
-1. **Reduce by symmetry.** The quadrant is symmetric across `u = v`. Let `m` be
-   the point where the curve crosses that diagonal (`u = v = m`, with
-   `m = (1/2)^(1/r)` for `r ≥ 1`, and its mirror for `r < 1`). Solve only the
-   half from the start corner to the diagonal — indices `0 … imax`, where
-   `imax = ⌈(segments+1)/2⌉ − 1` — then reflect to fill the second half:
+```text
+   working_v(u, r):                             // "the curve the solver walks"
+       r > 1  :   superellipse_v(u, r)          // the superellipse itself
+       r < 1  :   1 − superellipse_v(1 − u, r)  // A applied to it: a DIFFERENT curve
+       r == 1 :   unreachable                   // the line shortcut above already
+                                                // returned; A is the identity on a
+                                                // straight chord anyway, so either
+                                                // arm would be harmless here
+```
+
+`working_v` and `superellipse_v` (§8.6.1) are **two functions, not two spellings
+of one** — for `r < 1` they trace different curves, and only `superellipse_v` is
+the profile. §8.6.1's [near-miss blockquote](#not-a-branch) is the standing
+warning; the rule of thumb for reading the steps below is that **every** curve
+evaluation inside the solver is `working_v`, and `superellipse_v` reappears only
+after step 5 has un-mapped.
+
+1. **Reduce by symmetry.** The working quadrant is symmetric across `u = v`. Let
+   `m` be the point where the **working** curve crosses that diagonal:
+
+   ```text
+      r > 1:   m = (1/2)^(1/r)               // and this is also the real curve's
+                                             // diagonal crossing
+      r < 1:   m = 1 − (1/2)^(1/r)           // the WORKING curve's crossing;
+                                             // A sends it to the real one, which
+                                             // is (1/2)^(1/r) — the same formula,
+                                             // because A fixes the u = v diagonal
+                                             // setwise
+   ```
+
+   In both cases the *emitted* diagonal sample lands at `(1/2)^(1/r)` — which for
+   the `profile → r` map of §8.6.2 is exactly `√profile`, a useful self-check
+   (`profile = 0.25 → 0.5`, `0.5 → 0.70711`, `0.1 → 0.31623`). That identity is
+   scoped to this solver, which only ever runs on an **unsnapped** exponent;
+   §8.6.5's second reading rule is the standing warning against carrying
+   `√profile` into the snapped bands, where the sentinel's diagonal sample is
+   `(1, 1)` or `(0, 0)` instead. Solve only the
+   half from the start corner to the diagonal — indices `0 … last_solved`, where
+
+   ```text
+      last_solved = ⌈segments / 2⌉ − 1       // equivalently ⌊(segments+1)/2⌋ − 1
+   ```
+
+   — then reflect to fill the second half:
    `(u_{segments−i}, v_{segments−i}) = (v_i, u_i)`. For even `segments` the
    diagonal point `(m, m)` is itself the central sample; for odd `segments` the
    central *chord* straddles the diagonal and no sample sits exactly on it.
 
+   **Get `last_solved` right at even `segments`.** The bound stops **one short
+   of** the diagonal sample, because at even `segments` index `segments/2` *is*
+   `(m, m)`, which is supplied in closed form and never solved for.
+   `⌈segments/2⌉ − 1` does that at both parities; the tempting
+   `⌈(segments+1)/2⌉ − 1` agrees at odd `segments` and is **one too many** at
+   every even one — it hands the solver the diagonal sample as an unknown and
+   then asks step 3 for a closing term measured from `(m, m)` to `(m, m)`, a
+   zero-length chord that drags `target_chord` down and mis-spaces the whole
+   chain. Read off:
+
+   ```text
+      segments   last_solved   solved indices     supplied in closed form
+         2            0         {0}               index 1 = (m, m)
+         3            1         {0, 1}            — (no diagonal sample)
+         4            1         {0, 1}            index 2 = (m, m)
+         5            2         {0, 1, 2}         — (no diagonal sample)
+         6            2         {0, 1, 2}         index 3 = (m, m)
+   ```
+
+   (Index `0` is the pinned start corner, so the iteration below actually moves
+   indices `1 … last_solved`; at `segments = 2` there is nothing to move and the
+   chain is closed-form.)
+
 2. **Initial guess.** Seed the half-chain with **linear spacing in `u`** over
-   `[0, m]`: `u_i = i · (2m / segments)` for `i = 0 … imax`, and
-   `v_i = superellipse_v(u_i, r)`. This is a deliberately cheap start; the
-   iteration corrects the crowding.
+   `[0, m]`: `u_i = i · (2m / segments)` for `i = 0 … last_solved`, and
+   `v_i = working_v(u_i, r)` — the **working** curve, not `superellipse_v`. This
+   is a deliberately cheap start; the iteration corrects the crowding.
 
 3. **Equalisation step.** Repeat until converged:
-   - Measure the chord lengths `d_i = ‖(u_{i+1}, v_{i+1}) − (u_i, v_i)‖` for the
-     half-chain, plus the closing chord to the diagonal (full chord to `(m, m)`
-     for even `segments`; a `√2/2`-weighted half-chord for odd `segments`, since
-     the odd central chord is shared across the diagonal).
-   - Form the **target chord length** `d_avg` = (sum of those chords) / (number
-     of chords on the half, counting the odd centre chord as a half).
+   - Measure the chord lengths `d_i = ‖(u_{i+1}, v_{i+1}) − (u_i, v_i)‖` for
+     `i = 0 … last_solved − 1`, then add the **closing term** that ties the last
+     solved sample to the diagonal.
+
+     <a id="closing-chord-term"></a>
+
+     **The closing term, stated once — take the formula, not a prose
+     paraphrase.** Write `(u_L, v_L)` for the last solved sample
+     (`L = last_solved`, and `v_L > u_L` because the solved half stops before the
+     diagonal). Then
+
+     ```text
+        closing = ‖(m, m) − (u_L, v_L)‖         // segments EVEN
+        closing = (v_L − u_L) / √2              // segments ODD
+     ```
+
+     and the odd arm is exactly **half of the straddling chord**: the chord that
+     crosses the diagonal runs from `(u_L, v_L)` to its mirror `(v_L, u_L)`, so
+     its full length is `√2·(v_L − u_L)` and half of that is `(v_L − u_L)/√2`.
+     Equivalently — and this is the reading to carry, because it needs no
+     bookkeeping about which half is which — **the odd closing term is the
+     perpendicular distance from the last solved sample to the `u = v`
+     diagonal**, `|v_L − u_L| / √2`. The even arm needs no such halving: `(m, m)`
+     is a real sample, so the whole chord to it is counted.
+
+     > **The `√2` factor divides; it does not multiply a half-chord.** "A
+     > `√2/2`-weighted half-chord" is ambiguous and the wrong reading costs real
+     > position: `√2/2` **is** the halving, so applying it *to* a half-chord
+     > halves twice over and yields `(v_L − u_L)/2` — a `√2/2` under-count of
+     > the closing term that mis-spaces the entire chain. At `profile = 0.1,
+     > segments = 3` the correct rule emits interior sample
+     > `(0.15711, 0.51655)`; the double-halved reading emits `(0.12505, 0.57146)`
+     > — `0.055` cell units apart **in the per-component max-norm** (the norm the
+     > `10⁻⁵` position bucket of §9 is itself defined in), ≈ `0.014` world at
+     > `offset = 0.25`, ≈ **1400 position quanta**. *(Declare the norm when
+     > quoting this: the Euclidean separation of the same two points is `0.0636`
+     > cell ≈ 1590 quanta. Both are far above the bucket; the max-norm figure is
+     > the one the A/B comparison actually applies.)* Every other statement of
+     > this rule in the guide
+     > (§8.6.4's square/square-in shortcut, §8.6.4's odd-ceiling derivation,
+     > §8.6.5, §8.5.5.5(c)'s refinement table, §8.5.5.5(f.4a)'s `b`) is a
+     > **citation of this formula**, not an independent rule.
+
+   - Form the **target chord length** `target_chord` = (sum of the `d_i` plus the
+     closing term) / (number of chords on the half, counting the odd closing term
+     as a **half** chord — i.e. divide by `last_solved + 1` for even `segments`
+     and by `last_solved + 1/2` for odd). At convergence this makes the odd
+     straddling chord itself equal `target_chord`, which is precisely the
+     condition the square-in closed form `b` of §8.5.5.5(f.4a) solves in one
+     line.
    - **Re-walk the curve** from the start corner, placing each next sample at the
-     point exactly `d_avg` of chord-distance from the previous one along the
-     curve. Each such "advance by a fixed chord from a known point" is itself a
-     small 1-D root-find: find `u_{i+1} > u_i` with
-     `‖(u_{i+1}, superellipse_v(u_{i+1}, r)) − (u_i, v_i)‖ = d_avg`. Because the
-     curve's gradient stays between `−1` and `1` on the solved half, `u_{i+1}`
-     lies in a tight bracket `[u_i + (√2/2)·d_avg, u_i + d_avg]`, and a
-     **bracketed false-position (regula-falsi / Illinois) search** converges in a
-     handful of steps to a tight tolerance.
+     point exactly `target_chord` of chord-distance from the previous one along
+     the curve. Each such "advance by a fixed chord from a known point" is itself
+     a small 1-D root-find: find `u_{i+1} > u_i` with
+     `‖(u_{i+1}, working_v(u_{i+1}, r)) − (u_i, v_i)‖ = target_chord`. Because the
+     **working** curve's gradient stays between `−1` and `1` on the solved half
+     (this is exactly what the `r < 1` change of coordinates buys, and it is false
+     for `superellipse_v` there), `u_{i+1}`
+     lies in a tight bracket `[u_i + (√2/2)·target_chord, u_i + target_chord]`,
+     and a **bracketed false-position (regula-falsi / Illinois) search** converges
+     in a handful of steps to a tight tolerance.
 
-4. **Convergence criterion.** Track the minimum and maximum chord length each
-   sweep. Stop when both stay within a small tolerance of `d_avg` (i.e. the
-   spread `max − d_avg` and `d_avg − min` are both below `~1e-7`), or after a
-   small iteration cap (the curve is well-behaved enough that a single-digit
-   number of sweeps suffices in practice).
+4. **Stopping rule — the cap is 10 sweeps, and the early exit never fires
+   (at `segments ≥ 3`).** The equalisation is bounded by a hard cap of **10**
+   sweeps. There is *also* a convergence test in front of it — track the
+   sweep's minimum and maximum chord length and stop as soon as both sit
+   within `~1e-7` of `target_chord` — but as the operator applies it the
+   **lower-side comparison has its sense reversed**: it asks the *minimum*
+   chord to exceed the average by the tolerance, which cannot happen, so the
+   test never passes and all 10 sweeps always run. (At `segments = 2`,
+   `last_solved = 0`: there are no chords to measure and nothing to move, so
+   the question is vacuous — see step 1's table.)
 
-5. **Mirror and (for `r < 1`) un-mirror.** Fill the second half by the
-   `u = v` reflection of step 1. If the solve ran on the mirrored (`r < 1`) form
-   of the curve, map every sample back across `u = v` to express it on the
-   original concave curve.
+   **Mind the asymmetry in what the test compares.** The min/max spread is taken
+   over the **interior** chords `d_0 … d_{last_solved−1}` only, while
+   `target_chord` is the average that **includes** the closing term. Folding the
+   closing term into the spread as well is *not* a harmless tidy-up: on the odd
+   arm it re-introduces the very quantity the average is balancing against, and
+   the test degenerates to never-passing for a second, different reason. The
+   non-trivial content of the test is exactly that asymmetry.
+
+   **Do not reproduce the reversal; do quote the cap — and do not substitute a
+   fixed count below it.** A *correctly*-signed early exit is observationally
+   identical to always-10: swept over `profile ∈ [5e-4, 0.9495]` ×
+   `segments ∈ {2, 3, 4, 5, 6, 7, 8, 12, 16, 32}`, converge-and-stop (tolerance
+   `1e-7`) and a flat 10 sweeps differ by at most `1.5e-6` cell units — at
+   `offset = 0.25` that is `~4e-7` world, about `0.04` of the `10⁻⁵` position
+   quantum of §9, so no canonical form can see it. An implementation may
+   therefore early-exit on a genuinely converged spread, run a fixed 10, or do
+   both.
+
+   **What it must not do is cap at any fixed count below 10.** No small fixed
+   budget is safe, and the counterexamples are at *odd* `segments`, where
+   `last_solved` is smaller and the sweep converges markedly slower. At
+   `profile = 0.949` (`r ≈ 26.483`, legal — just under §8.6.2's `≥ 0.95` square
+   snap) and `segments = 5`, stopping at **3** sweeps is `5.19e-4` cell units
+   from converged — ≈ **13 position quanta**, a hard A/B failure — and `segments = 7`
+   is comparable; stopping at **2** is ≈ 55 quanta. Convergence, not a sweep
+   count, is the stopping condition; 10 is the ceiling on it, not a substitute
+   for it.
+
+5. **Fill the mirrored half, then (for `r < 1`) return to real coordinates.**
+   Fill the second half by the `u = v` reflection of step 1 — this is *within*
+   working coordinates and applies at every `r`. Then, **and only when the solve
+   ran on the `r < 1` working curve**, push the whole chain back through the
+   anti-diagonal reflection of the blockquote above:
+
+   ```text
+      for every k:   (u_k, v_k) := (1 − v_k, 1 − u_k)
+   ```
+
+   Note the order: the `u = v` half-fill happens **first**, on working
+   coordinates; the `A` un-map is applied **last**, to all `segments + 1`
+   samples at once. `A` fixes both corners (`(0,1) ↦ (0,1)`, `(1,0) ↦ (1,0)`) and
+   preserves index order, so nothing needs re-sorting.
 
 The output is the full `(u_0, v_0) … (u_segments, v_segments)` chain, ends pinned
 to the ring corners, interior evenly chord-spaced. It feeds §8.2.2.1's
 `cell_to_3d` + projection with no further work.
+
+<a id="concave-worked-chain"></a>
+
+**Worked concave chain — the falsifiable number.** At `profile = 0.1`
+(`r = 2·ln 2 / ln 10 = 0.602060…`, comfortably inside the concave band) and
+`segments = 4`, the emitted chain is
+
+```text
+   k      (u_k, v_k)                 check:  u^r + v^r
+   0      (0.00000, 1.00000)                 1        (corner, pinned)
+   1      (0.09565, 0.62923)                 1.00000
+   2      (0.31623, 0.31623)                 1.00000   = (√0.1, √0.1), step 1
+   3      (0.62923, 0.09565)                 1.00000
+   4      (1.00000, 0.00000)                 1        (corner, pinned)
+```
+
+and the chain an implementation that omits step 5's un-map emits instead is
+
+```text
+   k      (u_k, v_k)                         u^r + v^r    relation to the row above
+   1      (0.37077, 0.90435)                 1.4915       = A(0.09565, 0.62923)
+   2      (0.68377, 0.68377)                 1.5909       = A(0.31623, 0.31623)
+   3      (0.90435, 0.37077)                 1.4915       = A(0.62923, 0.09565)
+```
+
+— the *exact* anti-diagonal images of the correct samples, and off the
+superellipse by half its own scale. **Three** interior samples move, not two: the
+table above is the whole interior of the chain.
+
+<a id="concave-unmap-fingerprint"></a>
+
+**Which samples survive the mistake — and the fingerprint that follows.** Work it
+out from `A` rather than from intuition, because the intuitive answer ("the
+diagonal sample is symmetric, so it must be fixed") is wrong and expensive.
+Subtract:
+
+```text
+   A(u, v) − (u, v)  =  ( (1 − v) − u ,  (1 − u) − v )  =  (1 − u − v) · (1, 1)
+```
+
+Three facts drop straight out:
+
+- **`A`'s fixed points are exactly the line `u + v = 1`** — the chord joining the
+  two ring corners. Nothing else is fixed, and in particular the `u = v` diagonal
+  is *not* pointwise fixed; `A` maps it to itself as a set (step 1's note) while
+  moving every point of it except `(1/2, 1/2)`.
+- **The displacement is always along `(1, 1)`**, with per-component magnitude
+  `|1 − u − v|` and length `√2·|1 − u − v|`. So a sample moves in proportion to
+  **how deep below the chord it sits**.
+- **A concave profile has no interior sample on that chord.** For `r < 1` the
+  quadrant dips strictly inside `u + v = 1`, touching it only at the two corners.
+
+Therefore the only chain samples a missing un-map leaves alone are `k = 0` and
+`k = segments` — and those are pinned corners that no solver was going to move
+anyway. **Every interior sample moves, at every `segments`.**
+
+The diagonal sample is not the blind spot; it is the **worst** sample. It is the
+deepest point of the notch, so it has the largest `|1 − u − v|` in the chain. At
+even `segments` it lands at `(√profile, √profile)` (step 1), giving the closed
+form
+
+```text
+   deepest sample:   1 − u − v = 1 − 2·√profile
+                     per-component displacement = 1 − 2·√profile      (cell units)
+                     length of displacement     = √2·(1 − 2·√profile) (cell units)
+```
+
+which at `profile = 0.1` is `0.36754` per component / `0.51979` in length —
+against `0.27512` / `0.38908` for `k = 1`. The sample the old reading called
+untouched moves **a third further** than the ones it called moved.
+
+> **The fingerprint, corrected.** A missing step 5 is invisible **only at
+> `segments = 1`**, where the chain is the two pinned corners and has no interior
+> at all, and is wrong at **every `segments ≥ 2`**. So: a concave profile that is
+> exact at `segments = 1` and wrong from `segments = 2` up has a missing un-map,
+> not a mis-tuned solver. (An earlier revision of this guide claimed the mistake
+> was also invisible at `segments = 2`; it is the reverse — `segments = 2` is the
+> *sharpest* single test, because its lone interior sample is the diagonal one
+> and therefore the worst-displaced sample the chain can carry. The closed forms
+> make it a one-line check: correct is `(√profile, √profile)`, a missing un-map
+> emits `(1 − √profile, 1 − √profile)`.)
+
+**Magnitude.** The error vanishes continuously as `r → 1` from below (i.e. as
+`profile → 0.25`) and grows **monotonically toward a finite ceiling** as
+`r → 0` — it does not diverge. The absolute ceiling is one cell unit per
+component, `√2` cell units in length: that is the **cell diagonal**, and a
+reflection cannot move a point of the unit cell further than that. At even
+`segments` the ceiling is attained in the limit — `1 − 2·√profile → 1` as
+`profile → 0`, because the diagonal sample slides all the way into the
+square-in corner. At odd `segments` no sample reaches that corner, so the
+saturation level is lower and parity-dependent. **Read the odd ceiling off the
+square-in closed forms already stated — do not re-derive it by splitting the
+arc evenly.** At `segments = 3` the limiting curve is the two unit legs of the
+square-in sentinel, and its chain is *not* three equal-arc thirds: the chord
+that straddles the notch corner runs diagonally, so equal *chords* demand a
+shorter leg step. That follows from step 3's
+[closing term](#closing-chord-term) and nothing else, and §8.5.5.5(f.4a) states
+the resulting step in closed form: `b = 2 / (2·⌊n/2⌋ + √2)`, which at `n = 3` is
+`2 − √2 = √2/(1 + √2) = 0.585786`. So the two central samples sit
+`1 − b = √2 − 1 ≈ 0.414214` from the notch corner along their legs, giving
+
+```text
+   odd segments = 3 limit:   1 − u − v  →  2 − √2  ≈  0.585786
+                             ceiling    =  0.25 · (2 − √2)  =  0.146447
+```
+
+— which the table below shows directly: `0.05 → 0.116165` and
+`0.02 → 0.137541` are `79%` and `94%` of the way to `0.146447`, and continuing
+the same driver past the printed columns reaches it (`profile = 1e-3 →
+0.146401`, `1e-6 → 0.146447`).
+
+(The equal-*arc* answer — three arc pieces of `2/3`, samples `1/3` along each
+leg, `1 − u − v → 2/3` and a ceiling of `0.166667` — is a tempting shortcut and
+is **wrong**: it puts leg chords of `2/3` against a straddling chord of
+`√2·(2/3) = 0.9428`. An earlier revision of this guide printed those numbers.
+They are the clearest available illustration that the spacing rule is even
+**chord**, not even arc; see §8.6.4's title and the (4).4 discussion.)
+
+Driver for the table below, stated in full so it is reproducible: an **isolated
+cube-edge bevel** (`Fixture::cube`, one edge, `affect = EDGES`,
+`vmesh_method = ADJ`, `offset = 0.25`, `segments = 3`). The quantity is the
+**worst emitted terminal cross-section vertex**, measured as the **per-component
+(max-norm)** world displacement `0.25 · |1 − u − v|`; one cell unit is `0.25`
+world at this offset. Multiply by `√2` for the Euclidean distance, and see the
+closed form above for the even-`segments` worst case (which is larger, because
+even counts put a sample on the deepest point).
+
+```text
+   profile    0.2499    0.24      0.22      0.20      0.15      0.10      0.05      0.02
+   world     0.000046  0.004637  0.014199  0.024169  0.051125  0.081585  0.116165  0.137541
+```
+
+**These eight columns are *measured*, not pinned** — as are the two extra
+`profile = 1e-3 / 1e-6` readings quoted above them. No test asserts any of them,
+and `segments = 3` — the table's own configuration — is not a configuration any
+pin runs. What *is* pinned is the un-map itself, at `segments ∈ {4, 2, 1}`
+(`profile = 0.1`), by
+`profile_sampler_concave_exponent_chain_lies_on_the_true_superellipse`: the
+`segments = 4` arm asserts the whole worked chain above, the `segments = 2` arm
+asserts the closed-form diagonal sample and its worst-case displacement, and the
+`segments = 1` arm is the contrast case at which the mistake is unobservable.
+Treat the table as a magnitude guide for triage and the closed forms as the
+falsifiable content.
+
+**Every consumer of the raw chain inherits this**, not just the [V-ADJ] cap: the
+`segments ≥ 2` edge-bevel strip cross-sections read the chain verbatim (see "[S]
+produces the *raw* chain" below), so a missing un-map is a **plain edge-bevel**
+divergence as much as a cap one — which is why the pin below is *not* named for
+the cap. Pinned by
+`profile_sampler_concave_exponent_chain_lies_on_the_true_superellipse`.
 
 **[S] produces the *raw* chain — it is not always the emitted one.** This sampler
 is the profile's ground truth, and **five** families of chain consume its output
@@ -18001,10 +18775,31 @@ iterative solver never runs for it.
 #### 8.6.5 Even/odd `segments` interaction
 
 The chord-equalisation above already absorbs the even/odd `segments` split *for
-the chain itself* — even `segments` puts a sample exactly on the `u = v` diagonal
-(`(m, m)`), odd `segments` straddles it with a `√2/2`-weighted central chord and
-no diagonal sample. That parity is local to the cross-section spacing and is
-fully handled in §8.6.4.
+the chain itself* — even `segments` puts a sample exactly on the `u = v`
+diagonal, at `((1/2)^(1/r), (1/2)^(1/r))`; odd `segments` straddles the diagonal
+and emits no diagonal sample, the straddling chord entering the solve through
+§8.6.4 step 3's [closing term](#closing-chord-term) (the one normative statement
+of that `√2` bookkeeping — do not restate it as a weighting). That parity is
+local to the cross-section spacing and is fully handled in §8.6.4.
+
+Two reading rules for the diagonal sample, both easy to get wrong:
+
+- **Quote the *emitted* coordinates, not §8.6.4 step 1's `m`.** `m` is the
+  *working*-curve crossing, and for `r < 1` it is `1 − (1/2)^(1/r)`, a different
+  number; the emitted sample is `(1/2)^(1/r)` at every `r`. The two agree
+  exactly when `r ≥ 1` — including `r = 1`, where `1 − (1/2)^1 = (1/2)^1`.
+- **`(1/2)^(1/r) = √profile` only on §8.6.2's *unsnapped* branch.** The identity
+  is a restatement of the `profile → r` map, so it holds only where that map is
+  in force. §8.6.2's [`#exponent-snap`](#exponent-snap) diverts whole bands to
+  sentinels, and on those bands the diagonal sample is the sentinel's, not
+  `√profile`: every `profile ≥ 0.95` snaps to the **square**, whose even-
+  `segments` diagonal sample is the cell corner `(1, 1)` — against
+  `(√0.95, √0.95) = (0.97468, 0.97468)` at the band's low end, a gap of
+  `0.0253` cell units ≈ **630 position quanta** at `offset = 0.25`. Likewise
+  `profile = 0` snaps to square-in (diagonal sample `(0, 0)`) and the
+  `profile ≈ 0.25` window snaps to the line. So: `√profile` is a **self-check
+  for the iterative solver** (§8.6.4 step 1 states it inside that scope, which
+  is why its version needs no caveat), never a closed form to emit unchecked.
 
 The *separate* even/odd question — whether the corner **patch interior** carries
 a central cap vertex (even) or a central n-gon / straddle (odd) — is **not** a
@@ -19931,6 +20726,22 @@ extraordinary-centre stencil:
   m'_i = m_i − (1/6)·(B_i + B_{i+1} − 2·m_i)
   ```
 
+  > **This is the tap written out, and it is the *degenerate* case of two rules
+  > that do not appear in it.** At this section's `N_in = 2` the chain has a
+  > single interior sample, `k = 1`, so both of §8.5.5.5(c)'s scope rules are
+  > **inert here and must not be generalised away**:
+  > [the half-chain mask](#half-chain-mask) (only `k = 1 … N_in/2` is tapped —
+  > vacuous when `N_in/2 = 1` is the whole interior) and
+  > [the simultaneous update order](#tap-update-order) (`k = 1`'s two neighbours
+  > `B_i`, `B_{i+1}` are boundverts, which are never tapped, so in-place and
+  > Jacobi coincide). Both bite from `N_in = 4`, i.e. `segments ≥ 5`. The formula
+  > above is exact at every `N_in` **only** if you re-read it as
+  > `m'_k = raw_k − (1/6)·(raw_{k−1} + raw_{k+1} − 2·raw_k)` over the masked
+  > range, with `raw` the round's unmodified input chain — **all three reads on
+  > the right are `raw`**, which is the whole content of the Jacobi rule; writing
+  > the centre tap as the possibly-already-updated `m_k` is the in-place slip
+  > [the simultaneous update order](#tap-update-order) forbids.
+
 - **New face point per sector** (the coarse quad's four corners average; the two
   seam corners are the neighbouring sharpened mid-chain samples, and the fourth is
   the seed centre):
@@ -20029,8 +20840,11 @@ unit-square map:
   at a symmetric reflex fan they meet at 60° — so `P` maps that circle to an
   **ellipse** in world space. That is intended; the samples are `P` of the circle
   points, not of a world-space circle.)
-- **Even-arc-length spacing.** Because the profile is circular, even arc length is
-  even *angle*. Sample `k` sits at `θ_k = 90°·(1 − k / segments)` measured from the
+- **Even-chord spacing.** Because the profile is circular, even chord length is
+  even *angle* — and the circle is one of the four exponents at which even chord
+  and even arc coincide, so either reading gives the same samples **here** and
+  only here (§8.5.5.5(c)'s
+  [refinement-consistency table](#refinement-consistent-exponents)). Sample `k` sits at `θ_k = 90°·(1 − k / segments)` measured from the
   `u`-axis, i.e. `(u_k, v_k) = (cos θ_k, sin θ_k)`, and its world position is the
   §8.9.5 map applied to that point:
 
@@ -20198,7 +21012,7 @@ This generalises with no new mechanism: at general `segments` each flanking
 cross-section carries `segments − 1` interior samples, and **each** is read off the
 source polyline — the profile materialised at `N = next power of two ≥
 max(4, segments)`, **not** at `2·segments` — at that sample's chord fraction of the
-even-arc-length parametrisation. It is the §8.2.2.1.1 resample applied once per
+even-chord parametrisation. It is the §8.2.2.1.1 resample applied once per
 interior index rather than once total. (At `segments = 3` the source is the
 **4**-segment profile, not a 6-segment one; at `segments = 5, 6, 7` it is the
 8-segment profile; at `segments ∈ {4, 8, …}` there is no source-vs-target gap and no
