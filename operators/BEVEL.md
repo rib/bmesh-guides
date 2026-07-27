@@ -10225,6 +10225,33 @@ default. Then:
    This is the *only* place the two fills differ on the boundary. Both resample;
    only the tri-corner one re-projects.
 
+   > **A third consumer re-projects part of the rim afterwards: the pipe post-pass.**
+   > At a **pipe** junction (§8.5.5.5(f.6)) the general cap's bare chord point is not
+   > the last word. That fill's cross-section replant runs — **after** this rule has
+   > emitted the rim, never before — over the net's canonical `j ≥ 1` slots, and
+   > because `(i, j, 0) ≡ (i − 1, 0, n − j)` those slots include the **second half of
+   > every ring chain** — so rim samples `⌊n/2⌋+1 … n−1` get pushed back out onto the
+   > station cross-section while samples `1 … ⌊n/2⌋` keep the chord point verbatim.
+   > That is a (f.6) rule, not a step-4 rule: it is stated and worked through in
+   > **§8.5.5.5[(f.6.1)](#pipe-replant-window)**, including why it is invisible at three
+   > of the eight counts `segments = 2 … 9`. State that exemption in **two clauses**,
+   > exactly as (f.6.1) does, because they are different mechanisms (both stated for the
+   > **general**-cap pipe, which is the case (f.6.1) works):
+   >
+   > - at `segments ∈ {4, 8, 16, …}` part (i) of *this* rule's gate declines, the rim
+   >   is raw, and a pipe junction's raw rim already lies on its own station's
+   >   cross-section, so the replant is the identity on it;
+   > - at `segments = 2` part (i) does **not** decline — the cap in question is a
+   >   **general** one, and the general fill is exactly the fill that carries step 1's
+   >   `max(4, ·)` source-resolution floor (part (i) above: a general-fill fact, not a
+   >   shared one), so `N = 4 ≠ segments` and the resample runs `4 → 2` —
+   >   and what spares the rim instead is that the replant's index window
+   >   `⌊n/2⌋+1 … n−1` is **empty** at that count.
+   >
+   > Do **not** fold either into step 4 — step 4's condition is the §8.5.1
+   > tri-corner trigger and covers the whole rim; the pipe replant's condition is the
+   > pipe test and covers half of it.
+
 Every quantity here is already in hand at re-stitch time; the rule adds only the
 extra cell evaluations at the source resolution, a one-dimensional chord
 resample, and (on the tri-corner path) a radial projection. Steps 1–3 are **safe
@@ -15543,11 +15570,36 @@ The construction is a **post-pass on the base grid**:
 ```text
    1. build the base grid for this junction, exactly as the dispatch would have
       built it had the pipe test not fired;
-   2. for every INTERIOR vert (j >= 1, k <= ⌊n/2⌋, and only at INDEX-CANONICAL
-      triples — §8.5.2):
+   2. for every INDEX-CANONICAL net slot (i, j, k) with j >= 1 (§8.5.2):
         snap it onto the pipe's profile, in the plane through that vert whose
         normal is the pipe direction.
 ```
+
+**Ordering is part of the specification, not an implementation detail.** Step 2 runs
+**after** step 1 has finished — including after §8.2.2.1.1 has written the base grid's
+*emitted* boundary row (the chord read-back, and the tri-corner snap where that fill
+applies). The replant reads whatever position each slot already holds and overwrites
+it; run the two in the other order and the same slots come out carrying the
+*pre-resample* answer, because the resample would then re-pin the rim on top of the
+replant. The whole account in [(f.6.1)](#pipe-replant-window) below — which slots move,
+by how much, and why the movement disappears at some segment counts — is an account of
+what step 2 does to an **already-emitted** rim, so an implementation that replants first
+gets the opposite result on exactly those slots.
+
+Step 2's domain is written as a **slot range on the net**, not as "every interior
+vert", and the difference is load-bearing — see
+[(f.6.1)](#pipe-replant-window) below, which is where the two readings come apart.
+
+> **The step-2 wording above is a *relabelling*, not a change of rule.** An earlier
+> revision wrote step 2's domain as "every interior vert", meaning the same
+> `j >= 1` canonical block. The **formula is identical**: canonicality already
+> carried `k <= ⌊n/2⌋` (and `j < n/2` at even `n`), so nothing about which slots
+> are visited has moved. What was wrong was the *label* — "interior vert" invites
+> the reading "every vertex this fill newly created", which is a strictly smaller
+> set, because the `k = 0` column of each sub-patch **is** a ring chain (see
+> (f.6.1)). A reader who implemented literally from `j >= 1` over the canonical
+> set has correct code and needs to change only their mental model; a reader who
+> implemented "the verts I allocated for the patch interior" has to change code.
 
 Step 1 is where a plausible-sounding shortcut goes wrong. It is tempting to read it
 as "the (a)–(e) fullness grid" — but the base grid is built by the *same* fallback
@@ -15560,14 +15612,14 @@ the fullness grid, then snap" diverges on exactly the valence-3 pipes.
 Step 2's per-vert placement — call it the **cross-section replant** — re-uses the
 profile machinery the chains already have, lifted into a plane that **moves with the
 vert**. That is the whole content of "the cross-section is constant along the pipe":
-every interior vert is placed on *the same* profile curve, merely re-planted at its
-own station along the tube.
+every vert in the domain is placed on *the same* profile curve, merely re-planted at
+its own station along the tube.
 
-The replant of an interior vert `p`, as a sequence of conditions on the result rather
-than a control-flow recipe:
+The replant of a vert `p` in that domain, as a sequence of conditions on the result
+rather than a control-flow recipe:
 
 1. **The shape being replanted** is the pipe boundvert's own profile — its three
-   control points `start`, `middle`, `end` (§8.2.2.1). Every interior vert of the
+   control points `start`, `middle`, `end` (§8.2.2.1). Every replanted vert of the
    junction reads the *same* three points; nothing about `p` selects a different
    profile.
 2. **The station** is the plane through `p` whose normal is the pipe direction. The
@@ -15591,6 +15643,535 @@ than a control-flow recipe:
    `start'–end'` and the vert replants onto the point of that *segment* nearest it.
    These are not error paths — a pipe through a flat-chamfer profile takes the second
    one routinely — so an implementation must produce the same fallbacks, not assert.
+
+<a id="pipe-replant-window"></a>
+
+###### 8.5.5.5(f.6.1) The replant domain is a *slot range*, not "the interior"
+
+This is the single subtlety of (f.6); it is invisible at three of the eight counts
+`segments = 2 … 9` (namely 2, 4 and 8), and getting it wrong is a hard A/B failure of
+tens to hundreds of quanta rather than Tier-2 noise. Read it before writing the
+post-pass — a suite that only exercises power-of-two segment counts will certify a
+wrong replant.
+
+**The rule.** The replant runs over the net's **index-canonical slots with
+`j ≥ 1`** — §8.5.2's canonical set, i.e.
+
+```text
+   odd  n :  1 <= j <= ⌊n/2⌋ ,  0 <= k <= ⌊n/2⌋
+   even n :  1 <= j <  n/2   ,  0 <= k <= n/2       plus the welded centre (0, n/2, n/2)
+```
+
+— and over **nothing else**. In particular it is *not* "every vertex the cap fill
+newly created", and the two are different sets, because of the net's own index
+aliasing — the [seam equivalence](#index-canonical) of §8.5.2, whose relevant clause
+here is
+
+```text
+   (i, j, 0)  ==  (i - 1, 0, n - j)
+```
+
+(the same storage aliasing (c)'s [half-chain mask](#half-chain-mask) turns on, written
+in `n = segments` rather than `N_in` form).
+
+The `k = 0` **column** of sub-patch `i` is not interior at all: it *is* ring chain
+`i − 1`, walked backwards from `B_i`. So the `j ≥ 1` block silently reaches into the
+rim, and the replant's true footprint is
+
+> every genuine interior grid vert, **plus** rim sample `k` of **every** ring chain
+> for `⌊n/2⌋ < k < n` — the strict **second half** of each chain — and **never** rim
+> samples `1 … ⌊n/2⌋`, nor either endpoint (sample `0` and sample `n` **are** the
+> boundverts `B_i` and `B_{i+1}`, so "never the first half" already covers them).
+
+§5.2.4.2 already works this exact alias at `segments = 4`, valence 3, for an unrelated
+purpose (customdata write-order invariance), and its worked instance is the cheapest way
+to see the footprint concretely. Its index diagram annotates the very slot at issue —
+`(1,0) = n is sector (i−1)'s chain vert (== (i−1, 0, 3))` — and its running definition of
+a genuine interior vert, "`j ≥ 1` and **not** a relabelled `j = 0` chain vert of a
+neighbour", is the same distinction this item turns on. Its count corroborates the
+footprint independently: at `segments = 4`, valence 3, the canonical `j ≥ 1` set is `10`
+slots (three sectors × `j = 1, k = 0 … 2`, plus the welded centre), of which §5.2.4.2
+counts **seven** as genuinely interior — leaving exactly `3`, one per chain, that are rim
+slots reached through the alias. That `3` is `chains · (⌈n/2⌉ − 1)` = `3 · 1` for this
+valence-3 junction, and the single window index it corresponds to is `k = 3` — precisely
+the `(i−1, 0, 3)` in the diagram. (At this count the replant is nevertheless invisible, by
+clause (B) below: the window is non-empty but the rim is raw. The straight tube's leading
+factor is `2`, not `3`, because one of its three chains is the exempt coplanar one.)
+
+> **This is not (c)'s half-chain mask restated, and it is not (c) with a sign error.**
+> Two different half-chain asymmetries now live in the same fill, both created by the
+> same seam aliasing, and they cover **complementary** halves — so a reader who has
+> just implemented (c) will reach for it here and get the window backwards. The
+> distinctions, in the order they settle the question:
+> - **(c)'s [half-chain mask](#half-chain-mask)** biases a *stencil input* over the
+>   **first** half of each ring chain, `1 … N_in/2`, and (c)'s own scope limit says it
+>   **never writes back to the stored boundary row**. (f.6.1)'s replant *does* write —
+>   it is a post-pass over stored positions — and it covers `⌊n/2⌋+1 … n−1`.
+> - **They cannot both be the same rule at `segments = 3`.** The general fill reaches
+>   that target in a single round `2 → 4`, so the mask's only input resolution is
+>   `N_in = 2` and its window `1 … N_in/2` is `{1}` — the chain's *entire* interior.
+>   A mask that covers the whole interior is uniform, so at this count (c) contributes
+>   **no** half-chain asymmetry at all, while the replant window `{2}` is non-empty and
+>   the divergence is at its largest.
+> - **They scale in opposite directions.** (c)'s effect *strengthens* with resolution.
+>   Be precise about why: the masked **share** of the chain does not *grow* — a chain at
+>   input resolution `N_in` has `N_in − 1` interior samples of which the window
+>   `1 … N_in/2` covers `N_in/2`, so the masked share **shrinks** from `1/1 = 100 %` at
+>   `N_in = 2` through `2/3` at `4` and `4/7` at `8`, tending to ½ from above. The
+>   complementary **escaping** share is what grows: `0` at `N_in = 2` (the window is the
+>   whole interior, hence uniform, hence no asymmetry at all), `1/3` at `N_in = 4` and
+>   `3/7` at `N_in = 8`. The `N_in = 2` end is the load-bearing one — 100 % masked is the
+>   same thing as no asymmetry — so never summarise the masked share as "always about
+>   half". That is why (c)'s **mask** contributes no asymmetry at `segments ≤ 4` (its
+>   *tap* is emphatically not inert there — see (c)'s own bullet, which insists on that
+>   distinction) and why the mask bites from `5` up.
+>   (f.6.1) runs the other way: its displacement is a chord sagitta
+>   and **falls as `O(1/N²)`**, vanishing entirely at `segments = 2` (empty window) and
+>   at `segments ∈ {4, 8, 16, …}` (raw rim) — the two-clause exemption below, whose
+>   `segments = 2` zero is easy to drop when restating this. See the ladder below.
+
+Working the two parities through the canonical set gives the same index window either
+way, so it can be stated once:
+
+```text
+   replanted rim indices of every chain :   ⌊n/2⌋ + 1  ..  n - 1
+   count per chain                      :   ⌈n/2⌉ - 1
+```
+
+- **Odd `n`.** `j` runs `1 … ⌊n/2⌋`, so `n − j` runs `n−1 … ⌈n/2⌉`. The chain splits
+  exactly at its midpoint: the first `⌊n/2⌋` interior samples are untouched, the last
+  `⌈n/2⌉ − 1` are replanted.
+- **Even `n`.** The `j = n/2` row is *not* canonical (only the welded centre
+  `(0, n/2, n/2)` is), so `j` effectively runs `1 … n/2 − 1` and `n − j` runs
+  `n−1 … n/2 + 1`. The chain's **middle** sample `n/2` lives at `(i, 0, n/2)` —
+  `j = 0` — and is therefore *not* replanted either.
+
+The asymmetry is real and deliberate to reproduce, not an artifact of how you iterate:
+sample `k` and sample `n − k` are mirror partners — under the *transverse* mirror, on the
+**same** chain (which the mirror reverses onto itself); under the *axial* mirror, on the
+**other** pipe-edge chain (which the mirror swaps with this one, reversing it, so the
+stations swap too) — and exactly one of the pair is replanted. **A pipe cap built to this
+rule is not mirror-symmetric about the tube's axial mirror plane, even on a perfectly
+symmetric tube.** An implementation that replants the whole rim (or none of it) produces
+the prettier, uniform cap — and diverges.
+
+<a id="pipe-replant-invisibility"></a>
+
+**Why it is invisible at three of the eight counts `segments = 2 … 9` — and it is *two*
+mechanisms, not
+one.** The exemption list is the thing to get exactly right, because "vanishes at
+every power of two" is the sentence an implementor will key a regression check off,
+and it is **not** the whole rule. State it in two clauses:
+
+> On a **general-cap** pipe (see the scope note directly below), the replant leaves the
+> rim untouched **(A) at `segments = 2`, because the index window is empty**, and
+> **(B) at `segments ∈ {4, 8, 16, …}`, because the rim is raw**. Two different causes;
+> neither implies the other.
+
+**Scope both clauses to the general-cap pipe.** Both clauses are read off the **general
+fill's** construction (§8.5.5.5), and neither transfers to a pipe junction capped by the
+closed-form tri-corner fill of §8.5.1. The straight tube below is a general-cap pipe at
+both valences, and for a nameable reason at each. The valence-4 junction never reaches the
+§8.5.1 test at all — that trigger wants exactly **three boundverts**, and §8.5.1 is
+explicit that it counts *boundverts, not beveled edges*; this junction has four of them.
+The valence-3 one does reach it and **declines on the in-plane edge count**: the gate
+admits exactly `(the vertex's edge count) − 3` in-plane edges — counted over *all* the
+vertex's edges, so the beveled ones count too — which at this
+degree-4 vertex is **one**, while the tube's *two* circumferential edges are both
+coplanar-flanked. (Its dihedral **sum** fails as well, if you want a second, independent
+reason: ≈`120°` against the band's `270° ± 45°`.) So in both cases the base grid is the
+fullness grid.
+
+**Why a band-clearing pipe is out of scope — and it is *not* "because step 4 re-projects
+its rim".** At the counts clause (B) names it cannot be that: §8.2.2.1.1's gate part (i) is
+explicit that at `segments ∈ {4, 8, 16, …}` the emitted chain **is** the raw chain on
+*either* fill, and that step 4's grid-level snap, though it still *runs* on a tri-corner
+cap there, is the **identity on the rim** — a raw power-of-two sample is already on the
+curve. The real reasons are about **which fill owns the cap**, and they hit the two
+clauses differently — one loses its premise, the other only loses its contrast:
+
+- **(B) loses half of its premise.** "Raw ⇒ already on the station's cross-section" is a
+  conjunction — prism condition *and* profile-built rim — and clause (B) below states it
+  that way. The prism half survives on any pipe junction; the second half does not. A
+  band-clearing pipe's base grid is (f.2)'s octant grid instead — per (f.6) step 1 — whose
+  rim rides the unit-octant arcs of the cube-corner map (§8.5.1, §8.5.5.3). Whether those
+  arcs coincide with the station cross-section is **not** established here, and nothing
+  has been measured on such a fixture.
+- **(A) keeps its mechanism but loses its contrast.** The mechanism is the half-chain
+  window `⌊n/2⌋+1 … n−1` being **empty** at `n = 2`, which is a property of the
+  `(i, j, k)` net's canonical slot set alone (the ranges above, from §8.5.2's seam
+  equivalences) and is **fill-independent**: (f.2)'s octant coarse net is that same net —
+  corners `(i,0,0)`, mids `(i,0,1)`, welded centre `(0,1,1)`, as the worked driver in
+  §8.5.5.8 lays out — so at `segments = 2` the canonical `j ≥ 1` set is the welded centre
+  alone on a band-clearing pipe too, and the rim is untouched for exactly the reason
+  clause (A) gives. What does *not* transfer is the **contrast** clause (A) draws against
+  clause (B). The `max(4, ·)` source-resolution floor is a general-fill fact (gate part
+  (i) again), so a tri-corner cap at `segments = 2` rounds to **zero doubling rounds** and
+  runs neither the doubling nor the down-resample: its rim is **raw**, where the general
+  cap's is not. So on a band-clearing pipe `segments = 2` is **over-determined** — empty
+  window *and* raw rim — and the two-mechanism split *degenerates* at that count rather
+  than disappearing. Note which of the two actually carries the exemption there: the empty
+  window does it outright, needing nothing beyond the net, whereas the rawness only
+  exempts through clause (B)'s conjunction, whose second half is precisely what the bullet
+  above leaves unestablished on such a fixture.
+
+So the two clauses below, the ladder, and the pins are all statements about the general-cap
+pipe. One **conjecture**, flagged as such because nothing pins it: *if* a tri-corner cap's
+step-4 snap puts the rim back on the profile curve at **every** count — not only the
+power-of-two ones — then the replant would be the identity on the rim throughout and this
+divergence would **vanish** on a band-clearing pipe rather than gain counts. That is the
+opposite of what an earlier "step 4 breaks the premise" wording implied, and it is
+untested; measure it before gating an implementation on either direction.
+
+- **(B) the raw-rim clause, `segments ∈ {4, 8, 16, …}`.** Its premise is a
+  **conjunction of two facts, and only one of them is fill-independent** — state both,
+  because the second is what scopes this clause to the general-cap pipe. First, the pipe
+  test's face-normal condition (above) puts the *entire* junction in a prism along the
+  axis, so the cross-section is the **same curve** at every station; that holds on any
+  pipe junction. Second, on the **general** fill a cap's rim samples *are* profile
+  samples of the station's own cell (§8.2.2.1), so a raw sample lies on **its own**
+  station's copy of that curve — whereas a rim built from §8.5.5.3's unit-octant arcs
+  and snapped in the `r`-norm need not lie on it, raw or not. Given both halves, **every
+  raw rim sample already lies on the constant cross-section at its own station**. On such
+  a raw rim the replant is the identity and the half-chain window cannot be observed. The
+  rim stops being raw exactly when §8.2.2.1.1's chord down-resample **moves** it, which
+  on the general cap is precisely when `N ≠ segments` — and nothing else; the index
+  window plays no part in *this* condition. There the read-back lands each target sample
+  on a *chord* of the source polyline `Q_m`, hence strictly **inside** the cross-section
+  curve, and the replant is what pushes it back out — on the second half of the chain
+  only. Whether a non-raw rim is *observable* as a mirror break additionally needs the
+  window to be non-empty, which is clause (A)'s business, not this one's.
+- **(A) the empty-window clause, `segments = 2`.** Here the raw-rim reasoning does
+  **not** apply, and an implementor who writes the one-mechanism version of this
+  paragraph will state the gate wrongly. The reason is §8.2.2.1.1 **step 1**, and it turns
+  on exactly the thing the scope note above has already settled — *which fill owns the
+  cap*. This junction's cap is the **general** fill, and the general fill is precisely the
+  one that carries the floor: because it always doubles at least once before testing, its
+  source resolution is `N = next pow2 ≥ max(4, segments)` (§8.2.2.1.1 gate part (i), which
+  states the floor as a **general-fill fact, not a shared one** — the tri-corner cap takes
+  the bare ceiling with no floor). At `segments = 2` the floor gives `N = 4 ≠ 2`, so
+  part (i)'s "skip the resample when `N == segments`" does not fire and the chord
+  down-resample **does** run, `4 → 2`. Part (i) does *not* decline. What
+  saves the rim at this count is the *other* fact: the window `⌊n/2⌋+1 … n−1` is
+  `2 … 1`, i.e. **empty**, so the replant touches no rim slot at all (only the welded
+  centre `(0,1,1)`). The ladder below records this as the one row where "rim resample
+  runs?" is *yes* and "rim verts that move" is nevertheless **0**.
+
+One further exemption narrows the visible set again, on this fixture and on any straight
+tube. **Read it off the beveled edge, not off the sector** — those are different objects
+here, and the sector reading names the wrong chains:
+
+- A ring chain runs `B_{i−1} → B_i` and **crosses the beveled edge `g_i`** (§7.6.1). The
+  chain is exempt exactly when **that edge's** two incident faces are **coplanar**: its
+  cross-section is then a single *endpoint* of the profile curve, and the "curve" through
+  that endpoint is the straight chord parallel to the axis. A chord read-back can only
+  slide along that line, so the sample never leaves it and the replant is the identity
+  there at every `segments`. On a straight tube the coplanar-flanked beveled edges are the
+  **circumferential** ones — both of their incident quads lie in the same side plane of
+  the prism — so the chains crossing *those* are the exempt ones, and the chains crossing
+  the two **axial** (pipe) edges are the ones that carry the divergence. The counts:
+  valence-3 has 3 chains of which 1 is exempt, valence-4 has 4 of which 2 are; both leave
+  exactly **two** pipe-edge chains, which is why the two valences give the identical
+  ladder. This exemption is *forced*, not incidental: §8.2.2.1's rescue tiers collapse
+  such a chain's profile cell to the straight chord before any sampler runs, so no
+  exponent and no valence can put curvature back into it.
+
+  > **Do not restate this as "a chain across a 180° (coplanar-faces) *sector*".** The
+  > straight tube has a genuine 180° sector — on the valence-3 junction it is the sector
+  > holding the *unbeveled* circumferential leg, whose two flanking faces are coplanar —
+  > and the two chains flanking **that** sector are precisely the two **pipe-edge** chains
+  > that *do* move. A sector is bounded by two beveled edges and a chain crosses one; the
+  > exemption is a property of the edge the chain crosses, so stating it sector-wise
+  > inverts which pair of chains it names.
+
+**Worked ladder.** A straight hexagonal tube (radius 1, unit ring spacing) beveled at an
+interior ring vertex — the two collinear axial edges plus one (valence-3) or both
+(valence-4) circumferential branches — at `offset = 0.2`, circular profile, `ADJ`. `N` is
+the general fill's source resolution, `next pow2 ≥ max(4, segments)` (§8.2.2.1.1 step 1).
+Both valences give the identical count, since both have exactly **two** pipe-edge chains.
+
+The **derived** half — every column below follows from the rule alone, with no
+measurement:
+
+| `segments` | `N` | rim resample runs? | replanted rim indices | per chain `⌈n/2⌉−1` | rim verts that move (2 chains) | untouched by |
+|---|---|---|---|---|---|---|
+| 2 | 4 | **yes** (`N = 4 ≠ 2`) | *(empty)* | 0 | **0** | (A) empty window |
+| 3 | 4 | yes | `{2}` | 1 | **2** | — |
+| 4 | 4 | **no** (`N == segments`) | `{3}` | 1 | **0** | (B) raw rim |
+| 5 | 8 | yes | `{3, 4}` | 2 | **4** | — |
+| 6 | 8 | yes | `{4, 5}` | 2 | **4** | — |
+| 7 | 8 | yes | `{4, 5, 6}` | 3 | **6** | — |
+| 8 | 8 | **no** (`N == segments`) | `{5, 6, 7}` | 3 | **0** | (B) raw rim |
+| 9 | 16 | yes | `{5, 6, 7, 8}` | 4 | **8** | — |
+
+The **measured** half. Every figure below is read off `bms_bevel` by the oracle pins
+`bevel_pipe_replant_window_breaks_axial_mirror_valence3_straight_tube` and
+`bevel_pipe_replant_window_breaks_transverse_mirror_valence4_straight_tube`
+(`bmesh-compat-tests/tests/op_bevel.rs`), which sweep `segments = 2 … 9` on exactly this
+fixture. The observable is a **mirror break**: the tube plus its beveled edge set is
+symmetric under a reflection that maps each pipe-edge chain onto itself (or onto its
+partner) with the sample order **reversed**, so sample `k` and sample `n − k` are mirror
+partners — and the replant moves exactly one of each pair. Each moved sample therefore
+strands *two* vertices, itself and its mirror partner; there are
+`2·(⌈segments/2⌉ − 1)` moved samples across the two pipe-edge chains; so
+
+```text
+   mirror-broken, counted WITHIN THE REPLANT'S FOOTPRINT  =  4 · (⌈segments/2⌉ - 1)
+```
+
+**The footprint restriction is part of the count law, not an implementation detail of the
+pins — quote the law with it or the law is false.** The counted set is the mirror breaks
+the replant *can* have caused: those whose gap has **no component along the pipe axis**,
+because the replant is a projection *into* each vert's own station plane (step 2 above)
+and so can never move a vert off its station. Concretely the two pins filter on
+`axial gap component = 0` (valence-3) and on membership of a pipe station
+`z = 2 ± offset` (valence-4). Drop the filter and the numbers change: the same cap carries
+a **second, unrelated** asymmetry in its *interior*, which is emphatically **non-zero at
+`segments = 8`** — worst L1 `86` quanta — and which is *not* this rule's. It is
+attributed and pinned separately in the [interior-residual
+blockquote](#pipe-interior-residual) below. The per-pair **gap** between the two stranded
+verts is exactly the displacement of the sample that moved. (The two valences need
+different reflections
+— the valence-3 junction has no transverse mirror, the valence-4 one's axial mirror is
+entangled with its transverse mirror — which is why the two pins measure through
+different planes and different footprint filters, and why their agreeing on the same
+count ladder is worth something.)
+
+Each cell below is keyed by the **window index `k`** of the sample that moved — the
+derived table's "replanted rim indices" column, listed in **descending** order, so the
+first entry of a cell is always `k = n−1` (the replanted sample adjacent to a boundvert)
+and the last is `k = ⌊n/2⌋+1` (the one adjacent to the chain's midpoint). That keying is
+per-sample checkable, not merely a multiset: an implementation can name which sample each
+figure belongs to. It is what the pins assert, and how they recover it is stated below
+the table.
+
+| `segments` | mirror-broken verts **within the footprint** (`4·(⌈n/2⌉−1)`) | window index `k` (descending) | per-pair gap, valence-3 (Δx / Δy quanta) | per-pair gap, valence-4 |
+|---|---|---|---|---|
+| 2 | 0 | *(empty)* | *(no break)* | *(no break)* |
+| 3 | 4 | 2 | `231 / 109` | `231 / 108` |
+| 4 | 0 | 3 | *(no break)* | *(no break)* |
+| 5 | 8 | 4, 3 | `59 / 51`, `43 / 11` | `59 / 52`, `43 / 12` |
+| 6 | 8 | 5, 4 | `52 / 52`, `59 / 27` | `51 / 52`, `58 / 28` |
+| 7 | 12 | 6, 5, 4 | `28 / 30`, `52 / 31`, `67 / 13` | `28 / 30`, `52 / 32`, `67 / 13` |
+| 8 | 0 | 7, 6, 5 | *(no break)* | *(no break)* |
+| 9 | 16 | 8, 7, 6, 5 | `10 / 12`, `16 / 12`, `14 / 6`, `6 / 1` | `10 / 12`, `15 / 12`, `14 / 7`, `6 / 1` |
+
+*(The two valences differ by at most one quantum per component — the same displacement
+read at slightly different absolute positions, so the position buckets round differently.
+A "no break" cell means measured **zero within the footprint filter defined above** —
+and the two columns realise that filter *differently*, which the paragraph above states
+and this caption must not collapse: the valence-4 column counts zero breaks **confined to
+a pipe station plane** `z = 2 ± offset`, the valence-3 column zero breaks with a **zero
+axial gap component**. Different predicates, one rule. Either way it is the rule's
+prediction; it does not
+mean "not measured", and at `segments = 8` it emphatically does not mean the cap is
+mirror-symmetric: the interior residual is `86` quanta there, off-station and outside the
+filter. Rows 4 and 8 still list their window indices — the window is non-empty there; it
+is clause (B) that makes it unobservable. Every row of both tables is covered by the
+sweep.)*
+
+**How the index keying is recovered from a position-only measurement.** A pin sees
+positions, not slot indices, so it recovers `k` through a monotone geometric proxy rather
+than by reading the net: it groups the breaks by displacement magnitude — one group per
+replanted sample, four verts each — and orders the groups by the greatest `|y|` any
+member sits at, descending. That is exactly descending `k`, because a group's only two
+chain positions are samples `k` and `n − k`, and `|y|` along a pipe-edge chain falls
+monotonically from either boundvert toward the chain's midpoint; so `max |y|` over the
+pair decreases strictly as `k` decreases toward `⌊n/2⌋+1`. The valence-4 pin gets this for
+free — its chains lie in constant-`z` station planes and its mirror is `y ↦ −y`, so `|y|`
+*is* the along-chain parameter — while the valence-3 pin's chains run in `z` and `|y|`
+tracks them. Neither pin takes the proxy on trust: both assert the ordering keys are
+separated by a wide margin, so a fixture change that flattened `|y|` fails loudly instead
+of silently re-keying the ladder to the wrong samples.
+
+An earlier revision of this ladder carried a single "worst observed divergence" column
+whose `segments = 6` cell read `59 / 27` with no measurement behind it. The sweep above
+**confirms** that figure — it is the valence-3 `k = 4` pair, exactly — and supplies the
+`k = 5` pair `52 / 52` it was missing, along with every other count. Nothing in the table
+is now extrapolated.
+
+Read the derived table as two independent facts multiplied together. The **index window**
+grows monotonically with `segments` and never vanishes past 2 — it is *always* the second
+half. The **visibility** switches off at 2 (empty window) and at every power of two ≥ 4
+(raw rim). The count of moved verts is therefore
+
+```text
+   moved  =  (chains whose resampled rim leaves the curve) * (⌈segments/2⌉ - 1)
+                                        when segments >= 3 and is NOT a power of two
+   moved  =  0                          when segments == 2  (empty window)
+                                        or  segments in {4, 8, 16, ...}  (raw rim)
+```
+
+On this fixture that leading factor is **2** — the two pipe-edge chains, the flat
+circumferential ones being exempt by the bullet above — which is what the ladder's
+"rim verts that move" column reports at every count. On a junction whose branch sector is
+*not* coplanar the factor is larger; the per-chain window `⌈segments/2⌉ − 1` is the
+invariant part.
+
+**Why the magnitude shrinks with `segments`.** The displacement of a replanted rim
+sample is precisely the **chord sagitta** of the source polyline `Q_m` at that sample:
+the un-replanted position sits on a chord of the resolution-`N` polyline, the replanted
+one on the curve. Sagitta falls as `O(1/N²)`, so each doubling of `N` should divide the
+gap by ≈4, and the measured worst gaps track that. Taking "worst" as the **largest single
+component** of any measured pair at that `N` — the max-component norm, read off the
+valence-3 column of the table above, and used consistently wherever this ladder is cited:
+`231` at `N = 4` (`segments = 3`), `67` at `N = 8` (`segments ∈ {5, 6, 7}`; it is the
+`67 / 13` pair of `segments = 7`) and `16` at `N = 16` (`segments = 9`). That is
+`231/67 = 3.4` and `67/16 = 4.2` — bracketing the ≈4 a sagitta law predicts, with the
+scatter you would expect from comparing *different* sample indices across counts.
+**If your notes say `59` at `N = 8`, they predate this sweep.** An earlier revision
+quoted `59` as the `N = 8` worst; it is not — `59` is only the largest *first* component
+of the `segments = 5` and `6` rows, and the max-component norm picks up `67` from
+`segments = 7`. (Do not confuse either with the `59 / 27` cell of `segments = 6`, which is
+a per-pair gap and is confirmed by the sweep.)
+Note the magnitude is keyed to `N`,
+**not** to `segments`, and only among counts where the window is non-empty *and* the rim
+is resampled — `segments = 4` also runs at `N = 4` and shows **zero** divergence, because
+clause (B) exempts it. A divergence that *shrinks with resolution and vanishes at 2 and
+at every power of two ≥ 4* is the signature of this rule and of nothing else; it is not a
+resample-parametrisation error, it is not §8.5.5.5(c)'s
+[half-chain mask](#half-chain-mask), and it is not a profile-plane handedness (see
+§8.5.5.7's corrected diagnosis blockquote).
+
+<a id="pipe-interior-residual"></a>
+
+> **A second, distinct asymmetry lives in the same cap and this item does not explain
+> it.** The same oracle sweep finds mirror breaks in the cap's **interior**, and they
+> are separable from the replant's on a mechanical test: they move a vert **off its own
+> station** (a non-zero axial gap component), which the replant provably cannot do,
+> being a projection *into* the station plane. Do not fold them into the window rule and
+> do not use a whole-mesh symmetry check to test it; the pins above filter on the
+> station for exactly this reason — the valence-3 pin on a zero axial gap component, the
+> valence-4 pin on membership of the two pipe stations `z = 2 ± offset`.
+>
+> **Attribution: §8.5.5.5(c)'s [half-chain mask](#half-chain-mask), on a two-axis
+> fingerprint match plus a shape match.** It is *not* the general fill's non-unique
+> interior, and it must
+> not be parked there. The interior residual on this fixture, swept over
+> `segments = 2 … 9` × `profile ∈ {0.0, 0.25, 0.5, 0.6, 0.7, 0.8, 1.0}`, behaves like this
+> (each cell is the **worst L1 gap** over that run's off-station breaks; `0` means the
+> off-station break set is *empty*, not merely small):
+>
+> ```text
+>    segments        2    3    4     5     6     7     8     9
+>    profile 0.00    0    0    0     0     0     0     0     0     (square-in polyline)
+>    profile 0.25    0    0    0     0     0     0     0     0     (straight-line)
+>    profile 0.50    0    0    0    50    66    80    86    67
+>    profile 0.60    0    0    0    64    94   117   133   102
+>    profile 0.70    0    0    0    66    99   127   143   118
+>    profile 0.80    0    0    0    50    81   104   119   106
+>    profile 1.00    0    0    0     0     0     0     0     0     (square sentinel)
+> ```
+>
+> Three axes, of which the **first two discriminate** (c) from the general fill's
+> non-uniqueness — (c) predicts them, non-uniqueness predicts neither — and the third
+> only corroborates:
+> - **[discriminating] Onset at `segments = 5`, exactly zero at 2, 3 and 4.** (c)'s mask
+>   window is
+>   `1 … N_in/2`, which at the first round's `N_in = 2` is the chain's *entire* interior
+>   — uniform, hence no asymmetry. It can only bite from the second round on, i.e. from
+>   `segments ≥ 5`. Cf. the same `N_in = 4` onset recorded at the [tap update
+>   order](#tap-update-order) bullet.
+> - **[discriminating] Exactly zero at every polyline exponent** (`0.0`, `0.25`, `1.0` —
+>   the last via
+>   §8.6.2's `#exponent-snap`), non-zero only at the curved ones. These are precisely
+>   the three zero columns of (c)'s own cube-corner profile sweep.
+> - **[corroborating only] Unimodal across the profile band**, rising off both polyline
+>   ends and peaking in the curved middle. Be exact about what this does and does not
+>   match: the measured maximum here is at `profile = 0.7` (`143` quanta at
+>   `segments = 8`, against `133` at `0.6` and `119` at `0.8`), whereas (c)'s own
+>   cube-corner sweep peaks one column lower, at `0.6` (`246`, against `208` at `0.7`).
+>   So the agreement is in **shape** — unimodal, zero at both polyline ends — not in peak
+>   *location*, and an earlier revision's "peaks near `profile ≈ 0.6`, matching that
+>   sweep" over-claimed on a grid that had no column between `0.6` and `1.0` to locate a
+>   peak with. A one-column offset between two different fixtures' peaks is not evidence
+>   either way, which is why this axis carries no weight in the attribution.
+>
+> And (c) *does* apply on this fixture: the pipe junction's base grid is the general
+> fullness grid, because the §8.5.1 tri-corner test **declines on the in-plane edge
+> count** — that gate admits exactly `(the vertex's edge count) − 3 = 1` in-plane edge at
+> this degree-4 vertex and the tube presents **two**, its coplanar-flanked circumferential
+> pair. (Not
+> "because it has a 180° sector"; the gate does not inspect sectors. And per (f.6) step
+> 1's warning, the base grid is *not* automatically the fullness grid — a pipe junction
+> that clears the band gets (f.2)'s octant grid instead.)
+> (c) is stencil-input-only and never reaches the stored boundary row — which is exactly
+> why its damage shows up **off** the rim, in the interior, complementary to the
+> replant's. The cube corner at `segments = 8` carries `220` quanta of this same
+> signature, pinned there (see [half-chain mask](#half-chain-mask)). This attribution is
+> also what §8.5.5.7's lead-in already asserts in the abstract — that a symmetric ring's
+> cap is legitimately non-mirror-symmetric from **two** rules, (c) and this item — so
+> naming (c) here closes that statement rather than adding to it: (c) accounts for the
+> interior half, (f.6.1) for the rim half, and between them they cover every mirror break
+> measured on this fixture.
+>
+> <a id="pipe-interior-residual-strength"></a>
+>
+> **How strong the attribution is — read this before quoting it anywhere.** It is *not* a
+> mechanism trace: no pin walks a stencil value from the mask to a named output vert. It
+> rests on two things, in increasing order of force:
+>
+> - **The fingerprint**, above: two discriminating axes plus a shape match, on the
+>   oracle's own output. On its own this is elimination, not identification.
+> - **Independent reproduction at a raw-rim count.** At `segments = 8` clause (B) makes
+>   the replant window inert, so the *only* asymmetry left in the oracle's cap is this
+>   interior residual — which makes that count a clean single-rule test. A second,
+>   independently written backend that implements (c)'s half-chain mask (and does **not**
+>   implement (f.6.1)'s window — that is precisely its known gap) reproduces the cap
+>   there **to the quantum**: same `24` off-station mirror breaks, same worst L1 `86`,
+>   and the same zeros at `segments = 4` and at `profile = 0.25`. (The cross-backend arm
+>   asserts the two backends *agree* on the tuple, which by itself pins no value; the `24`
+>   and the `86` are pinned as values by the oracle arm — exactly, and by a `40 ..= 200`
+>   bracket, respectively — so neither figure can drift silently.) A backend that masked
+>   the *whole* chain would emit the prettier mirror-symmetric interior and could not
+>   match. That is much closer to a mechanism trace than the fingerprint alone: it shows
+>   the documented rule set **suffices** to produce the residual, in an implementation
+>   that shares no code with the oracle. It still does not isolate (c) from every other
+>   rule the two implementations agree on, so the attribution remains falsifiable.
+>
+> The `segments = 8` reproduction is landed as a cross-backend arm, not a probe — see the
+> provenance note below. Treat the attribution as working and re-open it if a fourth axis
+> disagrees.
+>
+> **It is *not* inside the Tier-2 interior band, and the band does not license it.**
+> §8.5.5.7 defines that band as `≤ 8` quanta with "anything beyond it is a real
+> divergence to be diagnosed, not tolerated"; the residual here runs to `86` quanta at
+> `profile = 0.5` and `143` at its `profile = 0.7` peak. There is no contradiction,
+> because the two
+> quantities are different: the Tier-2 band bounds the spread **between two admissible
+> backends' interiors**, whereas this measures how far **one** backend's interior sits
+> from **its own mirror image**. A deterministic rule can break the mirror by a hundred
+> quanta while two backends that both implement it still agree to within a couple. So a
+> conformant implementation must **reproduce** this residual, not tolerate it — the same
+> standing (c) already has.
+>
+> **Provenance: measured, not pinned — except three cells and one cross-backend arm,
+> which carry the attribution.**
+> `bevel_pipe_cap_interior_asymmetry_survives_raw_rim_segments_8_oracle`
+> (`bmesh-compat-tests/tests/op_bevel.rs`) asserts exactly
+> `(segments = 8, profile = 0.5)` **non-zero** (worst L1 in `40 … 200`),
+> `(segments = 4, profile = 0.5)` **zero** — the onset axis — and
+> `(segments = 8, profile = 0.25)` **zero** — the exponent-gating axis. Those three cells
+> are the two **discriminating** fingerprint axes, so what is pinned is the *elimination*
+> of the general fill's non-uniqueness — the attribution to (c) itself remains a
+> fingerprint match, per the [strength note](#pipe-interior-residual-strength) above, not
+> a mechanism trace. The independent-reproduction leg of that note is pinned separately by
+> `bevel_pipe_cap_interior_residual_reproduced_cross_backend_raw_rim_segments_8`, which
+> runs the same three measurements on **both** backends and asserts they agree
+> break-for-break, and by the `segments = 8` cross-backend re-tile arms
+> `bevel_edge_pipe_profile_grid_retile_{three,four}_way_straight_tube_raw_rim_segments_8`,
+> which assert the two caps agree vertex-for-vertex at the count where the replant window
+> is inert. The rest of the grid was swept and read off, in
+> the sense of the same convention used at [half-chain mask](#half-chain-mask) —
+> **measured, not pinned**. (The `segments = 8` *rim*-break zero is asserted by the same
+> oracle arm, but it belongs to clause (B), not to this grid.)
+
+**What an implementation must do.** Drive the replant off the net's canonical slot
+enumeration — the same `(i, j, k)` walk the fill itself uses — rather than off "the
+vertices this fill allocated". The rim slots the walk reaches are shared with the edge
+strips and must be written *through*; skipping them because they "belong to the strip"
+is exactly the mistake this item exists to prevent. Everything the replant needs is
+already in the net's own vocabulary: sub-patch index, `j`, `k`, and `segments`.
 
 Two details that are not optional:
 
@@ -15734,8 +16315,29 @@ it assumed symmetry.
 > and §8.9.5.1 cite; it applies to the **interior** only, and only to a symmetric /
 > near-congruent ring (see below).
 
-> **The (d) resample is symmetry-preserving; a symmetric ring's cap does not become
-> asymmetric inside it.**
+> **The (d) resample is symmetry-preserving — it introduces no asymmetry *of its
+> own*. That is not the same as "a symmetric ring's cap is symmetric", and on a pipe
+> ring it is not.**
+>
+> Scope this heading carefully; its body ends by establishing the opposite of the
+> naive reading. What is claimed is only that **(d) is not the culprit**: feed it a
+> mirror-symmetric control net and it returns a mirror-symmetric interior. The cap
+> around it can still be legitimately non-mirror-symmetric, and on the fills covered
+> here it is, from **two** other rules — §8.5.5.5(c)'s
+> [half-chain mask](#half-chain-mask) (first half of each chain, stencil input only)
+> and §8.5.5.5[(f.6.1)](#pipe-replant-window)'s pipe replant window (second half of
+> each chain, written through to storage). "The ring is symmetric, therefore the cap
+> must be" is exactly the inference this blockquote exists to break.
+>
+> **The two attributions do not have equal standing — do not quote them as if they
+> did.** (f.6.1)'s rim half is a *derived* rule: the slot range follows from the net's
+> own index canonicality and the count law is asserted per-sample by the oracle pins.
+> (c)'s interior half is an **attribution by fingerprint plus independent reproduction,
+> not a mechanism trace** — no pin walks a stencil value from the mask to a named output
+> vert. The full statement of what is and is not established, including which axes
+> discriminate and which merely corroborate, is
+> §8.5.5.5's [strength note](#pipe-interior-residual-strength); read it before restating
+> "(c) accounts for the interior" as settled fact.
 >
 > > **Retraction (2026-07-27).** An earlier revision of this blockquote offered
 > > "two faithful forms" of the (d) read-back — a raw-profile chord-fraction axis
@@ -15762,20 +16364,157 @@ it assumed symmetry.
 > interpolation snap, the same jitter its small centre-placement epsilon offset rides). The resample's
 > `j`-axis-reads-the-previous-ring directionality does **not** break the symmetry,
 > because on a symmetric ring the previous and next rings carry the same chord-fraction
-> distribution. **Consequence for diagnosis:** if two backends' caps on a *collinear /
-> pipe* ring (§8.5.5.5(f.6)) disagree by *tens or hundreds* of quanta with a clean
+> distribution.
+>
+> **Consequence for diagnosis.** If two backends' caps on a *collinear / pipe* ring
+> (§8.5.5.5(f.6)) disagree by *tens or hundreds* of quanta with a clean
 > mirror-symmetry-break signature — one backend's cap perfectly uniform along the tube,
 > the other's cross-section drifting station-to-station — the divergence is **not** in
-> the (d) chord-fraction parametrisation. It is upstream, in the **collinear sector's
-> profile construction** (§8.2.2.1's degenerate-mid rescue and the profile plane it
-> re-planes onto): the oracle re-planes each pipe sector with a fixed rotational
-> handedness, so its two axial sectors' curved profiles are *not* exact mirror images
-> even when the junction geometry is, and that small per-sector profile asymmetry —
-> amplified by the pipe snap that re-seats each interior vert on the cross-section curve
-> — is what a mirror-clean implementation cannot reproduce by correcting the resample.
-> A cap that is *perfectly* uniform along a straight tube is the more faithful surface,
-> but it is not what the oracle emits, so it is a genuine parity gap at the Tier-2 tolerance boundary,
-> not a resample bug to be chased in §8.5.5.5(d).
+> the (d) chord-fraction parametrisation, and it is **not** anything upstream in the
+> collinear sector's profile construction either — nor is it §8.5.5.5(c)'s
+> [half-chain mask](#half-chain-mask), the nearest-looking competing rule (that one
+> masks the **first** half of each chain, is confined to the *stencil input* and never
+> reaches storage, and *strengthens* with resolution — the masked share **shrinks** from
+> `1/1` at `N_in = 2` through `2/3` and `4/7` toward ½, so the share of the interior
+> escaping the mask grows from `0` to `1/3` to `3/7` — instead
+> of vanishing at 8; its **mask** is also
+> inert at the `N_in = 2` coarse resolution `segments = 3` uses, where this divergence
+> is at its largest). It is the **pipe replant's slot range**:
+> §8.5.5.5[(f.6.1)](#pipe-replant-window). The replant's `j ≥ 1` canonical block
+> reaches, through the net's `(i, j, 0) ≡ (i − 1, 0, n − j)` aliasing, into the
+> **second half of every ring chain** — so on each chain the samples above `⌊n/2⌋` are
+> pushed back out onto the station cross-section and the samples at or below it keep
+> their chord point. Sample `k` and sample `n − k` are mirror partners — on the **same**
+> chain under a transverse mirror, on the **other** pipe-edge chain under an axial one,
+> which swaps the two chains and hence their stations — and exactly one
+> of the pair moves, so the oracle's pipe cap is *legitimately* non-mirror-symmetric on
+> a symmetric tube while a whole-rim (or no-rim) replant produces the prettier uniform
+> cap and diverges.
+>
+> Two fingerprints identify it, and both are checkable without reading any internal
+> structure.
+>
+> - **It vanishes at 2 and at every power-of-two `segments` ≥ 4 — for two different
+>   reasons, and the distinction matters if you code a gate off it.** At
+>   `segments ∈ {4, 8, 16, …}` §8.2.2.1.1's gate part (i) declines, the rim is raw, and
+>   a pipe junction's raw rim is already on its own station's cross-section, so the
+>   replant is the identity on it. At `segments = 2` part (i) does **not** decline — this
+>   cap is a **general** one, and the general fill is the fill that carries §8.2.2.1.1
+>   step 1's `max(4, ·)` source-resolution floor (part (i) calls it a general-fill fact,
+>   not a shared one), so
+>   `N = 4 ≠ segments` and the chain resamples `4 → 2` — and what spares the rim is
+>   instead that the
+>   replant's index window is **empty** at that count. (Both clauses are stated for the
+>   **general**-cap pipe, the case (f.6.1) works; a pipe junction that clears the §8.5.1
+>   tri-corner band builds its cap on a different base grid — (f.2)'s octant grid — which
+>   is what both clauses' premises are read off, so it is out of scope there. The reason is
+>   *not* "step 4 re-projects its rim": at the counts clause (B) names, step 4's snap is the
+>   identity on the rim. See (f.6.1)'s scope note.)
+>   Writing this fingerprint as the
+>   single clause "power of two ⇒ raw rim" is wrong at `segments = 2` and will mis-gate
+>   an implementation there.
+> - **At every other count the number of misplaced rim verts is exactly
+>   `⌈segments/2⌉ − 1` per affected chain** — `2·(⌈segments/2⌉ − 1)` on a straight tube,
+>   whose only affected chains are the two pipe-edge ones. The magnitude is the source
+>   polyline's **chord sagitta** at resolution `N = next pow2 ≥ max(4, segments)`, so it
+>   falls as `O(1/N²)`. In the max-component norm (f.6.1)'s ladder uses throughout, the
+>   measured worst gaps are `231` quanta at `N = 4` (`segments = 3`), `67` at `N = 8`
+>   (`segments ∈ {5, 6, 7}` — it is the `67 / 13` pair at `segments = 7`, *not* the `59`
+>   an earlier revision quoted here) and `16` at `N = 16` (`segments = 9`); the ratios
+>   `231/67 = 3.4` and `67/16 = 4.2` bracket the ≈4 the sagitta law predicts. The
+>   magnitude is keyed to `N`, not to `segments`, **and only among counts the two
+>   clauses above leave visible** — `segments = 4` also runs at `N = 4` and diverges by
+>   zero.
+>
+> §8.5.5.5[(f.6.1)](#pipe-replant-window) works the full `segments = 2 … 9` ladder and
+> names the oracle pins the figures come from.
+>
+> **Retracted (2026-07-27): the "collinear-sector profile-plane handedness" account.**
+> An earlier revision of this blockquote attributed the same symptom to the oracle
+> re-planing each pipe sector with a fixed rotational handedness, so that its two axial
+> sectors' curved profiles were not exact mirrors, and concluded the gap was an
+> internal-structure artifact with no nameable rule. That conclusion was reached by
+> elimination at `segments = 3` alone and is **wrong**.
+>
+> **Be precise about which quantity refutes it, because it is not a cross-backend one —
+> and it is not the unfiltered mirror-break count either.**
+> The refuting sweep is an **oracle-only** measurement: it re-runs the same junction
+> across `segments = 2 … 9` and counts, in the oracle's own output, the cap vertices
+> whose image under the tube's mirror is **absent** — the *mirror-break count* —
+> **restricted to the replant's own footprint**, i.e. to breaks whose gap has no
+> component along the pipe axis (the pins realise that as a zero axial gap component on
+> the valence-3 arm and as membership of a pipe station `z = 2 ± offset` on the
+> valence-4 one). *That* count is `0` at 2, 4 and 8 and `4·(⌈segments/2⌉ − 1)` everywhere
+> else. **Do not quote the law without the restriction.** The *unfiltered* count is not
+> zero at 8: the same cap carries a second, unrelated asymmetry in its **interior**,
+> `86` quanta at `segments = 8`, which moves verts *off* their stations and belongs to
+> §8.5.5.5(c) — see §8.5.5.5's [interior-residual blockquote](#pipe-interior-residual).
+> The A/B sweep
+> is *not* what moved here: the cross-backend arms run at `segments = 2` and `8` — both
+> pass, the latter because clause (B) makes the window inert there — and at `3`, which is
+> `#[ignore]`d on this very divergence. The refutation is
+> nonetheless sound as an oracle argument, and needs no second backend — but the
+> filtering step has to be given explicitly, because a reader who assumes the filter
+> hides the refuting evidence will not trust it:
+>
+> - **A fixed profile-plane handedness is *not* filtered out — but read that off the
+>   *valence-4* arm, and say which reading of the account you are refuting.** The two
+>   arms do not behave alike here, and the two readings of the account come apart in
+>   opposite directions, so a single unqualified sentence cannot carry the step.
+>   - **The account as originally stated** puts the handedness in the **sector profile
+>     construction**. Take it to the **valence-4** junction: both of its pipe-edge chains
+>     lie *entirely* in the two constant stations `z = 2 ± offset` — the two boundverts
+>     flanking each chain, and the on-edge mid with them, all sit at the same `z` — so
+>     *any* displacement of a sample within its own cell is an **in-station** displacement,
+>     and that arm's footprint filter is precisely station membership. Such breaks
+>     therefore land **inside** the filter at every count, exactly where that sweep is
+>     looking; it would break the mirror everywhere, and the arm's measured filtered zeros
+>     at 2, 4 and 8 rule it out.
+>   - **Do *not* run the same step through the valence-3 arm.** Its pipe-edge chains do not
+>     lie in a station: the chain crossing the up-axis edge runs from the 180°-sector
+>     boundvert at `z = 2` to the boundvert between the up-axis and circumferential sectors
+>     at `z = 2.2`. That is exactly why that arm filters on a **zero axial gap component**
+>     rather than on station membership (see the measured half's filter note). A handedness
+>     in the sector profile construction displaces samples inside a *tilted* cell plane,
+>     generically with a `z` component — so on that arm the filter would discard the very
+>     breaks the refutation needs. The valence-3 zeros are not evidence against this
+>     hypothesis; the valence-4 zeros are.
+>   - **Under the narrower reading** — the handedness sitting in the **replant's own** cell,
+>     whose control points are projected along the axis and so *are* genuinely in-station —
+>     the `segments = 2` zero refutes nothing on either arm — but for a **different reason
+>     on each arm**, and the two are not interchangeable. At that count the replant's
+>     domain is the welded centre alone (clause (A): the rim window is empty). On the
+>     **valence-3** arm the centre lies in that arm's own mirror plane, the axial `z = 2`,
+>     and a reflection fixes its own plane pointwise, so displacing the centre within that
+>     plane cannot break the mirror. Do **not** carry that sentence across: the
+>     **valence-4** arm's mirror is the transverse `y ↦ −y`, and a displacement that is
+>     in-station — one that stays in `z = 2` — can perfectly well move the centre in `y`
+>     and break *that* mirror. What makes the valence-4 zero uninformative is its
+>     **footprint filter** instead: the centre sits at `z = 2`, which is neither of that
+>     arm's two stations `z = 2 ± offset`, so the filter discards it before any mirror test
+>     runs. Under this reading the refutation rests on the valence-4 zeros at **4 and 8** —
+>     where the window is non-empty and a wrongly-handed replant would move the rim off the
+>     mirror. That is still decisive.
+> - **A whole-rim or no-rim replant** breaks the mirror at **none** of the counts, so the
+>   measured filtered non-zeros at 3, 5, 6, 7 and 9 rule that out.
+>
+> Only (f.6.1)'s slot range produces both. There **is** a
+> nameable rule; it is stated there, in quantities any implementation already owns
+> (`segments`, the sub-patch index, `j`, `k`). The sweep is no longer prose: it is
+> `bevel_pipe_replant_window_breaks_axial_mirror_valence3_straight_tube` and
+> `bevel_pipe_replant_window_breaks_transverse_mirror_valence4_straight_tube`
+> (`bmesh-compat-tests/tests/op_bevel.rs`), which run every count `2 … 9` on both
+> valences and assert both the count law and the per-pair magnitudes.
+>
+> One derivation step to keep straight when reading those pins: what they assert is the
+> **`4·(⌈segments/2⌉ − 1)`** mirror-break count **within the replant's footprint** — the
+> restriction stated above, which travels with the law and is no more optional in this
+> sentence than in any other — not the `2·(⌈segments/2⌉ − 1)` *moved
+> sample* count this blockquote's second fingerprint quotes. The latter follows from the
+> former by (f.6.1)'s pairing argument — each moved sample strands both itself and its
+> unmoved mirror partner, so breaks are exactly twice moved samples — and is not
+> measured directly, because a position-only observer cannot tell which member of a
+> stranded pair was the one that moved.
 
 **The centre apex is *not* a free choice — it is a deterministic once-subdivided
 Sabin extraordinary centre.** The free-kernel framing above applies to the
