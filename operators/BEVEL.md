@@ -15989,18 +15989,126 @@ control-point set. The reproducible ones (a test can predict their samples):
 points** running corner-to-corner, by this budget-and-fill procedure:
 
 1. **Distribute the budget across the control-point segments.** Let `E` be the
-   number of segments (`points − 1`). Rank the segments by curvature — the angle
-   between the segment's two bordering *inward* handle directions (right handle
-   of the start point vs. the direction into the left handle of the end point);
-   a wider angle means a more-curved segment. Then, with straight-edge sampling
-   **off** (bevel's case):
+   number of segments (`points − 1`). Rank the segments by **turn magnitude**,
+   defined for the segment joining `P_s` to `P_{s+1}` as the angle between two
+   vectors that *both point the way the curve travels along that segment*, i.e.
+   its tangent at each end taken in the start→end sense:
+
+   - the **departure tangent at the start** — tail at `P_s`, head at the *right*
+     handle of `P_s`;
+   - the **arrival tangent at the end** — tail at the *left* handle of `P_{s+1}`,
+     head at `P_{s+1}`. Note the head is the **control point**, not the handle:
+     this vector is the one arriving *into* `P_{s+1}`, not the one leaving it
+     back along its handle.
+
+   ```rust
+   let departure = right_handle(P[s]) - P[s];          // start → its right handle
+   let arrival   = P[s + 1] - left_handle(P[s + 1]);   // end's left handle → end
+   let turn      = angle_between(departure, arrival);  // in [0, π]; 0 = straight
+   ```
+
+   Segments are ranked **sharpest-first**, i.e. by descending `turn`. (`turn` is
+   the net direction change between the segment's two endpoint tangents — a bend
+   magnitude, not a signed quantity; left and right turns of the same size rank
+   equally.)
+
+   > **Sanity anchor — the direction of `arrival` is the whole failure mode
+   > here, so check this before trusting an implementation.** A perfectly
+   > straight segment (both bordering handles vector handles, or any collinear
+   > arrangement) has `departure ∥ arrival` and therefore **`turn ≈ 0`**; a
+   > sharper turn scores **larger**, approaching `π` for a segment that doubles
+   > back on itself. If a straight chord scores `≈ π` instead of `≈ 0`, the
+   > arrival vector has been taken with its head at the handle rather than at the
+   > control point (`left_handle(P_{s+1}) − P_{s+1}`, the direction pointing back
+   > *out of* the end point along its arriving handle). That mistake yields
+   > exactly `π − turn` for every segment — a **clean rank inversion**, with no
+   > numerical noise to hint at the error, that hands the leftover advances to
+   > the *flattest* segments instead of the sharpest. Worked numbers below.
+
+   Then, with straight-edge sampling **off** (bevel's case):
    - if `n ≥ E`: count the *curved* segments (a segment is curved when either
      bordering handle is not a vector handle; if none are curved, treat all as
      curved). Reserve **one** sample for each straight segment, split the
      remaining budget **evenly** among the curved segments, and hand the leftover
-     remainder out **one at a time to the most-curved segments** in the ranking;
+     remainder out **one at a time in descending `turn` order** — sharpest
+     segment first. (Because `n ≥ E` and the straight segments consume one each,
+     the even split always leaves each curved segment at least one sample, so
+     the reservation can never starve a curved segment.)
    - if `n < E`: there is not enough budget for every segment, so the whole
-     budget goes one-per-segment to the `n` most-curved segments.
+     budget goes one-per-segment to the `n` segments with the largest `turn`.
+
+   **When the ranking is observable.** The ranking only moves a sample when
+   there is a remainder to place. On the `n ≥ E` branch with no straight
+   segments, the even split gives every segment `⌊n/E⌋` advances and only the
+   `n mod E` remainder is ranked — so a fixture whose `segments` is an exact
+   multiple of `E` produces the *same* chain under the correct measure and under
+   the inverted one, and pins nothing. Choose `n` with `n mod E ≠ 0` (or use the
+   `n < E` branch) when pinning this rule. That blind spot is why a sign error
+   here can survive a long time undetected.
+
+   **Worked verification (reproducible).** Two four-point, all-auto control nets
+   that are mirror images of each other through `y = x`, each re-ordered so it
+   still runs corner-to-corner from `(1, 0)` to `(0, 1)`. Both have `E = 3`:
+
+   ```text
+   LATE_TURN    (1, 0) → (0.85, 0.10) → (0.20, 0.35) → (0, 1)
+                control polyline turns 12.65° at P₁, 51.86° at P₂
+   EARLY_TURN   (1, 0) → (0.35, 0.20) → (0.10, 0.85) → (0, 1)
+                control polyline turns 51.86° at P₁, 12.65° at P₂
+   ```
+
+   With step (2)'s auto handles, the measure above gives (degrees):
+
+   ```text
+                       segment 0   segment 1   segment 2   argmax
+   LATE_TURN    turn      6.33       19.60       25.93        2     ← correct
+   EARLY_TURN   turn     25.93       19.60        6.33        0     ← correct
+
+   the inverted measure (π − turn), i.e. arrival taken the wrong way:
+   LATE_TURN            173.67      160.40      154.07        0     ← wrong
+   EARLY_TURN           154.07      160.40      173.67        2     ← wrong
+   ```
+
+   and the resulting per-segment allotments (which sum to `n`, per item 2
+   below) are:
+
+   ```text
+   n = segments    LATE_TURN    EARLY_TURN   remainder placed
+        3          [1, 1, 1]    [1, 1, 1]    none — ranking inert
+        4          [1, 1, 2]    [2, 1, 1]    1 → the sharpest segment
+        5          [1, 2, 2]    [2, 2, 1]    2 → sharpest, then next-sharpest
+   ```
+
+   The **mirror pair** is what makes this conclusive, and any implementation can
+   be checked against it directly: a "lowest index wins" rule explains
+   `EARLY_TURN` but not `LATE_TURN`, "highest index wins" explains `LATE_TURN`
+   but not `EARLY_TURN`, and the inverted measure gets **both** backwards. These
+   allotments are pinned against the reference in
+   `bmesh-compat-tests/tests/op_bevel.rs`
+   (`bevel_custom_profile_leftover_advance_goes_to_the_most_curved_control_segment`),
+   which recovers each control segment's allotment from the reference's own
+   sampled chain by counting chain steps between consecutive control points —
+   the shared boundary sample of item 2 below makes that recovery exact, so the
+   pin needs no knowledge of the handle rule or of the measure it is checking.
+
+   > **Equal `turn` is *not* resolved by this rule — do not guess it.** When two
+   > or more segments score the same `turn`, the order in which they receive
+   > remainder samples is **not derivable** from the ranking described above. The
+   > reference orders the segments with a sort whose comparison does not impose a
+   > total order on equal scores and which is **not stable**, so equal scorers may
+   > emerge in any order; an implementation that writes the obvious stable
+   > descending sort can diverge. In particular, **do not assume ties fall back on
+   > index order.**
+   >
+   > This is not an exotic corner. An **all-straight (all-vector-handle) control
+   > net scores `0` on every segment**, so *every* segment ties — and the "if none
+   > are curved, treat all as curved" clause above then routes the *entire*
+   > remainder through that undefined order. The **steps** preset of step (3) is
+   > exactly this case (all vector handles), so any `segments` that is not a
+   > multiple of `E` lands there. Before claiming parity on straight-heavy
+   > profiles, pin the tie behaviour empirically against the reference; these
+   > fixtures do not pin it, and this section does not define it.
+
 2. **Sample each segment at even parameter.** A segment allotted `m` samples is
    evaluated at `m + 1` Bézier points at **evenly-spaced parameter**
    `t = 0, 1/m, …, 1` (a forward-difference evaluation). Consecutive segments
