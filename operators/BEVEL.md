@@ -525,8 +525,14 @@ slide along an edge, on either profile branch and at any `segments`:
   placement and do **not** route through the primitive;
 - the two `E`-flanking boundverts at a terminal under **`PERCENT` / `ABSOLUTE`**,
   which replace the angle solve by a plain slide (§7.5.3);
-- the anti-parallel degenerate fallback of the offset-line meet (§7.6.2), which
-  resolves a zero-area sector by sliding along the common line;
+- the **doubled-back** (`θ_dir ≈ 180°`) degenerate branch of the offset-line meet
+  ([§7.6.2](#doubled-back-slide)), which resolves a zero-area sliver sector by
+  sliding along the **second** flanking edge of the ordered pair — so `far` is
+  that edge's other endpoint and the clamp is measured against *its* length, not
+  the first edge's. This branch is reached from the junction *and* from the
+  terminal (§7.5.1 regime 1 hands its ordered pair straight to it), and it is the
+  one place where getting the edge wrong changes the clamp's target as well as
+  the slide's direction;
 - the all-collinear fallback of the `loop_slide` silhouette solve (§8.8) — when
   *neither* flanking offset line meets the silhouette edge, the result is a plain
   slide along that edge. (`loop_slide`'s **`PERCENT` / `ABSOLUTE`** shortcut is
@@ -537,7 +543,10 @@ slide along an edge, on either profile branch and at any `segments`:
 
 **Which placements do *not*.** The leg meet (§7.5.1) and the junction meet
 (§7.6.2) are line-intersection solves, not slides; they can also run past a far
-endpoint, but they are guarded by the **span clamp** of §7.5.2, which snaps the
+endpoint, but they are guarded by the **span clamp** of §7.5.2 (with the one
+exception noted just above: a **regime-1** pair never builds an offset line, so
+it is not a meet at all — its doubled-back half is a slide and takes *this*
+clamp, and its straight-through half takes neither), which snaps the
 result **exactly onto** the endpoint with no gap at all — and whose trigger is
 not the mirror of this one either: it carries a
 [relative slack band](#span-clamp-band) of `1e-4` of the leg's length at each
@@ -786,7 +795,7 @@ strictly A/B-visible amount. Route each placement to the right one:
 | | §4.1 slide clamp | §7.5.2 span clamp | `clamp_overlap` (§4.4) |
 |---|---|---|---|
 | **What it guards** | a **plain slide** of a distance `d` along one edge | an **offset-line meet** (§7.5.1 / §7.6.2) whose result projects off the zero-offset leg's span | every slide distance in the whole operation |
-| **Trigger** | `d > \|A − v\|`, strictly | the along-leg projection `s_leg` leaves `[0, 1]` **by more than a relative slack band** of `1e-4` at each end — the exact test is in [§7.5.2](#span-clamp-band), and it is *not* a knife-edge at `0` and `1` | the requested offset exceeds the smallest collision offset anywhere |
+| **Trigger** | `d > \|A − v\|`, strictly | the along-leg projection `s_leg` leaves `[0, 1]` **by at least a relative slack band** of `1e-4` at each end — non-strict, so a meet exactly on a band edge *does* snap; the exact test is in [§7.5.2](#span-clamp-band), and it is *not* a knife-edge at `0` and `1` | the requested offset exceeds the smallest collision offset anywhere |
 | **What it changes** | that one call's slide distance | that one meet's result point | the offset, globally, before any surgery |
 | **Where the vertex lands** | `\|A − v\| − 5e-5` from `v` — a fixed absolute gap **short of** `A` | **exactly on** `A` (or exactly on the corner vertex, at the `s_leg < 0` end) — no gap | wherever the reduced offset puts it; nothing is snapped |
 | **Footprint** | one vertex | one vertex | the entire beveled region, uniformly scaled |
@@ -806,6 +815,17 @@ And the `offset_type` row of the last line is the trap under the trap: under
 all — they are plain slides, so they land `5e-5` short like the leg verts, not
 exactly on the endpoint. The column that decides which guard applies is *how the
 vertex was placed*, never *which family it belongs to*.
+
+`offset_type` is not the only way a flanking vert leaves the span clamp's reach.
+[§7.6.2's near-degenerate ladder](#collinear-ladder) — reached from the junction
+and from §7.5.1's regime 1 alike — also places its point *without* solving an
+offset-line meet, so it is likewise outside the span clamp on every
+`offset_type`. Its doubled-back half is a plain slide and lands in the **§4.1**
+column (`5e-5` short of the **second** flanking edge's far endpoint); its
+straight-through half is a perpendicular push and appears in **no** column, since
+it has no edge to overshoot. So "a boundvert placed at a terminal is span-clamped"
+is false in two independent ways, and both of them land on the §4.1 side of the
+`5e-5`.
 
 #### 4.4.2 The vertex-bevel collision offset
 
@@ -6926,6 +6946,17 @@ fn terminal_strip_vert(endpoint_vert: Vertex,       // the terminal vertex itsel
     // the endpoint's vertex normal used ONLY when the sector has no face at all.
     // It is not a per-vertex quantity and not an average — see the "surface normal
     // at the terminal" paragraph below and §7.8.2.
+    //
+    // This binding serves BOTH the ordinary path (where it only sign-fixes the
+    // edge-cross product) and the regime-1 hand-off below (where the degenerate
+    // branch uses it AS the plane normal). Those are two different roles for one
+    // value, and the two-way form is complete for BOTH of them only BECAUSE this
+    // is a terminal: §7.6.2's ladder selects that plane normal from THREE sources,
+    // and its middle source — the mean over the span from the first flanking edge
+    // to the second — degenerates here, since a terminal's two flanking edges are
+    // disk-adjacent and that span is the single edge whose forward face is
+    // `sector_face` itself. At a JUNCTION with in-between edges the middle source
+    // is live and this two-way form would be wrong. See the box below.
     let reference = match sector_face {
         Some(f) => f.normal(),
         None    => endpoint_vert.normal(),
@@ -6941,8 +6972,13 @@ fn terminal_strip_vert(endpoint_vert: Vertex,       // the terminal vertex itsel
 
     // Regime 1 (near-degenerate): within EPS_ANG = 2° of 0 or of 180°. Neither
     // offset line is well defined, so hand off to §7.6.2's near-collinear
-    // (perpendicular push) / doubled-back (slide along the common line)
-    // placements. This guard is what keeps the two branches below reachable only
+    // (perpendicular push) / doubled-back (slide along `second`, i.e. THIS call's
+    // second argument — at a terminal that is `E` on the (leg_prev, E) side and
+    // the leg itself on the (E, leg_next) side, whichever of the two actually
+    // takes the slide) placements. The ordered pair is passed through UNCHANGED,
+    // so the two sides of one terminal can land in different branches; which side
+    // lands in which is geometry plus winding, not the prev/next label.
+    // This guard is what keeps the two branches below reachable only
     // on the bands they actually describe — without it, `< SMALL_ANG` would
     // swallow the whole near-collinear band into regime 2.
     if direction_angle < EPS_ANG || direction_angle > PI - EPS_ANG {
@@ -7085,18 +7121,39 @@ as "the vertex normal", and do not hoist it out of the per-sector loop: on a
 mis-wound flank the two readings disagree, and that disagreement is the whole of
 §7.8.
 
-> **Do not confuse this with the near-parallel fallback.** §7.6.2's parallel
-> branch (the two edges within `EPS_ANG` of collinear, so there is no
-> well-defined meet plane) *does* average: it takes the mean of the unit normals
-> of the sector faces spanned between the two edges and falls back to the vertex
-> normal only when that span contains no face. That averaging form belongs to the
-> near-degenerate branch alone. The ordinary terminal leg meet documented here
-> uses the single sector face's normal with a **direct vertex-normal fallback**,
-> which is reachable in the wire-terminal territory of §7.2.1 / §8.3.0.4 where a
-> sector genuinely has no face. Implementations that reuse the averaging recipe
-> on the ordinary path will still agree on every consistently-wound mesh — the
-> two readings pick the same hemisphere there — and will diverge exactly on the
-> meshes of §7.8.
+> **Do not confuse this with the near-degenerate fallback — and note that its
+> averaging comes *second*, not first.** §7.6.2's ladder (the two edges within
+> `EPS_ANG` of collinear, so there is no well-defined meet plane) selects its
+> normal by a **three-source precedence**, stated in full at
+> [§7.6.2's `#collinear-ladder`](#collinear-ladder): **(1)** the sector's own
+> face, taken directly, whenever the sector has one; **(2)** otherwise the mean of
+> the forward-face normals over the span walked from the first flanking edge to
+> the second; **(3)** otherwise `v`'s vertex normal. Source 2 is the only
+> averaging anywhere in the operator, which is what makes it memorable — but it is
+> the *fallback*, and a reader who codes it as the primary will take the wrong
+> normal at every faced sector.
+>
+> **At a terminal the three sources collapse to two, and that is why `reference`
+> above is a two-way choice.** A terminal's two flanking edges are disk-**adjacent**,
+> so the span source 2 would walk is exactly one edge — the first — and *its*
+> forward face is precisely the sector face source 1 already asked for. Either the
+> sector has a face and source 1 answers, or it does not and source 2 walks one
+> edge, finds no face, and falls straight through to source 3. So `reference` as
+> bound in `terminal_strip_vert` — the sector face's normal, else the endpoint's
+> vertex normal — *is* the three-source order collapsed onto the terminal, and
+> handing it to the degenerate branch is correct rather than a simplification.
+> Do **not** read the two-way form back into §7.6.2: at a **junction** sector that
+> spans out-of-plane in-between edges (§7.6.2's case 3) the sector face is
+> genuinely absent and source 2 does real work. The direct vertex-normal fallback
+> is reachable at the terminal in the wire territory of §7.2.1 / §8.3.0.4, where a
+> sector has no face at all.
+>
+> The **ordinary** terminal leg meet documented here is a third thing again: it
+> uses the single sector face's normal only to *sign-fix* an edge-cross product,
+> never as the plane normal, and it averages nothing. Implementations that reuse
+> the averaging recipe on that ordinary path will still agree on every
+> consistently-wound mesh — the two readings pick the same hemisphere there — and
+> will diverge exactly on the meshes of §7.8.
 
 **Three regimes, selected by the direction angle.** The sector face's normal
 enters the construction in *two different roles*, and which role it plays is
@@ -7123,11 +7180,26 @@ Test the direction angle first and dispatch, in this order:
    `180°`).** No
    meet plane is well defined, so neither offset line is built: the near-collinear
    (small-direction-angle) case pushes straight out perpendicular to both edges by
-   `offset / cos(θ_direction/2)`, and the doubled-back
-   (direction angle near `180°`) case slides along the common line. This is the
-   branch §7.6.2's "Parallel and anti-parallel special cases" describes and the
+   `max(first_off, second_off) / cos(θ_direction/2)`, and the doubled-back
+   (direction angle near `180°`) case slides along the **second** edge of the pair
+   by `max(first_off, second_off)`. This is the
+   branch [§7.6.2's "Parallel and anti-parallel special cases"](#collinear-ladder)
+   describes and the
    box above warns about; it is the only branch that ever averages incident face
    normals, and it does so only when the sector has no single face to consult.
+   The hand-off carries the **ordered** pair through unchanged, so the terminal's
+   two sides can — and on a near-collinear terminal routinely do — land in
+   *different* regime-1 branches: the sector whose two edges leave the endpoint on
+   the **same** side has `θ_dir ≈ 180°` and slides, the sector whose edges leave on
+   **opposite** sides has `θ_dir ≈ 0` and pushes perpendicular. Which of
+   `(leg_prev, E)` and `(E, leg_next)` is which is decided by where the legs run
+   *and* by the disk order, i.e. by the winding — reverse it and the two labels
+   trade branches without a vertex moving. Do not hard-code either assignment; see
+   §7.6.2's ["What varies within one vertex"](#collinear-ladder).
+   Note also that regime 1 returns **before** §7.5.2's span
+   clamp: a regime-1 placement is never span-clamped, and the doubled-back half is
+   guarded instead by [§4.1's slide clamp](#slide-clamp) against the *second*
+   edge's length.
 2. **Shallow (direction angle at least `2°` but under `SMALL_ANG = 10°`, *and* the
    sector has a face — i.e. the two edges are still nearly straight through the
    endpoint, just outside the degenerate band).** The two edge directions are
@@ -7388,9 +7460,16 @@ The clamp is **per sector**: each strip vert is tested against *its own* adjacen
 leg, and one may clamp while the other does not (the single-leg
 `Fixture::shallow_terminal_quad_pair` at `3°` clamps only its shallow sector). When
 both inputs carry nonzero offset the clamp is inert — but at a terminal exactly one
-input, the leg, is always zero-offset, so wherever a **meet** happens at a terminal
-this clamp is armed on the leg side. This
-is the terminal analogue of the §7.6.2 **zero-offset overshoot guard** and is what
+input, the leg, is always zero-offset, so wherever an offset-line meet is
+*actually solved* at a terminal this clamp is armed on the leg side. That is
+narrower than "wherever a terminal boundvert is placed": §7.5.1's **regime 1**
+returns from the near-degenerate ladder before either offset line is built, so a
+near-collinear terminal side never consults this clamp at all — its doubled-back
+half is guarded by [§4.1's slide clamp](#slide-clamp) against the second edge's
+length, and its straight-through half is unguarded (a perpendicular push has no
+edge to run off). This
+is the terminal analogue of the §7.6.2 **zero-offset overshoot guard** — in fact
+the same mechanism, with the band stated once here — and is what
 keeps an oblique or short-leg terminal from blowing up.
 
 **It is armed on the meet, not on the terminal.** The clamp is a post-check
@@ -8590,18 +8669,24 @@ each with a defined result:
   other (e.g. the two edges are nearly parallel and offset onto the same line).
   There is no isolated crossing; pick a defined point on the line — the **base
   point of the first offset line**, which is `v` pushed *sideways* by the first
-  offset (`v + first_perp · first_off`). That base point is the
-  **perpendicular-offset point sitting one offset out along the sector's leg** —
-  it is **not** a point slid along the *common edge* line. Read "pick a point on
-  the line" with care: the line meant is the coincident **offset** line, which
-  runs *perpendicular* to the two edges out of `v`, not the edge line the two
-  beveled edges lie on. (This is a rare degenerate recovery reached only when the
-  two special cases below have not already fired under a slightly different
-  epsilon. When the geometry is two beveled edges running straight *through* `v`,
-  the **parallel** branch below fires first and produces this same
-  perpendicular-offset point, so the two paths agree — see the trap note under
-  the convention below for why that geometry is the *parallel*, not the
-  anti-parallel, case.)
+  offset (`v + first_perp · first_off`), where `first_perp` is the first edge's
+  own in-sector perpendicular. So the answer is a **perpendicular-offset point,
+  one first-side offset out from `v` square to the first edge** — it is **not** a
+  point slid along the *common edge* line. Read "pick a point on the line" with
+  care. The coincident offset line runs **parallel** to the two (near-collinear)
+  edges, displaced sideways by the offset; what is picked off it is its **base
+  point**, the foot of that sideways displacement at `v`. Picking any *other*
+  point of the same line would slide along the edge direction, which is bullet
+  2's answer, not this one. (This is a rare degenerate recovery reached only when
+  the two special cases below have not already fired under a slightly different
+  epsilon — they are tested on an angle with a `2°` tolerance, this one on the
+  line-line solve's own collinearity test. When the geometry is two beveled edges
+  running straight *through* `v`, the **parallel** branch below fires first and
+  produces this same perpendicular-offset point, so the two paths agree — see the
+  trap note under the convention below for why that geometry is the *parallel*,
+  not the anti-parallel, case. Like the two special cases, this recovery returns
+  immediately: the zero-offset overshoot guard and the face-drop are both
+  downstream of an actual crossing and neither runs here.)
 
 - **Skew (the lines do not meet, only come closest).** This is the normal
   outcome of the non-planar sector above: the two offset lines live in two
@@ -8838,12 +8923,25 @@ wrong). The `2°` budget is exactly what threads both.
 
 ##### Parallel and anti-parallel special cases
 
+<a id="collinear-ladder"></a>
+
 Before the line-line solve, two near-degenerate edge angles are handled directly,
-because two collinear edges give offset lines that never cross:
+because two collinear edges give offset lines that never cross. **Neither branch
+builds an offset line at all**, and neither runs any of the machinery downstream
+of the solve — no zero-offset overshoot guard, no face-drop, no skew resolution.
+Each produces its point directly and returns.
 
 **The convention, stated once.** Both branches are selected on the **direction
-angle** `θ_dir` (§7.5.1, "Three regimes"): the first edge's direction is taken
-**into** `v`, the second's **out** of `v`. Under that convention a direction angle
+angle** `θ_dir` (§7.5.1, "Three regimes"), the unsigned angle between two vectors
+bound as follows:
+
+```text
+   dir_first   =  v − (far endpoint of the FIRST flanking edge)     // INTO v
+   dir_second  =  (far endpoint of the SECOND flanking edge) − v    // OUT OF v
+   θ_dir       =  angle_between(dir_first, dir_second)   ∈ [0°, 180°]
+```
+
+Under that convention a direction angle
 near `0` means the two edges run nearly **straight through** `v` (they point
 opposite ways out of it — `v` is an interior point of a nearly straight line), and
 a direction angle near `180°` means they **double back** (they point almost the
@@ -8852,6 +8950,64 @@ wedge/opening angle `θ` of the `t / sin(θ/2)` crossing identity above, which i
 its supplement: `θ_wedge = 180° − θ_dir`. The vendor-neutral names below —
 "parallel" / "anti-parallel" — refer to the two **directions** as bound by that
 convention, not to the two edges as rays out of `v`.
+
+**The whole ladder.** Both tests use the same `EPS_ANG = 2°` and both are
+strict:
+
+```text
+   θ_dir < EPS_ANG              → bullet 1: the STRAIGHT-THROUGH corner.
+                                  Perpendicular push, magnitude
+                                  max(first_off, second_off) / cos(θ_dir / 2).
+
+   |θ_dir − 180°| < EPS_ANG     → bullet 2: the DOUBLED-BACK corner.
+                                  Slide along the SECOND edge by
+                                  max(first_off, second_off), through §4.1's
+                                  shared slide primitive.
+
+   otherwise                    → the ordinary two-line solve above (build both
+                                  offset lines, intersect, then the zero-offset
+                                  guard and — where it applies — the face-drop).
+```
+
+The two bands are **disjoint** — they are `2°`-wide neighbourhoods of `0°` and
+`180°` on a range of `180°` — so no `θ_dir` satisfies both and the order the two
+tests are written in cannot matter. (That would stop being true only for an
+`EPS_ANG` above `90°`, which is not a value this operator has.) Nothing below
+depends on evaluating one before the other; what *does* matter, and matters a
+great deal, is which of the two fires — the two answers lie on perpendicular
+axes.
+
+**`θ_dir` is symmetric in the pair; the *answer* is not.** Swapping which edge is
+first and which is second leaves `θ_dir` unchanged (`angle(−r₁, r₂)` and
+`angle(−r₂, r₁)` are both `180° − angle(r₁, r₂)`, where `r₁`, `r₂` are the two
+rays out of `v`). So **both** sectors flanked by the same near-collinear pair
+take the **same** branch — a doubled-back pair of beveled spokes produces two
+doubled-back sectors, not one of each. What the ordering *does* decide is where
+bullet 2's point lands, because the slide runs along the **second** edge: the two
+sectors of a doubled-back pair therefore slide along **different** edges and land
+in different places. That asymmetry is the single most easily-mis-implemented
+fact in this subsection, and it is measured under bullet 2 below.
+
+**What varies within one vertex is the pair, not the ordering.** A vertex can
+easily host one straight-through sector and one doubled-back sector — but only
+because the two sectors are flanked by *different edge pairs*. The canonical
+example is a terminal (§7.5.1) whose beveled edge `E` and both legs are nearly
+collinear. Its two sectors are `(leg_prev, E)` and `(E, leg_next)`, and **one of
+them is doubled-back and the other straight-through** — the one whose two edges
+leave `v` on the *same* side is the doubled-back one (`θ_dir ≈ 180°`, it slides),
+the one whose edges leave on *opposite* sides is straight-through (`θ_dir ≈ 0`,
+it pushes perpendicular). One terminal, both branches, and the ladder reproduces
+both without a special case.
+
+**Which of the two is which follows from the geometry, not from the prev/next
+labels.** Whether the leg on the `prev` side happens to be the one pointing the
+same way as `E` is a fact about where the legs run *and* about the disk order,
+and the disk order is the mesh's winding. Reverse the winding — moving no vertex
+— and `leg_prev` and `leg_next` trade places, so `(leg_prev, E)` flips from
+doubled-back to straight-through. Any statement of the form "the `(leg_prev, E)`
+pair slides" is therefore a statement about one particular fixture, and it is
+quoted as such under the zero-area pin below. What is winding-*invariant* here is
+only the pairing: one sector doubles back, the other runs straight through.
 
 > **The trap this convention exists to avoid — oracle-pinned.** Two **collinear
 > beveled edges that form a straight line through `v`** — their rays out of `v`
@@ -8864,8 +9020,8 @@ convention, not to the two edges as rays out of `v`.
 > the interior vertex of a flat grid where the two collinear spokes are beveled,
 > leaving two flat half-plane sectors, each holding one perpendicular in-plane
 > leg). BMesh places such a boundvert by the **perpendicular push** of bullet 1:
-> it lands one offset out *along the sector's leg* (the base point of the
-> coincident offset lines), perpendicular to the beveled edges. It does **not**
+> it lands one offset out **square to the beveled edges**, which on the flat grid
+> means exactly along the sector's in-plane leg. It does **not**
 > slide along the common edge line. Misclassifying this as anti-parallel and
 > applying bullet 2's slide is a parity bug — it puts the boundvert on the wrong
 > axis entirely, along the beveled edges instead of perpendicular to them. The
@@ -8881,11 +9037,51 @@ convention, not to the two edges as rays out of `v`.
   of each other, and have no isolated crossing. The meet is therefore placed
   straight out from `v`, perpendicular to both edges. Sum the two directions to
   get the common direction, cross that with a sector normal to get the
-  perpendicular, and push out along it by
+  perpendicular, and push out along it:
 
   ```text
-     d = offset / cos(θ_dir / 2)
+     common         =  dir_first + dir_second
+     perpendicular  =  normalise(common × sector_normal)
+     d              =  max(first_off, second_off) / cos(θ_dir / 2)
+     meet           =  v + perpendicular · d
   ```
+
+  Four things those four lines do not say on their own:
+
+  - **`dir_first` and `dir_second` are bound as in "The convention, stated once"
+    above** — the first taken *into* `v`, the second *out* of it. Near
+    `θ_dir = 0` they are therefore nearly **equal**, so their sum is well
+    conditioned and roughly twice either of them. That is why this branch adds
+    rather than subtracts; on the two rays out of `v` the same quantity would be
+    a difference.
+  - **The sum is over the raw, full-length direction vectors, not unit ones.**
+    Measured below.
+  - **`sector_normal` is used exactly as the three sources hand it over** — not
+    re-normalised, not sign-fixed, not rescued when it is zero. Each of those
+    three omissions is load-bearing, and all three are covered below.
+  - **The cross is taken in the order `common × sector_normal`, not the reverse.**
+    That is what makes the push point *into* the sector rather than out of it;
+    reversing the arguments lands the boundvert at the point reflection through
+    `v`, i.e. exactly `2d` away from where it belongs.
+
+  **The sum is over raw direction vectors, and it is measurable.** Normalising
+  `dir_first` and `dir_second` before adding them is the natural-looking
+  simplification and it is wrong. When the two edges differ in length the raw sum
+  leans toward the longer one, and that lean survives into the perpendicular and
+  therefore into the boundvert. **Oracle pin:** on
+  [`Fixture::near_collinear_terminal_strip()`](../../bmesh-compat-tests/src/fixtures.rs)
+  — flanking-edge lengths `2` and `3.00042`, bearings `≈ 0.955°` apart — at
+  `offset = 0.5`, the raw sum puts the boundvert `0.00500` off the axis while the
+  unit-vector sum puts it `0.00417`: an `83`-quanta divergence on the canonical
+  `1e-5` grid, from a `θ_dir` of under one degree. The arm is
+  `bevel_edge_near_degenerate_ladder_push_sums_raw_directions_and_slides_the_second_edge_oracle`,
+  which also carries the `offset = 6` row where the same choice moves the `x`
+  component from `0.06` to `0.05` — a thousand quanta. Two independent conditions
+  each hide the lean, and a fixture must avoid **both** to be discriminating:
+  equal flanking-edge lengths (the two sums then differ only by scale), and
+  `θ_dir` exactly `0` (parallel vectors sum to the same *direction* however they
+  are scaled). A symmetric grid fixture has both, which is why the exactly-collinear
+  pin below says nothing about this half of the rule.
 
   As `θ_dir → 0`, `cos(θ_dir/2) → 1`, so `d → offset`: a straight perpendicular
   push of one `offset` out from `v`, which is exactly right for a point sitting
@@ -8896,26 +9092,175 @@ convention, not to the two edges as rays out of `v`.
   reasons — the line-line solve is what degenerates as the two offset lines
   coincide, not the geometry. The `offset` used is the **larger** of the two
   sides' offsets, so symmetric situations elsewhere on the mesh resolve
-  consistently regardless of which edge played which role. When no single sector
-  face is available, average the normals of the sector's in-between faces (or fall
-  back to the vertex normal) to get the plane to build the perpendicular in.
+  consistently regardless of which edge played which role.
+
+  **Where `sector_normal` comes from, in order.** Exactly one of three sources,
+  and each fallback is tried only when the previous one is unavailable:
+
+  1. **The sector's own face**, when the sector *has* one in the sense
+     "Building the two offset lines" above uses when it splits the junction into
+     three cases — that is, in **case 1** (no in-between edges at all) and
+     **case 2** (in-between edges, all in-plane, so the sector still lies in one
+     plane). In both, one face is taken to fill
+     the sector: **the face just forward of the first flanking edge**. In case 1
+     and at a terminal the two flanking edges are disk-**adjacent**, so that is
+     also "the face just before the second" and the two descriptions name the
+     same face; in case 2 they are not adjacent and only the first-forward
+     reading is right. Its normal is taken
+     **directly**, not sign-fixed against anything; there is no edge-span cross
+     product on this branch (the two edge directions are near-collinear, so there
+     is nothing to span).
+
+     Read "when the sector has one" as *when a single face is nominated for the
+     sector*, not as *when some face lies forward of the first flanking edge* —
+     the latter is true at every faced junction, including the multi-face ones,
+     and would make source 2 unreachable. The one way source 1 comes up empty at
+     a **faced** sector is case 3.
+  2. Otherwise — **case 3**, a non-planar sector with at least one out-of-plane
+     in-between edge, where no single face fills the sector — the **mean of the
+     forward-face normals** over the edges walked from the first flanking edge up
+     to (but not including) the second, the same walk the face-drop uses. Edges
+     whose forward face is absent contribute nothing; the sum is divided by the
+     number of faces that *did* contribute.
+
+     Two things about that mean are worth being exact about. **It is a mean of
+     unit normals** — every face normal in this model is unit-length (a zero-area
+     face's is the zero vector; see the [zero-area pin](#zero-area-sector-collapse)
+     below), so no contribution
+     is area- or angle-weighted, and an area-weighted mean would point somewhere
+     else. And **the divisor is inert**: the result is immediately crossed with
+     `common` and the product normalised, so only the sum's *direction* survives.
+     Dividing by the count or not gives the same boundvert; normalising the
+     *contributions* differently does not.
+
+     This is the *only* place in the operator that averages incident face
+     normals. §7.5.1's box states the same precedence from the terminal's side
+     and explains why this source is unreachable there — a terminal's flanking
+     edges are disk-adjacent, so the walk is one edge long and its forward face
+     is the very face source 1 asked for.
+  3. Otherwise (no face anywhere in the span — a wire or fully open sector),
+     `v`'s **vertex normal**.
+
+  **The perpendicular has no rescue, and that is observable.** There is no
+  degenerate-case branch here — no test on `sector_normal`, no test on the cross
+  product, no substitute normal. What absorbs the degenerate input is the
+  **normalisation itself**, and it is the *zero-returning* normalisation §4.1
+  already specifies for the slide direction, on the same floor:
+
+  ```text
+     normalise(u)  =  u / |u|          when  dot(u, u) >  DIRECTION_FLOOR_SQ
+                   =  (0, 0, 0)        otherwise          // NOT NaN, not a panic
+  ```
+
+  with `DIRECTION_FLOOR_SQ = 1.0e-35` — the same constant, on the same squared
+  length, as [§4.1's slide primitive](#slide-primitive). Every `normalise` and
+  every `.normalize()` in this document is that operation; a literal
+  `u / u.length()` is **not**, and substituting one here emits a non-finite
+  coordinate at exactly the input this paragraph is about. (§4.1 makes the
+  identical point for the slide direction: the floor is what makes a degenerate
+  input land somewhere defined instead of producing NaN.)
+
+  Follow that through. When `common × sector_normal` is the zero vector, the
+  normalisation returns the zero vector, so `perpendicular * d` is the zero
+  vector whatever `d` is, and `meet = v + 0` — **the meet lands exactly on `v`**.
+  That is *derived*, not stipulated, and it is not a pathological path: it is the
+  reference's answer whenever the sector's face is **zero-area**, because a
+  degenerate face's normal is the zero vector and source 1 hands it over as-is
+  (source 1 is a direct take — it does not inspect what it took). Do **not**
+  substitute a synthetic normal (an axis, the vertex normal, a neighbouring
+  face's) when source 1 yields zero: an implementation that does will push the
+  full `offset` off-axis where the reference does not move the point at all, and
+  the divergence is exactly `offset` in world units. This is what places the two
+  collapsed strip verts of the zero-area oracle pin below.
+
+  A zero cross product has one other possible cause — `common` itself vanishing —
+  and this bullet can never see it. `dir_first + dir_second` cancels only when
+  `dir_first = −dir_second`, i.e. when the two flanking edges run to the *same*
+  far endpoint; and that is `θ_dir = 180°` exactly, which bullet 2 claims first.
+  So on this branch a zero cross product always means a zero *normal*. Worth
+  knowing only so that "the cross product came out zero" is not mis-filed as
+  something the direction sum could have caused.
 
   **Oracle pin (exactly collinear, planar sector).** Bevel the two collinear
-  spokes meeting at `v = (2, 2, 0)` on a flat grid — the spokes run along `x`, so
-  each half-plane sector's in-plane leg runs along `y` — at `offset = 0.25`. This
-  is `θ_dir = 0` exactly, so `d = offset / cos(0) = 0.25`, and the two sectors
-  place their boundverts at `(2, 2.25, 0)` and `(2, 1.75, 0)` — one offset out
-  *along the `y` leg*, perpendicular to the beveled `x` spokes. Sliding along the
-  common edge line (bullet 2's rule) would instead give the wrong `(1.75, 2, 0)`
-  and `(2.25, 2, 0)`; the perpendicular push is what BMesh does here, at every
+  spokes meeting at an interior vertex `v` of a flat grid — the spokes run along
+  `x`, so each half-plane sector's in-plane leg runs along `y` — at
+  `offset = 0.25`. This is `θ_dir = 0` exactly, so `d = offset / cos(0) = 0.25`,
+  and the two sectors place their boundverts one offset out *along the `y` leg*,
+  perpendicular to the beveled `x` spokes: at `v = (2, 1, 0)` on a unit grid they
+  read `(2, 1.25, 0)` and `(2, 0.75, 0)`. Sliding along the
+  common edge line (bullet 2's rule) would instead give the wrong `(1.75, 1, 0)`
+  and `(2.25, 1, 0)`; the perpendicular push is what BMesh does here, at every
   segment count.
+
+  <a id="zero-area-sector-collapse"></a>
+
+  **Oracle pin (zero-area sector — the push collapses onto `v`).** Take the
+  degenerate strip
+  [`Fixture::shared_edge_with_two_collinear_ears()`](../../bmesh-compat-tests/src/fixtures.rs)
+  — four collinear vertices `(0,0,0)`, `(2,0,0)`, `(−1,0,0)`, `(3,0,0)` closed by
+  two **zero-area** triangles sharing `{0,1}` — and bevel `{0,1}` at
+  `offset = 0.1`. Each endpoint of `{0,1}` is a terminal whose two sides split
+  across the ladder exactly as "What varies within one vertex" describes: the
+  doubled-back side slides (bullet 2) and the straight-through side pushes
+  (this bullet). On **this fixture as built**, the doubled-back pair happens to be
+  `(leg_prev, E)` at both terminals — an instance of the split, not a rule; on the
+  reverse winding the same two branches attach to the other labels. Because both
+  faces are zero-area, both pushes collapse, and the four new points read
+
+  ```text
+     at v = (0,0,0):   slide  → (0.1, 0, 0)      push → (0, 0, 0)   ← ON v
+     at v = (2,0,0):   slide  → (1.9, 0, 0)      push → (2, 0, 0)   ← ON v
+  ```
+
+  The two collapsed verts sit *exactly* on the original coordinates, so the
+  canonical form is easy to misread as "the original vertices survived" — they
+  did not; they were killed and replaced by strip verts that happen to land on
+  the same coordinates. An implementation that rescues the zero normal reads
+  `(0, 0.1, 0)` and `(2, −0.1, 0)` instead, one whole `offset` away on the
+  perpendicular axis, with `V`/`E`/`F` identical.
+
+  The arm is `bevel_edge_doubled_back_antiparallel_meet_collinear_ears`, and it
+  is currently **`#[ignore]`d** — `loopmesh` is on the rescuing side of exactly
+  this rule, so its cross-backend pass fails today. Two consequences worth
+  carrying: the four coordinates above are *not* checked by a routine
+  `cargo test` run (they are asserted in the arm's oracle-side first pass, which
+  passes, but only under `--ignored`); and the day-to-day guard on this branch is
+  the real-area pin quoted under the raw-vs-unit note above, which runs
+  unconditionally.
+
+<a id="doubled-back-slide"></a>
 
 - **Directions nearly anti-parallel — `θ_dir ≈ 180°` — the doubled-back corner.**
   The two edges leave `v` in almost the same direction and lie back on one
   another, so the chamfer runs into a near-zero-area sliver and there is no wedge
-  to bisect. Place the meet **on the common edge line**, slid out from `v` along
-  the second edge by the larger of the two offsets (the §7.3 slide). There is no
-  perpendicular offset to take — the meet just sits along the line.
+  to bisect. Place the meet by a plain slide out from `v` — no perpendicular
+  offset is taken and no offset line is built:
+
+  ```rust
+  // `second` is the SECOND flanking edge of the ordered pair — the one whose
+  // direction was taken OUT of `v` to form θ_dir. Not the first, not the
+  // beveled one, not the shorter one: the second.
+  let d = max(first_off, second_off);
+  let meet = slide_along_edge(v, second.other_end(), d);   // §4.1's primitive
+  ```
+
+  **Which of the two edges the slide runs along is load-bearing, and it is the
+  second.** Both the *direction* of the slide and the length §4.1's clamp
+  measures against are taken from the **second** flanking edge — the disk
+  successor of the pair, the one whose direction was taken *out of* `v`. When the
+  two edges are only near-collinear rather than exactly collinear the two choices
+  give visibly different directions; when they are exactly collinear but of
+  different **lengths**, they still give different answers as soon as the slide is
+  long enough for §4.1's clamp to fire, because the clamp lands the vertex
+  `5e-5` short of *that edge's* far endpoint. Sliding along the first edge is
+  therefore not a harmless relabelling — see the winding-reversal witness below.
+
+  Because the slide goes through [§4.1's shared primitive](#slide-primitive), this
+  branch inherits the whole of §4.1: the strict `d > |far − v|` trigger, the
+  absolute `5e-5` landing, the reflection regime on a sub-`5e-5` edge, and the
+  land-on-`v` regime at the direction floor. It does **not** take §7.5.2's span
+  clamp, and it does not take the zero-offset overshoot guard below — the meet
+  never reaches them.
 
   **This is *only* the double-back config** — both edges leaving `v` on the
   *same* side (`θ_dir ≈ 180°`), enclosing a near-zero-area sliver. It is **not**
@@ -8928,16 +9273,134 @@ convention, not to the two edges as rays out of `v`.
   shared line. When there *is* a perpendicular leg (the straight-through case),
   the slide is the wrong answer.
 
+  **Oracle pin (the second edge, by winding reversal).** The rule is not
+  derivable from a single mesh, because on any one mesh "the second edge" and
+  some other description of the same edge coincide. It is pinned by holding the
+  *geometry* fixed and reversing the mesh's **winding**, which reverses the disk
+  walk and so exchanges first and second within every sector while moving no
+  vertex. The fixture is
+  [`Fixture::sliver_sector_fan(reversed_winding)`](../../bmesh-compat-tests/src/fixtures.rs):
+  a flat closed fan about `v = (0,0,0)` whose spokes run to `A = (−2, 0, 0)`
+  (length `2`), `B = (−3, 0.05, 0)` (length `3.00042`, only `≈ 0.955°` from `A`),
+  `C = (1, 0, 0)` and the unbeveled leg `D = (0, −1, 0)`. Bevel `{v,A}`, `{v,B}`
+  and `{v,C}`; the sector flanked by `A` and `B` is the doubled-back one
+  (`θ_dir ≈ 179.045°`), and it is the *only* doubled-back sector in the fan, so
+  its boundvert is unambiguous:
+
+  ```text
+    winding   ordered pair         slides along        offset 0.5              offset 2.5
+    -----------------------------------------------------------------------------------------------
+    as built  (first B, second A)  A, length 2         (−0.5,     0,       0)  (−1.99995, 0,       0)
+    reversed  (first A, second B)  B, length 3.00042   (−0.49993, 0.00833, 0)  (−2.49965, 0.04166, 0)
+  ```
+
+  Read three rules off that table. **(a)** The slide follows the *second* edge:
+  reversing the winding moves the boundvert from `A`'s line to `B`'s line even
+  though not one coordinate of the fixture changed. **(b)** §4.1's clamp is
+  measured against the second edge's length: at `offset = 2.5` the as-built
+  winding overshoots `A`'s length `2` and lands at `2 − 5e-5` (`−1.99995`), while
+  the reversed winding is still comfortably inside `B`'s `3.00042` and slides the
+  full `2.5` unclamped. **(c)** `d` is the *larger* of the two sides' offsets —
+  here they are equal, so the table does not discriminate that half; it is stated
+  from the rule.
+
+  Every rival description of the slide edge is excluded by one of the two rows:
+  "the first edge" and "the beveled edge" and "the shorter edge" and "the longer
+  edge" each answer the *same* edge in both windings, and the measurement does
+  not. The arm is
+  `bevel_edge_doubled_back_slide_follows_the_second_flanking_edge_oracle`, and it
+  runs unconditionally.
+
 ##### The zero-offset overshoot guard
 
 When one of the two sides carries a **zero offset** (a degenerate or
 weight-zeroed side, §8.7), the offset line for that side passes through `v`
 itself, and the crossing with the other line can land *off the end* of the
-zero-offset edge — past one of its endpoints. Guard this: if a zero-offset
-side's edge does not actually contain the computed meet (the meet projects
-beyond an endpoint), **snap the meet to the nearer endpoint** of that edge.
-This keeps a zero-width side anchored to its own edge rather than shooting out
-along an extension of it.
+zero-offset edge — past one of its endpoints. Guard this: when a zero-offset
+side's meet projects off that edge's span, **snap the meet bodily to the nearer
+endpoint** of that edge. This keeps a zero-width side anchored to its own edge
+rather than shooting out along an extension of it.
+
+**The trigger is a banded projection, not containment.** This guard and §7.5.2's
+span clamp are the *same* test — [§7.5.2's `#span-clamp-band`](#span-clamp-band)
+states it in full, and that statement is normative here too. In particular:
+
+- The quantity tested is the **along-edge projection** of the meet, expressed as
+  a fraction of the zero-offset edge's own length. §7.5.2 writes that fraction
+  `s_leg` and this subsection uses the same name — deliberately, since the two
+  are the same quantity, and since a bare `s` is taken elsewhere in this document
+  (the count of beveled edges at a vertex, §7.6.1 / §8.2; the flank-sine ratio,
+  §8.8.4). The zero-offset side here need not be a leg — at a junction it is
+  whichever flanking edge carries offset `0` — but the projection is computed
+  the same way against that edge, so the name carries over unchanged.
+
+  The test is *not* set containment: at a skew or non-planar sector the meet need
+  not lie on the edge at all, and a containment test would be either vacuously
+  true or vacuously false. Projection is well defined either way, and — because
+  the segment joining two closest-approach points is perpendicular to both line
+  directions — it reads the same whichever of the pair the meet is.
+- The admissible interval is **`(−1e-4, 1 + 1e-4)`**, not `[0, 1]`. Both
+  comparisons are **non-strict**, so a meet sitting exactly on a band edge *does*
+  snap; and the slack is a fraction of that edge's own length, so a short edge
+  gets a proportionally short band. A meet at `s_leg = 1.00005` is **kept**, and
+  lands slightly past the edge's far vertex.
+- The snap discards the lateral component: the result is the endpoint vertex's
+  own position, not the endpoint pushed sideways onto the other side's offset
+  line.
+
+Stating this trigger as pure containment (`s_leg ∉ [0, 1]`) is a knife-edge
+reading that §7.5.2's band exists to refute; the two subsections describe one
+mechanism and must not disagree about its threshold.
+
+**Both sides are tested, and the second reads what the first left.** §7.5.2's
+snippet is normative for **one** zero-offset side — it takes a single edge and
+returns on the first branch that fires. The junction can have *two*, and the rule
+there is to run that snippet twice, in first-then-second order, threading the
+result:
+
+```text
+   meet ← crossing of the two offset lines
+
+   if first_off  == 0 :  meet ← span_snap(meet, first)    // §7.5.2's snippet
+   if second_off == 0 :  meet ← span_snap(meet, second)   // same snippet, re-run
+
+   meet
+```
+
+Three things that sequencing decides, none of which follow from the
+single-side statement:
+
+- **The second test projects the already-snapped point.** If the first test
+  fired, the meet the second test measures is the *first* edge's endpoint, not
+  the original crossing. So the second test can fire on a point the first placed,
+  and move it again.
+- **The order is first-then-second**, not "whichever is further out" and not
+  "both against the original crossing". When both fire, the second wins — the
+  final position is an endpoint of the **second** edge.
+- **A side is eligible on its own offset alone.** `first_off == 0` arms the first
+  test whatever `second_off` is. When neither offset is zero — the ordinary
+  junction — the guard is inert and the crossing stands.
+
+At a terminal exactly one of the two sides is the zero-offset leg, so only one
+test is ever armed there; the two-sided case is a junction phenomenon (§8.7's
+weight-zeroed sides). **The one-sided form is oracle-pinned** (§7.5.2's sweep,
+and the `s_leg < 0` snap of §7.8.2); the **two-sided sequencing above is stated
+from the rule and is not pinned by any fixture in this document** — reaching it
+needs a junction whose *both* flanking sides are weight-zeroed and whose crossing
+runs off *both* spans, which no fixture here builds. Treat the three bullets as
+normative but unmeasured, and note that on a mesh where only one side is ever
+zero-offset — every fixture here — the difference between "thread the result" and
+"test both against the original crossing" is invisible.
+
+**It sits downstream of the crossing, so the collinear ladder bypasses it.**
+The guard runs only on a meet produced by an actual line-line crossing. The two
+near-degenerate branches of ["Parallel and anti-parallel special
+cases"](#collinear-ladder) and the coincident-lines recovery all return before
+reaching it. The doubled-back slide has its own protection —
+[§4.1's slide clamp](#slide-clamp), measured along the second edge — and lands
+`5e-5` **short** of the far endpoint where this guard would land **exactly on**
+it; the straight-through push has none, and needs none, because it moves square
+to both edges rather than along either.
 
 ##### Why this is bounded where a global fit is not
 
@@ -22529,9 +22992,10 @@ spans `240°`).
   §7.6.2 meet-point, taken from the matching special case there — the
   **parallel** (perpendicular-push) branch for the straight-through geometry, the
   **anti-parallel** (slide) branch for the doubled-back geometry (§7.6.2,
-  "Parallel and anti-parallel special cases"). The two are not
-  interchangeable: only the doubled-back sector slides along the common edge
-  line; a straight-through sector gets the perpendicular push.
+  ["Parallel and anti-parallel special cases"](#collinear-ladder)). The two are not
+  interchangeable: only the doubled-back sector slides — and it slides along its
+  **second** flanking edge, not the first; a straight-through sector gets the
+  perpendicular push instead.
 - **Non-reflex (the narrow-swept-angle case).** The sector spans less than 180° —
   the common case (every cube-corner / closed-fan sector is non-reflex).
   `miter_inner` governs it.
