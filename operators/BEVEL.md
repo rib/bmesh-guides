@@ -12817,11 +12817,16 @@ cap.
 
 The connected fill the re-tile produces is **exactly the from-scratch adjacency
 grid** for the same ring — same faces, same edges, same connected vertices, **and
-the same vertex positions**. (The pipe conditions of §8.3.4.1 force a locally flat
-neighbourhood — condition 3 makes every incident face parallel to the pipe axis —
-so snapping the grid onto the pipe profile lands the interior verts at the very
-positions a plain `vmesh_method == ADJ` fill would have produced. The connected
-components are byte-identical.) Were that the whole story, cutoff-on-a-pipe would
+the same vertex positions**. (The reason is that *both* routes finish the same way,
+not that either of them does nothing. This junction satisfies the pipe conditions,
+so a directly-requested `vmesh_method == ADJ` fill takes §8.5.5.5(f.1)'s pipe branch
+too — same base grid, same cross-section replant onto the pipe profile — and the two
+agree because they run the **same replant**, not because a flat neighbourhood makes
+the replant inert. It does not: at a wholly planar junction the replant is a chord
+clamp that moves real vertices, worked at [(f.6)'s planar
+case](#pipe-replant-planar), and "flat ⇒ the snap is a no-op" is precisely the
+mis-inference that section exists to kill. The connected components are
+byte-identical.) Were that the whole story, cutoff-on-a-pipe would
 be indistinguishable from asking for ADJ directly.
 
 It is *not* the whole story, and the difference is the wrinkle: **the re-tile also
@@ -12974,9 +12979,16 @@ leftovers are extra.** It is tempting to think the pipe re-tile must lay its gri
 over the *cutoff*-configured profile (measured from the full profile-cell
 diagonal, §8.3.3) and therefore land its connected verts at different positions
 than a plain `vmesh_method == ADJ` fill would. On the flat pipe configurations
-this override fires in, that is **not** what happens: the pipe conditions force a
-locally flat neighbourhood (condition 3, §8.3.4.1), so snapping the grid onto the
-pipe profile reproduces the ADJ interior positions exactly. The connected
+this override fires in, that is **not** what happens — but the reason is *not* that
+flatness makes the snap inert. It is that **both routes take the pipe branch and run the
+same replant**: a directly-requested ADJ fill on a ring that meets the pipe conditions
+enters §8.5.5.5(f.1)'s pipe branch as well, so both fills lay the same base grid and
+apply the same cross-section replant to it, and they agree because the *procedure* is
+shared. At a wholly planar junction that replant is a chord clamp that moves real
+vertices — worked at [(f.6)'s planar case](#pipe-replant-planar) — so "flat ⇒ the
+profile snap changes nothing" is a mis-inference that happens to reach the right
+conclusion here for the wrong reason, and breaks the moment it is used to justify
+skipping the replant. The connected
 component of the pipe re-tile is **byte-identical to a from-scratch ADJ bevel** of
 the same ring — same topology *and* same positions. The correct implementation is
 therefore to **delegate the connected fill to the ordinary ADJ path** and then
@@ -14615,7 +14627,7 @@ The four construction steps, all in octant coordinates:
 
 **Step 1's sector mids.** Each sector is one quarter of the octant boundary — the
 plane arc from `e_i` to `e_{i+1}` bulging toward the unit-square corner
-`e_i + e_{i+1}` (that corner is the arc's `middle` control point, and it is the
+`e_i + e_{i+1}` (that corner is the arc's `mid` control point, and it is the
 image of `v` under the sector's own unit-square map). The mid is the **`segments = 2`
 sample** of that quarter-superellipse. For the symmetric superellipse this has a
 closed form and needs no sampler:
@@ -15635,7 +15647,7 @@ The replant of a vert `p` in that domain, as a sequence of conditions on the res
 rather than a control-flow recipe:
 
 1. **The shape being replanted** is the pipe boundvert's own profile — its three
-   control points `start`, `middle`, `end` (§8.2.2.1). Every replanted vert of the
+   control points `start`, `mid`, `end` (§8.2.2.1). Every replanted vert of the
    junction reads the *same* three points; nothing about `p` selects a different
    profile.
 2. **The station** is the plane through `p` whose normal is the pipe direction. The
@@ -15658,8 +15670,136 @@ rather than a control-flow recipe:
    vert replants onto it. If the projected control points are collinear (or otherwise
    fail to span a cell), the cross-section has degenerated to the straight chord
    `start'–end'` and the vert replants onto the point of that *segment* nearest it.
-   These are not error paths — a pipe through a flat-chamfer profile takes the second
-   one routinely — so an implementation must produce the same fallbacks, not assert.
+   The segment is **closed**: the nearest point of the segment, not of the line
+   through it, so this fallback is a *clamp* and not a projection — the distinction is
+   the whole content of the worked case below, where every vert that moves is a vert
+   the clamp caught. These are not error paths — a **wholly planar** §8.3.4.1 junction
+   takes the second one at *every* station, [as worked next](#pipe-replant-planar) — so
+   an implementation must produce the same fallbacks, not assert.
+
+<a id="pipe-replant-planar"></a>
+
+**The collinear fallback is the ordinary case at a planar junction, and there it reduces
+to a one-coordinate clamp.** The criterion is geometric and cheap to state: step 2's
+projection is along the pipe axis, so the projected triple `start'`, `mid'`, `end'` is
+collinear exactly when **the profile plane through `start`, `mid`, `end` is parallel to the
+pipe direction** — a plane containing the projection direction has a *line* for its image. A
+§8.3.4.1 junction whose neighbourhood is flat is the standard instance and not an exotic
+one: the junction vertex, all its boundverts and all its beveled edges lie in one plane,
+the pipe axis lies in that plane too, and therefore **every** vert in the domain takes
+step 4's second fallback, at every station.
+
+Note what has *not* happened: the profile itself is a perfectly good curve — its own
+unprojected control triple spans a cell in the junction plane, and it is **not** flagged
+linear. Reaching the linear flag means clearing §8.2.2.1's
+[degenerate-`mid` rescue](#degenerate-mid), and that has **two independent** exits into a
+collapse. A planar junction whose legs are unbeveled takes neither:
+
+- **Tier 2 never fires.** Its gate wants three things at once (§8.2.2.1): both of the
+  beveled edge's disk-neighbour edge-halves beveled themselves, *and* at least three
+  beveled edges at the junction. At a fan-like planar junction it is the first pair of
+  conjuncts that fails — those disk neighbours are unbeveled legs — so the gate is shut
+  and tier 1's `mid`, the junction vertex itself, stands. (The beveled-edge-count
+  conjunct is satisfied on the worked fan below, at `s = 4`; it is not what shuts the
+  gate, and an implementation that checks only it will wrongly enter tier 2 here.)
+- **Tier 3's residual check passes.** Tier 3 is *not* reachable only through a failed
+  tier 2: §8.2.2.1 runs its final `collinear(start, mid, end)` test **unconditionally** on
+  the re-derived triangle, so ruling tier 2 out settles nothing by itself. It passes here
+  for a separate, geometric reason — the chord `start–end` is the beveled edge's
+  cross-section and crosses that edge at the profile's on-edge foot, a nonzero distance
+  out from the junction vertex (that distance is `offset` on the right-angled fan worked
+  below; in general it varies with the angle to the flanking beveled edges, and only its
+  being nonzero matters here), so
+  the tier-1 `mid = v` sits that far clear of the chord and the re-derived triangle
+  plainly has area.
+
+An implementation that reaches the chord fallback *only* through the linear flag will
+therefore decline the replant here and leave the base grid standing — which is a
+divergence on every replanted vert, not an approximation.
+
+Write the fallback in the station frame and it is a single clamp. Let `a` be the unit
+pipe axis, `t` the in-junction-plane direction perpendicular to `a`, and `plane_normal`
+the junction plane's normal — spelled out, because in this section `n` already means
+`segments`. **Anchor the frame at the junction vertex `v`**: every coordinate below is a
+dot product of `p − v`, and the two clamp bounds are measured from `v` as well. Written as
+bare dot products the last two lines would be world-origin-relative and simply false for
+any junction that does not sit at the origin — a fan fixture centred on the origin hides
+that. In this frame the chord `start'–end'` lies in the junction plane and runs along `t`,
+its endpoints at the pipe edge's two offsets on either side of the axis (`∓offset` for a
+uniform offset) — but **which endpoint takes which sign is decided by the ring walk's
+direction**, so the bounds are not ordered a priori. The two bounds are spelled
+`start_t` and `end_t` rather than `s`/`e`, for the same reason `plane_normal` is spelled
+out: in this document `e` and `E` denote edges and `s` denotes a junction's beveled-edge
+count. With `d = p − v`, `start_t = (start' − v)·t` and `end_t = (end' − v)·t`:
+
+```text
+   d·a             ->  unchanged                        (the station plane moves WITH the vert)
+   d·t             ->  clamped into [min(start_t, end_t), max(start_t, end_t)]
+                                                        i.e. into [-offset, +offset]
+   d·plane_normal  ->  0                                (already zero at a planar junction)
+```
+
+The safest way to write it is not as a clamp at all but as the definition it came from:
+**the point of the closed segment `start'–end'` nearest to `p`**. That phrasing has no
+endpoint ordering to get wrong, whereas a `clamp(x, lo, hi)` handed `lo > hi` is undefined
+in most libraries and panics in Rust.
+
+Two consequences worth pinning. First, the branch reads **neither** the exponent `r`
+**nor** (f.2)'s `land_on_corner` distinction — those live only on the cell path — so at a
+planar junction the replant's **rule** is the same at every `profile` value. Its *answer*
+is not: the replant's input is the profile-dependent base grid, so the output moves with
+`profile` even though the branch taken never does. The useful form of the statement is
+therefore the contrapositive — any `profile`-dependence you see in the finished cap came
+in through the base grid, never through a `profile`-dependent choice inside the replant.
+Second, at a *circular* profile the clamp is the **identity**, because the whole
+cross-section stays inside the span. On the fan below, a chain across a transverse edge
+has both ends *on* the band edge at `|t| = offset` and bulges **inward** from its chord —
+its diagonal point, the one whose *cell* coordinates satisfy `u = v` (no relation to the
+junction vertex `v` of the station frame above), sits at
+`|t| = 2·offset·(1 − 1/√2) ≈ 0.117` — so the chain's entire
+`|t|` range is `[0.117, 0.2]` and no rim slot leaves the band. The domain's interior slots
+(`j ≥ 1, k ≥ 1`) lie inside the region those chains bound, so their transverse extent is
+bounded by the rim's and the rim estimate covers the entire replant domain. A check run at
+`profile = 0.5` therefore cannot distinguish "the fallback ran" from "the fallback was
+skipped", and is the wrong place to pin this.
+
+*Worked* — every figure below is read off the pin
+`bevel_edge_planar_pipe_square_in_replant_chord_clamp_flat_fan`
+(`bmesh-compat-tests/tests/op_bevel.rs`). Take a planar 12-spoke fan of unit radius
+(`Fixture::triangulated_fan(12)`), bevel the four spokes at `0°, 90°, 180°, 270°` at
+`offset = 0.2`, `vmesh_method == ADJ`, at **`profile = 0` (square-in)** and
+**`segments = 3`**. Both parameters are load-bearing and neither is recoverable from the
+digits — at `profile = 0.1` every number here is different. The ring walk names the
+`90°/270°` pair as the axis, so `a` is `y` and the clamped transverse coordinate is `x`.
+The boundvert ring is the square of side `0.4` centred on the junction, so the chord span
+is `[−0.2, +0.2]` in `t = x`. At a square-in (concave) exponent the profile degenerates
+onto the two cell edges through §8.2.2.1's `(0, 0)` corner `start + end − mid` — it bows
+**away** from its chord, not toward the junction — and since the rescue's tier-1 `mid` is
+the junction vertex itself, that corner is the junction vertex reflected through the
+chord's midpoint, at `t = ±2·offset = ±0.4` on the two chains crossing the *transverse*
+(`0°/180°`) edges. So the base grid leaves slots at `|t| > 0.2`, and the replant clamps
+them back to `|t| = 0.2` *exactly* while the along-axis coordinate survives to the last
+float. Writing each slot as `(along-axis, transverse)` — the transpose of the pin's own
+`(x, y)` printing, in its `1e-5` quanta — a slot the base fill places at
+`(−0.0667, −0.333)` (cell coordinate `u = 1/3` along one of those two edges) comes out of
+the replant at `(−0.0667, −0.200)`. That is the whole fingerprint of getting this wrong:
+one coordinate agreeing to the last quantum while the other sits outside `±offset`.
+
+**The clamp is gated by [(f.6.1)](#pipe-replant-window)'s window exactly as the cell path
+is.** The fallback is reached from *inside* the replant, so it inherits the replant's
+domain: it applies to the index-canonical `j ≥ 1` slots and to nothing else. Clamping the
+whole grid instead is an over-correction with a recognisable tell — the cap comes out
+*more* symmetric than the reference's. On the fan above, at valence 4 and `segments = 3`,
+exactly **four** slots leave the band: the two interior samples of each of the two
+transverse chains. Those four are a single orbit of the fixture's own symmetry (`x ↦ −x`
+exchanges the chains, `y ↦ −y` exchanges `k = 1` with `k = 2` within one), and the window
+at `segments = 3` is `{2}` — one slot per chain — so only **two** of them move, leaving
+the oracle's cap *not* 4-fold symmetric on a fixture that is. A global clamp moves all
+four and looks tidier. Note what is **not** happening: the two chains crossing the pipe
+edges are inside the window like everything else, and are not exempt from anything; their
+slots simply never leave the `±offset` band, so the clamp returns them unchanged for a
+purely geometric reason. [(f.6.1)](#pipe-replant-window) makes the same point from the
+other side — a wholly planar junction has no exempt chains at all.
 
 <a id="pipe-replant-curve"></a>
 
@@ -15735,7 +15875,11 @@ Three facts, in the order they close the question:
   other end — a collapsed profile does not use the cell map at all. An implementation
   may therefore test the flag up front and go straight to the chord, or test nothing and
   let step 4 catch it; the two agree by construction, and the flag test merely saves the
-  per-station collinearity check. What an implementation must **not** do is invent a
+  per-station collinearity check. **The implication runs one way only**, so the flag test
+  is an early-out and never a *substitute* for the check: an uncollapsed profile can still
+  project collinear, and at a planar junction it always does — see
+  [the planar case](#pipe-replant-planar), where a flag-only implementation declines every
+  replant it should have clamped. What an implementation must **not** do is invent a
   per-boundvert exponent, or read anything but the operation's `r` on a profile that did
   not collapse.
 
@@ -15820,7 +15964,11 @@ wrong replant.
    even n :  1 <= j <  n/2   ,  0 <= k <= n/2       plus the welded centre (0, n/2, n/2)
 ```
 
-— and over **nothing else**. In particular it is *not* "every vertex the cap fill
+— and over **nothing else**. The domain belongs to the replant, not to one of its
+branches: it gates the degenerate chord clamp of (f.6)'s
+[planar-junction case](#pipe-replant-planar) exactly as it gates the cell path, so a
+planar pipe's cap is asymmetric for the same reason a curved one's is. In particular it
+is *not* "every vertex the cap fill
 newly created", and the two are different sets, because of the net's own index
 aliasing — the [seam equivalence](#index-canonical) of §8.5.2, whose relevant clause
 here is
@@ -15854,7 +16002,9 @@ slots reached through the alias. That `3` is `chains · (⌈n/2⌉ − 1)` = `3 
 valence-3 junction, and the single window index it corresponds to is `k = 3` — precisely
 the `(i−1, 0, 3)` in the diagram. (At this count the replant is nevertheless invisible, by
 clause (B) below: the window is non-empty but the rim is raw. The straight tube's leading
-factor is `2`, not `3`, because one of its three chains is the exempt coplanar one.)
+factor is `2`, not `3`, because one of its three chains is exempt — on a *tube*, the chain
+crossing the collapsed-profile circumferential edge, which on a tube and only on a tube is
+the coplanar-flanked one; see the exemption's two conditions below.)
 
 > **This is not (c)'s half-chain mask restated, and it is not (c) with a sign error.**
 > Two different half-chain asymmetries now live in the same fill, both created by the
@@ -16019,12 +16169,25 @@ One further exemption narrows the visible set again, on this fixture and on any 
 tube. **Read it off the beveled edge, not off the sector** — those are different objects
 here, and the sector reading names the wrong chains:
 
-- A ring chain runs `B_{i−1} → B_i` and **crosses the beveled edge `g_i`** (§7.6.1). The
-  chain is exempt exactly when **that edge's** two incident faces are **coplanar**: its
-  cross-section is then a single *endpoint* of the profile curve, and the "curve" through
-  that endpoint is the straight chord parallel to the axis. A chord read-back can only
-  slide along that line, so the sample never leaves it and the replant is the identity
-  there at every `segments`. On a straight tube the coplanar-flanked beveled edges are the
+- A ring chain runs `B_{i−1} → B_i` and **crosses the beveled edge `g_i`** (§7.6.1).
+  Exemption takes **two** conditions, and the second is the one that is easy to drop:
+  1. **`g_i`'s own profile has collapsed** to the straight chord — §8.2.2.1's tier-3
+     collapse, the linear flag. On a straight tube that is exactly the edges with
+     **coplanar** incident faces, for a reason spelled out in the first blockquote
+     below — and *only* on a tube; coplanarity is the tube's *instance* of the collapse,
+     never the collapse's criterion.
+  2. **That collapsed chord lies parallel to the pipe axis, on the line through one of
+     the replanted profile's two control points.** Collapse alone only makes the chain
+     straight; where the chord *sits* is what makes the replant the identity on it.
+     [(f.6.2)](#pipe-corner-coincident-verts) names the placement exactly, and on a
+     straight tube it comes free with condition 1 — which is why the single criterion
+     reads as though it were sufficient. Off a tube, condition 1 is only necessary.
+
+  Given both, the chain sits at a single *endpoint* of the cross-section it is being
+  replanted onto, and the "curve" through that endpoint is the straight chord parallel to
+  the axis. A chord read-back can only slide along that line, so the sample never leaves
+  it and the replant is the identity there at every `segments`. On a straight tube the
+  coplanar-flanked beveled edges are the
   **circumferential** ones — both of their incident quads lie in the same side plane of
   the prism — so the chains crossing *those* are the exempt ones, and the chains crossing
   the two **axial** (pipe) edges are the ones that carry the divergence. The counts:
@@ -16033,6 +16196,38 @@ here, and the sector reading names the wrong chains:
   ladder. This exemption is *forced*, not incidental: §8.2.2.1's rescue tiers collapse
   such a chain's profile cell to the straight chord before any sampler runs, so no
   exponent and no valence can put curvature back into it.
+
+  > **Coplanar flanking faces are the tube's *instance* of the criterion, never the
+  > criterion itself — and reading them as the criterion inverts the answer at a planar
+  > junction.** Coplanar faces only get the [rescue](#degenerate-mid) as far as its
+  > *entry* condition: the control triple is collinear, so **tier 1** repoints `mid` to
+  > the junction vertex and the profile is a curve again. What collapses it on a straight
+  > tube is **tier 2** — the beveled edge's two disk-neighbour edge-halves are both
+  > beveled, and on a tube those two are the *pipe* edges, which are collinear, so tier
+  > 2's meet is between parallel offset lines and fails straight into tier 3. Take tier
+  > 2's gate away and the profile survives as a genuine curve through the junction
+  > vertex. A **wholly planar** junction is exactly that case: every beveled edge there
+  > is coplanar-flanked, yet wherever its disk neighbours are *unbeveled* tier 2 never
+  > fires, tier 1's `mid` stands, tier 3's own unconditional re-check passes (that `mid`
+  > is the junction vertex, which sits the profile's on-edge-foot distance clear of the
+  > chord, so the re-derived triangle has area), and the chain bows off its chord like any
+  > other. Such a junction has **no**
+  > exempt chains, and its replant is emphatically not the identity — it is [(f.6)'s chord
+  > clamp](#pipe-replant-planar), which bites hardest at exactly the concave exponents
+  > where the bow is largest.
+  >
+  > **One observation on the flat fan is easy to reconcile the wrong way, so settle it
+  > here.** At valence 4 and `segments = 3`, (f.6)'s worked case sees only **two** of the
+  > four out-of-band slots move, which *looks* like two of the four chains being exempt.
+  > It is not that. Four slots leave the `±offset` band — both interior samples of each of
+  > the **two chains crossing the transverse beveled edges**, which at that count sit at
+  > `|t| = 0.3333` against a band edge of `0.2` — and this window admits one per chain
+  > (`{2}` at `segments = 3`); `2` follows from the window alone, with no
+  > exemption in the account. The other two chains, the ones crossing the pipe edges, are
+  > in the window like everything else; their slots never leave the band in the first
+  > place, so the clamp returns them unchanged. "Inert because the clamp caught nothing"
+  > and "exempt because the profile collapsed" are different facts about different chains,
+  > and only the second is an exemption.
 
   > **"Identity" is exact-arithmetic identity, and that is where the conditioning band
   > lives.** An exempt chain lies on the axis-parallel line through one of the profile's
@@ -16561,8 +16756,9 @@ between `profile = 0.05` and `profile = 0.1` rather than tapering.
   round the ring (§8.2.2.1's `(0,1)` and `(1,0)` cell corners), and on this fixture they
   sit at the two **extreme transverse** positions of the cap. The **exempt
   circumferential chains**
-  of (f.6.1)'s last exemption — the chains crossing a coplanar-flanked beveled edge,
-  whose profile collapsed to a straight chord *parallel to the pipe axis* — lie
+  of (f.6.1)'s last exemption — the chains crossing a beveled edge whose profile has
+  collapsed to a straight chord *parallel to the pipe axis*, which on this tube (and only
+  on a tube) is the coplanar-flanked edge — lie
   **entirely** on those two lines, at every one of their samples. Their second-half
   samples `⌊n/2⌋+1 … n−1` are ordinary members of the replant domain (they are sample
   `0`/`n` of nothing), they belong to a **different sector** from the pipe boundvert
