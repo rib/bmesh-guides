@@ -108,7 +108,7 @@ mesh, and the parity comparison ignores them (§9).
 | `face_strength_mode` | enum | Tag the new / affected / all faces with a "face strength" customdata value (`NONE` / `NEW` / `AFFECTED` / `ALL`), used downstream by the weighted-normal modifier. | ⏸ (§8) |
 | `miter_outer` | enum | At a junction where beveled edges meet at a **reflex** (convex outer) angle, how to shape the corner: `SHARP` (the default V-join), `PATCH` (a small flat fill), or `ARC` (a rounded fill). Only engages at a junction with `s ≥ 3` beveled edges and a reflex sector. | 🔬 (§8.9.2) |
 | `miter_inner` | enum | The same choice at a **non-reflex** (inner) corner; here `PATCH` and `ARC` coincide (inner is always an arc start). | 🔬 (§8.9.3) |
-| `spread` | float | How far an inner `ARC` miter is spread away from the junction (outer miter ignores it). | 🔬 (§8.9.4) |
+| `spread` | float | How far an inner `ARC` miter is spread away from the junction (outer miter ignores it). Applied **unconditionally** — no clamp against `offset`, edge length or neighbouring boundvert. A large `spread`-to-`offset` ratio is nevertheless a distinct *regime*, because it swings the cross-section chords flanking any un-mitered neighbour into the §8.2.2.1 `2°` degenerate-`mid` band (§8.9.4.1). | 🚧 (§8.9.4, §8.9.4.1) — **no longer scaffold-only**: the `spread`-to-`offset` **ratio** axis is pinned by real passing cross-backend A/B arms (the `bevel_edge_inner_miter_arc_…_reflex_junction_two_material` family, including the `≈11.46` straddle and the ratio-held-`offset`-swept arm), so this row's own regime is measured. It stays 🚧 rather than ✅ only because `spread` is a miter parameter and the miters as a whole (`bmesh-parity/operators/bevel.md`, the miters row) still carry unpinned sub-cases. |
 | `vmesh_method` | enum | How the **vertex-mesh patch** at a multi-edge junction is filled: `ADJ` (the adjacency-grid fill, the default) or `CUTOFF` (a flat cut across the junction). **Two halves with different scopes — do not collapse them** ([breakdown](#miters-need-adj)). The *fill* choice is a `segments ≥ 2` matter: at one segment neither grid runs, so nothing about the grids is observable. But the *value* is read at **every** `segments`, `1` included, because `CUTOFF` **normalises both `miter_outer` and `miter_inner` to `SHARP` up front**, before any placement or fill decision (§8.3.0.3). So `vmesh_method = CUTOFF` suppresses the miters at one segment too — measured on the cube corner at `segments = 1`, `ADJ` gives 16/24/10 (mitered) and `CUTOFF` gives 13/21/10 (sharp). Reading this row as "only relevant for multi-segment edge bevel" is the mis-inference [§8.9.5's breakdown](#miters-need-adj) exists to kill. | fill ⏸ (§8); miter-normalisation gate documented (§8.3.0.3, §8.9.5) |
 
 The two per-element customdata weight layers (`bevel_weight_vert` per-vertex and
@@ -7334,6 +7334,25 @@ assertion.
 >   line, on its own authority. Stated as a *per-site* rule; **not oracle-pinned as
 >   an instance of the terminal rule** (§7.5.1 defines "first" by disk order, which
 >   this site has no notion of) and not separately measured here.
+> - **§8.2.2.1's degenerate-`mid` rescue, tier 2** (the meet of the two
+>   disk-neighbour beveled edges' offset lines) — the point on the **first** line,
+>   where "first" is the one anchored at the profile's own `start`, i.e. at the
+>   boundvert on `E`'s **disk-predecessor** side. Unlike §7.6.2's junction meet this
+>   site has **no face-drop stage at all**, so the first-line point is final rather
+>   than provisional, and the midpoint is never taken. ***Oracle-pinned***, and the
+>   pin is unusually sharp: on a mirror-symmetric junction the first and second feet
+>   sit `0.089` world units apart and only the first reproduces BMesh, so the
+>   designation is directly falsifiable (§8.2.2.1
+>   ["Tier 2's meet is start-anchored"](#tier2-start-anchored), §8.9.4.1). The
+>   measurement lives on the `single_face_reflex_junction` fixture (driven through its
+>   two-material decoration), via the passing cross-backend A/B arms
+>   `bevel_edge_inner_miter_arc_small_offset_reflex_junction_two_material` — which
+>   asserts the reference's own emitted vertex set is mirror-**asymmetric** *before*
+>   comparing backends, so a symmetric reading of the skew pair fails it — and, for
+>   the band placement that gets the cell here at all,
+>   `bevel_edge_inner_miter_arc_band_threshold_straddles_ratio_eleven_reflex_junction_two_material`,
+>   which brackets the `≈11.46` crossing from both sides. Like the §8.5.5.5 entry
+>   above, the foot this site places is **measured, not merely asserted**.
 > - **§7.6.2's junction meet, when the face-drop step *does* run** — the
 >   **midpoint**, but only as an explicitly *provisional* point that is then
 >   projected onto an in-sector face. It survives as the boundvert in exactly one
@@ -11937,14 +11956,47 @@ points — two of them already placed by [P], one derived:
     `E`-side result of a line/line nearest-point solve, not a midpoint
     projection — the two are equal only when `start–end` is perpendicular to `E`.)
   - **Degenerate `mid` — the two-tier rescue.** When `start`, `mid`, `end` come
-    out collinear (the triangle has no area, e.g. `start–end` already lies along
-    `E`), the closest-approach `mid` supplies no bulge. This does **not** mean
-    the chain collapses: collapse is the *last* resort, and two rescues are
-    tried first. See **"The degenerate-`mid` rescue"** below in this same
-    subsection — get this wrong and a whole class of sectors (every planar
-    corner, i.e. every zero-area `start`–`mid`–`end` triangle, which is the
-    common case and not an exotic one) emits straight chords where BMesh emits
-    a curved profile.
+    out **near**-collinear — the `start–mid–end` corner within `EPS_ANG = 2°` of
+    straight (or of folded-back), by the same angular ladder §7.6.2 uses; e.g.
+    `start–end` already running along `E` — the closest-approach `mid` supplies
+    no usable bulge. This does **not** mean the chain collapses: collapse is the
+    *last* resort, and two rescues are tried first. See **"The degenerate-`mid`
+    rescue"** below in this same subsection — get this wrong and a whole class of
+    sectors (every planar corner, i.e. every zero-area `start`–`mid`–`end`
+    triangle — plus every *near*-planar one inside the band below, which together
+    are the common case and not an exotic one) emits straight chords where BMesh
+    emits a curved profile.
+
+    > **The band is `2°`, and it is an *angle*, not an area.** The trigger is
+    > `angle(mid − start, mid − end)` within `2°` of `0°` or of `180°`, measured
+    > on the two **normalised** directions. It is emphatically *not* a
+    > "cross-product length below `ε`" test on the raw legs. The two differ in
+    > both directions and both errors are observable:
+    > - A raw-area floor is far **too tight** for a merely *near*-straight cell.
+    >   A cell `1.31°` from straight with legs of length `≈ 0.18` has
+    >   `|a_axis × b_axis| ≈ 7.7e-4` — three orders of magnitude above a `1e-6`
+    >   floor — so an area-gated implementation never rescues where BMesh does.
+    >   §8.9.4.1 is the worked instance: a large `spread`-to-`offset` **ratio**
+    >   drives an inner-miter junction's flanking cells into this band, and the
+    >   two readings then place a quarter to a third of the junction's verts
+    >   differently (`9` of `33` at `segments = 3`, `5` of `21` at
+    >   `segments = 2`).
+    > - A raw-area floor is also **scale-dependent**, so for a *small* cell it is
+    >   too loose: legs of length `1e-3` hit a `1e-6` floor at any angle at all.
+    > Normalise first, then test the angle.
+    >
+    > **Scope — this rule is about the *cell's* three degeneracy tests, not about
+    > every `ε` in the operator.** It governs the entry test above, tier 2's
+    > parallel bail and tier 3's residual re-check, and nothing else. Two nearby
+    > sites *are* legitimately cross-product-**magnitude** gates, at a coarser and
+    > separately-named tolerance, and must not be "corrected" into `2°` angle
+    > bands: the terminal snap's well-formedness precondition (§8.2.2.1, "The
+    > snap's three preconditions", test 2 — each of `n_cand`, `n_s`, `n_e` must
+    > have length above `ε` *before* normalising, which is what rules out a
+    > collinear `v_term`/`start`/`end`) and the weld override's plane-degeneracy
+    > guard (§8.3.0.3). Those two ask "can this frame be built at all"; the three
+    > here ask "is this cell too straight to bulge in", which is a different
+    > question with a different answer.
 
 **The cell's origin and axes.** With the three control points in hand, build the
 in-plane frame directly from them. Let
@@ -12020,13 +12072,24 @@ chord midpoint.
 <a id="degenerate-mid"></a>
 
 **The degenerate-`mid` rescue — two tiers, then collapse.** Everything above rests
-on the `start`–`mid`–`end` triangle having **area**. The cell's two axes are that
-triangle's legs (`a_axis = mid − start`, `b_axis = mid − end`) and its normal is
-their cross product. So if `mid` lands *on* the line through `start` and `end`, the
-two axes are parallel: the cell has no basis, `mid_plane_normal` is the zero vector,
-and there is nothing to sample a bulge in. That is the **collinear** case, and the
-closest-approach `mid` of §8.2.2 produces it routinely — it is a planar corner's
-normal state, not a pathology.
+on the `start`–`mid`–`end` triangle having **usable** area. The cell's two axes are
+that triangle's legs (`a_axis = mid − start`, `b_axis = mid − end`) and its normal is
+their cross product. So if `mid` lands on — *or merely near* — the line through
+`start` and `end`, the two axes are (near-)parallel: the cell has no dependable
+basis, `mid_plane_normal` is zero or numerically meaningless, and there is nothing
+to sample a bulge in. That is the **near-collinear** case, and the closest-approach
+`mid` of §8.2.2 produces it routinely — it is a planar corner's normal state, not a
+pathology.
+
+> **Where the boundary is.** "Near-collinear" is the `EPS_ANG = 2°` angular band
+> named in the `mid` bullet of "The three control points" above: the rescue fires iff
+> `angle(a_axis, b_axis)` is within `2°` of `0°` or of `180°`, on **normalised** legs.
+> `2°` is wide — a cell only `2.1°` from straight keeps its own `mid`, a cell `1.9°`
+> from straight is rescued — so the band is a *behavioural* boundary between two
+> visibly different constructions, not a round-off guard. Do not substitute an area
+> threshold for it, and do not tighten it: §8.9.4.1 exhibits a configuration whose
+> flanking cells sit at `1.31°` and whose two readings differ by `0.089` world units
+> at the control point.
 
 Recovering a frame therefore means one thing: find a **replacement bulge point off
 the `start`–`end` line**. Which point is not arbitrary. The cross-section is the
@@ -12071,11 +12134,34 @@ A straight chord is the *last* resort, reached only when a rescue is attempted a
 itself comes out degenerate. The order matters, and each tier has a different scope:
 
 ```rust
-// Reached only when start, mid, end are collinear. `E` is the beveled edge the
-// chain runs across; `v` is the original vertex. `prev_edge_in_disk` and
-// `next_edge_in_disk` are E's disk-PREDECESSOR and disk-SUCCESSOR edge-halves at
-// `v` — they belong to E, not to the sector, and they are NOT "legs": a leg is by
-// definition unbeveled (§7.6.1), and tier 2 fires only when these two ARE beveled.
+// Every angular predicate below is the SAME test at the SAME tolerance: two
+// directions are near-collinear (equivalently three points are near-collinear)
+// iff the angle between the normalised directions is within EPS_ANG = 2° of 0°
+// or of 180°. See the box above: within the cell's three degeneracy tests this
+// is an angle band, never a cross-product-length floor.
+//
+// Note both ends are accepted, 0° AND 180°. That is what makes every direction
+// fed to it SIGN-IMMATERIAL: an implementation may carry an edge direction as
+// the into-`v` or the out-of-`v` ray, and the predicate answers the same either
+// way. (The closest-approach foot on a LINE is likewise independent of the
+// direction's sign, so tier 2's meet does not depend on it either.)
+fn directions_near_collinear(dir_a, dir_b) -> bool {
+    let separation = angle_between(normalize(dir_a), normalize(dir_b));  // [0°, 180°]
+    separation < EPS_ANG || separation > 180° - EPS_ANG                  // EPS_ANG = 2°
+}
+fn control_points_near_collinear(start, apex, end) -> bool {
+    directions_near_collinear(apex - start, apex - end)
+}
+
+// Reached only when control_points_near_collinear(start, mid, end). `E` is the
+// beveled edge the chain runs across; `v` is the original vertex.
+// `prev_edge_in_disk` and `next_edge_in_disk` are E's disk-PREDECESSOR and
+// disk-SUCCESSOR edge-halves at `v`, in the disk-walk sense §7.6.2 fixes ("The
+// sense of the disk walk"). They belong to E, not to the sector, they are the
+// FULL disk's neighbours (absorbed unbeveled legs included, which is exactly
+// how the gate below comes to be shut), and they are NOT "legs": a leg is by
+// definition unbeveled (§7.6.1), and tier 2 fires only when these two ARE
+// beveled.
 fn rescue_degenerate_mid(E, v, start, end) -> Mid {
     // Tier 1 — UNCONDITIONAL. Any beveled-edge sector, any number of beveled
     // edges `s` at the vertex, any `segments`. The bulge control point is taken
@@ -12086,26 +12172,43 @@ fn rescue_degenerate_mid(E, v, start, end) -> Mid {
     // beveled AND the vertex has `s >= 3` beveled edges. Then the bulge is
     // instead the meet of the two neighbours' offset lines: the line from
     // `start` along the disk-predecessor's direction, and the line from `end`
-    // along the disk-successor's direction.
+    // along the disk-successor's direction. Each line is anchored at the
+    // boundvert its own edge helped place — `start` is the ring boundvert
+    // between the predecessor and `E`, `end` the one between `E` and the
+    // successor — so the pairing is forced, not a convention.
     if E.prev_edge_in_disk.is_beveled
         && E.next_edge_in_disk.is_beveled
         && v.beveled_edge_count >= 3
     {
-        let d_prev = direction_of(E.prev_edge_in_disk);
-        let d_next = direction_of(E.next_edge_in_disk);
-        if parallel(d_prev, d_next) {
+        let predecessor_dir = direction_of(E.prev_edge_in_disk);
+        let successor_dir   = direction_of(E.next_edge_in_disk);
+        if directions_near_collinear(predecessor_dir, successor_dir) {
             return Mid::Collapsed;              // tier 3
         }
-        match nearest_meet(line(start, d_prev), line(end, d_next)) {
-            Some(meet) => mid = meet,
-            None       => return Mid::Collapsed, // tier 3
-        }
+        // ORDER MATTERS. The two lines are generally SKEW, and the meet taken is
+        // the closest-approach point on the FIRST of them — the one anchored at
+        // the profile's own `start`. Not the second line's foot, and NOT the
+        // midpoint of the pair. See "Tier 2's meet is start-anchored" below.
+        //
+        // The solve has no reachable failure arm here, and the load-bearing form
+        // of that claim is a ONE-SIDED bound, not an equality: whatever parallel
+        // bail your own closest-approach routine carries, it must be NO WIDER
+        // than the 2° guard above. A line/line solve's natural bail is a
+        // denominator floor — orders of magnitude tighter than 2° — so the 2°
+        // guard DOMINATES it and the failure arm can never fire; drop it. Widen
+        // your solve's own bail past 2° and the guard stops dominating, and you
+        // reintroduce a path this pseudocode does not define. Skew is not a
+        // failure — it is the ordinary case at a non-planar junction, and it is
+        // precisely why the first/second designation is observable.
+        mid = closest_approach_on_first_line(line(start, predecessor_dir),
+                                             line(end,   successor_dir));
     }
 
     // Tier 3 — LAST RESORT. Even the re-derived triangle can be degenerate
-    // (`start`, `mid`, `end` still collinear, e.g. `v` itself lies on the
-    // start–end line). Only then does the profile become a straight chord.
-    if collinear(start, mid, end) { return Mid::Collapsed; }
+    // (`start`, `mid`, `end` still near-collinear — e.g. `v` itself within the
+    // band of the start–end line). Only then does the profile become a straight
+    // chord.
+    if control_points_near_collinear(start, mid, end) { return Mid::Collapsed; }
 
     Mid::At(mid)
 }
@@ -12113,7 +12216,7 @@ fn rescue_degenerate_mid(E, v, start, end) -> Mid {
 
 Three consequences an implementor must carry:
 
-- **Tier 1 is the general case, not an `s == 2` special case.** Every collinear
+- **Tier 1 is the general case, not an `s == 2` special case.** Every near-collinear
   beveled-edge sector gets a vertex-derived `mid` first, whatever `s` is. The
   cross-section it produces bulges through the original vertex and stays in the
   leg plane — a curve, in the plane the strip has to blend into, rather than a
@@ -12125,9 +12228,80 @@ Three consequences an implementor must carry:
 - **Collapse (`Mid::Collapsed`) means a straight chord**: `mid` becomes the plain
   midpoint of `start–end`, the profile is flagged **linear**, the interior is the
   even straight subdivision of `start–end`, and the cell map above is not used.
-  It is reached only from a *failed* tier-2 meet (parallel or non-intersecting
-  offset lines) or from a re-derived triangle that is *still* collinear — never
-  directly from the initial collinearity.
+  It is reached only from a *failed* tier-2 meet — and "failed" here means exactly
+  one thing, the two neighbour directions coming out near-collinear; **skew lines are
+  not a failure**, they are the ordinary case and the reason the first-line rule below
+  is observable — or from a re-derived triangle that is *still* near-collinear. Never
+  directly from the initial near-collinearity.
+- **Do not bolt a second degeneracy test onto the cell frame.** Once
+  `rescue_degenerate_mid` has returned `Mid::At(mid)`, tier 3's re-check has already
+  certified `start`, `mid`, `end` as **more than `2°` from collinear**, so the frame
+  construction below (`a_axis = mid − start`, `b_axis = mid − end`) is guaranteed
+  well-conditioned and any degeneracy guard an implementation adds *there* can never
+  fire. Adding one is not merely redundant: written one-sidedly (a `0°` test only, or
+  an area floor) it is a second, differently-shaped predicate on the same question,
+  and the two will disagree the moment either tolerance drifts.
+
+<a id="tier2-start-anchored"></a>
+
+**Tier 2's meet is start-anchored — and that makes the whole cell chiral.** The two
+lines tier 2 builds are lines in space, not coplanar rays: in general they do not
+cross, and a closest-approach solve returns *two* feet, one on each. The rule here is
+**take the point on the first line**, and the first line is the one anchored at the
+profile's own `start`, directed along `E`'s **disk-predecessor**. When the two lines
+happen to cross, both feet coincide and the designation is moot; when they are skew —
+the general case at a non-planar junction — the choice moves `mid` by the full skew
+separation, which is not a small number (§8.9.4.1 measures `0.089` world units at a
+junction whose bevel `offset` is `0.015`).
+
+> **Which "first-line rule" this is, and which it is not.** §7.5.1's terminal leg meet
+> takes the first line unconditionally, and *that* is the site this one matches; it is
+> also the one the per-site roll-up in §7.5.1 records as oracle-pinned. **§7.6.2's
+> junction meet is not the same shape** and should not be cited as precedent here: its
+> *primary* branch computes a provisional **midpoint** and then face-drops it, and only
+> the no-face-drop branch takes the first line. Tier 2 has **no face-drop analogue** —
+> there is no candidate face to project onto and no in-wedge test — so it always takes
+> the first foot, and the midpoint the §7.6.2 branch would produce is exactly the answer
+> that fails to reproduce the reference (see the box below). Read the per-site roll-up
+> in §7.5.1 ("Where the closest-points *midpoint* is genuinely the rule") rather than
+> generalising from any single neighbour.
+
+**Pin the ring's rotational sense before implementing this.** "The first line" is only
+well-defined once "predecessor" is, and the guide already fixes that globally: the disk
+walk runs in the sense §7.6.2's *"The sense of the disk walk"* note defines, and the
+boundvert ring `B_0, B_1, …` is enumerated in that same sense (§7.6.1 — `B_k` sits on
+`g_k`'s forward side; the underlying disk cycle itself is
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2's). Two derived facts
+follow, and both are needed verbatim:
+
+- **`start` is the ring boundvert on `E`'s disk-*predecessor* side** — the sector meet
+  between `E.prev_edge_in_disk` and `E` — and `end` is the one on its disk-successor
+  side. In the §8.2.2.1 indexing where the chain across `g_(k+1)` runs `start = B_k` →
+  `end = B_(k+1)`, that is just `B_k` being on `g_k`'s forward side.
+- **`prev_edge_in_disk` is taken in the *same* sense as the ring enumeration.** They are
+  one walk, not two independent conventions. Get them consistent-but-reversed and every
+  `mid` comes out as its mirror partner's — a defect that is invisible on any
+  mirror-symmetric fixture's *ring* and shows up only in the emitted vertices.
+
+The consequence is worth stating on its own, because it looks like a bug and is not:
+
+> **A mirror-symmetric junction does not produce a mirror-symmetric profile frame
+> once tier 2 fires on skew lines.** The boundvert ring is enumerated in one
+> rotational sense around the junction (the one pinned just above), and every profile
+> runs from *its own* boundvert (`start`) to the next one (`end`). A reflection reverses
+> that rotational sense, so it **swaps** which of a sector's two boundverts is `start`.
+> The two reflected profiles therefore build the *same* pair of skew lines but anchor on
+> **different members** of it, and pick the two different feet. Reflect one and you
+> get the other's *second* foot, not its `mid`.
+>
+> This is directly observable: on a mirror-symmetric fixture with a mirror-symmetric
+> beveled-edge set, the boundvert ring comes out exactly mirror-symmetric while the
+> emitted vertex set does **not** (§8.9.4.1 is the worked case: `9` of `33` verts at
+> `segments = 3`, `5` of `21` at `segments = 2`).
+> The temptation on seeing that is to "restore" symmetry by symmetrising the meet —
+> taking the midpoint of the two feet, or the second line's foot. Both are
+> mirror-symmetric by construction and **neither reproduces the reference**. The
+> asymmetry is the rule, not a defect in it.
 
 When a rescue *succeeds*, the frame is rebuilt from the new `mid` — `a_axis`,
 `b_axis`, `origin` and `mid_plane_normal` all recomputed by the formulas above —
@@ -14188,14 +14362,19 @@ defensively:
 
 **When the exception can actually fire.** It is *not* true that `s == 2` is where
 profiles collapse to chords — the degenerate-`mid` rescue is **not** gated on
-`s >= 3`. Re-reading §8.2.2.1: on collinear `start`/`mid`/`end` the bulge point is
-**first** re-derived from the **original vertex `v`** (tier 1, unconditional, every
-beveled-edge sector at every `s` and every `segments`), and only the *second* tier
-— the meet of the neighbouring beveled edges' offset lines — carries the
-`s >= 3` gate. So what a two-sector junction loses is **the offset-line tier, not
-the rescue**: a collinear profile here falls back to the vertex-derived `mid` and
-stays **curved**. It collapses to a chord only when even *that* triangle is
-degenerate (`v` itself on the `start–end` line).
+`s >= 3`. Re-reading §8.2.2.1: on **near**-collinear `start`/`mid`/`end` — the `2°`
+band, not exact collinearity — the bulge point is **first** re-derived from the
+**original vertex `v`** (tier 1, unconditional, every beveled-edge sector at every `s`
+and every `segments`), and only the *second* tier — the meet of the neighbouring
+beveled edges' offset lines — carries the `s >= 3` gate. So what a two-sector junction
+loses is **the offset-line tier, not the rescue**: a near-collinear profile here falls
+back to the vertex-derived `mid` and stays **curved**. It collapses to a chord only
+when even *that* triangle is degenerate — and under the `2°` rule that means **near**
+degenerate, not exactly degenerate: tier 3 fires whenever the apex angle
+`start–v–end` comes within `2°` of `0°` or of `180°`, so `v` merely lying *close to*
+the `start–end` line is enough. Do not implement this residual check as "`v` exactly on
+the line"; the two readings differ over a band wide enough to flip which sample the
+merge rule below takes.
 
 The exception is therefore a genuine defensive case rather than the common path —
 and note it is *linked to the gate above*: a chord-collapsed profile is exactly a
@@ -18468,15 +18647,23 @@ collapse. A planar junction whose legs are unbeveled takes neither:
   conjunct is satisfied on the worked fan below, at `s = 4`; it is not what shuts the
   gate, and an implementation that checks only it will wrongly enter tier 2 here.)
 - **Tier 3's residual check passes.** Tier 3 is *not* reachable only through a failed
-  tier 2: §8.2.2.1 runs its final `collinear(start, mid, end)` test **unconditionally** on
-  the re-derived triangle, so ruling tier 2 out settles nothing by itself. It passes here
-  for a separate, geometric reason — the chord `start–end` is the beveled edge's
-  cross-section and crosses that edge at the profile's on-edge foot, a nonzero distance
-  out from the junction vertex (that distance is `offset` on the right-angled fan worked
-  below; in general it varies with the angle to the flanking beveled edges, and only its
-  being nonzero matters here), so
-  the tier-1 `mid = v` sits that far clear of the chord and the re-derived triangle
-  plainly has area.
+  tier 2: §8.2.2.1 runs its final `control_points_near_collinear(start, mid, end)` test
+  **unconditionally** on the re-derived triangle, so ruling tier 2 out settles nothing
+  by itself. It passes here for a separate, geometric reason, and the reason must be
+  stated as an **angle** — the check is the `2°` band, and "the triangle plainly has
+  area" is not an argument it accepts (a clearance that looks generous can still sit
+  inside the band once the legs are long enough; see §8.2.2.1's
+  ["Where the boundary is"](#degenerate-mid) box and the `7.733e-4` cross product
+  §8.9.4.1 measures *inside* the band). With tier 1's `mid = v`, the apex angle the
+  check reads is `angle(v − start, v − end)` — the angle the beveled edge's two
+  flanking boundverts **subtend at the junction vertex**. On the worked fan (a planar
+  12-spoke fan with the `0°/90°/180°/270°` spokes beveled) the ring is the square of
+  side `2·offset` centred on `v`, so the two boundverts flanking any beveled edge sit
+  at right angles as seen from `v`: the apex reads `90°`, clear of both ends of the
+  band by `88°`. That margin is also **`offset`-independent** — at a planar junction
+  with a uniform offset every boundvert's displacement from `v` scales linearly with
+  `offset`, so the subtended angle does not move at all — which is what an area
+  argument cannot give you.
 
 An implementation that reaches the chord fallback *only* through the linear flag will
 therefore decline the replant here and leave the base grid standing — which is a
@@ -18973,10 +19160,15 @@ here, and the sector reading names the wrong chains:
   > 2's gate away and the profile survives as a genuine curve through the junction
   > vertex. A **wholly planar** junction is exactly that case: every beveled edge there
   > is coplanar-flanked, yet wherever its disk neighbours are *unbeveled* tier 2 never
-  > fires, tier 1's `mid` stands, tier 3's own unconditional re-check passes (that `mid`
-  > is the junction vertex, which sits the profile's on-edge-foot distance clear of the
-  > chord, so the re-derived triangle has area), and the chain bows off its chord like any
-  > other. Such a junction has **no**
+  > fires, tier 1's `mid` stands, tier 3's own unconditional re-check passes, and the
+  > chain bows off its chord like any other. State that last step as an **angle**, not
+  > as an area: with `mid = v` the re-check reads `angle(v − start, v − end)`, the angle
+  > the beveled edge's two flanking boundverts subtend at the junction vertex, which is
+  > a sector-geometry quantity of the same order as the junction's own corner angles and
+  > does not shrink with `offset` (both boundverts move off `v` linearly with it). "The
+  > triangle has area" is the argument §8.2.2.1's
+  > ["Where the boundary is"](#degenerate-mid) box rules out — the same clearance with
+  > longer legs is inside the band. Such a junction has **no**
   > exempt chains, and its replant is emphatically not the identity — it is [(f.6)'s chord
   > clamp](#pipe-replant-planar), which bites hardest at exactly the concave exponents
   > where the bow is largest.
@@ -24786,6 +24978,18 @@ respective beveled edges** by `spread`:
 - `B_3` moves `spread` along the direction of its last beveled edge, from the
   same stored midpoint.
 
+Neither slide is clamped or re-projected, at any `spread` (§8.9.4). What a large
+`spread`-to-`offset` **ratio** *does* change is which construction the
+**neighbouring** [S] cross-sections take: a sector left un-mitered keeps its boundvert
+at the junction meet point while these two move far out, and the chords spanning it
+can then fall inside §8.2.2.1's `2°` degenerate-`mid` band. §8.9.4.1 works that regime
+through — including why the trigger is the ratio and not `offset` — and it is the one
+place where a miter parameter changes **which construction** a *non*-mitered sector's
+profile takes. (A miter parameter moves neighbouring sectors' boundverts, and hence
+their profile frames, all over the junction; that is ordinary and not what this is
+about. What is confined to this one place is a miter parameter flipping a neighbour
+from the primary on-edge `mid` onto the rescue ladder.)
+
 The **stored** arc midpoint stays at the meet-point — but that stored value is a
 *control point*, **not** a point on the arc. It is the **outer corner of the
 square that circumscribes the circular arc**: the point where the two flanking
@@ -25298,6 +25502,288 @@ beveled edge. At `spread = 0` the two arc ends stay coincident with the
 meet-point and the arc collapses to a near-degenerate sliver, so a meaningful
 inner miter wants `spread > 0`. The outer miter ignores `spread` entirely; its
 spread is implied by the neighbour-plane repositioning of §8.9.2.
+
+**`spread` is unconditional — there is no clamp.** It is not limited against
+`offset`, against the beveled edge's length, against the neighbouring boundvert, nor
+re-projected when it over-runs. `spread = 20 × offset` slides the arc ends twenty
+times further along the edges than the bevel is wide, and that is exactly what
+happens: the ring simply becomes very elongated. Every downstream stage sees the
+elongated ring and nothing else is re-derived. §8.9.4.1 is why this is worth saying
+out loud — the *visible* consequence of a large `spread`-to-`offset` ratio arrives one
+stage later, and reading it as a missing clamp sends an implementor to the wrong
+place.
+
+###### 8.9.4.1 A large `spread`-to-`offset` ratio — how the miter reaches the §8.2.2.1 `2°` band
+
+A miter ring is elongated by `spread` **unevenly**: only the boundverts of *mitered*
+sectors are slid out. A boundvert belonging to a sector left `SHARP` — the reflex
+sector at a junction whose `miter_outer` is `SHARP`, most obviously — stays where
+§7.6.2 put it, at the sector's meet point, a distance of order `offset` from the
+junction vertex. Call that boundvert `R`. Its two **ring neighbours** are the two slid
+boundverts — the arc endpoints of the mitered sectors either side — each pushed
+`spread` out along the beveled edge it owns.
+
+The two [S] cross-section profiles that *span* `R` — the one running from `R` to its
+successor, and the one running from its predecessor to `R` — therefore have a
+`start–end` chord with one end pinned near the junction and the other far out along
+the beveled edge the chord crosses. As the ratio `spread / offset` grows, the §8.2.2.1
+cell's apex angle `angle(mid − start, mid − end)` closes on `180°`.
+
+**Why it closes, in closed form — and what is *not* the reason.** Both chord endpoints
+sit exactly `offset` off `E`'s line (that is what `offset` *means* for a boundvert on a
+beveled edge, §7.6.2), so write each endpoint as a **foot** on `E`'s line plus a
+**perpendicular offset vector** of length `offset`. Two consequences follow from the
+equal magnitudes alone:
+
+- **`mid` is the midpoint of the two feet.** This is exact, not an artefact of this
+  junction, and it holds whichever side of `E` each endpoint is on. Solving for the
+  closest-approach foot, the asymmetric term carries the factor
+  `(offset_perp_start · offset_perp_end) − |offset_perp_start|²`, which vanishes into
+  `−½·|offset_perp_end − offset_perp_start|²` precisely when the two magnitudes are
+  equal — and they are, because both boundverts sit on `E`'s **own** offset lines
+  (one in each of `E`'s two incident faces, §7.6.2), so both are `E`'s effective
+  offset away from `E`'s line, and sliding either one *along* `E` by `spread` does
+  not change that. The identity is therefore conditional on the equality, not on the
+  particular value: any construction that left the two endpoints at **unequal**
+  perpendicular distances would move `mid` off the feet's midpoint.
+- **The apex has a two-parameter closed form.** With `ρ` the **half foot-gap in units
+  of `offset`** and `φ` the angle between the two perpendicular offset vectors,
+
+  ```text
+     cos(apex)  =  (−ρ² + cos φ) / (ρ² + 1)
+  ```
+
+  which tends to `−1` — i.e. `apex → 180°` — as `ρ → ∞` for **every** fixed `φ`.
+
+So the mechanism that closes the apex is a **pinned perpendicular distance against an
+unbounded separation**: `ρ` alone drives `cos(apex)` to `−1`, because the endpoints stay
+`offset` off `E`'s line while sliding arbitrarily far *along* it. **It is not
+near-antipodality**, and a chord running
+*parallel* to `E` — both endpoints on the **same** side, `φ = 0` — closes on `180°` just
+as surely. Do not adopt "the chord runs beside the edge rather than crossing it, so no
+rescue can fire" as a screening heuristic; it is false.
+
+What near-antipodality buys is **rate**. Expanding the closed form for large `ρ`,
+
+```text
+     180° − apex  ≈  2·cos(φ/2) / ρ        (radians)
+```
+
+— so the shortfall from straight is proportional to `cos(φ/2)`, and the two regimes are
+a factor of `1/cos(φ/2)` apart. At this junction's `φ = 163.9°` that is `≈ 16.0°/ρ`
+(which reproduces the measured `1.31°` at the worked station's `ρ = 12.23`), against
+`≈ 114.6°/ρ` for a same-side chord — **roughly seven times** steeper. That is the whole
+significance of the near-antipodal arrangement: it is what makes a ratio of `≈11.5`
+enough to reach a `2°` band. A same-side arrangement would need something like seven
+times the ratio to get there, which is why the regime is worth naming as a regime at
+all rather than treated as unreachable.
+
+The picture, taking the worked profile `R → A1` of the block below (`start = R`,
+`end = A1`, `E` the beveled edge the chord crosses, `v` the junction vertex):
+
+```text
+   Read as a projection onto a plane containing `E`, both panels to the SAME scale
+   horizontally (2 columns per `offset`) and vertically (1 row per `offset`).
+
+     v  = the junction vertex.  `E`'s LINE runs out to the right from it; `E` itself
+          is the beveled edge the chord crosses.
+     M  = `mid`, the §8.2.2.1 CLOSEST-APPROACH foot on `E`'s line.  (The chord's own
+          crossing of that line is a DIFFERENT construction and merely near-coincident
+          here: in this projection it falls at `0.5100` along `R → A1` against the
+          `0.5000` of `M`'s partner point on the chord.  The two agree exactly only for
+          an exactly antipodal pair.  One mark serves for both at this drawing's
+          resolution; do not read the gloss as a definition.)
+     f  = the foot of `A1` on `E`'s line.  `A1` sits directly below it.
+
+   `R` and `A1` each lie exactly `offset` off `E`'s line, on (nearly) OPPOSITE sides
+   of it.  Because both are the same distance off — and ONLY because of that — `M`
+   lands at the MIDPOINT of their two feet, which here puts it between `v` and `f`.
+   `R`'s own foot falls just BEHIND `v`, by about `1.4 · offset`.
+
+   spread / offset = 1   --  apex 174.48deg, i.e. 5.52deg from straight.
+                             OUTSIDE the 2deg band: the on-edge `mid` stands.
+
+   R`--._
+      v==M====f=====>  E
+          `-._A1
+
+   spread / offset = 20  --  apex 178.69deg, i.e. 1.31deg from straight.
+                             INSIDE the band: the rescue fires, tier 2 supplies `mid`.
+
+   R`--...._________________
+      v=====================M=======================f=====>  E
+                             `--....________________A1
+
+   DO NOT MEASURE THE DRAWN APEX.  The projection FLATTENS the cell: with both
+   endpoints exactly `offset` off `E`'s line and `M` at the midpoint of their feet, an
+   exactly ANTIPODAL pair projects to an exactly STRAIGHT line (apex 180deg), so a
+   projection onto a plane containing `E` cannot show the apex at all.  The whole of
+   the labelled 5.52deg / 1.31deg lives in the 16.1deg by which this pair falls SHORT
+   of antipodal — out of the drawing plane.  What is drawn is therefore an ASCII
+   quantisation artifact and reads FLATTER than the label, not sharper: at the stated
+   common scale the drawn bends measure roughly 3.4deg and 0.2deg (taking a 2:1
+   character-cell aspect; roughly 1.9deg and 0.1deg if cells are read as squares).
+   The honest content of the pair is what it does show: `f` — and with it `M` —
+   sliding out with the ratio, while `R` and `A1` stay one row off the line.
+```
+
+Once that angle is within `EPS_ANG = 2°` of `180°`, the cell enters §8.2.2.1's
+[degenerate-`mid` rescue](#degenerate-mid). *At this particular junction* it then takes
+**tier 2** — because here both of `E`'s disk neighbours are themselves beveled and
+`s = 3` — and tier 2's meet is [start-anchored](#tier2-start-anchored). That, and
+nothing about `spread` itself, is where this junction's placement is decided.
+
+> **The tier is a property of the junction's disk, not of the band.** Entering the
+> band says only that a rescue fires; *which* tier fires is decided by
+> §8.2.2.1's gate on `E`'s two **full-disk** neighbours. The contrasting family is
+> §8.9.2.1's **multi-face reflex sector with absorbed unbeveled legs** (the
+> hexagonal / octagonal bipyramids): there the reflex sector spans several faces, so
+> `E`'s disk-predecessor *inside* that sector is an absorbed **unbeveled leg**, the
+> tier-2 gate is shut, **tier 1 stands and `mid = v`** — and since `v` sits on the
+> mirror plane, the chirality of this section never arises at all. An implementor who
+> reads the tier-2 path as following from the band will code it for a configuration
+> that takes tier 1.
+
+**The band, measured — and it is a *ratio*, not an `offset`.** The apex angle at this
+junction is a pure function of `spread / offset`, and that is a property of the
+construction rather than a numerical coincidence: writing every ring boundvert as
+`v + offset · (fixed direction) + spread · (fixed edge direction)` — which is exactly
+what §7.6.2's meet-point solve plus §8.9.4's unconditional slide produce — makes the
+whole configuration, `E`'s line included, a similarity transform of itself under
+`(offset, spread) → (k·offset, k·spread)`. Angles are similarity-invariant, so only
+the ratio survives. On a three-beveled-edge junction with one `SHARP` reflex sector
+and two `ARC`-mitered non-reflex sectors, the flanking cell's angle from straight
+(`180° − angle(mid − start, mid − end)`, using the §8.2.2.1 primary on-edge `mid`)
+reads:
+
+| `spread / offset` | 0.5 | 1 | 2 | 4 | 8 | **≈11.5** | 16 | 20 | 40 | 160 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| angle from straight | 6.00° | 5.52° | 4.75° | 3.69° | 2.54° | **2.00°** | **1.56°** | **1.31°** | **0.72°** | **0.20°** |
+
+Bold = inside the `2°` band, i.e. rescued. Two readings follow, and both correct
+things it is easy to assume:
+
+- **The `≈ 6.57°` saturation is the `spread → 0` limit, not a large-`offset` limit.**
+  As the ratio falls the angle rises to `≈ 6.57°` (measured at `spread = 1e-6`) and
+  stops — at *any* `offset`, because `offset` alone cannot move a similarity-invariant
+  angle. So the reflex-flanking cell of this junction is never more than `6.57°` from
+  straight to begin with, which is why a `2°` band is reachable here at all.
+- **The band is entered iff `spread / offset ≳ 11.5`** (the crossing measures `≈11.46`
+  on this junction — the threshold is a function of the junction's own sector angles,
+  not a constant). It is **not** an absolute-`offset` regime: a large
+  `offset` reaches the band as readily as a small one, given the ratio.
+  `offset = 0.1, spread = 2.0` is ratio `20` and reads `1.31°`, the same station as
+  `offset = 0.005, spread = 0.1`.
+
+The same sweep in the reproducer's own `(offset, spread)` coordinates, which is how the
+A/B arms below are parameterised — every cell is just its row/column ratio read off the
+table above:
+
+| `offset` \ `spread` | 0.05 | 0.1 | 0.2 | 0.3 | 0.5 | 0.8 |
+|---|---|---|---|---|---|---|
+| 0.005 | 2.20° | **1.31°** | **0.72°** | **0.50°** | **0.31°** | **0.20°** |
+| 0.015 | 3.99° | 2.84° | **1.79°** | **1.31°** | **0.85°** | **0.56°** |
+| 0.050 | 5.52° | 4.75° | 3.69° | 3.01° | 2.20° | **1.56°** |
+| 0.100 | 6.00° | 5.52° | 4.75° | 4.16° | 3.32° | 2.54° |
+
+Read it along the anti-diagonals and the ratio structure is plain: `(0.005, 0.1)` and
+`(0.015, 0.3)` are both ratio `20` and both read `1.31°`; `(0.05, 0.1)` and
+`(0.1, 0.2)` are both ratio `2` and both read `4.75°`. The band boundary is the *only*
+thing that changes across the table — every bold station places a quarter to a third of
+the junction's vertices differently from every non-bold one, and the switch is sharp:
+`2.20°` is outside, `1.79°` is inside.
+
+**Worked numbers.** Fixture
+[`Fixture::single_face_reflex_junction()`](../../bmesh-compat-tests/src/fixtures.rs) —
+junction vertex (its apex, index `0`) at `(0, 0, 1)` with three beveled edges running to
+`(−1, 1, 0)`, `(0, 1.4, 0)` and `(1, 1, 0)`; the wide quad on the far side is the reflex
+sector and is left `SHARP`. Parameters: `miter_outer = SHARP`, `miter_inner = ARC`,
+`offset = 0.015`, `spread = 0.3` (ratio `20`), `segments = 3`, `profile = 0.5`
+(`SUPERELLIPSE`), `vmesh_method = ADJ`, `material = −1`. The A/B arm is
+`bevel_edge_inner_miter_arc_small_offset_reflex_junction_two_material` in
+`bmesh-compat-tests/tests/op_bevel.rs` (it drives the two-material decoration
+`Fixture::single_face_reflex_junction_two_material()` of the same 5 V / 7 E / 4 F
+topology, so the geometry here is that fixture's); its contrast arm
+`bevel_edge_inner_miter_arc_small_offset_narrow_spread_reflex_junction_two_material`
+holds the `spread = 0.1` station (ratio `6.67`, `2.84°` — outside the band). Under these
+parameters the bevel emits **33 vertices**, of which **9** move when the rescue is read
+correctly; at `segments = 2` it is `5` of `21`. Everything below the parameter line is
+`segments`-independent — the ring, `mid` and the two feet are fixed before any chain is
+sampled — so the vertex *counts* are the only figures here that need the `segments`
+value. The ring (mirror-symmetric, and identical on any correct implementation) is
+
+```text
+   R  = ( 0.0000000, −0.0183712, 1.0183712)   sharp reflex sector's meet point
+   A1 = (−0.1878154,  0.2084076, 0.7974759)   arc start, slid 0.3 along the (−1,1,0) edge
+   A3 = (−0.0146103,  0.2793226, 0.7963095)   arc end,   slid 0.3 along the (0,1.4,0) edge
+   B1 = ( 0.0146103,  0.2793226, 0.7963095)   mirror of A3
+   B3 = ( 0.1878154,  0.2084076, 0.7974759)   mirror of A1
+```
+
+**Label convention, local to this subsection.** `A1`/`A3` and `B1`/`B3` name the four
+slid boundverts of the junction's *two* mitered sectors — the `A` pair on one side of
+the mirror plane, the `B` pair on the other. They are **not** §8.9.3's per-sector
+`B_1` / `B_3` (a single split sector's arc start and arc end), and **not** the
+guide-wide ring boundverts `B_k` of §7.6.1. Read the subscripts here as sector-local
+tags on a five-boundvert ring, nothing more.
+
+Take the profile `R → A1`, crossing the `(−1, 1, 0)` edge (so `start = R`, `end = A1`;
+`R` is the boundvert on that edge's disk-**predecessor** side, which is the
+`(1, 1, 0)` edge, and `A1` the one on its disk-successor side, the `(0, 1.4, 0)`
+edge). The §8.2.2.1 primary `mid` — the foot on the crossed edge's line of the closest
+approach to the `R–A1` line — is `(−0.0936675, 0.0936675, 0.9063325)`, giving an apex
+angle of `178.6921°`, i.e. **`1.3079°` from straight**: inside the band. (Its raw leg
+cross product is `7.733e-4`, which is why an area-gated test misses it entirely. Both
+legs measure `≈ 0.18406`; `mid` sits `0.16224` out along the edge from `v`, and `A1`'s
+own foot `0.34569` out, with `R`'s own foot at `−0.02121` — so `mid` is the midpoint of
+the two feet and lies between the junction and `A1`'s foot, exactly as the diagram
+above shows.) Tier 2 then builds
+
+```text
+   first  line: through start = R,  along the disk-PREDECESSOR edge's direction
+   second line: through end   = A1, along the disk-SUCCESSOR   edge's direction
+```
+
+and these are **skew**. Their two feet are
+
+```text
+   on the first line (the one taken):   (−0.1676101, −0.1859813, 1.1859814)
+   on the second line (not taken):      (−0.1878154, −0.2364944, 1.1152630)
+                                         separation 0.0892 — six times the offset
+```
+
+The mirror profile `B3 → R`, crossing the `(1, 1, 0)` edge, builds the **mirror image
+of the same pair of lines** — but its `start` is `B3`, so its first line is the mirror
+of *this* profile's **second** line. Its `mid` is `(0.1878154, −0.2364944, 1.1152630)`,
+which is **not** the mirror of `(−0.1676101, −0.1859813, 1.1859814)`. That single
+swap is the whole of the junction's mirror-asymmetry, and it propagates through the
+[V-ADJ] fill to move a quarter to a third of the emitted vertices off the mirror plane.
+
+**What this does *not* depend on.** The asymmetry needs a curved cross-section and a
+sharp neighbour, and nothing else:
+
+- `miter_inner = SHARP` on the same junction: no boundvert is slid, every cell keeps a
+  well-conditioned apex angle, output is mirror-symmetric. The miter, not the fixture,
+  is the lever.
+- An all-convex junction where **every** sector is mitered (a cube corner): both ends
+  of every cross-section chord are slid by the same `spread`, the chord stays roughly
+  perpendicular to its edge, no cell approaches the band at any ratio. It needs a
+  neighbour that *stays put* — a `SHARP` sector — to skew one chord.
+- **A reflex sector that absorbs unbeveled legs** (§8.9.2.1's multi-face family — the
+  hexagonal / octagonal bipyramids). The chord still swings into the band on the same
+  ratio, so the *rescue* fires exactly as here; what does not happen is **tier 2**,
+  because `E`'s disk-predecessor inside the reflex sector is an unbeveled leg and the
+  gate wants both full-disk neighbours beveled. Tier 1 stands, `mid = v`, and `v` is on
+  the mirror plane — no skew pair, no first/second choice, no chirality. The
+  single-face reflex sector of the worked fixture is what makes tier 2 reachable, and
+  it is a property of the junction's disk, not of `spread`.
+- `profile` at the straight-line exponent (§8.6.2): the cell map is not used at all
+  (the chain is the even straight subdivision), so `mid` is irrelevant and the output
+  is symmetric. Every curved `profile` value shows the asymmetry, growing with the
+  bulge.
+- `vmesh_method = CUTOFF`: both miters are normalised to `SHARP` **up front**, before
+  any placement or fill decision and at every `segments` (§8.3.0.3, re-stated at
+  §8.9.5), so the configuration cannot arise.
 
 ##### 8.9.5 The miter profile and how the fill spans it
 
@@ -26499,7 +26985,7 @@ with the cell frame built exactly as §8.2.2.1 states but with `mid = v`:
 ```
 
 This is precisely §8.2.2.1's **tier-1** rescue (`mid := v.position`) — but in vertex
-mode it is not a *rescue* triggered by a collinear closest-approach `mid`; it is the
+mode it is not a *rescue* triggered by a near-collinear closest-approach `mid`; it is the
 **primary and only** profile form. There is no tier-0 edge-foot `mid` to try first
 (no edge), and — unlike the edge-mode tier-1 rescue, which switches
 `projection_dir := mid_plane_normal` and drops samples orthogonally into the rescued
