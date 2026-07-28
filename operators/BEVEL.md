@@ -415,6 +415,9 @@ const SLIDE_CLAMP_GAP: f32 = 5.0e-5;
 /// degenerate branch below land on `v` instead of producing a non-finite
 /// coordinate. A squared length of `1e-35` is a length of about `3.2e-18`, so
 /// in practice this branch means "the two endpoints are the same f32 point".
+/// The *arithmetic* of that normalisation — a single reciprocal scaled into
+/// all three components, guarded by a strict `>` on the squared length — is
+/// stated once, in §7.6.2 under "The arithmetic, not just the floor".
 const DIRECTION_FLOOR_SQ: f32 = 1.0e-35;
 
 /// Place a vertex a distance `d` from `v`, along the edge that runs from `v`
@@ -428,18 +431,30 @@ fn slide_along_edge(v: Vec3, far: Vec3, mut d: f32) -> Vec3 {
     if d > edge_len {
         d = edge_len - SLIDE_CLAMP_GAP;   // land just SHORT of `far`
     }
-    v + (toward_far / edge_len) * d
+    // One reciprocal, scaled into all three components — NOT
+    // `toward_far / edge_len` per component. Same spelling as the shared
+    // normalisation, for the same reason.
+    let direction = toward_far * (1.0 / edge_len);
+    v + direction * d
 }
 ```
 
-The degenerate branch is **not** an embellishment. The reference reaches the
-same landing point by a different route — it normalises the direction *first*,
-gets a zero vector and a reported length of `0`, then clamps `d` to
+**Two shapes, one landing point.** The form printed above is the *early-return*
+variant: it tests the squared length itself, returns `v` outright, and then
+computes its own `edge_len`, so it never calls the shared normalisation at all.
+The reference takes the other route — it hands the raw `far - v` to the
+**shared, zero-returning normalisation** ([the floor](#shared-normalise), whose
+arithmetic is stated in §7.6.2 under [The arithmetic, not just the
+floor](#normalise-arithmetic)), which on a degenerate input yields a zero
+direction *and reports a length of `0`*; the caller then clamps `d` to
 `0 − SLIDE_CLAMP_GAP` and multiplies that negative distance by the zero
-direction, which yields `v` — but an implementation that writes the division
-literally, as above, must take the early return or it emits a non-finite
-coordinate at exactly that input. Either shape is fine; landing anywhere but
-`v` is not.
+direction, which yields `v`. That length report is the whole reason the
+reference needs no early return. An implementation that writes the division
+literally, as printed above, must take the early return or it emits a
+non-finite coordinate at exactly that input. Either shape is fine; landing
+anywhere but `v` is not — and either way the *above-floor* arithmetic is the
+same single-reciprocal scaling, which is separately observable (§7.6.2,
+[the arithmetic](#normalise-arithmetic)).
 
 Four properties of that guard are load-bearing, and each is separately
 observable:
@@ -7566,13 +7581,28 @@ unchanged**: there is no up-front decline branch and no special placement branch
 and the zero-length edge flows through the **same terminal leg-meet path** as any
 other edge. What must change is *inside* the **numeric primitives** that path calls.
 §7.5.1 builds an offset line entirely from the edge's direction, and the primitives
-that do so — the **direction-angle test**, the **unit perpendicular** (a normalized
-cross-product), and the **two-line meet solve** — are all written for a well-formed,
-**unit-length** direction. Handed a **zero** direction they normalize a zero vector,
-whose result is **undefined/NaN**, not a clean zero. So each of these primitives
-must carry a **degenerate guard**: recognize a zero-direction input and resolve it
-to the **endpoint base point**, rather than propagating the NaN. With that guard in
-place the collapse is exact:
+that do so — the **direction-angle test**, the **unit perpendicular** (a normalised
+cross product), and the **two-line meet solve** — are all written for a direction
+that actually *has* a direction. Handed a **zero** one, they behave as follows.
+
+The first two route through the document-wide, **zero-returning** normalisation
+([the floor](#shared-normalise); a zero-length input is far below
+`DIRECTION_FLOOR_SQ`), so what they get back is the **zero vector and a reported
+length of `0`** — defined, not NaN. The meet solve is different again: it consumes
+the flanking directions **raw**, never normalised ([the
+arithmetic](#two-line-solve-arithmetic)), so a zero-length edge hands it a
+genuinely zero direction, its two lines' cross product is exactly the zero vector,
+and the solve's **exact `== 0`** parallel test claims the pair before any quotient
+is formed. Nothing in that chain produces a non-finite value.
+
+So the failure mode to guard against is **not** a NaN; it is a **degenerate,
+zero-direction "line"** flowing on as if it were a line. What each of these
+primitives must do is recognise that input and resolve it to the **endpoint base
+point**: an offset line with no direction is a single point, and every reading of
+it must return that point. (The one spelling that *does* produce NaN here is an
+unguarded `u / u.length()` in place of the floored normalisation — which this
+document rules out everywhere, §7.6.2's [normalisation
+box](#normalise-arithmetic).) With that resolution in place the collapse is exact:
 
 - The load-bearing fact is that the beveled edge's offset line has **zero direction
   and a base at the endpoint**. A zero direction means it is not a line at all: it
@@ -7580,12 +7610,16 @@ place the collapse is exact:
   collapses the boundverts — the meet against a degenerate (point) line returns that
   point.
 - The **unit perpendicular** and the **direction-angle test** are precisely the
-  primitives that go undefined here: derived from the edge direction, they normalize
-  a zero vector and yield NaN. An implementer who wires the untouched §7.5.1
-  primitives to this edge gets **NaN, not the endpoint**. The degenerate guard is
-  what makes them return the endpoint instead — and since the offset line is already
-  pinned to the endpoint by the point above, there is no sideways offset to push and
-  no angle to measure.
+  primitives that go vacuous here: derived from the edge direction, they normalise a
+  zero vector and get the **zero vector** back, with a reported length of `0`. That
+  is a defined answer, not a NaN — but it is not a *usable* one: a zero perpendicular
+  pushes the base point nowhere and a zero direction has no angle to measure. An
+  implementer who wires the untouched §7.5.1 primitives to this edge therefore gets a
+  zero-direction line propagated into the meet, not the endpoint; and one who spells
+  the normalisation as an unguarded division gets **NaN**. Resolving the degenerate
+  input to the endpoint is what makes both readings land there — and since the offset
+  line is already pinned to the endpoint by the point above, there is no sideways
+  offset to push and no angle to measure.
 
 When one of the two inputs to the meet-point solve is that degenerate point, there
 is no genuine two-line intersection to compute. The solve falls back to the
@@ -7662,9 +7696,10 @@ guard and route the edge through the **same** §7.5.1 leg-meet orchestration as 
 other edge (no decline branch, no special placement branch), but give the numeric
 primitives it calls — the direction-angle test, the unit perpendicular, and the
 two-line meet solve — a **zero-direction → endpoint degenerate guard**: each must
-resolve a zero-direction input to the endpoint base point rather than normalizing a
-zero vector into NaN, so that the zero-length edge's offset line collapses to the
-single endpoint point and its boundverts mint exactly there.
+resolve a zero-direction input to the endpoint base point rather than letting a
+defined-but-vacuous zero direction propagate on as if it were a line, so that the
+zero-length edge's offset line collapses to the single endpoint point and its
+boundverts mint exactly there.
 
 ### 7.6 The single-segment multi-edge junction
 
@@ -8479,6 +8514,8 @@ isolated-edge case (§7.3) picks the single point where its strip vert slides.
 The boundvert is where the two adjacent strips' inner lines cross, so the two
 strips meet flush there instead of each ending in its own corner.
 
+<a id="disk-walk-sense"></a>
+
 ##### The sense of the disk walk — fix it before reading any sign below
 
 Everything below is stated **relative to a direction of travel around `v`'s
@@ -8517,11 +8554,17 @@ normal.
   direction.) An implementation that "validates" its ring by confirming the sector
   normals point outward has validated nothing.
 - **What actually depends on the walk is the two flanking edges' *roles* — which
-  of the pair is the sector's forward flank and which its backward flank — and
+  of the pair is the sector's *first* flank and which its *second* — and
   hence which lateral direction counts as "into the sector".** The perpendicular
-  that offsets each line is built as a cross product of the (invariant) sector
-  normal with the edge direction, and its *sign* is chosen by the edge's role: the
-  backward flank is pushed one way, the forward flank the other. Swap the roles
+  that offsets each line is the cross product of the **edge direction with the
+  (invariant) sector normal, in that order** — `direction × sector_normal`, one
+  uniform order for both flanks — where the first flank's direction is taken
+  *into* `v` and the second's *out* of `v`
+  ([the direction convention](#direction-convention)). Its *sign* therefore comes
+  entirely from the role, not from the normal. (An implementation that stores both
+  directions as outward rays reaches the same two vectors by splitting the cross
+  order per role instead; the two spellings are bit-identical — see
+  [the solve's arithmetic](#two-line-solve-arithmetic).) Swap the roles
   (which is exactly what a reversed ring does — it enumerates the same angular
   sectors, but with each sector's two flanks exchanged) and **both** perpendiculars
   negate. Both offset lines are then reflected through `v`, and the meet comes out
@@ -8550,15 +8593,27 @@ cross weld (§8.3.0.3).
 
 ##### Building the two offset lines
 
-For each of the two flanking edges, build an offset line as a point-plus-direction:
+For each of the two flanking edges, build an offset line from a **base point** and
+a **direction**:
 
 - The **direction** is the edge's own direction at `v` (the strip runs parallel
-  to the edge).
+  to the edge), taken **raw** — full length, not normalised — and bound by role:
+  *into* `v` for the first flanking edge, *out of* `v` for the second
+  ([the direction convention](#direction-convention)).
 - The **base point** is `v` pushed sideways by the relevant offset, perpendicular
-  to the edge and **into the sector's face**. The sideways direction is the
-  cross product of the edge direction with a *sector normal* (so it lies in the
-  face plane and is perpendicular to the edge); the offset distance is `g_k`'s
-  right offset for the first line and `g_(k+1)`'s left offset for the second.
+  to the edge and **into the sector's face**. The sideways direction is
+  `normalise(direction × sector_normal)` — the cross product of the edge
+  direction with a *sector normal*, in that order (so it lies in the face plane
+  and is perpendicular to the edge); the offset distance is `g_k`'s right offset
+  for the first line and `g_(k+1)`'s left offset for the second.
+
+**Carry the line as two points, not as that pair.** The base point is the first;
+the second is the base point **plus the raw direction**, and the solve re-derives
+each direction as the difference of its line's two points. That round trip is not
+the identity in `f32`, and carrying point-plus-direction instead is separately
+observable at the quantum scale — see
+[The arithmetic of the two-line solve](#two-line-solve-arithmetic), which states
+the carriage, the classification and the crossing formula together.
 
 The **sector normal** used to build each perpendicular depends on how the two
 beveled edges are separated. Classify each in-between unbeveled edge first: it is
@@ -8575,7 +8630,12 @@ cases**:
    normal. The shared face enters only to **fix the sign**: flip the edge-span
    cross product if it points against the face's normal (fall back to the junction
    vertex normal `n_v` when there is no incident face). Build both perpendiculars
-   from that edge-span normal, offset both lines, and intersect them.
+   from that edge-span normal, offset both lines, and intersect them. The exact
+   spelling — which flank vectors, normalised or not, and what the sign reference
+   does and does not contribute — is
+   [The edge-span normal, spelled out](#edge-span-normal-arithmetic) below, and it
+   is load-bearing at the bit level even on a sector where this rule and the face
+   normal agree geometrically.
 
    The distinction is invisible for a **planar** sector — there the two flanking
    edges lie in the face, so their cross product *is* the face normal (up to
@@ -8626,7 +8686,9 @@ cases**:
    whole sector still lies in one plane, so it is handled **exactly like case 1**:
    the single sector normal is again the **edge-span cross product** of the two
    flanking beveled edges, sign-fixed by the first flanking face's normal (not the
-   face normal used directly). Build both offset lines from it and intersect them.
+   face normal used directly — see
+   [The edge-span normal, spelled out](#edge-span-normal-arithmetic)). Build both
+   offset lines from it and intersect them.
    The only difference from case 1 is that this sector *does* contain unbeveled
    legs (they are absorbed onto the sector's boundvert per §7.6.1); the placement
    math is identical.
@@ -8644,12 +8706,267 @@ cases**:
 
 In all three cases the placement reduces to **intersecting two lines in 3-D**.
 
+<a id="edge-span-normal-arithmetic"></a>
+
+##### The edge-span normal, spelled out (cases 1 and 2)
+
+Cases 1 and 2 both answer *"which normal?"* with the **edge span**, and that answer
+is under-determined until four further things are said. Each of them is separately
+observable, at a rate of the same order as the four axes
+[the solve's arithmetic](#two-line-solve-arithmetic) names —
+[the measurement](#edge-span-normal-measurement) below puts them all on a common
+footing. Two properties set this one apart from those four, and both are why it
+survived a careful mirroring of them:
+
+- It is **upstream** of all four, and that is the argument. It decides where the two
+  offset lines' *base points* sit, not how the lines are carried or solved — so an
+  implementation can mirror the carriage and the solve exactly and still land the
+  boundvert in the wrong place, with nothing in the four-axis table to warn it.
+- What makes it easy to miss is **plane tilt, not direction angle**. At an ordinary
+  direction angle all five axes fire at comparable rates —
+  [the measurement](#edge-span-normal-measurement) puts the spread inside a factor
+  of two and a half — so no sweep over *angles* singles this one out. What does
+  single it out is the sector plane's **orientation**: on an axis-aligned plane the
+  face-normal substitution all but vanishes (`0.1%`) while the direction and
+  normalisation axes keep firing (`1.3%` and `0.5%`). A fixture family built in one
+  coordinate plane is therefore blind to this axis and fully sighted on the others —
+  which is the trap [when the substitution is
+  invisible](#edge-span-normal-invisible) below spells out.
+
+**(a) There is exactly one flank pair in the whole construction, and it is the raw
+one.** The same two vectors serve every step: the direction-angle dispatch that
+chooses between this branch and the shallow-angle exception, the span cross product
+below, the two perpendicular cross products, and the offset lines' second points.
+They are the flanking edges at their **full length** — first flank taken *into* `v`,
+second taken *out* of `v` ([the direction convention](#direction-convention)) — and
+they are **never unitised**, not even for the span, whose value is a *direction* and
+whose length is discarded a line later. Normalising them "because only the direction
+matters" is a distinct computation; §7.6.2 already says so for the offset lines
+themselves ([the direction axis](#two-line-solve-mirroring)), and the same holds one
+step earlier here.
+
+A caution about *this* sub-spelling specifically, because it is the one an
+implementor reaches for first and it is the least likely to be the culprit. It asks
+the same raw-versus-unit question the direction axis asks, so a boundvert that is one
+ulp out invites the guess "the span's flanks must be unit". On [the worked fixture
+family](#edge-span-normal-worked-station) below, that guess accounts for **8** of the
+`80` stations — against **50** for the trap below and **37** for (c) — and at [the
+worked station](#edge-span-normal-worked-station) itself the unit-flank spelling
+agrees with the stated form **bit for bit**, so it cannot be what moved anything
+there. Rule out the trap and (c) before this one. (On a [random tilted
+sweep](#edge-span-normal-measurement) all three fire at much the same rate, so the
+ordering is a property of a given fixture family, not of the spellings.)
+
+**(b) The order of the span cross product is immaterial — with one exception, below.**
+`first × second` and
+`second × first` are **exact** negations of each other in binary floating point: each
+component is a difference of two products, swapping the order swaps which product is
+subtracted from which, the two products themselves are bit-identical (multiplication
+is commutative), and negating a difference of two finite values is exact. The sign-fix
+in (d) then undoes the flip identically. So the two orders produce **the same bits**,
+and an implementation may pick either. (The one residue is the sign of a zero component
+when the two products tie exactly; it survives the normalisation and the following
+cross product without changing any non-zero result.) This is worth stating because it
+is the one degree of freedom here that genuinely *is* free, and mistaking it for a
+load-bearing choice sends an implementor hunting in the wrong place.
+
+**The exception, and it is not theoretical.** That antisymmetry argument holds only
+while the sign-fix dot product is **non-zero**. The sign-fix is a `< 0` test, so at an
+*exactly zero* dot product the test fails for **both** orders — neither is flipped —
+and the two spellings hand the offset lines **opposite** sector normals. That is not a
+last-bit difference: both perpendiculars negate with it, so both base points reflect
+through `v`, and the meet lands at the point reflection of the right answer — the same
+`2 × offset` failure the [disk-walk subsection](#disk-walk-sense) exists to prevent,
+arrived at from a different direction. The zero is reachable, because this document's
+own convention makes it so: a **zero-area** sector face contributes the **zero vector**
+as its normal ([the shared normalisation](#shared-normalise) returns zero below its
+floor), and a zero reference dots to exactly zero against anything. When a sector can
+present a degenerate face, the cross order stops being free and has to be fixed by
+convention; this document's pin spells it `dir_second × dir_first`, with the first
+flank taken *into* `v` and the second *out* of it.
+
+**(c) The span is normalised before it becomes the sector normal — and that is not
+cosmetic.** The cross product is scaled to unit length, by the shared
+reciprocal-scaling `normalise` ([the arithmetic box](#normalise-arithmetic)), and
+*then* handed to the two perpendicular cross products. Feeding the raw cross product
+straight in instead looks harmless — the perpendicular is normalised anyway, so the
+span's magnitude cannot survive — but it is not: `cross(direction, k · span)` and
+`k · cross(direction, span)` differ in their last bits, so the perpendicular's
+direction differs, and the boundvert moves. Measured alone
+([the sweep](#edge-span-normal-measurement) below) this costs a canonical quantum on
+**1.8%** of randomly-oriented planar sectors at an ordinary direction angle.
+
+**(d) The sign reference contributes a sign and nothing else.** The face's normal
+enters only through the *sign* of its dot product with the span; whichever way that
+test goes, the answer is the unit span or its exact negation. So the reference
+normal's own last bits **never reach the boundvert**, and an implementation is free
+to choose its *summation* however it likes — Newell over the whole polygon, a
+three-point normal, an area-weighted sum — **provided it points the right way**, and
+provided the dot product is not exactly zero (point (b)'s exception).
+
+What is **not** on that list is the **sense** the face is walked in. Reversing the
+walk negates the reference, which flips the branch the `< 0` test takes, which
+negates the sector normal, which point-reflects the boundvert through `v` — the
+`2 × offset` failure again, not a rounding one. On a **consistently-wound** mesh the
+question does not arise: every candidate walk agrees on the outward sense, and the
+freedom above is real. On a **mis-wound flank** (§7.8) they do not agree, and *which*
+sense the junction's sign reference is read in is a question this document does not
+yet answer — do not assume either answer from this point. (`n_v` is the substitute
+when the sector has no face at all, on the same sign-only footing.)
+
+**The trap this section exists to close: a planar sector does not license the face's
+own normal.** Case 1's paragraph above rejects the face normal on *geometric*
+grounds — a non-planar sector face's normal tilts off the edge-span plane and drags
+the meet with it. On a **planar** sector that argument evaporates: the two flanking
+edges lie in the face, so the unit span and the unit face normal are the same
+direction, and substituting one for the other looks like a free simplification. It is
+not. They are the same direction and **different `f32` vectors**, typically one ulp
+apart in one component, and the offset-line solve turns that into a moved boundvert:
+
+```text
+   unit edge span            face's own unit normal
+   ───────────────           ──────────────────────
+   built from the two        built from every vertex of the face,
+   flanking edges only       through a different summation
+        │                            │
+        └──────── same direction ────┘
+                 different last bits
+                          │
+              different in-face perpendicular
+                          │
+                 boundvert moves by ~1 ulp
+```
+
+There is **no coplanarity test between the span and the face normal** anywhere in this
+branch. (The three-case dispatch above *is* defined by a coplanarity test — the
+flanking faces' normals parallel within tolerance — and that one is legitimate and
+load-bearing. It asks a different question of different vectors: whether the sector
+has one plane, not which of two co-directional vectors to hand the perpendiculars.)
+Gating on "the span is parallel to the face normal, so take the face normal" reverses
+the rule on precisely the sectors where it is hardest to notice — every flat one. The
+*only* face-normal substitution in cases 1 and 2 is the **shallow direction-angle
+exception** stated in case 1 (`θ_dir < SMALL_ANG = 10°`, and only when the sector has a
+face): a test on the two flanks' **angle**, not on their span's alignment with
+anything. The two predicates are unrelated, and one is not a stand-in for the other.
+
+<a id="edge-span-normal-invisible"></a>
+
+One structural note about *when* the substitution is invisible: if the sector plane is
+**axis-aligned**, both spellings reduce to a signed unit axis and agree to the bit
+almost always. A fixture family built in `z = 0` therefore cannot see this axis at all
+— which is exactly why the shallow-sector station family used by
+[the solve's arithmetic](#two-line-solve-arithmetic) (planar in `z = 0`, normal `+z`)
+leaves it unpinned. **Any pin for this rule needs a tilted sector plane.** This is the
+axis's real signature: it is not that a shallow direction angle fails to surface it
+(nothing about the *angle* distinguishes it — see
+[the measurement](#edge-span-normal-measurement)), it is that an axis-aligned *plane*
+suppresses it while leaving the other four axes firing.
+
+<a id="edge-span-normal-measurement"></a>
+
+**Measured — and the band is load-bearing.** A sweep of this axis has to be taken at
+a direction angle of **at least `SMALL_ANG = 10°`**. Below it, case 1's shallow-angle
+exception above **substitutes the face's normal by rule** whenever the sector has a
+face, so a sweep inside `[2°, 10°)` is not contrasting against the reference at all —
+it is pricing the reference's own behaviour as a wrong spelling. (This is easy to get
+wrong precisely because `[2°, 10°)` is the interesting band for *the solve's*
+conditioning, and it is the band [the four-axis table](#two-line-solve-mirroring)
+uses.)
+
+Taken instead at **ordinary** direction angles, clear of both ill-conditioned ends —
+`θ_dir ∈ [20°, 160°)`, four hundred thousand planar case-1 sectors on **randomly
+oriented** planes, flanking lengths in `[0.5, 4]`, the two offsets drawn independently
+in `[0.05, 1.5]`, canonical `1e-5` grid quantised in `f32`, each change made
+**alone**:
+
+```text
+   spelling substituted for the unit edge span      moves   worst
+   ──────────────────────────────────────────────────────────────
+   the sector face's own unit normal                 1.7%   1 quantum
+   the span left un-normalised                       1.8%   1 quantum
+   unit flanks in the span cross product             1.4%   1 quantum
+   ──────────────────────────────────────────────────────────────
+   the face-normal substitution, on an
+   AXIS-ALIGNED sector plane                         0.1%
+```
+
+Two of [the four-axis table](#two-line-solve-mirroring)'s axes re-measured on *this*
+sweep, as a common footing: the **direction** axis moves `2.9%` and the
+**normalisation** axis `1.2%`. So at an ordinary direction angle all five spellings
+sit inside a factor of two and a half of one another, and this axis is neither the
+loudest nor the quietest — **the angle does not distinguish it**. What distinguishes
+it is the last row: hold the sweep at the same ordinary angles and make the sector
+plane **axis-aligned**, and the face-normal substitution collapses to `0.1%` while the
+direction and normalisation axes only fall to `1.3%` and `0.5%`. That, and its being
+upstream of all four, is the whole case for stating it separately.
+
+**Both ends of the angle range re-heat everything, and neither end belongs to this
+axis.** Just above the exception's boundary — `θ_dir ∈ [10°, 15°)`, where the two
+flanks nearly run straight through `v` — the three rows above read `6.1% / 5.4% /
+4.9%` and reach two quanta, with the direction axis at `8.6%`. At the opposite,
+near-anti-parallel end — `θ_dir ∈ [170°, 178°)`, a *spike* sector whose flanks nearly
+double back on each other — they read `33% / 28% / 32%` and reach **tens** of quanta,
+with the direction axis at `57%`. Both ends are conditioning, not spelling: quote the
+ordinary band unless the geometry under discussion actually sits near one of them.
+
+<a id="edge-span-normal-worked-station"></a>
+
+**Worked station (oracle-pinned).** On
+[`Fixture::single_face_reflex_junction()`](../../bmesh-compat-tests/src/fixtures.rs)
+the apex `v = (0, 0, 1)` carries three beveled spokes and two convex, planar,
+**tilted** sectors. Take the `+x` one: its first flank runs to `(0, 1.4, 0)` and its
+second to `(1, 1, 0)`, its face is the triangle they close with `v`, and its direction
+angle is `143.6°` — nowhere near the `10°` exception, nowhere near the `2°` band, an
+entirely ordinary sector. Bevel all three spokes at `offset = 0.2`, `segments = 1`,
+no miters. The boundvert BMesh places is
+
+```text
+   (0.19480430, 0.46936694, 0.60907954)      // x = 0x3E477AC7
+```
+
+and the stated spelling reproduces all three components exactly. Substituting the
+face's own unit normal raises `x` by one ulp, to `0x3E477AC8`; leaving the span
+un-normalised lands on that same wrong value. **Unitising the flanks before the span
+cross product does not move it at all here** — it reproduces the reference bit for
+bit, which is the concrete form of the caution in (a). On the mirror `−x` sector the
+face-normal substitution moves **`y`** by one ulp instead (`0x3EF050DB` →
+`0x3EF050DC`) — the component it lands in follows the sector's orientation, not the
+rule.
+
+Two things that station teaches. First, **at this station the divergence is
+sub-quantum where it is born**: both spellings quantise to the same `19480`, so a
+canonical comparison at `segments = 1` sees nothing *here*. That is the common case
+but it is not the rule — [the sweep above](#edge-span-normal-measurement) moves the
+boundvert's own canonical bucket on `1.7%` of ordinary stations — so a canonical
+`segments = 1` comparison is a **weak** detector of this axis rather than a blind one.
+On the roughly `98%` of stations where it is blind, as it is here, the divergence
+becomes canonical only downstream, where the multi-segment `[V-ADJ]` grid and the
+inner miter (§8.9.3) amplify it — which is why the rule has to be pinned at the bit
+level at its source rather than waited for at the far end. Second, one ulp at the boundvert is **enough**: on this
+fixture at `segments = 3` with an inner `ARC` miter it reaches a profile vertex whose
+`x ≈ 0.0799349` sits `0.005` of a quantum below a rounding tie, and the shifted
+spelling pushes it across.
+
+The pin is
+[`bevel_edge_junction_planar_case1_sector_normal_is_the_normalised_edge_span_oracle`](../../bmesh-compat-tests/tests/op_bevel.rs),
+which evaluates this block's construction in `f32` from the fixture's own coordinates
+at both sectors over forty offsets and requires the result to be the boundvert BMesh
+placed **bit-for-bit** — not on the canonical grid, which as noted cannot see it — with
+all three contrast spellings' answers **absent** wherever they differ, and a floor on
+how many stations discriminate each so none can go quietly vacuous.
+
 ##### Intersecting the two offset lines
 
 Compute the closest-approach of the two offset lines. There are three outcomes,
-each with a defined result:
+each with a defined result. (*What* each outcome yields is below; *how* it is
+computed — which is separately observable at the quantum scale on a shallow
+sector — is [The arithmetic of the two-line solve](#two-line-solve-arithmetic)
+immediately after.)
 
-- **Crossing (the lines meet).** The intersection point is the meet point. With
+- **Crossing (the lines meet).** The intersection point is the meet point — and
+  it is computed as a parameter along the **first** line, so it lies exactly on
+  that line rather than midway between two near-coincident answers
+  ([arithmetic](#two-line-solve-arithmetic)). With
   equal offset `t` on both sides and **opening (wedge) angle** `θ` between the two
   edges *as rays out of `v`* — the supplement of the direction angle used to
   dispatch the branches, see the convention note under "Parallel and anti-parallel
@@ -8665,22 +8982,29 @@ each with a defined result:
   offsets — the meet is still the unique crossing of the two lines, just no
   longer on the bisector.
 
-- **Collinear (the lines coincide).** The two offset lines lie on top of each
-  other (e.g. the two edges are nearly parallel and offset onto the same line).
-  There is no isolated crossing; pick a defined point on the line — the **base
+- **Parallel or collinear (the exact-zero branch).** The two offset lines have
+  **exactly** parallel directions, so there is no isolated crossing to compute.
+  The named case is the coincident one — the two lines lying on top of each other
+  (e.g. the two edges are nearly parallel and offset onto the same line) — but the
+  branch is selected by an exact `== 0` test on the two directions' *cross
+  product*, which says nothing about the base points, so it fires just as readily
+  for two **parallel but distinct** offset lines that never meet at all. Both
+  geometries get the same answer, and the answer is defined for both: pick the
+  **base
   point of the first offset line**, which is `v` pushed *sideways* by the first
   offset (`v + first_perp · first_off`), where `first_perp` is the first edge's
   own in-sector perpendicular. So the answer is a **perpendicular-offset point,
   one first-side offset out from `v` square to the first edge** — it is **not** a
   point slid along the *common edge* line. Read "pick a point on the line" with
-  care. The coincident offset line runs **parallel** to the two (near-collinear)
+  care. The first offset line runs **parallel** to the two (near-collinear)
   edges, displaced sideways by the offset; what is picked off it is its **base
   point**, the foot of that sideways displacement at `v`. Picking any *other*
   point of the same line would slide along the edge direction, which is bullet
   2's answer, not this one. (This is a rare degenerate recovery reached only when
   the two special cases below have not already fired under a slightly different
   epsilon — they are tested on an angle with a `2°` tolerance, this one on the
-  line-line solve's own collinearity test. When the geometry is two beveled edges
+  line-line solve's own exactly-parallel test
+  ([arithmetic](#two-line-solve-arithmetic)). When the geometry is two beveled edges
   running straight *through* `v`, the **parallel** branch below fires first and
   produces this same perpendicular-offset point, so the two paths agree — see the
   trap note under the convention below for why that geometry is the *parallel*,
@@ -8710,6 +9034,365 @@ each with a defined result:
   Getting this split wrong is invisible on every sector where the two lines happen
   to be coplanar (they then have a single crossing and all readings agree), and
   shows up only on a genuinely skew pair.
+
+<a id="two-line-solve-arithmetic"></a>
+
+##### The arithmetic of the two-line solve — the association is observable
+
+The three outcomes above say *what* is computed. This block says *how*, because on
+a shallow sector the two-line solve is ill-conditioned enough that algebraically
+identical spellings land the boundvert on different sides of the canonical grid's
+rounding boundary. That is not a hypothetical: at a direction angle just outside
+the `EPS_ANG = 2°` band the meet can sit within a *tenth* of a quantum of a tie,
+and the choice of association decides the rounding. The rest of §7.6.2 is a rule;
+this is arithmetic, and it has to be mirrored as arithmetic.
+
+**How each line is carried.** Not as a point plus a direction — as **two points**,
+as "Building the two offset lines" above now states.
+The first point is the offset line's base point (`v` pushed sideways per that same
+subsection); the second is that base point **plus the flanking
+edge's raw, full-length direction vector**. The solve then re-derives each line's
+direction as the difference of its two points. Three consequences:
+
+- The directions are the **raw** edge vectors, not unit ones. §7.6.2 already says
+  this for the ladder's direction *sum* (where it changes the answer outright);
+  here it changes only the rounding, but it changes it.
+- The **first** line's direction is the flanking edge taken *into* `v`, the
+  **second**'s is taken *out* of `v` — the same convention that dispatches the
+  ladder ([the direction convention](#direction-convention)). Both perpendiculars
+  are then a single uniform `normalise(direction × sector_normal)`, exactly as
+  "Building the two offset lines" above states it, with no role-dependent cross
+  order anywhere.
+
+  **New here, and not derivable from anything above:** the *role-split* spelling —
+  `sector_normal × direction` for the forward flank and `direction × sector_normal`
+  for the backward one, both taken on the **outward** rays — is the **same
+  computation, bit for bit**, because negating a vector and crossing are both
+  exact sign operations, so the two sign flips cancel identically rather than
+  approximately. So for the **base points** an implementation that stores
+  its directions outward may keep them that way and flip the cross order instead
+  (what it may **not** do is flip the direction without flipping the cross order —
+  that reflects the base point through `v`, a `2 × offset` error, not a rounding
+  one). The **second points**, though, are a different matter: they must be
+  stepped along the *into-`v`* direction for the first line and the *out-of-`v`*
+  direction for the second, because that step is a rounded addition and stepping
+  the other way rounds differently. Reversing either side costs one quantum at
+  about one shallow station in a thousand — the same order as skipping the round
+  trip entirely, and for the same reason.
+- The round trip is **not** the identity: the second point is a rounded sum, and
+  subtracting the base point back off it does not in general reproduce the raw
+  direction bit-for-bit. Skipping the round trip — carrying point-plus-direction
+  and never forming the second point — is a one-quantum divergence at about one
+  station in a thousand across shallow sectors. It is the smallest effect this
+  block names, and the least intuitive.
+
+**The quantities the whole solve is phrased in.** Three, and no others. This
+document's names for them, used consistently for the rest of the block:
+
+| name | what it is |
+|---|---|
+| `dir_first`, `dir_second` | each line's direction, **re-derived** as the difference of its own two carried points (not the raw vector that built the second point) |
+| `between_bases` | the vector from the **first** line's base point to the second's |
+| `direction_cross` | `dir_first × dir_second`, left **un-normalised** and never rescaled |
+| `coplanarity` | the scalar triple product `dot(between_bases, direction_cross)` |
+
+`direction_cross` is a single cross product, computed once and reused by the
+classification, the crossing formula and the skew projection alike; `coplanarity`
+is a signed volume, not a distance — its units are (length × length × length).
+
+**The classification is a decision rule on those two quantities.** Not a
+three-way case analysis of the geometry, but two tests evaluated in a fixed
+order, because the second is only meaningful once the first has failed:
+
+1. **Exactly parallel** — `dot(direction_cross, direction_cross) == 0.0`, an
+   **exact** comparison against zero with no epsilon of any kind. This is the
+   "Parallel or collinear" outcome above, and it is a *precondition* of everything
+   below: `direction_cross` is the axis the skew projection uses and the
+   denominator of the crossing quotient, so nothing else can be evaluated until it
+   is known non-zero.
+2. Otherwise, **crossing** when `|coplanarity| <= EPS_COPLANAR`, and **skew**
+   when it is not. The constant is
+
+   ```text
+      EPS_COPLANAR  =  1.0e-6      // ABSOLUTE, on the raw triple product
+   ```
+
+   — the only tolerance in the entire solve, and the only one the rest of §7.6.2
+   does not already own.
+
+Both tests deserve a sentence:
+
+- The parallel bail's **exactness** is the point. Substituting a small epsilon
+  (`1e-7`, say) widens the degenerate branch and diverts nearly-but-not-quite-
+  parallel offset lines away from the crossing solve that should have handled
+  them — which is a far larger error than the rounding this block is about,
+  because the parallel recovery answers with the first line's *base point* rather
+  than with any crossing. §7.6.2's own `2°` ladder is what keeps genuinely
+  degenerate pairs from reaching here; the solve's own guard is only the
+  exact-zero one.
+- `EPS_COPLANAR` is **absolute**, and applied to the **un-normalised** triple
+  product, so what it admits varies with the geometry. Writing `θ_dir` for the
+  angle between the two directions (the same quantity the ladder dispatches on,
+  [the convention](#direction-convention)) and *gap* for the perpendicular
+  distance between the two lines,
+
+  ```text
+     |coplanarity|  =  |dir_first| · |dir_second| · sin(θ_dir) · gap
+  ```
+
+  so the *gap* a fixed `EPS_COPLANAR` waves through as "crossing" scales as
+  `1 / (|dir_first| · |dir_second| · sin θ_dir)`. Both length factors matter, but
+  on the sectors this block is about the `sin θ_dir` factor dominates: a sector
+  just outside the `2°` band has `sin θ_dir ≈ 0.04`, so it admits a gap some
+  **twenty-five times** larger than a right-angled sector with the same flanking
+  lengths would. That is deliberate — near-parallel lines that miss by a little
+  *should* be treated as meeting — but it means the test is on the raw quantity,
+  not on a distance and not on an angle. Do not "improve" it into a normalised gap
+  test: a normalised test on a pair of unit-length lines is a different predicate,
+  and it flips the branch on sectors whose flanking edges are long or whose
+  direction angle is shallow.
+
+**The crossing answer is a parameter along the FIRST line.** One scalar, then one
+scaled step from the first line's base point:
+
+```text
+                 dot( between_bases × dir_second,  direction_cross )
+   along   =    ────────────────────────────────────────────────────
+                    dot( direction_cross, direction_cross )
+
+   meet    =    base_first  +  dir_first · along
+```
+
+Note what does *not* appear: `base_second` enters only through `between_bases`,
+`dir_second` only through the two cross products, and the second line's own
+parameter is never formed at all. Three things follow that an implementation
+routinely gets wrong:
+
+- **The meet lies exactly on the first line.** Not on the second, and not
+  between them. It is the same slot the skew outcome fills with "the
+  closest-approach point on the first line" — the crossing case is not a
+  different answer, it is the same answer computed where the two lines happen to
+  meet.
+- **It is not a midpoint.** Solving for a closest-approach point on *each* line
+  and averaging the two is algebraically the same thing for coplanar lines, and it
+  is a different computation: the two "closest" points differ in their last bits,
+  and the average of them is not the point on the first line.
+- **It is not a `2 × 2` solve either.** Forming the Gram matrix
+  (`dot(dir_first, dir_first)`, `dot(dir_first, dir_second)`,
+  `dot(dir_second, dir_second)`) and its right-hand side, solving for both line
+  parameters and taking the first, is a third spelling and a third answer. The
+  cross-product form above puts the cancellation somewhere else, and on a
+  near-parallel pair that placement is what decides the last bit. (Both spellings'
+  measured cost is in the table below.)
+
+**The skew answer, for completeness.** Nothing new is solved. The pair is made
+coplanar and the crossing formula above is then applied **unchanged**:
+
+- The second line stands off the first, along `direction_cross`, by the
+  **common-perpendicular gap vector**
+
+  ```text
+     gap  =  direction_cross · ( coplanarity / dot(direction_cross, direction_cross) )
+  ```
+
+  — an ordinary vector projection of `between_bases` onto `direction_cross`, whose
+  numerator is `coplanarity`, the very scalar the classification just tested. (In
+  practice it is formed from the *reversed* difference, `base_first − base_second`,
+  which is that scalar's **exact** negation — so it costs a sign, not a
+  recomputation.) No distance is recomputed and no square root is taken: the gap is
+  only ever used as a vector. This is the **only** quantity from the classification
+  that survives into the skew arm — see below.
+- Translating the *whole* second line by `−gap` lands it in the first line's plane.
+  The crossing rule above, applied to (first line, translated second line), then
+  yields a point on the **first** line — the closest-approach point the "Skew"
+  bullet above calls for.
+
+  **What does and does not carry across the translation.** A translation preserves
+  a line's direction *algebraically*, and it is tempting to conclude that
+  `direction_cross` and the quotient's denominator are untouched and may be reused
+  from the classification. They may not, and the reason is this block's own
+  **carriage rule**: the translated second line is carried as its **two translated
+  points**, and the crossing formula re-derives its direction as *their* difference.
+  Both points are rounded sums, so that difference does not in general reproduce the
+  pre-translation direction bit-for-bit — which means `dir_second`, `direction_cross`
+  and `dot(direction_cross, direction_cross)` are all **recomputed after the
+  translation**, and are **not** the values the classification tested. So is
+  `between_bases`, which now runs to the translated base point. The only quantity
+  that survives the translation exactly is `dir_first` — its two points did not move,
+  so re-deriving it reproduces the same bits — and `coplanarity` itself, which the
+  gap formula consumes *before* the translation and which is available exactly (the
+  reversed difference `base_first − base_second` is the exact negation of
+  `between_bases`, so the scalar formed from it is the exact negation of the one just
+  tested; no distance is recomputed and no square root is taken).
+
+  Caching and reusing the classification's cross product is therefore a real
+  divergence, not a bookkeeping detail. Over two hundred thousand random skew pairs
+  (directions isotropic with lengths in `[0.5, 4]`, base offsets in `[0.05, 1.5]`,
+  gaps in `[−0.5, 0.5]`) the cached reading and the recomputed one land in different
+  canonical `1e-5` buckets on about **1%** of pairs; on a family whose two directions
+  are deliberately kept within `[2°, 20°)` of each other the rate rises to **6.3%**.
+  And unlike every other effect this block names, it is **not capped at one
+  quantum**: an ill-conditioned pair amplifies the re-derived denominator's last bits
+  into hundreds of quanta. This is the one place in the solve where "the algebra says
+  it is the same, so reuse it" is measurably wrong.
+- The closest-approach point on the **second** line is that same point displaced
+  by `+gap`. So the two answers are separated by exactly the gap vector, and the
+  provisional midpoint the face-drop consumes (see the "Skew" bullet above) is the
+  first-line point plus **half** the gap.
+
+<a id="two-line-solve-mirroring"></a>
+
+**What has to be mirrored, and what each omission costs.** There are **five axes**
+on which a spelling can diverge, and this document names them once here and uses
+those names everywhere else:
+
+- the **direction axis** — raw flanking directions, not unit ones;
+- the **carriage axis** — each line carried as two points, not as
+  point-plus-direction;
+- the **normalisation axis** — a single reciprocal scaled into three components
+  in the shared `normalise`, not three divisions ([the arithmetic
+  box](#normalise-arithmetic));
+- the **solve axis** — the cross-product form above, not a Gram `2 × 2` system.
+  This axis has **two** distinct ways to go wrong (the Gram system read at the
+  first line's parameter, or averaged over both lines' closest points), so the
+  table has five rows.
+- the **sector-normal axis** — the *unit edge span* the two perpendiculars are
+  built about, not the sector face's own normal and not the raw (un-normalised)
+  cross product. This axis is **upstream** of the four above — it decides the offset
+  lines' *base points* rather than how they are carried or solved, so mirroring all
+  four of the others exactly still leaves the boundvert misplaced if this one is
+  wrong. What hides it is not the direction angle (at an ordinary angle all five fire
+  at comparable rates) but the sector plane's **orientation**: an axis-aligned plane
+  suppresses this one and leaves the other four firing. That is why it is stated and
+  measured separately, in
+  [The edge-span normal, spelled out](#edge-span-normal-arithmetic) — the station
+  family the table below uses is planar in `z = 0`, which makes this axis invisible
+  by construction. Do not read its absence from the table as an absence of effect;
+  read [its own measurement](#edge-span-normal-measurement) and [its worked
+  station](#edge-span-normal-worked-station) instead.
+
+The first four were measured **alone** — every other choice held at the value stated
+above — on a sweep of planar case-1 sectors (one flank swept across `[2°, 10°)` of
+direction angle against a fixed second flank, random flanking lengths in
+`[0.5, 4]` and offsets in `[0.05, 1.5]`, four thousand stations):
+
+```text
+   axis             single change from the form above         moves   worst
+   ─────────────────────────────────────────────────────────────────────────
+   direction        unit directions instead of raw             4.7%   1 quantum
+   solve            Gram 2x2 solve, point on the first line    4.2%   1 quantum
+   solve            Gram 2x2 solve, midpoint of the two        3.9%   1 quantum
+   normalisation    per-component division in `normalise`      2.5%   1 quantum
+   carriage         point+direction instead of two points      0.1%   1 quantum
+   ─────────────────────────────────────────────────────────────────────────
+   all four wrong   (solve axis taken at its MIDPOINT variant) 5.7%   1 quantum
+```
+
+The combined row takes the solve axis at its **midpoint** variant, which is the
+one the fixture-level pin below also contrasts against. Substituting the
+point-on-first variant there is a *different* combination and is not what the
+`5.7%` counts; it was not measured.
+
+(Stations counted on the canonical `1e-5` grid, which quantises in `f32` — see
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md), "Tolerance is a grid, not a
+metric". Quantising the same values in `f64` instead moves a handful of stations
+across the boundary, which is its own reason to be careful when reproducing these
+figures.)
+
+Mirroring **all** of them is **bit-identical** to the reference — zero divergent
+stations over six thousand random planar sectors spanning `[2°, 90°)` of direction
+angle. Mirroring some but not all is **not monotone**: the errors partially cancel,
+so a half-migration can measure *worse* on a given fixture than doing nothing.
+Treat the list as one change. (That figure, and the whole table, hold the
+**sector-normal axis** at its stated form, since the family is planar in `z = 0`
+where the axis's spellings coincide. On a *tilted* sector plane a
+mirror-all-but-the-sector-normal implementation is **not** bit-identical — with one
+carve-out: at `θ_dir < SMALL_ANG = 10°` with a face present, case 1's shallow-angle
+exception *does* prescribe the face's own normal, so on that slice of the band the
+substitution is the rule and the two agree by construction. The divergence is a
+statement about **`θ_dir ≥ 10°`**. The non-monotonicity above is exactly why that
+combination can look like a regression: the last four axes migrating correctly
+*removes* the cancellation that was hiding a wrong sector normal.)
+
+Two boundaries on how much this matters. **Above**: every divergence in the table
+is exactly **one quantum** (`1e-5`) once the sector is outside the `2°` band, at
+every offset and every flanking length probed; there is no configuration in which a
+wrong association produces a *visibly* wrong boundvert. It is a strict-comparison
+concern, not a geometric one. **Below**: inside the band the same sweep reaches
+**three** quanta — but nothing inside the band reaches this solve, because the
+ladder claims it first, so that figure describes the solve's conditioning, not the
+operator's behaviour.
+
+**Accuracy is not the argument, and must not be used as one.** It is tempting to
+justify the reference's association by evaluating the meet in double precision and
+observing that the reference rounds "correctly". It does not, systematically:
+across 594 stations on [the worked fixture family
+below](#two-line-solve-worked-station) where the reference and the
+**all-four-wrong** spelling disagree, the reference matches the exact-arithmetic
+rounding on **286** and the other on **308**. Neither is the more
+accurate computation; they are simply *different* computations, and only one of
+them is the reference's. Reverse-engineering the association from "which side of
+the tie looks right" will therefore point the wrong way about half the time —
+derive it from the arithmetic, as stated above, and pin it against the oracle.
+
+(Those three figures count the **all-four-wrong** contrast. The pin below quotes a
+near-identical split — `591 / 282 / 309` — over the same fixture family against the
+**Gram-midpoint** contrast alone, i.e. the solve axis moved by itself. Two
+different contrasts, two different station sets, the same conclusion; when
+reproducing either, name which contrast is being counted.)
+
+<a id="two-line-solve-worked-station"></a>
+
+**Worked station (oracle-pinned).** On
+[`Fixture::reflex_corner_face_fan(0.08)`](../../bmesh-compat-tests/src/fixtures.rs)
+the reflex sector's direction angle is `atan(0.08/2) = 2.29061°` — just outside the
+band, so the planar case-1 solve is what runs — and its flanking edges are `C` at
+length `√4.0064` (bearing `−2.29061°`, taken *into* `v`) and `A` at length `2`
+(bearing `180°`, taken *out* of `v`). The sector is planar with normal `+z`, so
+both offset lines lie in `z = 0` and their exact crossing is
+
+```text
+   x  =  offset · ( drop/flank_len − 2(1 − 2/flank_len)/drop ),     y = offset
+
+   with   drop      =  0.08                     // the fixture's flank_drop
+          flank_len =  √(4 + drop²)  =  √4.0064 // the C spoke's length
+```
+
+(That reduces exactly to `offset · tan(θ_dir/2)`, as the crossing identity
+requires; carrying it in the un-reduced form is the point, since that is the form
+whose cancellation the `f32` solve actually suffers.)
+
+At `offset = 0.75` that is `x = 0.014994005`, i.e. **`1499.4005` quanta**. State
+all of those digits: the rounding boundary is at **`1499.5`**, so the margin that
+decides this station is **`0.0995` of a quantum** — a tenth, not the six-tenths
+that separate it from `1500`. That margin is the entire reason the station is
+worth writing down. The `(flank_len − 2)/drop` cancellation runs about
+`1250 : 1`, which turns an `f32` last place at magnitude `4` into roughly a
+**fifth** of a quantum in the meet — the same order as the margin itself, so the
+spellings this block measures genuinely land on either side of the tie. (A margin
+of six-tenths of a quantum would be four times the whole perturbation and could
+not be crossed by any of them; the figure has to be the small one for the station
+to say anything.) The stated arithmetic lands on `1499` and so does the reference;
+the midpoint spelling lands on `1500`.
+
+Two further stations on the same fixture part the **direction** axis rather than
+the solve axis — `flank_drop = 0.077` at `offset = 0.35` (`673` against `674`),
+and `0.317` at `0.60` (`4725` against `4726`) — where normalising the flanking
+directions before building the offset lines moves the meet by the same single
+quantum, with the solve untouched.
+
+The pin is
+[`bevel_edge_junction_planar_case1_solve_arithmetic_mirrors_the_oracle_last_bit_oracle`](../../bmesh-compat-tests/tests/op_bevel.rs),
+which evaluates this block's arithmetic in `f32` from the fixture's own coordinates
+at eighteen stations and requires the result to be the boundvert BMesh placed, with
+**all five** contrast spellings' answers **absent** wherever they differ. It carries
+a floor on how many stations discriminate **each of the four axes named above** —
+including the two rarest, the **normalisation** and **carriage** axes, whose
+contrasts fire on well under one station in a thousand of this fixture family and
+so needed stations picked for them specifically — so no axis can go quietly
+vacuous. Its
+cross-backend companion, `bevel_edge_junction_planar_case1_just_outside_the_band_loses_a_quantum_reflex_corner_face_fan`,
+is `#[ignore]`d for exactly the divergence this block explains.
 
 ##### The face-drop step (non-planar sectors only)
 
@@ -8931,7 +9614,12 @@ builds an offset line at all**, and neither runs any of the machinery downstream
 of the solve — no zero-offset overshoot guard, no face-drop, no skew resolution.
 Each produces its point directly and returns.
 
-**The convention, stated once.** Both branches are selected on the **direction
+<a id="direction-convention"></a>
+
+**The convention, stated once.** It governs the whole of §7.6.2, not just this
+ladder: everywhere this document says "the first flanking edge's direction" or
+"the second's", it means the two vectors bound here. Both ladder branches are
+selected on the **direction
 angle** `θ_dir` (§7.5.1, "Three regimes"), the unsigned angle between two vectors
 bound as follows:
 
@@ -9025,7 +9713,7 @@ only the pairing: one sector doubles back, the other runs straight through.
 > slide along the common edge line. Misclassifying this as anti-parallel and
 > applying bullet 2's slide is a parity bug — it puts the boundvert on the wrong
 > axis entirely, along the beveled edges instead of perpendicular to them. The
-> "Collinear (the lines coincide)" bullet above resolves to the same
+> "Parallel or collinear (the exact-zero branch)" bullet above resolves to the same
 > perpendicular-offset point, so all three descriptions agree *for this
 > geometry*; the only wrong answer is the anti-parallel slide.
 
@@ -9048,8 +9736,9 @@ only the pairing: one sector doubles back, the other runs straight through.
 
   Four things those four lines do not say on their own:
 
-  - **`dir_first` and `dir_second` are bound as in "The convention, stated once"
-    above** — the first taken *into* `v`, the second *out* of it. Near
+  - **`dir_first` and `dir_second` are bound as in ["The convention, stated
+    once"](#direction-convention) above** — the first taken *into* `v`, the
+    second *out* of it. Near
     `θ_dir = 0` they are therefore nearly **equal**, so their sum is well
     conditioned and roughly twice either of them. That is why this branch adds
     rather than subtracts; on the two rays out of `v` the same quantity would be
@@ -9147,18 +9836,69 @@ only the pairing: one sector doubles back, the other runs straight through.
   **normalisation itself**, and it is the *zero-returning* normalisation §4.1
   already specifies for the slide direction, on the same floor:
 
+  <a id="shared-normalise"></a>
+
   ```text
-     normalise(u)  =  u / |u|          when  dot(u, u) >  DIRECTION_FLOOR_SQ
-                   =  (0, 0, 0)        otherwise          // NOT NaN, not a panic
+     normalise(u)  =  u * (1 / sqrt(dot(u, u)))    when  dot(u, u) >  DIRECTION_FLOOR_SQ
+                   =  (0, 0, 0)                    otherwise      // NOT NaN, not a panic
   ```
 
   with `DIRECTION_FLOOR_SQ = 1.0e-35` — the same constant, on the same squared
   length, as [§4.1's slide primitive](#slide-primitive). Every `normalise` and
-  every `.normalize()` in this document is that operation; a literal
+  every `.normalize()` in this document is that operation; an unguarded
   `u / u.length()` is **not**, and substituting one here emits a non-finite
   coordinate at exactly the input this paragraph is about. (§4.1 makes the
   identical point for the slide direction: the floor is what makes a degenerate
   input land somewhere defined instead of producing NaN.)
+
+  <a id="normalise-arithmetic"></a>
+
+  **The arithmetic, not just the floor.** The line above is written the way it is
+  on purpose, and the spelling is load-bearing at the quantum scale. Four
+  statements, all of them observable:
+
+  1. **The guarded quantity is the squared length**, `dot(u, u)`, accumulated as
+     `x·x + y·y + z·z` — never `|u|`. The guard runs **before** any square root,
+     which is why the constant is stated on the square: the squared length is
+     needed anyway to obtain the length, so guarding on it is free, and no
+     square root is ever taken of a value the operation is about to reject.
+  2. **The test is a strict `>`.** A squared length *exactly equal* to the floor
+     takes the **zero** branch. Note this is the opposite side from §4.1's slide
+     clamp, whose equally strict `>` leaves the boundary case *unclamped* — both
+     are `>`, but here equality gets the degenerate answer and there it gets the
+     ordinary one. The two boundaries are independent; do not carry one
+     convention onto the other.
+  3. **Above the floor, the unit vector is a *scaling*, not three divisions.**
+     The square root of that same squared length is taken once, **one** scalar
+     reciprocal `1 / length` is formed, and that single scalar is multiplied into
+     each of the three components. Writing `u.x / length`, `u.y / length`,
+     `u.z / length` instead is a different computation: it performs one correctly
+     rounded division per component, where the reciprocal form performs one
+     rounding to form `1 / length` and then one more per component. Same value to
+     within an ulp per component; not the same bits.
+  4. **The operation also reports the length** — the post-`sqrt` value above the
+     floor, and exactly `0` on the floored branch. That report is what lets a
+     caller avoid computing the length a second time, and it is what the
+     **reference's** route through the slide of [§4.1](#slide-primitive) rides on:
+     normalise first, read back a length of `0`, clamp the slide distance against
+     that `0`, and scale the zero direction by the resulting negative distance to
+     land on `v`. Note that this is the *alternative* route §4.1 describes in
+     prose, **not** the early-return shape §4.1 prints — that variant tests the
+     squared length itself, returns before any normalisation, and computes its own
+     length, so it never consumes this report at all. Both land on `v`; only one
+     of them calls this operation.
+
+  One ulp per component sounds inconsequential, and for most *placements* in this
+  document it is — but §7.6.2's offset lines are consumed by a solve that can
+  amplify it. Swapping the reciprocal form for per-component division, changing
+  nothing else, moves the boundvert by a whole canonical quantum on **2.5%** of
+  shallow planar sectors ([the measurement is in the table
+  here](#two-line-solve-mirroring)) — the **normalisation axis** of that table.
+  Use the reciprocal form.
+  ([The arithmetic of the two-line solve](#two-line-solve-arithmetic), earlier in
+  §7.6.2, is the companion statement for the solve that consumes these unit
+  vectors, and it is where the normalisation's contribution is separated from the
+  solve's.)
 
   Follow that through. When `common × sector_normal` is the zero vector, the
   normalisation returns the zero vector, so `perpendicular * d` is the zero
