@@ -109,7 +109,7 @@ mesh, and the parity comparison ignores them (§9).
 | `miter_outer` | enum | At a junction where beveled edges meet at a **reflex** (convex outer) angle, how to shape the corner: `SHARP` (the default V-join), `PATCH` (a small flat fill), or `ARC` (a rounded fill). Only engages at a junction with `s ≥ 3` beveled edges and a reflex sector. | 🔬 (§8.9.2) |
 | `miter_inner` | enum | The same choice at a **non-reflex** (inner) corner; here `PATCH` and `ARC` coincide (inner is always an arc start). | 🔬 (§8.9.3) |
 | `spread` | float | How far an inner `ARC` miter is spread away from the junction (outer miter ignores it). | 🔬 (§8.9.4) |
-| `vmesh_method` | enum | How the **vertex-mesh patch** at a multi-edge junction is filled when `segments ≥ 2`: `ADJ` (the adjacency-grid fill, the default) or `CUTOFF` (a flat cut across the junction). Only relevant for multi-segment edge bevel. | ⏸ (§8) |
+| `vmesh_method` | enum | How the **vertex-mesh patch** at a multi-edge junction is filled: `ADJ` (the adjacency-grid fill, the default) or `CUTOFF` (a flat cut across the junction). **Two halves with different scopes — do not collapse them** ([breakdown](#miters-need-adj)). The *fill* choice is a `segments ≥ 2` matter: at one segment neither grid runs, so nothing about the grids is observable. But the *value* is read at **every** `segments`, `1` included, because `CUTOFF` **normalises both `miter_outer` and `miter_inner` to `SHARP` up front**, before any placement or fill decision (§8.3.0.3). So `vmesh_method = CUTOFF` suppresses the miters at one segment too — measured on the cube corner at `segments = 1`, `ADJ` gives 16/24/10 (mitered) and `CUTOFF` gives 13/21/10 (sharp). Reading this row as "only relevant for multi-segment edge bevel" is the mis-inference [§8.9.5's breakdown](#miters-need-adj) exists to kill. | fill ⏸ (§8); miter-normalisation gate documented (§8.3.0.3, §8.9.5) |
 
 The two per-element customdata weight layers (`bevel_weight_vert` per-vertex and
 `bevel_weight_edge` per-edge) scale the effective `offset` locally per element when
@@ -5552,9 +5552,8 @@ Read (5) and (6) together.
   **The picture cases (3) and (4) turn on.** The whole difference between them is
   *how the reflex sector's rebuilt faces divide up the ring*, because the corner-run
   AND is evaluated **once per rebuilt face**. Both pictures below are the **same
-  producible configuration** — `miter_outer = ARC`, `segments = 2`, which is the
-  smallest setting the outer miter fires at (it only engages at `segments ≥ 2`,
-  §8.9.2) — drawn with the mitered sector's outermost ring flattened out, from the
+  producible configuration** — `miter_outer = ARC`, `segments = 2` — drawn with the
+  mitered sector's outermost ring flattened out, from the
   reflex sector's leading beveled flank `g_L` round to its trailing flank `g_R`.
   Under `ARC` the sector's ring is the arc's three samples `s_0 = B_1`, `s_1`,
   `s_2 = B_3` (§8.9.2.2's names), so the **fill chain is the two edges**
@@ -5564,6 +5563,24 @@ Read (5) and (6) together.
   outer longitudinal edges (one per side of the strip, §6.7.5.2 — drawn as a single
   visual line, hence the `║×2` annotation), which mechanism (1)'s longitudinal half
   flags unconditionally in *both* pictures.
+
+  > **Why `segments = 2` and not `1` — and what does *not* follow from that.**
+  > The pictures are drawn at two segments because that is the smallest setting at
+  > which the fill chain has an **interior sample** (`s_1`), i.e. two edges rather
+  > than one, which is what makes the run/partition distinction between (3) and (4)
+  > visible at all. It is **not** the smallest setting at which there is a chain to
+  > flag. At `segments = 1` the chain is the single chord `B_1`–`B_3` — **a run of
+  > one edge, not of zero** (§8.9.3.2(c) pins it as one plain ring edge) — and cases
+  > (3) and (4) apply **unchanged**, with every "run" below read as a one-edge run.
+  > Measured: the single-face reflex junction with both reflex flanks (`{0,1}`,
+  > `{0,3}`) seamed, `miter_outer = ARC`, `offset = 0.2`, `segments = 1` — the
+  > emitted seam set contains the `B_1`–`B_3` chord
+  > `(−0.51500, 0.27005, 0.72995)–(0.51500, 0.27005, 0.72995)`, flagged by case
+  > (3)'s corner-run AND. As case (3) notes, that flag is **mechanism (1)**, so it
+  > is present with `mark_seam` **off** as well as on (verified: the two seam sets
+  > are identical at one segment on this fixture). An implementation that skips the
+  > corner-run AND at `segments == 1`, on the theory that a one-edge chain is not a
+  > chain, drops a real seam edge.
 
 ```
   (3) SINGLE-FACE reflex sector — no absorbed legs; ONE rebuilt face f
@@ -5625,9 +5642,14 @@ Read (5) and (6) together.
   **The conclusion is mode-independent — check it against the other constructions.**
 
   - **`ARC`, odd leg count.** The single middle leg takes the bulge index
-    `segments / 2` (§8.9.2), so it *does* fall on an interior sample and the run
-    *is* cut in two — e.g. at `segments = 2` the two straddling faces own
-    `(B_1, s_1)` and `(s_1, B_3)` respectively. But each straddling face still has an
+    `segments / 2` (§8.9.2), so **at `segments ≥ 2`** it falls on an interior sample
+    and the run *is* cut in two — e.g. at `segments = 2` the two straddling faces
+    own `(B_1, s_1)` and `(s_1, B_3)` respectively. (At `segments = 1` it does
+    **not**: §8.9.2's index is a **floor**, so the middle index is `0` and the leg
+    lands on the `B_1` end — there is no interior sample to cut at. The conclusion
+    below is unaffected, and in fact arrives sooner: the one-edge chain lands
+    entire in a single face bounded by two unflagged legs, exactly as in the
+    even-leg-count case above.) But each straddling face still has an
     **unflagged leg on at least one side**: `L_mid` bounds both of them, and their
     other bounding original is either a further leg (three or more legs:
     `{L_k, L_mid}` / `{L_mid, L_(k+1)}`) or a flagged beveled flank (exactly one leg,
@@ -5657,11 +5679,14 @@ Read (5) and (6) together.
      `PATCH`, `p = 1` for `SHARP`), the chain has `(p − 1) · segments` edges and
      **all** of them carry the flag:
 
-     | `miter_outer` | boundverts in the reflex sector | fill-chain edges at `segments = 2` | flagged when both flanks flagged |
-     |---|---|---|---|
-     | `SHARP` | 1 (no split) | 0 — there *is* no fill chain | — (nothing to flag) |
-     | `ARC`   | 2            | 2                                  | both |
-     | `PATCH` | 3            | 4                                  | all four |
+     | `miter_outer` | boundverts in the reflex sector | fill-chain edges at `segments = 1` | at `segments = 2` | flagged when both flanks flagged |
+     |---|---|---|---|---|
+     | `SHARP` | 1 (no split) | 0 — there *is* no fill chain | 0 | — (nothing to flag) |
+     | `ARC`   | 2            | 1 (the bare chord)           | 2 | all of them |
+     | `PATCH` | 3            | 2                            | 4 | all of them |
+
+     The `segments = 1` column is the one that gets dropped: it is a **non-empty**
+     run, and the AND passes on it exactly as at higher segment counts.
 
      Because this is mechanism (1), it fires **with `mark_seam` / `mark_sharp` off
      as well as on** — the parameter does not gate it. So a seam runs up one
@@ -7953,6 +7978,8 @@ Index 0 is therefore not a labelling nicety; it is part of the specification.
    origin steps over unbeveled spokes — that is the one channel through which a
    partially-beveled junction differs from a fully-beveled one here.
 
+   <a id="ring-two-regimes"></a>
+
    > **This is the `s ≥ 2` half of §7.6.1.1's two-regime split — read it there if
    > the two sections look like they disagree.** §7.6.1.1 says the ring size is
    > the face-bearing disk valence `n` and that an unbeveled faced spoke may be
@@ -10162,18 +10189,36 @@ construction*, and that locality is what makes irregular junctions behave.
 
 #### 7.6.3 The patch face and the count delta
 
+<a name="patch-face-ring-gate"></a>
+
+> **Read the whole subsection with `n`, the boundvert **ring size**, as the
+> variable — never `s`, the beveled-edge count.** For the base sharp junction the
+> two coincide (`n == s`), and this subsection's foundational case is exactly
+> that case, so it is tempting to write the rules in terms of `s`. Do not: the
+> identity `n == s` is **broken by any firing miter** (§8.9), which inserts extra
+> boundverts into a sector's ring without touching the beveled-edge count. Every
+> gate below — "is there a patch face?", "how many corners does it have?", "how
+> many ring edges?" — keys on `n`. Phrasing any of them as `s ≥ 3` produces a
+> junction that silently drops its patch face under `miter_inner`; the worked
+> counts for that failure are in [§8.9.3.2](#seg1-miter)(f).
+
 With every boundvert placed, the junction is closed by **one flat n-gon** — the
 **patch face** — whose boundary is the cycle of boundverts `B_0, B_1, …,
-B_(s-1)` in disk order (plus, where a sector held unbeveled legs, the on-sector
-boundvert still appears exactly once; unbeveled legs add no extra patch corner at
-single segment). For `s == 2` (exactly two beveled edges meeting, a "through"
-junction with no third beveled direction) there are only two boundverts and *no*
-patch face is created — the two strips simply run into each other and the
-junction degenerates to a shared seam, the two-boundvert (`s = 2`) degenerate
-that produces no patch. The patch face appears once `s ≥ 3`.
+B_(n-1)` in ring (disk) order, one corner per boundvert. Where a sector held
+unbeveled legs, the on-sector boundvert still appears exactly once; unbeveled
+legs add no extra patch corner at single segment (and mint no ring boundvert of
+their own, §7.6.1). For `n == 2` — a two-boundvert ring, which at the base sharp
+junction means exactly two beveled edges meeting, a "through" junction with no
+third beveled direction — *no* patch face is created: the two strips simply run
+into each other and the junction degenerates to a shared seam. **The patch face
+appears once `n ≥ 3`.**
+
+At the base sharp junction that reads as "`s ≥ 3`", and the rest of §7.6
+foundationally works that case. It is **only** an instance of the `n ≥ 3` rule,
+not the rule.
 
 This patch is wound exactly as the vertex-bevel cap is (§5.1): it walks the
-boundverts **in the disk order** `B_0 → B_1 → … → B_(s−1)`, which is the *same*
+boundverts **in the ring (disk) order** `B_0 → B_1 → … → B_(n−1)`, which is the *same*
 statement as "opposite to the way the arriving strip faces traverse the
 boundverts", and it is the sense that puts the patch's normal on the junction's
 outward axis. Each boundvert-to-boundvert patch edge therefore ends with radial
@@ -10186,25 +10231,37 @@ duplicates, exactly the share-don't-duplicate discipline of §5.1.
 **Count delta versus the isolated-edge case.** The isolated single edge (§7.4)
 created *no* fill face at either valence-3 terminal endpoint — the corner was
 absorbed by the surviving third face. A junction is the opposite: it **adds one
-patch face** per junction vertex with `s ≥ 3` beveled edges, on top of the
+patch face** per junction vertex whose ring size is `n ≥ 3`, on top of the
 per-edge strip quads. So beveling `s` edges that all meet at one interior
-junction (and whose far endpoints are isolated valence-3 terminals) gives `s`
-strip quads (one per edge) plus `1` junction patch, against the `s` separate
-strips' worth a naive "sum of isolated edges" count would predict — the junction
-*replaces* the `s` would-be terminal closes at the shared vertex with a single
-shared patch. The exact totals for any concrete fixture are best taken from the
-`bms_bevel` oracle (§9); the structural rule is "`+1` patch face per `s ≥ 3`
-junction, `0` per `s == 2` junction, and the per-edge strip quads as in §7.1."
+junction with sharp miters (and whose far endpoints are isolated valence-3
+terminals) gives `s` strip quads (one per edge) plus `1` junction patch, against
+the `s` separate strips' worth a naive "sum of isolated edges" count would
+predict — the junction *replaces* the `s` would-be terminal closes at the shared
+vertex with a single shared patch. The exact totals for any concrete fixture are
+best taken from the `bms_bevel` oracle (§9); the structural rule is "`+1` patch
+face per `n ≥ 3` junction ring, `0` per `n == 2` ring, and the per-edge strip
+quads as in §7.1."
 
-A two-edge junction (`s == 2`) deserves a special note: it adds no patch face,
-but it is still a junction in the sense that its two boundverts are the **shared
-meet** of two strips (placed by §7.6.2), not two independent terminal closes. The
-two arriving strips meet flush along the boundvert pair, so the result is a
-single chamfer that bends around the vertex — distinct from beveling the two
-edges in isolation, which would close each end separately. This is the smallest
-junction and the natural first scaffold (§9).
+A two-**boundvert** junction (`n == 2`) deserves a special note: it adds no patch
+face, but it is still a junction in the sense that its two boundverts are the
+**shared meet** of two strips (placed by §7.6.2), not two independent terminal
+closes. The two arriving strips meet flush along the boundvert pair, so the
+result is a single chamfer that bends around the vertex — distinct from beveling
+the two edges in isolation, which would close each end separately. This is the
+smallest junction and the natural first scaffold (§9). With sharp miters it is
+exactly the two-beveled-edge junction; **under a firing inner miter it is not
+reachable from two beveled edges at all**, because both sectors split and `n`
+jumps to `4`.
 
-The "no patch face" rule for `s == 2` is **not** a single-segment convenience that
+**Worked instance of the `n`-vs-`s` break.** A non-sharp `miter_inner` on a
+two-beveled-edge junction splits *both* of its sectors (when both classify
+non-reflex **and** non-straight — §8.9.1), lifting the ring from `2` to `4`, and
+a patch face duly **appears** where the sharp junction had none. That is a `+1 F`
+delta produced with no change to `s`, and it is exactly what an `s ≥ 3` gate
+misses. The counts are in §8.9.3.2(f)/(g).
+
+The "no patch face" rule for a two-boundvert ring is **not** a single-segment
+convenience that
 the multi-segment vmesh machine later overrides: it survives to every `segments`,
 under **both** `vmesh_method`s. At `segments >= 2` the two boundverts are joined by
 a **welded profile chain** — one chain of `segments + 1` verts, shared by both
@@ -10432,7 +10489,23 @@ terminal strip verts at the far ends of its two flanking edges.
 #### 7.6.5 Endpoint valence interaction
 
 The junction at `v` differs from the §7.4 / §7.5 **terminal close** precisely in
-how many beveled edges arrive:
+how many beveled edges arrive. **This whole subsection is scoped to sharp miters**
+(`miter_outer = miter_inner = SHARP`, the default). Under sharp miters **and
+`s ≥ 2`** the ring size `n` equals the beveled-edge count `s`, and only in that
+regime can the two be used interchangeably. Two separate ways out of it, and the
+bullets below are where both bite:
+
+- a firing miter breaks `n == s` at any `s` — see §7.6.3's
+  [ring-size box](#patch-face-ring-gate) and §8.9.3.2(f) — so every rule below
+  must be re-read with `n` in place of `s`;
+- the **terminal** (`s == 1`, the first bullet) is outside the identity
+  altogether, sharp miters or not: there each unbeveled *faced* leg carries a
+  boundvert of its own and the ring is sized **one shorter than the disk's faced
+  valence**, not from `s` at all (§7.6.1.2's
+  [two-regime box](#ring-two-regimes), §8.3.0.2 — that box states the same count
+  with `n` bound to the *faced valence*, so read the two glyphs apart: here `n`
+  stays the ring size throughout). So `n ≠ s` at a terminal even with every miter
+  off.
 
 - **`s == 1` (terminal edge).** Exactly one beveled edge reaches `v`; the corner
   is closed by the terminal-edge rule (§7.5) — for an **interior** valence-3
@@ -10447,15 +10520,20 @@ how many beveled edges arrive:
   the *intersect-two-offset-lines* step with §7.6.2 but **not** §7.6.2's
   perpendicular recipe: the terminal builds its offset lines from an edge-cross
   local normal, not a sector-face normal (§7.5.1).
-- **`s == 2` (through junction).** Two beveled edges reach `v`. Their two strips
-  **meet** at the two shared boundverts (the §7.6.2 solve), but no patch face is
-  created (§7.6.3). This is the first case where the meet-point solve fires. At
+- **`s == 2` (through junction).** Two beveled edges reach `v`, and — under sharp
+  miters — give a two-boundvert ring. Their two strips **meet** at the two shared
+  boundverts (the §7.6.2 solve), but no patch face is created (§7.6.3, keyed on
+  `n == 2`). This is the first case where the meet-point solve fires. At
   `segments >= 2` the two strips meet along a **welded chain** of `segments + 1`
   shared verts and *still* take no fill face, under either `vmesh_method` —
-  **§8.3.0.3**.
+  **§8.3.0.3**. Switch `miter_inner` on and this row no longer applies: both
+  sectors split, `n` becomes `4`, and the junction takes a patch face like any
+  `n ≥ 3` ring (§8.9.3.2(f)).
 - **`s ≥ 3` (true junction).** Three or more strips meet; the boundverts form a
   ring closed by the single patch face (§7.6.3). The cube corner with all three
-  incident edges beveled is the canonical `s == 3` case.
+  incident edges beveled is the canonical `s == 3` case. A miter here raises `n`
+  above `s` but does not change the verdict — the patch face was already present
+  and simply gains corners.
 
 Independently of `s`, the **valence** of `v` (its total incident-edge count,
 beveled or not) controls how many unbeveled legs fall *inside* the sectors. A
@@ -10470,9 +10548,23 @@ re-stitch but **not** extra boundverts or patch corners in the single-segment
 regime. (At `segments ≥ 2` those extra legs drive the vertex-mesh patch
 subdivisions — the deferred `vmesh_method` fill.)
 
-So the single-segment junction's structure is governed by `s` (boundvert count =
-`s`, patch face iff `s ≥ 3`); the endpoint **valence** only adds unbeveled legs
-that get absorbed, never new patch corners.
+So the single-segment junction's structure is governed by the **boundvert ring
+size** `n` (patch face iff `n ≥ 3`, with `n` corners); the endpoint **valence**
+only adds unbeveled legs that get absorbed, never new ring boundverts and never
+new patch corners. **At a junction (`s ≥ 2`) under sharp miters, `n == s`** —
+that is the reading the rest of §7 uses, and the scope box at the head of this
+subsection is where its two escape hatches are listed. At a **junction**, the
+**two** inputs that raise `n` above `s` are the miters of §8.9 — an inner miter at
+each non-reflex, non-straight sector (`+1` each, no `s` gate) and an outer miter
+at the junction's one reflex sector (`+1` `ARC` / `+2` `PATCH`, gated on `s ≥ 3`).
+Nothing else raises it *at a junction*.
+
+The **terminal** (`s == 1`) is the third input, and it is not a miter: it does not
+"raise `n` above `s`" so much as leave the identity behind entirely, because there
+the unbeveled faced legs *do* carry boundverts of their own and the ring is sized
+from the disk's faced valence rather than from `s` (§7.6.1.2's
+[two-regime box](#ring-two-regimes), §8.3.0.2). Read "`n == s`" as a
+**junction-only** identity, never as a global one.
 
 #### 7.6.6 Reflex sectors — the base sharp junction still closes
 
@@ -10751,8 +10843,9 @@ Two consequences worth naming, because both are silent under a topology-only gat
   they do not absorb the chain — so the cross-section chains and the whole
   vertex-mesh fill interior take the layer default. The **one** exception is the
   valence-4 "cross" weld, whose extra donation rule is §8.3.0.3's closing note; the
-  ordinary `n == 2` weld (a valence-3 corner, two beveled edges) inherits nothing,
-  and neither do the patch / fill edges of an `s ≥ 3` junction.
+  ordinary `n == 2` weld (a valence-3 corner, two beveled edges, sharp miters)
+  inherits nothing, and neither do the patch / fill edges of an `n ≥ 3` junction
+  ring.
 
 #### 7.7.4 Worked oracle — the cube
 
@@ -15736,7 +15829,10 @@ strips into a smooth dome.
 
 **Precondition, shared with cutoff: the ring has three or more boundverts.** ADJ
 fills a corner only when `n >= 3`. A **two-boundvert** ring — a valence-3 terminal
-(§8.3.0.1) or a **two-beveled-edge junction** (`s == 2`, §8.3.0.3) — gets **no
+(§8.3.0.1) or a **two-beveled-edge junction under sharp miters** (§8.3.0.3; `s == 2`
+is a *typical* cause of `n == 2`, never a synonym for it — a firing inner miter
+raises such a junction's ring to `n = 3` or `4` and it *is* then filled, §8.3.0.3's
+own exception and §8.9.3.2(f)) — gets **no
 grid, no centre vert, and no fill face** at any `segments`; its two boundary arcs
 are **welded** into one shared chain that both arriving strips terminate on, and
 the corner closes with no interior. Declining to fill there is correct — but
@@ -15759,7 +15855,22 @@ square-in and pipe — are §8.5.5.5(f), with a worked numeric oracle at §8.5.5
 **The `seg = 1` degenerate.** The single flat patch face of §7.6.3 is the
 `segments = 1` collapse of this machine: at one segment the chains are just their
 two ring endpoints, the grid has no interior, and the "fill" is one polygon
-spanning the ring. Everything below reduces to that when `segments = 1`.
+spanning the ring. Everything below reduces to that when `segments = 1`. That
+polygon spans **whatever ring it is given**, miter-enlarged or not — a `segments
+= 1` junction under a non-sharp miter is still closed by exactly one n-gon, just
+with more corners (§8.9.3.2). Segment count picks this **fill** *before*
+`vmesh_method` is consulted, so neither [V-ADJ] nor [V-CUTOFF] is reached here.
+
+> **That last sentence is about the *fill*, and only the fill — `vmesh_method` is
+> still read at `segments = 1`.** Do not promote it to "`vmesh_method` is
+> irrelevant at one segment". `CUTOFF` normalises **both miter modes to `SHARP`
+> up front**, keyed on the argument alone with no `segments` qualifier (§8.3.0.3),
+> so at one segment `vmesh_method` still decides whether the polygon this
+> paragraph describes spans a mitered ring or a sharp one — measured on the cube
+> corner, `ADJ` → `16 / 24 / 10` and `CUTOFF` → `13 / 21 / 10`. The full
+> two-halves breakdown is §8.9.5's
+> [`ADJ`-restriction box](#miters-need-adj); this is where implementors arrive
+> looking for the one-segment degenerate, so the caveat is repeated here.
 
 #### 8.5.1 The tri-corner special case (what makes the cube corner forced)
 
@@ -15775,8 +15886,22 @@ also meet — see the note after this list), are:
   **absorbed** into one sector (§7.6.1) still has three boundverts and still
   qualifies — its `edgecount` is `4` while its boundvert count stays `3`. The
   test keys on the ring, not the disk.
-- all **beveled** edges carry the **same offset** (within tolerance); an
-  unbeveled absorbed leg imposes no offset constraint of its own;
+- all **beveled** edges carry the **same offset** (within tolerance). The
+  comparison is not the symmetric one that phrasing suggests: the reference value
+  is read off **slot 0 of the spoke array of [§7.6.1.2](#ring-origin) step 2** —
+  whichever spoke occupies that slot, beveled or not — and an unbeveled spoke
+  carries offset **zero**, so a junction whose slot 0 is unbeveled fails this test
+  outright. Slot 0 is fully determined by §7.6.1.2, and so is the consequence: on a
+  **closed** fan the seed is the first *beveled* spoke (no radial-1 spoke exists to
+  outrank the beveled clause), so on a **closed, unreversed** junction slot 0 always
+  holds a beveled spoke and the test does collapse to the symmetric reading — a
+  partially beveled *closed* junction is **not** refused. The refusal bites on
+  exactly two shapes: an **open fan** whose radial-1 seed is unbeveled, and a
+  junction whose aggregate winding vote **reverses** the array (§7.6.1.2 step 2),
+  which moves the seed to the last slot. §8.5.5.5(f.1)'s refusal list states it in
+  the form to implement, and §8.5.5.5(f.5)'s
+  [reachability box](#even-n-weld-reachability) works a closed partially-beveled
+  witness that clears it;
 - the corner sits in an **admissible dihedral band**, measured **per edge over
   *all* the vertex's edges** (beveled and unbeveled alike, so the absorbed leg's
   own fold is one of the measured edges):
@@ -16966,7 +17091,21 @@ Four subtleties, all easy to get backwards:
   *Refused* means any of: **the bevel is in vertex mode** (`affect == VERTICES`) or
   **the profile is custom** — both are unconditional refusals checked *first*, before
   any offset or dihedral is looked at, so a vertex-mode corner is refused no matter
-  how perfectly orthonormal it is; unequal offsets among the beveled edges; an edge whose
+  how perfectly orthonormal it is; **unequal offsets** — and read this one
+  carefully, because it is not *unconditionally* the symmetric "all beveled offsets
+  agree" test it looks like: every *beveled* spoke's offset is compared against a
+  **single reference value read off slot 0 of [§7.6.1.2](#ring-origin) step 2's
+  spoke array**, beveled or not, and an unbeveled spoke carries offset **zero**.
+  Slot 0 is fully determined, so this is predictable rather than arbitrary: on a
+  **closed, unreversed** junction slot 0 always holds a beveled spoke (the seed is
+  the first beveled spoke in the stored scan, with no radial-1 spoke to outrank it),
+  the test *does* collapse to the symmetric reading, and a partially beveled closed
+  junction passes. The refusal bites only when slot 0 holds an **unbeveled** spoke —
+  i.e. at an **open fan** whose radial-1 seed is unbeveled, or when the aggregate
+  winding vote **reverses** the array and moves the seed to the last slot. This is
+  the gate (f.5)'s even-`n` weld reachability
+  ([box](#even-n-weld-reachability)) has to clear, and that box works a closed
+  partially-beveled junction that clears it; an edge whose
   signed face angle folds past roughly `3π/4` (**135°**, not a right angle — the
   corner is allowed to be a good deal sharper than orthonormal before the
   construction gives up); an **in-plane edge count mismatch** — counting an edge as
@@ -17248,13 +17387,16 @@ itself — as `r` grows. This **generalises §8.5.5.3's apex rule**: that rule's
 > apex tends to `v` as the profile squares off, and both square constructions do put
 > a vert exactly at `v`: (f.5)'s three flat unit squares weld there on even `n`, and
 > (f.5)'s parallel-offset ring grid's innermost vert on even `n` is `v` exactly. But
-> the smooth grid **never actually runs at `EXP_SQUARE`** ((f.1) step 3 diverts it),
-> and the three-flat-squares weld is itself *unreachable* on even `n` — (f.1) step 1
-> claims every square junction with `≥ 3` beveled edges and even `segments` for the
-> parallel-offset grid, and every tri-corner ring has exactly three beveled edges (see
-> the blockquote in (f.5)). So read the last row as a continuity check on the family —
-> the constructions agree in the limit — and **not** as "here is what the square cube
-> corner does": the square cube corner takes step 1.
+> the smooth grid **never actually runs at `EXP_SQUARE`** — (f.1) step 3 diverts it —
+> so the limit is not a path *this* construction ever takes. Which of the two square
+> constructions a given junction takes is (f.1)'s business: step 1 claims every
+> square junction with **`s ≥ 3` beveled edges** and even `segments` for the
+> parallel-offset grid, and the three-flat-squares weld is what is left — reachable,
+> rarely, on an `n = 3` ring with `s ≠ 3` through step 4's shortcut, per (f.5)'s
+> [reachability box](#even-n-weld-reachability). So read the last row as a continuity
+> check on the family — the constructions agree in the limit — and **not** as "here
+> is what the square cube corner does": the square cube corner has three beveled
+> edges and takes step 1.
 
 The **odd**-`segments` cube corner has no apex vertex — the innermost ring is three
 seam verts closed by a central triangle (§8.5.5.4), and their positions come out of
@@ -17542,30 +17684,187 @@ each reach `(1,1,1)` — the original corner `v` — and weld there into a singl
 On **odd** `n` they stop at `(n−1)/n < 1`, leaving the familiar central-triangle
 hole.
 
-> **The even-`n` weld is UNREACHABLE. It is a limit cross-check, not a path.** Follow
-> the dispatch. The tri-corner family is entered on a **three-boundvert ring**, and
-> **§7.6.1's ring-size identity** turns that into a statement about *beveled edges*: a
-> junction of `s` beveled edges produces exactly `s` boundverts, one per disk sector,
-> and outer miters (§8.9.2) only ever *add* boundverts to that base — and are
-> themselves gated on `s ≥ 3`. So a ring of size three can only have come from
-> `s = 3` with no miter insertion: **a three-boundvert ring has exactly three beveled
-> edges, full stop.** (Do *not* try to derive this from (f.1)'s in-plane count
-> instead: that condition counts edges whose flanking faces are near-coplanar, which
-> is a different set from the beveled edges — a beveled edge may be near-coplanar and
-> an unbeveled one may not. The two coincide only by accident.)
+<a id="even-n-weld-reachability"></a>
+
+> **The even-`n` weld is RARE but REACHABLE — through step 4's shortcut, not
+> through step 3.** This box previously asserted the opposite. The retraction is
+> kept in full because the *shape* of the mistake is the thing worth learning: the
+> argument turned on a mis-statement of (f.1) step 1's gate, and (f.1)'s own
+> listing had it right all along.
 >
-> Three is `≥ 3`. So at a square exponent with **even** `segments`, (f.1) step 1
-> claims *every* such ring for the parallel-offset grid below — including via step 4's
-> shortcut, which cannot smuggle a ring past step 1 because step 1 is tested first.
-> **No ring survives to build three flat unit squares on even `n`.** The construction
-> is therefore reached only on **odd** `n`, where it stops at `(n−1)/n < 1` and leaves
-> the central-triangle hole.
+> **Three dispatch facts, each checked against the reference.**
 >
-> The even-`n` apex-at-`v` is still worth writing down, because it is a genuine
-> cross-check on (f.2)'s `3^(-1/r) → 1` limit: two independent constructions agree
-> that the square profile's apex is `v` itself. But it is a statement about the
-> *family*, not about any junction the oracle will ever hand you — do not implement it
-> as a case, and do not expect a fixture to reach it.
+> 1. **Step 1 gates on the beveled-edge count `s`, not on the ring size `n`.**
+>    (f.1)'s listing — "square exponent **and beveled-edge count `≥ 3`** and even
+>    `segments` and not custom" — is exact, and it was exact before this box was
+>    ever written. A ring with `n = 3` and `s = 2` is **not** claimed by step 1.
+> 2. **Step 3 fires only on the *strict* tri-corner verdict**, which wants **three
+>    beveled edges *and* three edges in the disk** on top of the ring being three
+>    boundverts. It declines an `s = 2` ring with a plain "doesn't apply", not a
+>    refusal.
+> 3. **Step 4's shortcut asks for the *weaker* verdict on the same ring size** —
+>    `n == 3`, *not refused*, and the exponent not square-in — and routes such a
+>    ring straight back into the tri-corner family, exponent dispatch and all.
+>    Step 3 reads `n` as well: its "valence 3" gate is the **ring** valence, per
+>    §8.5.1's "the test keys on the ring, not the disk". What separates the two is
+>    not *which counter* they read but *which verdict* they accept — step 3 wants
+>    the strict *fires*, step 4's shortcut settles for *not refused*, so a
+>    "doesn't apply" ring passes there and only there.
+>
+> **Step 2 declines too**, for a reason of its own: the pipe predicate's first
+> condition (§8.3.4.1) wants **3 or 4 beveled edges** alongside its 3-or-4-member
+> ring, and its second wants three *consecutive* ring members each owning a beveled
+> spoke — neither of which an `n = 3` / `s = 2` ring can supply.
+>
+> So the counter step 1 reads and the counter steps 3 and 4 read are genuinely
+> distinct, and the gap between fact 1 and fact 3 is exactly one ring shape:
+> **`n = 3` with `s ≠ 3`**.
+>
+> **That shape exists.** `n = s` holds only under sharp miters (§7.6.3's
+> [ring-size box](#patch-face-ring-gate)). The **inner** miter has **no `s` gate**
+> (§8.9.3.2(a)), so a two-beveled-edge junction with one reflex sector and one
+> non-reflex, non-straight sector presents `n = 3` — precisely §8.9.3.2(f)'s
+> `n' = 3` row. Such a ring is declined by step 1 (`s = 2`), declined by step 3
+> (two beveled edges, not three), and lands on **step 4's shortcut**, which at a
+> square exponent with **even** `segments` builds the three flat unit squares above
+> and welds them at `v`.
+>
+> **Measured witness** (`vmesh_method = ADJ`, `offset = 0.25`, `spread = 0.3`,
+> `miter_inner = ARC`, `affect = EDGES`). Take a cube and split its `y = −1` face
+> along the diagonal `{0, 5}`, so the corner `v = (1, −1, −1)` carries **four**
+> faced spokes of which exactly one — that diagonal — is in-plane, and its total
+> signed dihedral is still the orthonormal `3·π/2`. Bevel the two spokes
+> `{0, 4}` and `{0, 5}` (`s = 2`). Exactly **one** of that junction's two sectors
+> classifies non-reflex and non-straight, so exactly one splits and the ring goes
+> `n = 2 → 3` — read directly off the `segments = 1` patch face, which grows from
+> the §7.6.3 two-boundvert degenerate (`12 V / 20 E / 10 F`) to a **triangular**
+> patch (`13 V / 22 E / 11 F`), i.e. §8.9.3.2(f)'s `n' = 3` row and not its
+> `n' = 4` one. Then:
+>
+> ```text
+>    is there a vertex EXACTLY at v ?
+>
+>    segments           2       3       4       5
+>    ------------------------------------------------------------------
+>    profile 0.97   |  YES     no     YES     no     <- the SQUARE sentinel
+>    profile 0.94   |   no     no      no     no     <- just below the snap window
+>    profile 0.50   |   no     no      no     no     <- the circle
+>    ------------------------------------------------------------------
+>    total verts        19      26      35      45   <- identical for all three
+>                                                       profiles at each segments
+> ```
+>
+> and at `segments = 2` under the square sentinel that vertex has **degree 3** —
+> the ring valence, i.e. the three flat squares meeting at the welded apex.
+>
+> **The verdict rests on the three dispatch facts, not on this measurement.**
+> Facts 1–3 are each confirmed independently, and on their own they already settle
+> the question: an `n = 3` / `s = 2` ring is declined by step 1 (which counts `s`),
+> declined by step 2 (which wants 3–4 beveled edges), declined by step 3 (whose
+> strict *fires* verdict wants three beveled edges and a three-edge disk), and
+> **accepted by step 4's shortcut**, which asks only for `n == 3`, *not refused*,
+> and a non-square-in exponent. That chain contains no measurement at all. The
+> witness's job is to show the station is *inhabited* — that a real junction
+> presents `n = 3` with `s = 2` — which its `segments = 1` patch face does
+> directly.
+>
+> **What the footprint adds, and what it does not.** Of the measured facts, only
+> one does independent work, and only *given* the dispatch facts:
+>
+> - **load-bearing: the ring is `n = 3` with `s = 2`**, measured at `segments = 1`
+>   off the patch face's shape. This is what pins the *station*; step 1 (`s ≥ 3`)
+>   cannot be what built the cap.
+> - **corroborating only: a vertex exactly at `v`, of degree 3, at even `segments`
+>   and only at the square exponent.** This is *consistent with* three flat unit
+>   squares welding at `(1,1,1)`, and it is not producible by the general grid's
+>   **documented** centre model (`centroid + fullness·(v − centroid)`, with (f.3)'s
+>   law F3 giving `fullness ≈ 1.75` here, not `1`). But it does **not** exclude the
+>   general grid, and the loose end below is the counterexample: an `n = 4` ring on
+>   this same fixture, which the guide's own dispatch routes to the general grid,
+>   still lands a vertex exactly on `v` at even `segments` under the square
+>   sentinel. The coarse fullness-seeded centre is not the final apex — the
+>   relaxation moves it — and at an exactly-square exponent it demonstrably lands
+>   on `v`. Nor is the parity/exponent pattern discriminating on its own: the
+>   plain `s = 3` cube corner, which the dispatch sends to **step 1's** general-ring
+>   parallel-offset grid, shows the identical footprint (apex at `v`, degree 3,
+>   three quads, present at `segments` 2 and 4, absent at 3 and 5) because that
+>   grid's centrelines all terminate at `v` too (`CL_i[h] = v`).
+>
+> So read the footprint as corroboration, and read the general grid's documented
+> centre model as *under-specified about exactness* — a filed residual
+> (`bevel:square-weld-n4-unattributed` in `bmesh-parity/FOLLOWUPS.md`), not a
+> licence to infer the construction from an apex position.
+>
+> The vertex totals are identical across all three profiles, so the topology never
+> changed: what the square exponent swaps in is a *closed form*, exactly as (f.1)
+> step 3's exponent dispatch says.
+>
+> **Why it is nonetheless rare.** The station is narrow because *both* sides of the
+> `n = 3` / `s ≠ 3` gap have to be arranged at once. On the **same** fixture, the
+> pairs `{0, 1} + {0, 5}` and `{0, 1} + {0, 3}` split **both** of their junction's
+> sectors, so their rings are `n = 4` — measured the same way, their `segments = 1`
+> patch faces are quadrilaterals — step 4's shortcut declines them on the ring
+> size, and neither puts a vertex at `v` at any parity. So the reachable case needs
+> a two-beveled-edge junction whose miter splits **one** sector and not the other,
+> i.e. one reflex (or straight) sector and one non-reflex non-straight one.
+>
+> > **The counterexample that costs the apex-at-`v` footprint its evidential
+> > weight.** The third `n = 4` pair on that fixture, `{0, 3} + {0, 5}`, *does* put
+> > a vertex exactly at `v` at even `segments` under the square sentinel — and by
+> > this guide's own dispatch it **must be on the general fullness grid**: step 1
+> > declines it on `s = 2`, step 2's pipe branch declines it on the beveled-edge
+> > count, step 3 declines it on the strict verdict, and step 4's shortcut declines
+> > it on `n = 4`. F3 depends only on `profile` and `segments`, so its `fullness`
+> > is the *same* `≈ 1.75` there as at the witness — and the apex still lands on
+> > `v` exactly, at `segments` 2 and 4 and nowhere else. It is **not** the
+> > three-flat-squares construction (its apex carries degree **4**, its own ring
+> > valence, where the witness above carries degree 3), so it does not disturb the
+> > verdict; what it disturbs is any attempt to *infer* the construction from an
+> > apex sitting on `v`. The mechanism by which the general grid's relaxation
+> > reaches `v` exactly is not modelled here and is filed as
+> > `bevel:square-weld-n4-unattributed` in `bmesh-parity/FOLLOWUPS.md`. Both
+> > readings are pinned by
+> > `bevel_square_weld_reachable_on_miter_enlarged_ring_oracle`.
+>
+> **The one remaining gate is predictable too — it is slot 0 of §7.6.1.2's spoke
+> array.** The tri-corner predicate's **equal-offset** refusal compares every
+> *beveled* spoke's offset against a single reference read off **slot 0 of the
+> spoke array built by [§7.6.1.2](#ring-origin) step 2** — whichever spoke occupies
+> that slot, beveled or not — and an unbeveled spoke carries offset **zero** (see
+> (f.1)'s refusal list). A refusal is the one answer step 4's shortcut also
+> honours, so this gate is on the reachability path. But slot 0 is **fully
+> determined** by §7.6.1.2, so reachability *is* predictable:
+>
+> - on a **closed** fan there is no radial-1 spoke to outrank the beveled clause,
+>   so the seed is the first *beveled* spoke in the stored scan; if the aggregate
+>   winding vote leaves the array **unreversed**, the seed sits in slot 0 and the
+>   test collapses to exactly the symmetric "all beveled offsets agree" reading. A
+>   closed, unreversed, *partially* beveled junction therefore passes — which is
+>   precisely what the witness above is, and why it is not refused;
+> - the refusal is reachable by two routes only: an **open-fan** junction whose
+>   radial-1 seed is *unbeveled* (that clause outranks the beveled one), or a
+>   junction whose winding vote **reverses** the array, moving the seed to the last
+>   slot and leaving slot 0 holding whatever spoke the walk placed there —
+>   possibly an unbeveled one.
+>
+> The gate is thus a property of the stored disk order rather than of the geometry,
+> but "stored-order-dependent" does not mean unknowable: an implementation that
+> builds §7.6.1.2's array at all already knows slot 0 and can answer the refusal
+> exactly. Do not code it as a coin flip, and do not use it as an excuse to skip
+> the reachability case.
+>
+> **What to implement.** Code (f.1) exactly as its listing states — step 1 on `s`,
+> step 3 on the strict verdict, step 4's shortcut on `n` plus *not refused* — and
+> let this case fall out. Do **not** special-case it, and do **not** code the
+> even-`n` weld as dead: a junction *will* reach it. The even-`n` apex-at-`v` also
+> remains a genuine cross-check on (f.2)'s `3^(-1/r) → 1` limit — two independent
+> constructions agree that the square profile's apex is `v` itself — but that is
+> now a bonus, not the only reason to write it down.
+>
+> (Do *not* try to derive any of this from (f.1)'s in-plane count instead: that
+> condition counts edges whose flanking faces are near-coplanar, which is a
+> different set from the beveled edges — a beveled edge may be near-coplanar and an
+> unbeveled one may not. The two coincide only by accident.)
 
 *The general-ring square grid* (valence `s`, `≥ 3` beveled edges, **even**
 `segments` only) is a genuinely different object: not a smooth cap but the
@@ -23863,10 +24162,22 @@ strips flush:
   boundvert that follows `B_3` in the ring.
 
 If a line/plane intersection degenerates (parallel), fall back to a fixed slide
-of `offset / (segments / 2)` along the edge — the outer miter only fires when
-`segments ≥ 2` (it rides the [V-ADJ] grid, §8.9.5), so the divisor is `≥ 1` and
-this fallback never divides by zero. **`spread` is not used by the outer
+of `offset / (segments / 2)` along the edge. Read that divisor as a **real**
+quotient, never an integer one: at `segments = 1` it is `0.5` and the fallback
+slide is `2·offset`, not a division by zero. (An implementation that computes
+`segments / 2` in integer arithmetic here divides by zero at `segments = 1`,
+which is reachable — see the next paragraph.) **`spread` is not used by the outer
 miter** — its placement is fully determined by the two neighbour planes.
+
+**The outer miter has no `segments` floor either.** Its only gate is the
+`s ≥ 3` beveled-edge count above (plus the §8.9.1 firing margin); `segments = 1`
+does *not* suppress it. At one segment the enlarged ring is closed by the
+**patch face** of §7.6.3 rather than by a grid, and the reposition above runs unchanged —
+on the single-face reflex fixture the `ARC` arc-ends land at the same
+`(∓0.51500, 0.27005, 0.72995)` at `segments = 1` as at `segments = 2`, and the
+`PATCH` triple at the same `(∓0.51500, 0.27005, 0.72995)` / `(0, −0.24495,
+1.24495)`. The full `segments = 1` dispatch — shared with the inner miter — is
+§8.9.3.2; the element deltas are in §8.9.6.
 
 **The reposition inherits the §7.6.2 meet-point — get that meet-point right
 first.** The reposition above is a *relative* move: it slides `B_1`/`B_3` along
@@ -23934,8 +24245,8 @@ and the run of unbeveled legs between them belongs to two or more faces that the
 sector wraps. The `PATCH` bullet above already routes those absorbed legs to its
 middle boundvert `B_2`. The `ARC` mode has no `B_2`, so the absorbed legs cannot
 all attach to one point; instead they are **distributed along the arc's
-profile samples**. Because the outer miter always rides `segments ≥ 2`
-(§8.9.5), the arc between `B_1` and `B_3` is realised as a chain of `segments + 1`
+profile samples**. At `segments ≥ 2`
+the arc between `B_1` and `B_3` is realised as a chain of `segments + 1`
 profile-sample vertices indexed `0 … segments`: index `0` sits at the `B_1` end,
 index `segments` at the `B_3` end, and index `segments / 2` is the arc's bulge
 midpoint (§8.9.5) — for **odd** `segments` the two central interior samples are
@@ -23949,7 +24260,10 @@ assign each a **profile-sample index**:
 - the **second half** (nearer the `B_3` flank) attach at sample index
   `segments`;
 - if the leg count is **odd**, the single middle leg attaches at the bulge
-  sample index `segments / 2`.
+  sample index `segments / 2` (**floor** division — so at `segments = 1` the
+  middle index is `0` and the odd middle leg lands on the `B_1` end alongside the
+  first-half legs, since a one-segment arc has no interior sample to land on;
+  §8.9.3.2).
 
 Each absorbed leg's far endpoint then re-stitches to the arc profile-sample
 vertex at its assigned index rather than to a boundvert. This is the
@@ -24445,8 +24759,10 @@ here plus the arc-build and odd-parity cap fill there.
 ##### 8.9.3 The inner miter (non-reflex sector)
 
 The inner miter engages on every **non-reflex** sector when `miter_inner` is not
-`SHARP`. It has **no beveled-edge-count floor** (unlike the outer miter) and
-there may be several per junction. One simplification is worth pinning up front:
+`SHARP`. It has **no beveled-edge-count floor** (unlike the outer miter), **no
+`segments` floor** (see §8.9.3.2 — the construction is identical at
+`segments = 1`, only the fill that spans it degenerates), and there may be
+several per junction. One simplification is worth pinning up front:
 
 > **`miter_inner` distinguishes only `SHARP` from non-`SHARP`.** The inner miter
 > always builds an **arc start** (one extra boundvert, the `ARC` shape); the
@@ -24549,7 +24865,11 @@ already stated for the outer miter and the ordinary grid:
 
 - **The odd-`segments` centre n-gon has its *own* donor — *not* the per-sector
   centre-column rule.** The single innermost polygon closing the whole mitered
-  junction (one face, `s` sides for an `s`-boundvert ring) inherits from the
+  junction — **one face, `n` sides for an `n`-boundvert ring**, where `n` is the
+  ring size *after* the miter split, **not** the beveled-edge count `s` (§7.6.3's
+  [ring-size box](#patch-face-ring-gate); the worked example just below has
+  `s = 3` and a **pentagonal** centre because its two split sectors take the ring
+  to `n = 5`) — inherits from the
   **ring's first boundvert's** representative when the junction carries **no**
   interpolation seam, and from a junction-wide deterministic pick (over the
   beveled edges' reps) only when it **does** (§6.6.2's centre-n-gon row). The
@@ -24582,6 +24902,393 @@ giving a **five**-boundvert ring and a **pentagonal** centre polygon. Then:
   the §6.6.1.2 anchor divergence, not a tie-break outcome. An implementor chasing
   parity on this one face should recognise it as the anchor case rather than
   installing a fresh tie-break path for it.
+
+<a name="seg1-miter"></a>
+
+###### 8.9.3.2 The `segments = 1` miter — the patch-face cap
+
+Everything §8.9.5 works through — the inscribed quarter-circle, the bulge sample,
+the fullness-seeded apex — lives at `segments ≥ 2`. This subsection pins the
+**one-segment** case end to end, because it is a *different fill* rather than a
+smaller one, and because the natural implementation slip here (an early-out that
+skips the miter at one segment) is invisible in a face count. It covers both
+miters; the inner one is stated first because it is the one with no
+beveled-edge-count gate to hide behind.
+
+Throughout, `n` is the junction's **boundvert ring size** and `s` its
+**beveled-edge count**; §7.6.3's [ring-size box](#patch-face-ring-gate) is the
+statement that these are the same number only under sharp miters, and this
+subsection is where they come apart.
+
+**(a) There is no `segments` floor on the construction.** At `segments = 1` the
+miter is built *exactly* as §8.9.3 (inner) and §8.9.2 (outer) describe, with no
+extra test anywhere:
+
+- every sector that §8.9.1 classifies as **non-reflex *and* not straight**, at a
+  junction whose `miter_inner` is non-`SHARP`, still has its meet-point boundvert
+  promoted to an **arc start `B_1`** (own beveled edge cleared, leading flank
+  retained as a plain leg), and a **new arc-end boundvert `B_3`** is still minted
+  on the trailing flank and handed that flank's beveled edge (§8.9.3.1). **The
+  "not straight" half is load-bearing** — §8.9.1's classification is three-way
+  (reflex / straight / non-reflex), a straight sector fires no miter at all, and
+  this is the sentence an implementor lifts into a branch condition. Writing the
+  predicate as "every non-reflex sector" over-splits every straight sector in the
+  mesh;
+- `B_1` and `B_3` are still pushed apart by the §8.9.3 reposition — `spread`
+  along each one's own flanking beveled edge, measured from the stored meet
+  point. That slide is **`segments`-independent**: the one-segment ring positions
+  are numerically the same as the `segments = 2` ones;
+- `miter_inner = PATCH` and `miter_inner = ARC` are still indistinguishable (the
+  §8.9.3 opening note holds unchanged at one segment — the two produce
+  byte-identical meshes);
+- the outer miter still fires on a reflex sector of an `s ≥ 3` junction past the
+  §8.9.1 margin, still adds `+1` (`ARC`) / `+2` (`PATCH`) boundverts, and its
+  neighbour-plane reposition still lands the same arc ends as at `segments = 2`.
+
+**(b) What changes is the fill: the junction is closed by the patch face.** At
+`segments = 1` the junction cap is the **single flat n-gon of §7.6.3** — the
+**patch face**, the `seg = 1` degenerate of the vmesh machine (§8.5's opening) —
+whose corners are exactly the boundvert ring **in ring order**, one corner per
+boundvert and nothing else. Neither [V-ADJ] (§8.5) nor [V-CUTOFF] (§8.3) is
+reached. The miter's only effect on the fill is that the polygon it closes has
+more corners.
+
+> **Naming.** §7.6.3 owns the name **patch face** for this n-gon, and that is the
+> name used throughout this subsection. Elsewhere in §8 the same object is
+> occasionally called the "ring polygon", the "cap", or the "single flat n-gon";
+> all four name the one face, and none of them names a [V-ADJ] grid face.
+
+**This does *not* make §8.9.5's `ADJ` restriction vacuous.** The tempting
+inference — "no grid runs at one segment, so the `vmesh_method` restriction has
+nothing to bite on" — is wrong, and it is wrong in the direction that loses a
+whole behaviour. §8.9.5's restriction has **two halves**
+([its own breakdown](#miters-need-adj)):
+
+- the *fill-existence* half — "the enlarged ring needs a fill to span it" — which
+  does relax here, because the §7.6.3 patch face is that fill;
+- the *parameter* half — `vmesh_method = CUTOFF` **forces both miter modes to
+  `SHARP` up front** (§8.3.0.3) — which does **not** relax, because it is keyed
+  on the `vmesh_method` argument alone with no `segments` qualifier anywhere in
+  it.
+
+So a `segments = 1` miter implementation must still test
+`vmesh_method == ADJ` before building anything in this subsection. Measured on
+the cube corner (`offset = 0.25`, `spread = 0.3`, inner `ARC`, `segments = 1`):
+`ADJ` gives the mitered `16 / 24 / 10` of (g), `CUTOFF` gives `13 / 21 / 10` —
+the `SHARP` output. The reflex fixture shows the same for the outer miter
+(`ARC`: `ADJ` `11 / 17 / 8` vs `CUTOFF` `10 / 16 / 8`). Everything below assumes
+`vmesh_method = ADJ`.
+
+**(c) The one-segment miter profile is a straight chord with no interior
+vertex.** A profile chain at `segments = 1` has samples only at its two
+endpoints, so the miter arc between `B_1` and `B_3` materialises as **one plain
+ring edge** — the straight segment between the two spread positions — and
+contributes **no interior vertex**. The arc's stored corner (the §8.9.3 control
+point) is still recorded but is **never sampled**, so at `segments = 1` it has no
+observable effect whatsoever; the inscribed-quarter-circle bulge of §8.9.5 first
+becomes visible at `segments = 2`. Two mistakes to avoid, both of which produce a
+vertex that BMesh does not have: placing a bulge vertex *at* the stored corner,
+and placing one at the chord midpoint. There is no vertex between `B_1` and
+`B_3`.
+
+Unrolling the ring makes the whole one-segment change legible:
+
+```text
+  the ring, unrolled  (`══` a ring edge of a beveled edge's chamfer strip,
+                       LABELLED by the beveled edge it crosses — `══ g_k ══`
+                       is the ring edge the strip of `g_k` contributes;
+                       `──` the new miter chord; `●` a ring boundvert)
+
+  SHARP     …══ g_k ══●══ g_(k+1) ══…
+                      B_k          one ring corner per sector
+
+  mitered   …══ g_k ══●─── chord ───●══ g_(k+1) ══…
+                      B_1           B_3
+                      └─no interior─┘
+                      slid `spread` slid `spread`
+                      along g_k     along g_(k+1)
+```
+
+**(d) Per split sector the miter is exactly a vertex split — `+1 V`, `+1 E`,
+`+0 F`.** Take the simplest sector — one incident original face, no absorbed
+legs. Its sharp meet-point boundvert is then incident to four faces: the two
+flanking chamfer strips, the sector's own original face, and the junction cap.
+Splitting it hands one chamfer strip to `B_1` and the other to `B_3`, leaves
+*both* new boundverts on the sector's own face and on the cap, and the new chord
+is precisely the edge that separates those two. That is the textbook vertex
+split — one vertex, one edge, **no face**. The cap and the sector's own original
+face each simply gain a corner. This is why a mitered `segments = 1` junction has
+the **same face count** as its sharp counterpart, and it is the reading that makes
+the count observable at all: a face-count check alone cannot see the inner miter
+at one segment.
+
+A sector that absorbed unbeveled legs (§7.6.1) fans several original faces to the
+one boundvert instead of one, so the "four faces" bookkeeping above changes — but
+the split still costs `+1 V / +1 E / +0 F`, because **each** absorbed leg
+re-attaches to one *or* the other of the two new ends and none of them lands
+anywhere else. There is no interior sample for the §8.9.2 index rule to spread
+them over at one segment, so every leg's profile-sample index resolves to `0`
+(the `B_1` end) or `segments = 1` (the `B_3` end) — which end a given leg takes
+follows §8.9.2's index assignment, and for an **odd** leg count the middle leg's
+`segments / 2` index floors to `0`, i.e. the `B_1` end. ("Each lands on one of
+the two ends" is *not* "they all land on the same end": at an even leg count they
+divide between the two.) Rather than re-derive the fan bookkeeping per shape,
+read the delta off the ring directly — that is what (e) is for.
+
+**(e) The closed form.** At `segments = 1` a beveled junction of ring size `n`
+contributes exactly
+
+```text
+   vertices     n
+   ring edges   n        when n ≥ 3
+                1        when n = 2   (the §7.6.3 two-boundvert degenerate:
+                                       the two chamfer strips share one seam edge)
+   cap faces    1        when n ≥ 3
+                0        when n = 2
+```
+
+and each miter only raises `n`: `+1` per **non-reflex, non-straight** sector when
+`miter_inner` is non-`SHARP`, `+1` for an outer `ARC`, `+2` for an outer `PATCH`
+(§8.9.6). Nothing else in the mesh changes count — the chamfer strips, the
+terminal closes and the incident original faces keep their face counts; the
+incident faces merely gain corners. So for a junction already at `n ≥ 3`, turning
+a miter on costs `(+Δn V, +Δn E, +0 F)`.
+
+**(f) The `n = 2` exception — a miter can *create* a patch face.** The "no patch
+face" rule of §7.6.3 is keyed on the **boundvert ring size** `n`, not on the
+beveled-edge count `s` (§7.6.3's [ring-size box](#patch-face-ring-gate)). A
+two-beveled-edge junction has a two-boundvert ring under `SHARP` and therefore no
+patch face; switch `miter_inner` to non-`SHARP` and **each of its sectors that
+classifies non-reflex and non-straight** splits, so `n` rises and a patch face
+**appears** as soon as `n ≥ 3`.
+
+**The split count is a per-sector question, so `n'` is not always `4`.** A
+two-beveled-edge junction has two sectors, and each splits independently:
+
+```text
+   both sectors non-reflex & non-straight   →  n' = 4,  quad patch face
+   exactly one of them qualifies            →  n' = 3,  triangular patch face
+   neither qualifies (both straight, say)   →  n' = 2,  no patch face at all
+```
+
+§8.3.0.3 states the same thing from the fill side ("`n == 3` **or** `n == 4`").
+Writing this as "both sectors split, the ring becomes four" is the over-general
+form; it is right for the worked shape in (g) and wrong in general.
+
+**All three rows are measured, and the `n' = 3` row has a named witness.** Take a
+cube whose `y = −1` face is split along the diagonal `{0, 5}` (so corner
+`(1, −1, −1)` carries four faced spokes, one of them in-plane), `offset = 0.25`,
+`spread = 0.3`, `miter_inner = ARC`:
+
+| beveled pair | `SHARP` (`n = 2`) | `ARC` | `n'` | patch face |
+|---|---|---|---|---|
+| `{0,4}` + `{0,5}` | 12 / 20 / 10 | 13 / 22 / 11 | **3** | triangle |
+| `{0,3}` + `{0,5}` | 12 / 20 / 10 | 14 / 23 / 11 | **4** | quad |
+| `{0,1}` + `{0,5}` | 12 / 20 / 10 | 14 / 23 / 11 | **4** | quad |
+
+Same fixture, same corner, same disk valence, same in-plane count — and the ring
+still comes out `3` for one pair and `4` for the other two, because the two
+sectors of each pair classify differently. That is the whole content of the table
+above, and it is why "both sectors split" cannot be assumed. The `n' = 3` row is
+also the ring §8.5.5.5(f.5)'s
+[reachability box](#even-n-weld-reachability) turns on; both are pinned by
+`bevel_square_weld_reachable_on_miter_enlarged_ring_oracle`.
+
+On the `n = 2 → n' ≥ 3` shapes the inner miter's face delta is `+1`, and its edge
+delta is `n' − 1` (the single shared seam edge is replaced by the `n'` ring
+edges), not `Δn`. This is the one place where reading the delta as "per-sector
+`+1 V / +1 E / +0 F`" gives the wrong answer; read it from the closed form in (e)
+instead.
+
+**(g) Worked counts.**
+
+*Cube corner* (`Fixture::cube`, the three edges at the corner `(1, −1, −1)`,
+`offset = 0.25`, `spread = 0.3`, `miter_outer = SHARP` — a plain convex corner has
+no reflex sector, §8.9.1). Three non-reflex sectors, all split:
+
+| `miter_inner` | ring `n` | V | E | F | cap |
+|---|---|---|---|---|---|
+| `SHARP` | 3 | 13 | 21 | 10 | triangle |
+| `ARC` (= `PATCH`) | 6 | 16 | 24 | 10 | hexagon |
+
+The patch face is the hexagon through the six ring corners. **As emitted** — i.e.
+in the face's own loop order, which is the winding the operator writes — that
+cycle is
+
+```text
+   (1,    −0.45, −0.75)  →  (1,    −0.75, −0.45)  →  (0.75, −1,    −0.45)
+   (0.45, −1,    −0.75)  →  (0.45, −0.75, −1)     →  (0.75, −0.45, −1)     → (back to the first)
+```
+
+whose normal points along `(1, −1, −1)`, i.e. **outward** from the corner — the
+sense §7.6.3 requires of every patch face. Reversing this listing gives the same
+*undirected* ring (the same six corners with the same adjacency) but the
+**inward** normal `(−1, 1, 1)`, so the order above is not decorative: it is the
+winding. A canonical form that is reflection-tolerant will not catch a reversal,
+which is precisely why it is pinned here in prose.
+
+These are the *same* six points §8.9.5 lists as `B_0 … B_5` for the
+`segments = 2` ring (as an unordered set — §8.9.5's listing is not claimed to be
+in emitted loop order), confirming (a)'s `segments`-independence of the spread
+slide. Note what is **absent** relative to
+`segments = 2`: all six mid-chain samples `m_0 … m_5` (the three arc bulges and
+the three edge cross-sections) and the welded apex `(0.85982, −0.85982,
+−0.85982)`. The sharp baseline's three ring corners were `(0.75, −1, −0.75)`,
+`(1, −0.75, −0.75)`, `(0.75, −0.75, −1)`, each of which the miter replaced by a
+`spread`-separated pair.
+
+*Single-face reflex junction* (`offset = 0.2`, `spread = 0.3`,
+`miter_outer = SHARP`, three beveled apex edges — two non-reflex sectors and one
+reflex sector left sharp):
+
+| `miter_inner` | ring `n` | V | E | F |
+|---|---|---|---|---|
+| `SHARP` | 3 | 10 | 16 | 8 |
+| `ARC` | 5 | 12 | 18 | 8 |
+
+The mitered patch face is the pentagon whose **emitted** loop order is
+
+```text
+   (−0.36801, 0.64257,  0.43587)   (−0.19480, 0.71349, 0.43471)
+   ( 0.19480, 0.71349,  0.43471)   ( 0.36801, 0.64257, 0.43587)
+   ( 0,      −0.24495,  1.24495)                      ← the reflex meet-point,
+                                                        untouched (outer SHARP)
+```
+
+— read as a cycle, in that direction. Like the cube listing above (which was
+corrected in the same pass and is now labelled "As emitted"), this is the
+operator's own loop order: **both** worked patch faces in this subsection are
+stated in the sense the operator writes, and neither is a merely-undirected ring.
+
+Each narrow sector's sharp meet-point `(∓0.19480, 0.46937, 0.60908)` split into
+the two ends above, each exactly `0.3` from it along its own flanking edge.
+
+*Two-beveled-edge junction* — the (f) exception, on the same cube corner with
+only **two** of the three edges beveled (`Fixture::cube` edges `{0,1}` and
+`{0,3}`, leaving `{0,4}` unbeveled and absorbed; `offset = 0.25`,
+`spread = 0.3`). Both of this shape's two sectors classify non-reflex and
+non-straight, so both split — this is the `n' = 4` row of (f)'s table, not the
+general case:
+
+| `miter_inner` | ring `n` | V | E | F | patch face |
+|---|---|---|---|---|---|
+| `SHARP` | 2 | 11 | 17 | 8 | none (§7.6.3) |
+| `ARC` | 4 | 13 | 20 | 9 | quad |
+
+`+2 V`, `+3 E`, `+1 F` — matching (e)'s closed form (`Δn = 2`, edges `1 → 4`,
+patch `0 → 1`), and *not* the `+2 V / +2 E / +0 F` a naive per-sector reading
+predicts.
+
+**(h) The implementation slip this subsection exists to prevent.** The tempting
+short-cut is a `segments == 1` early-out that skips the arc-start split — the
+reasoning being "there is no arc to sample at one segment, so there is nothing to
+build". That is wrong: the split is topological and happens *before* any
+sampling. Its symptom is that the non-sharp inner output becomes **identical to
+the `SHARP` output** — one vertex and one edge short per split sector, with
+the face count *coincidentally correct* by (d), so any check that only compares
+face counts (or that only exercises `segments ≥ 2`, where the grid fill makes the
+divergence loud) will pass.
+
+The A/B arm that holds this open is
+`bevel_edge_inner_miter_arc_single_segment_arc_start_cube_corner` in
+`bmesh-compat-tests/tests/op_bevel.rs`. It is **currently `#[ignore]`d** pending
+the loopmesh side: it is a real cross-backend A/B test for a *diagnosed* gap, not
+a self-test scaffold, and it fails today. Its oracle side asserts the cube-corner
+`16 V / 24 E / 10 F` tabulated above; the `13 V / 10 F` quoted in its ignore
+reason is the **recorded loopmesh output** at the time of diagnosis — a
+measurement of the divergence, not a claim about BMesh. (BMesh's own `SHARP`
+output on that fixture happens to carry the same `13 V / 10 F`, which is exactly
+what makes the divergence hard to see.) When the loopmesh side lands, the arm is
+un-ignored and the row promotes.
+
+**(i) Attribute donors at the one-segment miter.** The miter changes *which* face
+donates to the enlarged patch face, and changes nothing about the strips. Taking
+the three face kinds a split sector touches, in the order an implementor meets
+them:
+
+- **The enlarged patch face.** It is still a **ring-spanning fill** in §6.6.1's
+  taxonomy — the junction patch of §7.6.3 with more corners — so **the donor rule
+  is unchanged**: the whole face inherits the per-face block of the
+  **representative face of the ring's *first* boundvert**, resolved by §6.6.1's
+  `representative_face_of_boundvert` primitive **through whichever arm that
+  boundvert's edge state selects** — which is *not* always the own-beveled-edge
+  arm, and the next bullet is the case where it is not. §6.6.1.4's
+  interpolation-seam tie-break displaces the result when the corner carries a
+  seam. Being ring-spanning, it is the **(anchor)** branch, so *which* boundvert
+  is first is the fan's starting-edge choice and carries §6.6.1.2's documented
+  non-invariance.
+- **But the donated *value* is not preserved across `miter_inner` — and the
+  reason is *not* that the ring's first slot changes hands.** The rule being
+  unchanged does not make the outcome unchanged, and the mechanism is the trap.
+  Walk it in the order §7.6.1.2 and §8.9.3.1 fix it:
+
+  - §7.6.1.2 step 3 makes `B_0` **the boundvert of the sector that opens at
+    `g_0`**, and its fact 3 makes that boundvert's *own* spoke the sector's
+    **trailing** edge `g_1`. So under `SHARP` the ring's first slot resolves
+    through §6.6.1's **own-beveled-edge arm**, donating `prev_face(g_1)`.
+  - §8.9.3.1's split **retains** the meet-point boundvert as the arc start — its
+    own beveled edge is *cleared*, its leading flank `g_0` is kept as a plain leg
+    — and **mints** the arc end `B_3` on the trailing flank, handing `B_3` the
+    beveled edge `g_1` the meet point used to own.
+  - Therefore the ring's first slot holds the **same object** it held under
+    `SHARP`. What changed is which arm that object resolves through: with no own
+    beveled edge left it falls to the **`first_edge` arm**, donating
+    `prev_face(g_0)` — the neighbour across its *leading* flank. Meanwhile the
+    newly inserted `B_3` carries the **unchanged** sharp rep `prev_face(g_1)`,
+    one slot further along the ring.
+
+  So the donor moves because the **first boundvert was demoted from one arm of
+  the primitive to the other**, not because a different boundvert became first.
+  Measured on the cube corner (`offset = 0.25`, `spread = 0.3`, `segments = 1`)
+  with the three faces incident to the beveled corner carrying distinct material
+  slots — `z = −1` → slot 1, `x = 1` → slot 2, `y = −1` → slot 3:
+
+  | `miter_inner` | patch face | donated slot | which arm |
+  |---|---|---|---|
+  | `SHARP` | triangle | **2** (the `x = 1` face) | own-beveled-edge, `prev_face(g_1)` |
+  | `ARC` | hexagon | **1** (the `z = −1` face) | `first_edge`, `prev_face(g_0)` |
+
+  Same rule, same first boundvert, different arm, different answer. The
+  **two-material** single-face reflex junction — the variant whose flanking faces
+  carry distinct slots, so the shift is observable at all — shows the same move
+  (`SHARP` triangle → slot 2, `ARC` pentagon → slot 1); on the undecorated
+  single-material variant every donor reads the same slot and the shift is
+  invisible. Two mis-optimisations this bullet exists to prevent,
+  and the second is the subtle one:
+
+  1. carrying the sharp cap's donor straight over to the mitered cap — wrong
+     whenever the junction straddles a material boundary;
+  2. concluding that because the ring enumeration still starts at the *same
+     boundvert object*, the donor must be unchanged. It is exactly the same
+     object; what moved is the arm. An implementation that caches the rep on the
+     boundvert at ring-construction time, before the split clears its own edge,
+     reproduces `SHARP`'s answer under `ARC` and passes every topology-only
+     check.
+- **The split sector's own original face.** A **re-stitched original** (§6.1 /
+  §7.1): it keeps its own whole per-face block, donor-free, and stage 2 is
+  suppressed for it (§6.6). The split only gives it one more corner — measured,
+  each of the cube corner's three incident originals goes from a quad to a
+  pentagon and keeps its slot (1, 2, 3 respectively) across `SHARP` → `ARC`. Its
+  per-corner blend is templated on **itself, pre-bevel**, on every corner
+  including the new pair (§6.6's re-stitch carve-out, §5.2.1).
+- **The two flanking chamfer strips.** At `segments = 1` each is the single strip
+  quad of §7.1, whose donor is `prev_face(E)` at the beveled edge's anchored
+  endpoint (§6.6.1's strip bullet) — a rule keyed on the **edge**, with no ring
+  or boundvert input at all. The miter therefore cannot move it, and does not:
+  measured, all three cube-corner strips donate the same slot under `SHARP` and
+  under `ARC` (2, 3 and 3). The §6.6.1.4 edge-level seam tie-break still reaches
+  the `segments = 1` strip quad exactly as it does without a miter.
+
+> **What this does *not* pin: per-*loop* interpolated values at the new corners.**
+> The measurements above are per-**face** blocks (material slot), which is what
+> the layer-aware canonical form reads on this axis. The value a blendable
+> per-loop layer (UV, colour) receives at the two *newly created* corners — the
+> `B_1` / `B_3` pair on the split sector's own face and on the patch face — is
+> **not** measured here and **not** pinned by any A/B arm. It is filed as a named
+> residual, `bevel:seg1-miter-loop-interp`, in
+> [`../../bmesh-parity/FOLLOWUPS.md`](../../bmesh-parity/FOLLOWUPS.md) with the
+> reproducer parameters. Treat the donor rules above as complete for the per-face
+> block and silent on the per-loop blend.
 
 ##### 8.9.4 `spread`
 
@@ -24842,10 +25549,44 @@ corner:
 Both miters are therefore implementable against the §8.5.5.5 general grid; the only
 remaining gap is that grid's loopmesh implementation, not a missing algorithm.
 
-**Miters require the `ADJ` fill.** The `CUTOFF` fill (§8.3) is only defined for
-the sharp outer miter; when `vmesh_method = CUTOFF` the operator forces both
-`miter_outer` and `miter_inner` to `SHARP`. So an implementation pins miters
-against `vmesh_method = ADJ` (the default) only.
+<a name="miters-need-adj"></a>
+
+**Miters require `vmesh_method = ADJ` — and that is a *parameter* gate, not a
+fill-existence one.** Keep the two apart; they have different scopes and only one
+of them relaxes at `segments = 1`.
+
+- **The parameter gate (fires at every `segments`, `1` included).** Selecting
+  `vmesh_method = CUTOFF` **forces both `miter_outer` and `miter_inner` to
+  `SHARP` up front**, before any placement or fill decision is taken (§8.3.0.3
+  states the same thing). This is a plain argument-normalisation step keyed on
+  the `vmesh_method` value alone; **no `segments` qualifier enters it**. So an
+  implementation must gate the miter construction on `vmesh_method = ADJ` at
+  *every* segment count, and a `segments = 1` miter implementation is **not**
+  exempt.
+- **The fill-existence dependency (relaxes at `segments = 1`).** The `CUTOFF`
+  fill (§8.3) is only *defined* for the sharp outer miter, and the enlarged ring
+  otherwise needs the [V-ADJ] grid to span it. That half of the restriction is
+  about the grid fills, and at `segments = 1` no grid is reached at all — the
+  enlarged ring is closed by the single §7.6.3 patch face instead (§8.9.3.2). So
+  the *fill* a one-segment miter depends on is just the §7.6.3 patch face.
+
+The first bullet is the load-bearing one, and it is easy to talk yourself out of:
+"at one segment neither grid runs, so the `CUTOFF` restriction has nothing to
+bite on" is **false**. Measured on the cube corner (`offset = 0.25`,
+`spread = 0.3`, `miter_inner = ARC`, `miter_outer = SHARP`, `segments = 1`):
+
+| `vmesh_method` | `V / E / F` | what came out |
+|---|---|---|
+| `ADJ` | 16 / 24 / 10 | the mitered hexagonal patch (§8.9.3.2(g)) |
+| `CUTOFF` | 13 / 21 / 10 | the **`SHARP`** output, miter suppressed |
+
+and on the single-face reflex junction with `miter_outer = ARC` (`offset = 0.2`,
+`spread = 0.3`, `segments = 1`): `ADJ` → 11 / 17 / 8, `CUTOFF` → 10 / 16 / 8, the
+sharp shape again. In both cases `CUTOFF` at one segment produces the *sharp*
+mesh, not the mitered one — exactly what the parameter gate predicts and what
+the "vacuous" reading would deny.
+
+§8.9.3.2 pins the one-segment case (both miters) in full, under `ADJ`.
 
 ###### 8.9.5.1 Segments-general outer-miter arc sampling
 
@@ -25089,6 +25830,18 @@ chain-kind test nor a skew test: **just always run it.**
 > face-count statement below is in terms of the **ring valence `s + 1`**, never `s`.
 > The three-beveled-edge driver worked at the end has `s = 3` sectors and a
 > **valence-4** ring.
+>
+> **Scope — this subsection assumes `miter_inner = SHARP`.** The `s + 1` arithmetic
+> counts the outer miter's `+1` and *nothing else*. With the inner miter also
+> firing, each non-reflex, non-straight sector contributes a further `+1`
+> (§8.9.3.2(a), no `s` gate), so the ring valence is `s + 1 + m` where `m` is the
+> number of such sectors — and **every** degree, face-count and centre-polygon
+> claim below inherits that substitution, including the "identify the apex by its
+> degree = `s + 1`" rule at the end of this subsection. Nothing in the construction
+> changes; only the number does. Read `s + 1` throughout as shorthand for "the
+> ring valence the miters actually produced" (§7.6.3's
+> [ring-size box](#patch-face-ring-gate)), and if both miters are on, substitute it
+> everywhere before using any number here as a positive identification.
 
 The pieces combine into one fill, not a family of special cases. The outer `ARC`
 miter presents the junction with an **`(s + 1)`-boundvert ring**: the `s − 1`
@@ -25218,9 +25971,14 @@ instead of one — but the raw/emitted split and the degrees are unchanged.
 > at `segments = 2` its `m_arc` is emitted raw and carries no residual at all — its apex
 > is the `(0.14539, 0.14539, 0.66793)` of the worked cap below. The two drivers' numbers
 > are not interchangeable; only their topology is.) **Identify the apex by its degree,
-> which is the ring valence `s + 1` (= 4 here), *not* `s`** — the sector count `s` (= 3)
-> is the degree of a *rim mid*, so "degree `s`" points at exactly the vertex this note
-> exists to distinguish the apex from. Never identify it by proximity.
+> which is the ring valence (= 4 here), *not* the sector count** — the sector count
+> `s` (= 3) is the degree of a *rim mid*, so "degree `s`" points at exactly the vertex
+> this note exists to distinguish the apex from. Never identify it by proximity.
+> **Take "ring valence" literally, not as `s + 1`:** `s + 1` is the ring valence only
+> under `miter_inner = SHARP` (this subsection's scope box); with the inner miter also
+> firing it is `s + 1 + m` for `m` split non-reflex sectors, and *that* is the number
+> the apex's degree matches. Counting the ring is always safe; arithmetic on `s` is
+> only safe inside the scope.
 
 **Oracle-verified worked cap** (`octagonal_bipyramid`, three beveled apex edges,
 `offset = 0.2`, `miter_outer = ARC`, fresh `bms_bevel` face→vertex read-back). The
@@ -25333,11 +26091,41 @@ sector, relative to the sharp `s`-boundvert ring:
 
 Because at most one sector is reflex, the outer miter contributes at most `+1`
 (ARC) or `+2` (PATCH) boundverts to the whole junction, while the inner miter can
-contribute `+1` for each of the several non-reflex sectors. The resulting
-vertex / edge / face totals follow from feeding the enlarged ring through the
-chosen fill at the chosen `segments`, exactly as the no-miter case does — so the
-counts are not a fixed closed form here; the A/B canonical compare (§9) reads
-them from the oracle.
+contribute `+1` for each of the several non-reflex sectors. **None of these rows
+has a `segments` floor**: the boundvert additions above happen identically at
+every `segments`, including `1` (§8.9.3.2(a)). The resulting
+vertex / edge / face totals then follow from feeding the enlarged ring through
+the fill that `segments` selects, exactly as the no-miter case does.
+
+**At `segments ≥ 2` the totals are not a closed form** — the enlarged ring
+re-tiles the whole grid, so the A/B canonical compare (§9) reads them from the
+oracle. On the cube corner (`offset = 0.25`, `spread = 0.3`, three non-reflex
+sectors, all mitered) the sharp → inner-`ARC` deltas measured against the oracle
+are:
+
+| `segments` | sharp `V / E / F` | inner `ARC` `V / E / F` | delta |
+|---|---|---|---|
+| 1 | 13 / 21 / 10 | 16 / 24 / 10 | `+3 / +3 / +0` |
+| 2 | 20 / 33 / 15 | 26 / 42 / 18 | `+6 / +9 / +3` |
+| 3 | 28 / 48 / 22 | 40 / 66 / 28 | `+12 / +18 / +6` |
+
+**At `segments = 1` the totals *are* a closed form**, because the fill is a single
+patch face (§7.6.3) rather than a grid. For a junction of ring size `n`, §8.9.3.2(e)
+gives the junction's own contribution as `n` vertices, `n` ring edges and `1` cap
+face when `n ≥ 3` (and `1` ring edge, `0` cap faces at the `n = 2` degenerate of
+§7.6.3). So switching a miter on at one segment costs exactly
+
+```text
+   n ≥ 3 already:      (+Δn V,  +Δn E,  +0 F)
+   n = 2 → n' ≥ 3:     (+Δn V,  +(n' − 1) E,  +1 F)
+```
+
+with `Δn` read straight off the table above (`+1` per non-sharp inner non-reflex
+sector, `+1` outer `ARC`, `+2` outer `PATCH`; they add). The `+0 F` on the first
+line is the load-bearing one — a `segments = 1` miter never changes the face
+count on a junction that already had a cap, so a face-count-only check is blind
+to it (§8.9.3.2(h)). The worked cube-corner, reflex-junction and two-edge-junction
+readings are in §8.9.3.2(g).
 
 ##### 8.9.7 Interaction with [P], [V-*], [L], and [W]
 
@@ -25358,18 +26146,33 @@ them from the oracle.
 ##### 8.9.8 Dependency and scope
 
 [M] depends on **[P]** (the boundvert ring) and on a **fill** existing to span
-the enlarged ring — [V-ADJ] (§8.5) for the rounded grid; `CUTOFF` is excluded
-(§8.9.5). It is the DAG stage after the fills in
+the enlarged ring — [V-ADJ] (§8.5) for the rounded grid. At `segments = 1` the
+*fill-existence* half of that dependency narrows to the §7.6.3 **patch face**, so
+both miters are fully implementable there with no grid at all (§8.9.3.2) —
+`segments = 1` is the cheapest place to land the miter's topology and its
+`spread` placement, ahead of any grid work.
+
+**The `vmesh_method = ADJ` requirement does *not* narrow with it.** `CUTOFF` is
+excluded at **every** segment count, because it is a parameter-level gate that
+forces both miter modes to `SHARP` before anything is built (§8.3.0.3, and
+§8.9.5's [two-halves breakdown](#miters-need-adj)). A `segments = 1` miter
+implementation still tests `vmesh_method == ADJ`; what it no longer needs is the
+`ADJ` *grid*. Keep the two apart when reading the dependency: the narrowing is
+about the fill, not the parameter.
+
+It is the DAG stage after the fills in
 [`../../bmesh-parity/prerequisites/bevel_vmesh.md`](../../bmesh-parity/prerequisites/bevel_vmesh.md).
 What this section pins to implementable depth: the reflex/non-reflex
 classification (§8.9.1), the outer miter boundvert additions and neighbour-plane
 repositioning (§8.9.2), the inner miter arc-start construction and `spread`
-placement (§8.9.3 / §8.9.4), the circular miter profile and its consumption by
+placement (§8.9.3 / §8.9.4), the `segments = 1` patch-face case for both miters
+(§8.9.3.2), the circular miter profile and its consumption by
 the adjacency grid (§8.9.5), and the per-sector count deltas (§8.9.6). Both miters
 route to the **same** fill, because either one raises the boundvert count above
 three and so falls off the closed-form tri-corner snap (§8.5.2): the **inner** miter
-turns each non-reflex sector into a two-boundvert arc (a three-edge cube corner
-becomes a six-boundvert ring), and the **outer** miter adds `+1`/`+2` boundverts at
+turns each non-reflex, **non-straight** sector into a two-boundvert arc (a
+three-edge cube corner, all of whose sectors qualify, becomes a six-boundvert
+ring), and the **outer** miter adds `+1`/`+2` boundverts at
 the reflex sector — in both cases the junction is filled by the **general
 non-symmetric / general-valence adjacency grid of §8.5.5.5** (centre-fullness seed +
 subdivision-relaxation stencil), *not* the forced tri-corner fill (§8.9.5 works the
