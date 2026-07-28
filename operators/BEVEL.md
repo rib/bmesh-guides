@@ -376,16 +376,199 @@ slide a fraction of `|A_i − v|`, and `ABSOLUTE` makes it a fixed slide
 independent of angle. All four are derived from this same §4 slide in §4.3; the
 plain slide above is the `OFFSET` case.
 
-### 4.1 The offset must be clamped to the edge length
+<a id="slide-clamp"></a>
+
+### 4.1 The *slide distance* is clamped to the edge length — and *where* the clamped vertex lands
 
 A ring vertex slid `offset` along `e_i` must not overshoot the far endpoint
-`A_i`; if `offset >= |A_i − v|` the ring vertex would land beyond the neighbour,
-inverting the edge. The foundational case assumes `offset` is small enough to
-fit on every incident edge (the caller's responsibility, or the job of the
-`clamp_overlap` parameter, §4.4). An implementation should still guard against
-the degenerate overshoot, but the placement contract above is the spec when the
-offset fits. The relationship between this per-edge guard and `clamp_overlap`'s
-global collision clamp is pinned down in §4.4.1: this guard is the single-ended,
+`A_i`; if the slide distance exceeds `|A_i − v|` the ring vertex would land
+beyond the neighbour, inverting the edge. (Landing *exactly* on `A_i` is the
+boundary case, and — see property 2 below — it is deliberately left alone.) The
+foundational case
+assumes `offset` is small enough to fit on every incident edge (the caller's
+responsibility, or the job of the `clamp_overlap` parameter, §4.4). But the
+guard is **not** merely advisory, and it is **not** left to the caller: it is a
+mandatory, fully-specified part of the slide itself, it fires routinely on
+ordinary inputs by **two independent routes** (§8.3.0.1's `√2` leg slide, whose
+knee is at only `1/√2` of the leg length; and §4.3's `WIDTH` / `DEPTH`
+re-measurement, which can demand a slide longer than the edge from a small
+offset on any profile), and it lands the clamped vertex at a **specific** point
+that strict A/B comparison sees. Both the trigger and the landing point are
+pinned below.
+
+<a id="slide-primitive"></a>
+
+**The guard lives in the slide primitive, not in any of its callers.** Every
+placement in this operator that is phrased as "put a vertex a distance `d` from
+`v` along edge `e`" — not just §4's vertex-mode ring verts — goes through one
+shared primitive, and that primitive carries the guard. Write it once
+and route every slide through it:
+
+```rust
+/// Absolute, in world units. NOT relative to the edge length, the offset, or
+/// the mesh's overall scale.
+const SLIDE_CLAMP_GAP: f32 = 5.0e-5;
+
+/// The floor of the shared direction normalisation, stated on the *squared*
+/// length. At or below it the normalisation yields a zero direction and
+/// reports length `0` rather than dividing — which is what makes the
+/// degenerate branch below land on `v` instead of producing a non-finite
+/// coordinate. A squared length of `1e-35` is a length of about `3.2e-18`, so
+/// in practice this branch means "the two endpoints are the same f32 point".
+const DIRECTION_FLOOR_SQ: f32 = 1.0e-35;
+
+/// Place a vertex a distance `d` from `v`, along the edge that runs from `v`
+/// to its far endpoint `far`.
+fn slide_along_edge(v: Vec3, far: Vec3, mut d: f32) -> Vec3 {
+    let toward_far = far - v;
+    if dot(toward_far, toward_far) <= DIRECTION_FLOOR_SQ {
+        return v;                         // no direction to slide along
+    }
+    let edge_len = toward_far.length();
+    if d > edge_len {
+        d = edge_len - SLIDE_CLAMP_GAP;   // land just SHORT of `far`
+    }
+    v + (toward_far / edge_len) * d
+}
+```
+
+The degenerate branch is **not** an embellishment. The reference reaches the
+same landing point by a different route — it normalises the direction *first*,
+gets a zero vector and a reported length of `0`, then clamps `d` to
+`0 − SLIDE_CLAMP_GAP` and multiplies that negative distance by the zero
+direction, which yields `v` — but an implementation that writes the division
+literally, as above, must take the early return or it emits a non-finite
+coordinate at exactly that input. Either shape is fine; landing anywhere but
+`v` is not.
+
+Four properties of that guard are load-bearing, and each is separately
+observable:
+
+1. **What is clamped is the *slide distance*, not the offset.** The clamp is
+   applied at the moment of placement, to the one distance the one call was
+   handed. Nothing upstream is rewritten: the operator's `offset`, the reconciled
+   per-edge offsets (§7.6.4), the profile chain's width, the strip's other
+   corners, and every *sibling* boundvert on the same corner all keep their
+   un-clamped values. The clamp is therefore **local to a single vertex**. Its
+   observable signature is exactly that: identical `V`/`E`/`F` counts, identical
+   everything else, and one displaced vertex (or one mirror-symmetric family of
+   them, where the fixture has several terminals doing the same thing). Do **not**
+   implement it as a pre-pass that shrinks the offset — that is `clamp_overlap`
+   (§4.4), a different mechanism with a different, global, footprint.
+
+2. **The trigger is a strict `>` against the edge length.** `d > |A − v|` clamps;
+   `d == |A − v|` exactly does **not**, and lands the vertex precisely on `A`. So
+   the placement is *discontinuous* at `d = |A − v|`: approaching from below the
+   vertex converges on `A`, and one representable step above, it jumps back by
+   `SLIDE_CLAMP_GAP`. The jump is `5e-5` wide — far above float noise, and five
+   whole buckets of the `1e-5` position grid the **exact** canonical comparison
+   quantises to ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md), "Tolerance is a
+   grid, not a metric"), so an exact comparison sees it. (The **tolerant**
+   comparison, by contrast, matches within `1 quantum + 1e-4·|coordinate|` per
+   axis, which is five quanta at coordinates of order `0.3` and eleven at
+   coordinates of order `1` — so it absorbs a gap this size outright at the scales
+   the worked fixtures use. Do not rely on the tolerant path to catch a wrong
+   epsilon: it will catch the *gross* overshoot of omitting the clamp entirely,
+   which is what the pinned arms measure, but not a near-miss on the constant.)
+   Reproduce the strictness anyway; a `>=` test moves the boundary case by that
+   same amount.
+
+3. **The gap is absolute, not proportional.** The clamped vertex lands
+   `SLIDE_CLAMP_GAP` short of `A` *in world units*, whatever `d`, `|A − v|`, the
+   offset, or the model scale happen to be. Two consequences: (a) the landing
+   point is **independent of how badly the slide overshot** — a slide that wanted
+   `1.4·|A − v|` and one that wanted `100·|A − v|` land on the *same* point, so a
+   parameter sweep past the knee produces a *constant* clamped position while the
+   un-clamped answer keeps running away, which is the fingerprint of this guard in
+   a measurement; and (b) on a mesh authored at a very small scale the gap is
+   proportionally large, and on a very large one it is proportionally negligible.
+   Do not "improve" it into a relative epsilon — the position is A/B-observable.
+
+4. **A sub-tolerance edge inverts the guard — but a *directionless* one does
+   not.** The behaviour below `SLIDE_CLAMP_GAP` has two regimes, and they land in
+   different places:
+
+   - **`DIRECTION_FLOOR < |A − v| < SLIDE_CLAMP_GAP`** (an edge shorter than
+     `5e-5` but with a resolvable direction): the clamped distance goes
+     **negative** and the vertex is placed on the *opposite* side of `v`, off the
+     edge entirely, at `SLIDE_CLAMP_GAP − |A − v|` behind it. Reflected, not
+     clamped.
+   - **`|A − v|` at or below the direction floor** — squared length `≤ 1e-35`,
+     i.e. length `≲ 3.2e-18`, which for f32 coordinates means the two endpoints
+     are the *same point*: the direction collapses to zero, the negative distance
+     multiplies a zero vector, and the vertex lands **exactly on `v`**. Not NaN,
+     and not reflected behind `v`.
+
+   So the reflection statement describes the *open* interval strictly between the
+   two floors; at exactly zero the answer is "placed at `v`". The reference
+   special-cases neither, and neither should an implementation aiming for parity
+   — both fall out of the primitive as written above. Note that this is a
+   degenerate *leg* or *incident edge* (this primitive is fed legs and
+   vertex-mode incident edges); a zero-length **beveled** edge is a different
+   construction with its own rule (§7.5.4).
+
+**Which placements route through the primitive.** Anything phrased as a plain
+slide along an edge, on either profile branch and at any `segments`:
+
+- every ring vert of a **vertex-mode** bevel (§4, the subject of this section);
+- the **leg verts** at a terminal — one per unbeveled leg **not adjacent** to the
+  beveled edge, so `n − 3` of them at a valence-`n` terminal (§7.5's `n ≥ 4`
+  bullet, §8.3.0.1). The two legs that *are* adjacent to the beveled edge carry
+  no leg vert; their boundverts are the strip verts, placed by the leg meet. This
+  is where the **profile-keyed** route reaches the guard, because §8.3.0.1 hands
+  the leg verts — and only them — a slide distance lengthened by `√2`;
+- the artificial extra point that closes a **valence-2** terminal — §7.5's
+  topology bullets start at `n = 3`, so that terminal has no section of its own;
+  §8.8.2.2 is the nearest thing to a statement of it, and notes it is otherwise
+  undocumented here. Only that *third*, artificial point is a slide; the
+  valence-2 terminal's two strip verts take §7.3's perpendicular-in-face
+  placement and do **not** route through the primitive;
+- the two `E`-flanking boundverts at a terminal under **`PERCENT` / `ABSOLUTE`**,
+  which replace the angle solve by a plain slide (§7.5.3);
+- the anti-parallel degenerate fallback of the offset-line meet (§7.6.2), which
+  resolves a zero-area sector by sliding along the common line;
+- the all-collinear fallback of the `loop_slide` silhouette solve (§8.8) — when
+  *neither* flanking offset line meets the silhouette edge, the result is a plain
+  slide along that edge. (`loop_slide`'s **`PERCENT` / `ABSOLUTE`** shortcut is
+  the one placement in the operator that puts a point on an edge *without* going
+  through the primitive: it interpolates or steps along the edge directly and is
+  therefore **unguarded**. Faithful parity means reproducing that omission, not
+  tidying it up.)
+
+**Which placements do *not*.** The leg meet (§7.5.1) and the junction meet
+(§7.6.2) are line-intersection solves, not slides; they can also run past a far
+endpoint, but they are guarded by the **span clamp** of §7.5.2, which snaps the
+result **exactly onto** the endpoint with no gap at all — and whose trigger is
+not the mirror of this one either: it carries a
+[relative slack band](#span-clamp-band) of `1e-4` of the leg's length at each
+end, where this guard's `>` is exact. Two guards, two
+different landing points, `5e-5` apart. §4.4.1
+[tabulates all three](#three-overshoot-guards) "past the far endpoint" mechanisms
+side by side; get the routing right or a terminal will be off by exactly the gap.
+
+**The guard itself knows nothing about `profile`.** It is armed identically on
+every profile branch and for every `profile_type`. What *is* profile-dependent is
+the slide **distance handed to it** — §8.3.0.1's `√2` lengthening on the concave
+(`profile < 0.25`) and custom branches — and that is the only **profile-keyed**
+route by which the guard is reached at offsets that fit comfortably on the edge.
+Read §8.3.0.1 for the resulting knee (`offset = |leg| / √2`) and the worked
+numbers. It is a *reachability* asymmetry, not a rule asymmetry: do not gate the
+clamp on the profile.
+
+**And profile is not the only route in.** The `offset_type` re-measurement of
+§4.3 is entirely profile-blind and reaches the same clamp from a *small*
+`offset`: `WIDTH` divides by `|2·sin(φ_i)|`, so a sharp corner demands a slide
+far longer than its own edges; `DEPTH` divides by `|cos(φ_i)|`, so a
+near-straight corner does the same. Either can hand the primitive a `d_i` that
+overshoots at an offset the user would call modest, on the round profile, at
+`segments = 1`, with no concave or custom curve anywhere in sight. The practical
+consequence for an implementation: **the clamp cannot be a concave-branch special
+case.** It belongs in the primitive, where every route — profile-keyed or
+`offset_type`-keyed — passes through it. §4.3's closing paragraph states the same
+thing from the mode side.
+
+The relationship between this per-edge guard and `clamp_overlap`'s global
+collision clamp is pinned down in §4.4.1: this guard is the single-ended,
 per-edge *subset* of what `clamp_overlap` guarantees.
 
 ### 4.2 The cap-vertex (segment count and parity)
@@ -522,15 +705,31 @@ are the same on every edge by construction. In every mode the result is still
 surgery downstream is mode-agnostic.
 
 **Clamping interaction (§4.1).** Whatever `d_i` a mode produces is still subject
-to the §4.1 edge-length guard: a ring vert must not overshoot its far endpoint
-(`d_i < |A_i − v|`). The angle modes make overshoot *easier* to hit — a sharp
+to the [§4.1 edge-length guard](#slide-clamp): a ring vert must not overshoot its
+far endpoint. The non-clamping condition is `d_i ≤ |A_i − v|` — the trigger is a
+**strict** `>` (§4.1 property 2), so a `d_i` that resolves to exactly the edge
+length is left alone and lands the vert precisely on `A_i`.
+The angle modes make overshoot *easier* to hit — a sharp
 corner under `WIDTH`, or a near-straight corner under `DEPTH`, can demand a
 `d_i` far larger than the edge it rides on — so the foundational contract is the
-same as for `OFFSET`: the placement above is the spec when `d_i` fits, and an
-implementation should guard the degenerate overshoot (the job `clamp_overlap`
-generalises, §4.4). `PERCENT` with `offset ≤ 100` can never overshoot by
+same as for `OFFSET`: the placement above is the spec when `d_i` fits, and when
+it does not, the §4.1 slide primitive lands the vert `5e-5` short of the far
+endpoint (a fixed, absolute gap, independent of how far `d_i` overshot). The
+mode's re-measurement therefore feeds the *same* primitive with the *same* guard;
+there is no per-mode clamp. `PERCENT` with `offset ≤ 100` can never overshoot by
 construction; `PERCENT` with `offset > 100` and any `ABSOLUTE`/angle slide can,
-and is clamped like `OFFSET`.
+and is clamped exactly as `OFFSET` is. (`clamp_overlap`, §4.4, generalises this
+to a *global* reduction of the offset itself — a different mechanism; §4.4.1
+separates the two.)
+
+This is the **second, profile-blind route** into the guard, and it is the reason
+the guard cannot live on a profile branch. §8.3.0.1's `√2` lengthening reaches
+the clamp from a *modest* offset only on the concave and custom profiles; the
+`WIDTH` / `DEPTH` re-measurement here reaches it from a modest offset on **any**
+profile, including the default round one, purely because the corner is sharp
+(`WIDTH`) or nearly straight (`DEPTH`). An implementation that arms the clamp
+only where §8.3.0.1 hands over a lengthened distance is correct on the concave
+sweep and silently wrong on a sharp-corner `WIDTH` bevel.
 
 ### 4.4 `clamp_overlap` — limiting the offset so bevels never collide
 
@@ -551,7 +750,9 @@ same mechanism:
 
 - **§4.1 is a per-edge, single-ended floor on degeneracy.** It is the local
   guard that keeps *one* ring vert from sliding past *its own* edge's far
-  endpoint (`d_i < |A_i − v|`). It fires per edge, clamps only that edge's slide,
+  endpoint (it fires on `d_i > |A_i − v|`, strictly — see
+  [§4.1](#slide-clamp) property 2 for why the boundary case
+  `d_i == |A_i − v|` is *not* clamped). It fires per edge, clamps only that edge's slide,
   and exists even when `clamp_overlap == false` — it is the minimum any
   implementation must do to avoid producing an inverted edge. It says nothing
   about a *second* bevel approaching from the far end of the same edge, nor about
@@ -574,6 +775,37 @@ proportional rather than each corner clamping independently and warping the
 shape). With `clamp_overlap == false`, §4.1 still runs as the last-resort
 degeneracy floor; with `clamp_overlap == true`, the offset has already been
 reduced enough that §4.1 typically has nothing left to clamp.
+
+<a id="three-overshoot-guards"></a>
+
+**Three guards say "not past the far endpoint", and they are all different.**
+This is the single most confusable area of the operator, because the three fire
+on overlapping inputs and produce landing points that differ by a small but
+strictly A/B-visible amount. Route each placement to the right one:
+
+| | §4.1 slide clamp | §7.5.2 span clamp | `clamp_overlap` (§4.4) |
+|---|---|---|---|
+| **What it guards** | a **plain slide** of a distance `d` along one edge | an **offset-line meet** (§7.5.1 / §7.6.2) whose result projects off the zero-offset leg's span | every slide distance in the whole operation |
+| **Trigger** | `d > \|A − v\|`, strictly | the along-leg projection `s_leg` leaves `[0, 1]` **by more than a relative slack band** of `1e-4` at each end — the exact test is in [§7.5.2](#span-clamp-band), and it is *not* a knife-edge at `0` and `1` | the requested offset exceeds the smallest collision offset anywhere |
+| **What it changes** | that one call's slide distance | that one meet's result point | the offset, globally, before any surgery |
+| **Where the vertex lands** | `\|A − v\| − 5e-5` from `v` — a fixed absolute gap **short of** `A` | **exactly on** `A` (or exactly on the corner vertex, at the `s_leg < 0` end) — no gap | wherever the reduced offset puts it; nothing is snapped |
+| **Footprint** | one vertex | one vertex | the entire beveled region, uniformly scaled |
+| **Gated by a parameter?** | no, always armed | no, but only armed where a *meet* placed the vertex — so at a terminal under `OFFSET` / `WIDTH` / `DEPTH`, and **not** under `PERCENT` / `ABSOLUTE`, which replace the flanking meets by plain slides (§7.5.3) and hence route them to the **slide** clamp instead | yes, on `clamp_overlap` |
+
+The `5e-5`-versus-`0` distinction in the "where it lands" row is the one that
+bites: a terminal that places its **leg** verts by the slide clamp and its
+**flanking** verts by the span clamp puts the two families on *different* rules,
+and an implementation that snaps both bodily onto the far endpoint is right about
+the flanking verts and wrong by `5e-5` about the leg verts — five buckets of the
+`1e-5` position grid the exact canonical comparison quantises to
+([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md), "Tolerance is a grid, not a
+metric") on an otherwise-perfect mesh, which an exact comparison rejects.
+
+And the `offset_type` row of the last line is the trap under the trap: under
+`PERCENT` / `ABSOLUTE` those same flanking verts are **not** span-clamped at
+all — they are plain slides, so they land `5e-5` short like the leg verts, not
+exactly on the endpoint. The column that decides which guard applies is *how the
+vertex was placed*, never *which family it belongs to*.
 
 #### 4.4.2 The vertex-bevel collision offset
 
@@ -684,9 +916,14 @@ meet-at-the-midpoint bevel versus a crossed-over self-overlap. That difference i
 the contrast pinned by the A/B scaffold (§9). Note that at a *single* beveled
 vertex the same machinery reduces to "don't overshoot your own edge": with only
 one end beveled, `k_b = 0` and `edge_collision_offset = L`, so `clamp_overlap`
-only changes the result once `offset ≥ L`, exactly where §4.1's guard would have
-fired anyway — which is why the meaningful clamp contrast needs *two* bevels
-sharing an edge.
+only changes the result once `offset > L`, essentially where §4.1's guard would
+have fired anyway — which is why the meaningful clamp contrast needs *two* bevels
+sharing an edge. ("Essentially", not "exactly": the two do not agree on the
+resulting *position*. `clamp_overlap` scales the offset down to `L`, landing the
+ring vert on the far endpoint; §4.1 leaves the offset alone and lands it `5e-5`
+short. So the pair is distinguishable even at a single vertex — just not by
+topology, and not above a tolerant comparator's band. See §4.4.1's
+[three-guard table](#three-overshoot-guards).)
 
 ---
 
@@ -6468,6 +6705,18 @@ junctions are in scope — between strips of adjacent beveled edges). The
 foundational isolated-edge case assumes `offset` is small enough that the strip
 fits within both incident faces; the full edge-bevel collision geometry is §7.6.
 
+**"Analogue of" is not "the same guard", and the difference is positional.** A
+strip vert is placed by a *meet*, not by a slide, so it does not go through
+[§4.1's shared slide primitive](#slide-primitive) at all: when it runs past a
+leg's far
+endpoint it is the **span clamp** of §7.5.2 that catches it — snapping it
+**exactly onto** that endpoint. §4.1's slide clamp, which stops `5e-5` **short**,
+governs the placements that really are plain slides: this endpoint's leg verts
+(§7.5's `n ≥ 4` bullet) and the whole of §4's vertex-mode ring. The two coexist at
+a single valence-≥4 terminal, on different vertices of the same ring. Route each
+by *how the vertex was placed*, not by *which structure it belongs to*; §4.4.1
+[tabulates the three guards](#three-overshoot-guards).
+
 ### 7.4 Worked count delta: one cube edge
 
 Take the [cube fixture](../../bmesh-compat-tests/src/fixtures.rs) (8 V / 12 E /
@@ -6568,12 +6817,41 @@ The **topology** of the close depends only on valence:
   rebuilt face, hence no corner run and no per-edge inheritance — is §7.7.3's first
   consequence bullet.
 - For `n ≥ 4` there are two or more non-`E` faces and unbeveled legs between the
-  strip sides. Each **unbeveled** incident edge then receives an **on-edge** vert,
-  slid the offset distance along that edge away from the endpoint (the §4 slide,
-  reused), and a small fill face whose boundary runs `(strip vert) → (the on-edge
-  verts in disk order) → (strip vert)` closes the gap across the surviving
-  unbeveled edges. This is the case where a *distinct* endpoint fill face first
-  appears.
+  strip sides. The legs then split into **two** families, placed by **two
+  different rules**, and conflating them is the commonest error here:
+
+  - **The two legs immediately flanking `E`** in disk order carry the beveled
+    edge's own two strip verts. Those are placed by the **leg meet** of §7.5.1
+    (or, under `PERCENT` / `ABSOLUTE`, by a plain slide along the leg — §7.5.3),
+    and they get **no** on-edge vert of their own and **never** take the `√2` of
+    the next bullet. When the meet runs off the leg it is the **span clamp** of
+    §7.5.2 that catches it, landing the vert *exactly on* the leg's far endpoint.
+  - **Every leg strictly *between* those two** — the legs **not** adjacent to
+    `E` — receives one **on-edge** vert, slid along that edge away from the
+    endpoint (the §4 slide, reused — including
+    [§4.1's clamp](#slide-clamp), which this placement reaches routinely). There
+    are `n − 3` of them, so a valence-4 terminal has exactly one and a valence-5
+    terminal two. §8.3.0.1 states the same split from the boundvert-ring side,
+    and the resulting boundvert count is `2 + (legs not adjacent to E)`.
+
+  A small fill face whose boundary runs `(strip vert) → (the on-edge verts in
+  disk order) → (strip vert)` then closes the gap across the surviving unbeveled
+  edges. This is the case where a *distinct* endpoint fill face first appears.
+
+  **The on-edge verts' slide distance is not always the plain offset.** On the
+  **concave** superellipse branch (`profile < 0.25`, strictly) and for every
+  **custom** profile type it is `offset·√2`, per §8.3.0.1's `leg_slide_distance`
+  rule — a bound that pushes the vert out to the far corner of the profile box.
+  This applies **only** to the non-`E`-adjacent on-edge verts of the second
+  bullet above; the two `E`-flanking strip verts are meet-placed and are not
+  lengthened. That rule is keyed on the profile alone and is independent of
+  `segments` and of the fill method, so it applies here at `segments = 1` exactly
+  as it does at the multi-segment terminal §8.3.0.1 describes. The `√2` is what
+  makes §4.1's clamp reachable at offsets well under the leg length: see
+  §8.3.0.1's ["Interaction with §4.1's slide clamp"](#leg-slide-clamp-knee).
+  (It is not the only route to that clamp — §4.3's `WIDTH` / `DEPTH`
+  re-measurement reaches it on any profile; see §4.1's "profile is not the only
+  route in".)
 
   This holds at an **open fan** too, and with the same numbers: a boundary terminal
   of face-bearing valence ≥ 4 keeps two or more legs' worth of real faces, mints
@@ -6996,7 +7274,13 @@ outside the leg's span" is only a well-posed question for the strip vert that la
 and is never inside the leg's segment in the set-containment sense. The clamp
 parameter is therefore the **along-leg projection**:
 
+<a id="span-clamp-band"></a>
+
 ```rust
+/// Relative slack on *each* end of the span, as a fraction of the leg's own
+/// length. The test is NOT a knife-edge at 0 and 1.
+const SPAN_SLACK: f32 = 1.0e-4;
+
 // `leg` is whichever of the two inputs carries offset 0 (at a terminal, always
 // the leg; at a junction this clamp is inert unless a flanking offset is 0).
 // `meet` is the §7.5.1 result — on the leg's line or on `E`'s offset line,
@@ -7005,10 +7289,32 @@ let leg_vec = leg.other_end() - endpoint;          // NOT normalised: its length
 let leg_len_sq = dot(leg_vec, leg_vec);            // is the span being clamped to
 let s_leg = dot(meet - endpoint, leg_vec) / leg_len_sq;  // fraction of the leg
 
-if s_leg < 0.0 { return endpoint; }                // nearer end = the endpoint
-if s_leg > 1.0 { return leg.other_end(); }         // nearer end = the leg's far vert
-meet                                               // in span: keep the §7.5.1 meet
+if s_leg <= -SPAN_SLACK      { return endpoint; }        // nearer end = the endpoint
+if s_leg >= 1.0 + SPAN_SLACK { return leg.other_end(); } // nearer end = the leg's far vert
+meet                                                     // in span: keep the §7.5.1 meet
 ```
+
+**The `1e-4` slack band, and why it is stated as a fraction.** The trigger is
+*not* `s_leg ∉ [0, 1]`. The test tolerates the meet running a little past either
+end before it fires: the vertex must be off the span by more than `1e-4` **of the
+leg's own length** — an absolute distance of `1e-4 · |leg|` — at the endpoint end
+or at the far end. Both comparisons are **non-strict** (`≤` / `≥`), so a meet
+sitting exactly on a band edge *does* clamp; and because the band is expressed
+relative to the leg, a short leg gets a proportionally short band and a long one a
+long band. Three consequences worth carrying:
+
+- The admissible interval is `(−1e-4, 1 + 1e-4)`, not `[0, 1]`. A meet at
+  `s_leg = 1.00005` is **kept**, and lands slightly *past* the leg's far vertex.
+- The band is symmetric, so it does not matter which end of the leg you measure
+  the projection from; reading `s_leg` from the leg's other vertex just mirrors
+  the interval.
+- In `s_leg` the band is exactly `1e-4` by construction, whatever the leg's
+  length; in world units it is `1e-4 · |leg|`, so on a unit-length leg it is
+  twice as coarse as §4.1's `5e-5` slide-clamp gap. On the `0.99981`-long-leg
+  fixture below that works out to about `1e-4` of world distance, and it shifts
+  the flip point by about `2e-5` in the offset — small, but the same order as the
+  resolution the sweep rows are quoted at, which is why those rows are a shape
+  and not a set of regression targets.
 
 > **Notation.** The along-leg projection is written `s_leg` throughout, *not* `s`.
 > Elsewhere in this document `s` is the count of beveled edges meeting at a vertex
@@ -7030,7 +7336,7 @@ implementor:
    from the meet it already has, or from the along-leg parameter the
    closest-approach solve returns for the leg's line, and it will get the same
    number to floating-point noise. There is no third answer to worry about.
-3. **The snap discards the lateral component.** When `s_leg` leaves `[0, 1]` the result
+3. **The snap discards the lateral component.** When `s_leg` leaves the band the result
    is the leg's endpoint **itself**, a point *on* the leg — not the leg's endpoint
    pushed sideways onto `E`'s offset line, and not the meet slid back along `E`'s
    offset line. So the clamp can move the after-`E` strip vert **off** `E`'s offset
@@ -7061,9 +7367,13 @@ which is f32 slop in the closest-approach solve, not a real departure from
 linearity). Reproduce the *shape* and the flip point, not the last digit of an
 intermediate row.
 
-The flip happens where `s_leg` crosses `1`, i.e. at `offset ≈ 0.19035` on this
-fixture (`1 / 5.2534`), and `s_leg` is linear in the offset
-(`s_leg ≈ 5.2534 · offset` here). Past the
+The flip happens where `s_leg` crosses `1 + 1e-4`, i.e. at `offset ≈ 0.19037` on
+this fixture (`1.0001 / 5.2534`; the band adds about `2e-5` to the naive
+`1 / 5.2534 = 0.190353`), and `s_leg` is linear in the offset
+(`s_leg ≈ 5.2534 · offset` here). The `0.1903` and `0.1910` rows straddle the
+flip under either reading, which is why the sweep still reads correctly, but a
+fixture engineered to sit between `0.190353` and `0.190372` would resolve the
+band and nothing else. Past the
 flip **both** strip verts sit exactly on their own leg's far vertex, coincident
 with it — including the after-`E` one, whose distance from `E`'s line drops from
 `0.19` to the leg endpoint's own `0.13777`. That is property (3) in a number: the
@@ -7078,9 +7388,22 @@ The clamp is **per sector**: each strip vert is tested against *its own* adjacen
 leg, and one may clamp while the other does not (the single-leg
 `Fixture::shallow_terminal_quad_pair` at `3°` clamps only its shallow sector). When
 both inputs carry nonzero offset the clamp is inert — but at a terminal exactly one
-input, the leg, is always zero-offset, so it is always armed on the leg side. This
+input, the leg, is always zero-offset, so wherever a **meet** happens at a terminal
+this clamp is armed on the leg side. This
 is the terminal analogue of the §7.6.2 **zero-offset overshoot guard** and is what
 keeps an oblique or short-leg terminal from blowing up.
+
+**It is armed on the meet, not on the terminal.** The clamp is a post-check
+*inside* the offset-line meet, so it only exists where a meet ran. Under
+`PERCENT` / `ABSOLUTE` the two `E`-flanking boundverts are placed by a plain slide
+along the leg instead (§7.5.3) — no meet, hence no span clamp, and their overshoot
+is caught by [§4.1's slide clamp](#slide-clamp), which lands them `5e-5` **short**
+of the leg's far endpoint rather than exactly on it. So "a terminal's flanking
+verts snap exactly onto the endpoint" is an `OFFSET` / `WIDTH` / `DEPTH`
+statement, not a terminal-wide one, and the two `offset_type` families differ by
+exactly the `5e-5` gap. §4.4.1's
+[three-guard table](#three-overshoot-guards) records the same split in its
+"gated by a parameter?" row.
 
 > **Vacuity warning for anyone writing a regime test.** Once the clamp fires, the
 > regime-2 and regime-3 normals both land past the span and snap to the *same* leg
@@ -11289,7 +11612,15 @@ the disk so `E` is the beveled edge and walk the disk from `E`:
   the two lines happen to be coplanar (a planar terminal, or any regime-3 sector)
   do the two readings coincide. This is the chain's `end`.
 - Both flanking boundverts are then subject to the **zero-offset span clamp** of
-  §7.5.2, which can snap either of them bodily onto its leg's far endpoint.
+  §7.5.2, which can snap either of them bodily onto its leg's far endpoint —
+  **but only because they were placed by a meet.** Under `PERCENT` / `ABSOLUTE`
+  the two flanking boundverts are placed by a plain slide along the leg instead
+  (§7.5.3, and §7.5.2's "armed on the meet, not on the terminal"); there is then
+  no meet to post-check, and their overshoot is caught by
+  [§4.1's slide clamp](#slide-clamp), landing them `5e-5` **short** of the
+  endpoint rather than exactly on it. The `5e-5`-versus-`0` difference is
+  `offset_type`-keyed here, and §4.4.1's
+  [three-guard table](#three-overshoot-guards) tabulates it.
 - **One on-edge vert per *additional* leg** — for each unbeveled leg that is **not
   adjacent to `E`** (i.e. legs strictly between the two `E`-flanking legs in disk
   order), one vert slid along that leg from the terminal vertex (§7.5). This is an
@@ -11348,6 +11679,118 @@ the disk so `E` is the beveled edge and walk the disk from `E`:
   Two distinct `√2`s, two distinct causes. (§8.3.0.2.1 measures the plain-offset
   arm at `profile = 0.25` against `profile = 0.5` and finds the leg vert
   byte-identical, which is what the strict `<` predicts.)
+
+  **This rule is not a `segments ≥ 2` rule and not a cutoff rule.** It is stated
+  here because this is where the leg vert is first named, but it lives in the
+  boundvert-ring construction that every terminal runs: it applies at
+  `segments = 1` (§7.5's `n ≥ 4` bullet), under **[V-ADJ]** exactly as under
+  **[V-CUT]**, and it is entirely independent of `segments`. A sweep over
+  `segments` at fixed `profile` and fixed `offset` reads the leg vert at the
+  *identical* coordinate every time.
+
+  **It is also not §8.6.4's working curve.** The `profile < 0.25` predicate here
+  and the `r < 1` predicate that selects §8.6.4's anti-diagonal working curve are
+  the *same threshold* (§8.6.2 maps `profile = 0.25` to `r = 1`) but they are
+  unrelated mechanisms: §8.6.4 changes how the **profile chain's interior samples**
+  are spaced along a cross-section, and its effects are confined to the chain
+  (§8.6.4's scope statement says so). This rule changes where a **leg vert** — a
+  boundvert on an edge the profile never touches — is placed. Anything that
+  displaces a leg vert and *only* a leg vert is this rule, not that one. The
+  coincident threshold makes them easy to conflate and the conflation sends a
+  reader to the wrong subsection.
+
+  <a id="leg-slide-clamp-knee"></a>
+
+  **Interaction with §4.1's slide clamp — the knee at `|leg| / √2`.** The
+  lengthened distance is fed to the ordinary
+  [slide primitive](#slide-primitive), so it meets
+  §4.1's guard unchanged: if it exceeds the leg's own length the vert is placed
+  a fixed `5e-5` **short of the leg's far endpoint**, and stays there however
+  much larger the requested distance grows. Because the two branches feed that
+  guard *different* distances, they have **different knees** on the same leg:
+
+  ```text
+     leg length L,  requested offset t,  leg slide distance d
+
+       profile >= 0.25 (and superellipse):  d = t          clamps when t > L
+       profile <  0.25,  or custom type:    d = t·√2       clamps when t > L/√2
+
+     so the concave / custom branch starts clamping at
+         t = L / √2  =  0.70711 · L
+     while the round / flat / square branch does not clamp until t = L.
+  ```
+
+  That is what makes this guard reachable on realistic input **by the
+  profile-keyed route**: on the `profile ≥ 0.25` branch a leg vert only clamps
+  once the offset exceeds the
+  entire leg, which `clamp_overlap` (§4.4) normally prevents and which a caller
+  rarely asks for. On the concave / custom branch it clamps from **`70.7 %` of
+  the leg**, comfortably inside the range a user sweeps. (It is not the *only*
+  route: §4.3's `WIDTH` / `DEPTH` re-measurement is profile-blind and can hand
+  the primitive an overshooting slide from a small offset on any profile — see
+  §4.1's "profile is not the only route in". The clamp therefore belongs in the
+  slide primitive, not on this branch.) An implementation that
+  applies the `√2` but omits §4.1's clamp diverges over the whole band
+  `t ∈ (L/√2, L]`, and the divergence **grows linearly with the offset** — the
+  reference's answer is pinned at `L − 5e-5` while the un-clamped answer keeps
+  running out to `t·√2`.
+
+  **Worked, on a leg of length `0.4`** — a hexagonal tube of radius `0.4`, whose
+  circumferential edges are therefore each exactly `0.4` long. Bevel **one**
+  circumferential edge of an interior ring, at `profile = 0` (square-in, deep in
+  the concave band). Each of its two endpoints is a disk-valence-4 terminal (two
+  circumferential spokes, two axial), so each has exactly **one** non-adjacent
+  leg — the *disk-opposite* one, i.e. the next circumferential edge round — and
+  that leg carries the single leg vert. Knee at `0.4/√2 = 0.282843`:
+
+  ```text
+     offset t   d = t·√2    clamps?   leg-vert distance from the terminal vertex
+     0.20       0.282843    no        0.282843
+     0.28       0.395980    no        0.395980
+     t = L/√2   0.400000    no*       0.400000     (idealised knee — NOT a sample)
+     0.30       0.424264    yes       0.39995      = 0.4 − 5e-5
+     0.32       0.452548    yes       0.39995
+     0.35       0.494975    yes       0.39995
+     0.39       0.551543    yes       0.39995
+
+     * the knee row is the exact real number L/√2 = 0.2828427124746..., and it is
+       an idealised boundary, not a measurement. §4.1's trigger is a strict `>`,
+       so a slide that resolves to EXACTLY L is not clamped and lands on the far
+       endpoint itself — but "exactly" is the whole content of the row, and it
+       is unreachable in f32: the printed 6-digit 0.282843 already resolves to
+       0.40000007 > 0.4 and CLAMPS, and even the nearest f32 to L/√2 has to
+       survive `d` being recomputed from f32 coordinates. Do not use this row as
+       a test point. The two rows that bracket it (0.28 and 0.30) are the pins;
+       one f32 step above the true knee the vert jumps back to 0.39995.
+  ```
+
+  The `0.39995` column is **constant** past the knee — that flatness is the
+  fingerprint of the clamp, and it is what distinguishes "clamped" from any
+  smooth alternative placement rule. Concretely, on that prism with the terminal
+  vertex at `(0.2, 0.34641, z)` and the leg's far endpoint at
+  `(−0.2, 0.34641, z)`, every offset from `0.30` upward puts the leg vert at
+  `(−0.19995, 0.34641, z)`; an unclamped implementation puts it at
+  `(0.2 − t·√2, 0.34641, z)`, i.e. `0.094975` *past* the **far vertex** at
+  `t = 0.35` — `9497` quanta of the `1e-5` position grid the canonical comparison
+  quantises to ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) — inverting the
+  leg. The quantity an A/B run actually reports is the slightly larger one: the
+  divergence is measured against the *clamped* answer at `−0.19995`, not against
+  the far vertex at `−0.2`, so it is `0.095025` — **`9502` quanta**, exactly five
+  more, the `5e-5` gap itself. Either number is orders of magnitude outside the
+  tolerant band (five quanta at these coordinates); the distinction matters only
+  because this section is about not confusing "onto the endpoint" with "`5e-5`
+  short of it". The whole
+  difference is carried by a single mirrored pair of
+  vertices — one leg vert per terminal, the two terminals of the one beveled edge
+  — with `V`/`E`/`F` unchanged: §4.1's local-footprint signature. Nothing else in
+  the operation participates. In particular the reading is **unchanged** by
+  `segments`, **unchanged** by `vmesh_method`, and unaffected by what happens at
+  the *other* end of the beveled edge: adding more beveled edges there turns that
+  endpoint into a §7.6 junction, which uses an entirely different builder, but
+  this endpoint is still a terminal with one arriving beveled edge and still
+  places its leg vert by this rule. A leg vert clamped `5e-5` short of its far
+  endpoint is therefore **not** evidence of anything junction- or fill-related;
+  it is this rule and §4.1's guard, and nothing else.
 
 The count of boundverts is therefore `2 + (number of legs not adjacent to E)`, and
 **the boundvert count is the fill's discriminant**: two ⇒ no fill, three ⇒ fan,
@@ -11495,7 +11938,9 @@ boundvert-count rule below):
   superellipse `profile < 0.25` (strictly below), per §8.3.0.1's `leg_slide_distance`
   rule. So it is constant across the whole `profile ≥ 0.25` band — the flat straight
   chord (`0.25`) and the round arc (`0.5`) put the leg vert at the *identical* point,
-  which is what the flat-profile oracle below measures.
+  which is what the flat-profile oracle below measures. On the lengthened branches
+  the resulting distance is subject to §4.1's slide clamp, whose knee sits at only
+  `|leg| / √2` — see §8.3.0.1's ["Interaction with §4.1's slide clamp"](#leg-slide-clamp-knee).
 
 So the fill ring has `(segments + 1) + (n − 3)` boundary verts. The original
 terminal vertex is **consumed** (removed): the leg verts sit on the legs where it
@@ -18624,7 +19069,13 @@ curve:
     offset (the same lengthening superellipse `profile < 0.25` gets) — the pivot is
     pushed out to the profile box's far corner, because a custom curve, like a concave
     notch, can reach that corner and a pivot left at the plain offset would sit inside
-    the swept cross-section (§8.3.0.1 derives the bound);
+    the swept cross-section (§8.3.0.1 derives the bound). The lengthened slide is
+    still subject to §4.1's clamp, which it reaches from `offset = |leg| / √2` —
+    so on these two branches, and only on them *by a profile-keyed route*, a leg
+    vert routinely ends up pinned `5e-5` short of its leg's far endpoint. (The
+    `offset_type` re-measurement of §4.3 reaches the same clamp on any profile
+    and is not keyed on this branch at all; see §4.1's "profile is not the only
+    route in".)
   - **topological:** at a three-boundvert terminal, a leg vert lying in the profile
     plane makes the fill emit its ring **whole** instead of fanning it, so the fill's
     *face count* depends on `profile_type`. This is the only place in the operator
@@ -20953,6 +21404,24 @@ to the ring corners, interior evenly chord-spaced. It feeds §8.2.2.1's
 > §8.6.1's [near-miss blockquote](#not-a-branch) makes the same point from the
 > algebraic side; this one is the *scope* statement, which is what a downstream reader
 > needs.
+>
+> **Corollary, because the threshold is shared and the mechanisms are not.** `r < 1`
+> is also the predicate for §8.3.0.1's **leg-vert `√2` slide** at a terminal — on the
+> *superellipse* branch. (§8.3.0.1's rule has a second arm this solver has no
+> counterpart for: a **custom** `profile_type` takes the `√2` unconditionally and
+> has no `r` at all, so the two predicates coincide on one branch and not on the
+> other.) Via that slide, the threshold is also the predicate for the only
+> **profile-keyed** route to §4.1's slide clamp — §4.3's `WIDTH` / `DEPTH`
+> re-measurement is a second, profile-blind route that this threshold says nothing
+> about. All of that is a *coincidence
+> of threshold*, not a consequence of the working curve: the `√2` slide moves a
+> boundvert on an unbeveled **leg**, an edge no profile chain ever touches, and it
+> would still fire if this solver did not exist. When a concave-profile bevel is seen
+> to displace only leg verts — exactly one per terminal at disk valence 4, two at
+> valence 5, `n − 3` in general — with the chain itself
+> unchanged, the cause is §8.3.0.1 + §4.1 and **not** anything in §8.6.4. Look for a
+> working-curve fault only in the chain's *interior samples*, per the worked chain
+> below.
 
 <a id="concave-worked-chain"></a>
 
@@ -24198,6 +24667,15 @@ input mesh and `offset`, the post-operator meshes are **isomorphic per
   §4 slide; two implementations agree if each ring vert lands in the same
   quantised position bucket ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)),
   so a wrong slide distance or direction is observable as a position divergence.
+  The **exact** comparison quantises to a `1e-5` grid; the **tolerant** one
+  matches within `1 quantum + 1e-4·|coordinate|` per axis, which is already five
+  quanta at coordinates of order `0.35`. The numbers, and which claims each
+  strength can carry, are in
+  [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md#the-two-comparison-strengths-and-their-actual-numbers).
+  This matters wherever the operator's own constants are of that size: §4.1's
+  slide clamp lands a vertex exactly `5e-5` — five quanta — short of an endpoint,
+  which the exact comparison distinguishes from the §7.5.2 span clamp's snap
+  *onto* the endpoint, and the tolerant one does not.
 - **Sub-element customdata identity.** Per-edge customdata on the new edges
   follows the §6.5 inheritance: surviving (re-pointed) edges keep their own
   layers, and each freshly-minted chamfer / fill edge inherits the per-edge
@@ -24314,8 +24792,9 @@ Strong A/B cases for the foundational case (building on
   self-overlapping inner segment when unclamped), so this is a contrast pin: a
   regression that ignored `clamp_overlap` and always took the raw offset would
   reproduce the unclamped geometry. (At a *single* beveled vertex the clamp
-  reduces to the §4.1 edge-length guard and only bites at `offset ≥ L`, so the
-  meaningful contrast needs the shared-edge pair, §4.4.3.)
+  reduces to the §4.1 edge-length guard, which on the vertex-mode ring only bites
+  at `offset > L` — strictly greater — so the meaningful contrast needs the
+  shared-edge pair, §4.4.3.)
 
 - **Per-edge customdata inheritance on the new edges (§6.5).** Tag every cube
   edge with a distinct per-edge value (a Float3 `tint`, the shared edge `{0,1}`

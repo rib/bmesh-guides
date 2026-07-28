@@ -195,6 +195,54 @@ occupy any particular indices.
   sensitive to this should keep their A/B fixtures away from grid boundaries, or
   the comparison can be switched to a sort-then-threshold scheme.
 
+### The two comparison strengths, and their actual numbers
+
+Operator guides regularly need to say "this divergence is *N* buckets wide, so
+the comparison sees it", which is only checkable if the grid size is written
+down somewhere. It is here.
+
+The comparison comes in two strengths, and they answer different questions:
+
+- **Exact.** Each coordinate is rounded to the nearest multiple of a **position
+  quantum of `1e-5`** and the resulting integer triples are compared for exact
+  equality. So the smallest divergence this path can be *guaranteed* to see is
+  one quantum, and any divergence at all may be seen — a sub-quantum difference
+  is caught whenever it happens to straddle a grid line, and missed otherwise.
+  This is the strength almost every A/B pin uses, and it is the one an operator
+  guide means when it counts "buckets" or "quanta".
+
+  Two other quanta ride alongside it: per-element **customdata** float values use
+  the same `1e-5`, and **normals** a looser `1e-3`, because area-weighted normal
+  accumulation drifts further under float arithmetic than a position does.
+
+- **Tolerant.** Used where two backends compute the same geometry through
+  genuinely different arithmetic (one accumulating in `f32`, the other in `f64`
+  and casting down), which disagree by an amount **proportional to coordinate
+  magnitude** rather than by a fixed absolute amount. Two quantised positions
+  match when they are within a **Chebyshev (per-axis) band of one quantum plus
+  `1e-4 · |coordinate|`**, the magnitude taken as the larger of the two across
+  all axes. In quanta, that is `1 + ceil(1e-4 · |coordinate| / 1e-5)`:
+
+  ```text
+     |coordinate|    band (quanta)   band (world units)
+     0.1              2              2e-5
+     0.3              4              4e-5
+     0.35             5              5e-5
+     1.0             11              1.1e-4
+     2.0             21              2.1e-4
+  ```
+
+  The tolerant path relaxes **positions only** — the vertex bijection it finds is
+  still required to carry every edge and face over exactly, so topology is never
+  tolerated.
+
+The practical consequence for an operator guide: a fixed absolute divergence of a
+few quanta is reliably visible to the **exact** comparison and may be entirely
+**invisible** to the tolerant one, because the tolerant band overtakes it as soon
+as the coordinates are of order `0.1` and up. A guide pinning a fixed-size
+geometric constant (an epsilon, a snap gap) should say which strength its claim
+is about.
+
 ## References
 
 - [Mesh Comparison — Blender Developer Documentation](https://developer.blender.org/docs/features/objects/mesh/mesh_comparison/)
