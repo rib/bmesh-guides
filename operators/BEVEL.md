@@ -2810,6 +2810,7 @@ Two things stage 2 does **not** reach:
   > is what makes them look inert (§5.2.1 property 3) — it is a property of the
   > blend, not an exemption from it. An implementation that skips the blend on
   > survivors gets the profile verts wrong at every `segments ≥ 2`.
+
 - **Faces minted with no representative** skip stage 1 (they have nothing to
   copy from) but **still take stage 2**: default block, and slot = `material` if
   `material >= 0`, else the layer-default slot `0`. See §6.6.1.3.
@@ -3178,9 +3179,14 @@ when the corner's incident faces carry *different* slots.
 
 ##### 6.6.1.1 The representative face for the single-segment vertex cap
 
-This is the ring-spanning rule of §6.6.1 worked through on its simplest instance;
-what it establishes about the fan anchor carries verbatim to the junction patch,
-the endpoint fill, and the odd-`segments` centre n-gon.
+This is the ring-spanning rule of §6.6.1 worked through on its simplest instance.
+What it establishes about the *donor* — that it is the face on the trailing side
+of the ring's first boundvert — carries verbatim to the junction patch, the
+endpoint fill, and the odd-`segments` centre n-gon. What does **not** carry
+verbatim is how the ring's first boundvert is found: this subsection's cap runs
+the vertex-bevel reduction of [§7.6.1.2](#ring-origin), while every junction-side
+fill runs its edge-bevel form, which adds a beveled-spoke scan on top. Both are
+the same three-step machinery; only the last step differs.
 
 The vertex cap (§5.1) is the single n-gon that closes the ring of new ring-verts
 after a corner `v` is sliced off. This subsection derives its donor on the
@@ -3209,9 +3215,14 @@ per-corner frame:
 
 2. **Anchor the fan at its head edge `e[0]`.** The fan is a cycle, so it has no
    intrinsic "first" element from geometry alone; the operator picks a head edge
-   `e[0]` to start the walk from (see §6.6.1.2 for what determines it). Every
-   boundvert/ring-vert of the cap is then enumerated in fan order starting from
-   the boundvert that `e[0]` produces.
+   `e[0]` to start the walk from. **What picks it is
+   [§7.6.1.2](#ring-origin)** — the shared ring-origin rule, whose vertex-bevel
+   reduction is "the spoke array's slot 0", the array being seeded from `v`'s
+   stored attachment order and then oriented to the walk sense. §6.6.1.2 is about
+   the *consequence* of that (the donor is a construction artefact, not an
+   isomorphism invariant), not about the rule. Every boundvert/ring-vert of the
+   cap is then enumerated in fan order starting from the boundvert that `e[0]`
+   produces.
 
 3. **The cap inherits the face that sits CCW-*before* the head edge.** The cap's
    representative is the **"previous" original face of the head edge** — the face
@@ -3269,6 +3280,8 @@ inherits front's slot, not left's and not bottom's. Anchoring at `e01` instead
 would make the cap inherit bottom; anchoring at `e04` would make it inherit left.
 That last sentence is the whole subtlety, and §6.6.1.2 is about it.
 
+<a id="anchor-divergence"></a>
+
 ##### 6.6.1.2 What the ring-spanning donors are *not* invariant to — known divergence
 
 **Scope: every ring-spanning fill.** This subsection is *not* about the cap
@@ -3283,19 +3296,45 @@ outright by §6.6.1's rule.
 
 The rule in §6.6.1 / §6.6.1.1 is fully determined *except for the choice of head
 edge `e[0]`* (§6.6.1.1 step 2), which is what fixes the ring's first boundvert.
-The head edge is whatever edge the operator happens to visit
-first when it gathers `v`'s incident edges — the head of the vertex's disk cycle.
-That ordering is an **internal bookkeeping artifact of how the mesh was
-constructed** (the sequence in which edges were inserted into `v`'s disk), not a
+
+> **What fixes it is [§7.6.1.2](#ring-origin), not this subsection.** The ring
+> origin is a single mechanism shared by the vertex cap and every junction-side
+> ring-spanning fill, and §7.6.1.2 states it in full: a seed read off `v`'s
+> **stored** incident-edge order (last radial-1 spoke if the fan is open, else —
+> under edge bevel — the first beveled spoke), a fan walk from that seed whose
+> orientation is decided by an aggregate winding vote, and then, under edge bevel,
+> a scan for the first beveled spoke **starting at the resulting array's last
+> slot**. §7.6.1.2's "Scope" bullets give the per-mode reductions; the vertex-cap
+> one is that the origin is simply the array's slot 0, with no beveled-spoke scan
+> (there is nothing to scan *for* — every spoke gets a boundvert).
+>
+> Two earlier readings of the head edge appear in the wild and both are wrong.
+> *"The head of `v`'s disk cycle"* is right only in one narrow case — vertex bevel
+> on a **closed** fan whose walk came out unreversed, where the disk anchor and
+> slot 0 happen to coincide. It is wrong for an **open** fan (the seed moves to
+> the last radial-1 spoke, which need not be the anchor), wrong whenever the fan
+> walk **reverses** (slot 0 then holds the seed's forward neighbour *in the final
+> array order* — the last spoke the walk placed — not the seed), and wrong for
+> **every** junction-side fill (the junction patch, the
+> terminal fill, the centre n-gon), which additionally runs the beveled scan from
+> the array's last slot. *"Whatever edge the operator happens to visit first"* is not a rule at all.
+> This subsection's own claim — the one that survives, and its whole reason to
+> exist — is the *consequence*: whatever the origin resolves to, it resolves out of
+> **construction history**, not out of the corner.
+
+The stored order §7.6.1.2's seed is read from is an **internal bookkeeping artifact
+of how the mesh was constructed** (the sequence in which edges were attached to
+`v`, per [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5), not a
 property of the corner's geometry or topology. Note what is *not* in question: the
 fan's **direction** is pinned by the corner's outward normal (§6.6.1.1 step 1), so
 `prev_face` / `next_face` are themselves well-defined; only the fan's *starting
 point* floats. Two meshes that are identical up to
 [mesh isomorphism](../MESH_COMPARISON.md) — same positions, same incidence, same
-winding, same per-face materials — can disagree on which edge heads `v`'s disk,
-and therefore disagree on which of the equally-adjacent faces a ring-spanning fill
-inherits. All the candidate winners are genuine incident faces of `v`; they
-differ only by a cyclic rotation of the fan anchor.
+winding, same per-face materials — can disagree on the attachment order at `v`,
+and therefore on where §7.6.1.2's seed lands, and therefore on which of the
+equally-adjacent faces a ring-spanning fill inherits. All the candidate winners
+are genuine incident faces of `v`; they differ only by a cyclic rotation of the
+ring origin.
 
 **Scope this pessimism carefully — it only bites at a seam-free corner.** The
 anchor is read *only* when the corner has **no interpolation seam** at all; the
@@ -3323,18 +3362,32 @@ that builds its own corner fan
 will pick *some* incident face's slot — correct per the contract in §6.6 (an
 adjacent original face, never a global default, never slot 0 unless adjacent) —
 but it will only match a different engine's exact pick if it *also* reproduces
-that engine's disk-head convention for the corner. The canonical form
-([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) deliberately does **not**
-constrain element ordering, so it neither requires nor rewards reproducing the
-disk head; the two engines can agree on every observable invariant and still stamp
+that engine's **ring origin** for the corner — which per [§7.6.1.2](#ring-origin)
+means all three of the seed, the fan walk's orientation, and (under edge bevel)
+the last-slot beveled scan, not merely some "first edge" convention. The canonical
+form ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) deliberately does **not**
+constrain element ordering, so it neither requires nor rewards reproducing that
+origin; the two engines can agree on every observable invariant and still stamp
 different (but equally valid) slots on the cap or patch.
 
 **Contrast with the strip quad's endpoint dependence.** The strip donor (§6.6.1)
 keys on the beveled edge's *stored endpoint order* — also an internal artifact,
 but a far tamer one. An edge's endpoint order is fixed once, at edge creation,
-from the vertex order it was created with; it is not perturbed by subsequent
-insertions the way a disk-cycle head is, and two engines fed the same fixture
-build script create the same edge with the same endpoint order. So the strip
+from the vertex order it was created with, and **nothing later disturbs it**; two
+engines fed the same fixture build script create the same edge with the same
+endpoint order.
+
+The ring origin has no such immunity — and the reason is worth stating precisely,
+because the obvious guess is wrong. It is **not** that the disk anchor drifts: the
+anchor is *pinned* under insertion (a newly attached edge splices in just *before*
+it and the anchor does not move), and it re-seats only when the anchor edge itself
+is removed — see [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5.
+What moves is the **seed**. §7.6.1.2 step 1 reads the seed by scanning *forward
+from the anchor around the whole disk*, taking the last radial-1 spoke if the fan
+is open and otherwise the first beveled one — so every later attachment lengthens
+the scanned sequence and can capture the seed, with the anchor sitting perfectly
+still throughout. A stable anchor buys a stable *place to start scanning*, not a
+stable *answer*. So the strip
 donor is stated as a **rule to reproduce**, while the ring-spanning donor is
 stated as a **divergence to tolerate**. If a future canonical form ever grows an
 edge-orientation axis, the strip rule becomes assertable outright; the
@@ -3346,8 +3399,9 @@ hard equality. What a parity check *can* soundly assert in this case is the
 contract of §6.6 — the fill's slot is drawn from the multiset of `v`'s incident
 faces' slots, and is never a default/zero unless an incident face uses it — rather
 than which specific member of that multiset wins. An exact-match assertion is only
-achievable if both engines are first made to agree on the corner's disk-head edge,
-which is outside what the canonical form models and is not required for feature or
+achievable if both engines are first made to agree on the corner's **ring origin**
+— which, per [§7.6.1.2](#ring-origin), means agreeing on the attachment order at
+`v` and hence on the seed — which is outside what the canonical form models and is not required for feature or
 performance parity — **or** if the corner carries an interpolation seam, which
 routes the donor through the tie-break of §6.6.1.4 and removes the *anchor* from
 the picture.
@@ -4127,7 +4181,9 @@ are exactly where that framing breaks, and they are the rows to read first:**
 
 The donor column names the stage-1 donor where there is one; "none" means the row is
 template-less. Rows marked **(anchor)** carry §6.6.1.2's known divergence: the donor
-is pinned by a rule but the rule reads the corner's fan anchor, which is not an
+is pinned by a rule — [§7.6.1.2](#ring-origin)'s ring origin, which is fully
+determined and reproducible given the mesh's construction history — but that rule
+reads the corner's attachment order, which is not an
 isomorphism invariant. The **(anchor)** mark applies **only at a seam-free interior
 corner** — a corner with an interpolation seam (which includes *any* corner touching
 the mesh boundary, whose boundary legs are seams unconditionally, §6.6.1.4) routes
@@ -4138,9 +4194,9 @@ order (§6.6.1.4.1).
 
 | New face kind | Stage-1 donor (none ⇒ template-less, §6.6.1.3) | Resulting block at `material < 0` | Resulting block at `material >= 0` |
 |---|---|---|---|
-| Vertex-bevel cap (§5) | rep face of the ring's first boundvert = `prev_face` of the fan's head edge (§6.6.1.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten to `material` |
-| Endpoint fill / junction patch / terminal fill, fanned or whole (§7.5 / §7.6.3 / §8.3.0.1 / §8.3.0.2) | rep face of the ring's first boundvert (§6.6.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten |
-| Odd-`segments` centre n-gon (§8.5) | rep face of the ring's first boundvert (§6.6.1) — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten |
+| Vertex-bevel cap (§5) | rep face of the ring's first boundvert = `prev_face` of the fan's head edge (§6.6.1.1). **Which spoke heads the fan is [§7.6.1.2](#ring-origin)'s vertex-bevel reduction: the spoke array's slot 0** — *not* simply the head of `v`'s stored disk cycle, since the seed moves to the last radial-1 spoke on an open fan and the array may reverse. — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten to `material` |
+| Endpoint fill / junction patch / terminal fill, fanned or whole (§7.5 / §7.6.3 / §8.3.0.1 / §8.3.0.2) | rep face of the ring's first boundvert (§6.6.1), the first boundvert being fixed by [§7.6.1.2](#ring-origin) — the **edge-bevel** form, which adds the beveled-spoke scan **from the array's last slot** on top of the seed-and-orient steps. At a **terminal** (`s == 1`) the scan is trivial but the association is anchored one step differently (§7.6.1.2's scope bullet): the first boundvert is the one whose sector *closes* at the beveled edge. — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten |
+| Odd-`segments` centre n-gon (§8.5) | rep face of the ring's first boundvert (§6.6.1), fixed by [§7.6.1.2](#ring-origin) as for the row above — **(anchor)** | donor's whole block | donor's whole block, **slot only** overwritten |
 | Edge-strip quad (§7.1) | `prev_face(E)` at the beveled edge's stored first endpoint (§6.6.1); on a *consistently wound* flank pair only, equivalently the flanking face whose winding traverses `E` *into* that endpoint — the winding form is undefined on an inconsistently wound pair, the fan-order form is not (§6.6.1) | donor's whole block | donor's whole block, **slot only** overwritten |
 | Multi-segment profile-strip faces (§8.2.2 / §8.3.0) — the `segments ≥ 2` run that generalises the strip quad | **near** flanking face (= the strip quad's donor, `prev_face(E)` at the stored first endpoint) for the quads strictly on its side of the centre line; the **far** flanking face for the quads strictly on the other side. **At odd `segments` one quad straddles the centre line** and belongs to neither half: seam-free, its donor is the **near** flanking face — the same one the `segments = 1` quad takes, *not* the far one its position past the midpoint suggests (§8.2.2, and the note under this table). At a seam it is the §6.6.1.4 tie-break winner. | donor's whole block | donor's whole block, **slot only** overwritten |
 | Per-sector [V-ADJ] grid faces (§8.5), inner-miter ring (§8.9.3), outer-miter cap grid (§8.9.5.3) | **affect-mode-specific, no anchor enters:** under **edge bevel**, that sector's *own* boundvert's rep face; under **vertex bevel**, the **next** boundvert's rep face (§6.6.1). **"Own boundvert's rep" is `representative_face_of_boundvert` of the sub-patch's anchoring boundvert — resolved through whichever arm of the primitive that boundvert's edge state selects.** The **outer-miter split** replaces the reflex sector's meet-point with **two** boundverts, and they resolve **asymmetrically** (§6.6.1's miter-split bullet, §8.9.5.3): the arc *end* that **owns** the reflex sector's trailing beveled edge `g_(k+1)` takes `prev_face(g_(k+1))` = the **reflex face** (§6.6.1's own-beveled-edge arm); the arc *start*, whose own beveled edge was cleared but which keeps the **leading** flank edge `g_k` as a plain leg, takes `prev_face(g_k)` = the **non-reflex sector adjacent across `g_k`** (§6.6.1's `first_edge` arm) — *not* the reflex face. So exactly **one** of the two arc ends (the reflex-owning end) carries the reflex block; the other inherits the same neighbour block its adjacent non-reflex meet-point sub-patch does. The **inner** miter splits its narrow sector by the **same** primitive with the **same** edge ownership (§8.9.3.1): its arc *end* `B_3` likewise **owns** its trailing beveled edge — so `B_3`'s centre column takes its own rep directly, and only the edge-less arc *start* `B_1` tie-breaks. `B_3` is *not* edge-less; do not route it through the tie-break. (The junction's odd-`segments` **centre n-gon** is a *separate* face with its own donor — the **(anchor)** first-boundvert rep unless an interpolation seam routes it to the junction-wide pick; the centre-n-gon row above, and §8.9.3.1, cover it. A material-only inner-miter junction's centre polygon is the §6.6.1.2 anchor divergence, not a §6.6.1.4 tie-break.) | donor's whole block | donor's whole block, **slot only** overwritten |
@@ -7246,6 +7302,26 @@ along-it → that face's other `v`-edge. The walk's direction is load-bearing �
 read the *"sense of the disk walk"* note at the head of §7.6.2 before relying on
 any ordering below.
 
+> **One thing the stored cycle *does* decide.** It contributes nothing to the
+> *cyclic* order — that is constructed, as above. But it is what fixes where that
+> cyclic order **starts**: the ring's index 0 is seeded from the stored cycle, not
+> from geometry. That is [§7.6.1.2](#ring-origin), and **two** separate rules read
+> it:
+>
+> - the **pipe predicate** of §8.3.4.1 condition 2 / §8.5.5.5(f.1) step 2 → (f.6),
+>   which returns "the *first*" of three consecutive boundverts in ring order and
+>   thereby names the pipe axis; and
+> - the **ring-spanning attribute donors** of §6.6 — the three table rows marked
+>   **(anchor)** (the vertex cap, the endpoint / junction patch / terminal fill,
+>   and the odd-`segments` centre n-gon), each of which takes its whole face block
+>   from the representative face of *the ring's first boundvert*. §6.6.1.2 is the
+>   statement that this makes those donors non-invariant; §7.6.1.2 is the
+>   statement of *what* the first boundvert actually is.
+>
+> The two consumers differ in consequence, not in mechanism: a wrong origin costs
+> the pipe predicate a rotated corner cap (§7.6.1.2) and costs the donor rows a
+> different — but equally legitimate — incident face.
+
 The junction produces one **boundvert** per *gap between consecutive beveled
 edges in disk order* — i.e. one boundvert sits in each angular sector bounded on
 one side by a beveled edge and on the other by the next beveled edge going around
@@ -7255,6 +7331,25 @@ the disk. Concretely, walking the disk and visiting the beveled edges in order
 forward (in disk order) to `g_(k+1)` (indices mod `s`). So a junction of `s`
 beveled edges has **`s` boundverts**, arranged in a cycle `B_0, B_1, …,
 B_(s-1)` matching the cyclic order of the sectors around the disk.
+
+> **The sector cycle closes even when the fan does not — an open fan gives `s`
+> boundverts, not `s − 1`.** When one or more of `v`'s faced spokes is radial-1 the
+> disk order is an **open fan** with a faceless **gap** step (§7.6.1.1's second
+> bullet). The sector containing that gap is bounded by beveled spokes on both
+> sides exactly like every other sector, and it carries a boundvert exactly like
+> every other sector: the "one boundvert per pair of consecutive beveled spokes"
+> rule consults *which beveled spokes bound the sector*, never *whether the sector
+> has faces inside it*. The `indices mod s` wrap above is therefore a real step,
+> not an assumption of closure — on a **single** open fan it is precisely the step
+> that crosses the gap, since §7.6.1.2's origin puts `g_0` at the first beveled
+> spoke after the gap and `g_(s-1)` at the last one before it. (With several gaps
+> — a multi-run disk — the gap-containing sectors need not be the wrap one, but
+> each behaves the same way and the count is still `s`.) What the gap *does* change is the fill laid over that
+> sector, which is a separate question — and beware that §8.3.0.2.2, the section
+> §7.6.1.1 defers the open-fan fill to, is written for the `s == 1` **terminal**
+> and says nothing about the junction count. Worked at `s = 3` in
+> [§7.6.1.2](#ring-origin)'s half-disc example, whose third sector runs
+> `6 → 7 |gap| 1 → 2`.
 
 ```
    disk around v, s = 3 beveled edges (g0, g1, g2),
@@ -7320,21 +7415,51 @@ boundvert by the meet solve of §7.6.2.
 
 #### 7.6.1.1 Which spokes count at a junction — the face-bearing disk, applied
 
-The `n` of §7.6.1 (and of §8.3.0.2's boundvert count `n − 1`, sector count and
-ring size) is the **face-bearing disk valence of §7.2.1** — the number of incident
-spokes with radial count ≥ 1 — and nothing else. §7.2.1 is the definition; this
+The `n` this subsection is about — **`n` as §8.3.0.2 uses it**, where it is that
+section's boundvert count `n − 1`, its sector count and its ring size, all three
+of them terminal (`s == 1`) quantities — is the **face-bearing disk valence of
+§7.2.1**, the number of incident spokes with radial count ≥ 1, and nothing else.
+Note what is *not* in that list: §7.6.1 does not use `n` at all. Its ring length
+is the beveled-spoke count **`s`**, and the blockquote below exists to keep those
+two symbols from being read as one. §7.2.1 is the definition of `n`; this
 subsection is only its junction-shaped reading, so that a reader who arrived at
 §7.6 does not have to reconstruct it:
 
+> **Two counts, two regimes — do not read `n` as the ring length.** This
+> subsection's `n` is the *disk* valence; it is **not** in general the length of
+> the boundvert ring, and which of the two governs a ring depends entirely on how
+> many spokes are beveled:
+>
+> - **`s ≥ 2`, the junction (§7.6.1, §7.6.1.2).** The ring has exactly **`s`**
+>   boundverts, one per beveled spoke, and every unbeveled faced spoke is
+>   *absorbed* into the one sector containing it. `n` does not enter the ring
+>   length at all. A partially-beveled valence-12 junction with four beveled
+>   spokes has a **4**-ring, not a 12-ring.
+> - **`s == 1`, the terminal (§7.5, §8.3.0.2).** There is no sector cycle to
+>   count: the single beveled spoke sheds two flanking boundverts and *each*
+>   non-adjacent unbeveled leg gets its own, giving **`n − 1`** boundverts. This
+>   is the only regime in which an unbeveled faced spoke carries a boundvert, and
+>   it is the regime the `n − 1` formula above is stated for.
+>
+> The bullets below are about *membership* in the disk and its cyclic order —
+> which spokes exist for the walk to visit — and are common to both regimes. Only
+> the second bullet's parenthetical about a leg's *own* boundvert is
+> regime-specific, and it is flagged as such.
+
 - Every **beveled** spoke bounds two sectors and contributes two boundverts' worth
   of constraint (§7.6.2); every **unbeveled but faced** spoke is either a
-  sector-bounding leg with its own boundvert (a leg of §8.3.0.2) or is absorbed
-  inside a sector (§7.6.1) — but either way it is *in* the disk and *in* the
-  cyclic order.
+  sector-bounding leg with its own boundvert (a leg of §8.3.0.2 — the **terminal**
+  reading, `s == 1` only) or is absorbed inside a sector (§7.6.1 — the **junction**
+  reading, `s ≥ 2`, and the only one available there) — but either way it is *in*
+  the disk and *in* the cyclic order.
 - A **radial-1 boundary** spoke is a faced spoke and behaves exactly as above; what
   its presence changes is that the disk order becomes an **open fan** with one
   faceless **gap** step, which is a fill question, not a membership question
-  (§8.3.0.2.2).
+  (§8.3.0.2.2) — and, at a junction, not a **count** question either: the sector
+  spanning the gap carries a boundvert like any other, so `s ≥ 2` gives `s` of
+  them on an open fan just as on a closed one (§7.6.1's note on the gap-spanning
+  sector). Note the scope of the deferral: §8.3.0.2.2 is the `s == 1` **terminal**
+  section, so it settles the open-fan *fill* only for the terminal.
 - A **radial-0 wire** spoke is *absent* from the junction's disk. It bounds no
   sector, is absorbed into none, takes no boundvert, and does not raise `n`. There
   is no such thing as "a leg the fill does not span": no boundvert, no leg. Its
@@ -7342,6 +7467,594 @@ subsection is only its junction-shaped reading, so that a reader who arrived at
   after every ring is final and re-attaches it — do not skip that section, because
   the junction vertex it hangs off is consumed and an edge cannot outlive an
   endpoint.
+
+<a id="ring-origin"></a>
+
+#### 7.6.1.2 Where the ring starts — index 0, the traversal origin, and the partially-beveled junction
+
+§7.6.1 fixes the boundvert ring **up to rotation**. It says which sectors exist,
+which boundvert sits in each, and in what cyclic order they run — but it does not
+say *which* sector is `B_0`. For almost everything the operator does, that
+omission is harmless: the meet solve (§7.6.2), the width reconciliation (§7.6.4),
+the per-sector profile chains (§8.2.2) and every fill in §8.3 / §8.5 are stated
+per sector or per consecutive pair, and are invariant under rotating the labels.
+
+It stops being harmless the moment a rule says **"the *first*"** in ring order,
+and **two** rules in this document do:
+
+1. **The pipe predicate** — §8.3.4.1 condition 2, reached from §8.5.5.5(f.1)
+   step 2 as **(f.6)**. It returns *the first* of three consecutive boundverts and
+   thereby names the pipe **axis**, so it is both count- and position-bearing. On
+   a ring that carries two collinear pairs — the flat 4-way cross — the two
+   candidate axes sit one ring step apart, so an origin off by an **odd** number
+   of steps selects the wrong one and the whole corner cap comes out rotated a
+   quarter turn, with every other quantity (census, clamp magnitudes, the
+   preserved along-axis coordinate) intact.
+2. **The ring-spanning attribute donors** — the three §6.6 table rows marked
+   **(anchor)**: the vertex cap (§5), the endpoint / junction patch / terminal
+   fill (§7.5, §7.6.3, §8.3.0.1, §8.3.0.2) and the odd-`segments` centre n-gon
+   (§8.5). Each takes its entire per-face attribute block from the representative
+   face (§6.6.1) of **the ring's first boundvert**, so the origin selects the
+   donor. A wrong origin here does not misplace a vertex: it hands the new face a
+   different — but equally legitimate — incident face's material slot and layer
+   values. [§6.6.1.2](#anchor-divergence) is the statement that this makes those
+   donors non-invariant under mesh isomorphism; **this** subsection is the
+   statement of what the first boundvert actually *is*, and §6.6.1.2 defers here
+   for it.
+
+Index 0 is therefore not a labelling nicety; it is part of the specification.
+
+**Three facts from §7.6.1 the origin rule is stated on top of.**
+
+1. The ring has exactly **one member per beveled spoke** (absent miters, §8.9).
+   Unbeveled spokes contribute **no** boundvert and no placeholder: each is
+   absorbed into the one sector that contains it, and shares that sector's
+   boundvert as both of its own flanking boundverts. So at a partially-beveled
+   junction the ring length is the beveled-spoke count `s`, never the disk
+   valence, and an unbeveled spoke cannot shift a ring index *by sitting in the
+   ring*. It can still move the **origin**, because the scan that finds the
+   origin steps over unbeveled spokes — that is the one channel through which a
+   partially-beveled junction differs from a fully-beveled one here.
+
+   > **This is the `s ≥ 2` half of §7.6.1.1's two-regime split — read it there if
+   > the two sections look like they disagree.** §7.6.1.1 says the ring size is
+   > the face-bearing disk valence `n` and that an unbeveled faced spoke may be
+   > "a sector-bounding leg with its own boundvert"; that sentence is the
+   > **terminal** (`s == 1`) reading, where the ring is `n − 1` long and every
+   > non-adjacent leg does carry a boundvert (§8.3.0.2). At a **junction**
+   > (`s ≥ 2`) — the whole subject of this subsection — no unbeveled spoke ever
+   > carries one, and the ring length is `s`. The two counts coincide only on a
+   > fully-beveled junction, where `s == n`.
+
+2. The traversal direction is the disk-walk sense of §7.6.2 — the constructed
+   winding walk, not a traversal of a stored edge cycle.
+3. Boundvert `B_k`'s **own** beveled spoke is the one that *closes* its sector,
+   `g_(k+1)`, not the one that opens it. That is the `+1` in the pipe test's
+   `+1 / +3` boundvert↔spoke offsets: `B_k` is named by the spoke pair
+   `(g_(k+1), g_(k+3))`, and the axis the test returns is the direction of
+   `g_(k+1)`.
+
+**The origin is read off the junction's *stored* edge order, not off geometry.**
+This is the part an implementor cannot guess and cannot derive from the corner's
+shape. Three steps:
+
+```text
+   RING ORIGIN at junction v:
+
+   1. SEED.  Scan v's incident edges in the order the mesh STORES them: START AT
+             v's DISK ANCHOR and run FORWARD around the disk, wrapping once.
+             (The anchor is the first-attached-wins entry point of
+             ../RADIAL_EDGE_STRUCTURE.md §6.5, "The disk's anchor edge" — NOT the
+             disk walk of §7.6.2, and not any geometric order.)
+                - if any faced spoke is radial-1 (an open-fan end), the seed is
+                  the LAST such spoke in that scan;
+                - otherwise the seed is the FIRST BEVELED spoke in that scan.
+             The radial-1 clause OUTRANKS the beveled clause: a later radial-1
+             spoke displaces an already-chosen beveled seed, but a later beveled
+             spoke never displaces anything.
+
+   2. ARRAY. Build the disk-ordered array of the junction's spokes by walking
+             the fan from the seed. MEMBERSHIP depends on the affect mode: under
+             EDGE bevel the array holds the FACED spokes only (§7.6.1.1); under
+             VERTEX bevel it holds EVERY incident spoke, wire spokes included
+             (§7.2.1's vertex-mode box, and the Scope bullets below).
+             The first step goes to whichever of the seed's fan-neighbours comes
+             first in the STORED order of step 1 (a closed-fan seed has two; an
+             open-fan end seed has exactly ONE, and the choice is vacuous);
+             every later step is forced. Once the whole array is placed, record
+             each slot's FORWARD FACE (defined just below); a slot may have none.
+             Then decide orientation by an AGGREGATE, not a local test:
+                - slot i casts ONE vote, read off ITS OWN forward face f_i, on
+                  the pair (slot i, slot i+1) -- the wrap pair (last, 0)
+                  included:
+                     +1  f_i's corner at v LEAVES along slot i's spoke and
+                         ARRIVES along slot i+1's, i.e. the step i -> i+1 agrees
+                         with the §7.6.2 walk sense;
+                     -1  f_i carries the two spokes any OTHER way;
+                      0  ABSTAIN -- and ONLY when slot i has NO forward face;
+                - SUM the scores. REVERSE the array iff the sum is STRICTLY
+                  NEGATIVE. A sum of zero does NOT reverse.
+             Reversing exchanges every spoke's forward/backward flanking faces
+             along with its slot -- see the note below.
+                - unreversed  =>  the seed sits in slot 0;
+                - reversed    =>  the seed sits in the LAST slot.
+
+   3. ORIGIN. Scan that array for the first beveled spoke, starting at its LAST
+             slot, then wrapping to slot 0, slot 1, ...  That spoke is g_0.
+             B_0 is the boundvert of the sector that OPENS at g_0, so B_0's own
+             spoke is g_1 — the next beveled spoke forward.
+```
+
+<a id="forward-face"></a>
+
+**What a slot's *forward face* is, and why the vote has only one abstain arm.**
+The voter is **not** "some face containing both spokes". It is slot `i`'s own
+**forward face** — the single face recorded for the step from slot `i` to slot
+`i + 1` once the array is complete, and the same forward face §8.3.4.1
+condition 3 enumerates. Its definition is:
+
+> **Forward face of slot `i`.** A face that carries slot `i`'s spoke and slot
+> `i + 1`'s spoke as **consecutive** sides of its winding — they meet at the
+> corner it has at `v`. If slot `i`'s spoke is non-manifold (radial ≥ 3) and more
+> than one incident face qualifies, prefer one whose corner at `v` **leaves**
+> along slot `i`'s spoke — that is, whose winding runs *out of* `v` along it; if
+> several do, the **last** one reached in that spoke's radial cycle wins, and if
+> none does, the **first** candidate reached wins. A slot has **no** forward face
+> when nothing qualifies — an open fan's gap step, a join between two disjoint
+> runs (see below), or, under vertex bevel, a wire slot.
+
+Two things fall out and are worth stating as rules rather than leaving implied:
+
+- **Consecutiveness is a property of the recorded face, not a case to test for.**
+  A recorded forward face has the two spokes consecutive *by construction*, so
+  "the two spokes are in `f_i` but not adjacent in its winding" is not a
+  reachable state and is **not** an abstain arm. Should a backend feed the vote a
+  face it did not record this way, the reference's scoring treats "both spokes
+  present, not in the `i → i + 1` order" as **−1**, not as 0 — an abstain there is
+  a divergence. The only 0 is *no forward face at all*.
+- **The `+1` arm and the §7.6.2 walk sense are the same statement.** §7.6.2 pins
+  the walk as "the next face is the one whose corner at `v` leaves along `e`, and
+  the next spoke is the one that face's corner arrives along". A `+1` vote is
+  precisely that configuration holding for `f_i` on the pair `(i, i + 1)`. So the
+  vote is literally asking *"did step 2's walk happen to run in the §7.6.2 sense
+  at this slot?"*, and the reversal is that answer being applied to the whole
+  array at once. The tie-break in the definition above is the same idea one level
+  down: where a non-manifold spoke offers several candidate faces, it prefers the
+  one the walk sense would have entered, so the recorded face is the walk's own
+  choice rather than an arbitrary member of the radial cycle.
+
+**Step 2's orientation test is an aggregate, and that is not a detail.** Each
+consecutive pair casts one vote and the *sum* decides; a single pair's verdict
+decides nothing. On a consistently wound convex fan every non-zero vote agrees, so
+any local test happens to give the same answer and the distinction is invisible —
+which is exactly why it gets implemented as a local test and then breaks. The two
+places local and aggregate part company are both documented elsewhere in this
+section's neighbourhood:
+
+- **§7.6.6's reflex sectors.** A sector wider than 180° does not flip any
+  individual vote (each vote reads a *face's* winding, not the sector's angle),
+  but a reflex fan is where an implementation is most tempted to substitute an
+  angular test for the winding vote — and an angular test *does* flip there.
+- **§7.8's inconsistently wound flanks.** Here the votes genuinely disagree with
+  each other: some faces at `v` are wound one way, some the other. The aggregate
+  takes the majority; a local test takes whichever pair it happened to look at,
+  which on such a fan is a coin toss keyed on the stored order.
+
+**The zero case is decided, not undefined.** A sum of exactly zero — an even split
+on an inconsistently wound fan, or a fan with no faces contributing a vote at all
+— leaves the array **unreversed**, i.e. the seed stays in slot 0 and step 3's
+last-slot scan starts at the far end of the fan from the seed. The tie is broken
+toward "do nothing", not toward the disk-walk sense; there is no geometric
+fallback, and adding one is a divergence.
+
+**Reversal carries the flanking-face roles with it.** Reversing the array does not
+just renumber slots: it exchanges, for every spoke, which incident face is its
+**forward** flank and which its **backward** flank. Those roles are what §7.6.2's
+*"sense of the disk walk"* note spends three bullets on, and the cost of getting
+them wrong is spelt out there — the meet-point comes out at the exact point
+reflection of the right answer, an error at `2 × offset` scale, and the sector
+normal is *invariant* under the swap so no normal-facing check detects it. So an
+implementation that reverses a slot array without also swapping each entry's two
+flank references has produced an array that is correctly ordered and uniformly
+wrong. Do the two together, as one operation.
+
+**When the faced spokes are not one fan.** Step 2's "every later step is forced"
+holds for a closed fan and for a single open fan, where each placed spoke has
+exactly one unplaced face-sharing successor. Two things break it, and each has its
+own resolution:
+
+- **The successor branches** — a non-manifold spoke at `v` (radial ≥ 3) offers
+  more than one unplaced face-sharing successor. The array then takes the branch
+  that places the **most** spokes; among branches that place equally many, it
+  prefers one whose far end is itself face-connected back to **slot 0**, i.e. one
+  that closes the fan. This is a search, not a walk, and it is the reason the
+  fan-ordering step is not simply linear-time on a pathological disk.
+- **The faced spokes fall into two or more disjoint face-connected runs** — a
+  bowtie-style pinch at `v`, or an interior spoke whose faces do not bridge to the
+  rest. The array is then the **concatenation of the runs**: walk the current run
+  from its seed until it is exhausted, then choose the next run's seed *over the
+  spokes not yet placed* and append its walk, repeating until every faced spoke
+  is placed.
+
+  **A later run's seed rule is not step 1's** — this is a real asymmetry and worth
+  pinning: it is the **first** remaining radial-1 spoke in stored order if any
+  remains, else the **first** remaining spoke in stored order. Two differences
+  from step 1: the radial-1 preference takes the *first* rather than the *last*
+  such spoke, and there is no beveled preference at all (the beveled clause
+  belongs to the initial seed only).
+
+The step-2 orientation aggregate is computed over the **whole** array, wrap pair
+included — the joins between runs are precisely the pairs that contribute a zero
+vote — and a reversal reverses the whole array, not each run separately.
+Everything downstream (step 3's last-slot scan, the ring indexing) reads that
+single array and needs no further special case. The one thing worth flagging is
+that the *order of the runs themselves* is a stored-order artefact even more
+thoroughly than the within-run order is, so a multi-run junction's origin is
+correspondingly less reproducible across backends.
+
+Step 3's **"start at the last slot"** is the whole hazard. It is the difference
+between this rule and the obvious alternative ("scan from slot 0"), and the two
+disagree **exactly when the array's last slot is beveled** — at which point the
+origin moves by one whole ring step, an odd number. A ring rotation by an *even*
+number of steps is survivable on a 4-ring (a 2-step rotation maps each collinear
+pair onto itself); a one-step rotation swaps the two pairs, which is precisely
+the failure this section exists to prevent.
+
+**The rule without slot indices.** Steps 2 and 3 above are written in terms of an
+array because that is the shape an implementation reaches for, but nothing about
+the rule needs one, and reading it index-free is the surest way not to bake in an
+off-by-one. Write `pred(x)` for the spoke immediately **before** `x` in the fan's
+cyclic order, where *that order is the **final, post-orientation** one* — the
+direction step 2 selected (unreversed: the walk's own direction; reversed: its
+opposite), with an open fan's two ends joined across its faceless gap to close the
+cycle. Anchor `pred` there and **not** on "the §7.6.2 walk sense": the two agree
+whenever the walk sense is defined, but the zero-sum case — an even split on an
+inconsistently wound fan, or a fan with no face voting at all — is precisely where
+it is *not* defined, and that is the case an index-free restatement has to
+survive. (This is the same substitution the multi-run parenthetical below makes
+when it reads "the fan's cyclic order" as the concatenated array's cyclic order.)
+Then the whole of steps 2 and 3 is:
+
+```text
+   scan_start := seed        , if the fan walk came out reversed
+                 pred(seed)  , otherwise
+
+   g_0        := the first BEVELED spoke at or after scan_start,
+                 walking FORWARD in the fan's cyclic order
+   B_0        := the boundvert of the sector that OPENS at g_0
+```
+
+This is the specification; the array is its illustration. It holds whether the
+seed is beveled or not, whether the fan is open or closed, and — reading the
+"fan's cyclic order" as the concatenated array's cyclic order — whether the disk
+carries one face-connected run or several. Two consequences fall straight out and
+are worth stating separately:
+
+- **On a closed fan, where step 1's seed is always beveled**, the scan terminates
+  at its start or one step later:
+
+  ```text
+     closed fan, beveled seed:
+         walk came out reversed    ->  g_0 = the seed
+         walk came out unreversed  ->  g_0 = pred(seed), if that spoke is beveled;
+                                       else the seed.
+                                       pred(seed) here = the seed's neighbour
+                                       BACKWARD in the FINAL array order, i.e. the
+                                       LAST spoke the walk placed -- the seed's
+                                       other fan-neighbour, not the one step 2's
+                                       first step went to.
+  ```
+
+- **On an open fan, whose seed is a radial-1 boundary spoke and therefore
+  *never* beveled** (§2.1 admits only manifold edges into the selection), the scan
+  does not terminate anywhere near the seed, and this is the case where the whole
+  array has to be held in mind. It is worked below, together with the negative
+  result that falls out of it.
+
+**Worked example — the flat 12-spoke fan.** Take the closed fan §8.3.4.1's
+witness table uses: hub `v`, twelve spokes numbered `1 … 12` counter-clockwise at
+30° intervals, one triangle per adjacent spoke pair. **The build is part of the
+example** — the stored order is not a property of the shape, so an example that
+does not state how the shape was built states nothing reproducible. Assume the
+canonical closed-fan build: triangle `k` (for `k = 0 … 11`) is created with the
+vertex listing
+
+```text
+   [ hub, spoke_(k+1), spoke_((k+1) mod 12 + 1) ]
+```
+
+and the twelve triangles are created in `k` order. That is exactly the
+`disk_fan(n)` fixture of
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5 **Worked example
+A**, whose hub anchor that section derives from first principles.
+
+The hub's *stored* order then comes out **`2, 1, 3, 4, 5, …, 12`**, and both halves
+of that are derived, not asserted:
+
+- **Why the anchor is spoke 2, not spoke 1.** A face create mints its perimeter
+  edges **closing-edge-first** — the edge from the listing's *last* vertex back to
+  its *first*, ahead of the edges in listed order — so triangle `0 = [hub, 1, 2]`
+  mints the hub's spoke **2** before its spoke **1**. §6.5's *"Why a face-create's
+  edge-mint order, not the face's vertex order, fixes the anchor"* is the general
+  statement; Worked example A is this fixture. The hub's disk anchor is therefore
+  spoke 2 (first-attached wins, §6.5).
+- **Why the rest run `1, 3, 4, …, 12`.** Walking forward from the anchor visits
+  the incident edges in **attachment** order (§6.5). Triangle 0 attaches spoke 2
+  then spoke 1; every later triangle `k ≥ 1` attaches exactly one new hub spoke —
+  its closing edge, spoke `k + 2` — and re-uses the previous one. Triangle 11
+  `= [hub, 12, 1]` attaches nothing new.
+
+Neither half is recoverable from the corner's geometry, which is the point.
+Running the three steps:
+
+- **Any ring containing spoke 2.** The seed is spoke 2. Its backward neighbour
+  (spoke 1) precedes its forward neighbour (spoke 3) in the stored order, so the
+  walk runs clockwise and the array is reversed; the seed lands in the last slot
+  and step 3 finds it immediately. `g_0 = 2`.
+- **A ring containing spoke 1 but not spoke 2.** The seed is spoke 1. Its forward
+  neighbour (spoke 2) precedes its backward neighbour (spoke 12) in the stored
+  order, so the walk runs counter-clockwise, the array is *unreversed*, and its
+  last slot holds spoke 12. `g_0 = 12` when spoke 12 is beveled, else `g_0 = 1`.
+- **Any other ring.** The seed is the ring's lowest-numbered beveled spoke
+  `m ≥ 3`; spoke `m − 1` precedes spoke `m + 1` in the stored order, so the walk
+  is clockwise, the array is reversed, and `g_0 = m`.
+
+Applied to the fifteen two-collinear-pair rings of that fan — each a pair of
+diameters `{a, b, a+6, b+6}` with `1 ≤ a < b ≤ 6` — the axis the pipe test
+returns is the direction of `g_1`:
+
+```text
+   beveled spokes        g_0    axis = g_1    why g_0 is what it is
+   1 /  2 /  7 /  8       2         7          spoke 2 present -> seed 2, reversed
+   1 /  3 /  7 /  9       1         3          seed 1, unreversed; last slot 12 unbeveled
+   1 /  4 /  7 / 10       1         4          seed 1, unreversed; last slot 12 unbeveled
+   1 /  5 /  7 / 11       1         5          seed 1, unreversed; last slot 12 unbeveled
+   1 /  6 /  7 / 12      12         1          seed 1, unreversed; last slot 12 BEVELED
+   2 /  b /  8 / b+6      2         b          spoke 2 present -> seed 2, reversed   [b = 3..6]
+   3 /  b /  9 / b+6      3         b          seed 3 (2 and 1 absent), reversed     [b = 4..6]
+   4 /  b / 10 / b+6      4         b          seed 4 (2, 1, 3 absent), reversed     [b = 5, 6]
+   5 /  6 / 11 / 12       5         6          seed 5 (2, 1, 3, 4 absent), reversed
+```
+
+**Nine printed rows, fifteen rings.** The rings are the diameter pairs
+`{a, b, a+6, b+6}` with `1 ≤ a < b ≤ 6`, so there are `5 + 4 + 3 + 2 + 1 = 15` of
+them. The five `a = 1` rows are spelt out individually because they are the ones
+that differ from each other; the `a = 2`, `a = 3` and `a = 4` rows are
+**schematic**, each standing for the `4`, `3` and `2` rings its bracketed `b`
+range enumerates, because every choice of `b` behaves identically — the seed
+depends only on which of the ring's spokes comes first in the stored order, and
+for `a ≥ 2` that is always spoke `a` itself. The last row, `5 / 6 / 11 / 12`, is
+the single `a = 5` ring and is fully concrete: it carries no `b`.
+
+The axis is a **line**, so spoke `k` and spoke `k + 6` name the same one: row 1's
+`g_1 = 7` and row 5's `g_1 = 1` are both the `0°/180°` axis.
+
+**Second worked example — the open fan, whose seed is *always* unbeveled.** Every
+ring above has a beveled seed, so step 3 terminates at or one step past the seed
+and the rest of the array never gets read. The case the section title advertises —
+the partially-beveled junction where the *seed itself* is not in the bevel
+selection — is the one where a reader has to hold the whole array in mind, and on
+an open fan it is not an option but a certainty. Step 1's first clause makes a
+**radial-1** spoke the seed whenever one exists, and a radial-1 spoke can never be
+beveled: the selection admits only manifold edges (§2.1), so a boundary edge is
+filtered out before the junction is ever built. **An open fan's seed is therefore
+unbeveled, always** — the beveled clause of step 1 is dead code on an open fan.
+
+Take the half-disc: hub `v`, spokes `1 … 7` at 30° intervals spanning 180°, six
+triangles `[hub, spoke_k, spoke_(k+1)]` for `k = 1 … 6`, created in `k` order.
+Spokes 1 and 7 are radial-1 (the fan's two boundary ends); spokes 2 … 6 are
+interior and beveled edges must come from those. Bevel spokes **2, 4, 6** — a
+three-beveled-spoke junction, `s = 3`.
+
+- **Stored order.** By the same closing-edge-first reasoning as above, triangle 1
+  attaches spoke 2 then spoke 1, and each later triangle attaches one new spoke:
+  `2, 1, 3, 4, 5, 6, 7`.
+- **Step 1 — seed.** Two faced spokes are radial-1: spokes 1 and 7. The first
+  clause fires and takes the **last** of them in stored order, so the seed is
+  **spoke 7** — unbeveled, as it must be. (The beveled clause never runs: it is
+  the *else* arm.)
+- **Step 2 — array.** Spoke 7 is a fan end, so it has exactly **one**
+  fan-neighbour, spoke 6; the "whichever comes first in stored order" clause is
+  vacuous. The forced walk is `7, 6, 5, 4, 3, 2, 1`. Its six face-bearing
+  consecutive pairs each vote `−1` (the walk runs against the faces' winding) and
+  the wrap pair `(1, 7)` spans the fan's faceless gap and abstains, so the
+  aggregate is `−6 < 0` and the array **reverses** to `1, 2, 3, 4, 5, 6, 7` — with
+  every spoke's forward/backward flank references swapped along with it. The seed,
+  spoke 7, now sits in the **last** slot.
+- **Step 3 — origin.** The scan starts at the last slot: spoke 7, unbeveled. It
+  wraps to slot 0: spoke 1, also unbeveled. Slot 1: spoke 2, **beveled**. So
+  `g_0 = 2`, and `B_0` is the boundvert of the sector that opens at spoke 2 and
+  closes at spoke 4 (absorbing spoke 3); `B_0`'s own spoke is `g_1 = 4`.
+
+The corollary this yields, the counterpart to the closed-fan one above — and it is
+a **negative** result worth having explicitly, because it tells you which fixtures
+cannot test the hazard:
+
+```text
+   single open fan:
+       both fan ends are radial-1, so BOTH slot 0 and the LAST slot hold
+       unbeveled spokes, whichever way the array came out.
+
+       => step 3's last-slot start always falls through to slot 0 and then
+          scans forward, i.e. it reaches the SAME g_0 a naive "scan from
+          slot 0" would.
+
+       => the last-slot hazard CANNOT be observed on a single open fan.
+          g_0 = the first beveled spoke from slot 0 forward, full stop.
+```
+
+So the last-slot start is a **closed-fan** phenomenon (and, in principle, a
+multi-run one — a concatenated array's last slot is the end of its *last* run,
+which need not be a boundary spoke). What the open fan still contributes, and why
+it is worked here, is the other half of the section's subject: the seed is
+unbeveled, so step 3 genuinely traverses the array — three slots and a wrap in the
+example above — rather than resolving at the seed. An implementation that shortcuts
+step 3 to "the seed, or its backward neighbour" (correct for a closed fan, per the
+first corollary) returns spoke 7 or spoke 6 here, and both are wrong.
+
+**Two wrong readings, two opposite fingerprints — do not fuse them.** The fifteen
+closed-fan rings above separate the two most tempting shortcuts *numerically*,
+and in opposite directions. Both are worth tabulating before the diagnosis
+checklist below uses them.
+
+- **"Scan from slot 0" fails on TWELVE of the fifteen.** Per the last-slot rule
+  stated above (*"the two disagree exactly when the array's last slot is
+  beveled"*) — and on this fan a beveled last slot is the common case, not the
+  exception. Every ring whose array came out **reversed** parks its (beveled, by
+  construction) seed in the last slot: that is row 1 plus every `a ≥ 2` ring,
+  `1 + 4 + 3 + 2 + 1 = 11` of them. Add `1/6/7/12`, whose *unreversed* array ends
+  on beveled spoke 12, and the count is **twelve**. Only `1/3/7/9`, `1/4/7/10`
+  and `1/5/7/11` agree — the three whose unreversed array ends on unbeveled spoke
+  12. Concretely on `1/2/7/8`: seed 2, walk clockwise `2, 1, 12, …, 3`, reversed,
+  so the array is `3, 4, …, 12, 1, 2`. A slot-0 scan therefore first meets spoke
+  **7** and returns that, while step 3 starts at the last slot and returns spoke
+  **2**. Neither answer is spoke 1.
+- **"The lowest-numbered beveled spoke" fails on TWO of the fifteen.** This is
+  the *other* naive reading — a geometric/labelling summary rather than an array
+  scan — and it is the one that reproduces **thirteen** rings and then breaks on
+  exactly `1/2/7/8` (it says spoke 1; the origin is spoke **2**) and `1/6/7/12`
+  (it says spoke 1; the origin is spoke **12**).
+
+The two are not variants of one mistake and they do not fail on the same rings:
+`1/2/7/8` and `1/6/7/12` defeat *both*, but the twelve-vs-two split is what tells
+them apart. Neither disagreement is ever geometric; it is the stored order, the
+last-slot scan, or the `+1` association.
+
+**What this means for a backend that keeps its own edge order.** The origin is
+not recoverable from the corner's shape, so matching it is a matter of matching
+the bookkeeping. In descending order of likelihood, the three things that go
+wrong:
+
+- **The scan start.** A ring built by *"scan my own disk-ordered spoke list from
+  index 0 for the first beveled spoke"* is the single most likely mismatch: it
+  agrees with step 3 whenever the array's last slot is unbeveled and is off by
+  one ring step whenever it is beveled. Its fingerprint is a **majority wrong** —
+  twelve of the 12-fan's fifteen rings — with no geometric predictor separating
+  the three survivors. This is *not* the "minority wrong" fingerprint; see the
+  next bullet, which is its numerical opposite.
+- **The lowest-numbered / first-selected beveled spoke.** A ring built by *"start
+  at whichever beveled spoke has the smallest index / was selected first"* is the
+  other common shortcut, and it is the one that gets a **majority right** —
+  thirteen of fifteen, failing only on `1/2/7/8` and `1/6/7/12`. A backend that
+  agrees with the reference nearly everywhere and breaks on a small, geometrically
+  unremarkable handful is this one, not the slot-0 one.
+- **The array's origin and orientation.** Even with the last-slot scan, the array
+  itself has to start where step 1's seed puts it and run in the step-2 sense, or
+  "the last slot" names a different spoke. A seed or orientation error that is
+  *uniform* across the fixture rotates every ring, so its fingerprint is **all
+  fifteen wrong**.
+- **The `+1` association.** `B_k`'s own spoke is its sector's *closing* spoke
+  (fact 3 above). Reading it as the opening spoke rotates every axis answer by
+  one step in the other direction — also **all fifteen wrong**, which on a
+  two-pair ring makes it indistinguishable from a uniform origin error. Those two
+  share a fingerprint and have to be ruled out by inspection, not by counting.
+
+Tabulated, so the four can be told apart from a failure list alone:
+
+```text
+   FINGERPRINT on the 12-fan's fifteen two-collinear-pair rings
+
+     reading                          matches   exceptions
+     ------------------------------   -------   --------------------------------
+     steps 1-3 (the reference)        15 / 15   --
+     lowest-numbered beveled spoke    13 / 15   1/2/7/8 and 1/6/7/12
+     scan from slot 0                  3 / 15   ONLY 1/3/7/9, 1/4/7/10, 1/5/7/11
+                                                agree -- the other twelve do not
+     uniform seed/orientation error    0 / 15   every ring rotated   } shared
+     "+1" read as the OPENING spoke    0 / 15   every ring rotated   } fingerprint
+```
+
+There is no tolerance and no tie-break to fall back on: two collinear pairs on
+one ring are *both* exactly anti-parallel, so nothing geometric separates them
+and the ring order is the entire arbitration.
+
+**Scope — the two rings this does *not* describe.** The three-step rule above is
+the `affect == EDGES`, two-or-more-beveled-edges junction of §7.6. The other two
+ring constructions start differently:
+
+- **Vertex bevel (`affect == VERTICES`, §3–§5).** Three differences from the
+  three-step rule, and the third is the one that is routinely mis-stated as "step
+  2 is unchanged". All three bear on one quantity: slot 0 of the resulting array
+  **is** §6.6.1.1's head edge `e[0]`.
+
+  - **Step 3 disappears.** Every incident spoke gets its own boundvert —
+    beveled/unbeveled is not a distinction there — so there is nothing to scan
+    *for*, and the ring simply starts at the array's **slot 0**. No last-slot
+    scan, and therefore none of the last-slot hazard above.
+  - **Step 1 loses its beveled clause.** The seed is the last radial-1 spoke in
+    stored order if the fan is open, and **otherwise the disk anchor itself**
+    (`../RADIAL_EDGE_STRUCTURE.md` §6.5) — the first-attached edge, which is where
+    the stored-order scan begins and so is trivially its first element.
+  - **Step 2's *membership* widens: wire spokes are full array members.** This is
+    the real divergence, and it is the one place §7.6 and §7.2.1 will look like
+    they contradict each other if this is skipped. Under edge bevel a radial-0
+    wire is *absent* from the array entirely (§7.6.1.1's third bullet). Under
+    vertex bevel it is **in** it: §7.2.1's vertex-mode box is the definition —
+    a wire shares a face with nobody, so it can never sit inside a face-connected
+    chain, and it is appended **where the chain runs out** (at the closing seam on
+    a closed fan, in the gap on an open one). The walk, the vote and the reversal
+    then run over that wider array unchanged in *form*: a wire slot has no forward
+    face and so abstains (score 0) — and so does the slot immediately *before* it,
+    whose step lands on the wire — while reversal reverses the whole array, wires
+    included.
+
+  Two consequences, and both of them land on slot 0 — i.e. on `e[0]`, i.e. on
+  the vertex cap's donor:
+
+  - **Reversal can put a wire in slot 0.** A closed fan whose array came out
+    `[faced …, wire]` reverses to `[wire, faced …]`. Slot 0 is then a wire spoke,
+    whose boundvert has **no flanking face at all**, so `prev_face` — the donor
+    §6.6.1.1 reads off `e[0]` — is undefined rather than merely
+    construction-dependent. That is the *starved boundvert* of §6.6.1's wire
+    degeneracy (the vertex-mode paragraph there, and §7.2.1's box flags the same
+    spoke from the other side); follow §6.6.1's route out of it — for the
+    ring-spanning fills the seam override of §6.6.1.4 pre-empts it, because a wire
+    leg is an unconditional condition-(1) seam.
+  - **The seed itself can be a wire.** Step 1's vertex-mode fallback is the disk
+    **anchor**, and nothing stops the anchor from being a wire: on a corner whose
+    first-attached edge was a wire, the seed is that wire, the array opens on it,
+    and an *unreversed* walk leaves it in slot 0 — the same starved-donor
+    situation, reached without any reversal. A backend that filters wires out of
+    its spoke list before choosing a seed will silently pick a different `e[0]`
+    here.
+
+  With that said, the anchor-to-origin path is short: on a closed fan `e[0]` is
+  the seed itself when the array came out **unreversed**, and the seed's
+  **forward neighbour in the final (post-reversal) array order** when it
+  reversed — equivalently, the *other* of the seed's two fan-neighbours from the
+  one step 2's first step went to, since reversal parks the seed in the last slot
+  and the array's cyclic successor of the last slot is slot 0. Read "forward"
+  there as *forward in the oriented array*, never as *forward in stored disk
+  order*; the two coincide only when the walk came out unreversed.
+- **A single beveled edge at the junction (`s == 1`, the terminal of §7.5).** The
+  terminal *does* have a ring, and it *does* have a pinned origin — §8.3.0.2
+  defines both (its members are `[chain rung 0 … chain rung segments, leg vert 1 …
+  leg vert (n−3)]`, and its traversal origin is `start`), and the §6.6 donor table
+  names "the ring's first boundvert" for the terminal fill exactly as it does for
+  the junction patch. So this is not an exception to the machinery; steps 1 and 2
+  run unchanged, and step 3 resolves **trivially** — with only one beveled spoke,
+  the scan finds it wherever the array puts it, so no last-slot hazard exists.
+
+  What *is* different is one step of the association, and it is worth stating
+  precisely because it is the asymmetry this subsection exists to record:
+
+  ```text
+     junction (s >= 2):  B_0 is the boundvert whose sector OPENS at g_0
+                         (so B_0's own beveled spoke is g_1)
+
+     terminal (s == 1):  B_0 = `start` is the boundvert whose sector CLOSES at
+                         the single beveled spoke E
+                         (so B_0's own beveled spoke is E itself, and B_0 is the
+                          meet of E's PRECEDING leg with E)
+  ```
+
+  Both are consistent with fact 3 above — in each case `B_0`'s own spoke is its
+  sector's *closing* spoke — but they are anchored one step apart relative to the
+  found beveled spoke: the junction's origin spoke *opens* `B_0`'s sector, the
+  terminal's *closes* it. Read [the terminal leg-numbering
+  convention](#terminal-leg-numbering) next: it counts `leg_1 … leg_(n−3)` forward
+  from `end` in the ring's traversal sense, and getting that enumeration backwards
+  emits a self-intersecting fill with the right vertex count.
 
 #### 7.6.2 The pairwise offset-line meet-point
 
@@ -9590,6 +10303,7 @@ points — two of them already placed by [P], one derived:
   > implementation's own ring-feed order — §8.6.3.1(6)). Either way the chain may be
   > fed in mirrored (`u = v`-reflected, index-reversed) order without moving these
   > endpoints.
+
 - **`mid`** (the *bulge control point*) — the cell's `(1, 1)` corner, the point
   the arc bulges out toward. This is the missing piece: two ring endpoints alone
   do **not** fix a quarter-circle center, and `mid` is what supplies the third
@@ -12021,6 +12735,7 @@ topology-only comparison and fail an attribute-aware one.
    > consumed terminal's old position and called it a fan centre, it is over-built —
    > that position belongs to `interior_1`, and minting a pivot there is the "fan
    > trap" §8.3.0.2 exists to prevent.
+
 2. **Which boundvert: the geometrically nearest one to the wire's far end.** The
    metric is plain Euclidean distance between the boundvert's *final* position (after
    the width-reconciliation pass of §7.6.4 — the ring is finished before the post-pass
@@ -12793,11 +13508,101 @@ conditions:
 2. **A collinear opposite pair exists.** Among three *consecutive* ring members
    with beveled edges, the first and third have collinear edges — i.e. the
    direction *into* `v` along one equals the direction *out of* `v` along the
-   other, to an angular tolerance. This is the anti-parallel pair.
-3. **The incident faces are parallel to the pipe axis.** Every face touching the
-   junction's edges has its normal perpendicular to the common pipe direction —
-   the pipe genuinely runs *straight through* a locally flat neighbourhood, rather
-   than turning a corner.
+   other, to an angular tolerance. This is the anti-parallel pair. The test is
+   therefore a ring-**distance-2** one, and it returns the **first** of the three
+   consecutive boundverts — which makes the answer depend on where the ring
+   starts. That origin is pinned in [§7.6.1.2](#ring-origin); read it before
+   implementing this condition, because a ring carrying *two* collinear pairs
+   (the flat 4-way cross) has both of them exactly anti-parallel, so ring order
+   is the entire arbitration and an origin off by one step returns the wrong
+   axis. Combined with §7.6.1.2's fact that boundvert `B_k`'s own spoke is its
+   sector's *closing* spoke, the test as an index formula is: find the smallest
+   `k` such that **all three** of `B_k`, `B_(k+1)`, `B_(k+2)` own a beveled spoke
+   *and* the outer two's spokes — `g_(k+1)` and `g_(k+3)` — are collinear; return
+   `B_k`, whose axis is `g_(k+1)`.
+
+   **The middle member is a real requirement, not bookkeeping.** `B_(k+1)` must
+   own a beveled spoke of its own, even though that spoke's *direction* is never
+   tested. A formula stated only as "smallest `k` with `g_(k+1)` and `g_(k+3)`
+   collinear" silently drops it and accepts triples the reference declines.
+
+   **And read those `g` subscripts with care: they presume ring index ≡ beveled
+   index.** `g_(k+…)` here is shorthand for "the beveled spoke that `B_(k+…)`
+   owns", and the two numberings coincide only when *every* ring member owns
+   one — which condition 1 does not guarantee, because it bounds the ring count
+   and the beveled-edge count **independently** and so admits a 4-member ring on
+   a 3-beveled-edge junction (a miter-split ring, §8.9). Implement the search as
+   a walk over **ring members**, reading each member's own beveled spoke and
+   skipping any triple in which one of the three members has none; do not index a
+   separate `g` array by `k`.
+
+   **The tolerance is an angle, and it is `EPS_ANG = 2°`** — the same coarse
+   angular threshold §7.6.6 and §8.2's meet classification use, not a tight one.
+   Build both directions as **unit** vectors oriented *through* `v` — one pointing
+   *into* `v` along the first spoke, the other pointing *out of* `v` along the
+   third — and accept when the angle between them is below `EPS_ANG`:
+
+   ```text
+       dir_in  = normalize(position(v) − position(other_end(g_(k+1))))   // into v
+       dir_out = normalize(position(other_end(g_(k+3))) − position(v))   // out of v
+       collinear  ⇔  angle(dir_in, dir_out) < EPS_ANG          // EPS_ANG = 2°
+   ```
+
+   Note that orienting both directions *through* `v` turns "anti-parallel" into
+   "**near-zero** angle", so there is a single near-zero arm and **no** second
+   near-180° arm. Testing two *outward* spoke directions for "within `EPS_ANG` of
+   180°" is the equivalent formulation; mixing the two conventions — comparing an
+   inward direction against an outward one and then testing for 180° — accepts
+   exactly the spoke pairs that should be rejected. The `2°` window is generous by
+   design: it is the same tolerance that decides whether a meet is degenerate, and
+   it lets a hand-modelled near-straight tube take the pipe path.
+3. **The incident faces are parallel to the pipe axis.** Every face **at the
+   junction** has its normal perpendicular to the common pipe direction — the pipe
+   genuinely runs *straight through* a locally flat neighbourhood, rather than
+   turning a corner. "At the junction" is the whole face fan of `v`, not just the
+   faces flanking the two pipe spokes: a sheared fan whose flanking faces stay
+   parallel to the axis while the rest tilt is **declined**, and that reading is
+   measured, not inferred. Enumerate the fan by taking each spoke's **forward**
+   face in disk order (§7.6.1; the forward face is defined at
+   [§7.6.1.2](#forward-face)), skipping any slot that has none.
+
+   **What that enumeration reaches is one face per spoke — which is the whole
+   fan only when the fan is manifold.** On a manifold fan the two descriptions
+   coincide exactly: a closed fan's `n` slots yield its `n` faces, once each; an
+   open fan's `n` slots yield its `n − 1` faces, once each, the gap slot being
+   the one with no forward face. At a **non-manifold** spoke — radial ≥ 3 — they
+   part company: that spoke contributes only its *one* recorded forward face, and
+   its remaining faces are never tested through it (they are tested only if some
+   other spoke happens to record them). That is the reference's behaviour and the
+   rule stands as written — but do not "repair" it into a full iteration over
+   every face incident to `v`. A full iteration tests strictly more faces and so
+   **declines configurations the reference accepts**; it is a divergence, not a
+   fix.
+
+   **This condition's tolerance is a different comparison form at a different
+   scale, and assuming condition 2's covers it builds the wrong test.** It is not
+   an angle: it is a **dot-product magnitude** between two unit vectors, tested
+   against `1e-4` — the same tight dot-magnitude window §8.8.2's in-plane leg
+   classification uses (and the same numeric scale as §8.3.0.2's
+   `dist_to_plane² < 1e-4`):
+
+   ```text
+       axis = dir_in from condition 2      // already unit, already oriented
+       for each face f in v's fan:
+           if |dot(axis, unit_normal(f))| > 1e-4:  DECLINE
+   ```
+
+   `1e-4` on a cosine is a deviation from perpendicularity of about **0.0057°** —
+   four orders of magnitude tighter than condition 2's `2°`. Two practical
+   consequences: (a) a fan that is *visibly* flat but was built by accumulating
+   floats will fail this and take the ordinary cutoff path, which is the intended
+   conservatism — the pipe re-tile assumes a genuinely constant cross-section, and
+   a fan that is only approximately prismatic does not have one; (b) reusing
+   `EPS_ANG` here (a `2°` perpendicularity window, `|dot| ≤ 0.035`) accepts
+   hundreds of times more configurations than the reference and will fire the pipe
+   override on corners that merely turn gently. Use the axis direction condition 2
+   already built, not a re-derived one, so the two conditions cannot disagree
+   about which way the axis points.
 
 When all three hold, the vertex mesh is built as if `vmesh_method == ADJ` had been
 requested: the corner is filled with the rounded **adjacency quad grid** (§8.5),
@@ -15587,6 +16392,19 @@ branches hanging off it. The predicate:
             collinear (pipe) direction
    returns the first of those three boundverts (the "pipe boundvert"); else: no pipe
 ```
+
+**"The first of those three", and "three consecutive", are both statements about
+the ring's own indexing** — so this predicate is only well-posed once index 0 is.
+[§7.6.1.2](#ring-origin) pins it: the ring runs one boundvert per beveled spoke in
+the §7.6.2 disk-walk sense, `B_k`'s own spoke is the one *closing* its sector
+(hence the `+1 / +3` offsets — the scan looks for `g_(k+1)` collinear with
+`g_(k+3)` and returns `B_k`), and the origin `g_0` is found by scanning the
+junction's disk-ordered spoke array for the first beveled spoke **starting at the
+array's last slot**. The distinction matters on a ring carrying two collinear
+pairs, where both candidates pass the anti-parallel test and the ring order is
+the only arbiter; there, an origin off by one step returns the perpendicular axis
+and rotates the whole cap a quarter turn while leaving the census and every clamp
+magnitude intact.
 
 The face-normal condition is what makes the pipe well-posed: the whole junction lies
 in a prism along the pipe axis, so the bevel's cross-section is *constant* along the
@@ -22405,6 +23223,7 @@ unit-square map:
   > Building the polyline in ascending order produces a zig-zag whose chord
   > fractions are meaningless; every chord number below is computed in the
   > descending (from-`B_1`) order.
+
 - **Mirror symmetry.** Samples come in mirror pairs `s_k`, `s_{segments − k}`
   reflected across the reflex sector's bisector (the `u ↔ v` swap that exchanges the
   two flanking edges). For **even** `segments` the central sample
@@ -23640,6 +24459,7 @@ Strong A/B cases for the foundational case (building on
     > distinct, and `cd(v)` still non-default, per the two requirements above), and
     > **assert the non-zero alternating sum in the test** so the guard cannot rot
     > back into a vacuous fixture.
+
   - **The idempotence arm (§5.2.1 property 3).** Assert that the beveled cube's
     **untouched** vertices keep their per-vertex blocks *exactly*. Every one of them
     is a corner of a rebuilt original face and is therefore **re-blended** — the
