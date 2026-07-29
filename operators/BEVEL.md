@@ -11956,6 +11956,41 @@ points — two of them already placed by [P], one derived:
     the `start–mid–end` triangle whose two legs the arc rounds. (Computed as the
     `E`-side result of a line/line nearest-point solve, not a midpoint
     projection — the two are equal only when `start–end` is perpendicular to `E`.)
+
+    > **The solve has a failure arm, and it lands `mid` somewhere that is neither a
+    > chord nor a curve.** Say what your nearest-point routine does when it cannot
+    > answer, because the caller here does *not* fall back on a chord: it places
+    > `mid` at an **endpoint of the beveled edge `E`** — a fourth outcome alongside
+    > "usable `mid`", "rescued `mid`" and "collapsed to a chord", and one that puts
+    > the bulge control point a whole `offset`-scale distance from anywhere the
+    > other three can reach. Two things keep it dormant, and both matter before you
+    > widen anything:
+    > - **Its trigger is an exact degeneracy, not a tolerance.** The quantity that
+    >   has to vanish is the **squared** magnitude of the cross product of the two
+    >   lines' raw direction vectors, and it has to reach zero *as a float*. On arms
+    >   of ordinary size that needs the two lines parallel to within roughly `1e-20`
+    >   degrees — the squared form has to underflow — so in practice the arm fires
+    >   only on exactly parallel lines, or on a zero-length input direction. It is
+    >   **not** a coarse near-parallel bail and must not be implemented as one:
+    >   widen it to anything an angle can reach and you add a fourth branch to a
+    >   ladder ([*"The other degeneracy"*](#zero-cell-axis) below) whose whole point
+    >   is that exactly three outcomes are available.
+    > - **A tolerance you may find nearby is a *branch selector*, not a failure
+    >   gate.** A line/line nearest-point solve typically tests whether the two lines
+    >   are coplanar — a scalar-triple-product test, at a tolerance of order `1e-6`
+    >   on unnormalised inputs — and takes a cheaper in-plane path when they are.
+    >   **Both arms return a point**; neither declines. Reading that constant as the
+    >   failure threshold is the mistake, and it matters because the coplanar arm is
+    >   exactly where near-parallel *conditioning* lives: its divisor is that same
+    >   squared cross-product magnitude, so as the two lines close on parallel the
+    >   answer keeps being produced and keeps losing significance. That is the
+    >   mechanism the ULP ladder below describes; the failure arm is not.
+    >
+    > Measured consequence: across the whole sliver family §8.3.0.3 sweeps — where
+    > the chord runs as little as `0.83°` off `E`'s direction — the failure arm is
+    > never reached, and every station's emitted chain is accounted for by the three
+    > rungs below.
+
   - **Degenerate `mid` — the two-tier rescue.** When `start`, `mid`, `end` come
     out **near**-collinear — the `start–mid–end` corner within `EPS_ANG = 2°` of
     straight (or of folded-back), by the same angular ladder §7.6.2 uses; e.g.
@@ -11986,18 +12021,32 @@ points — two of them already placed by [P], one derived:
     >   too loose: legs of length `1e-3` hit a `1e-6` floor at any angle at all.
     > Normalise first, then test the angle.
     >
-    > **Scope — this rule is about the *cell's* three degeneracy tests, not about
+    > **Scope — this rule is about the *rescue's* three degeneracy tests, not about
     > every `ε` in the operator.** It governs the entry test above, tier 2's
-    > parallel bail and tier 3's residual re-check, and nothing else. Two nearby
-    > sites *are* legitimately cross-product-**magnitude** gates, at a coarser and
-    > separately-named tolerance, and must not be "corrected" into `2°` angle
-    > bands: the terminal snap's well-formedness precondition (§8.2.2.1, "The
-    > snap's three preconditions", test 2 — each of `n_cand`, `n_s`, `n_e` must
-    > have length above `ε` *before* normalising, which is what rules out a
-    > collinear `v_term`/`start`/`end`) and the weld override's plane-degeneracy
-    > guard (§8.3.0.3). Those two ask "can this frame be built at all"; the three
-    > here ask "is this cell too straight to bulge in", which is a different
-    > question with a different answer.
+    > parallel bail and tier 3's residual re-check. **`EPS_ANG` appears once more in
+    > the cell machinery, and that fourth site is deliberately one-sided:** the cell
+    > frame builder's clause (2) rejects a `180°`-band pair — the anti-parallel end
+    > *only*, with no `0°` arm — because the `0°` end is the rescue's business and
+    > has already been handled upstream. It is the same constant and the same
+    > normalised angular measure, but it belongs to the **builder**, not to the
+    > rescue, and it does not answer the rescue's question; see ["The other
+    > degeneracy"](#zero-cell-axis) below. Three further nearby sites are **not**
+    > `2°` angle bands at all and must not be "corrected" into them, because they
+    > ask "can this frame be built at all" rather than "is this cell too straight to
+    > bulge in":
+    > - the terminal snap's well-formedness precondition (§8.2.2.1, "The snap's
+    >   three preconditions", test 2 — each of `n_cand`, `n_s`, `n_e` must have
+    >   length above `ε` *before* normalising, which is what rules out a collinear
+    >   `v_term`/`start`/`end`) and the weld override's plane-degeneracy guard
+    >   (§8.3.0.3), both cross-product-**magnitude** gates at a coarser and
+    >   separately-named tolerance;
+    > - the cell frame builder's own **exact-zero** clause — a zero cell axis, which
+    >   is a case the normalised angular predicate here structurally cannot see and
+    >   which therefore never reaches the rescue at all. See ["The other
+    >   degeneracy"](#zero-cell-axis) below; that clause is an exact equality on
+    >   purpose and is the one place in the cell machinery where a tolerance would
+    >   be actively wrong. (It is the builder's *other* clause; clause (2), noted
+    >   above, **is** an `EPS_ANG` band.)
 
 **The cell's origin and axes.** With the three control points in hand, build the
 in-plane frame directly from them. Let
@@ -12021,6 +12070,13 @@ The four corners of the cell are then exactly:
 so the quarter-arc's **center** — the corner the arc curves around — is the
 `(0, 0)` origin `start + end − mid`, and the arc's two ends `(0,1)`/`(1,0)` are
 the two ring boundverts, exactly as the chain requires.
+
+> Building this frame is a **separate, later step** from the degenerate-`mid`
+> rescue below, and it carries a **well-formedness test of its own** that the
+> rescue cannot substitute for. Read *"The other degeneracy: `mid` coincident
+> with a chain endpoint"* below before implementing the frame — the one case
+> that test exists for is reachable on ordinary geometry, and skipping it puts
+> a whole class of junctions in the wrong place.
 
 **The cell → 3-D map.** A cell point `(u, v)` maps to 3-D by
 
@@ -12215,7 +12271,7 @@ fn rescue_degenerate_mid(E, v, start, end) -> Mid {
 }
 ```
 
-Three consequences an implementor must carry:
+Four consequences an implementor must carry:
 
 - **Tier 1 is the general case, not an `s == 2` special case.** Every near-collinear
   beveled-edge sector gets a vertex-derived `mid` first, whatever `s` is. The
@@ -12234,14 +12290,368 @@ Three consequences an implementor must carry:
   not a failure**, they are the ordinary case and the reason the first-line rule below
   is observable — or from a re-derived triangle that is *still* near-collinear. Never
   directly from the initial near-collinearity.
-- **Do not bolt a second degeneracy test onto the cell frame.** Once
-  `rescue_degenerate_mid` has returned `Mid::At(mid)`, tier 3's re-check has already
-  certified `start`, `mid`, `end` as **more than `2°` from collinear**, so the frame
-  construction below (`a_axis = mid − start`, `b_axis = mid − end`) is guaranteed
-  well-conditioned and any degeneracy guard an implementation adds *there* can never
-  fire. Adding one is not merely redundant: written one-sidedly (a `0°` test only, or
-  an area floor) it is a second, differently-shaped predicate on the same question,
-  and the two will disagree the moment either tolerance drifts.
+- **Do not re-run *this* ladder on the cell frame — but the frame does need a
+  guard of its own, and it is a different one.** Once `rescue_degenerate_mid` has
+  returned `Mid::At(mid)`, tier 3's re-check has certified `start`, `mid`, `end` as
+  **more than `2°` from collinear**, so re-asking *the rescue's question* at the
+  frame is redundant, and re-asking it in a differently-shaped form (a `0°` test
+  only, or an area floor) is worse than redundant — two predicates on one question
+  disagree the moment either tolerance drifts. What is **not** redundant is the
+  frame's own well-formedness test, because the rescue is only *entered* when its
+  angular predicate fires, and that predicate has a structural blind spot: a cell
+  axis of length **zero**. Such a cell never reaches `rescue_degenerate_mid` at all,
+  so nothing has certified it, and the frame must catch it. See *"The other
+  degeneracy"* immediately below.
+
+<a id="zero-cell-axis"></a>
+
+**The other degeneracy: `mid` coincident with a chain endpoint — a zero cell axis.**
+The rescue above is entered from an angular test on the two cell axes, and that test
+is evaluated on the **normalised** axes (the global zero-returning `normalise` of
+§7.6.2). A zero axis normalises to zero, and a zero direction is not "collinear
+with" anything: fed to `directions_near_collinear` it comes out **`60°`** from `0°`
+and `120°` from `180°`, so the predicate answers **false** and the rescue is skipped.
+`mid` coinciding with `start` (or with `end`) is exactly that case. It is not
+exotic — it is the *normal* state of one recognisable configuration:
+
+> **`60°`, and where that number comes from — do not leave it to your `angle_between`.**
+> This subsection's whole conclusion turns on the zero axis reading as *neither* `0°`
+> *nor* `180°`, and that is a fact about the **arithmetic** `angle_between` uses, not
+> about geometry: with one input the zero vector there is no angle to measure and every
+> spelling invents a different answer. The one in force here is the `angle_between` of
+> §8.6.3.1 — normalise each input first, then read the angle off a **chord** between the
+> two unit vectors, branching on the sign of their dot product, with the `dot = 0`
+> boundary taken down the **acute** arm. A zero input normalises to zero, so `dot` is
+> exactly `0`, the acute arm runs, the difference chord is the surviving unit vector's own
+> length `1`, and the answer is `2·asin(1/2) = 60°` — a **constant**, independent of the
+> other axis. The blockquote at §8.6.3.1 (*"`angle_between` is normalise-*then*-compare"*)
+> states that convention in full, including which arm the boundary takes and why; this
+> subsection is a second, independent site where the same degenerate input decides a
+> branch, and the two must be read as **the same measure**, not merely as two functions
+> that happen to share a name.
+>
+> The reason to spell the number out rather than say "well clear of both ends" is that the
+> spellings do not merely differ in magnitude — one of them lands **inside** the band and
+> inverts this subsection:
+>
+> - `atan2(|a × b|, a · b)` on the raw axes — the robust spelling an implementor reaches
+>   for first — returns **`0°`** with either input zero, which is *inside* the `2°` band.
+>   `directions_near_collinear` then answers **true**, the rescue is entered, tier 1 sets
+>   `mid = v`, and on any junction whose apex `start`–`v`–`end` is clear of the band tier 3
+>   passes it through as a tier-1 curve. Both welded profiles then carry the *same* curve
+>   about `v`, and the merge emits one arc struck about the junction vertex — row 3 of
+>   §8.3.0.3's discrimination table, the reading that whole subsection exists to rule out.
+> - **normalise first, then `acos(dot)`** returns `acos(0) = 90°`: outside the band, so it
+>   reaches the same verdict here for a different reason. It is not the reference's measure
+>   (§8.6.3.1 pins that separately) but it does not change this branch.
+>
+> So: implement `angle_between` **once**, to §8.6.3.1's convention, and use it here. An
+> implementation that carries two angle helpers — a chord one for the custom-profile
+> ranking and an `atan2` one for the cell — reproduces §8.6.3.1's worked numbers and still
+> puts every zero-axis weld in the wrong place.
+
+> **When it arises.** `mid` is the foot on `E` of the closest approach between `E`'s
+> line and the chord line through `start` and `end` (§8.2.2 above). It lands **on** a
+> chain endpoint precisely when that endpoint already lies on `E`'s own line. The
+> reachable way for that to happen at a junction is a beveled edge that **continues
+> straight through the vertex into an unbeveled leg**. The sector on the leg's side
+> then has a collinear flank/leg pair; its edge-span normal is exactly zero (§7.6.2
+> case 3); its offset line is therefore `E`'s own line, un-offset; and the boundvert
+> that sector places lands **on `E`'s line**. The chain across `E` runs to that
+> boundvert, so the chord line meets `E`'s line *at the chord's own endpoint*, and
+> `mid` is that endpoint. A two-beveled-edge "folded tee" — one beveled spoke, one
+> collinear unbeveled leg opposite it, one beveled branch leaving at an angle — is
+> the smallest instance, and the configuration is ordinary modelling geometry, not a
+> constructed pathology.
+
+Three consequences, each of which has been guessed wrongly at least once:
+
+1. **The rescue does not fire, and the cell is *not* a collapse.** No tier runs. The
+   profile keeps its cross-section exponent (it is **not** flagged linear), keeps
+   `plane_point = start`, and keeps `projection_dir = edge_dir` — the rescue's
+   `projection_dir := mid_plane_normal` switch and tier 3's zeroing both belong to
+   code paths that were never entered. The only frame field that *does* degenerate is
+   `mid_plane_normal`, which is the cross product of the two axes and is therefore
+   **zero**. Every downstream test that keys on "`projection_dir` is zero" — the
+   terminal snap's precondition 1, the weld's all-or-nothing gate (§8.3.0.3) —
+   therefore reads this profile as an ordinary, non-collapsed one. That is the
+   answer, not an oversight: §8.3.0.3 spells out what it means for the weld.
+
+2. **The frame cannot be built, and the builder's own test is what catches it.** The
+   test is deliberately *not* a second copy of the rescue's ladder — it is shorter,
+   asymmetric, and asks "can this parallelogram be built at all". Stated as a
+   predicate list rather than as code, because the *order* of the two clauses is
+   behaviourally load-bearing and their *shapes* differ on purpose:
+
+   The builder is a **separate, later** step from `rescue_degenerate_mid`. Given
+   `start`, `mid`, `end` it forms the two cell axes `a_axis = mid − start` and
+   `b_axis = mid − end`, and declines to produce a frame in exactly two cases,
+   tested in this order:
+
+   - **Clause (1) — either axis is exactly zero, component-wise.** Not a length
+     floor and not an angle band. This clause exists for the one case the rescue's
+     normalised angular predicate structurally cannot see, and it has to run
+     *first*, before any normalisation: a length floor here would instead start
+     swallowing thin-but-valid cells, and an angular test cannot see a zero axis at
+     all (that is the whole subject of this subsection).
+   - **Clause (2) — the two normalised axes are within `EPS_ANG` of
+     *anti*-parallel**, the `180°` end of the band and only that end. The `0°` arm
+     is absent on purpose: a `0°` pair means `mid` sits on the chord line *outside*
+     the segment, which the rescue upstream has already caught and either
+     re-derived or collapsed. What can still arrive here at `≈ 180°` is a tier-3
+     chord under a **custom** cross-section (see below).
+
+   Otherwise the frame is `a_axis`, `b_axis` and `origin = start + end − mid`, per
+   "The cell's origin and axes" above. Neither clause is a restatement of the
+   rescue's `2°` band: clause (1) is an exact equality on a quantity the band
+   cannot express, and clause (2) is one-sided where the band is two-sided.
+
+   Clause (2) is also the reason the builder is reached at all by a **collapsed**
+   profile: an analytic superellipse that collapsed to a chord bypasses the frame on
+   the strength of its linear flag, but a **custom** cross-section (§8.6.3.1) does
+   not — it always asks the builder, and clause (2) is what turns it away, because a
+   tier-3 collapse leaves `mid` at the chord midpoint and the two axes exactly
+   anti-parallel. So the two routes agree without a special case.
+
+3. **What the chain emits: the straight chord.** When the builder returns nothing,
+   the chain's interior is the **even straight subdivision**
+   `lerp(start, end, k / segments)` — the same points a tier-3 collapse emits, but
+   reached by a different route and carrying **none** of tier 3's other consequences
+   (no linear flag, no zeroed `projection_dir`, no zeroed anchor). This is the clause
+   the §8.2.2.1 cell map would otherwise contradict: run through the cell the sample
+   would sit on the same chord at the **cross-section's own spacing** rather than at
+   `k / segments` — a different point, and not what the reference produces. (Which
+   of the two cross-section spacings, and what selects it, is the ULP ladder's rung 2
+   below.)
+
+   The projection step (§8.2.2.1, "The mid-plane and the final projection") still
+   runs on those chord points and is always a **no-op**, for a reason worth stating
+   as an invariant rather than as luck: *every* plane this profile can ever be
+   assigned contains both chain endpoints — the default `start–mid–end` plane, the
+   rescued `start–v–end` plane, and the weld plane through `v`, `B_0`, `B_1`
+   (§8.3.0.3) — so the whole chord lies in it and a point already in the plane
+   projects to itself. (The terminal snap's `v_term–start–end` plane completes that
+   list on paper but is **unreachable** for a zero-axis profile: the snap's
+   precondition 2 needs `n_s = normalise(d_s × projection_dir)` non-degenerate, and
+   here `v_term − start` is parallel to `edge_dir` by construction, so `n_s`
+   vanishes and the snap declines.) Before any override the question does not even
+   arise: `mid_plane_normal` is zero, so the ray/plane solve has no plane to meet
+   and hands back the raw point unchanged.
+
+   > **The invariant is geometric; the arithmetic that implements it is a `0/0`, and
+   > it is a `0/0` at exactly this fixture.** Say what your `intersect_line_plane`
+   > returns when the ray is **parallel to the plane**, and say it before you rely on
+   > the no-op. *After* the weld override this profile carries a well-formed plane
+   > normal and still projects along `projection_dir = edge_dir` — and `edge_dir`
+   > **lies in the weld plane**, because both `v` and the on-line boundvert are on
+   > `E`'s line and both are in plane(`v`, `B_0`, `B_1`). The solve spelled at "The
+   > mid-plane and the final projection" then has a zero **denominator**
+   > (`dot(projection_dir, plane_normal) = 0`) *and*, because the raw point is
+   > already in the plane, a zero **numerator**. Written literally that is `NaN`, on
+   > every interior vert of the configuration this subsection exists for. The
+   > requirement is a **landing point, not a control-flow shape**: *when the ray
+   > direction is parallel to the plane, the sample must end up at the raw input
+   > point, unmoved*. How you spell that is free — an `intersect_line_plane` that
+   > returns the input point itself, or one that reports "no intersection" and
+   > leaves the caller to keep the raw point, reach the same place and neither is a
+   > divergence. What is **not** free is dividing anyway (that is the `NaN`), or
+   > special-casing only the *zero-`projection_dir`* arm (which this subsection pins
+   > separately, above). The two degenerate arms are different — no direction to
+   > cast along, versus a direction that never leaves the plane — and the sample
+   > must land on the raw point in both.
+
+   One further knock-on: the CUTOFF **height** (§8.3.3) is read off the cell's `(0,0)`
+   and `(1,1)` corners, so a profile with no cell has no height. It keeps its default.
+   This is inert at the site where the case actually arises — a two-boundvert weld
+   takes no fill under either method (§8.3.0.3) — but an implementation that computes
+   the height unconditionally will divide by a frame that does not exist.
+
+<a id="ulp-ladder"></a>
+
+> **The exact-zero clause (1) is a genuine ULP-scale discontinuity, and it is the
+> reference's, not the implementor's.** When the coincidence is *exact* the builder
+> declines and the chord is subdivided evenly, at `k / segments`. When it is off by
+> even a single ulp the builder **succeeds**, with one near-zero column; the map then
+> collapses onto the *same chord* but parameterised by the cross-section's own
+> spacing rather than evenly — a different set of points on the same segment. And
+> there is a **third** outcome that is not a straight chord at all. Three rungs, and
+> it is worth being precise about what selects them, because the obvious guess is
+> wrong.
+>
+> **What does *not* select them: the size of the miss against a length floor.** Call
+> the miss `‖mid − B_on‖`, where `B_on` is the endpoint `mid` is supposed to coincide
+> with. It is tempting to ladder on that length against §7.6.2's global `normalise`
+> floor, and the ladder collapses if you do: that floor is `DIRECTION_FLOOR_SQ =
+> 1e-35` (§4.1), a length of `3.2e-18`, and §4.1 is explicit that reaching it means
+> *the two endpoints are the same `f32` point*. At the fixtures in play — coordinates
+> of order `0.25` — the smallest **non-zero** `f32` difference is already about
+> `3e-8`, ten orders of magnitude above it. So "`0 < miss < floor`" is an **empty
+> band**: any miss that is not exactly zero normalises to a genuine unit vector, and
+> the `60°` reading of the zero axis never arises on a near miss at all.
+>
+> **What does select them.** Two independent facts, one exact and one angular:
+>
+> - `mid` is constrained to `E`'s line, and `B_on` lies on `E`'s line (that is what
+>   creates this configuration in the first place — see *"When it arises"* above).
+>   So the short axis, when it is non-zero, points **along `E`'s direction**, not
+>   along the chord. Its normalisation is `± edge_dir`, exactly.
+> - The other axis is the chord, `mid − start ≈ end − start` (or its mirror). So the
+>   rescue's entry predicate, evaluated on this cell, is asking a purely geometric
+>   question: **is the chord within `EPS_ANG = 2°` of `E`'s direction?**
+>
+> The ladder therefore reads:
+>
+> ```text
+>   (1) miss == 0 exactly
+>       → the short axis IS the zero vector → normalise gives zero → 60° → no rescue
+>       → builder clause (1) declines → EVEN chord, k / segments
+>
+>   (2) miss != 0  AND  chord more than EPS_ANG off E's direction
+>       → short axis normalises to ±edge_dir; the entry angle is the chord-vs-E
+>         angle, which is OUTSIDE the band → no rescue
+>       → clause (1) does not fire (the axis is not exactly zero) → the frame is
+>         BUILT, with one near-zero column → near-degenerate cell → the SAME chord,
+>         at the cross-section's own spacing (mirror below)
+>
+>   (3) miss != 0  AND  chord itself within EPS_ANG of E's direction
+>       → the entry angle is inside the band → the RESCUE FIRES → tier 1 puts the
+>         bulge at `v` → an ordinary tier-1 CURVE (or, if the apex `start`–`v`–`end`
+>         is itself inside the band, tier 3's collapse to the even chord)
+> ```
+>
+> **Rung 2's chord has two mirrors, and which one you get is not a detail.** The cell
+> map is `origin + u · a_axis + v · b_axis` with `origin = start + end − mid`, so
+> whichever column vanishes decides which endpoint the surviving parameterisation
+> runs *from*:
+>
+> ```text
+>   mid coincides with `end`   → b_axis ≈ 0, origin ≈ start
+>                              → sample_k = start + x_k · (end − start)
+>
+>   mid coincides with `start` → a_axis ≈ 0, origin ≈ end
+>                              → sample_k = end   + y_k · (start − end)
+> ```
+>
+> with `(x_k, y_k)` the cross-section's own cell coordinates (`(sin θ_k, cos θ_k)`
+> for the circular default). These are **different points at every interior index and
+> every `segments ≥ 2`** — mirror images of each other through the chord's midpoint,
+> since `x_k + y_k ≠ 1` off the endpoints. At `segments = 2` they sit at chord
+> fractions `0.7071` and `0.2929`, either side of rung 1's `0.5`; at `segments = 3`
+> the two interior fractions are `(0.5, 0.8660)` against `(0.1340, 0.5)`. Which
+> mirror applies follows from the anchor assignment (`start = B_k`, `end = B_(k+1)`
+> in the ring order §7.6.1 fixes) and is therefore not free: get it backwards and
+> every rung-2 sample lands on the wrong side of the chord. §8.3.0.3's discrimination
+> table row 4 is the worked instance — it is the `mid = end` mirror,
+> `B_0 + x_k · (B_1 − B_0)`.
+>
+> **Rung 3 is the one that does not look like a perturbation of the others.** The
+> profile leaves the zero-axis case entirely and behaves like any other near-collinear
+> cell. At a weld that means **both** profiles carry the same tier-1 curve about `v`
+> and the merge emits one arc — the same point §8.3.0.3's discrimination table lists
+> as row 3 among the *wrong* readings. It is a wrong reading of a weld whose chord is
+> clear of the band, and simultaneously the reference's own answer where the chord is
+> inside it. The two are told apart **by the chord's angle to `E`**, which is a
+> property of the fixture, not by anything invisible.
+>
+> **Measured (the sliver family, `Fixture::sliver_tee_junction`).** Sweeping the
+> sliver angle `δ` on that family moves the chord-vs-`E` angle continuously — it is
+> `≈ atan(δ/3 rad)` in the small-`δ` limit, and the exact closed form
+> `atan(1 / (1/sin δ + cot(δ/2)))` crosses `2°` at **`δ = 6.0024°`**. The reference's
+> behaviour flips there, sharply:
+>
+> | `δ` | chord-vs-`E` | rung available besides (1) | emitted welded chain |
+> |---|---|---|---|
+> | `2.50°` … `3.75°` | `0.83°` … `1.25°` | 3 (rescue), then tier-3 collapse (apex inside the band) | the **even chord** — and rung 1 emits it too, so the rung is invisible |
+> | `4.00°` … `6.00°` | `1.33°` … `1.9992°` | 3 (rescue), tier 1 survives (apex outside) | the **tier-1 arc about `v`**, matched exactly — or, at a rung-1 station, that arc merged with the even chord |
+> | `6.01°` … `12.00°` | `2.0025°` … `3.99°` | 2 (near-degenerate cell) | midpoint of the arc and the **`x_k` chord** — or, at a rung-1 station, of the arc and the even chord |
+>
+> Measured at `offset ∈ {0.0025, 0.005}` and `segments ∈ {2, 3}`, stepping `δ` by
+> `0.01°` across the crossing: the last arc station is `δ = 6.000°`
+> (chord-vs-`E` `1.9992°`) and the first rung-2 station is `δ = 6.010°`
+> (chord-vs-`E` `2.0025°`), identically at every `offset` and every `segments`. The
+> rung-2 ↔ rung-3 boundary is therefore **geometrically determined** and lands
+> exactly on `EPS_ANG`, and the mirror the ladder does *not* predict here
+> (`end + y_k · (start − end)`) is never observed at any station.
+>
+> **Rung 1 is the lottery, and only rung 1.** Whether the solve reproduces `B_on`
+> bit-for-bit is not a geometric property, and it flips with perturbations that have
+> no bearing on any angle in the construction: uniformly scaling one folded-tee
+> fixture by `1.0000, 1.0001, …, 1.0023` flips it back and forth, roughly evenly
+> split, and so does a `0.05°` sweep of the branch spoke's angle. It shows up in the
+> sliver sweep the same way — rung-1 stations interleave throughout both regimes
+> (`δ = 4.75°`, `5.25°`, `5.93°`, `5.95°`, `5.98°` inside; `6.05°`, `8.25°`, `8.50°`,
+> `10.00°` outside) — but it never crosses the rung-2/rung-3 line, only substitutes
+> for whichever of the two the chord angle has made available. Both branches are
+> *stable within a run* and consistent across every `segments` of that run.
+>
+> **This is a conditioning story, not a tolerance one.** Nothing here is decided by
+> comparing a length against a floor. The chord-vs-`E` angle decides which *branch*
+> the geometry is in; within a branch, whether the solve lands exactly is decided by
+> how well-conditioned the near-parallel meet is (see the `mid` bullet's second
+> blockquote above: the divisor is the squared cross-product magnitude of the two
+> lines' directions, and it shrinks as they close on parallel). Do not re-import a
+> floor comparison to explain it.
+>
+> **The guidance is therefore to implement all three clauses literally and change
+> nothing.** Written literally the three rungs are the *same code*: an implementation
+> whose own nearest-point solve lands exactly takes clause (1), one whose solve lands
+> a hair away with a clear chord builds the near-degenerate frame, and one whose
+> chord is inside the band enters the rescue — the code is capable of all three
+> answers, and two of the three it will reach for the *same* geometric reason the
+> reference does. What it cannot do is *choose* the reference's answer on rung 1's
+> coin-flip, and "improving" clause (1) into a tolerance forecloses a rung
+> permanently. Treat a divergence confined to the rung-1 flip, whose sample is on the
+> chord in both readings, the way §8.5.5.5(f.6.2) treats the deep-concave conditioning
+> band: a documented and bounded non-bit-matchable case, not a defect to be chased. A
+> divergence on the **rung-2 / rung-3** boundary is *not* in that class — it is a real
+> bug, because that boundary is `EPS_ANG` on a measurable angle. The canonical
+> axis-aligned fixtures below all land on clause (1).
+
+*Worked check (three two-beveled-edge junctions, `offset = 0.25`, `profile = 0.5`,
+EDGE + ADJ).* Each fixture is a "folded tee": junction `v = (0, 0, 0)`, a beveled
+spoke running to `(−1, 0, 0)`, an **unbeveled** collinear leg running to `(1, 0, 0)`,
+a beveled branch running to `B`, and a pentagon folded down over `y ≤ 0` so the
+leg-side sector spans two non-coplanar faces (that fold is what makes the sector
+§7.6.2 case 3 and puts its boundvert on the beveled spoke's line). The ring is two
+boundverts; the weld of §8.3.0.3 applies; `w_t` is the welded chain's `t`-th interior
+vert.
+
+| branch `B` | `B_0` | `B_1` | `segments` | `w_t` |
+|---|---|---|---|---|
+| `(0, 1, 0)` | `(−0.25, 0.25, 0)` | `(0.25, 0, 0)` | 2 | `(0, 0.09911, 0)` |
+| `(0, 1, 0)` | " | " | 3 | `(−0.08742, 0.14583, 0)`, `(0.08742, 0.05841, 0)` |
+| `(1, 1, 0)` | `(−0.10355, 0.25, 0)` | `(0.35355, 0, 0)` | 2 | `(0.09911, 0.09911, 0)` |
+| `(1, 1, 0)` | " | " | 3 | `(0.02220, 0.14583, 0)`, `(0.18204, 0.05841, 0)` |
+| `(1, 4, 0)` | `(−0.19519, 0.25, 0)` | `(0.25769, 0, 0)` | 2 | `(0.02478, 0.09911, 0)` |
+| `(1, 4, 0)` | " | " | 3 | `(−0.05365, 0.14583, 0)`, `(0.10471, 0.05841, 0)` |
+
+Every one of those nine welded interior verts is reproduced, to the last digit shown,
+by
+
+```text
+   w_t = ½ · ( arc_t + chord_t )
+   arc_t   = v + (1 − x_t)·(B_0 − v) + (1 − y_t)·(B_1 − v)     // the branch's
+                                                               // TIER-1 cell
+   chord_t = lerp(B_0, B_1, t / segments)                      // the spoke's
+                                                               // ZERO-AXIS cell
+```
+
+with `(x_t, y_t) = (sin θ_t, cos θ_t)`, `θ_t = t · 90° / segments` — the circular
+default's spacing (§8.3.6). Read the two halves: the **branch**'s cell is the
+ordinary tier-1 rescue (its `mid` lands on the chord line strictly *between* the
+endpoints, so the two axes come out exactly anti-parallel, the rescue fires, and `v`
+becomes the bulge point); the **spoke**'s cell is the zero-axis case of this
+subsection (its `mid` lands *on* `B_1`, so the rescue does not fire and the frame
+builder declines); and §8.3.0.3's weld merges the two by plain midpoint.
+
+The `segments = 3` rows are the sharp ones. Their two samples fit **no single
+quarter-arc** about any apex whatever: solving `w = M + a·(B_0 − M) + b·(B_1 − M)` for
+a common `M` from the folded tee's pair gives `M = (0.01117, 0.05692, 0)` from `w_1`
+and `M = (−0.01117, 0.06807, 0)` from `w_2`. A one-arc spelling cannot produce that,
+and a rule fitted only to `segments = 2` — where a symmetric cross-section makes the
+two halves collinear with each other — would not notice. The `(1, 1, 0)` and
+`(1, 4, 0)` branches carry the same check onto junctions whose two boundverts are at
+different distances from `v` and whose chord is not perpendicular to either spoke.
 
 <a id="tier2-start-anchored"></a>
 
@@ -14323,7 +14733,8 @@ Four things about the override's scope are easy to get wrong, and each one moves
   (`n_0` well-formed **or** `n_1` well-formed).
 
   What these two arms abandon is the **re-planing, not the mark**: both profiles are
-  still marked custom (only the zero-`projection_dir` arm above returns before
+  still marked as carrying **custom parameters** (only the zero-`projection_dir` arm
+  above returns before
   marking). The frames they keep are therefore not stale leftovers — they are the
   frames the site *just* derived, one beat earlier, and the blanket recompute leaves
   them alone.
@@ -14349,40 +14760,313 @@ a profile the coplanarity test just skipped. The blanket profile recompute
 weld plane and the two chains would stop coinciding — the weld would silently fall
 back on the merge rule below to paper over the difference.
 
-The payoff is that the two samples then **coincide** — the override is what makes
-the weld well-defined rather than an averaging fudge. BMesh still merges them,
-defensively:
+The payoff is that when the two profiles are *of the same kind* the two samples then
+**coincide** — the override is what makes the weld well-defined rather than an
+averaging fudge, and the cube-corner check below is that case. It is not the only
+case: when the two profiles are of **different** kinds — one rescued curve, one
+zero-axis chord, as in the asymmetric weld worked below — no re-planing can make them
+agree, and the merge below is then doing real work rather than merely confirming an
+agreement. ("Zero-axis chord", not "degenerate chord": the chord comes from a frame
+the builder declined to build, not from a collapse, and the next blockquote turns on
+that distinction.) Either way BMesh merges them:
 
 > **The merge rule.** For each interior index `t = 1 … segments−1`, take `p_a` =
 > `E_a`'s profile sample at index `t` and `p_b` = `E_b`'s profile sample at index
 > `segments − t` (both post-override). Then **`w_t` is the midpoint of `p_a` and
-> `p_b`** — *except* that for a **non-custom** profile in which **exactly one** of
-> the two has degenerated to a straight chord (§8.2.2.1's tier-3 collapse), `w_t`
-> is the **curved** one's sample instead. A custom profile always takes the
-> midpoint, chord or not.
+> `p_b`** — *except* that when **neither** profile's `profile_type` is `CUSTOM` and
+> **exactly one** of the two carries §8.2.2.1's **tier-3 linear flag**, `w_t` is the
+> **unflagged** one's sample instead. A profile whose `profile_type` is `CUSTOM`
+> (§8.6.3.1) always takes the midpoint, flagged or not.
+>
+> **`profile_type == CUSTOM` is the cross-section *kind*, not the stickiness mark.**
+> Two different bits share the word "custom" in this subsection and confusing them
+> inverts the rule. `profile_type` is a bevel **parameter** (§1.2) selecting the
+> superellipse family or a user curve. The stickiness mark — "carries custom
+> parameters" — is a per-boundvert bit the *overrides* set (§8.2.2.1, precondition 3),
+> and **every** profile at a weld gets it, by construction, the moment the override is
+> attempted. Read the exception's predicate as the stickiness mark and it can never
+> fire at a weld at all, which is the opposite of what this subsection establishes.
+>
+> **The predicate is the flag, not the shape of the emitted points.** "Has
+> degenerated to a straight chord" is a fair *description* of a tier-3 profile but
+> is the wrong *test*, and the difference is observable. A profile can emit a
+> perfectly straight chain without being flagged linear — one such case, and the one
+> that arises here, is the zero-cell-axis case of [§8.2.2.1](#zero-cell-axis), where
+> the rescue never runs, the cross-section exponent is untouched, and the
+> straightness comes from the frame builder declining rather than from a collapse.
+> (It is not the only one: §8.3.4.1 documents a planar junction whose profile plane
+> runs parallel to the pipe direction, so an uncollapsed curve *projects* to a line.
+> The moral is the same either way.) Test the flag an actual tier-3 collapse sets;
+> do not re-derive the condition from the samples.
 
-**When the exception can actually fire.** It is *not* true that `s == 2` is where
-profiles collapse to chords — the degenerate-`mid` rescue is **not** gated on
-`s >= 3`. Re-reading §8.2.2.1: on **near**-collinear `start`/`mid`/`end` — the `2°`
-band, not exact collinearity — the bulge point is **first** re-derived from the
-**original vertex `v`** (tier 1, unconditional, every beveled-edge sector at every `s`
-and every `segments`), and only the *second* tier — the meet of the neighbouring
-beveled edges' offset lines — carries the `s >= 3` gate. So what a two-sector junction
-loses is **the offset-line tier, not the rescue**: a near-collinear profile here falls
-back to the vertex-derived `mid` and stays **curved**. It collapses to a chord only
-when even *that* triangle is degenerate — and under the `2°` rule that means **near**
-degenerate, not exactly degenerate: tier 3 fires whenever the apex angle
-`start–v–end` comes within `2°` of `0°` or of `180°`, so `v` merely lying *close to*
-the `start–end` line is enough. Do not implement this residual check as "`v` exactly on
-the line"; the two readings differ over a band wide enough to flip which sample the
-merge rule below takes.
+**Where a zero-axis profile lands in all of this.** A weld whose chain crosses a
+beveled edge that continues straight through `v` into an unbeveled leg puts one of
+the two profiles into exactly that state ([§8.2.2.1](#zero-cell-axis)). Both of this
+subsection's tests take the **permissive** branch on it, and neither is a special
+case — they simply read the fields the zero-axis profile actually carries:
 
-The exception is therefore a genuine defensive case rather than the common path —
-and note it is *linked to the gate above*: a chord-collapsed profile is exactly a
-profile with no projection direction, so the very situation in which the merge
-rule has to choose the curved sample is the situation in which the weld-plane
-override was abandoned and the two samples were never made to coincide. The two
-rules are two halves of the same fallback.
+- **The all-or-nothing `projection_dir` gate passes — on the zero-axis profile's own
+  account.** A zero-axis profile keeps its `projection_dir` — the edge direction —
+  because only tier 3 zeroes that field and tier 3 was never reached. So *this*
+  profile never trips the gate: the override is attempted as far as it is concerned,
+  both profiles are re-planed (subject only to the per-profile coplanarity skip) and
+  both are marked as carrying custom parameters. **Scope that to the zero-axis profile
+  itself.** The gate is all-or-nothing over the *pair*, so the partner still has a
+  vote, and there is one pairing in which the partner casts it the other way — a
+  collapsed partner has no projection direction and abandons the re-planing for both.
+  That pairing is the merge exception's, and the closing paragraph of this subsection
+  is where it is worked out; the claim here is only that nothing on the zero-axis
+  side abandons anything.
+- **The `n_0`/`n_1` gate is where this configuration bites, and it lands on the
+  asymmetric arm.** The `n_k` above is `normalise((v − B_k) × projection_dir_k)`, and
+  a zero-axis profile is the one setting in which that cross product can vanish
+  *exactly* rather than by coincidence: the boundvert this configuration puts **on
+  `E`'s line** — call it `B_on` — satisfies `v − B_on ∥ edge_dir`, and `edge_dir`
+  is precisely what the zero-axis profile still carries as its `projection_dir`. So
+  the profile *of that edge*, if it is the one anchored at `B_on`, has `n_k = 0`
+  identically. (Whether it is depends on which end of the ring its chain starts at,
+  §7.6.1's index origin; the choice is not observable here, because both candidate
+  anchors lie in the *same* weld plane.) When it is, this is exactly the
+  **exactly-one-degenerate** arm flagged above: the gate is
+  `weld_plane_normal` well-formed **and** (`n_0` **or** `n_1` well-formed), the
+  partner profile supplies the well-formed one, so the override **proceeds** — and
+  the degenerate profile **is** re-planed, because a zero `n_k` cannot be
+  (anti)parallel to anything and therefore fails the coplanarity skip. An
+  implementation that abandons on *either* `n_k` degenerating gets a different `w_t`
+  here, and this is the one configuration where that arm is reached by construction
+  rather than by luck.
+- **The merge takes the plain midpoint.** The zero-axis profile is unflagged — the
+  rescue that sets the flag was never entered. The *other* profile's flag is a
+  separate question with its own answer, worked out under "When the exception can
+  actually fire" below; the short version is that it is unflagged whenever the ring's
+  apex angle `B_0`–`v`–`B_1` is clear of the `2°` band, which is the ordinary case and
+  the one the worked check below measures. Neither flagged means the exception's
+  "exactly one" does not hold and the general rule applies: half the zero-axis
+  profile's straight chord, half the other profile's curve. Reading the emitted points
+  instead of the flag would wrongly fire the exception here and hand back the curved
+  sample alone — which is *not* what the reference produces, by a wide margin (see the
+  worked check below).
+
+Note also that the override's re-planing is a **no-op on a rescued profile at a
+weld**, always — but for a different reason than the one an implementor first
+reaches for. A tier-1 rescue re-planes the profile onto the plane through `start`,
+`v` and `end`, and at a two-boundvert ring `{start, end} = {B_0, B_1}`, so that plane
+*is* the weld plane and the override installs a normal the profile **already
+carries**. What does *not* happen is the coplanarity skip: on a rescued profile
+`projection_dir_k` **is** that plane's normal (the rescue re-points it there), and
+`v − B_k` lies *in* the plane, so `n_k = normalise((v − B_k) × projection_dir_k)` is
+perpendicular to the plane's normal and `|dot(weld_plane_normal, n_k)|` is `0`, not
+`≈ 1`. The skip does not fire, the profile *is* re-planed, and the re-planing changes
+nothing. The conclusion survives; the mechanism is "same normal installed twice", not
+"skipped". The override is load-bearing at a weld only for profiles that kept their
+default `start–mid–end` mid-plane — which is the cube-corner case worked below.
+
+**When the exception can actually fire — and why, at an `s == 2` weld, firing it
+changes nothing.** It is
+*not* true that `s == 2` is where profiles collapse to chords: the degenerate-`mid`
+rescue is **not** gated on `s >= 3`. Re-reading §8.2.2.1: on **near**-collinear
+`start`/`mid`/`end` — the `2°` band, not exact collinearity — the bulge point is
+**first** re-derived from the **original vertex `v`** (tier 1, unconditional, every
+beveled-edge sector at every `s` and every `segments`), and only the *second* tier —
+the meet of the neighbouring beveled edges' offset lines — carries the `s >= 3` gate.
+So what a two-sector junction loses is **the offset-line tier, not the rescue**: a
+near-collinear profile here falls back to the vertex-derived `mid` and stays
+**curved**. It collapses to a chord only when even *that* triangle is degenerate —
+and under the `2°` rule that means **near** degenerate, not exactly degenerate: tier 3
+fires whenever the apex angle `start–v–end` comes within `2°` of `0°` or of `180°`, so
+`v` merely lying *close to* the `start–end` line is enough. Do not implement this
+residual check as "`v` exactly on the line".
+
+But now look at *which* points that residual test reads. Both welded profiles share
+the same endpoint pair `{B_0, B_1}`, and tier 1 hands both of them the same bulge
+point `v`, so tier 3's re-check — "are `B_0`, `v`, `B_1` near-collinear?" — is
+**literally the same question for both**. That much is exact, and it is the whole of
+the all-or-nothing claim. What it does *not* establish is that both profiles reach
+the re-check, and the entry test is where they can part company:
+
+- If `v` is near the `B_0`–`B_1` line, then every beveled edge at `v` passes near
+  that line and so does every profile's closest-approach `mid`. **Being near the line
+  is not the same as being near-collinear**, though — the entry test is angular, on
+  `mid − start` against `mid − end`, and a `mid` that sits near the line but *at one
+  of its endpoints* reads `60°`, not `0°` or `180°`
+  ([§8.2.2.1](#zero-cell-axis)). That is the way a profile declines the rescue while
+  its partner takes it, and it is exactly the zero-cell-axis case — specifically its
+  [rung 1](#ulp-ladder), the *exact* coincidence, which is the only rung that
+  normalises the short axis to zero and so reads `60°`. (Rung 2 declines the rescue
+  too, but for a different reason: its short axis is a real unit vector along `E`, and
+  what puts it outside the band is the **chord**'s angle to `E`. Rung 3 does not
+  decline at all.)
+- If `v` is clear of that line, tier 1 hands every profile that *did* enter the
+  rescue a well-conditioned triangle and none of them collapses.
+
+So the scoped statement is:
+
+> **At an `s == 2` weld the tier-3 collapse is all-or-nothing *among the profiles that
+> enter the rescue*: of those, either all are flagged linear or none is.** A zero-axis
+> profile stands outside the ladder entirely — it never enters, so it is never flagged
+> — and it is the only thing at an `s == 2` weld that can. The merge exception's
+> "exactly one" precondition is therefore **reachable**, and only in that pairing: one
+> zero-axis profile, one rescued-and-collapsed partner.
+>
+> **But where it is reachable it is a no-op**, and that is the fact to design around.
+> The exception hands back the *unflagged* profile's sample instead of the midpoint,
+> so it is observable only when the two samples differ. On the zero-axis case's
+> [**rung 1**](#ulp-ladder) they cannot differ: the flagged partner collapsed, so it emits
+> the **even** subdivision of `B_0`–`B_1`; the unflagged one had its frame declined,
+> so it emits the **even** subdivision of the same chord; and the merge reads the two
+> chains from **opposite** ends (`t` against `segments − t`), under which an even
+> subdivision is symmetric. Same point, at every `t`, at every `segments`. Whichever
+> way the flags fall, `w_t` is the even subdivision of the chord.
+>
+> The one corner where the exception *would* be observable is the zero-axis case's
+> **rung 2** — the unflagged profile subdividing the same chord at the cross-section's
+> own spacing rather than evenly. **That pairing is structurally unreachable, and the
+> argument is short enough to state as a theorem rather than an observation:**
+>
+> - Tier 3 fires only when the apex `B_0`–`v`–`B_1` is within `EPS_ANG` of straight.
+>   Write `φ` for the apex's departure from straight, so tier 3 fires iff `φ < EPS_ANG`.
+> - `B_on` — the boundvert this configuration puts on `E`'s line — and `v` are both on
+>   `E`'s line, so "the apex is `φ` from straight" says exactly that the *other*
+>   boundvert sits `φ` off `E`'s line **as seen from `v`**.
+> - The two boundverts lie on **opposite** sides of `v` along that near-line. Put `v`
+>   at the origin with `E` along `x̂`, `B_on = (b, 0, 0)` with `b > 0`, and the other
+>   boundvert at `(−a cos φ, a sin φ, 0)` with `a > 0`. The chord between them makes an
+>   angle `α` with `E` where `tan α = a sin φ / (b + a cos φ)`, and since `b > 0` the
+>   denominator strictly exceeds `a cos φ`, so **`α < φ`, strictly**.
+>
+> So whenever tier 3 fires, the zero-axis profile's own chord is *strictly inside* the
+> rescue-entry band — which puts that profile on [rung 1 or rung 3](#ulp-ladder) and
+> **never on rung 2**. On rung 1 it is unflagged and emits the even chord; on rung 3 it
+> enters the rescue, hits the same tier-3 re-check its partner did, collapses, and is
+> flagged — and emits the even chord. Either way the two halves agree and the exception
+> is invisible. The no-op is a **consequence of the geometry**, not a fact about which
+> rungs happened to be sampled. (The sliver family below confirms it directly: at every
+> station where tier 3 fires the emitted chain is the even chord, and rung 2 first
+> appears only once the chord clears `EPS_ANG`, well past the apex threshold.)
+>
+> So: keep the exception in the statement of the rule — it is what the reference tests
+> — but do not use it to explain an observed placement, and do not treat "my profile
+> emitted a chord" as evidence that it fired. An implementation that omits the
+> exception entirely is, at an `s == 2` weld, indistinguishable from one that has it.
+>
+> (Oracle for the both-collapsed half: on a flat grid, bevel the two **opposite**
+> spokes of an interior valence-4 vertex — the "cross" weld. `v` then lies exactly on
+> the `B_0`–`B_1` chord, both profiles collapse, and the welded chain is the plain
+> even subdivision of the straight chord: with `v = (1, 1, 0)`, `offset = 0.25`,
+> `B_0 = (1, 1.25, 0)`, `B_1 = (1, 0.75, 0)`, the interiors are `(1, 1, 0)` at
+> `segments = 2`; `(1, 1.08333, 0)` and `(1, 0.91667, 0)` at `3`; and
+> `(1, 1.125, 0)`, `(1, 1, 0)`, `(1, 0.875, 0)` at `4` — **identical at
+> `profile = 0.3`, `0.5` and `0.8`**, which is the signature of a collapsed profile:
+> the cross-section exponent stops mattering. Contrast the zero-axis case at a clear
+> apex, where only *one* half of the merge is exponent-independent.)
+
+**Getting the pairing to arise at all is harder than it looks, and the obstruction is
+structural.** Pairing a zero-axis profile with a collapsed one needs two things at
+once, and they pull against each other. The zero-axis profile's own `mid` is where the
+chord line meets `E`'s line, and the case exists because the on-line boundvert `B_on`
+puts that meet *at* the chord's endpoint. Tier 3, meanwhile, fires only when `B_0`,
+`v`, `B_1` are near-collinear — and **both** `v` and `B_on` are already on `E`'s line,
+so that is the same as saying the *other* boundvert is near `E`'s line too. Drive the
+junction toward tier 3 and you are driving the whole chord onto `E`'s line; the two
+lines whose meet defines `mid` become near-parallel, and that meet — the very solve
+whose exactness the zero-axis case depends on — is exactly where its conditioning goes.
+That is the qualitative version; the `α < φ` inequality in the blockquote above is the
+exact one, and it is what turns "harder than it looks" into "**cannot** produce an
+observable exception". Driving the apex into the band drives the chord into
+[§8.2.2.1's rescue-entry band](#ulp-ladder) *first* and by a strictly larger margin, so
+the only rungs still available to the zero-axis profile are the two that emit the even
+chord.
+
+*Worked check (the sliver weld — measured, and it settles the question).* Take the
+asymmetric weld's folded tee and swing the beveled **branch** round onto the spoke's
+own side, so the two beveled edges enclose a sliver of `δ` degrees instead of a right
+angle; keep the collinear unbeveled leg, keep the fold. Then, exactly:
+
+```text
+   B_0  =  ( −offset · cot(δ/2),  offset, 0 )     the sliver sector's meet
+   B_1  =  (  offset / sin δ,     0,      0 )     the leg-side meet — ON E's line
+   apex angle  B_0–v–B_1  =  180° − δ/2
+```
+
+The apex is `δ/2` from straight, and **`offset` and both arm lengths cancel out of
+it** — so `δ` alone decides which side of tier 3's `2°` band the ring sits on, with
+the threshold at `δ = 4°`. Keep `δ` above `2°` so the pair stays clear of §7.6.2's
+doubled-back ladder branch. Measured (EDGE + ADJ, `offset ∈ {0.0025, 0.005}`, branch
+arm `1.5` to `7`, `segments` `2` to `5`, `profile ∈ {0.3, 0.5, 0.8}`):
+
+| `δ` | apex | welded chain |
+|---|---|---|
+| `2.5°`, `3.0°`, `3.5°`, `3.9°` | `178.75°` … `178.05°` — **inside** the band | the **plain even subdivision** of `B_0`–`B_1`, at every `segments`, **identical across `profile`** |
+| `4.0°`, `4.25°`, `6.0°`, `10.0°` | `178°` … `175°` — **outside** | never the even subdivision, and it **moves with `profile`** |
+
+The threshold is sharp: at `δ = 3.999°` the chain is the even chord, at `δ = 4.000°`
+it is not, at every `offset` and every arm length. That is a direct pin of tier 3's
+band on the **apex** angle — `δ/2 < 2°`, strict — and it is worth having independently
+of the exception, because it is the one place the residual re-check's tolerance is
+visible on its own.
+
+> **The second row of that table has structure inside it, and it is a *second*,
+> independent `EPS_ANG` threshold.** "Not the even subdivision" is two different
+> constructions either side of `δ ≈ 6.0°`, because the sliver family sweeps the
+> **chord-vs-`E`** angle past `2°` at the same time as it sweeps the apex. Refining
+> the same measurement (`offset ∈ {0.0025, 0.005}`, `segments ∈ {2, 3}`, `δ` stepped
+> by `0.01°`):
+>
+> | `δ` | chord-vs-`E` | emitted welded chain |
+> |---|---|---|
+> | `4.00°` … `6.00°` | `1.33°` … `1.9992°` — **inside** | the **tier-1 arc about `v`** alone: both profiles enter the rescue (§8.2.2.1 rung 3), both carry the same curve, and the midpoint of two identical curves is that curve |
+> | `6.01°` … `12.00°` | `2.0025°` … `3.99°` — **outside** | midpoint of the arc and the **`x_k` chord** (§8.2.2.1 rung 2's `mid = end` mirror) |
+>
+> The flip is at the last `0.01°` step before the closed form
+> `atan(1 / (1/sin δ + cot(δ/2)))` reaches `2°` (that is `δ = 6.0024°`), identically
+> at every `offset` and every `segments`. So the two thresholds this fixture family
+> crosses are **different quantities against the same constant**: the apex at
+> `δ = 4°` (tier 3's residual re-check) and the chord's angle to `E` at `δ ≈ 6°`
+> (§8.2.2.1's rescue-entry test). Interleaved through both regimes are stations that
+> land on rung 1 instead — `δ = 4.75°`, `5.25°`, `5.93°`, `5.95°`, `5.98°`, `6.05°`,
+> `8.25°`, `8.50°`, `10.00°` — and *those* are the bit-level lottery. They never cross
+> the `6.0°` line; they only substitute the even chord for whichever construction the
+> chord angle had made available.
+>
+> The `4°` … `6°` window is the **only** place in this subsection where "one arc
+> struck about `v`" is the reference's own answer. It is not licence for the reading
+> anywhere else: see the asymmetric weld's discrimination table below, whose chord
+> sits `26.57°` off `E` and for which no rung produces the arc.
+
+For the exception itself the measurement gives the answer the paragraphs above predict
+and, deliberately, no more: **inside the band the emitted chain is the even chord, and
+that is what *both* readings produce** — "both profiles flagged, plain midpoint of two
+identical even chords" and "exactly one flagged, exception fires, take the unflagged
+zero-axis profile's even chord" are the same point. The reference does not distinguish
+them and neither can any downstream consumer. (Which of the two the reference is
+actually doing is decided by the ULP rung the spoke's near-parallel meet lands on —
+rung 1 or rung 3, the `α < φ` inequality above forbidding rung 2 wherever tier 3
+fires — and both of those emit the even chord. The emitted geometry is the same either
+way, which is precisely the claim.)
+
+Two things an implementor should take from this. First, **do not implement the merge
+exception as "one of them emitted a chord"** — that is wrong for the reason the
+blockquote above the merge rule gives, and the asymmetric weld at a *clear* apex
+measures the error. Second, **do not implement tier 3's residual check as "`v` exactly
+on the chord"**: the sliver weld's `δ = 3.9°` station has `v` a full `1.95°` off the
+chord and the reference still collapses. The two errors are independent and the
+fixtures that catch them are different ones.
+
+Both halves of the sliver weld are pinned against the reference in
+`bmesh-compat-tests/tests/op_bevel.rs`:
+`bevel_edge_valence2_weld_sliver_tee_apex_inside_the_2deg_band_emits_the_even_chord`
+(the even subdivision, and its exponent-independence) and
+`bevel_edge_valence2_weld_sliver_tee_apex_outside_the_2deg_band_is_exponent_dependent`
+(the contrast, from a tenth of a degree past the threshold — without it the first arm
+would be satisfied by an implementation that emitted a chord at every sliver angle).
+
+The exception's link to the gate above still holds as a statement about the machinery
+— a chord-collapsed profile is exactly a profile with no projection direction, so the
+situation the exception describes is the situation in which the override was abandoned.
+At a weld with a zero-axis profile the two halves of that link come apart: the
+collapsed partner has no projection direction, the zero-axis profile still has one, and
+it is the *zero* one that decides the all-or-nothing gate. That is the arm the
+`projection_dir` bullet above spells out.
 
 *Worked check (cube of side 2, `offset = 0.25`, `segments = 2`, default profile).*
 Bevel two edges meeting at the corner `v = (1, −1, −1)`: one running in `−x`, one
@@ -14416,6 +15100,89 @@ possible test of this subsection, and it is exactly what a `s == 3` junction doe
 unbeveled faces at the two **terminal** far ends absorbing their through-chains
 (§8.3.0.1). The junction contributes no face at all — only its three chain verts,
 `B_0`, `w_1`, `B_1`.
+
+That cube-corner check is the **control** for everything above: nothing degenerates
+there, the override is load-bearing, and the two samples are made to *coincide* so the
+midpoint merge is trivially the same point either sample would have given. It cannot,
+therefore, distinguish the merge rule from "take either sample". The check that can is
+the **asymmetric weld**, where the two profiles are genuinely different curves.
+
+*Worked check (the asymmetric weld — one rescued curve, one zero-axis chord).* Take a
+junction `v = (0, 0, 0)` with a beveled spoke to `(−1, 0, 0)`, an **unbeveled**
+collinear leg to `(1, 0, 0)`, a beveled branch to `(0, 1, 0)`, and the faces on the
+`y ≤ 0` side folded out of the branch's plane. Ring `n == 2`, so this subsection
+applies. At `offset = 0.25`, `profile = 0.5`, ADJ: `B_0 = (−0.25, 0.25, 0)` (the
+in-face meet of the two beveled edges' offset lines) and `B_1 = (0.25, 0, 0)` (the
+leg-side sector's meet, which the collinear flank/leg pair leaves un-offset, so it
+lands on the *spoke's own line* — §7.6.2 case 3). The two profiles are then of
+**different kinds**:
+
+- the **branch**'s profile has its `mid` on the chord line strictly between the
+  endpoints, so its two cell axes are exactly anti-parallel, the rescue fires, and
+  tier 1 puts the bulge at `v` — a curve;
+- the **spoke**'s profile has its `mid` *at* `B_1`, so one cell axis is zero, the
+  rescue does **not** fire, the frame builder declines, and the chain is the even
+  straight subdivision of `B_0`–`B_1` ([§8.2.2.1](#zero-cell-axis)).
+
+The oracle's welded interiors are `w_1 = (0, 0.09911, 0)` at `segments = 2`, and
+`w_1 = (−0.08742, 0.14583, 0)`, `w_2 = (0.08742, 0.05841, 0)` at `segments = 3`. Each
+is exactly the **midpoint** of that index's two samples — `½ · (0 + 0)`,
+`½ · (0.07322 + 0.125)` for the first, and so on. Three readings that this fixture
+kills, all of which reproduce nothing:
+
+| reading | `w_1` at `segments = 2` | verdict |
+|---|---|---|
+| plain midpoint, zero-axis half = even subdivision (**the rule**) | `(0, 0.09911, 0)` | matches |
+| merge exception fires, curved sample alone | `(0, 0.07322, 0)` | `2589` quanta out |
+| one arc struck about `v` for the whole chain | `(0, 0.07322, 0)` | same point, same size of error |
+| zero-axis half sampled *through* a near-degenerate cell | `(0.05178, 0.07322, 0)` | `5789` quanta out |
+
+The second row is the one that matters for the merge rule's statement: it is what you
+get by reading "has degenerated to a straight chord" off the emitted points instead of
+off the tier-3 flag. The third row is the natural over-simplification — one symmetric
+arc struck about the junction vertex — and it is indistinguishable from the rule on
+any *symmetric* weld, which is why a collinear two-beveled-edge pair cannot expose it.
+
+**Rows 2 and 3 are the same point by construction, at every `segments` — do not go
+hunting for a fixture that separates them.** The curved half here *is* the tier-1 cell
+struck about `v` with `B_0` and `B_1` as its two ring corners, so "the curved sample
+alone" and "one arc about `v` for the whole chain" name the same construction. They are
+listed as two rows because they are two *different mistakes* — one is a misread of the
+merge predicate, the other a misread of the cell — that a reader will arrive at
+independently and that a single fixture rules out together.
+
+**At *this* fixture the one-arc reading is simply wrong, and there is no rung on which
+it becomes right.** [§8.2.2.1's rung 3](#ulp-ladder) — the spoke's meet missing the
+boundvert far enough that the rescue fires, so both profiles genuinely carry the arc —
+is a real behaviour of the reference, but it is **not** reachable here, and the
+distinction is *not* the invisible one an implementor hopes for. Rung 3's entry
+condition is that the **chord** `B_0`–`B_1` lie within `EPS_ANG = 2°` of `E`'s
+direction. Here `B_0 = (−0.25, 0.25, 0)` and `B_1 = (0.25, 0, 0)`, so the chord sits
+**`26.57°`** off `E` — clear of the band by `26.6°`. No float-scale miss moves that: the
+short axis is either exactly zero, or along `E` (`26.57°` away from the chord), and the
+entry angle is the chord's, which the miss does not touch. Bending the entry angle into
+the band would need `mid` displaced by roughly **`6.7` world units**, about `27×` the
+`offset`. So at a weld whose chord is clear of the `2°` band, "one arc about `v`" is
+**never** the reference's answer, the emitted points **do** tell it apart, and an
+implementation that produces it has a bug — not a rung.
+
+Where rung 3 *is* reachable, it is invisible for a different reason: the sliver family
+measured below is the only regime in this subsection where the chord comes inside the
+band, and there tier 3 usually fires too and collapses **both** halves to the same even
+chord. (The one window in which rung 3 is both reachable and visible — chord inside the
+band, apex outside it — is measured in §8.2.2.1's ladder table: `4.00° ≤ δ ≤ 6.00°` on
+the sliver family, where the emitted chain *is* the single arc. It is a sliver-only
+window and has nothing to say about a right-angled weld.)
+
+The fourth row is not a wrong rule at all: it is the reference's [**rung 2**](#ulp-ladder)
+([§8.2.2.1](#zero-cell-axis)) in the `mid = end` mirror,
+`B_0 + x_k · (B_1 − B_0)` merged with the curved half — and this fixture simply lands on
+the exact-zero rung instead. (It is the mirror the ring order selects here; the other
+mirror, `B_1 + y_k · (B_0 − B_1)`, would put row 4 on the *far* side of the chord at
+`(−0.05178, 0.125, 0)`. §8.2.2.1's ladder states both and what chooses between them.)
+§8.2.2.1's worked table carries the same check onto two further junctions whose
+boundverts sit at unequal distances from `v`, and onto `segments = 3`, where the two
+samples provably fit no single arc.
 
 **The two ways to get this wrong.** Both are silent under a topology+position A/B
 gate that only checks winding or signed volume, so they are worth naming:
@@ -21098,6 +21865,15 @@ item 3 below.
    >   selection pinned below (`90 > 28.88`), so an implementation carrying it
    >   passes those pins and diverges only on a net with a genuine turn between
    >   `60°` and `90°`.
+   >
+   > **This convention is not local to the ranking.** `angle_between` is one measure
+   > used operator-wide, and the same zero-input `60°` decides a branch in the profile
+   > cell: §8.2.2.1's ["The other degeneracy"](#zero-cell-axis) reads a **zero cell
+   > axis** through `directions_near_collinear`, and it is the acute arm's `60°` — not
+   > `0°`, not `NaN` — that keeps the degenerate-`mid` rescue from firing there. The
+   > `atan2(cross, dot)` misreading listed above is the load-bearing one at that site
+   > too, and with a worse consequence: `0°` falls *inside* the `2°` band, so the
+   > rescue runs and the welded chain moves. Carry **one** `angle_between`.
    >
    > The `60°` case is on the path of a stock preset at a stock segment count, not
    > an exotic corner. Both halves of the convention, and the obtuse arm, are pinned
