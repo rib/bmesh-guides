@@ -21741,6 +21741,26 @@ The reproducible presets (a test can predict their samples):
   `Y = points−2` for even `points` and `X = Y = points−1` for odd `points`.
   Because every handle is a vector handle, each segment is a straight tread or
   riser.
+
+  **Every one of its segments scores `turn = 0` exactly, so this preset's whole
+  sample chain is decided by the tie ranking** — the
+  ["Equal `turn`"](#equal-turn-ranking) blockquote of step (4) item 1, not by any
+  curvature. Every tread and riser is **axis-aligned**, so its chord has one
+  exactly-zero component and both of the handle round-trips of that blockquote's
+  rule (b) normalise to the same axis unit vector bit-for-bit — the residues that
+  separate straight segments on a general net all cancel here, leaving a genuine
+  total tie. The point count is chosen **when the preset is built**, as
+  `points = segments + 1` from whatever segment count the widget had recorded at
+  that moment; a widget that has never recorded one — a freshly reset widget, and
+  the state a profile built purely to be handed to the operator is in — takes a
+  fixed fallback of `points = 17`. Later changes to the segment count rebuild the
+  *sample* table but not the control path, so `points = 17` (`E = 16`) is what a
+  consumer ordinarily meets, at any requested `segments` whatever. With that
+  `E = 16`, any `segments < 16` takes the
+  sub-budget branch and samples the *last* `segments` treads and risers, and any
+  larger count routes its `segments mod 16` remainder through the same order.
+  This is the single most mainstream path through the tie ranking; get that rule
+  wrong and this preset is wrong at essentially every segment count.
 - **Cornice** and **crown** are two fixed decorative-moulding presets — a
   hand-authored table of `13` and `11` control points respectively, mixing
   vector corners with auto-smoothed curves. Their exact coordinates are literal
@@ -21790,10 +21810,44 @@ item 3 below.
    let turn      = angle_between(departure, arrival);  // in [0, π]; 0 = straight
    ```
 
-   Segments are ranked **sharpest-first**, i.e. by descending `turn`. (`turn` is
-   the net direction change between the segment's two endpoint tangents — a bend
-   magnitude, not a signed quantity; left and right turns of the same size rank
-   equally.)
+   Segments are ranked **sharpest-first**, i.e. by descending `turn`, and equal
+   `turn` values are broken by **descending segment index** — of two segments that
+   score identically, the one *later* along the curve ranks first. The rank key is
+   therefore the pair `(turn, s)` compared descending on **both** components:
+
+   ```rust
+   // The complete ranking. `turn` is compared as evaluated (see the float note
+   // below); `s` is the control-segment index.
+   ranked.sort_by(|a, b| b.turn.total_cmp(&a.turn).then(b.index.cmp(&a.index)));
+   ```
+
+   `total_cmp` is safe here only because `turn` is never `−0.0`: both arms of the
+   measure return `2·asin(chord/2)` of a **non-negative** chord length (or `π` minus
+   such a term), and `asin(+0) = +0`, so the smallest value the measure can produce is
+   `+0.0`. If you route the measure through anything that can hand back a negative
+   zero, use `partial_cmp` instead — `total_cmp` orders `−0.0` strictly *below* `+0.0`
+   and would manufacture a strict order between two segments this subsection calls
+   tied.
+
+   That is a **total** order over the pair `(turn, index)`, so once `turn` is
+   evaluated the *reconstruction above* has no ordering question left in it. Read that
+   as a claim about the reconstruction this document recommends, not about the
+   reference: the reference reaches the same answers by a route that defines no order
+   over equal scorers at all, and the descending-index half of the key is an *observed*
+   property of it rather than a specified one — see ["Equal
+   `turn`"](#equal-turn-ranking) below, which is also where the one caveat that
+   carries lives. The catch is
+   that "once `turn` is evaluated" is doing real work: `turn` for a geometrically
+   straight segment is a **rounding residue**, so *which* float the measure produces
+   is itself part of the rule, and several equally natural spellings of the same
+   arithmetic produce different residues and hence a different order. Those spellings
+   are enumerated and pinned in ["Equal `turn`"](#equal-turn-ranking) below, along
+   with the index tie-break that decides genuine ties; that blockquote, not this
+   paragraph, is where the determinacy actually comes from. It is not a corner case,
+   because a straight-heavy net can tie everywhere and one stock preset ties on every
+   one of its sixteen control segments. (`turn` is the net direction change between
+   the segment's two endpoint tangents — a bend magnitude, not a signed quantity; left
+   and right turns of the same size rank equally.)
 
    > **`angle_between` is normalise-*then*-compare, and that convention decides
    > the degenerate case — which is not hypothetical.** The measure does **not**
@@ -21919,10 +21973,12 @@ item 3 below.
      outside the cut receives **zero** and is skipped entirely.
 
      > **Restricting the cut to the curved segments is a real, silent bug.**
-     > A straight segment scores `turn = 0` exactly (the sanity anchor above), so
-     > while `n ≤ curved_count` the top-`n` cut lands on curved segments anyway
-     > and the two readings agree — a straight segment can only sneak into such a
-     > cut by tying with a curved segment that itself scores `0`. The moment
+     > A straight segment scores `turn ≈ 0` — the ranking's floor, either exactly
+     > zero or an ulp-scale residue (the ["Equal `turn`"](#equal-turn-ranking)
+     > blockquote's rule (b)) — so while `n ≤ curved_count` the top-`n` cut lands
+     > on curved segments anyway and the two readings agree; a straight segment can
+     > only sneak into such a cut past a curved segment that is itself near-flat.
+     > The moment
      > `curved_count < n < E` they
      > diverge: the reference hands the surplus advances to straight segments and
      > still produces `n` of them, whereas a curved-only cut produces only
@@ -21949,8 +22005,11 @@ item 3 below.
      > turns are
      >
      > ```text
-     > segment    0        1         2        3
-     > turn      0°     19.04°     2.20°     0°
+     > segment    0          1         2        3
+     > turn     1.7e-6°    19.04°    2.20°    0.00°     (segment 0 = 2.98e-8 rad)
+     >            ↑                             ↑
+     >            └─ both "straight"; the residue of the tie blockquote's
+     >               rule (b) separates them strictly, and segment 0 wins
      > ```
      >
      > — note the two curved segments are **far apart** in the ranking, so
@@ -21960,20 +22019,23 @@ item 3 below.
      > n   reference chain                                                    length
      > 1   (0.80,0.05) (0.50,0.40)                                              2
      > 2   (0.80,0.05) (0.50,0.40) (0.15,0.85)                                  3
-     > 3   ‹tie› — length 4, contents not derivable (see below)                 4   ←
+     > 3   (1.00,0.00) (0.80,0.05) (0.50,0.40) (0.15,0.85)                      4   ←
      > 4   (1.00,0.00) (0.80,0.05) (0.50,0.40) (0.15,0.85) (0.00,1.00)          5
      > ```
      >
      > At `n = 3` the cut has run out of curved segments and takes a **straight**
      > one, giving the required four samples. A curved-only cut would stop at the
      > two curved segments and return a three-sample chain — one short. *Which*
-     > straight segment is taken is the tie question below: segments `0` and `3`
-     > both score `0`, so `{0,1,2}` (chain `(1.00,0.00) (0.80,0.05) (0.50,0.40)
-     > (0.15,0.85)`) and `{1,2,3}` (chain `(0.80,0.05) (0.50,0.40) (0.15,0.85)
-     > (0.00,1.00)`) are **equally admissible and differ at both ends** — which is
-     > why the row above prints a placeholder rather than one arbitrary
-     > resolution. That the cut takes one of them, and that the chain is four
-     > long, is not in doubt, and the length is what the pin asserts:
+     > straight segment is taken is settled by the
+     > ["Equal `turn`"](#equal-turn-ranking) blockquote: segments `0` and `3` are
+     > both vector–vector chords, but they do **not** both score zero — segment `0`
+     > carries a `2.98e-8` rad round-trip residue and segment `3` scores exactly
+     > `0`, so the cut is `{0,1,2}` strictly, without the index tie-break ever being
+     > reached. The alternative `{1,2,3}` (chain `(0.80,0.05) (0.50,0.40)
+     > (0.15,0.85) (0.00,1.00)`) is what a `turn = 0` short-circuit produces, and it
+     > **differs at both ends** — which is why this is worth a worked row rather
+     > than a footnote. The pin currently asserts the length and the participation
+     > of a straight segment, both of which hold under either reading:
      > `bmesh-compat-tests/tests/op_bevel.rs`
      > (`bevel_custom_profile_sub_budget_cut_reaches_into_straight_control_segments`).
 
@@ -22031,41 +22093,311 @@ item 3 below.
    the shared boundary sample of item 2 below makes that recovery exact, so the
    pin needs no knowledge of the handle rule or of the measure it is checking.
 
-   > **Equal `turn` is *not* resolved by this rule — do not guess it.** When two
-   > or more segments score the same `turn`, the order in which they receive
-   > remainder samples is **not derivable** from the ranking described above. The
-   > reference orders the segments with a sort whose comparison does not impose a
-   > total order on equal scores and which is **not stable**, so equal scorers may
-   > emerge in any order; an implementation that writes the obvious stable
-   > descending sort can diverge. In particular, **do not assume ties fall back on
-   > index order.**
+   <a id="equal-turn-ranking"></a>
+
+   > **Equal `turn` — the tie-break, and the float subtlety that decides whether
+   > two segments tie at all.** Earlier revisions of this document declared this
+   > case undefined and told implementors to measure it. It is defined and stated
+   > below — rule (b) *derived* from the reference's arithmetic, rule (a) established
+   > on measurement over the nets where it actually *decides* something (those nets are
+   > listed where it is stated, along with a caveat)
+   > — and the "undefined" reading was wrong in a way that matters:
+   > it hid a *second* rule, and an implementation that guesses the tie-break
+   > correctly but misses that second rule still diverges. The two are *logically*
+   > independent — one settles which float the measure produces, the other settles
+   > what to do when two of those floats are equal — so take them separately below.
+   > They are not independent in practice: most nets need both, and on the worked
+   > examples here they interleave within a single ranking.
    >
-   > This is not an exotic corner. An **all-straight (all-vector-handle) control
-   > net scores `0` on every segment**, so *every* segment ties — and the "if none
-   > are curved, treat all as curved" clause above then routes the *entire*
-   > remainder through that undefined order. The **steps** preset of step (3) is
-   > exactly this case (all vector handles), so any `segments` that is not a
-   > multiple of `E` lands there. Before claiming parity on straight-heavy
-   > profiles, pin the tie behaviour empirically against the reference; these
-   > fixtures do not pin it, and this section does not define it.
+   > **(a) The tie-break: the later segment ranks first.** When two segments'
+   > `turn` values compare equal, the one with the **larger index** — the one
+   > further along the curve, toward the widget's `(0, 1)` end — receives its
+   > advance first. Equivalently: rank on `(turn, index)`, descending on both.
+   > Descending, not ascending: an implementation that writes the "obvious" stable
+   > descending-`turn` sort gets *ascending* index among equal scorers and
+   > diverges on the first tie it meets.
    >
-   > **On the `n < E` branch the tie zone is structural, not incidental.** There
-   > the cut is a plain top-`n` over all segments, and every straight segment
-   > scores exactly `0` — the ranking's *minimum*. So the cut can only fall inside
-   > a block of equal scorers once `n` exceeds the curved-segment count, and from
-   > that point on *which* straight segments are taken is undefined. Two
-   > consequences worth separating, because only one of them is unpinnable:
+   > **Where the property comes from — and how far it can be trusted.** The reference
+   > does not rank on a `(turn, index)` key at all. It pairs each segment's score with
+   > its index — as payload that rides along with the score and that the comparison
+   > never looks at, not as a second key — hands the array to the **platform C
+   > library's general-purpose sort**,
+   > and drives that sort with a comparison that has **no "equal" verdict**: it
+   > expresses no preference only when the first score is *strictly* larger, and says
+   > "put this one behind" for smaller scores *and* for equal ones. That is not a
+   > consistent ordering relation — for a strictly-larger score the comparison reports
+   > no preference while the reversed call reports "behind" — so a tied block's
+   > permutation is not merely *unspecified* by the sort's contract, it falls outside
+   > what any sort contract defines. What emerges from such a block is therefore a
+   > property of **the concrete sort as built** — that library, that version — and not
+   > of the key at all. No derivation of "later index first" from the comparison is
+   > available, and none is offered here.
    >
-   > - **How many** advances are handed out is fully defined: exactly `n`, hence a
-   >   chain of exactly `n + 1` samples, whatever the tie order does. An
-   >   implementation can and must reproduce that.
-   > - **Which** straight segments are taken — and therefore the sub-chain's
-   >   actual point positions — is not derivable when `curved_count < n < E`.
+   > What *is* available is that the reference produces it in every case measured where
+   > (a) is the rule that actually *decides* — i.e. where a block survives rule (b) still
+   > tied, so something has to break it. That is the evidence for (a), and it is worth
+   > listing case by case rather than as a range of sizes:
    >
-   > For an all-straight net (the **steps** preset) at `n < E`, *nothing* about
-   > the resulting sub-chain is derivable: every segment scores `0`, so the entire
-   > selection, including both of its unpinned ends (item 3), comes out of the
-   > undefined order.
+   > ```text
+   > net / preset                 E     the tie (a) breaks
+   > split net, n = 3             4     segments 1 and 2 both score exactly 0
+   > E = 5 net below              5     two tied pairs left by rule (b)'s residues
+   > supports preset              4     its two arc segments are bit-identical
+   > steps preset                16     all sixteen segments score exactly 0
+   > axis-aligned staircases      8, 16, 24, 32, 40, 48, 64, 96, 128
+   >                                    hand-built all-tie nets; the cut is
+   >                                    *entirely* (a)'s
+   > ```
+   >
+   > In every one of those the later index takes its advance first.
+   >
+   > Kept separate on purpose: the control nets worked in this subsection reproduce the
+   > reference's allotments across `E = 2, 3, 4, 5` and `16`, but that is evidence for
+   > the **ranking rule as a whole** — (a) and (b) together — and not for (a). On
+   > several of those nets rule (b)'s residues separate every segment strictly and (a)
+   > is never consulted at all: the `E = 3` all-vector net below is annotated exactly
+   > that way, and on the `E = 2` net the leftover goes to segment `0`, the *earlier*
+   > index, precisely because its two segments are separated rather than tied. Do not
+   > read a size appearing in that sweep as a size at which (a) was exercised.
+   >
+   > So (a) is stated **on evidence, not on a proof**, and the paragraph above is an
+   > account of *why no proof is possible*, not a substitute for one. Custom profiles
+   > are not bounded in control-point count either, so if you build a net with a tied
+   > block far larger than the cases listed above, pin it rather than assume it.
+   >
+   > Two things follow. First, reproduce the rule **directly**, as the `(turn, index)`
+   > descending-on-both key above; do not try to reproduce it by imitating somebody's
+   > sort, since the sort is precisely the part that is unspecified. Second — and this
+   > is the claim in §8.6.3.1(4).1 that nothing you write in your own code can pin
+   > down — **a change of C library, or of the sort implementation behind it, can
+   > change it.** The sort belongs to the platform, and
+   > platforms replace theirs: the observations here were taken on a host running GNU
+   > libc 2.43, whose general-purpose sort is an in-place introspective sort, and the
+   > same library used a merge-based sort before its 2.37 release. Nothing makes two
+   > such sorts agree on a block whose comparison refuses to order it. Everything else
+   > in this subsection — rule (b)'s residues, the allotment arithmetic, the chain
+   > construction — is fixed by IEEE-754 given the arithmetic spelled out here, and
+   > cannot drift *that* way; (a) alone can. That is not the same as saying the rest is
+   > build-independent: (b)'s residues move under a compiler that contracts
+   > multiply-adds (see the FMA item in (b) below), so a change of *toolchain* can
+   > reach them. The difference is that every such sensitivity is one your own source
+   > controls — spell the pipeline out and it is fixed — while (a)'s is not.
+   > The A/B suite is the guard: the `_oracle`
+   > arms cited below re-derive the reference's ranking from the reference itself on
+   > every run, so a library change surfaces as a failing pin rather than as silent
+   > divergence.
+   >
+   > **(b) A straight segment does not necessarily score exactly `0`.** This is
+   > the rule the "undefined" reading concealed, and it is the one that actually
+   > decides most straight-heavy nets. The measure of item 1 is evaluated in
+   > **single precision**, and the two tangents it compares on a vector-handled
+   > segment are *the same chord reconstructed twice by two different round-trips*:
+   > writing `chord = P_{s+1} − P_s`, the departure tangent is
+   > `(P_s + chord·fl(1/3)) − P_s` and the arrival tangent is
+   > `P_{s+1} − (P_{s+1} − chord·fl(1/3))`, with every operation rounded to `f32` (the
+   > handle placements are step (2)'s, and step (4) reads them back out of the
+   > handle *positions*, never from the chord it built them from). Those two
+   > round-trips need not land on the same float. When they differ, the two
+   > normalised tangents differ by an ulp or two and the segment scores a **rounding
+   > residue** — at the `2⁻²⁴ ≈ 5.96e-8` radian scale, though not generally an integer
+   > multiple of it: the nets worked in this subsection produce `½·2⁻²⁴`, `1·2⁻²⁴`
+   > (much the commonest of the five), `√2·2⁻²⁴`, `2.5·2⁻²⁴` and `3·2⁻²⁴`
+   > — instead of exactly zero. The residue is not noise to be tolerated: it
+   > is part of the rank key, and it *often* orders geometrically-identical straight
+   > segments strictly against one another, deciding the allotment before the
+   > tie-break of (a) is ever consulted. Where it does not — and it frequently does
+   > not; the `E = 5` net below leaves two pairs tied and the **steps** preset ties on
+   > all sixteen of its segments — (a) decides those blocks. The two rules interleave;
+   > neither subsumes the other.
+   >
+   > **The whole float pipeline is part of the rule, not just the `1/3`.** Because the
+   > answer is a cancellation residue, every spelling choice between the control points
+   > and the final angle changes it. Two that a reader would not think of as choices at
+   > all:
+   >
+   > - the endpoint tangent's length is `sqrt(dot(v, v))` evaluated in `f32`, and
+   > - the unit vector is formed by taking a **single `f32` reciprocal** of that length
+   >   and multiplying both components by it — `inv = 1/len; (v.x·inv, v.y·inv)` — not
+   >   by dividing each component by the length.
+   >
+   > Both spellings are algebraically identical and numerically are not. Six
+   > consequences follow, all of them divergences if ignored:
+   >
+   > - **Do not short-circuit a straight segment to `turn = 0`.** Reconstruct the
+   >   handle positions and difference them back out, exactly as (b) describes.
+   > - **Do not simplify `(P_s + chord·fl(1/3)) − P_s` to `chord·fl(1/3)`.** The
+   >   algebraic simplification is exactly what cancels the residue.
+   > - **Scale by the rounded constant `1/3`, do not divide by `3`.** In single
+   >   precision `x · fl(1/3)` and `x / 3` differ by an ulp on some inputs, and the
+   >   difference is not cosmetic: on the `E = 5` net worked below, dividing gives
+   >   the residues `(5.96e-8, 5.96e-8, 1.23e-7, 1.69e-7, 2.98e-8)` and hence the
+   >   ranking `[3, 2, 1, 0, 4]` — a *different* leading segment from the correct
+   >   `[2, 1, 0, 4, 3]`, so the `n = 1` sub-chain lands on a different pair of
+   >   control points.
+   > - **Normalise by reciprocal-multiply, not by componentwise divide.** Swapping
+   >   only this — every other step of (b) intact — changes the residues on every net
+   >   here. The `E = 3` net's segments `1` and `2` both become `8.4294e-8` and *tie*,
+   >   so its table below would have to be re-annotated; the `E = 5` net's segment `2`
+   >   scores `1.07e-7` rather than `1.49e-7`; and **§(4).4's net** — the all-vector
+   >   `E = 5` net `(1,0) (0.85,0.10) (0.60,0.18) (0.35,0.30) (0.12,0.60) (0,1)` of
+   >   §8.6.3.1(4).4, a *different* net from the `E = 5` one worked below — re-ranks
+   >   from `[3, 2, 1, 0, 4]` to `[3, 1, 2, 0, 4]`, which moves
+   >   its `n = 2` sub-chain from `(0.60,0.18) · (0.35,0.30) · (0.12,0.60)` to
+   >   `(0.85,0.10) · (0.35,0.30) · (0.12,0.60)`.
+   > - **Do not evaluate the measure in `f64`.** Doubling the precision does **not**
+   >   make the residues vanish — the same cancellation happens one scale down, at
+   >   `2⁻⁵³` rather than `2⁻²⁴` — and because the two scales round differently, the
+   >   residue *set* is different, and so is the order it induces once (a) resolves the
+   >   blocks that set still leaves tied. On the `E = 5` net `f64` gives
+   >   `(1.11e-16, 0, 0, 1.11e-16, 5.55e-17)` — note that this is not a strict ranking
+   >   either: two blocks remain tied (`0`/`3` at `1.11e-16` and `1`/`2` at `0`), and
+   >   (a) applied to each yields `[3, 0, 4, 2, 1]` against the correct
+   >   `[2, 1, 0, 4, 3]`. On §(4).4's net, `f64` gives
+   >   `(1.11e-16, 0, 3.14e-16, 0, 0)`. (The `E = 3` net happens to agree — `f64`
+   >   gives `(0, 0, 1.11e-16)`, which still ranks `[2, 1, 0]`. Do not read that as
+   >   reassurance: it is why an `f64` implementation can pass an `E = 3` fixture and
+   >   fail on the next net.)
+   > - **Do not let the compiler contract `P_s + chord·fl(1/3)` into a fused
+   >   multiply-add.** It is a textbook FMA candidate, and the single rounding an FMA
+   >   performs where the reference performs two is exactly the kind of difference this
+   >   rule is made of. Contracted, the `E = 5` net scores
+   >   `(5.96e-8, 5.96e-8, 2.46e-7, 1.69e-7, 0)` and ranks `[2, 3, 1, 0, 4]`, moving
+   >   its `n = 2` sub-chain; §(4).4's net scores
+   >   `(1.19e-7, 5.96e-8, 5.96e-8, 8.43e-8, 0)` and ranks `[0, 3, 2, 1, 4]`, moving
+   >   even its `n = 1` sub-chain from segment `3` to segment `0`. Rust does not
+   >   contract floating-point expressions by default, so a straightforward Rust
+   >   implementation is safe here without doing anything; a port to a language whose
+   >   compiler contracts by default is not.
+   >
+   > Every arithmetic step in (b) is load-bearing at this scale. The six above are the
+   > ones observed to change an outcome on the nets worked here; treat the list as the
+   > set of traps *found*, not as a proof that no seventh exists — the only safe
+   > posture is to reproduce the pipeline step for step.
+   >
+   > **Worked: the `E = 3` all-vector net** `(1,0) → (0.8,0.12) → (0.35,0.4) → (0,1)`,
+   > vector handles throughout — the net on which every segment "is straight" and
+   > a naive reading predicts a total tie:
+   >
+   > ```text
+   > segment         0              1              2
+   > turn (rad)     0.0         8.4294e-8      1.7881e-7   ← one exact zero,
+   >                            = √2·2⁻²⁴      = 3·2⁻²⁴      two residues
+   > rank           3rd            2nd            1st   ← strict; (a) unused
+   > ranked order    [2, 1, 0]
+   > ```
+   >
+   > and the resulting allotments and chains, which is what an implementation can
+   > check itself against directly:
+   >
+   > ```text
+   > n   branch   allotment / selection   chain
+   > 1   n < E    select {2}              (0.35,0.40) (0.00,1.00)
+   > 2   n < E    select {2,1}            (0.80,0.12) (0.35,0.40) (0.00,1.00)
+   > 3   n = E    [1, 1, 1]               the four control points; ranking inert
+   > 4   n > E    [1, 1, 2]               … (0.35,0.40) (0.175,0.70) (0.00,1.00)
+   > 5   n > E    [1, 2, 2]               … (0.575,0.26) (0.35,0.40) (0.175,0.70) …
+   > 6   n > E    [2, 2, 2]               ranking inert again (n ≡ 0 mod E)
+   > 7   n > E    [2, 2, 3]
+   > 8   n > E    [2, 3, 3]
+   > ```
+   >
+   > Note the shape of the evidence: `n = 3` and `n = 6` agree with *any* ranking,
+   > because the remainder is empty. A fixture that only exercises exact multiples
+   > of `E` pins nothing here — which is precisely how a wrong tie order survives a
+   > long time (see "When the ranking is observable" above).
+   >
+   > **Worked: where (a) and (b) both fire.** Add two control points —
+   > `(1,0) → (0.9,0.05) → (0.7,0.15) → (0.4,0.3) → (0.15,0.6) → (0,1)`, `E = 5`,
+   > vector handles throughout:
+   >
+   > ```text
+   > segment        0          1          2          3        4
+   > turn (rad)  5.96e-8    5.96e-8    1.49e-7      0.0      0.0
+   >             └───── tied ─────┘                 └── tied ──┘
+   >                                      ↑
+   >                             sharpest by residue
+   > ranked order  [2, 1, 0, 4, 3]   ← 2 first on residue; then the 5.96e-8 pair
+   >                                  by (a) (1 before 0); then the 0.0 pair by
+   >                                  (a) (4 before 3)
+   > ```
+   >
+   > The `n < E` sub-chains follow directly: `n = 1` selects `{2}` and gives
+   > `(0.70,0.15) · (0.40,0.30)`; `n = 2` selects `{1,2}` and gives
+   > `(0.90,0.05) · (0.70,0.15) · (0.40,0.30)`; `n = 4` selects `{0,1,2,4}` and
+   > gives `(1.00,0.00) · (0.90,0.05) · (0.70,0.15) · (0.15,0.60) · (0.00,1.00)`
+   > — with the item-3 **jump** over the unselected segment `3`. Neither the
+   > all-tie reading (which would rank `[4,3,2,1,0]` and start the `n = 1` chain at
+   > `(0.15,0.60)`) nor an ascending-index tie-break reproduces any of these. Pinned
+   > against the reference in `bmesh-compat-tests/tests/op_bevel.rs`
+   > (`bevel_custom_profile_five_control_segment_residue_ranking_oracle`, which asserts
+   > all three sub-chains **and** the two `n > E` allotments the ranking decides).
+   >
+   > **A genuine, non-residue tie is reachable from a stock preset.** On the
+   > **supports** preset at `points = 5` (step (3)) the two arc segments flanking
+   > `P₁` score `28.882196°` **bit-for-bit identically** — they are the same angle
+   > by construction, as step (3) explains, and the construction is symmetric
+   > enough that the float evaluation agrees too: the two scores are the *same
+   > `f32` bit pattern*, not two floats a residue apart, so this is the one worked
+   > case in which (a) acts entirely on its own with (b) contributing nothing. Rule
+   > (a) therefore decides, and it picks segment `1`: at `segments = 2` the top-2 cut
+   > is `{2, 1}` (the zero-length segment's `60°` first, then the tie-break's winner)
+   > and the chain is `(0.85355,0.85355) · (0.5,1) · (0.5,1)`, *not* the
+   > `(1,0) · (0.5,1) · (0.5,1)` an ascending-index tie-break produces. Pinned in
+   > `bmesh-compat-tests/tests/op_bevel.rs`
+   > (`bevel_custom_profile_supports_preset_two_segment_cut_is_the_pure_tie_break_oracle`,
+   > which asserts the chain *and* the absence of the ascending-index alternative).
+   >
+   > **The `n < E` branch is now fully derivable, and it is where this rule earns
+   > its keep.** There the cut is a plain top-`n` over all `E` segments, and the
+   > straight segments crowd the bottom of the ranking — not necessarily *all* of
+   > them below *every* curved one, since a residue reaches `1.8e-7` rad on the nets
+   > here and a curved segment can be flatter than that, but on any net with real
+   > curvature the straight block is the tail. So as soon as `n` exceeds the
+   > curved-segment count the cut falls *inside* that block — and which straight
+   > segments are taken decides the sub-chain's actual positions **and both of its
+   > ends** (item 3). Rules (a) and (b) settle it: order the straight block by
+   > residue, then by descending index, and cut. That leaves nothing on this branch to
+   > the implementor's discretion — subject only to the caveat (a) carries above, that
+   > its descending-index half is observed of the reference rather than derived from
+   > it.
+   >
+   > **This is a mainstream path, not a corner.** The **steps** preset of step (3)
+   > has vector handles everywhere *and* an **axis-aligned** chord on every segment
+   > — one component exactly zero — so both round-trips of (b) normalise to the same
+   > axis unit vector bit-for-bit and every one of its segments scores exactly `0`:
+   > a genuine all-tie, decided entirely by (a). Its point count is fixed **when the
+   > preset is built** (step (3)) from whatever segment count the widget had recorded
+   > at that moment, as `points = segments + 1`; a widget that has never been given a
+   > segment count — the state a freshly reset one is in — falls back to a fixed
+   > `points = 17`, and *changing the segment count afterwards does not rebuild the
+   > control path*. So `E = 16` is the ordinary case, and the segment count the
+   > consumer later asks for is free to sit anywhere relative to it. At any
+   > `segments < 16` the **whole** chain is the
+   > top-`n` cut, which by (a) is the *last* `n` control segments, and the sampled
+   > profile is the **tail** of the staircase — at `segments = 4`, the chain is
+   > `(0.25,0.75) · (0.125,0.75) · (0.125,0.875) · (0,0.875) · (0,1)`, four treads
+   > and risers out of sixteen, with the start corner `(1, 0)` absent. At
+   > `segments ≥ 16` the even split covers every segment and only the
+   > `segments mod 16` remainder is ranked — still through (a), still from the high
+   > index down. An implementation with an ascending-index tie-break samples the
+   > *other* end of the staircase and is visibly wrong at every ordinary segment
+   > count. Pinned against the reference in
+   > `bmesh-compat-tests/tests/op_bevel.rs`
+   > (`bevel_custom_profile_steps_preset_all_tie_cut_is_the_tail_oracle`, which walks
+   > `segments = 1 … 5` on the stock preset and then re-checks the tail rule on
+   > hand-built all-tie staircases up to `E = 128`).
+   >
+   > **Status of the `E = 3` net's cross-backend arms.** Two arms in
+   > `bmesh-compat-tests/tests/op_bevel.rs` drive the `E = 3` net above through both
+   > back-ends —
+   > `bevel_custom_profile_sample_chain_tie_order_matches_the_reference_three_control_segments`
+   > at the sampler and `bevel_edge_custom_profile_weld_three_control_segment_net_cube_corner`
+   > at the mesh. Both are **`#[ignore]`d on a measured divergence**, not passing pins:
+   > the reference ranks `[2, 1, 0]` and the current `loopmesh` sampler ranks
+   > `[1, 0, 2]`, so the two agree only at `segments = 3` and `6`, the counts where the
+   > remainder is empty. Read them as the *record of the gap* this subsection exists to
+   > close; the reference side of the rule is pinned un-ignored by the three
+   > `…_oracle` arms cited above (supports, steps, and the `E = 5` net).
 
 2. **Sample each segment at even parameter.** A segment allotted `m` samples is
    evaluated at `m + 1` Bézier points at **evenly-spaced parameter**
@@ -22166,15 +22498,26 @@ item 3 below.
    n   selected     chain                                                 length
    1   {3}          (0.10,0.60) (0.00,1.00)                                 2
    2   {0,3}        (1.00,0.00) (0.10,0.60) (0.00,1.00)     ← the jump      3
-   4   {0,1,2,3}    (1.00,0.00) (0.90,0.40) (0.60,0.55)                        5
+   3   {0,2,3}      (1.00,0.00) (0.60,0.55) (0.10,0.60) (0.00,1.00)         4
+   4   {0,1,2,3}    (1.00,0.00) (0.90,0.40) (0.60,0.55)                     5
                     (0.10,0.60) (0.00,1.00)          ← n = E: corner-to-corner
    ```
 
-   (`n = 3` is omitted deliberately: it must take one of the two tied straight
-   segments, so which of `P₁` / `P₂` reappears is not derivable — see the tie
-   blockquote in item 1.) Pinned against the reference in
+   The `n = 3` row is the one that exercises the tie-break: segments `1` and `2`
+   are both vector–vector chords and here they score **exactly `0` both** — the
+   round-trip residue of the ["Equal `turn`"](#equal-turn-ranking) blockquote's
+   rule (b) vanishes on this net — so rule (a) decides and the *later* segment `2`
+   is taken. `P₂` reappears in the chain and `P₁` does not, which is the opposite
+   of what an ascending-index tie-break gives. Pinned against the reference in
    `bmesh-compat-tests/tests/op_bevel.rs`
-   (`bevel_custom_profile_sub_budget_skipped_segments_become_a_jump`).
+   (`bevel_custom_profile_sub_budget_jump_vertex_cube_corner_split_net`). Note the
+   split of that arm: `n = 1, 2, 4` are compared **cross-backend**, while the `n = 3`
+   row — the tie-decided one — is asserted on the **reference side only**, because the
+   current `loopmesh` sampler selects `{0,1,3}` there. Same gap as the `E = 3` net's
+   two `#[ignore]`d arms; see the ["Equal `turn`"](#equal-turn-ranking) blockquote's
+   closing status note. (The `n = 1, 2, 4` rows of the table above are additionally
+   pinned reference-side, chain-only, in
+   `bevel_custom_profile_sub_budget_skipped_segments_become_a_jump`.)
 
    **Worked verification (reproducible).** The same two mirror-image all-auto
    nets as item 1 (`E = 3`; turn order `0 < 1 < 2` for `LATE_TURN`, `2 < 1 < 0`
@@ -22222,8 +22565,9 @@ item 3 below.
                                        score 0°, not 60°.
    ```
 
-   Three consequences of that ranking, which have to be kept apart — two
-   determinate, one not:
+   Three consequences of that ranking, all three determinate, but reached by
+   different routes — the first two need no tie-break at all, the third is decided
+   entirely by one:
 
    - **The `n = 3` cut is tie-free at its boundary.** The end shoulder is the
      preset's only straight segment and is *uniquely* the lowest-ranked, so the
@@ -22249,7 +22593,7 @@ item 3 below.
      take segment `0` and return `(1.00000,0.00000) (0.85355,0.85355)` — a
      completely different chain, at the cheapest possible segment count. Pinned
      as `bevel_custom_profile_degenerate_control_segment_is_the_sharpest_of_the_preset`.
-   - **`n = 2` is *not* derivable and must not be pinned.** The two segments
+   - **`n = 2` is the tie-break's cleanest worked case.** The two segments
      flanking `P₁` (segments `0` and `1`; `P₀ = (1, 0)` is the start corner, not
      an arc sample — the arc's `θ = 0` point `(1, 0.5)` is the one step (3) shows
      is absent) score **equally, exactly**: `P₁`'s auto tangent is the bisector of
@@ -22257,11 +22601,29 @@ item 3 below.
      collapses onto the incoming unit chord direction (its other neighbour is the
      zero-length segment, step (2)), so each of the two spans exactly *half* the
      control polyline's turn at `P₁`. They are the same angle by construction, not
-     by coincidence. Float evaluation separates them by around `10⁻⁶` degrees, and
-     the reference's observed `n = 2` pick is the opposite of what a naive
-     single-precision replay of the measure predicts — which is the tie
-     blockquote of item 1 in its purest form. Treat `segments = 2` on this preset
-     as undefined.
+     by coincidence — and, unlike the straight-chord case of the
+     ["Equal `turn`"](#equal-turn-ranking) blockquote's rule (b), the construction
+     is symmetric enough that the single-precision evaluation agrees too: both
+     score `28.882196°` bit-for-bit — the *same* `f32` bit pattern, verified by
+     re-deriving the two scores through the whole handle-placement and
+     normalisation pipeline rule (b) pins, not merely two values that print the
+     same. So this is a **genuine** tie, decided by rule
+     (a): the *later* segment `1` wins, the top-2 cut is `{2, 1}` (the `60°`
+     zero-length segment, then segment `1`), and the chain is
+
+     ```text
+     (0.85355,0.85355) (0.50000,1.00000) (0.50000,1.00000)
+     ```
+
+     An ascending-index tie-break would take segment `0` and start the chain at
+     the widget corner `(1, 0)` instead — a different first sample on a stock
+     preset at a stock segment count. Pinned against the reference as
+     `bevel_custom_profile_supports_preset_two_segment_cut_is_the_pure_tie_break_oracle`,
+     which asserts the chain above and the *absence* of the ascending-index
+     alternative. (Earlier revisions of this document declared
+     this case undefined on the strength of a *naive* replay of the measure whose
+     rounding differed from the reference's; rule (b)'s arithmetic notes are what
+     that replay was missing.)
 
    **Where the unpinned ends are and are not visible.** Step (6)'s ring fill
    overrides chain index `0` and index `n` with the sector's two boundvert
@@ -22536,7 +22898,10 @@ item 3 below.
    >
    > - Take the six control points
    >   `(1,0) (0.85,0.10) (0.60,0.18) (0.35,0.30) (0.12,0.60) (0,1)` (`E = 5`) with
-   >   **all-vector** handles, and again with **all-auto** handles. At
+   >   **all-vector** handles, and again with **all-auto** handles. (This is the net
+   >   §8.6.3.1(4).1's list of arithmetic-spelling traps calls "§(4).4's net"; it is
+   >   not the `E = 5` net worked in that subsection, which has different control
+   >   points.) At
    >   `segments = 5 = E` every segment gets exactly one advance, so both `target`
    >   chains are the six control points — pointwise identical, handles irrelevant.
    >   Their `doubled` chains (`doubled_resolution = 8`) differ, and so do the emitted rims and
@@ -22544,17 +22909,24 @@ item 3 below.
    >   chain resamples to itself), while the all-auto rim is up to `1.2e-3` (widget)
    >   off the same raw chain.
    >
-   >   **Do not reproduce the all-vector arm's cap *interior* as a target.** That
-   >   net's `doubled` request is `n = 8` against `E = 5`, so the even split gives one
-   >   advance per control segment and a **3-advance remainder** goes out in
-   >   descending `turn` order — but an all-vector net scores `turn = 0` on every
-   >   segment, so *every* segment ties and the whole remainder is routed through the
-   >   order item 1's tie blockquote declines to define. The conclusion above
-   >   survives that regardless: the emitted rim is the read-back's identity on any
-   >   all-vector net whatever partition is chosen (second reduction case above), and
-   >   the pin asserts only that the two caps *differ*. The all-vector `doubled`
-   >   chain's interior samples, and hence that cap's interior, are **not** derivable
-   >   from this document.
+   >   **The all-vector arm's cap *interior* runs through the tie ranking — derive
+   >   it, don't assume it.** That net's `doubled` request is `n = 8` against
+   >   `E = 5`, so the even split gives one advance per control segment and a
+   >   **3-advance remainder** goes out in descending `turn` order. Its five
+   >   segments are all vector–vector chords, so the ranking is decided entirely by
+   >   the ["Equal `turn`"](#equal-turn-ranking) blockquote: the round-trip residues
+   >   are `(5.96e-8, 5.96e-8, 5.96e-8, 8.43e-8, 0)` rad, which ranks
+   >   `[3, 2, 1, 0, 4]` — segment `3` on its larger residue, then the three-way
+   >   `5.96e-8` block by descending index, then the exact zero last. The remainder
+   >   therefore goes to segments `3`, `2` and `1`, the allotment is
+   >   `[1, 2, 2, 2, 1]`, and the `doubled` chain is the six control points plus the
+   >   midpoints of segments `1`, `2` and `3`:
+   >   `(1,0) (0.85,0.10) (0.725,0.14) (0.60,0.18) (0.475,0.24) (0.35,0.30)
+   >   (0.235,0.45) (0.12,0.60) (0,1)`. The conclusion above does not depend on
+   >   that — the emitted rim is the read-back's identity on any all-vector net
+   >   whatever partition is chosen (second reduction case above), and the pin
+   >   asserts only that the two caps *differ* — but the interior is derivable, and
+   >   a reader who wants to predict it now can.
    > - Take the five control points of the **split net** (item 3) with the curvature
    >   on the two *outer* control segments, and again with it on the two *inner*
    >   ones. At `segments = 4 = E` both `target` chains are the five control points;
@@ -22610,11 +22982,14 @@ item 3 below.
    > **A second, model-free arm of the same pin drops the stencil entirely**, by
    > moving the very control point the jump skips. Take the split net again and move
    > `P₂` from `(0.60, 0.55)` to `(0.30, 0.45)`, changing nothing else. Both halves of
-   > what that does are *derivable*, and neither needs item 1's undefined equal-`turn`
-   > order:
+   > what that does are *derivable*, and neither needs item 1's equal-`turn`
+   > tie-break at all — the tie stays strictly inside the discarded block:
    >
    > - **the `target` chains stay pointwise identical.** Segments `1` and `2` are
-   >   straight chords in both nets and score `turn = 0` exactly; segments `0` and `3`
+   >   straight chords in both nets and sit at the ranking's floor — exactly `0` for
+   >   both in the original net, `0` and one ulp-residue `5.96e-8` rad in the moved
+   >   one, which is immaterial here because the cut never reaches them; segments
+   >   `0` and `3`
    >   are curved and score `24.70° / 35.13°` before the move and `35.60° / 19.55°`
    >   after it. So the `segments = 2` top-2 cut is `{0, 3}` in both, **with the tie
    >   strictly inside the discarded block** rather than at the cut, and both
