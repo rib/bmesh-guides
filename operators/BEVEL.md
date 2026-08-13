@@ -27731,9 +27731,24 @@ so `(1,1)` recovers the stored midpoint and `(0,0)` the inner corner.
 > mis-file as a fourth reader: it is a **writer**. It fabricates its own
 > three-boundvert ring and stamps the operation-wide exponent into those
 > boundverts (row 5 of §8.2.2.1's table), then samples them through reader 1 — it
-> never consults an arc start's copy at all. It is unreachable from a miter
-> besides, since it fires only on a three-boundvert ring and any firing miter
-> leaves at least four.
+> never consults an arc start's exponent copy at all. That reader/writer fact is
+> the whole of the argument, and it is enough: whatever ring reaches the
+> tri-corner cap, the cap re-stamps it, so no arc start's copy can become live
+> through it.
+>
+> **Do not prop that up with a count argument.** An earlier form of this sentence
+> added that the cap is "unreachable from a miter besides, since it fires only on
+> a three-boundvert ring and any firing miter leaves at least four", and the
+> second half of that is false as stated. The inner miter has **no
+> beveled-edge-count gate** (§8.9.3.2(a)), so a **two**-beveled-edge junction with
+> exactly one qualifying sector goes `n = 2 → 3` (§8.9.3.2(f)'s `n' = 3` row) —
+> a three-boundvert ring produced *by* a firing miter, which re-enters the
+> tri-corner family through §8.5.5.5[(f.1)](#adj-dispatch) step 4's shortcut and,
+> at the round profile, lands on exactly this closed form. The count claim is only
+> true **on a junction of three or more beveled edges**, and even there it buys
+> nothing the writer argument has not already bought. §8.9.8's
+> [dispatch tables](#miter-dispatch-tables) give which steps a mitered ring can
+> and cannot reach, in order.
 >
 > So the field is real, and inert. Do not implement the arc as a circle.
 >
@@ -27964,27 +27979,254 @@ fragile — each was verified against the oracle:
 performs. The inner-miter apex is the fullness-seeded, once-subdivided centre of
 the six-boundvert ring — never a circumsphere or body-diagonal sphere point.)
 
+<a name="miter-apex-exponent-general"></a>
+
+**The same recipe at a non-round exponent — exactly two inputs move, and neither
+is the kernel.** Every number above is at the default `profile = 0.5`, and it is
+easy to read the constants in it as the *construction's* constants. They are not.
+Nothing in the four averages, the `(−1/6, +4/3, −1/6)` mask, the Sabin weight or
+the single even-`2` round depends on the exponent. Exactly two **inputs** do:
+
+- the ring chains' **raw coarse mids**, through `m = (1/2)^(1/r) = √profile`
+  (§8.9.5's `bulge_mid(r)` for the miter arcs, §8.6.4 step 1's diagonal sample for
+  the beveled-edge cross-sections). On this cube corner each mid has **two**
+  coordinates that move with `m` — `0.45 + 0.3·m` on an arc mid, `0.75 + 0.25·m` on
+  a cross-section mid — and **one that does not**, pinned by the plane the mid is
+  constrained to. Those are world coordinates, not a distance along the sector
+  diagonal, and the pinned coordinate is exactly why `mean_mid` is *not* the
+  average of the two expressions (see the six-mid listing below); and
+- the **`fullness` seed**, through the law of §8.5.5.5(f.3). `0.559` is the value
+  branch **F2**'s *circular* table returns at `segments = 2` — it is not a miter
+  constant and not a cap constant. At a genuinely curved exponent branch **F3**'s
+  parity fit supplies it instead, and it may exceed `1`.
+
+Throughout this reduction, `n` is the **segment count** and `s` the **ring
+valence**, per §8.5.5.5(e)'s convention; the Sabin weight is accordingly written
+`γ_s`. **Both letters carry a second, opposite reading elsewhere in §8.9**, and
+this is the one place the two pairs meet: §8.9.3.2's preamble declares `n` the
+boundvert **ring size** and `s` the **beveled-edge count**, and that is the pair
+§8.9.8's `n' = 3` mitered ring is written in (§8.9.5.3's notation box sets out
+both readings). Neither of those two quantities appears as a bare letter **inside
+this reduction**: where one is meant here it is spelled out longhand, as
+"beveled-edge count" or as "ring size". Past the reduction's end §8.9's own pair
+resumes — the "Which §8.5 case each miter rides" paragraph below writes
+`n = 2 → 3` in the **ring-size** sense, as does §8.9.8.
+
+Collapsing the round is worth doing once, because the collapsed form makes those
+two live inputs the only things left in it. Expanding §8.5.5.5(c)'s once-subdivided
+extraordinary-centre stencil over a ring of **any** valence `s` reduces to a fixed
+affine blend of three means:
+
+```text
+   apex = (2/3)·(1 − γ_s)         · mean_mid
+        − (1/24 + γ_s/12)         · mean_b
+        + (3/8 + (3/4)·γ_s)       · centre_0
+
+   centre_0 = mean_b + fullness·(v − mean_b)                 (§8.5.5.5(b))
+```
+
+where `mean_mid` is the mean of the ring chains' **raw** coarse mids (never the
+emitted resampled ones — §8.9.5.3), `mean_b` the boundvert centroid and `γ_s` the
+Sabin weight at the ring valence. The three coefficients sum to `1` at every `γ_s`,
+so the blend is affine-invariant as it must be.
+
+> **The validity condition is on the *target* `segments`, and it is narrow.** It is
+> tempting to state it as "the sub-patches are at the coarse `segments = 2`
+> resolution" — but that is vacuous: the general fill's coarse control net is
+> *always* at resolution 2 (§8.5.5.5(a), and §8.5.5.5(c)'s `max(4, ·)` round count
+> is derived from exactly that). The condition that does work is read off the run's own
+> `segments`:
+>
+> - **`segments ∈ {2, 4}` — the collapse is exact.** Precisely one doubling round
+>   runs (`⌈log₂(max(4, target)/2)⌉ = 1`), and an **even** target keeps the
+>   subdivided centre **verbatim** (§8.5.5.5(d)) — at `4` because source and target
+>   resolutions coincide and no resample runs at all, at `2` because the even
+>   resample re-reads the centre unchanged. So the apex *is* the once-subdivided
+>   extraordinary centre of the coarse inputs, which is what the three terms
+>   expand.
+> - **`segments ≥ 5` — two or more rounds, and the collapse stops holding.** From
+>   the second round each chain **enters at resolution `N_in = 4`** — `N_in` counts
+>   the chain's sub-segment span, not its interior samples, of which a resolution-4
+>   chain has **three** (`k = 1, 2, 3`) — at which both
+>   of §8.5.5.5(c)'s scope rules stop being vacuous: the
+>   [half-chain mask](#half-chain-mask) and the
+>   [simultaneous (Jacobi) update order](#tap-update-order). The apex is still the
+>   same kernel's output, but no longer this three-term blend of the *coarse*
+>   inputs.
+> - **odd `segments` — there is no welded apex at all.** §8.5.5.5(e)'s odd parity
+>   leaves no sample at the sector centre; the interior closes with a central
+>   `s`-gon instead, so the quantity this blend computes does not exist. `segments =
+>   3` is the case to keep in view, because §8.9.5.3 works it: one round runs, and
+>   the odd resample still lands no centre vertex.
+
+At the six-boundvert inner-mitered cube corner (`γ_6 = 0.523423277`) the three
+coefficients are `0.317718 / −0.085285 / 0.767567`, and that single set reproduces
+the oracle across the whole analytic band with only `mean_mid` and `fullness`
+changed:
+
+| `profile` | `r` | `fullness` branch | `fullness` | `mean_mid` | `centre_0` | apex (this recipe) | apex (oracle) |
+|---|---|---|---|---|---|---|---|
+| `0.25` | `1` (line) | F2 | `0` | `0.733333` | `0.733333` | `0.733333` | `0.733333` |
+| `0.5` | `2` (circle) | F2 table | `0.559` | `0.771303` | `0.882400` | `0.859816` | `0.859816` |
+| `0.7` | `3.886716` | F3 (even) | `1.088814` | `0.795054` | `1.023684` | `0.975807` | `0.975807` |
+
+(Same driver as the worked apex above — cube corner, `offset = 0.25`,
+`segments = 2`, `miter_inner = ARC`, `spread = 0.3`. The apex is on the corner's
+body diagonal, so each cell is the single component `x`, with the apex at
+`(x, −x, −x)`; oracle values are `bms_bevel` read-backs and agree to the last digit
+an `f32` position carries. The three rows are pinned by
+`inner_miter_arc_apex_follows_the_collapsed_general_grid_blend` in
+`bevel_miter_analytic_exponent.rs`, which drives the blend from the *measured*
+means and **asserts** a residual under `2·10⁻⁵` world units at every row; the
+residual *observed* there is under `1.3·10⁻⁷`, but that is a measurement, not the
+arm's guarantee.) The two
+end rows are the ones that make the point: at `profile = 0.25` the fit is exactly
+zero and the apex is the *plain boundvert centroid* — the flat cap, with no pull
+toward `v` at all — while at `profile = 0.7` the fit exceeds `1`, `centre_0` sits
+**past** `v`, and the apex is pushed further out than the circle's.
+
+**How to reproduce the `mean_mid` column — the pinned coordinate is the whole
+trick.** The six raw coarse mids of §8.9.5's worked apex, restated at a general
+exponent (`m = √profile`), are three inner-miter arc mids and three beveled-edge
+cross-section mids, and **each carries one coordinate that does not move with `m`
+at all** — the coordinate of the plane it lives in:
+
+```text
+   m_0 = (  0.45 + 0.3m , −1            , −(0.45 + 0.3m ) )   arc,  y = −1 face
+   m_1 = ( 0.75 + 0.25m , −(0.75+0.25m) , −0.45           )   edge, +z cross-section
+   m_2 = (  1           , −(0.45+0.3m ) , −(0.45 + 0.3m ) )   arc,  x = +1 face
+   m_3 = ( 0.75 + 0.25m , −0.45         , −(0.75 + 0.25m) )   edge, +y cross-section
+   m_4 = (  0.45 + 0.3m , −(0.45+0.3m ) , −1              )   arc,  z = −1 face
+   m_5 = (  0.45        , −(0.75+0.25m) , −(0.75 + 0.25m) )   edge, −x cross-section
+```
+
+The junction is 3-fold symmetric about the body diagonal, so `mean_mid` lies on it
+and the table's single component is its `x`. In that column exactly **four** of the
+six mids move: `m_2`'s `x` is pinned at `1` (its arc lies in the `x = +1` face) and
+`m_5`'s at `0.45` (its cross-section lies in the **spread-shifted** cross-section
+plane `x = 1 − offset − spread = 0.45` — *not* the plain `x`-offset plane, which
+sits at `1 − offset = 0.75` and shows up here only as the **base of the moving
+expression** `0.75 + 0.25·m`). Hence
+
+```text
+   mean_mid.x = [ 2·(0.45 + 0.3m) + 2·(0.75 + 0.25m) + 1 + 0.45 ] / 6
+              = (3.85 + 1.1·m) / 6
+```
+
+— **not** the average of the two moving expressions, which would give the wrong
+`(3.6 + 1.65·m)/6`. Substituting `m = 0.500000 / 0.707107 / 0.836660` for
+`profile = 0.25 / 0.5 / 0.7` gives the column's `0.733333 / 0.771303 / 0.795054`.
+
+An implementation that hard-codes the circle's `fullness = 0.559` while still
+letting `mean_mid` track the exponent reproduces the middle row and misses the
+other two by **11 442** and **10 844** position quanta (the usual `10⁻⁵`-world-unit
+bucket, measured **per axis** — the apex is on the body diagonal, so the Euclidean
+miss is `√3` times these). (Because `fullness` enters
+the apex *only* through `centre_0`, the two misses are locked at the ratio
+`0.559 / |0.559 − 1.088814| = 1.0551`, which is a cheap self-check on any
+re-measurement.) An implementation pinned wholly at the circle — `mean_mid`
+**and** `fullness` frozen, i.e. one hard-coded apex for the whole band — misses by
+**12 649** and **11 599** instead; that second pair is by construction the oracle's
+own row-to-row spread, which is what makes it the useful non-vacuity figure. Both
+counterfactuals are measured, not asserted, in
+`inner_miter_arc_apex_follows_the_collapsed_general_grid_blend`.
+
+The arc bulges feeding that table are the inner miter's own measured evidence that
+§8.9.5's [exponent-scope blockquote](#arc-exponent-scope) applies **verbatim to an
+inner arc start**, not only to an outer one: on the same driver the `y = −1`
+sector's arc mid `m_0` lands at world `x = 0.600000 / 0.662132 / 0.700998` (and, by
+that sector's mirror symmetry, `z = −x`) for `profile = 0.25 / 0.5 / 0.7`, i.e.
+exactly `0.45 + 0.3·√profile`. The chain is the plain chord at the straight
+exponent, the `√2 − 1` bulge at the circle, and fuller than the circle at `0.7`.
+There is no inner/outer distinction in the sampler, and there is none here. Pinned
+by `inner_miter_arc_bulge_tracks_the_user_profile_exponent`, with the
+exponent-freeness of the miter's *admission* (as against its placement) separately
+pinned by `miter_arc_admission_is_exponent_free_but_placement_is_not` — both in
+`bevel_miter_analytic_exponent.rs`.
+
+> **This recipe is the general grid's, so it stops where the general grid stops.**
+> [(f.1) step 1](#adj-dispatch) has **four** conditions — square exponent, a
+> **beveled-edge count ≥ 3**, `segments` even, **and not a custom profile** — and
+> when all four hold it diverts the whole cap to (f.5)'s planar parallel-offset
+> lattice before any of this runs. Two of the four are worth stating out loud here.
+> The count it reads is of **beveled edges**, so a miter's enlarged ring does not
+> lift it. And the custom-profile condition is not idle at a miter, because
+> §8.6.3.1's miter carve-out hands every arc / patch
+> start an **analytic** superellipse chain built from the `profile` scalar even
+> under `profile_type = CUSTOM`. So a `CUSTOM` run at `profile ≥ 0.95` presents
+> genuinely square-looking miter cross-sections and *still* fails step 1 on its
+> fourth condition; its cap falls through to steps 2–4 (§8.9.8's dispatch table
+> gives them in order).
+> Measured on the same driver (analytic profile): the inner-mitered cube corner at
+> `profile = 0.95` and `1.0`, `segments = 2`, welds its apex at exactly
+> `v = (1, −1, −1)` — the original corner, un-rounded, which is (f.5)'s signature —
+> whereas the blend above would have placed it at `1.110721` and `1.135801`. Pinned
+> by `inner_miter_arc_square_sentinel_welds_the_apex_at_the_original_corner` in
+> `bevel_miter_analytic_exponent.rs`, which also asserts the contrast — that no
+> vertex of the square-sentinel run leaves the unit cube at all, so the general
+> grid's outside-the-cube placement is refuted by measurement. Routing a
+> square-sentinel mitered ring to the
+> general grid "because the ring has more than three boundverts" is therefore a real
+> divergence, not a conservative choice; the seed inputs (f.5) needs from an arc
+> start — **inner** arc starts included — are pinned in
+> §8.5.5.5(f.5)'s [arc/patch seed-input resolution](#arc-patch-seed-inputs) (its
+> path 2).
+
 **Which §8.5 case each miter rides.** The decisive fact is that **either miter
-raises the boundvert count**, and the §8.5 dispatch routes purely by that count. The
-closed-form tri-corner snap (§8.5.2 / §8.5.5.1–§8.5.5.4) fires only for a junction
-that presents **exactly three** boundverts; any miter that adds a boundvert pushes
-the junction off that path and onto the **general grid of §8.5.5.5** (the
-centre-fullness seed + subdivision-relaxation stencil). So even at a three-edge cube
-corner:
+enlarges the boundvert ring**, and the §8.5 dispatch routes on the *resulting*
+ring — but never on it alone: the beveled-edge count, the pipe predicate, the
+exponent, the `segments` parity and the profile type all enter. §8.9.8's
+[dispatch tables](#miter-dispatch-tables) give (f.1)'s steps in order, and for each
+whether a mitered ring can reach it; the two bullets below are only the
+**analytic, non-square, non-pipe** default, and every departure from that default
+is a different destination. Within that default the closed-form tri-corner snap
+(§8.5.2 / §8.5.5.1–§8.5.5.4) fires only for a junction that presents **exactly
+three** boundverts, so on a junction that already had three, any miter pushes it off
+that path and onto the **general grid of §8.5.5.5** (the centre-fullness seed +
+subdivision-relaxation stencil). At a three-edge cube corner:
 
 - the **inner** miter makes each of the three non-reflex sectors a two-boundvert
-  arc, presenting a **six-boundvert** ring → the §8.5.5.5 general grid at valence
-  `s = 6` (the path worked above). It does **not** ride the forced tri-corner snap,
-  precisely because the ring is no longer three boundverts. This corrects an earlier
+  arc, presenting a **six-boundvert** ring → **in the analytic non-square band**,
+  the §8.5.5.5 general grid at **ring valence 6** (the path worked above). It does
+  **not** ride the forced tri-corner snap, precisely because the ring is no longer
+  three boundverts. This corrects an earlier
   claim that the inner miter "feeds the forced tri-corner fill of §8.5.5.1–§8.5.5.4":
-  it does not — the closed-form sphere snap is a three-boundvert-only path, and the
-  inner miter always leaves more than three.
+  it does not — the closed-form sphere snap is a three-boundvert-only path, and on
+  *this* junction the inner miter leaves six. **The band qualifier is
+  load-bearing, and this bullet used to omit it.** At `profile ≥ 0.95`, even
+  `segments` and an analytic profile, this very corner satisfies (f.1) **step 1**
+  on its *beveled-edge* count of three, and its cap goes to (f.5)'s planar
+  parallel-offset lattice instead — welded at the un-rounded corner `v`, measured
+  in the closing blockquote immediately above.
 - the **outer** miter decorates the one **reflex** sector of an `s ≥ 3` junction
-  with `+1` (ARC) or `+2` (PATCH) boundverts, likewise landing on the §8.5.5.5
-  general grid.
+  with `+1` (ARC) or `+2` (PATCH) boundverts, landing on that same §8.5.5.5 general
+  grid — **unless the junction passes the §8.3.4.1 pipe predicate**, which a
+  miter-split **4**-member ring on a **3**-beveled-edge junction is expressly
+  allowed to do (condition 1 bounds the two counts independently; Table 1's step-2
+  row). Then the cap is (f.6)'s **post-snap** over that grid, not the plain grid.
+  "Likewise lands on the general grid" is the sentence this bullet used to carry,
+  and it is wrong on exactly the pipe shapes.
 
-Both miters are therefore implementable against the §8.5.5.5 general grid; the only
-remaining gap is that grid's loopmesh implementation, not a missing algorithm.
+**Do not generalise the first bullet to "the inner miter always leaves more than
+three".** It does not: the inner miter has **no `s` gate** (§8.9.3.2(a)), so a
+**two**-beveled-edge junction with exactly one qualifying sector goes `n = 2 → 3`
+(§8.9.3.2(f)'s `n' = 3` row) and re-enters the tri-corner family through
+[(f.1) step 4's shortcut](#adj-dispatch) — square exponent and even `segments`
+landing on (f.5)'s three flat unit squares welded at `v`, a curved exponent on
+(f.2)'s smooth unit-octant grid. Two exponent/profile cases fall *outside* the
+shortcut and onto the general grid instead — **square-in**, which the shortcut
+excludes by its own `r != EXP_SQUARE_IN` condition, and any **custom** profile,
+which the tri-corner predicate refuses outright; §8.9.8's consequence 1 states
+both. §8.5.5.5(f.5)'s
+[even-`n` weld reachability box](#even-n-weld-reachability) works that case with a
+measured witness. So both miters are implementable against documented fills — but
+there are **four** of those fills, not the two an earlier form of this sentence
+named: (f.5)'s planar parallel-offset lattice at the square sentinel (step 1),
+(f.6)'s pipe post-snap (step 2), the tri-corner family reached through step 4's
+shortcut (that `s = 2` shape), and §8.5.5.5's general grid as the residual.
+§8.9.8's [dispatch tables](#miter-dispatch-tables) give all of them in order with
+their gates. The only remaining gap is the loopmesh implementation of those fills,
+not a missing algorithm.
 
 <a name="miters-need-adj"></a>
 
@@ -28550,7 +28792,41 @@ the fullness seed fold into the `mean_b` and `v` coefficients):
 where `mean_mid` is the mean of the four ring chains' **raw coarse mids**, `mean_b`
 the mean of the four boundverts, and `v` the original corner (the three coefficients
 sum to 1). The `mean_mid` coefficient is exactly `0.5`, so half of any mid-selection
-error passes straight to the apex. On the multiface-reflex **absorbed-leg** driver
+error passes straight to the apex.
+
+> **`0.186` and `0.314` are `γ_4 = 0.25` *and* `fullness = 0.559` — the second of
+> those is the **circle's** value at `segments = 2`, so this three-number form is
+> exponent-*and*-`segments`-specific.** The `mean_mid` coefficient `0.5` is not: it
+> is `(2/3)(1 − γ_4)` and depends on the valence alone. The other two carry
+> `fullness`, and `fullness` is whatever §8.5.5.5(f.3) returns for the run's
+> `profile` **and** `segments` — both arguments matter, and quoting a value without
+> both is the trap:
+>
+> - `0` at `profile = 0.25` is genuinely `segments`-independent (branch **F2**'s
+>   line row is a constant), so that one number may be quoted bare.
+> - `1.088814` at `profile = 0.7` is branch **F3**'s **even** fit, and it is the
+>   value at this section's `segments = 2` only. Hold `profile = 0.7` and move to
+>   `segments = 3` and F3's *odd* fit returns `1.048906` instead. **Do not read
+>   that as the `segments = 3` cap worked below.** That cap runs at the default
+>   `profile = 0.5` — the **circle** — so its `fullness` never reaches F3 at all:
+>   it comes from branch **F2**'s circular table, whose `n = 3` row is `0.642`
+>   (§8.5.5.5(f.3)). Both arguments move the answer, and they move it through
+>   different branches.
+>
+> And the three-coefficient line above is an **even-`segments` welded-apex** object
+> in the first place: it computes the position of a single centre vertex, which
+> §8.5.5.5(e) only produces at even `segments`. At `segments = 3` there is no welded
+> apex at all — the cap closes with a central quad — so the line does not merely
+> take a different `fullness` there, it has nothing to compute. Use the
+> fullness-general form of §8.9.5's
+> [general-exponent reduction](#miter-apex-exponent-general), which keeps `centre_0`
+> as an explicit input instead of folding it into `mean_b` and `v` (and which states
+> the same `segments ∈ {2, 4}` validity condition); at `γ_4 = 0.25` and
+> `fullness = 0.559` it collapses back to exactly the line above. Hard-coding the
+> two numbers pins the cap to the round profile *and* to `segments = 2`, which is
+> the same mistake — one layer in — as pinning the arc chain to the circle.
+
+On the multiface-reflex **absorbed-leg** driver
 (apex edges `{0,1}`, `{0,3}`, `{0,4}`; ring `s + 1 = 4`) the full stencil, fed the
 four raw coarse mids, reproduces the oracle apex
 
@@ -28813,27 +29089,123 @@ placement (§8.9.3 / §8.9.4), the `segments = 1` patch-face case for both miter
 (§8.9.3.2), the miter profile (at the run's own `profile` exponent) and its
 consumption by
 the adjacency grid (§8.9.5), and the per-sector count deltas (§8.9.6). Both miters
-route to the **same** fill, because either one raises the boundvert count above
-three and so falls off the closed-form tri-corner snap (§8.5.2): the **inner** miter
-turns each non-reflex, **non-straight** sector into a two-boundvert arc (a
-three-edge cube corner, all of whose sectors qualify, becomes a six-boundvert
-ring), and the **outer** miter adds `+1`/`+2` boundverts at
-the reflex sector — in both cases the junction leaves the forced tri-corner fill
-and re-enters §8.5.5.5's ordinary dispatch on its enlarged ring. **What that
-dispatch then selects is not one grid.** In the common case it is the **general
-non-symmetric / general-valence adjacency grid of §8.5.5.5** ((f.1) step 4:
-centre-fullness seed + subdivision-relaxation stencil; §8.9.5 works the
-inner-miter apex through it). But the enlarged ring is fed to the *whole*
-[(f.1) dispatch](#adj-dispatch), so a `profile ≥ 0.95` run at **even** `segments`
-takes step 1 instead and is filled by **(f.5)**'s planar parallel-offset grid —
-see §8.9.5.1's [square-sentinel law](#arc-square-sentinel), where the
-even-`segments` traces are worked. What the two miters have in common is the ring
-enlargement and the loss of the tri-corner shortcut, not the interior kernel. So
-both miters are implementable against documented
-fills; the remaining gap is the loopmesh implementation of that general grid and of
-the profile-grid variants (§8.5.5.5(f); the square grid's arc- and patch-sector
-centreline seeds are now pinned in §8.5.5.5(f.5)'s
-[arc/patch seed-input resolution](#arc-patch-seed-inputs)), not a missing algorithm.
+enter the **same dispatch**, because either one **enlarges** the boundvert ring:
+the **inner** miter turns each non-reflex, **non-straight** sector into a
+two-boundvert arc (a three-edge cube corner, all of whose sectors qualify, becomes
+a six-boundvert ring), and the **outer** miter adds `+1`/`+2` boundverts at the
+reflex sector.
+
+**"Enlarges the ring" is not "raises it above three", and an earlier form of this
+sentence ran the two together.** On an `s ≥ 3` junction — which the outer miter
+requires outright (§8.9.2), and which the worked inner-miter cube corner also is —
+the enlarged ring does leave three behind, and the junction falls off the
+closed-form tri-corner snap (§8.5.2) onto §8.5.5.5's ordinary dispatch. But the
+inner miter has **no `s` gate** (§8.9.3.2(a)), so a **two**-beveled-edge junction
+with exactly one qualifying sector goes `n = 2 → 3` — enlarged, and *not* above
+three. That ring re-enters the tri-corner family through step 4's shortcut, which
+asks only for ring valence 3 and a *not-refused* verdict. §8.5.5.5(f.5)'s
+[even-`n` weld reachability box](#even-n-weld-reachability) works exactly this case
+and carries a measured witness (a cube with its `y = −1` face split along a
+diagonal, two spokes beveled: the `segments = 1` patch face grows to a
+**triangular** `13 V / 22 E / 11 F`, i.e. §8.9.3.2(f)'s `n' = 3` row). So what the
+two miters have in common is the ring enlargement, **not** a single destination.
+
+**What the dispatch then selects is not one grid** — and it is not chosen by the
+`profile` band either. The enlarged ring is fed to the *whole*
+[(f.1) dispatch](#adj-dispatch), whose four steps are tried in order, and the
+ring's own shape decides which claims it. **Three** of the four are reachable from
+a mitered junction — step 1, step 2, and both halves of step 4; step **3** is
+not, and Table 1 keeps a row for it rather than omitting it, because "the table is
+exhaustive over the *steps*" and "every step is reachable" are different claims and
+only the first is true. The common case is the **general non-symmetric /
+general-valence adjacency grid of §8.5.5.5** (step 4's residual: centre-fullness
+seed + subdivision-relaxation stencil; §8.9.5 works the inner-miter apex through
+it), but that is the residual, not the rule. So both miters are implementable against
+documented fills; the remaining gap is the loopmesh implementation of those fills —
+the general grid, the pipe post-snap, the tri-corner family, and the profile-grid
+variants (§8.5.5.5(f); the square grid's arc- and patch-sector centreline seeds are
+now pinned in §8.5.5.5(f.5)'s
+[arc/patch seed-input resolution](#arc-patch-seed-inputs)) — not a missing
+algorithm.
+
+**No exponent is a gap, and the scope claim above is meant to be read literally at
+every one of them.** "The miter profile at the run's own exponent, and its
+consumption by the adjacency grid" covers the whole `profile` slider, not just the
+circle and the square sentinel. Naming the branch takes **two** tables, because the
+band and the dispatch answer different questions and an earlier single table
+answered only half of each. The band decides the **chain** (and, on the residual
+grid, which `fullness` branch feeds it); the [(f.1) dispatch](#adj-dispatch)
+decides **which step claims the ring**, and it runs in order regardless of band.
+
+<a name="miter-dispatch-tables"></a>
+
+*Table 1 — the dispatch, in order — with, for each step, whether a mitered ring can
+reach it. The table is exhaustive over the **steps**; it does not claim every step
+is reachable, and step 3's row says outright that it is not.*
+
+| (f.1) step | its gate, in full | how a mitered ring reaches it |
+|---|---|---|
+| **1** — (f.5)'s planar parallel-offset lattice | **four** conditions: square exponent **and** beveled-edge count ≥ 3 **and** even `segments` **and** not a custom profile | the square sentinel on any beveled-edge count ≥ 3, analytic profile. The count is of **beveled edges**, so the enlarged ring neither lifts nor supplies it. A `CUSTOM` run is refused on the fourth condition even though §8.6.3.1's miter carve-out still gives its miter sectors an analytic square chain — see §8.9.5's [reduction](#miter-apex-exponent-general), closing blockquote |
+| **2** — the pipe branch: step 4's grid, post-snapped to the pipe profile (f.6) | the §8.3.4.1 pipe predicate, **all three** of its conditions and not two: (1) 3 or 4 beveled edges **and** a 3- or 4-member ring, bounded *independently*; (2) three *consecutive* ring members each owning a beveled spoke, with the outer two's spokes collinear through `v` — an **angle** test against `EPS_ANG = 2°`; (3) **every face in `v`'s fan** with its normal perpendicular to the pipe axis — and this one is a **dot-product magnitude tested against `1e-4`** (≈`0.0057°` off perpendicular), *not* an angle and emphatically not condition 2's window. §8.3.4.1 measures what reusing `2°` here costs: it admits hundreds of times more configurations than the reference, firing the pipe override on corners that merely turn gently. An implementor who builds the pipe test from this cell alone must build condition 3 in that form | **reachable, and §8.3.4.1's condition 1 names this case by name.** It bounds ring count and beveled-edge count *independently*, so a **4-member miter-split ring on a 3-beveled-edge junction** satisfies it; §8.9.5's [exponent-scope blockquote](#arc-exponent-scope) says the same from the other side ("a four-boundvert miter ring is exactly one of the pipe branch's admissible counts"). Such a junction is filled by (f.6)'s **post-snap**, not the plain general grid |
+| **3** — the tri-corner family, itself exponent-dispatched | **edge bevel only** — (f.1) marks steps 1 and 3 `affect == EDGES`-only, and the §8.5.1 test hard-*refuses* a vertex-mode bevel before examining any geometry — **and** ring valence 3 **and** the §8.5.1 tri-corner test *fires*, the strict verdict, wanting three beveled edges *and* a three-edge disk | **not** from a firing miter: on a three-beveled-edge junction any firing miter leaves ring valence ≥ 4, and the `s = 2` ring that *is* valence 3 fails the strict verdict (two beveled edges) |
+| **4's tri-corner shortcut** — back into the tri-corner family (square-in excluded) | ring valence 3 **and** the tri-corner test *not refused* **and** the exponent not square-in | **reachable, and this is the row easiest to miss.** The inner miter has no `s` gate (§8.9.3.2(a)), so a **two**-beveled-edge junction with exactly one qualifying sector presents `n' = 3` (§8.9.3.2(f)'s `n' = 3` row) — declined by 1, 2 and 3, accepted here. §8.5.5.5(f.5)'s [even-`n` weld reachability box](#even-n-weld-reachability) works it with a measured witness |
+| **4's general grid** — (f.3)'s fullness-seeded relaxation | the residual: whatever the gates above leave | the common case — but **not** the single shape an earlier form of this row named. **Three** families land here. (i) **Ring valence ≥ 4 that fails the pipe predicate**, on an **analytic non-custom** profile: the default, and the branch §8.9.5's [general-exponent reduction](#miter-apex-exponent-general) works. (ii) **Any valence-3 ring the tri-corner predicate *refuses*** — refusal, not "doesn't apply" (which still reaches the shortcut). A `CUSTOM` run is an unconditional refusal ((f.1): a custom profile always lands on the general fullness grid, or on the pipe post-pass over it), and §8.6.3.1's miter carve-out means custom runs still *build* their miters, so mitered valence-3 rings do arrive here. (iii) **Square-in valence-3 rings**, which step 4's shortcut excludes on the exponent — vertex-mode square-in is (f.4b) by exactly this route |
+
+*Table 2 — the band, on a ring that reaches step 4's general grid*, ordered **up
+the slider from its concave floor**: §8.6.2's map continues below `0.25` into the
+concave notch and bottoms out at `profile = 0`, so a band table that starts at the
+straight chamfer silently drops the lower half of the slider. (On a ring that
+step 2 or step 4's shortcut claims, the band still fixes the chain; the interior
+kernel is that step's, not this column's.)
+
+| band | arc / inner chain | the residual general grid's seed |
+|---|---|---|
+| `profile = 0` (`r = 0`, square-in — §8.6.2's snap puts *exactly* `0` here) | not a curve: two straight legs running *in* to the sector's inner point and back out, per §8.6.4's square-in sampler with its `√2` odd-`segments` correction | (f.3) branch **F3** evaluated at `profile = 0`, hence **negative** — `≈ −0.6266 − 3·10⁻⁶·n` (even), `≈ −0.6060 + 1.52·10⁻⁴·n` (odd), `n` here being the **segment count** in (f.3)'s sense and not the ring size — which seeds the coarse centre on the *far* side of the boundvert centroid from `v`, i.e. pushed **into** the corner (§8.5.5.5(f.4b) step 2). Do not clamp it to `[0, 1]`. **Dispatch-relevant twice over**: this is the one exponent step 4's tri-corner shortcut *excludes*, and the one (f.4) splits by affect mode. Live on the miter path and A/B-pinned by `bevel_edge_outer_miter_arc_square_in_profile_reflex_junction` (with a documented one-quantum bucket-edge straddle at `segments = 3`). The **inner** cap's apex fan at `r = 0` is separately tracked as a winding divergence on the implementation side, not a gap in this row |
+| `0 < profile < 0.25` (`0 < r < 1`, curved concave) | §8.6.4's solved even-chord chain at that `r`, mapped by §8.9.5's `P(u, v)` exactly as the convex curved row below — the exponent drops below `1` but the sampler does not change | (f.3) branch **F3**'s parity fit, same two fits as the convex band, returning a **negative** `fullness` throughout (F3's zero crossing sits at `profile ≈ 0.256`, just *above* the straight anchor, so the whole of this band is inward-seeded) |
+| `profile = 0.25` (`r = 1`, line) | the plain chord `B_1 → B_3` (§8.9.5) | (f.3) branch **F2**'s `fullness = 0` — the planar cap |
+| genuinely curved (`0.25 < profile < 0.95`, `profile ≠ 0.5`) | §8.6.4's solved even-chord chain at that `r`, mapped by §8.9.5's `P(u, v)` (§8.9.5.1's substitution rule) | (f.3) branch **F3**'s parity fit (even/odd `segments` are separate fits) |
+| `profile = 0.5` (`r = 2`, circle) | the quarter circle | (f.3) branch **F2**'s circular table |
+| `profile ≥ 0.95` (square sentinel) | the two cell sides through the corner ([square-sentinel law](#arc-square-sentinel)) | *this band usually never gets here:* at even `segments`, beveled-edge count ≥ 3 and an analytic profile, table 1's **step 1** takes the cap to (f.5)'s planar lattice first, seeded per its [arc/patch seed-input resolution](#arc-patch-seed-inputs). At **odd** `segments` (or under a custom profile) step 1 declines and the ring does land here |
+
+Three consequences an implementation should read off the pair. First, **the band is
+not what routes the ring.** On an **analytic, non-custom** ring of **valence ≥ 4
+that fails the pipe predicate** — family (i) of Table 1's last row — the
+square-sentinel row is the sole diversion off (f.3)'s general grid, and that
+diversion is step 1's, taken on the **beveled-edge** count, which a miter does not
+change. (Families (ii) and (iii) of that row — a *refused* valence-3 ring, and
+square-in — reach the same grid through a different door, and for them the
+square-sentinel row is not in play at all.) Off that ring shape the band is *almost*
+never in charge — and "almost" is the word, because two earlier "at *every*
+exponent" claims here were each wrong at an endpoint:
+
+- a mitered **pipe** junction takes step 2 at every exponent **except the square
+  sentinel**. A pipe carries 3 or 4 beveled edges, so at `profile ≥ 0.95` with even
+  `segments` and an analytic profile it satisfies step **1** as well — and that is
+  precisely the collision [(f.1)'s preamble](#adj-dispatch) names when it says the
+  order is load-bearing and the square grid wins. At odd `segments`, or under a
+  custom profile, step 1 declines and step 2 has it back;
+- an inner miter's `s = 2` / `n' = 3` ring takes step 4's tri-corner shortcut at
+  every exponent **except square-in** — the shortcut's own `r != EXP_SQUARE_IN`
+  condition sends `profile = 0` to the general grid instead — and at **no**
+  exponent under a **custom** profile, where the tri-corner predicate's
+  unconditional refusal does the same. Where the shortcut *does* claim it: at a
+  curved exponent it lands on (f.2)'s smooth unit-octant grid, and at the square
+  sentinel with even `segments` on (f.5)'s three flat unit squares (via **step 4**,
+  not step 1, whose beveled-edge gate this ring fails).
+
+Second, nothing in any row is miter-specific: the ring is handed to the ordinary
+dispatch and the only miter contribution is the extra boundverts and the arc chain,
+both of which are exponent-general already. Third, the *only* exponent-dependent
+inputs to step 4's general branch are the raw coarse mids (via `m = √profile`) and
+the `fullness` scalar — worked across the band in §8.9.5's
+[general-exponent reduction](#miter-apex-exponent-general), where all three analytic
+rows are reproduced from one constant set against the oracle (pinned by
+`inner_miter_arc_apex_follows_the_collapsed_general_grid_blend` and
+`inner_miter_arc_bulge_tracks_the_user_profile_exponent` in
+`bevel_miter_analytic_exponent.rs`). So "the curved analytic miter cap is
+undistilled" is not a live statement about this section; the branch it would have
+to name is **step 4's general grid → (f.3) F3, for a valence-≥4 non-pipe ring**,
+and that branch is pinned.
 
 ---
 
