@@ -11737,7 +11737,8 @@ sub-stages, in dependency order, are:
   `ARC`). Reuses the [P] meet-point; reshapes the [V-\*] fill. **Distilled in
   §8.9** (the reflex/non-reflex classification, the outer-miter boundvert
   additions + neighbour-plane repositioning, the inner-miter arc start + `spread`,
-  the circular miter profile, and the per-sector count deltas).
+  the miter profile at the run's own `profile` exponent, and the per-sector count
+  deltas).
 - **[L] `loop_slide`** — a placement preference on [P]: bias the boundvert
   toward sliding along existing edge directions rather than enforcing strictly
   even offsets at the junction. (Distinct from the per-side `offset_l` /
@@ -12125,6 +12126,97 @@ mid-plane; the net effect is that the single `segments = 2` interior sample land
 at the arc's 45° point in the cell — `(u, v) = (sin 45°, cos 45°) ≈ (0.707,
 0.707)` — mapped through `cell_to_3d` and projected, **not** at the straight
 chord midpoint.
+
+<a id="profile-exponent-field"></a>
+
+**A further member the record carries: the profile's own exponent — and why the
+"linear flag" is not a separate bit.** Alongside the three control points and the
+projection setup (`plane_point`, `mid_plane_normal`, `projection_dir`), every
+profile record carries **its own copy of the cross-section exponent** `r`
+(§8.6.1). It is per-boundvert *storage*, not a view onto the operation-wide
+`profile` scalar of §8.6.2, and the two can differ. It is stated here, once,
+because several sections downstream read it and a guide that omits it forces
+each of them to invent a mechanism.
+
+**Who writes it.**
+
+| the record belongs to | its exponent is set to |
+|---|---|
+| a **beveled-edge** sector's cross-section | the operation-wide exponent (§8.6.2) |
+| a **vertex-bevel** cap sector's chain | the operation-wide exponent — and the two-boundvert vertex-bevel special case re-stamps the same value *outside* the pass, after it has run |
+| an **arc start** — an inner or outer `ARC` miter profile (§8.9.5) | the **circle** exponent, *whatever* the user's `profile` is |
+| any profile the degenerate-`mid` rescue takes to **tier-3 collapse** (below) | the **straight** exponent |
+| the synthetic ring the tri-corner cube-corner grid fabricates (§8.5.5.1–§8.5.5.4) | the operation-wide exponent, copied in by that builder |
+| **a freshly created boundvert, before any of the above has run** | the **straight** exponent — the creation default |
+
+Read that as *the sites that set the field deliberately*, not as a structural
+enumeration of independent constructions. It is neither flat nor closed by any
+"the exponent is written where the control points are" criterion:
+
+- **Rows 1–4 are four mutually exclusive branches of one construction** — the
+  per-boundvert profile-parameter pass that also derives `mid` (the tier ladder
+  below). They are listed apart because the exponent each chooses differs, not
+  because a record can visit more than one of them.
+- **Rows 5 and 6 sit outside that pass** (as does row 2's noted special case),
+  and row 6 is what keeps the list open:
+  the pass is **conditional**. A record already carrying the weld/plane override
+  of §8.3.0.3 is *skipped* by it, and a skipped record keeps whatever it last
+  held. So the closing statement the guide can support is the weak one: **a
+  record that reaches none of rows 1–5 keeps its creation default, the straight
+  exponent.** That is exactly the value readers 1 and 3 test for, so the default
+  is not arbitrary and must be implemented deliberately.
+
+  In the reference the skip happens to be benign: both constructions that raise
+  the weld/plane override run the pass by hand immediately beforehand, so what
+  the guard elides is a *recomputation*, not the only computation, and no reader
+  is ever reached by a record still holding the creation default. But that is a
+  property of the call order, not of the guard. Reorder those two steps — or add
+  a third override site that does not pre-run the pass — and rows 1–5 stop
+  covering every record, with the straight exponent as the silent fallback.
+
+Two of the deliberate rows are load-bearing beyond their own construction:
+
+- **Row 4 is the whole of the "linear flag".** There is no separate boolean.
+  Where this guide says a profile "is flagged linear" — at a dozen-odd sites;
+  e.g. §8.3.0.3's merge rule, §8.5.5.5[(f.6)](#pipe-replant-curve)'s replant, the
+  [zero-cell-axis discussion](#zero-cell-axis) below — it means precisely that *this field*
+  holds the straight exponent, put there by tier 3. Modelling it as an extra bit
+  is harmless in isolation and wrong the moment a reader asks which exponent a
+  collapsed profile evaluates at.
+- **Row 3 is real but nearly inert, and must not be over-read.** An arc start
+  genuinely records the circle exponent at every `profile`; that does **not**
+  make a miter arc a circle, because the [S] spacing table it is sampled by is
+  built from the operation-wide exponent. §8.9.5's
+  [exponent-scope blockquote](#arc-exponent-scope) works out why the two facts
+  coexist.
+
+**Who reads it, and why *that* list does close.** The reader side has the
+criterion the writer side lacks, and it is what makes the enumeration exhaustive
+rather than a bare count: **a reader has to hold a profile record.** The fill does not — it
+consumes the *emitted chain samples* parked in the `(i, 0, k)` slots (§8.5.2),
+and by the time it runs the records have already done their work. So the readers
+are exactly the three sites that reach into a record to ask a question about the
+curve *family*:
+
+1. **The chain sampler's cell bypass** (this subsection). Before building the
+   map, the sampler asks whether *this record's* exponent is the straight one;
+   if it is — and the run's `profile_type` is the analytic superellipse rather
+   than `CUSTOM` (§8.6.3.1) — it skips the cell entirely and emits
+   `lerp(start, end, k / segments)`. This is the linear flag's only consumer in
+   the sampler, and it is why a collapsed profile needs no other bookkeeping.
+2. **The pipe replant's surface snap** (§8.5.5.5[(f.6)](#pipe-replant-curve)).
+   It reads the exponent off the **pipe boundvert's** record — the boundvert
+   that owns the collinear beveled-edge pair — and off no other.
+3. **The weld's straight-vs-curved preference** (§8.3.0.3's merge rule). When
+   exactly one of the two welded profiles holds the straight exponent, the
+   merged sample is the *other* profile's sample outright rather than the two's
+   midpoint. This one reads **two** records at once, which is the only reason it
+   is a distinct site rather than a special case of (1).
+
+Everything else in the operator that needs an exponent reads the
+**operation-wide** `r` and never a record's copy: every dispatch key of
+§8.5.5.5[(f.1)](#adj-dispatch), the [S] spacing tables of §8.6.4 (built once per
+run, shared by every chain), and §8.6.2's own snap bands.
 
 <a id="degenerate-mid"></a>
 
@@ -16680,7 +16772,8 @@ the default. The DAG annotation and the matrix rows are corrected accordingly.
   `s ≥ 3` reflex junction with its `PATCH`/`ARC` boundvert additions and
   neighbour-plane repositioning (§8.9.2), the inner miter at non-reflex sectors
   (where `PATCH` ≡ `ARC`, §8.9.3) and its `spread` placement (§8.9.4), the
-  circular miter profile and how the [V-ADJ] grid spans it (§8.9.5), and the
+  miter profile (at the run's own `profile` exponent) and how the [V-ADJ] grid
+  spans it (§8.9.5), and the
   per-sector count deltas (§8.9.6). It rides the [V-ADJ] fill (the `CUTOFF` fill
   forces sharp miters); the general non-symmetric / general-valence grid it
   inherits is now distilled (§8.5.5.5), profile-grid variants included
@@ -19184,8 +19277,8 @@ from the miter spacing.)
 miter stores the reflex sector's **original §7.6.2 meet-point** — the crossing of the
 two flanking beveled edges' offset lines, *before* the end-reposition slides `B_1`
 and `B_3` back — as the arc profile's **middle control point** (§8.9.2: the stored
-arc midpoint, the circumscribing-square corner; a control point, not a point on the
-arc). That stored point is exactly what case 2 seeds:
+arc midpoint, the circumscribing-square corner). That stored point is exactly what
+case 2 seeds:
 
 ```text
    C_i  =  the reflex sector's stored §7.6.2 meet-point
@@ -19206,6 +19299,23 @@ in `h` steps. Two cautions carry over intact from §8.9.2:
   error then rides into every centreline vert the seed feeds. Fix it upstream in
   §7.6.2, not here.
 
+> **In *this* branch `C_i` is also a chain vertex — do not carry the general
+> "control point, not a point on the arc" reading in here.** That reading is the
+> right one at a *round* profile and it was stated here without its scope, which
+> made it false everywhere this subsection can be read. (f.5) is reached only
+> through [(f.1) step 1](#adj-dispatch), which gates on the **square** exponent
+> **and even `segments`** — and §8.9.5.1's
+> [square-sentinel law](#arc-square-sentinel) says that at the square exponent
+> the chain runs *along the cell's two sides, through the corner*, and that at
+> **even** `segments` the corner is one of the chain's own samples (the leg step
+> `b` satisfies `n2·b = 1`, so index `n2` lands exactly on it). So under this
+> branch's gate `C_i` is **both** the arc profile's middle control point **and**
+> an emitted chain vertex — the seed point and a rim vertex are the same
+> position, and an implementation that asserts they must differ will trip on
+> every square-sentinel cap. The general statement lives in §8.9.5: whether the
+> chain reaches the stored corner is a function of the exponent, reaching it
+> exactly at the square sentinel and falling a fraction `2m − 1` short otherwise.
+
 **The same seed, for an *inner* arc start.** Path 2's arc starts have a `C_i` of
 exactly the same kind, and it is read the same way. §8.9.3 rebuilds each firing
 non-reflex sector "exactly like an outer `ARC`": the sector's meet-point boundvert
@@ -19213,7 +19323,9 @@ non-reflex sector "exactly like an outer `ARC`": the sector's meet-point boundve
 and a partner `B_3` is added on the far flank. That stored value is the same object
 as the outer miter's — the pre-reposition §7.6.2 meet-point of the corner's two
 flanking beveled edges, carrying the same circumscribing-square-corner semantics
-(§8.9.3: a control point the arc bulges *toward* without reaching). So case 2 seeds
+(§8.9.3: the corner the arc bulges *toward*, reaching it exactly at the square
+sentinel — which, per the blockquote above, is the only exponent this subsection
+runs at). So case 2 seeds
 an inner arc start's centreline from that stored midpoint, and the first caution
 above carries over verbatim: the inner reposition slides `B_1` and `B_3` out along
 their beveled edges by `spread` and does **not** move the stored midpoint, so read
@@ -19572,12 +19684,21 @@ Three facts, in the order they close the question:
   sees real `(u, v)`. §8.6.4's [scope statement](#working-curve-scope) says the same
   thing from the other end. An implementation that reaches for `working_v` here has
   imported a solver-local device into a consumer that never calls the solver.
-- **The exponent is the operation's `r` — unless this profile is flagged linear.**
-  There is no per-boundvert exponent field to look up, and looking for one is a wasted
-  search: §8.2.2.1's profile record carries the three control points, the projection
-  setup (`plane_point`, `mid_plane_normal`, `projection_dir`) and a **linear flag**, and
-  §8.6.2 derives `r` from the operation-wide `profile` scalar. So the rule is a one-bit
-  override rather than a lookup. A profile whose
+- **The exponent is the *pipe boundvert's own* — which is the operation's `r`
+  unless that profile is flagged linear.** Read it out of the record: §8.2.2.1's
+  profile record carries, besides the three control points and the projection setup
+  (`plane_point`, `mid_plane_normal`, `projection_dir`), **its own copy of the
+  cross-section exponent** ([the record's exponent field](#profile-exponent-field)),
+  and the replant reads that copy off the **pipe boundvert** — the one owning the
+  collinear beveled-edge pair. (An earlier revision of this bullet asserted there was
+  no such field and that the rule was a one-bit override rather than a lookup. The
+  *behaviour* it described is right and unchanged; the mechanism was not. §8.2.2.1
+  now states the field, its six writers — five deliberate, plus the creation
+  default a skipped record keeps — and its three readers, of which this
+  replant is one.) On a pipe boundvert that field holds exactly two values —
+  the operation-wide exponent §8.6.2 derives from the `profile` scalar, or the
+  straight exponent — because "flagged linear" *is* the field holding the straight
+  exponent, not a separate bit beside it. A profile whose
   [degenerate-`mid` rescue](#degenerate-mid) reached tier-3 **collapse** is flagged
   linear, hence evaluated at `r = 1` — the same exponent §8.6.2's `EXP_LINE` names, but
   reached per-profile by the flag and not by that gate, which reads the operation-wide
@@ -19599,9 +19720,12 @@ Three facts, in the order they close the question:
   is an early-out and never a *substitute* for the check: an uncollapsed profile can still
   project collinear, and at a planar junction it always does — see
   [the planar case](#pipe-replant-planar), where a flag-only implementation declines every
-  replant it should have clamped. What an implementation must **not** do is invent a
-  per-boundvert exponent, or read anything but the operation's `r` on a profile that did
-  not collapse.
+  replant it should have clamped. What an implementation must **not** do is admit a
+  *third* value here — neither an exponent re-derived from the pipe's own geometry, nor
+  a neighbouring record's copy (a miter arc start's, say, which §8.2.2.1 pins to the
+  circle at every `profile`; it is unreachable from here, since an arc start owns no
+  beveled edge and so can never be the pipe boundvert). Read the pipe boundvert's own
+  field, which on a profile that did not collapse holds the operation's `r`.
 
 **A corollary worth stating separately, because it is what a wrong reading looks like on
 a mesh.** For `r < 1` the true superellipse dips **inside** the chord `u + v = 1`, and
@@ -22795,6 +22919,18 @@ item 3 below.
    > under `profile_type = CUSTOM`, and the handedness bit of step (6) is not even
    > computed for them (they are the A.6 override). This is reference behaviour, not
    > an omission: do not "fix" it by threading the curve into the miter chain.
+   >
+   > **Read "from the `profile` scalar" literally — the miter chain is *not*
+   > slider-independent.** The second spacing pair is the analytic superellipse at
+   > the exponent §8.6.2 derives from the `profile` slider, so moving that slider
+   > moves a mitered sector's chain even under `profile_type = CUSTOM`, exactly as
+   > it does under `SUPERELLIPSE` (§8.9.5's
+   > [exponent-scope blockquote](#arc-exponent-scope)). What the miter ignores is the
+   > **curve**, not the scalar. This axis is currently **unobservable through the A/B
+   > harness**: the custom-profile oracle entry point pins the slider at the default
+   > `0.5`, so every CUSTOM miter it can produce is the circle. An implementation
+   > that hard-codes the circle for CUSTOM miters will therefore pass every test
+   > that exists today and still be wrong.
 
    **What the emitted rim actually is, at arbitrary `segments`.** Combining the
    above with §8.2.2.1.1, the rim of a custom sector **whose cap is the [V-ADJ]
@@ -25779,15 +25915,20 @@ Miters are a **boundvert-ring perturbation plus a small extra fill**, layered on
 top of an existing patch fill: like [L] (§8.8) and [W] (§8.7) they reuse the
 landed [P] meet-point (§7.6.2) and add **no new placement solver**. What they do
 add is one or two **extra boundverts** in the affected sector, a **repositioning
-rule** for the sector's boundverts, and a dedicated **miter profile** (a
-circular arc) that the [V-*] fill (§8.5 / §8.3) spans. This section pins which
+rule** for the sector's boundverts, and a dedicated **miter profile** — a curve
+at the run's own `profile` exponent, *not* pinned to a circle (§8.9.5's
+[exponent-scope blockquote](#arc-exponent-scope)), though it is one at the
+default `profile = 0.5` — that the [V-*] fill (§8.5 / §8.3) spans. This section pins which
 sector each miter fires in, how many boundverts it adds, where they go, and what
 shape the fill takes.
 
 **Postcondition / invariant.** After the [M] stage each affected sector's corner
 is closed by the chosen miter fill rather than a single V-join: the junction's
 boundvert ring has gained the extra arc-start / patch-start boundverts, each such
-start carries a circular miter profile, and both the §7.6.2 meet-point solve and
+start carries its own miter profile — an arc start at the **run's own
+`profile` exponent** (§8.9.5's [exponent-scope blockquote](#arc-exponent-scope);
+it is *not* pinned to a circle, though it is one at the default `profile = 0.5`),
+a patch start straight — and both the §7.6.2 meet-point solve and
 the unaffected sectors of the patch are left untouched. A junction has at most
 one reflex sector, so it gains **at most one** outer miter and **any number** of
 inner miters.
@@ -25943,9 +26084,13 @@ Let `B_1` be the sector's existing meet-point boundvert (§7.6.2), placed where
 - **`ARC` (a rounded fill).** Add **one** new boundvert, giving the pair
   `B_1 → B_3`. `B_1` is tagged an **arc start**, and the *original* meet-point
   position is stored as the arc's **midpoint** — the stored arc midpoint of the
-  boundvert's profile. That stored value is the circumscribing-square corner (a
-  control point, not a point on the arc); the fill is a circular arc inscribed in
-  that square, bulging out *toward* it (§8.9.5).
+  boundvert's profile. That stored value is the circumscribing-square corner —
+  the profile cell's `(1, 1)`, a control point. Whether the fill *reaches* it
+  depends on the run's `profile` exponent: at the default `profile = 0.5` the
+  fill is the quarter circle inscribed in the cell, bulging out toward the corner
+  without arriving; at the square sentinel it runs along the cell's sides through
+  the corner; at `profile = 0.25` it is the flat chord (§8.9.5, and its
+  [exponent-scope blockquote](#arc-exponent-scope)).
 
 In both modes the new last boundvert `B_3` takes over `g_(k+1)`'s left side
 (`g_(k+1)` now meets `B_3` instead of `B_1`), and `B_1` keeps `g_k`'s right
@@ -26027,7 +26172,10 @@ flat chord profiles are then sampled at their straight segment-midpoints
 `½(B_1 + B_2) = (∓0.25750, 0.01255, 0.98745)` — no bulge. The contrast to `ARC`
 is exact and local: `ARC` keeps `(0, -0.24495, 1.24495)` only as its profile's
 *control* corner and emits a single **pulled-in** bulge sample at `(0, 0.05673,
-0.94327)` (a fraction `√2 − 1` off the chord toward that corner, §8.9.5), adding
+0.94327)` (a fraction `√2 − 1` off the chord toward that corner — that fraction is
+this fixture's **default `profile = 0.5`** value of §8.9.5's general `2m − 1`,
+`m = √profile`, and it runs from `0` at the straight exponent to `1` at the square
+sentinel, where the sample *is* the corner), adding
 no ring vertex at the corner; `PATCH` promotes the corner itself to the ring
 boundvert `B_2` and emits two **un-pulled** flat samples flanking it.
 *(Both quoted sample values are exact **as emitted** here only because this
@@ -26064,8 +26212,12 @@ profile-sample vertices indexed `0 … segments`: index `0` sits at the `B_1` en
 index `segments` at the `B_3` end, and index `segments / 2` is the arc's bulge
 midpoint (§8.9.5) — for **odd** `segments` the two central interior samples are
 equidistant from the bulge, and the floor index `segments / 2` selects the
-**leading** of the two (biased toward the `B_1` end), not the exact 45° bulge
-sample (which falls between them). Walk the absorbed legs in disk order across the reflex gap and
+**leading** of the two (biased toward the `B_1` end), not the bulge itself, which
+falls between them. ("The bulge" throughout §8.9.2 means the arc's **diagonal**
+sample, `(m, m)` in cell coordinates with `m = √profile`; it is the 45° circle
+point only at the default `profile = 0.5`, and at the square sentinel it is the
+cell corner — §8.9.5's [exponent-scope blockquote](#arc-exponent-scope). The
+index arithmetic here is the same at every exponent.) Walk the absorbed legs in disk order across the reflex gap and
 assign each a **profile-sample index**:
 
 - the **first half** of the legs (the ones nearer the `B_1` flank) attach at
@@ -26314,10 +26466,12 @@ s_1 = mid  = ( 0.00000,  0.00000, 0.72856)   interior bulge sample (pulled in, �
 s_2 = B_3  = ( 0.46338, -0.19194, 0.45712)   arc end, trailing edge A–R1
 ```
 
-with `s_1` the single interior sample. (`s_1` is quoted as *emitted* — this
+with `s_1` the single interior sample. (`s_1` is quoted as *emitted*, and at this
+trace's default `profile = 0.5` — this
 three-edge fan's arc cell is **symmetric** (`|midpoint − B_1| = |midpoint − B_3| =
 0.92676`), so at `segments = 2` the §8.2.2.1.1 boundary resample is the identity and
-the emitted bulge coincides with the raw 45° arc point. Skew that cell — or move off
+the emitted bulge coincides with the raw **diagonal** arc sample, which at this
+profile is the 45° point. Change the profile — or skew that cell, or move off
 `segments ∈ {2, 4, 8, …}` — and they part company; see §8.9.5.1.) Five legs, odd, so the middle leg `A–R6`
 pins `s_1`; the assignment is `A–R4→0, A–R5→0, A–R6→1, A–R7→2, A–R8→2`. The six
 reflex faces rebuild as (`T3`, `T1` the reflex-side terminal boundverts of `A–R3`,
@@ -26337,10 +26491,10 @@ with `R4 = (-0.70711, 0.70711, 0)`, `R5 = (-1, 0, 0)`, `R6 = (-0.70711, -0.70711
 0)`, `R7 = (0, -1, 0)`, `R8 = (0.70711, -0.70711, 0)`, `T3 = (-0.19194, 0.92050,
 0)`, `T1 = (0.92050, -0.19194, 0)`. The two quads straddle the interior sample
 `s_1` — one on each side of the odd middle leg — so on the reflex-hole side `s_1`
-is a **degree-3** interior arc vertex (it joins `B_1`, `B_3`, `R6`): walking
-`[s_1, B_1, R5, R6]` puts `s_1` between `B_1` and `R6` — *not* `R5`, which sits
-between `B_1` and `R6` — and walking `[B_3, s_1, R6, R7]` puts it between `B_3` and
-`R6`, so the shared middle-leg rim vertex `R6` (rim of the odd middle leg `A–R6`
+is a **degree-3** interior arc vertex (it joins `B_1`, `B_3`, `R6`): in the quad
+`[s_1, B_1, R5, R6]` `s_1`'s two neighbours are `B_1` and `R6` — `R5` sits across
+the quad from it and is not adjacent to it — and in `[B_3, s_1, R6, R7]` its two
+neighbours are `B_3` and `R6`, so the shared middle-leg rim vertex `R6` (rim of the odd middle leg `A–R6`
 that pins `s_1`) is the third neighbour. No reflex face is a pentagon here;
 the two pentagons in the histogram are cap-side faces of the beveled edges, not
 reflex-hole faces.
@@ -26434,13 +26588,27 @@ new, and it is combinatorial, not geometric.
 exact-midpoint sample.** At even `segments` the arc's `segments + 1` samples are
 odd in number and the bulge sits *on* the middle sample `s_{segments/2}` (`s_1` at
 `segments = 2`). At odd `segments` the arc has an **even** number of samples
-`segments + 1`, so there is **no** sample at the 45° bulge — the bulge falls
+`segments + 1`, so there is **no** sample at the bulge — the arc's diagonal
+sample, the 45° point only at the default round profile (the blockquote below
+scopes this, as it does every coordinate in this subsection) — and the bulge falls
 *between* the two central samples `s_{(segments-1)/2}` and `s_{(segments+1)/2}`,
 which sit symmetrically on either side of it. This does **not** change the fill:
 the samples are still evenly spaced along the arc by §8.9.5, and the two central
 samples are mirror images of each other across the reflex sector's bisector. It
 only means the odd-middle *leg* cannot land on a bulge sample, because there
 isn't one.
+
+> **The combinatorics of this subsection — above and below — are
+> exponent-independent; the *positions* are not.**
+> Everything this subsection pins — the floor index, the run split, which face
+> threads which sample, and the "no sample at the bulge" parity statement above —
+> depends only on the sample **count**, so it holds at every
+> `profile`. The quoted coordinates, and every use of the word "bulge" or "45°",
+> are at the default `profile = 0.5`. At a
+> non-round exponent the same `s_k` sit elsewhere on the same chain, and at the
+> square sentinel they sit on the cell's *sides*: §8.9.5.1's
+> [square-sentinel law](#arc-square-sentinel) works this very driver at
+> `segments = 3` and `5`.
 
 **The load-bearing convention: the odd-middle leg attaches at the integer floor
 index `segments / 2`.** For an **odd absorbed-leg count**, the single middle leg
@@ -26612,18 +26780,30 @@ about. What is confined to this one place is a miter parameter flipping a neighb
 from the primary on-edge `mid` onto the rescue ladder.)
 
 The **stored** arc midpoint stays at the meet-point — but that stored value is a
-*control point*, **not** a point on the arc. It is the **outer corner of the
-square that circumscribes the circular arc**: the point where the two flanking
-beveled edges' offset lines cross (exactly the §7.6.2 meet-point). The arc itself
-is the quarter-circle **inscribed** in that square — it passes through the two
+*control point*, and at the default `profile = 0.5` it is **not** a point on the
+arc. It is the **outer corner of the square that circumscribes the profile**: the
+point where the two flanking beveled edges' offset lines cross (exactly the §7.6.2
+meet-point). At the round profile the fill is the quarter-circle **inscribed** in
+that square — it passes through the two
 spread arc ends `B_1` and `B_3` and bulges *toward* the stored corner without ever
 reaching it. So a positive `spread` opens the two arc ends out into a rounded
 notch, and the visible bulge sits **deeper** (nearer the junction) than the stored
 corner. The exact interior-vertex placement is the unit-square sampling of §8.9.5;
-its worked cube-corner numbers show the single `segments = 2` bulge vertex landing
+its worked cube-corner numbers (round profile) show the single `segments = 2`
+bulge vertex landing
 at `(0.66213, −1, −0.66213)`, pulled in along the corner diagonal from the stored
 corner `(0.75, −1, −0.75)`. Placing the bulge *at* the stored corner is the
-common implementation mistake — the arc midpoint is not the meet-point.
+common implementation mistake at the round profile — there, the arc midpoint is
+not the meet-point.
+
+> **…but the pull is `2·√profile − 1`, not a constant, and it reaches `1`.** The
+> "never reaches the corner" reading is round-profile-specific. §8.9.5's
+> [general-exponent reduction](#arc-exponent-scope) gives the `segments = 2` sample
+> as `(2 − 2m)·½(B_1 + B_3) + (2m − 1)·midpoint` with `m` the profile's diagonal
+> crossing, so at the **square sentinel** (`profile ≥ 0.95`) the sample *is* the
+> stored corner, and at `profile = 0.25` it is the plain chord midpoint. Both the
+> statement above and its mirror-image mistake ("the bulge is always the corner")
+> are exponent-scoped; implement the formula, not either slogan.
 
 ###### 8.9.3.1 Per-face donors at the inner miter — edge ownership, centre columns, and the centre polygon
 
@@ -26732,8 +26912,10 @@ giving a **five**-boundvert ring and a **pentagonal** centre polygon. Then:
 
 ###### 8.9.3.2 The `segments = 1` miter — the patch-face cap
 
-Everything §8.9.5 works through — the inscribed quarter-circle, the bulge sample,
-the fullness-seeded apex — lives at `segments ≥ 2`. This subsection pins the
+Everything §8.9.5 works through — the arc's cross-section curve (the run's own
+`profile` exponent, the inscribed quarter-circle only at the default
+`profile = 0.5`; §8.9.5's [exponent-scope blockquote](#arc-exponent-scope)), the
+bulge sample, the fullness-seeded apex — lives at `segments ≥ 2`. This subsection pins the
 **one-segment** case end to end, because it is a *different fill* rather than a
 smaller one, and because the natural implementation slip here (an early-out that
 skips the miter at one segment) is invisible in a face count. It covers both
@@ -26810,7 +26992,7 @@ endpoints, so the miter arc between `B_1` and `B_3` materialises as **one plain
 ring edge** — the straight segment between the two spread positions — and
 contributes **no interior vertex**. The arc's stored corner (the §8.9.3 control
 point) is still recorded but is **never sampled**, so at `segments = 1` it has no
-observable effect whatsoever; the inscribed-quarter-circle bulge of §8.9.5 first
+observable effect whatsoever; the §8.9.5 bulge sample first
 becomes visible at `segments = 2`. Two mistakes to avoid, both of which produce a
 vertex that BMesh does not have: placing a bulge vertex *at* the stored corner,
 and placing one at the chord midpoint. There is no vertex between `B_1` and
@@ -27408,32 +27590,51 @@ sharp neighbour, and nothing else:
 
 ##### 8.9.5 The miter profile and how the fill spans it
 
-Every arc-start and patch-start boundvert carries a dedicated **miter profile**
-distinct from the per-edge cross-section profile of [S] (§8.6):
+Every arc-start and patch-start boundvert carries its own **miter profile**. What
+makes it a *miter* profile is its **frame** — its three anchors are the two miter
+boundverts and the retained meet-point, not a beveled edge's cross-section cell —
+**not** its curve family, which is the ordinary [S] one of §8.6:
 
-- An **arc start** is always a **circular** profile (the superellipse exponent
-  is forced to the circle value, independent of the user `profile` scalar). It is
-  anchored by three points — its two ends `B_1` and `B_3` and the **stored
-  midpoint** — but the stored midpoint is the *outer corner of the circumscribing
-  square*, **not** a point on the arc (§8.9.3). The circular arc is inscribed in
-  that square: it runs from `B_1` to `B_3`, tangent to the two square sides at its
-  ends, bulging toward (but never reaching) the stored corner. Its intermediate
-  vertices are spaced evenly along the arc by a separate spacing table built only
-  when a non-sharp miter is in play.
+- An **arc start** carries the **same cross-section family as every beveled edge
+  in the same run** — the `profile`-derived superellipse of §8.6.1, at the exponent
+  §8.6.2 computes and snaps, sampled by the §8.6.4 even-chord rule. It is **not**
+  pinned to a circle; see the [exponent-scope blockquote](#arc-exponent-scope)
+  below, which corrects that earlier claim, and §8.9.5.1's
+  [square-sentinel law](#arc-square-sentinel) for the case where the difference
+  is largest. It is anchored by three points — its two ends `B_1` and `B_3` and
+  the **stored midpoint** — but the stored midpoint is the profile cell's
+  **corner** `(1, 1)` (§8.2.2.1), i.e. the outer corner of the circumscribing
+  square (§8.9.3), and **whether the chain reaches that corner is a function of
+  the exponent**: a round profile (`profile = 0.5`) is the quarter circle
+  inscribed in the cell — from `B_1` to `B_3`, tangent to the two cell sides at
+  its ends, bulging toward but never reaching the corner — while the square
+  sentinel (`profile ≥ 0.95`, §8.6.2) runs the chain **along the two cell sides,
+  through the corner itself**, and a straight exponent (`profile = 0.25`)
+  collapses it to the plain chord `B_1 → B_3`. Its intermediate vertices are
+  spaced by the ordinary [S] spacing table (§8.6.4); a **separate** miter spacing
+  table exists only under `profile_type = CUSTOM`, and that one is the analytic
+  superellipse of the `profile` scalar too — never the custom curve, and never a
+  forced circle (§8.6.3.1's miter carve-out).
 - A **patch start** spans `B_1 → B_2 → B_3` as a flat two-segment chord. All
   three are ordinary **ring boundverts** — `(i, 0, 0)` slots of §8.5.2 — so the
   patch adds one *more* ring slot than the arc (which contributes only its two
   ends). The two chord segments `B_1 → B_2` and `B_2 → B_3` carry **straight**
-  profiles: unlike the arc, the profile exponent is not forced to a circle and no
-  bulge is applied, so each segment's interior samples are evenly spaced along the
-  straight line between its two endpoints. At `segments = 2` that is the single
-  segment-midpoint of each chord — `½(B_1 + B_2)` and `½(B_2 + B_3)` — with **no**
-  pull toward the retained corner. Contrast the arc, whose one interior sample is
-  pulled a fraction `√2 − 1` off the chord toward the stored corner (below).
+  profiles **at every `profile` value**, and for a stronger reason than "a
+  different exponent": each chord segment's stored midpoint is its own chord
+  midpoint, so its three anchors are **collinear**, the cell degenerates, no
+  unit-square map exists (§8.2.2.1), and the samples are plain linear
+  interpolation between the two endpoints whatever the exponent or the
+  `profile_type` says. At `segments = 2` that is the single segment-midpoint of
+  each chord — `½(B_1 + B_2)` and `½(B_2 + B_3)` — with **no** pull toward the
+  retained corner. Contrast the arc, whose exponent *is* live: at the default
+  round profile its one interior sample is pulled a fraction `√2 − 1` off the
+  chord toward the stored corner (below), and at the square sentinel it lands
+  *on* that corner.
 
 **Sampling the arc (the unit-square map).** The interior arc vertices are placed
-by mapping the unit circle's quarter-arc onto the `(B_1, midpoint, B_3)` frame.
-Treat the profile as living in a unit square whose corner `(1,1)` is the stored
+by mapping the profile curve's quadrant onto the `(B_1, midpoint, B_3)` frame —
+the *same* map, and the *same* 2-D sample parameters, an ordinary cross-section
+uses (§8.2.2.1, §8.6.4). Treat the profile as living in a unit square whose corner `(1,1)` is the stored
 midpoint, whose adjacent corners `(1,0)` and `(0,1)` are the two ends `B_3` and
 `B_1`, and whose opposite corner `(0,0)` is the *inner* corner `B_1 + B_3 −
 midpoint`. A sample at unit coordinates `(u, v)` lands at
@@ -27442,8 +27643,108 @@ midpoint`. A sample at unit coordinates `(u, v)` lands at
 P(u, v) = (midpoint − B_1)·u + (midpoint − B_3)·v + (B_1 + B_3 − midpoint)
 ```
 
-so `(1,1)` recovers the stored midpoint and `(0,0)` the inner corner. The circular
-profile places the sample *halfway around the arc* at the 45° circle point
+so `(1,1)` recovers the stored midpoint and `(0,0)` the inner corner.
+
+<a name="arc-exponent-scope"></a>
+
+> **Scope correction — the arc is *not* exponent-pinned, and this blockquote
+> replaces the "always circular" rule an earlier revision of this subsection
+> stated.** The `(u, v)` parameters the map consumes come from the **[S] spacing
+> table of §8.6.4, built once per operator run from the `profile`-derived exponent
+> of §8.6.2** — the very table the beveled edges' own cross-sections read. There
+> is no arc-specific sampler and no arc-specific *spacing table*. (There **is** an
+> arc-specific exponent — the record's own copy, pinned to the circle — but
+> nothing on this path reads it; see "What *is* pinned to the circle" below, and
+> §8.2.2.1's [record exponent field](#profile-exponent-field).) Concretely, on the same
+> reflex fan (`Fixture::single_face_reflex_junction`, apex edges `{0,1}/{0,2}/{0,3}`,
+> `offset = 0.2`, `spread = 0`, `miter_outer = ARC`), the emitted interior sample
+> at `segments = 3` moves right across the family:
+>
+> | `profile` | exponent (§8.6.2) | emitted `(u, v)` of `s_1` | shape |
+> |---|---|---|---|
+> | `0.25` | `EXP_LINE` (`1`) | `(0.33333, 0.66667)` | the plain chord `B_1 → B_3` |
+> | `0.5` | `EXP_CIRCLE` (`2`) | `(0.49429, 0.84931)` | round, resampled off the raw 60° point |
+> | `0.7` | `3.88672` (curved) | `(0.58451, 0.93227)` | fuller, and neither of its neighbours |
+> | `≥ 0.95` | `EXP_SQUARE` sentinel | `(0.71010, 1.00000)` | **on the cell's side** |
+>
+> Every row is a `bms_bevel` read-back, decoded in the `P(u, v)` frame above, and
+> every row is asserted **positively** — as the point the guide's own machinery
+> predicts, not merely as "not the circle" — by
+> `outer_miter_arc_samples_track_the_user_profile_exponent`
+> (`bevel_miter_arc_profile.rs`).
+>
+> **Where each row's prediction comes from, since only three of the four have a
+> closed form.** Rows 1, 2 and 4 are §8.6.4's line, circle and square shortcuts
+> pushed through §8.2.2.1.1's chord-fraction read-back (and row 4 through
+> §8.9.5.1's [square-sentinel law](#arc-square-sentinel), which is that read-back
+> in closed form). Row 3 has **no** closed form and none is claimed: at a general
+> exponent §8.6.4 places the chain by iteration, so the prediction is §8.6.4's
+> solver *run* — seeded, closed by the odd closing term, re-walked, capped at the
+> documented 10 sweeps — and then resampled. That the oracle reproduces it is a
+> stronger statement than the other three rows make, because it exercises the
+> solver's documented details rather than a shortcut around them: at
+> `r = 3.886716` the solved `segments = 3` raw chain is
+> `(0, 1) → (0.56800, 0.97019) → (0.97019, 0.56800) → (1, 0)`, its `N = 4` source
+> chain is `(0, 1) → (0.43232, 0.98997) → (0.83666, 0.83666) → … `, and the
+> resample of the first onto the second lands `s_1` at `(0.584511, 0.932266)`
+> against the oracle's `(0.584511, 0.932266)` — agreement to the last digit `f32`
+> read-back carries. (Consistent with §8.6.4 step 4, the cap is *not* what is
+> being tested here: at this exponent and these counts the sweep has converged
+> long before it, a 10-sweep and a 200-sweep run differing by ~`1e-12` cell units.
+> What the row does test is the solver's **shape** — seed, closing term,
+> `last_solved` bound, re-walk — every one of which moves this number if it is
+> wrong.)
+>
+> **What *is* pinned to the circle, and why it is invisible.** An arc-start
+> boundvert **does** record its own exponent, and that copy *is* the circle value
+> regardless of `profile`: it is row 3 of §8.2.2.1's
+> [record exponent field](#profile-exponent-field), which is where the field, its
+> writers (five deliberate, plus the creation default) and its three readers are
+> pinned. What the copy never does is
+> select a **sampling table** — the [S] tables are built once per run from the
+> operation-wide exponent and every chain reads them, the arc included. So the
+> arc's copy is live but inert, and it is inert at each of the three readers for
+> a *different* reason. Do not collapse them:
+>
+> - **The chain sampler's cell bypass** *does* run on the arc — it runs on every
+>   profile — but it can only answer "straight" for a record holding the straight
+>   exponent, and the arc's holds the circle's, so the arc always takes the cell
+>   map. The one operation-wide exponent at which that differs from what the
+>   beveled edges do is the straight one (`profile = 0.25`), where they bypass
+>   the cell and the arc does not; and there the two agree *numerically* anyway,
+>   because the straight table's parameters `(k/n, 1 − k/n)` pushed through the
+>   affine `P` above are exactly the evenly-spaced chord `B_1 → B_3` the bypass
+>   would emit. That is row 1 of the table, and it is measured, not assumed.
+> - **The pipe replant** (§8.5.5.5[(f.6)](#pipe-replant-curve)) reads the exponent
+>   off the **pipe boundvert**, the one owning the collinear beveled-edge pair —
+>   and an arc start owns no beveled edge, which is the very property that routed
+>   it down the arc branch in the first place. Note what does *not* exclude it: a
+>   four-boundvert miter ring is exactly one of the pipe branch's admissible
+>   counts, so this is not a count argument.
+> - **The weld's straight-vs-curved preference** (§8.3.0.3's merge rule) reads
+>   the two records at a weld site — and a weld is an `s == 2` site, while an
+>   outer miter needs `s ≥ 3` (§8.9.2). Unreachable by beveled-edge count, and by
+>   nothing else.
+>
+> The **tri-corner** closed-form cap (§8.5.5.1–§8.5.5.4) belongs in this
+> paragraph only to be ruled out on the right grounds, because it is easy to
+> mis-file as a fourth reader: it is a **writer**. It fabricates its own
+> three-boundvert ring and stamps the operation-wide exponent into those
+> boundverts (row 5 of §8.2.2.1's table), then samples them through reader 1 — it
+> never consults an arc start's copy at all. It is unreachable from a miter
+> besides, since it fires only on a three-boundvert ring and any firing miter
+> leaves at least four.
+>
+> So the field is real, and inert. Do not implement the arc as a circle.
+>
+> The consequence for the *centre* stencil is unchanged in shape but not in value:
+> the coarse `(i, 0, 1)` control point it consumes is still the **raw** diagonal
+> sample of the arc's own cell (§8.5.5.5(a), §8.9.5.3) — but that sample is
+> `(m, m)` with `m = (1/2)^(1/r) = √profile` (§8.6.4 step 1), which is `1/√2` only
+> at the default round profile and `1` at the square sentinel.
+
+At the **round** profile (`profile = 0.5`, `r = 2`) — and only there — the
+diagonal sample sits *halfway around the arc* at the 45° circle point
 `(u, v) = (1/√2, 1/√2)`. At `segments = 2` that single interior sample is the
 chain's lone **raw** profile point — the coarse `(i, 0, 1)` control point the fill
 consumes — and `P(1/√2, 1/√2)` reduces to
@@ -27458,19 +27759,48 @@ stored corner, not coincident with it. (Geometrically, the corner sits a full
 radius·√2 out along the bisector while the inscribed arc only reaches one radius;
 the `√2 − 1` factor is that sagitta deficit.)
 
+**The same reduction at a general exponent.** `√2 − 1` is not a miter constant; it
+is `2m − 1` evaluated at the circle's diagonal crossing `m = 1/√2`. In general the
+`segments = 2` raw interior sample is `P(m, m)` with `m = √profile` (§8.6.4 step 1),
+i.e.
+
+```text
+bulge_mid(r) = (2 − 2m)·½(B_1 + B_3) + (2m − 1)·midpoint,    m = (1/2)^(1/r) = √profile
+```
+
+so the pull toward the stored corner is `2m − 1`: `0` at `profile = 0.25` (the
+straight chord — the sample is the plain chord midpoint), `√2 − 1` at
+`profile = 0.5`, and **`1` at the square sentinel**, where the sample *is* the
+stored corner. (Read `m` off the *sampler*, not off `√profile`, inside the
+snapped bands: §8.6.4's closed forms put the square sentinel's diagonal sample at
+`(1, 1)` exactly and square-in's at `(0, 0)`, whereas `√profile` would only
+approach them — §8.6.5's second reading rule is the standing warning.)
+
+The square case is worth stating plainly, because it is counter-intuitive: the
+raw sample *is* the stored corner — the un-mitered §7.6.2 meet-point itself — so
+**under the square sentinel an outer `ARC` miter at even `segments` passes
+exactly through the sharp meet-point it replaced** (verified at `segments = 2`
+and `4` on both reflex fixtures below). It still
+differs from `SHARP` (the extra boundverts, the enlarged ring and the reshaped
+faces are all still there) — but the arc no longer rounds the corner off.
+
 > **Raw ≠ emitted.** `bulge_mid` is the **raw** control point, *not* automatically
 > the rim vertex the fill writes out. The [V-ADJ] fill emits every ring-edge chain —
 > the arc included — through the §8.2.2.1.1 chord-fraction boundary resample. That
 > resample is the identity on the arc *only* when the arc cell is symmetric
 > (`|midpoint − B_1| = |midpoint − B_3|`) **and** `segments = 2` (or a power of two
-> `≥ 4`, where no resample runs at all). Every worked value in this subsection is on
-> a symmetric arc cell at `segments = 2`, so raw and emitted coincide and the
-> distinction is invisible here — it is *not* invisible on an asymmetric
+> `≥ 4`, where no resample runs at all). Every worked *position* in this subsection
+> is on a symmetric arc cell at `segments = 2` **and at the default round profile**
+> (`profile = 0.5`) — say so when quoting one; the numbers do not carry to another
+> exponent, and §8.9.5.1's [square-sentinel law](#arc-square-sentinel) is where the
+> odd-`segments` non-round case is worked. Raw and emitted coincide here, so the
+> distinction is invisible in these numbers — it is *not* invisible on an asymmetric
 > (absorbed-leg) reflex fan, where they differ by ≈803 quanta (§8.9.5.1), nor at odd
 > `segments` (§8.9.5.1's `segments = 3` trace). Feed the centre raw; emit the rim
 > resampled (§8.9.5.3).
 
-*Worked check (the non-reflex cube corner).* Bevel the three edges at a cube corner
+*Worked check (the non-reflex cube corner — **round profile only**, `profile = 0.5`).*
+Bevel the three edges at a cube corner
 (`offset = 0.25`, `segments = 2`, `miter_inner = ARC`, `spread = 0.3`). Take the
 sector on the `y = −1` face flanked by the `−X` and `+Z` edges. Its §7.6.2
 meet-point — the stored corner — is `(0.75, −1, −0.75)`. After `spread = 0.3` the
@@ -27697,30 +28027,42 @@ the "vacuous" reading would deny.
 
 ###### 8.9.5.1 Segments-general outer-miter arc sampling
 
-The seg = 2 form above builds a **single** interior bulge sample at the 45° circle
-point (its *raw* value — see the raw-vs-emitted split at the end of this
-subsection). At larger `segments` the outer `ARC` miter's reflex sector is a chain
-of `segments + 1` samples `s_0 … s_segments` along the *same* inscribed circular
-profile, and this is the direct generalisation of the one-bulge case — no new
-profile, only more samples on it. The sampling is fully determined by the §8.9.5
-unit-square map:
+The seg = 2 form above builds a **single** interior sample at the profile's
+diagonal crossing (its *raw* value — see the raw-vs-emitted split at the end of
+this subsection). At larger `segments` the outer `ARC` miter's reflex sector is a
+chain of `segments + 1` samples `s_0 … s_segments` along the *same* profile, and
+this is the direct generalisation of the one-bulge case — no new profile, only
+more samples on it. The sampling is fully determined by the §8.9.5 unit-square map
+plus the §8.6.4 spacing table:
 
 - **Frame.** The arc lives in the (generally **non-orthonormal**) frame of the
   §8.9.5 map: `s_0 = B_1` at unit coords `(u, v) = (0, 1)`, `s_segments = B_3` at
   `(1, 0)`, the stored midpoint at `(1, 1)`, and the inner corner
-  `B_1 + B_3 − midpoint` at `(0, 0)`. The profile is the quarter circle **centred
-  at the inner corner `(0, 0)`, radius 1**, running from `(0, 1)` to `(1, 0)` — the
-  same circle whose 45° point is the seg = 2 bulge. (The two frame vectors
-  `midpoint − B_1` and `midpoint − B_3` are equal-length but *not* perpendicular —
-  at a symmetric reflex fan they meet at 60° — so `P` maps that circle to an
-  **ellipse** in world space. That is intended; the samples are `P` of the circle
-  points, not of a world-space circle.)
-- **Even-chord spacing.** Because the profile is circular, even chord length is
-  even *angle* — and the circle is one of the four exponents at which even chord
-  and even arc coincide, so either reading gives the same samples **here** and
-  only here (§8.5.5.5(c)'s
-  [refinement-consistency table](#refinement-consistent-exponents)). Sample `k` sits at `θ_k = 90°·(1 − k / segments)` measured from the
-  `u`-axis, i.e. `(u_k, v_k) = (cos θ_k, sin θ_k)`, and its world position is the
+  `B_1 + B_3 − midpoint` at `(0, 0)`. The profile is the **superellipse quadrant
+  of the run's exponent `r`** (§8.6.1, §8.6.2), written in this frame as
+  `u^r + v^r = 1` about the inner corner `(0, 0)`, running from `(0, 1)` to
+  `(1, 0)`. At the **default round profile** (`r = 2`) that is the quarter circle
+  of radius 1 whose 45° point is the seg = 2 bulge; at other exponents it is the
+  corresponding fuller or flatter quadrant, and at the square sentinel it is the
+  two cell sides through the corner `(1, 1)` (§8.9.5's
+  [exponent-scope blockquote](#arc-exponent-scope)). (The two frame vectors
+  `midpoint − B_1` and `midpoint − B_3` are equal-length on a congruent fan but
+  *not* perpendicular — on the `octagonal_bipyramid` three-edge fan they meet at
+  `60°`, on the `single_face_reflex_junction` fan at `70.529°` — so `P` maps that
+  quadrant to a sheared image in world space. That is intended; the samples are
+  `P` of the 2-D profile points, not of a world-space curve. The included angle is
+  *not* inert: it enters the chord fractions below, so two symmetric cells with
+  different included angles emit **different** samples from the same `segments`.)
+- **Even-chord spacing — read it off §8.6.4, not off an angle.** The 2-D sample
+  parameters are the §8.6.4 even-chord table at the run's exponent, indexed by
+  `k`; the arc has no sampler of its own. At the round profile only, even chord
+  length is even *angle* (the circle is one of the four exponents at which even
+  chord and even arc coincide, so either reading gives the same samples **there**
+  and only there — §8.5.5.5(c)'s
+  [refinement-consistency table](#refinement-consistent-exponents)), and the table
+  reduces to the closed form used throughout the rest of this subsection: sample
+  `k` at `θ_k = 90°·(1 − k / segments)` measured from the
+  `u`-axis, i.e. `(u_k, v_k) = (cos θ_k, sin θ_k)`, whose world position is the
   §8.9.5 map applied to that point:
 
   ```text
@@ -27731,7 +28073,12 @@ unit-square map:
   `k = 0` (θ = 90°) recovers `B_1`; `k = segments` (θ = 0°) recovers `B_3`; and the
   seg = 2 interior sample (`k = 1`, θ = 45°) reduces to the §8.9.5 bulge
   `(2 − √2)·½(B_1 + B_3) + (√2 − 1)·midpoint`. So this rule *is* §8.9.5's bulge,
-  generalised.
+  generalised **in `segments`** — but not in `r`. **Every `θ` in this subsection
+  is round-profile shorthand.** At any other exponent replace `(cos θ_k, sin θ_k)`
+  by the §8.6.4 table entry `(u_k, v_k)` for that `r` and everything else below —
+  the frame, the mirror rule, the resample, the raw-vs-emitted split — carries
+  unchanged. The [square-sentinel law](#arc-square-sentinel) at the end of this
+  subsection does exactly that substitution and works it through.
 
   > **Angle-convention warning — `P(θ)` here runs *opposite* to `S(θ)` in
   > §8.2.2.1.1.** This subsection's shorthand `P(θ)` means `P(cos θ, sin θ)`, with
@@ -27748,9 +28095,12 @@ unit-square map:
 - **Mirror symmetry.** Samples come in mirror pairs `s_k`, `s_{segments − k}`
   reflected across the reflex sector's bisector (the `u ↔ v` swap that exchanges the
   two flanking edges). For **even** `segments` the central sample
-  `s_{segments/2}` sits *on* the bisector at the 45° bulge; for **odd** `segments`
-  the two central samples straddle it and **no** sample lands on the bulge — the
-  parity §8.9.2.3 leans on.
+  `s_{segments/2}` sits *on* the bisector, at the profile's diagonal crossing
+  `(m, m)` — the 45° bulge at the round profile, the stored corner `(1, 1)` at the
+  square sentinel; for **odd** `segments` the two central samples straddle it and
+  **no** sample lands on it — the parity §8.9.2.3 leans on. The mirror rule is
+  exponent-independent: it follows from the §8.6.4 table's own `u ↔ v` symmetry,
+  which holds at every `r`.
 - **The emitted samples are the chord-fraction resample, not the raw arc points —
   and this bites at `segments = 2` too.** The arc chain is a ring-edge chain of
   the [V-ADJ] cap like any other, so it goes through the §8.2.2.1.1 boundary
@@ -27772,7 +28122,13 @@ unit-square map:
     worked value (§8.9.5, §8.9.2.2) showing no displacement. On an **asymmetric**
     reflex fan (an absorbed-leg fan, whose two arc ends sit at wildly different
     distances from the stored midpoint) the displacement is large: see the worked
-    absorbed-leg trace below.
+    absorbed-leg trace below. (That symmetry criterion is itself a *round-profile*
+    specialisation of the general one — §8.6.3.1's "whenever every target sample
+    already sits at its own chord fraction along the doubled chain". At the **square
+    sentinel** the general criterion is met by construction, skewed or not: target
+    and source both lie on the same two-sided path `B_1 → midpoint → B_3`, so the
+    `segments = 2` sample is emitted *at* the stored corner on **any** cell. Skew
+    is not the rule; it is what the rule reduces to on a curve.)
   - **non-power-of-two (`3, 5, 6, 7, …`) — the samples move *whatever* the cell
     looks like.** `segments` never divides a power of two here, so the raw interior
     samples are not even vertices of the `N`-segment source polyline; the resample
@@ -27799,10 +28155,14 @@ unit-square map:
   interior-grid resample; and §8.9.5.3) — the arc chain feeds the centre raw and
   the rim resampled, exactly like the flank chains.
 
-**Oracle-verified worked values** (`octagonal_bipyramid`, three beveled apex edges,
+**Oracle-verified worked values — all at the default round profile
+(`profile = 0.5`)** (`octagonal_bipyramid`, three beveled apex edges,
 `offset = 0.2`, `midpoint = (−0.19194, −0.19194, 1.11243)`, `B_1 = (−0.19194,
 0.46338, 0.45712)`, `B_3 = (0.46338, −0.19194, 0.45712)`), by fresh `bms_bevel`
-vertex read-back:
+vertex read-back. The positions below are **exponent-specific**: the same driver
+at `profile ≥ 0.95` emits a different chain, worked in the
+[square-sentinel law](#arc-square-sentinel) at the end of this subsection. Only the
+frame (`B_1`, `B_3`, `midpoint`) and the *shape* of the rule are shared.
 
 - **`segments = 4`** (power of two — exact): `s_1 = P(cos 67.5°, sin 67.5°) =
   (−0.14205, 0.21260, 0.65802)`, `s_2 = P(cos 45°, sin 45°) = (0, 0, 0.72856)`
@@ -27822,7 +28182,8 @@ vertex read-back:
   non-power-of-two `segments`.
 
 **Oracle-verified worked trace — the *asymmetric* (absorbed-leg) reflex fan at
-`segments = 2`, where the arc resample is load-bearing.** Same fixture, but the
+`segments = 2`, where the arc resample is load-bearing** (still at the default
+round profile, so "45°" below means the arc's diagonal sample at `r = 2`). Same fixture, but the
 three beveled apex edges are `{0,1}`, `{0,3}`, `{0,4}` (leg `{0,2}` unbeveled and
 absorbed into the convex sector; the 225° reflex sector absorbs legs 5–8), so the
 arc's two ends sit at very different distances from the stored midpoint:
@@ -27872,6 +28233,173 @@ conflated. Both facts are pinned oracle-side by
 
 The two ends `B_1`, `B_3` are the seg-independent reposition values,
 identical across `segments` (§8.9.2.3).
+
+<a name="arc-square-sentinel"></a>
+
+**The square sentinel at odd `segments` — the arc that is not an arc.** This is
+the case where "the arc is a circle" fails hardest, so it is worked end-to-end.
+Take `profile ≥ 0.95`, i.e. the `EXP_SQUARE` sentinel of §8.6.2 (remember that
+`0.95`, `0.97`, `0.99` and `1.0` are **the same corner** — the gate is on
+`profile`, not on `r`, so an implementation that keys on `profile == 1.0` misses
+most of the band and will look correct on a spot-check at `1.0`).
+
+*Step 1 — the raw chain.* §8.6.4's square closed form puts every sample on the two
+**sides** of the cell, with the leg step `b` quoted there (`n = segments`,
+`n2 = ⌊n/2⌋`):
+
+```text
+b = 2 / n                       (n even)     ==  1 / n2
+  = 2 / (2·n2 + √2)             (n odd)      ==  1 / (n2 + √2/2)
+
+raw_k = ( k · b , 1 )                        for k ≤ n2
+      = ( 1 , (n − k) · b )                  for k > n2      // the u ↔ v mirror
+```
+
+At `n = 3`: `b = 0.585786`, giving
+`(0, 1) → (0.585786, 1) → (1, 0.585786) → (1, 0)`. At `n = 5`: `b = 0.369398`.
+The corner `(1, 1)` is a sample **iff `n` is even**; at odd `n` one chord
+straddles it, and that straddling chord is the whole source of what follows.
+
+*Step 2 — the source polyline.* `N = next power of two ≥ max(4, n)` is even, so the
+source chain is the *whole* two-sided path `B_1 → midpoint → B_3` walked with
+uniform steps, corner included. This is the fact that makes the square case
+closed-form: **source and target both lie on that path**, so the chord-fraction
+read-back of §8.2.2.1.1 degenerates to "walk the path by arc length", with no
+dependence on `N` at all.
+
+*Step 3 — the emitted chain.* Let `L_1 = |midpoint − B_1|` and
+`L_3 = |midpoint − B_3|` be the cell's two legs in **world** space, and let `f_k`
+be sample `k`'s normalised cumulative **3-D** chord length along the *raw target*
+polyline (the one that cuts the corner). Then
+
+```text
+d_k = f_k · (L_1 + L_3)                       // arc length along B_1 → midpoint → B_3
+
+emitted_k = (u, v) = ( d_k / L_1 , 1 )                       if d_k ≤ L_1
+                   = ( 1 , (L_1 + L_3 − d_k) / L_3 )         otherwise
+```
+
+At **even** `n` the target polyline *is* the path (the corner is one of its
+vertices), so `f_k = d_k/(L_1+L_3)` reproduces `raw_k` and the resample is the
+identity — which is why even `segments` never showed this divergence. At **odd**
+`n` the target's straddling chord cuts the corner, shortening the target polyline
+relative to the path, so every `f_k` exceeds the raw sample's own path fraction
+and the whole chain is pushed **outward, toward the corner**. On a symmetric cell
+(`L_1 = L_3 = L`) this collapses to `u_k = 2·f_k`, and the two chord kinds are
+
+```text
+leg chord (3-D)        = b · L                          (n2 of them per side)
+straddling chord (3-D) = (1 − n2·b) · ‖leg_1 − leg_3‖   with leg_1 = midpoint − B_1,
+                       = (b·√2/2) · ‖leg_1 − leg_3‖          leg_3 = midpoint − B_3
+```
+
+so the included angle `∠(leg_1, leg_3)` — **not** just the leg lengths — decides the
+answer. Two symmetric cells with different included angles emit different samples.
+(`(1 − n2·b) = b·√2/2` is the odd-`n` identity behind §8.6.4's "one chord
+straddles the corner": in the *2-D* cell the straddling chord is `√2` times its
+per-axis extent, which is exactly what makes it equal to a leg chord **there**.
+In world space the `√2` is replaced by `‖leg_1 − leg_3‖ / L`, and the equality breaks —
+which is precisely why the resample moves anything.)
+
+*Worked trace A — `octagonal_bipyramid`, apex edges `{0,1}/{0,2}/{0,3}`,
+`offset = 0.2`, `spread = 0`, `miter_inner = SHARP`, `miter_outer = ARC`,
+`profile ≥ 0.95`.* Same frame as the round trace above
+(`B_1 = (−0.19194, 0.46338, 0.45712)`, `B_3 = (0.46338, −0.19194, 0.45712)`,
+`midpoint = (−0.19194, −0.19194, 1.11243)`), cell legs `L_1 = L_3 = 0.92676`,
+included angle **`60°`**, so `‖leg_1 − leg_3‖ = L`:
+
+```text
+n = 3:  b = 0.585786
+        chords (3-D) = (0.585786, 0.414214, 0.585786)·L     total 1.585786·L
+        f_1 = 0.369398        →  u_1 = 2·f_1 = 0.738797
+        f_2 = 0.630602        →  v_2 = 0.738797   (mirror)
+
+   s_1 = P(0.73880, 1)      = (-0.19194, -0.02077, 0.94126)     ← oracle
+   s_2 = P(1, 0.73880)      = (-0.02077, -0.19194, 0.94126)     ← oracle
+
+n = 5:  b = 0.369398
+        f_1 = 0.212443, f_2 = 0.424886   →  u = 0.424886, 0.849772
+
+   s_1 = P(0.42489, 1)      = (-0.19194,  0.18494, 0.73556)     ← oracle
+   s_2 = P(0.84978, 1)      = (-0.19194, -0.09349, 1.01399)     ← oracle
+   s_3, s_4  their u ↔ v mirrors
+```
+
+For contrast, the *raw* square samples are `u = 0.585786` (`n = 3`) and
+`0.369398 / 0.738797` (`n = 5`), and the *circular* chain §8.9.5's old "always
+circular" rule would emit is `(0.49776, 0.84699)` at `n = 3` — the value the round
+trace above records as `s_1 = (−0.09167, 0.13719, 0.68304)`. All three are
+different points, and pairwise far apart — in the per-component **max-norm** (the
+norm the `10⁻⁵` position bucket of §9 is defined in) `raw square ↔ emitted square`
+is ≈10 000 quanta, `raw square ↔ circular` ≈15 800, and `emitted square ↔
+circular` ≈25 800; in the Euclidean norm the same three are ≈14 200, ≈19 600 and
+≈31 900. Name the pair when quoting one of these — the three differ by more than a
+factor of two, and the error an implementation actually makes depends on *which*
+mistake it made (forcing the circle, or skipping the resample).
+
+*Worked trace B — `single_face_reflex_junction`, apex edges `{0,1}/{0,2}/{0,3}`,
+`offset = 0.2`, `spread = 0`, `miter_inner = SHARP`, `miter_outer = ARC`,
+`profile ≥ 0.95`.* A **different re-stitch path** (a single reflex face absorbing
+no unbeveled legs) and, decisively, a **different included angle**:
+
+```text
+B_1      = (-0.51500, 0.27005, 0.72995)
+B_3      = ( 0.51500, 0.27005, 0.72995)
+midpoint = ( 0.00000, -0.24495, 1.24495)      (the un-mitered §7.6.2 meet-point)
+
+cell legs:  L_1 = L_3 = 0.89200      included angle 70.529°  (cos = 1/3)
+            ‖leg_1 − leg_3‖ = 1.154700·L
+
+n = 3:  chords = (0.585786, 0.478305, 0.585786)·L    total 1.649878·L
+        f_1 = 0.355049   →  u_1 = 0.710098
+   s_1 = P(0.71010, 1)  = (-0.14930, -0.09565, 1.09565)     ← oracle
+   s_2 = P(1, 0.71010)  = ( 0.14930, -0.09565, 1.09565)     ← oracle
+
+n = 5:  f_1 = 0.207620, f_2 = 0.415240  →  u = 0.415240, 0.830481
+   s_1 = P(0.41524, 1)  = (-0.30115,  0.05620, 0.94380)     ← oracle
+   s_2 = P(0.83048, 1)  = (-0.08730, -0.15765, 1.15765)     ← oracle
+   s_3, s_4  their u ↔ v mirrors
+```
+
+Note `0.710098 ≠ 0.738797`: **the same `segments`, the same square exponent, the
+same symmetric-cell property, and a different answer**, purely because the
+included angle differs. A constant table of "square arc parameters per `segments`"
+is therefore wrong; the chord fractions must be measured on the cell.
+
+At **even** `segments` both fixtures emit the raw chain — at `n = 4` that is
+`(0.5, 1) → (1, 1) → (1, 0.5)`, whose middle sample lands *on* `midpoint` — which
+is why the even-`segments` arms of this row already agreed and the divergence is
+odd-only.
+
+> **Which grid fills the cap in this band — it is not the one the rest of §8.9
+> assumes.** Everything above is about the **rim**: the boundvert ring and the
+> chains spanning it. The cap's **interior** is a separate dispatch, and at the
+> square sentinel it does *not* take the (a)–(e) fullness grid §8.9.5 and §8.9.8
+> name. [(f.1) step 1](#adj-dispatch) tests `r == EXP_SQUARE` **and**
+> beveled-edge count `≥ 3` **and** `segments` **even** **and** not a custom
+> profile — and every even-`segments` case worked in this subsection satisfies
+> all four (both drivers are three-beveled-edge junctions, and an outer miter
+> needs `s ≥ 3` in any case), so those caps are filled by §8.5.5.5**(f.5)**'s
+> planar parallel-offset grid, seeded through its
+> [arc/patch seed-input resolution](#arc-patch-seed-inputs). The odd-`segments`
+> cases fail step 1's parity clause and fall through to step 4's general grid,
+> which is the one §8.9.5.3 describes. Two consequences:
+>
+> - **The rim conclusions are unaffected.** The ring and its chains are built
+>   before any interior dispatch and (f.5) consumes them as given, so every
+>   sample quoted above holds under either grid — which is why the law itself is
+>   parity-general even though the fill under it is not.
+> - **"The resample is the identity at even `segments`" is only half of why the
+>   even arms never showed this divergence.** The other half is that the even
+>   arms were building a *different interior* altogether. An implementor working
+>   from this subsection alone, who builds a fullness-seeded interior for a
+>   `profile ≥ 0.95`, `segments = 2` cap, gets the rim right and the interior
+>   wrong — and the rim is all this subsection pins.
+
+All of the above is pinned by
+`outer_miter_arc_square_sentinel_walks_the_cell_corner_path` and
+`outer_miter_arc_samples_track_the_user_profile_exponent`
+(`bevel_miter_arc_profile.rs`).
 
 ###### 8.9.5.2 Flanking cross-section chains at general `segments`
 
@@ -27958,8 +28486,12 @@ repositioned arc ends `B_1`, `B_3`. Around that ring **exactly one** ring edge
 every other ring edge crosses a beveled edge and its chain is that edge's
 cross-section (§8.9.5.2). The two chain kinds are **interchangeable** `chain_of`
 inputs — each is `segments + 1` samples whose ends are the two ring boundverts — so
-this heterogeneous ring feeds the **general valence-`(s + 1)` adjacency grid of
-§8.5.5.5 with no miter-specific step**: the centre-fullness seed (§8.5.5.5(b)) and
+this heterogeneous ring feeds §8.5.5.5's ordinary [(f.1) dispatch](#adj-dispatch)
+**with no miter-specific step** — which, outside the square sentinel's even-`segments`
+band, means the **general valence-`(s + 1)` adjacency grid** ((f.1) step 4; at
+`r == EXP_SQUARE` with even `segments` the same ring takes step 1's (f.5) planar
+grid instead, §8.9.5.1's [square-sentinel law](#arc-square-sentinel)). On that
+general branch the centre-fullness seed (§8.5.5.5(b)) and
 the subdivision-relaxation interior (§8.5.5.5(c)) run over the `(s + 1)`-gon ring
 exactly as for any general junction, and the parity of `segments` decides the centre
 by **§8.5.5.5(e)**, not by any outer-miter rule:
@@ -27980,7 +28512,8 @@ control points of each ring edge — the sector's single **raw** profile point a
 coarse `segments = 2` resolution (§8.5.5.5(a), and the "the centre stencil consumes
 the *raw coarse* profile mids" paragraph of §8.5.5.5). Each ring edge supplies its *own*
 profile's raw mid: the reflex **arc** ring edge (`B_1 → B_3`) contributes the raw
-45° arc profile point (§8.9.5.1 at its coarse `k = 1`), and each **flank** ring edge
+**diagonal** arc profile point — `(m, m)` with `m = √profile`, hence the 45° point
+only at the default round profile (§8.9.5) — (§8.9.5.1 at its coarse `k = 1`), and each **flank** ring edge
 contributes the cross-section profile point (§8.9.5.2 / §8.6 at coarse `k = 1`).
 These are the *pre-resample* mids. The §8.2.2.1.1 chord-fraction resample touches
 only the **emitted** boundary chains and runs strictly *after* the centre is fixed
@@ -27993,7 +28526,9 @@ free choice (§8.5.5.7).
 > **The mirror-image error is the one that bites hardest here.** The resample is
 > emitted-boundary-only, but it is emitted-boundary-**universal**: it applies to the
 > reflex arc chain exactly as it does to the flank cross-sections (§8.9.5.2). So the
-> arc's raw 45° bulge is *both* the coarse `(i, 0, 1)` control point that feeds this
+> arc's raw diagonal sample (the 45° bulge at the default round profile; §8.9.5's
+> [exponent-scope blockquote](#arc-exponent-scope)) is *both* the coarse
+> `(i, 0, 1)` control point that feeds this
 > centre stencil *and* the value that must **not** be emitted as the rim vertex —
 > the emitted bulge is its chord-fraction resample. On an absorbed-leg (asymmetric)
 > fan the two differ by ≈803 quanta (§8.9.5.1), so an implementation that reuses the
@@ -28041,15 +28576,14 @@ this cycle's confusion is one vertex away from another in it:
 ```text
   outer-miter cap: s = 3 sectors  →  ring valence s + 1 = 4      (segments = 2, even)
 
-        B_1 ○──────────● m_arc ──────────○ B_3    ring edge  B_1→B_3 : the reflex ARC chain
-            │          ·                 │        (m_arc EMITTED = §8.2.2.1.1
-            │   quad   ·      quad       │         resample of the RAW 45° bulge;
-            │          ·                 │         the RAW bulge is what the centre
-   m_A3     ●· · · · · ◆ · · · · · · · · ●   m_A1  stencil eats — never the emitted one)
-            │        APEX                │
-            │   quad   ·      quad       │         ○  boundvert  (4: B_1, B_3, M_12, M_23)
-            │          ·                 │         ●  rim mid    (4: DEGREE 3 — boundary)
-       M_23 ○──────────● m_A2 ───────────○ M_12    ◆  APEX       (1: DEGREE 4 = s + 1 — interior)
+        B_1 ○──────────────● m_arc ───────○ B_3    ring edge  B_1→B_3 : the reflex ARC chain
+            │              ·              │        (m_arc EMITTED = §8.2.2.1.1 resample of the
+            │     quad     ·     quad     │         RAW DIAGONAL sample — the 45° bulge only
+   m_A3     ●· · · · · · · ◆ · · · · · · ·●   m_A1  at profile = 0.5, §8.9.5; the centre stencil
+            │            APEX             │         eats the RAW one, never the emitted one)
+            │     quad     ·     quad     │        ○  boundvert  (4: B_1, B_3, M_12, M_23)
+            │              ·              │        ●  rim mid    (4: DEGREE 3 — boundary)
+       M_23 ○──────────────● m_A2 ────────○ M_12   ◆  APEX       (1: DEGREE 4 = s + 1 — interior)
 
    ring edges:  B_1→B_3  reflex ARC        (mid m_arc)
                 B_3→M_12  A–R1 cross-section (mid m_A1)     ── the three flank chains,
@@ -28241,8 +28775,11 @@ readings are in §8.9.3.2(g).
   neighbour planes; inner: `spread`). The base meet-point is still the §7.6.2
   pairwise offset-line crossing.
 - **[V-*] fill (§8.5 / §8.3).** The miter reshapes the fill **only at the
-  affected sector**, by handing the grid extra ring entries and a circular miter
-  profile (§8.9.5). The rest of the patch is untouched.
+  affected sector**, by handing the grid extra ring entries and a miter profile
+  at the run's own `profile` exponent (§8.9.5's
+  [exponent-scope blockquote](#arc-exponent-scope) — circular only at the
+  default `profile = 0.5`, and on the cell's two *sides* at the square
+  sentinel). The rest of the patch is untouched.
 - **[L] `loop_slide` (§8.8).** A slide moves a *boundvert* during placement; a
   miter reshapes boundverts *after* placement. Where both apply to the same
   sector, the slide runs first and the miter adjusts its output — but neither
@@ -28273,17 +28810,26 @@ What this section pins to implementable depth: the reflex/non-reflex
 classification (§8.9.1), the outer miter boundvert additions and neighbour-plane
 repositioning (§8.9.2), the inner miter arc-start construction and `spread`
 placement (§8.9.3 / §8.9.4), the `segments = 1` patch-face case for both miters
-(§8.9.3.2), the circular miter profile and its consumption by
+(§8.9.3.2), the miter profile (at the run's own `profile` exponent) and its
+consumption by
 the adjacency grid (§8.9.5), and the per-sector count deltas (§8.9.6). Both miters
 route to the **same** fill, because either one raises the boundvert count above
 three and so falls off the closed-form tri-corner snap (§8.5.2): the **inner** miter
 turns each non-reflex, **non-straight** sector into a two-boundvert arc (a
 three-edge cube corner, all of whose sectors qualify, becomes a six-boundvert
 ring), and the **outer** miter adds `+1`/`+2` boundverts at
-the reflex sector — in both cases the junction is filled by the **general
-non-symmetric / general-valence adjacency grid of §8.5.5.5** (centre-fullness seed +
-subdivision-relaxation stencil), *not* the forced tri-corner fill (§8.9.5 works the
-inner-miter apex through it). So both miters are implementable against documented
+the reflex sector — in both cases the junction leaves the forced tri-corner fill
+and re-enters §8.5.5.5's ordinary dispatch on its enlarged ring. **What that
+dispatch then selects is not one grid.** In the common case it is the **general
+non-symmetric / general-valence adjacency grid of §8.5.5.5** ((f.1) step 4:
+centre-fullness seed + subdivision-relaxation stencil; §8.9.5 works the
+inner-miter apex through it). But the enlarged ring is fed to the *whole*
+[(f.1) dispatch](#adj-dispatch), so a `profile ≥ 0.95` run at **even** `segments`
+takes step 1 instead and is filled by **(f.5)**'s planar parallel-offset grid —
+see §8.9.5.1's [square-sentinel law](#arc-square-sentinel), where the
+even-`segments` traces are worked. What the two miters have in common is the ring
+enlargement and the loss of the tri-corner shortcut, not the interior kernel. So
+both miters are implementable against documented
 fills; the remaining gap is the loopmesh implementation of that general grid and of
 the profile-grid variants (§8.5.5.5(f); the square grid's arc- and patch-sector
 centreline seeds are now pinned in §8.5.5.5(f.5)'s
