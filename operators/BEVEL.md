@@ -10634,8 +10634,12 @@ nor right-angled. Two consequences, split by segment count:
   flat patch. Which **sub-path** fills that cap is decided by the **tri-corner
   gate of §8.5.1** — and that gate is **reflex-agnostic**. A reflex sector does
   **not** by itself force the general grid: what routes a 3-boundvert junction is
-  the §8.5.1 dihedral band (no edge folded past `3·π/4`, exactly `edgecount − 3`
-  edges near-flat, the signed dihedrals summing within `π/4` of `3·π/2`, equal
+  the §8.5.1 dihedral band (no edge folded past `3·π/4`, exactly
+  `(face-bearing edge count) − 3` edges near-flat, the signed dihedrals' sum `Σ`
+  satisfying `| |Σ| − 3·π/2 | ≤ tol` — §8.5.1's
+  [total-angle box](#tri-corner-total-angle) — with `tol = π/4`, tightening to
+  `π/16` only at the outward square, per §8.5.1's
+  [tolerance box](#tri-corner-tolerance); and equal
   offsets on the beveled edges), which never inspects ring convexity. Two
   outcomes, and getting the split wrong is a position-only parity bug (the cap
   **topology is identical either way** — three boundverts, three spoke rim
@@ -10665,8 +10669,10 @@ nor right-angled. Two consequences, split by segment count:
 
     - **Reflex junction that *fails* the §8.5.1 gate → the general grid of
       §8.5.5.5.** A wider or harder-folded reflex — one whose fold reaches the
-      `≥ 3·π/4` crease bailout, or whose signed dihedral sum leaves the `±π/4`
-      window — drops through to the fullness-seeded, subdivide-once-then-resample
+      `≥ 3·π/4` crease bailout, or whose signed dihedral sum has a **magnitude**
+      outside the `3·π/2 ± tol` window
+      ([total-angle box](#tri-corner-total-angle)) — drops through to the
+      fullness-seeded, subdivide-once-then-resample
       general cap (§8.5.5.5(a), the `s`-quad pinwheel; centre carried through the
       mandatory single subdivision round of §8.5.5.5(c)/(d) to the once-subdivided
       Sabin centre of §8.5.5.7). Nothing about the reflex sector suppresses a
@@ -13210,8 +13216,11 @@ default. Then:
    [V-ADJ] fill owns the cap:
    - **Tri-corner closed-form cap** (the §8.5.1 trigger: `s = 3`, equal offsets, a
      3-boundvert corner that **clears the §8.5.1 dihedral band** — no fold past
-     `3·π/4`, exactly `edgecount − 3` near-flat edges, signed dihedrals summing
-     within `π/4` of `3·π/2` — **not** merely a right-angled corner, since an
+     `3·π/4`, exactly `edgecount − 3` near-flat edges, the signed dihedrals' sum
+     `Σ` giving `| |Σ| − 3·π/2 | ≤ tol` (the *magnitude* of the signed sum —
+     §8.5.1's [total-angle box](#tri-corner-total-angle); `tol = π/4`, `π/16` only
+     at the outward square — [tolerance box](#tri-corner-tolerance)) — **not** merely a
+     right-angled corner, since an
      oblique or reflex ring that clears that band takes this path too (§7.6.6);
      `affect == EDGES`, default superellipse). The fill
      finishes with the **superellipsoid snap** of §8.5.5.3, and that snap covers
@@ -13228,7 +13237,11 @@ default. Then:
    - **General cap** (§8.5.5.5 — any other valence, unequal offsets, a 3-boundvert
      corner whose oblique frame or reflex ring **fails** the §8.5.1 dihedral band
      (a fold past `3·π/4`, the wrong near-flat count, or a signed-dihedral sum
-     outside the `±π/4` window), and every outer-miter cap). Obliqueness or a
+     whose **magnitude** is outside the `3·π/2 ± tol` window — `tol = π/4`, `π/16`
+     only at the outward square;
+     [total-angle](#tri-corner-total-angle) and [tolerance](#tri-corner-tolerance)
+     boxes), and every outer-miter cap).
+     Obliqueness or a
      reflex sector is **not** by itself a general-cap condition — a band-passing
      oblique/reflex corner takes the tri-corner path above (§7.6.6). On the general
      cap there is **no** superellipsoid, hence **no snap**: the emitted sample is
@@ -16943,26 +16956,430 @@ also meet — see the note after this list), are:
   [reachability box](#even-n-weld-reachability) works a closed partially-beveled
   witness that clears it;
 - the corner sits in an **admissible dihedral band**, measured **per edge over
-  *all* the vertex's edges** (beveled and unbeveled alike, so the absorbed leg's
-  own fold is one of the measured edges):
+  *all* the vertex's face-bearing edges** (beveled and unbeveled alike, so the
+  absorbed leg's own fold is one of the measured edges). "Face-bearing" is the
+  exact membership rule, and it is also what `edgecount` below counts: under an
+  edge bevel, every edge at `v` carrying **at least one face** is scanned, while a
+  **wire** edge (no faces at all) is dropped from the scan *and* from `edgecount`,
+  so it can neither occupy a near-flat slot nor move the target:
     - classify each edge by the magnitude of its **signed face dihedral** — the
       deviation-from-flat angle between its two incident faces (`0` when the two
       faces are coplanar). An edge is *in-plane* when that magnitude is `≤ π/4`
       and *too-folded* when it is `≥ 3·π/4`;
+    - an edge that has **no dihedral to measure** — a boundary edge with one
+      face, or a non-manifold edge with three or more — is **not** an
+      "unmeasurable" case that defers to some other test. It reads as a fold of
+      **exactly `0`**: in-plane, contributing nothing to the sum. See the
+      [no-dihedral box](#tri-corner-no-dihedral) below — this is the case §8.5.1
+      previously left unstated;
     - **no** edge may be too-folded (`≥ 3·π/4`): one hard crease at the vertex
       disqualifies the whole corner;
     - **exactly `edgecount − 3`** edges may be in-plane (`≤ π/4`). For a bare
       3-edge corner that is zero; for a 3-beveled-plus-one-absorbed-leg corner it
       is exactly **one** near-flat edge;
-    - the **signed dihedrals sum to within `π/4` of `3·(π/2)`**
-      (`|Σ − 3·π/2| ≤ π/4`, with the convex-positive sign convention the disk
-      walk uses, §7.6.2; the window tightens to `π/16` for the square profile).
+    - the folds' **signed** sum `Σ` must satisfy `| |Σ| − 3·π/2 | ≤ tol` — the
+      target is matched against the **magnitude of the signed sum**, *not* against
+      a convex-positive signed sum, and *not* against a sum of magnitudes. `tol`
+      is `π/4` at every exponent **except the outward square**, where it tightens
+      to `π/16`; the *inward* square (`EXP_SQUARE_IN`) keeps `π/4`. Both halves of
+      that clause are load-bearing and are unpacked in the boxes below
+      ([total-angle convention](#tri-corner-total-angle),
+      [tolerance clause](#tri-corner-tolerance)).
 - `affect == EDGES` (the tri-corner snap is an edge-bevel construction) and the
   profile is the default superellipse family (not a custom curve).
 
 When these hold, the fill is built in a **canonical unit frame** and mapped into
 the actual corner, which is exactly why it is forced: the connectivity is fixed
 by the construction, independent of the corner's precise geometry.
+
+Four boxes follow, and together they are the normative reading of the band:
+[total-angle convention](#tri-corner-total-angle) (why `|Σ|`, and why the sum
+inside it is still signed), [mis-wound junction](#tri-corner-miswound) (how a
+locally dissenting face can move the sum where a global inversion cannot, and
+what that reading does and does not determine — with its
+[walk-direction sub-box](#tri-corner-walk-direction) on the one datum the whole
+mis-wound reading hangs off),
+[no-dihedral](#tri-corner-no-dihedral) (what a boundary or non-manifold edge
+contributes), and [tolerance clause](#tri-corner-tolerance) (which of the two
+square exponents tightens the window). Nothing else stands between a 3-boundvert
+junction and the tri-corner fill: there is **no** position-only geometry test that
+could admit a corner the band's clauses decline, and none that supplements them
+when a fold happens to be missing. Read that as a statement about **admission
+paths**, not about the verdict's arity — the predicate these clauses feed is
+*three-valued* (**fires** / **doesn't apply** / **refused**), the two negative
+answers route differently, and a "doesn't apply" corner still reaches the
+tri-corner family through §8.5.5.5(f.1) step 4's shortcut. Read
+[(f.1)'s three-valued predicate](#adj-dispatch) before collapsing any of this into
+a boolean.
+
+<a id="tri-corner-total-angle"></a>
+
+**The total-angle convention: match `|Σ|`, not `Σ`.** The band accumulates a
+**signed** fold per edge and then takes the **magnitude of the accumulated sum**
+before comparing it with `3·π/2`. Two decisions are packed into that sentence, and
+they do different jobs:
+
+```text
+    sigma    =  SUM over face-bearing edges of  signed_fold(e)   // SIGNED accumulation
+    admitted <=>  abs( abs(sigma) - 3*pi/2 )  <=  tol
+                       ^^^^^^^^^^
+                       the magnitude, taken BEFORE the comparison
+
+    the signed accumulation      : keeps each edge's sense RELATIVE to its neighbours
+    the magnitude before compare : discards the shell's GLOBAL orientation
+```
+
+Drop the **magnitude** and you mis-refuse every inward-wound shell. Replace the
+**signed accumulation** with a sum of magnitudes and you throw the test's entire
+content away. Neither simplification is available. (The expression's outermost
+`abs` is neither of the two: it is only the tolerance comparison written as a
+two-sided bound, and every other window in this document is written the same way.)
+
+*Why the magnitude — and why there is no inversion-invariant alternative.*
+Each per-edge sign is a **convexity determination**, made from the two incident
+faces' own winding-derived normals together with the direction one of those faces
+walks the edge: positive when the pair creases convexly *with respect to that
+winding*, negative when it creases concavely (§7.6.2 is where the walk-oriented
+per-face sense is defined). That sign is therefore a property of the shell's
+**orientation**, not of its shape. Reverse the winding of *every* face — turn a
+solid inside out, or simply author the same surface with the opposite handedness —
+and every term negates in lockstep, carrying `Σ = +3·π/2` to `Σ = −3·π/2`. The two
+shells present **identical local data** at the corner, and want identical fills: a
+solid's convex corner and that same corner seen from inside are the same
+measurement. Taking the magnitude before the comparison is precisely what makes
+the band blind to that global choice.
+
+It is worth being blunt about the alternative a reimplementor will reach for.
+There is **no** intrinsically inversion-invariant per-edge ordering in this
+construction — no canonical "outward" side to re-base each fold against — that
+would let an implementation carry a live convex-positive sign and skip the
+magnitude. The per-edge sign genuinely flips under inversion, and the magnitude is
+genuinely taken at the end. Correspondingly, the sum's **overall** sign is
+unobservable: no downstream construction may branch on it.
+
+*Why the accumulation is still signed.* What the magnitude discards is only that
+overall sign. Each edge's sense **relative to its neighbours** survives untouched,
+and that relative reading is the whole content of the clause:
+
+- a **mixed** corner — one concave leg among convex ones, e.g. the inner corner of
+  a square notch — sums to `±π/2`, so `|Σ| = π/2`: a full `π` off target and
+  outside any window. It is **refused**, which is correct, because the cube-corner
+  map has no meaning there. A sum of *magnitudes* would have read `3·π/2` and
+  wrongly admitted it. (This is the case §8.5.1's earlier worked note gestured at,
+  stated the right way round: the signed sum is needed to produce a correct
+  **refusal**, not to avoid a spurious fail.);
+- a **uniformly concave** trihedron — every leg creasing the same way, just the
+  opposite way from a convex corner — sums to `∓3·π/2`, so `|Σ| = 3·π/2`, and is
+  **admitted**. That is the inversion argument above read locally: such a corner
+  *is* a convex corner viewed from the other side;
+- the band's **hard** clauses police the rest — but *how much* they police
+  depends on the edge count, and the difference is worth being exact about,
+  because the obvious tidy claim is false past three edges.
+    - **At a bare 3-edge corner (`edgecount == 3`) the sign structure is
+      pinned — but the margin is exactly zero, so state the bound precisely.** A
+      fold reaching `3·π/4` refuses the whole corner before the sum is ever
+      formed (the clause is a refusal, not an exclusion from the accumulation),
+      and **zero** edges may be near-flat, so all three folds have magnitude
+      strictly inside the **open** interval `(π/4, 3·π/4)`. Now suppose the signs
+      are mixed. Only one case needs bounding: `|Σ|` is invariant under negating
+      *every* term, so the two-negative configuration is the exact mirror of the
+      one-negative configuration and the two share a supremum. With one negative
+      term, `|Σ| = |θ₁ + θ₂ − θ₃|`, whose supremum over the open box is
+      `3·π/4 + 3·π/4 − π/4 = 5·π/4`.
+
+      **That supremum *is* the floor — it does not sit below it.** The widest
+      window's floor is `3·π/2 − π/4`, which is also `5·π/4`. The two numbers are
+      equal, and the argument survives on **non-attainment alone**: both brackets
+      are **open**, so no admissible fold reaches `3·π/4` and none drops to
+      `π/4`, and every mixed-sign three-edge corner therefore lands *strictly*
+      below `5·π/4`. Say this out loud rather than burying it, because it is what
+      the claim rests on — **both bracket tests must be closed in the direction
+      stated** (in-plane at `|fold| ≤ π/4`, too-folded at `|fold| ≥ 3·π/4`), at an
+      exact float boundary. Spell either comparison strictly and the endpoint
+      becomes admissible, the supremum is attained, and a mixed-sign three-edge
+      corner sitting exactly on `5·π/4` is **admitted** — deviation exactly `π/4`,
+      inside a `≤ π/4` window. The conclusion (at three edges `|Σ|` can only enter
+      the window with all three folds creasing the same way, and the magnitude is
+      doing nothing but discarding the shell's global orientation) is correct, and
+      it is correct by a hair.
+    - **With near-flat passengers (`edgecount ≥ 4`) it is not pinned.** Each
+      passenger carries up to `±π/4` of its own, which is exactly enough slack to
+      pay for a dissenting live fold. A four-edge corner with folds
+      `+134°, +134°, −46°` and a near-flat `+45°` has exactly one in-plane edge
+      (`= edgecount − 3` ✓), no fold at `135°` or beyond ✓, and `Σ = 267°`, so
+      `| |Σ| − 270° | = 3° ≤ 45°`: the band **admits** it, with one live fold
+      creasing against the other two. Nor is it a paper shape — the vertex's link
+      is a spherical quadrilateral with interior angles `46/46/226/135` summing
+      `453° > 360°`, so such a corner is realizable. Five edges give more room
+      still (`+120, +120, −90, +45, +45 → 240°`).
+
+  Two consequences for an implementor. **Do not** promote the three-edge argument
+  into an "all live folds crease the same way" shortcut or debug assertion: it
+  would refuse exactly the absorbed-leg corners this gate exists to admit. And do
+  not look for a further clause that rules the mixed-sign four-edge corner out —
+  there isn't one; the reference admits it, and the clauses above are the whole
+  test. What justifies taking the magnitude is the **inversion argument** above,
+  which is exact and independent of edge count. The hard clauses are a bound on
+  each term, not a guarantee of sign agreement, and past three edges they
+  demonstrably do not deliver one.
+
+<a id="tri-corner-miswound"></a>
+
+*The mis-wound junction — global inversion is always benign, local dissent need
+not be.* If
+**one** face at the junction is wound against its neighbours, its normal points
+the opposite way from the one a consistently-wound shell would give it, so the
+**two folds it flanks** are measured against a flipped normal. Two consequences,
+and the second is where all the care is needed:
+
+1. their **magnitudes** become the supplements `π − θ` of the true folds, not `θ`
+   — and this half is **unconditional**, because the magnitude is symmetric in
+   the two flanking planes;
+2. their **signs** *may* read opposite to their contiguously-wound neighbours —
+   *may*, not *do*. The sign is **not** symmetric in the two planes: it is fixed
+   by a walk direction taken from exactly **one** of them, and *which* one is a
+   datum the magnitude never consults. The
+   [walk-direction box](#tri-corner-walk-direction) below is entirely about that
+   datum, and it is the reason the mis-wound reading is weaker than it looks.
+
+**Clause (1) fires no hard clause on any corner the band could otherwise admit
+whose two flanked folds are both live** — automatic at `edgecount == 3`, and the
+generic but not universal case beyond; where the dissenting face flanks a
+near-flat passenger, clause (1) refuses on its own (see the second bullet of
+*Summing the two flanked folds* below). On the flanked-live corners that, not the
+right angle, is the general case. The two hard
+brackets are **symmetric about `π/2`** (in-plane at `≤ π/4`, too-folded at
+`≥ 3·π/4`), so supplementation maps the live middle bracket *onto itself*: if
+`θ ∈ (π/4, 3·π/4)` then `π − θ ∈ (π/4, 3·π/4)` too. Every **live** fold a
+band-passing corner carries keeps its bracket under mis-winding; the right angle
+(`π − π/2 = π/2`) is not a special case, it is merely the fixed point of the
+reflection. The absorbed-leg fixture of §7.6.6 shows it in numbers: its live folds
+`83.8°/66.5°/68.6°` supplement to `96.2°/113.5°/111.4°`, and not one of them trips
+a bracket. Supplementation can only trip a hard clause on a fold that was
+*already* near-flat or *already* too-folded — that is, on a passenger, or on a
+corner the band would refuse regardless.
+
+So **(2) is the only *possible* discriminator** on any corner the band could
+otherwise admit **whose two flanked folds are both live** — everything therefore
+turns on how (2) is actually read.
+"Possible" is doing work: there are mis-wound corners on which (2) fires on both
+flanked folds and the two effects cancel, leaving the sum untouched. The two
+subsections after the box next work out exactly when.
+
+<a id="tri-corner-walk-direction"></a>
+
+> **Which face supplies the walk direction — and why the answer is a
+> construction-order artifact.** A fold's *magnitude* is the angle between the two
+> flanking faces' winding-derived normals, which is symmetric: swap the two faces
+> and nothing changes. Its **sign** is not symmetric. It is the sign of the
+> **cross product of the two normals, taken in a fixed order, dotted against the
+> direction one face walks the shared edge** (§7.6.2's walk-oriented per-face
+> sense) — and both the cross-product order and the walk direction are taken from
+> **one** of the two faces: the edge's **radial entry**, i.e. the face of the loop
+> that edge's radial-**entry** pointer names — never its head, in the sense
+> [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5 reserves that
+> word.
+>
+> That is a *storage* property, not a geometric one. On a pristine, append-only
+> radial cycle the entry is the **last-attached** face (same §6.5), so on a
+> mesh built face-by-face it is decided by build order, and on a mesh that has
+> been through prior surgery it is decided by that surgery's append/re-seat
+> history. Nothing about the corner's shape selects it.
+>
+> **The saving lemma: the choice is provably inert on a contiguously-wound
+> edge.** Let the two flanking faces be `A` and `B`, with winding-derived unit
+> normals `n_A`, `n_B`, and let `walk_A`, `walk_B` be the directions each walks
+> the shared edge. Reading with `A` as entry gives `sign( dot(walk_A, n_A × n_B) )`;
+> reading with `B` as entry gives `sign( dot(walk_B, n_B × n_A) )`, i.e.
+> `sign( −dot(walk_B, n_A × n_B) )`. Contiguous winding is exactly the statement
+> `walk_B = −walk_A`, and the two negations cancel: **the two readings agree.**
+> Mis-winding is exactly `walk_B = +walk_A`, and then only the cross product
+> negates: **the two readings disagree.** So
+>
+> ```text
+>     entry choice matters  <=>  the edge is mis-wound
+> ```
+>
+> and nothing weaker. On a consistently-wound mesh the band is **well-defined**:
+> every edge reads the same sign whichever face happens to be its entry, the
+> whole construction-order question never arises, and this box may be ignored. At
+> a **mis-wound** edge the sign genuinely is order-dependent, and there is no
+> further rule in the construction that pins it down.
+
+**The per-fold arithmetic — a constant `π`, not `2·(π − θ)`.** Write the
+contiguously-wound reading of a fold as `s·θ` (`s = ±1`, `θ = |fold|`). Mis-wind
+one of its two faces and, by the box above, the fold reads
+
+```text
+    entry = the DISSENTING face   ->   s*(pi - theta)      shift  =  s*(pi - 2*theta)
+    entry = the CLEAN face        ->  -s*(pi - theta)      shift  = -s*pi
+```
+
+Both share the supplemented magnitude of clause (1); they differ only in sign.
+Two things to take from the right-hand column, and the second is the one the
+obvious guess gets wrong:
+
+- when the dissenting face **is** the entry the shift is `s·(π − 2·θ)`, which is
+  **zero at `θ = π/2`** — on a right-angled corner mis-winding is then completely
+  invisible to the sum;
+- when the **clean** face is the entry the shift is `−s·π`: a **constant, one
+  half-turn per flanked fold, independent of `θ`**. It is *not* `2·(π − θ)`. That
+  expression measures from a baseline — "the supplemented magnitude, added
+  positively" — that never occurs in either row, and it coincides with the truth
+  only at `θ = π/2`, exactly the one figure the cube corner works. Use it at a
+  non-right-angled corner and you get the wrong verdict: a four-edge corner with
+  folds `+46/+46/+133/+45` (one in-plane ✓, none `≥ 135°` ✓, `Σ = 270°`, admitted
+  clean) mis-wound on the face flanking the two `46°` folds reads `|Σ| = 90°` —
+  **refused** — under the constant-`π` rule, but `|Σ| = 266°` — *admitted,
+  deviation 4°* — under `2·(π − θ)`. (The refusal there really is the total-angle
+  clause and not a bracket: the two flanked folds supplement to `∓134°`, still
+  inside the live bracket, and the in-plane count is unchanged at `1`.)
+
+**Summing the two flanked folds.** A dissenting face flanks exactly two edges at
+the junction, so the shift in `Σ` is the sum of two of the rows above, and the
+result depends on both entries *and* on the two clean folds' own signs:
+
+- **both entries clean, both clean folds the same sign `s`** — the shifts add to
+  a **full turn**: `Σ_miswound = Σ_clean − 2·s·π`. This case **refuses any corner
+  the clean band would admit, at every edge count**. Admission means
+  `|Σ_clean| ∈ [5·π/4, 7·π/4]`. If `s` opposes `Σ_clean`'s own sign the turn adds,
+  giving `|Σ| ∈ [13·π/4, 15·π/4]` (deviation `≥ 7·π/4`); if it agrees, the turn
+  subtracts, giving `|Σ| ∈ [π/4, 3·π/4]` (deviation `≥ 3·π/4`). Both are outside
+  the widest window, so the branch does not need distinguishing in practice;
+- **both entries clean, clean folds of opposite sign** — the two `π` shifts
+  **cancel** and `Σ` is *unchanged*. Mis-winding is then invisible to the sum,
+  and the corner is refused only if clause (1)'s supplementation happens to trip
+  a hard bracket. It often does — a **near-flat passenger** flanked by the
+  dissenting face supplements straight into the too-folded bracket and refuses
+  the corner outright — but it need not. Take the
+  [total-angle box](#tri-corner-total-angle)'s own mixed-sign four-edge corner,
+  `+134/+134/−46/+45` with `Σ = 267°`, and mis-wind the face flanking the `+134`
+  and the `−46`: those two become `−46` and `+134`, the other two are untouched,
+  every bracket is still satisfied, the in-plane count is still `1`, `Σ` is still
+  `267°`, and the corner is still **admitted**. Mis-winding left no trace;
+- **either entry is the dissenting face** — that fold's shift becomes
+  `s·(π − 2·θ)` instead, and at a right-angled fold it contributes nothing at all.
+
+The upshot: **"a mis-wound junction is refused" is not a theorem.** It is the
+first bullet's case, which is the case the fixture below happens to present. Say
+that, and not more.
+
+**What the pinned fixture measures.** On the mis-wound cube
+(`Fixture::cube_one_face_inverted`, the four corners incident to the reversed
+face) every fold is a right angle and every clean fold is `+π/2`. The reversed
+face is the mesh's **first** face, so at each of its edges a later-attached
+neighbour has displaced it from the radial entry: at all four straddling corners
+both flanked edges have the **clean** face as entry. Both flanked folds therefore
+take the constant `−π` shift, `Σ` moves by `−2·π` from the clean `3·π/2` to
+`−π/2`, and `|Σ| = π/2` — a whole `π` off target, `3·π/4` outside even the widest
+window. The corner is **refused**, and drops through to the general grid of
+§8.5.5.5 by (f.1)'s refusal route. That refusal is genuinely the **band's** — the
+in-plane count is `0 = edgecount − 3` and no fold reaches `3·π/4`, so the total-angle
+clause is the only one that fires — and it is what
+`bevel_edge_adj_square_in_weld_miswound_straddling_corners_decline_to_general_grid`
+observes at every station on both backends.
+
+**What that fixture does *not* establish.** It does not establish that a mis-wound
+junction is refused *as such*. Re-attach the same reversed face **last** instead of
+first and it becomes the radial entry at all four of its own edges; no fold flips
+sign, `Σ` reads `3·π/2` again, and the band **admits** — at `EXP_SQUARE_IN` that is
+the difference between the (f.4a) weld and the (f.4b) general grid, a whole-mesh
+count difference, not a placement one. Nothing in this document pins that variant,
+and an implementation should not be built to depend on either outcome.
+
+**Two readings of signal (2), and how to tell them apart.** An implementation whose
+per-face normal is canonicalised to the corner *ring's* wedge and left there —
+every sector's plane turned to face the same way around the ring — discards signal
+(2) altogether and **silently admits the mis-wound cube corner**, which is a
+genuine bug and the trap this box exists to close. But a ring-relative reading that
+canonicalises to the wedge and then **negates the plane of any sector whose own
+loop cycle dissents from the ring's direction of travel** does *not* discard it:
+that reading reproduces the "entry = the clean face" row above at **every**
+mis-wound edge, deterministically and independently of attachment order — on
+corners where the face's plane agrees with its wedge side; see §7.6.2's
+non-planar-reflex note for the exception. It is one
+determinate choice among the ones the reference's entry-dependent rule can land on
+— the same choice on this fixture, on every consistently-wound mesh (where the
+lemma makes all choices agree), and on any mis-wound edge whose entry is the clean
+face. The experiment that would separate the two is exactly the re-attachment
+variant of the previous paragraph; it is unpinned here.
+
+> **Nothing downstream may depend on the sign.** Read it to reach the verdict and
+> stop there. It is a property of the shell's inconsistency and of the mesh's
+> attachment history rather than of its shape, and the band's own magnitude step
+> has already declared the sum's overall sign unobservable
+> ([total-angle box](#tri-corner-total-angle)). Never let a later construction
+> branch on it, and never treat a mis-wound junction as a source of orientation.
+>
+> **Do not read this as §7.8.1(b).** That clause is a per-sector **loop-adjacency
+> ballot over the stored spoke order**, used to decide which flank collapses; it
+> is a different test on a different input, and the two agree only in keying off
+> the same underlying fact (a face whose loop cycle dissents from its
+> neighbours'). The half of the connection that does hold is **§7.6.2's
+> walk-oriented per-face sense**, which is where this box's normals come from. The
+> disclaimer is about the *reference's* rule only: a §7.8.1(b)-shaped **substitute**
+> can nonetheless reproduce one branch of the entry rule — see the two-readings
+> paragraph above.
+
+<a id="tri-corner-no-dihedral"></a>
+
+**A fold that does not exist reads as `0`, not as "unknown".** The band has **no**
+"unmeasurable" verdict and **no** position-only geometry test to fall back on: the
+band's clauses above are the whole of it, and nothing supplements them when a fold
+happens to be missing. (Again this is about *admission*: what the clauses then
+answer is (f.1)'s three-valued verdict, not a boolean.) Every face-bearing edge at `v` is
+scanned, and an edge whose fold is undefined — a **boundary** edge (one face) or a
+**non-manifold** edge (three or more) — contributes a fold of exactly `0`. Two
+knock-on effects, both of which decide real corners:
+
+- `0` is `≤ π/4`, so such an edge is counted **in-plane** and competes for the
+  `edgecount − 3` near-flat slots. An open-fan junction that reaches the band with
+  three face-bearing edges therefore carries **two** boundary edges against a
+  required near-flat count of **zero**, and is **refused** — the general grid takes
+  it;
+- `0` is a **neutral** term: it pulls the sum neither way. The load-bearing half of
+  that is "never *toward* `3·π/2`" — a corner carrying missing folds has to find
+  the whole `3·π/2` in its remaining edges, with fewer of them to find it in.
+
+Wire edges are the one exclusion, and they are excluded *completely* (see the
+membership rule above): dropped from the scan and from `edgecount` together, so the
+`edgecount − 3` target moves with them and the arithmetic stays consistent.
+
+<a id="tri-corner-tolerance"></a>
+
+**The tolerance clause keys on the *outward* square exponent only.** `tol` is
+`π/4` by default and tightens to `π/16` **if and only if `r` is the outward-square
+sentinel** (`EXP_SQUARE`, `r → ∞`, the value `profile ≥ 0.95` snaps to — §8.6.2).
+The **inward**-square sentinel `EXP_SQUARE_IN` (`r = 0`, `profile = 0`) is **not**
+"a square exponent" for this clause: it takes the ordinary `π/4` window, exactly
+like every smooth exponent. Only one of the two square sentinels is named here.
+That is the same distinction (f.1) draws for *dispatch*, but it must be re-checked
+rather than inherited, because dispatch names **both** sentinels while the
+tolerance names **one**.
+
+The asymmetry is not an oversight. The tight window exists because the outward
+square's fill is **three flat planes**, which visibly kink at a corner that is only
+approximately orthonormal (§8.5.5.5(f.5)). The inward square's fill is the
+degenerate **weld** of §8.5.5.5(f.4a) — it builds no interior surface at all, so
+there is nothing to kink and no reason to be fussier than the smooth family.
+
+The band is **one predicate with one tolerance rule**, so this reading is what
+every site that asks it gets. There are exactly **two** such sites — (f.1) step 3
+and step 4's shortcut — and three ways to arrive at one of them:
+
+| where the band is asked | exponent it runs at | window it gets |
+|---|---|---|
+| §8.5.5.5(f.1) step 3 — the tri-corner gate | whichever exponent reached step 3 | `π/4`, or `π/16` at `EXP_SQUARE` |
+| ↳ …that same evaluation read at square-in: §8.5.5.5(f.4a)'s edge-mode weld gate | `EXP_SQUARE_IN` | **`π/4`** |
+| §8.5.5.5(f.1) step 4's shortcut back into the family | any exponent except `EXP_SQUARE_IN`, the shortcut's only exclusion — the outward square **is** admitted here | `π/4`, or `π/16` at `EXP_SQUARE` |
+
+The middle row is indented because it is **not** a third evaluation: (f.1) step 3
+*is* where the weld gate runs, the weld being what step 3's `EXP_SQUARE_IN` row
+dispatches to once the band has fired.
+
+So the (f.4a) weld gate runs on the **smooth** `π/4` window. Applying `π/16` there
+— on the reading that `EXP_SQUARE_IN` is "a square exponent" — wrongly refuses
+corners the reference welds.
 
 **The "right-angled octant" is the *canonical* trigger, not the *only* one — a
 reflex sector does not disqualify a corner.** The equal-offset convex cube corner
@@ -16972,8 +17389,9 @@ the gate above is strictly looser than "convex right-angled octant": it admits
 that most often trips an implementation — corners whose boundvert ring carries a
 **reflex (`> 180°`) sector**. Nothing in the gate inspects ring convexity; the
 fold that opens a reflex sector is just one more edge in the per-edge band, and as
-long as that fold is neither too-folded (`≥ 3·π/4`) nor large enough to pull the
-signed sum out of the `±π/4` window, the corner **is** tri-corner-eligible and
+long as that fold is neither too-folded (`≥ 3·π/4`) nor large enough to pull `|Σ|`
+out of the `3·π/2 ± tol` window (`tol = π/4`, `π/16` only at the outward square —
+[tolerance box](#tri-corner-tolerance)), the corner **is** tri-corner-eligible and
 BMesh fills its cap with the cube-corner construction, **not** the general grid of
 §8.5.5.5. Routing such a corner to the general grid instead — on the assumption
 that "only the symmetric cube corner qualifies", or that "any reflex sector forces
@@ -16990,15 +17408,35 @@ unit rim, and one **unbeveled** leg folded down to `z = −0.6` and absorbed int
 `segments = 2`). Its four edges' dihedral **magnitudes** are `≈ 83.8°, 43.8°,
 66.5°, 68.6°` — exactly one (`43.8°`) is `≤ 45°` (in-plane), matching
 `edgecount − 3 = 1`; none reaches `135°`. The sum test the gate applies is over
-the **signed** dihedrals (convex-positive convention), not the magnitudes — and
-here that distinction is inert **because all four signed dihedrals are
-convex-positive**: every fold, the absorbed folded leg included, creases the same
-way, so none flips sign and the signed sum coincides with the magnitude sum. That
-signed sum, `≈ 262.7°`, sits `≈ 7.3°` off `270°`, inside the `±45°` window. (An
-implementor recomputing under the signed convention reproduces this pass; the
-coincidence with the magnitude sum holds only because no leg is signed-negative
-here — a corner with a concave leg would need the signed sum, not the magnitude
-sum, to avoid a spurious fail.) The gate **passes**,
+the **signed** dihedrals, compared as `|Σ|` against the target (the
+[total-angle box](#tri-corner-total-angle)) — and on this corner **both**
+refinements are inert, for two separate reasons that are easy to conflate:
+
+- the **signed accumulation** is inert because all four folds **crease the same
+  way** (the absorbed folded leg included), so no term is negative and the signed
+  sum coincides numerically with the sum of magnitudes;
+- the **magnitude before the comparison** is inert because this shell is wound
+  outward, so `Σ` is already positive and taking `|Σ|` changes nothing.
+
+That sum, `≈ 262.7°`, sits `≈ 7.3°` off `270°`, inside the `±45°` window (this
+corner runs the default circular profile, so `tol = π/4`).
+Two checks an implementor should run on this same corner to confirm they have both
+refinements, since the corner as given exercises neither:
+
+- **re-run it on an inward-wound copy** (reverse every face). Every term negates,
+  `Σ ≈ −262.7°`, and the corner must **still pass** — that is the magnitude
+  step's job, and an implementation comparing a raw signed `Σ` against
+  `+270°` reddens here;
+- **flip any one of the three non-flat folds** so it creases the other way. The
+  signed sum drops to `≈ 95°–130°` (depending which leg you flip: `262.7 − 2·θ`
+  for `θ ∈ {83.8°, 66.5°, 68.6°}`), a **correct refusal** — while a sum of
+  magnitudes is unmoved at `262.7°` and spuriously admits. That the flip refuses
+  *here* is a fact about **these** fold magnitudes, not a general rule: a four-edge
+  corner with harder live folds and a near-flat passenger paying for the dissent
+  can carry a flipped sign and still be admitted, which is the point of the
+  total-angle box's third bullet.
+
+The gate **passes** on the corner as stated,
 so despite the reflex sector this junction is capped by the cube corner of this
 subsection — reproducing the oracle cap (both reflex-flank rim samples at
 `(y, z) = (0.01791, 0.53448)`, differing only in world-`x`; centre at
@@ -17446,7 +17884,10 @@ routes a corner **here** is therefore not obliqueness or a reflex sector per se 
 one of: valence `s ≠ 3` (no three-boundvert octant exists at all), unequal
 boundvert spacing / unequal offsets, or a 3-boundvert corner that **fails the
 §8.5.1 dihedral band** — a fold past `3·π/4`, the wrong near-flat count, or a
-signed-dihedral sum outside the `±π/4` window. A reflex valence-3 ring whose fold
+signed-dihedral sum whose **magnitude** is outside the `3·π/2 ± tol` window
+(`tol = π/4`, tightening to `π/16` only at the outward square —
+[total-angle](#tri-corner-total-angle) and [tolerance](#tri-corner-tolerance)
+boxes). A reflex valence-3 ring whose fold
 *clears* that band is capped by the closed-form tri-corner snap, **not** here
 (§7.6.6; §8.5.5.5(f.1) keeps such a band-passing corner on the tri-corner family).
 This subsection distils the fill that
@@ -18151,9 +18592,16 @@ Four subtleties, all easy to get backwards:
   construction gives up); an **in-plane edge count mismatch** — counting an edge as
   in-plane when its signed face angle is within `π/4` of flat, the count must come to
   exactly `edge count − 3`, so a junction with four edges must have exactly one flat
-  passenger, and a junction whose non-corner edges are *not* flat is refused; or a
-  total-angle deficit (the signed dihedral angles must sum to within `π/4` of `3π/2`
-  — `π/16` at a square exponent). A refusal sends the junction to the general grid —
+  passenger, and a junction whose non-corner edges are *not* flat is refused (an edge
+  with **no** dihedral to measure — boundary or non-manifold — reads as a fold of
+  exactly `0` and so occupies one of these in-plane slots; see §8.5.1's
+  [no-dihedral box](#tri-corner-no-dihedral)); or a total-angle deficit — the signed
+  dihedral angles' sum `Σ`, compared as `| |Σ| − 3·π/2 | ≤ tol` with `tol = π/4`,
+  tightening to `π/16` **only at the outward-square exponent** (§8.5.1's
+  [total-angle](#tri-corner-total-angle) and [tolerance](#tri-corner-tolerance)
+  boxes: the target is matched against the *magnitude* of the signed sum, and
+  `EXP_SQUARE_IN` is **not** "a square exponent" for the tolerance clause).
+  A refusal sends the junction to the general grid —
   and, crucially, is the one answer step 4's internal shortcut also honours.
   *Doesn't apply* means the ring is a valid three-sector octant but the junction
   carries extra unbeveled in-plane edges, so the *edge* count exceeds three. That
@@ -18167,11 +18615,22 @@ Four subtleties, all easy to get backwards:
   curve), and step 1 excludes it too — so a custom profile always lands on the
   general fullness grid, or on the pipe post-pass over it.
 
-Also: the square-profile tri-corner test tightens its own total-angle tolerance (the
-sum of the junction's signed dihedral angles must sit within `π/16` of the `3·π/2`
-an orthonormal corner carries, versus `π/4` for every other exponent). A square
-profile is far less forgiving of a corner that is only *approximately* orthonormal,
-because its grid is three flat planes that would visibly kink.
+Also: the **outward**-square profile tightens the tri-corner test's own total-angle
+tolerance — `|Σ|` must sit within `π/16` of the `3·π/2` an orthonormal corner
+carries, versus `π/4` for every other exponent. An outward-square profile is far
+less forgiving of a corner that is only *approximately* orthonormal, because its
+grid is three flat planes that would visibly kink.
+
+**Read "square exponent" narrowly here.** This tolerance clause names
+`EXP_SQUARE` and **only** `EXP_SQUARE` — the *inward* square `EXP_SQUARE_IN`
+(`r = 0`, `profile = 0`) keeps the ordinary `π/4` window. That is deliberately
+*not* the same reading as the **dispatch** clauses above, which name both square
+sentinels and route them to different fills; do not carry the dispatch's two-way
+square distinction into the tolerance, and do not carry the tolerance's one-way
+reading into the dispatch. The practical consequence is (f.4a)'s weld gate, which
+runs at `EXP_SQUARE_IN` and therefore admits on the **smooth `π/4`** window —
+§8.5.1's [tolerance box](#tri-corner-tolerance) tabulates both evaluation sites
+and all three routes into them.
 
 <a id="exponent-dispatch-key"></a>
 
@@ -18540,7 +18999,8 @@ Two facts those numbers make unavoidable:
   is `0.647` from F2; `n = 13` (circle) is `0.5777` from F3. The law genuinely steps
   down. Do not smooth it.
 
-**(f.4) `square-in` (`profile = 0`) — two different fills, split by affect mode.**
+**(f.4) `square-in` (`profile = 0`) — two different fills, split by the tri-corner
+gate (whose affect check is the clause that makes the split *look* purely modal).**
 At `r = 0` the profile is not a curve at all: the cross-section runs *in* along one
 axis to the corner's interior and back *out* along the other, so the "arc" between
 two boundverts is a pair of straight legs meeting at the sector's inner point. What
@@ -18558,8 +19018,16 @@ vertex bevel:
   topology to the ordinary round general grid, with the square-in profile only shaping
   the boundary ring and pushing the centre inward. This is (f.4b) below.
 
-The dividing line is exactly the tri-corner gate's affect check; nothing about the
-`r = 0` profile itself forces the weld. An implementation that welds in *both* modes
+The dividing line is the **tri-corner gate**, and the affect check is the clause
+that makes the split a *mode* split: vertex mode is refused unconditionally, so it
+reaches (f.4b) every time. It is not, however, the only clause that can send a
+corner there. The gate's other clauses bite in edge mode too — a valence-3
+square-in corner whose §8.5.1 dihedral band is **refused** (a mis-wound junction
+is the worked case) lands on (f.4b) exactly as vertex mode does, and step 4's
+shortcut cannot bounce it back because that shortcut excludes `EXP_SQUARE_IN`.
+(f.4a) states this in full. What is *not* the dividing line at all is the profile:
+nothing about the `r = 0` shape itself forces the weld.
+An implementation that welds in *both* modes
 (or grids in both) diverges on precisely the fixtures that hold a valence-3 square-in
 corner — the whole-mesh counts differ, not just positions.
 
@@ -18568,6 +19036,34 @@ profile's consequence at a tri-corner-eligible corner is that the fill has **no
 interior grid whatsoever** — the sectors' chains meet each other and are welded, and
 the only face the corner contributes (if any) is a single central `s`-gon on odd
 `segments`.
+
+**The gate is the §8.5.1 tri-corner predicate at its `π/4` window** — the *strict*
+verdict (three boundverts **and** exactly three face-bearing edges **and** three
+beveled edges), evaluated with `tol = π/4`. `EXP_SQUARE_IN` is **not** "a square
+exponent" for §8.5.1's tolerance clause, so the weld does **not** inherit the
+`π/16` tightening that the outward square imposes; see §8.5.1's
+[tolerance box](#tri-corner-tolerance) and (f.1)'s narrow-reading note. Everything
+else about the predicate applies unchanged, `|Σ|` convention included
+([total-angle box](#tri-corner-total-angle)) — in particular, whenever the band
+refuses a **mis-wound** junction it refuses it here on exactly the same terms as
+on the smooth route, and the corner falls through to the general fullness grid
+rather than welding. Note the conditional: mis-winding is **not** itself a
+refusal. Whether the two folds the dissenting face flanks pull `Σ` off the target
+depends on which face supplies each of their walk directions, and that is an
+attachment-order property of the mesh, not a property of the corner — see the
+[mis-wound box](#tri-corner-miswound) and its
+[walk-direction sub-box](#tri-corner-walk-direction). What *is* normative for this
+gate is only that (f.4a) asks the same band, with no extra winding clause of its
+own: it welds what the band admits and grids what the band refuses, whatever the
+band's reasons. The mis-wound cube fixture is a *measured* refusal at four
+corners, not a general licence to refuse on detecting dissent. That fall-through
+builds the *same*
+construction (f.4b) describes — the ordinary general grid with a square-in ring and
+a negative `fullness` — so (f.4b)'s "vertex bevel" framing names the mode that
+reaches it **unconditionally**, not the only mode that can reach it: an edge bevel
+whose corner the §8.5.1 gate **refuses** lands there too. Step 4's own shortcut back
+into the tri-corner family excludes `EXP_SQUARE_IN`, so a square-in corner that has
+been refused once cannot bounce back into the weld.
 
 The chain, in octant coordinates (the tri-corner case; the general ring is the same
 weld run over `s` sectors):
@@ -18772,8 +19268,8 @@ hole.
 > **Measured witness** (`vmesh_method = ADJ`, `offset = 0.25`, `spread = 0.3`,
 > `miter_inner = ARC`, `affect = EDGES`). Take a cube and split its `y = −1` face
 > along the diagonal `{0, 5}`, so the corner `v = (1, −1, −1)` carries **four**
-> faced spokes of which exactly one — that diagonal — is in-plane, and its total
-> signed dihedral is still the orthonormal `3·π/2`. Bevel the two spokes
+> faced spokes of which exactly one — that diagonal — is in-plane, and whose signed
+> dihedral **sum** still has the orthonormal magnitude `3·π/2`. Bevel the two spokes
 > `{0, 4}` and `{0, 5}` (`s = 2`). Exactly **one** of that junction's two sectors
 > classifies non-reflex and non-straight, so exactly one splits and the ring goes
 > `n = 2 → 3` — read directly off the `segments = 1` patch face, which grows from
@@ -19927,8 +20423,10 @@ both valences, and for a nameable reason at each. The valence-4 junction never r
 §8.5.1 test at all — that trigger wants exactly **three boundverts**, and §8.5.1 is
 explicit that it counts *boundverts, not beveled edges*; this junction has four of them.
 The valence-3 one does reach it and **declines on the in-plane edge count**: the gate
-admits exactly `(the vertex's edge count) − 3` in-plane edges — counted over *all* the
-vertex's edges, so the beveled ones count too — which at this
+admits exactly `(the vertex's face-bearing edge count) − 3` in-plane edges — counted
+over *all* the vertex's face-bearing edges, so the beveled ones count too (a wire edge
+is dropped from both the scan and the count, §8.5.1's
+[no-dihedral box](#tri-corner-no-dihedral)) — which at this
 degree-4 vertex is **one**, while the tube's *two* circumferential edges are both
 coplanar-flanked. (Its dihedral **sum** fails as well, if you want a second, independent
 reason: ≈`120°` against the band's `270° ± 45°`.) So in both cases the base grid is the
@@ -20300,7 +20798,7 @@ resample-parametrisation error, it is not §8.5.5.5(c)'s
 >
 > And (c) *does* apply on this fixture: the pipe junction's base grid is the general
 > fullness grid, because the §8.5.1 tri-corner test **declines on the in-plane edge
-> count** — that gate admits exactly `(the vertex's edge count) − 3 = 1` in-plane edge at
+> count** — that gate admits exactly `(the vertex's face-bearing edge count) − 3 = 1` in-plane edge at
 > this degree-4 vertex and the tube presents **two**, its coplanar-flanked circumferential
 > pair. (Not
 > "because it has a 180° sector"; the gate does not inspect sectors. And per (f.6) step
