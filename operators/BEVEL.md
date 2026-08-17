@@ -13385,6 +13385,14 @@ Each subdivision step re-pins the boundary ring to the *exact* profile samples a
 the finer (doubled) resolution; the down-resample then reads each target sample
 back off that finer polyline **by chord fraction**, not by cell angle.
 
+**Read that last clause at its stated scope.** "Off the finer polyline" is the
+`j*_rim = 0` specialisation — the ordinary case, and the one every worked example
+in this subsection sits in — of §8.5.5.5(d)'s two-axis read. When the *previous*
+chain's source table **saturates**, the chain's first `⌊segments/2⌋` interior rim
+samples come off an interior row of the relaxed net instead and are not on the
+source polyline at all. Step 3's [scope note](#step3-is-a-specialisation) states
+the split and the condition; nothing else in this subsection changes under it.
+
 **The gate is two-part.** Both parts must hold for an emitted sample to differ
 from its raw value, and the *first* part is about `segments` alone — cell geometry
 has nothing to say about it:
@@ -13445,10 +13453,19 @@ has nothing to say about it:
   still *runs* on the tri-corner cap there — it is merely the identity on the rim,
   because a raw power-of-two sample is already on the curve. It is not skipped; see
   step 1.)
-- **(ii) Given it runs, does it move anything?** The resample is the identity at a
-  target index `k` only when the raw sample `T_k` both *lies on the source
-  polyline* and *carries the same chord fraction* on the source polyline as it does
-  on the target polyline. Because `N` is a power of two, a non-power-of-two
+- **(ii) Given it runs, does it move anything?** Three conditions must hold
+  together for the resample to be the identity at a target index `k`, and the
+  **third is on a different chain from the other two** — an implementor coding the
+  gate from the first two alone gets a rule that is right on every well-conditioned
+  ring and wrong in the one regime this guide devotes a subsection to. The raw
+  sample `T_k` must (1) *lie on the source polyline* and (2) *carry the same chord
+  fraction* on the source polyline as it does on the target polyline — and (3) the
+  **previous** chain's source table must not saturate, i.e. `j*_rim = 0`
+  ([`#rim-j-coordinate`](#rim-j-coordinate)). When (3) fails, the emitted sample
+  differs from the raw one for the first `⌊segments/2⌋` interior indices *even
+  though* (1) and (2) hold, because the row being read is not the source polyline
+  at all. Everything in the rest of this part is about (1) and (2). Because `N` is
+  a power of two, a non-power-of-two
   `segments` never divides `N`, so at `segments = 3, 5, 6, 7, …` the raw interior
   samples are generically **not even vertices of the source polyline** — they sit
   on the profile curve *between* source vertices, off its chords. **Those chains
@@ -13583,13 +13600,65 @@ default. Then:
    ```text
    g_0 = 0 ,  g_m = g_{m-1} + |Q_m − Q_{m-1}| ,   then divide all g by g_N ,
    ```
-   and for each `k`, find the span `[Q_j, Q_{j+1}]` with `g_j ≤ f_k ≤ g_{j+1}` and
-   linearly interpolate:
+   and for each `k`, take the source position `locate(f_k, g) ∈ [0, N]` —
+   §8.5.5.5(d)'s [`locate`](#source-position-locate), the **least** position at
+   which `g` reaches `f_k`, which is a stronger statement than "find the span
+   containing `f_k`" and differs from it on every table with ties — then, writing
+   `m = ⌊locate(f_k, g)⌋` and `r = locate(f_k, g) − m`, interpolate linearly along
+   that span:
    ```text
-   emitted_k = Q_j + ( (f_k − g_j) / (g_{j+1} − g_j) ) · (Q_{j+1} − Q_j) .
+   emitted_k = Q_m + r · (Q_{m+1} − Q_m) ,     with  Q_{N+1}  never read
+                                               (r = 0 whenever m = N).
    ```
    The two ends are fixed (`f_0 = 0`, `f_segments = 1`), so only the
    `segments − 1` interior samples can move.
+
+   <a id="step3-is-a-specialisation"></a>
+
+   > **This 1-D rule is a *specialisation*, not a primitive — and the case it
+   > specialises from is reachable.** The [V-ADJ] cap does not run a separate
+   > 1-D pass over the rim. It runs §8.5.5.5(d)'s **two-axis** read over the
+   > whole sub-patch, rim row included, and the rim is its `j = 0` row. The
+   > formula above is what that read reduces to when the row's `j` source
+   > coordinate is zero, which happens exactly when the **previous** chain's
+   > source table `g_{i−1}` does not saturate — see ["The rim's own `j`
+   > coordinate"](#rim-j-coordinate), which states
+   > `j*_rim = N − locate(1, g_{i−1})` and the collapse condition
+   > `g^{(i−1)}_{N−1} < 1`.
+   >
+   > **So do not read "read each target sample back off the source polyline" as
+   > a promise that the emitted sample lies *on* that polyline.** When
+   > `j*_rim > 0` the chain's **first `⌊segments/2⌋` interior rim samples** are
+   > lerped along an interior row of the relaxed net instead, and land off the
+   > source polyline entirely — off the profile curve, off its chord polyline,
+   > and out of reach of any 1-D read of this chain's own two tables. (Only
+   > that first half; the rest of the rim is stored as the next sub-patch's
+   > `k = 0` column and reproduces this formula algebraically whatever the
+   > tables do — see [`#rim-j-coordinate`](#rim-j-coordinate) for the split.)
+   >
+   > **Which degeneracy makes `g` saturate is a distinction worth getting right
+   > at first reading**, because the obvious candidate is the wrong one. The
+   > [degenerate-chord table](#degenerate-chord-table) blockquote below — the
+   > **fully** degenerate `[0, …, 0, 1]` fallback — does *not* saturate in the
+   > sense that matters: `locate(1, [0, …, 0, 1]) = N`, so a chain on that
+   > branch leaves its successor's rim at `j*_rim = 0`, on the polyline. What
+   > saturates `g` is **partial** degeneracy — a table that reaches `1` before
+   > its last index and plateaus, which is what a collapsed chain actually
+   > produces once the meet point's mantissa stops cooperating
+   > ([§8.9.5.4(c)](#dyadic-is-not-sufficient)).
+   > [§8.9.5.4](#degenerate-arc-chord) is where the reachable instance is worked
+   > end to end.
+   >
+   > The practical consequence is a **scheduling** one, and it is the thing
+   > this step's shape most invites getting wrong: the formula above needs only
+   > this chain's own two tables, so it looks safe to finalise each chain's
+   > emitted rim — the vertices the beveled edge's cross-section shares — before
+   > the cap's net exists. It is not. The rim's `j` coordinate belongs to the
+   > neighbouring chain, so the rim cannot be minted until the source net and
+   > **both** flanking chains' tables are in hand. The two locally-sound
+   > inferences that lead there, and the reason a well-conditioned suite cannot
+   > catch either, are set out in [the standing
+   > caution](#rim-not-on-polyline-caution).
 
    <a id="degenerate-chord-table"></a>
 
@@ -13611,16 +13680,22 @@ default. Then:
    > zero", and the gap between them is where the miter case actually lives.** A
    > collapsed chain's interior samples are produced by interpolating between its
    > two ends, and the two-term interpolation the reference performs returns the
-   > end bit-exactly only at **dyadic** parameters. So a chain built at a
-   > power-of-two resolution has an exactly zero total and takes this fallback,
-   > while the *same* collapsed chain built at `3`, `5`, `6`, `7`, … has ULP-scale
-   > but strictly positive chords and takes the ordinary normalisation instead.
-   > Since the source polyline `Q_m` is materialised at `N` (always a power of two)
-   > and the target chain `T_k` at `segments`, the two tables of steps 2–3 can and
-   > do land on **different branches of this guard at the same junction**.
-   > [§8.9.5.4(c)](#degenerate-arc-target-table) works that through and measures
-   > it; treat the fallback below as the rule for `g`, and read (c) before assuming
-   > it is also the rule for `f`.
+   > end bit-exactly only at **dyadic** parameters — and, even then, only when the
+   > coincident endpoint's own mantissa cooperates
+   > ([§8.9.5.4(c)](#dyadic-is-not-sufficient)). So a collapsed chain built at a
+   > **non**-power-of-two count has ULP-scale but strictly positive chords and
+   > takes the ordinary normalisation, never this fallback; and a collapsed chain
+   > built at a power-of-two count takes this fallback only *usually* — when the
+   > mantissa condition fails at some interior sample it produces neither this
+   > table nor a clean monotone one, but a **saturating** table that reaches `1`
+   > early and plateaus. Since the source polyline `Q_m` is materialised at `N`
+   > (always a power of two) and the target chain `T_k` at `segments`, the two
+   > tables of steps 2–3 can and do land on **different branches of this guard at
+   > the same junction**. [§8.9.5.4(c)](#degenerate-arc-target-table) works that
+   > through and measures it. What survives as a rule of thumb is only the
+   > asymmetry of the two resolutions — `f` never reaches this branch where the
+   > resample runs, `g` sometimes does; do not read the fallback as "the rule for
+   > `g`", which was an earlier form of this blockquote and is retired.
    >
    > ```text
    > f_0 … f_{n−1} = 0 ,   f_n = 1          // n = the chain's own segment count
@@ -13651,14 +13726,17 @@ default. Then:
    >   enough to make the emitted mesh visibly asymmetric.
    >
    >   **But do not carry that sentence over to the `spread = 0` miter as though
-   >   the fallback were what both axes consume there.** By the dyadic-parameter
-   >   note above, the miter's *target* table is not this table at any count where
-   >   the resample runs, and the resulting asymmetry is larger and differently
-   >   shaped than the fallback's own.
+   >   the fallback were what either axis consumes there.** By the note above, the
+   >   miter's *target* table is not this table at any count where the resample
+   >   runs, and its *source* table need not be either. The reversal-asymmetry
+   >   stated in this bullet is a property of **this table** — of any chain that
+   >   genuinely reaches this branch — and not of degenerate chains in general.
+   >   The `spread = 0` miter's own asymmetry is larger, differently shaped, and
+   >   generated by a **saturating** source table rather than by this one;
    >   [§8.9.5.4(c)](#degenerate-arc-target-table) is where that is worked and
-   >   measured; the fallback's reversal-asymmetry stated here is a property of the
-   >   **source** table `g`, and of any chain that genuinely reaches this branch on
-   >   both resolutions.
+   >   measured. In particular this table is the *benign* degeneracy on the source
+   >   axis: `locate(1, [0, …, 0, 1]) = N`, so a chain that lands here leaves its
+   >   successor's rim on the profile polyline ([`#rim-j-coordinate`](#rim-j-coordinate)).
    >
    > Note the two guards' different characters. The frame builder's **clause (1)**
    > (§8.2.2.1) is an exact component-wise zero test on the *cell axes*; this one
@@ -13671,7 +13749,10 @@ default. Then:
    **invokes** on the rim it just emitted. The same snap independently covers the
    grid **interior and apex** — that is what §8.5.5.6 invariants (2) and (4) rest
    on — so it must be hooked at the grid, and it runs whether or not a chord
-   resample ran. Step 3's output lies on a *chord* of the source polyline, hence
+   resample ran. Step 3's output lies on a *chord* of the source polyline (at
+   `j*_rim = 0` — its [scope note](#step3-is-a-specialisation); on a chord of the
+   relaxed net's row `j*_rim` when the previous chain's source table saturates,
+   which changes nothing below), hence
    strictly **inside** the profile curve; whether it stays there depends on which
    [V-ADJ] fill owns the cap:
    - **Tri-corner closed-form cap** (the §8.5.1 trigger: `s = 3`, equal offsets, a
@@ -18144,6 +18225,7 @@ range be `i ∈ [0, s)`, `j ∈ [0, h]`, `k ∈ [0, segments]`. Then:
    (i, j, k)  ==  (i+1, segments - k, j)          when  k > h        // seam forward
    (i, j, k)  ==  (i-1, k, segments - j)          when  j > h        // seam backward
    (i, h, k)  ==  (i-1, k, h)                     when  segments even, k < h
+                                                                      // even mid row
    (i, h, h)  ==  (0, h, h)   for every i         when  segments even  // the apex
 ```
 
@@ -18152,6 +18234,11 @@ index is really a *ring* index of sector `i+1`. The second is that same seam cro
 in the other direction, and is the one a reader is most likely to be missing — it is
 spelled out on its own below. The third is the second read at the one row (`j = h`) an
 even segment count puts exactly on the seam. The fourth welds the apex.
+
+**These four are a *precedence chain*, not an unordered set.** Their conditions
+overlap on the triple that has left the domain on both axes at once, and which one
+wins there is observable — see [the both-axes case](#both-axes-overrun) below for
+the order and why it is the order it is.
 
 <a id="seam-backward"></a>
 
@@ -18167,13 +18254,21 @@ and two in this guide query past the far end of the ring axis:
 - §8.5.5.5(d)'s `j`-axis read-back, whose stated form
   `(i, j, 0) == (i-1, 0, N_source - j)` is exactly rule 2 at `k = 0` and at the
   source resolution;
-- the degenerate arc chord of [§8.9.5.4(c)](#degenerate-arc-target-table), whose
-  source table is the `[0, …, 0, 1]` fallback: against it a reversed `j` query of
-  exactly `1` lands on `j = N_source` outright, and a query of anything else lands
-  inside the *last* source span, `j = N_source − 1 + f`. Both leave the declared
-  `[0, h]` range and are rewritten here. (Which of the two a given `j` takes is
-  decided by the **target** table, which — see (c) — is generally *not* the
-  fallback.)
+- the two-axis kernel of §8.5.5.5(d), which reads the **source** net at a ring
+  position `pos_j = N − locate(q, g_prev)` (§8.5.5.5(d)'s
+  [`locate`](#source-position-locate); the seam rules apply at the source
+  resolution, so read `segments = N` and `h = N/2` throughout this section when
+  chasing that reader). Writing the source position as `pos_j` rather than `j`
+  matters here, because it is *not* the target ring index `j` — it is the
+  reflected answer of a query put to the **previous** chain's tables. That
+  position over-runs `h` exactly when `locate(q, g_prev) < N/2`, i.e. when the
+  previous chain's source polyline has already accumulated more than the query
+  fraction inside its own first half. Well-conditioned tables never do that for a
+  reversed query, so this reader stays in range on ordinary geometry; a
+  **saturating** source table ([§8.9.5.4(c)](#dyadic-is-not-sufficient)) makes it
+  routine. Note which degeneracy does *not*: against the fully degenerate
+  `[0, …, 0, 1]` fallback every reversed query lands within `1` of the ring
+  origin, so that table over-runs nothing.
 
 Three checks that the rule is the right one, all of which an implementor can run:
 
@@ -18184,18 +18279,118 @@ Three checks that the rule is the right one, all of which an implementor can run
   substitution gives `(i-1, k, h+1)`, whose chain index exceeds `h`, so rule 1
   applies and carries it straight back to `(i, h, k)`. The composition is the
   identity — which is precisely why rule 3 is stated for even counts only.
-- **Its image is canonical.** With `j > h` and `k ≤ h`, the result has ring index
-  `k ≤ h` and chain index `segments - j ≤ h`, so neither seam rule applies again.
-  One rewrite suffices; do not iterate.
+- **One rewrite always suffices, but the image need not be *canonical*.** With
+  `j > h` and `k ≤ h` the image `(i-1, k, segments - j)` has chain index
+  `segments - j ≤ h`, so rule 1 cannot apply to it — but at an **even**
+  `segments` its ring index `k` may be exactly `h`, and the canonical set excludes
+  that (`j < h` is required at even counts). So the image can be a further alias.
+  That is harmless, and the next paragraph is why.
 
-The guard `k ≤ h` on rule 2 is not decorative. Rules 1 and 2 are rewrites *toward*
-the canonical representative from the two different directions an index can leave
-the domain, and applying both to a triple that has left it on both axes at once
-walks two sectors in opposite directions. In practice that triple never arises —
-every querying construction over-runs one axis at a time — so state the guard and
-reject anything that violates it rather than defining behaviour for it.
+<a id="read-domain"></a>
 
-A triple that none of the four rules above rewrites is **index-canonical** — the
+**The *stored* region, and why it — not the canonical set — is what a read may
+target.** The canonical set is where values are **computed**. It is not the region
+a lookup has to land in, and conflating the two produces a spurious guard. The
+region that is *materialised* is wider:
+
+```text
+   stored:      0 ≤ j ≤ h ,   0 ≤ k ≤ segments        (the full chain axis)
+   canonical:   the subset of it that no rewrite moves
+```
+
+After the grid is computed at canonical triples, a copy pass sweeps the **stored**
+region and gives every non-canonical slot in it the value of its canonical
+representative. So a read may land on any stored triple — canonical or not — and
+get the right value; what it must never do is land outside the stored region,
+where nothing was ever written. Two facts make that safe, and both are worth
+checking against your own index code because they are exactly what a hand-written
+guard tends to break:
+
+- **Every rewrite lands in the stored region in one step.** Rule 1's image has
+  ring index `segments − k < h + 1`; rule 2's has ring index `k ≤ h`. Neither can
+  produce a ring index above `h`, which is the only way to leave storage.
+- **The copy pass is order-independent.** From a *stored* non-canonical slot, one
+  further rewrite always reaches a canonical one, so the pass never copies from a
+  slot it has not yet filled. (Verified exhaustively over `s ∈ [3, 8]`,
+  `segments ∈ [2, 12]`, every triple in `[0, segments]²`: no exceptions.)
+
+<a id="both-axes-overrun"></a>
+
+**The both-axes triple is reachable, and it is *defined* — the earlier "state the
+guard and reject it" prescription is retired.** Rules 1 and 2 rewrite toward
+storage from the two different directions an index can leave the domain, and a
+triple can leave it on both at once: the ring index out of canonical range (`j > h`
+at odd `segments`, `j ≥ h` at even) **and** `k > h`. Such a triple is not exotic:
+the two-axis kernel reads the quad corner `(ring_hi, chain_hi)`, and in the
+saturating-source regime of [§8.9.5.4](#degenerate-arc-chord) both components
+routinely exceed `h`.
+
+*A worked station.* Target `segments = 5` against a source net of `N = 8`, with
+the previous chain's table saturating and this chain's own table slow across its
+first half: the corner read is `(ring, chain) = (5, 5)`. **The kernel reads the
+*source* net, so the seam rules are applied at the source resolution — substitute
+`segments := N = 8` and `h := N/2 = 4` into every rule of this section while
+chasing this station**, which is the frame [the backward seam](#seam-backward)
+sets out and the reason `5` is an over-run at all. Against `h = 4` the corner
+over-runs on both axes.
+
+**The rewrite that applies is the *forward* rule alone, applied once, with no
+re-canonicalisation** — which means the list's four rules are a *precedence
+chain*, not an unordered set. The arms are named rather than numbered below, because the
+precedence order is *not* the order the rules are listed in above, and a second
+numbering for one rewrite is exactly the confusion this block exists to remove:
+
+```text
+   apex      segments even and j == h and k == h   →  (0, h, h)
+   identity  already canonical                     →  unchanged
+   backward  k ≤ h  (only the ring axis over-ran)  →  (i-1, k, segments − j)
+   forward   otherwise — the chain axis over-ran,
+             alone or together with the ring axis  →  (i+1, segments − k, j)
+```
+
+(`forward` and `backward` are rules 1 and 2 of the equivalence list above and
+`apex` is rule 4; rule 3 is subsumed by `backward`, as [the backward
+seam](#seam-backward) shows. `identity` is not a rule of that list but the
+"nothing rewrites" arm. Keep the list's numbering for the rules themselves —
+every other reference in this guide uses it — and use these names only for
+precedence.)
+
+The `forward` arm's image `(i+1, segments − k, j)` has ring index
+`segments − k < h + 1`, so it is **stored**. Its chain index is the original
+*ring* index `j`, which exceeds `h` whenever the ring axis over-ran strictly —
+odd `segments`, or even `segments` with `j > h` — and there the image is **not
+canonical**, which is fine by the paragraph above. In the one remaining
+sub-case, even `segments` with `j = h`, the image's chain index is exactly `h`
+and the image *is* canonical. And because every stored slot was itself filled
+from its own canonical representative, the **value** read is
+
+```text
+   value at (i, j, k)  =  value at the equivalent triple  (i+2, segments − j, segments − k)
+```
+
+— the `forward` rule applied twice, two sectors forward with both indices
+reflected. Say **equivalent**, not canonical: that triple is stored and carries
+the right value always, but it is canonical only in the generic case. In the
+even-`segments`, `j = h` sub-case its ring index is `segments − j = h`, which
+even canonicality excludes outside the apex — and there it is the *single*
+image, above, that is the canonical one. (Worked: `segments = 4`, `h = 2`,
+`(i, 2, 3)`. Single image `(i+1, 1, 2)` — canonical. Composed triple
+`(i+2, 2, 1)` — stored, equivalent, **not** canonical. Both carry the same
+value, by rule 3.) So the mechanism is a *single* rewrite and the value is the
+*doubly*-rewritten one; the two accounts describe the same read and neither
+alone is the whole statement.
+(Both the image and the composed value were measured exhaustively over
+`s ∈ [3, 8]`, `segments ∈ [2, 12]`, every triple in `[0, segments]²`.)
+
+An implementation may take either route — one rewrite into a stored alias, or
+iterate to the canonical representative — and will read the same value, **provided
+its copy pass covers the whole stored region and not merely the canonical set.**
+If it covers only the canonical set, the single rewrite reads uninitialised
+storage; that is the failure this paragraph exists to prevent. Rejecting the
+triple is not an option: it is a live read on reachable geometry.
+
+A triple that no rewrite arm above moves — i.e. one the `identity` arm catches —
+is **index-canonical**, the
 unique representative of its equivalence class:
 
 ```text
@@ -18204,7 +18399,9 @@ unique representative of its equivalence class:
 ```
 
 Every construction in §8.5.5 computes positions **only at index-canonical triples**
-and then copies each value out to the rest of its class; a rule that writes a
+and then copies each value out to the rest of its class **within the [stored
+region](#read-domain)** — that second half is not optional, and it is what makes a
+read of a non-canonical stored alias legal. A rule that writes a
 non-canonical triple directly is a rule that will be overwritten, and a post-pass
 that visits every triple rather than only the canonical ones applies itself twice to
 some verts and once to others. Both are silent divergences, and both are easy to
@@ -18377,9 +18574,13 @@ structure outside the corner grid and must not be smoothed away from it:
 
   **This is a statement about the grid's working resolution `N`, not about the
   chain the fill finally emits.** When `N` overshoots the target `segments`, the
-  emitted rim is read back off this `N`-resolution polyline **by chord fraction**
-  (§8.2.2.1.1 step 3), which lands it on a *chord* — strictly inside the curve —
-  and only the closed-form tri-corner cap projects it back out (§8.2.2.1.1
+  emitted rim is read back **by chord fraction** (§8.2.2.1.1 step 3) — off this
+  `N`-resolution polyline whenever the neighbouring sector's source table does not
+  saturate, which is the ordinary case and the only one in which "off the polyline"
+  is literally true ([`#rim-j-coordinate`](#rim-j-coordinate) is the general rule,
+  and the read is really a row of the relaxed net that *coincides* with this
+  polyline at `j*_rim = 0`). Either way it lands on a *chord* — strictly inside the
+  curve — and only the closed-form tri-corner cap projects it back out (§8.2.2.1.1
   step 4). See §8.2.2.1.1 for what the emitted rim actually is; the pinning
   described here is what supplies that rule's *source* polyline `Q_m`.
 - **The three boundverts** (the ring corners) are fixed points: the §7.6.2
@@ -18405,15 +18606,26 @@ different points, both valid roundings of the same corner. This is precisely why
 the larger-`segments` interior is Tier-2 (§8.5.5.6) rather than strictly
 isomorphic.
 
-> **Carve-out: the `j = 0` boundary row is *not* part of this free resample.** The
+> **Carve-out: the `j = 0` boundary row carries no kernel *freedom*.** The
 > paragraph above is about the grid's **interior**. The `k` parametric direction *is*
-> the profile-chain boundary chain, and the boundary row of the grid is emitted by the
-> **deterministic** chord-fraction read-back of §8.2.2.1.1 (steps 1–3, off the same
-> `N`-resolution source polyline), followed on this tri-corner path by the §8.5.5.3
-> snap (step 4). There is **no kernel freedom on the rim**: a bilinear / Catmull-Rom
-> free-choice read-back of the `j = 0` row is a **hard A/B failure**, not Tier-2 noise
+> the profile-chain boundary chain, and the boundary row of the grid is
+> **deterministic**: substituting a smoother or a higher-order kernel there — anything
+> other than the exact read §8.5.5.5(d) specifies, followed on this tri-corner path by
+> the §8.5.5.3 snap (§8.2.2.1.1 step 4) — is a **hard A/B failure**, not Tier-2 noise
 > (§8.5.5.7's "two different things are called 'the resample'"). Apply the free kernel
 > to `j ≥ 1` only.
+>
+> **What this carve-out does *not* say, and used to.** It is not a claim that the rim
+> bypasses the two-axis read. An earlier form read "the boundary row is emitted by the
+> chord-fraction read-back of §8.2.2.1.1 (steps 1–3, off the same `N`-resolution source
+> polyline)" and called a bilinear read-back of the `j = 0` row a hard failure. That is
+> backwards, and it is backwards on the tri-corner path exactly as it is on the general
+> one: the rim **is** read off the dense net by the [two-axis
+> kernel](#two-axis-kernel) at `j = 0`, and it coincides with §8.2.2.1.1's 1-D
+> read-back only when [`j*_rim`](#rim-j-coordinate) comes out zero. What is forbidden
+> is a *free choice* of kernel on that row, not the kernel itself. The tri-corner path
+> does not differ from the general one here; what it adds is the step-4 snap, and the
+> snap is applied to whatever the read emitted.
 
 ##### 8.5.5.3 The superellipsoid snap
 
@@ -18674,8 +18886,10 @@ are:
   **This pins the grid's working rim at `doubled_resolution` (the last round's
   `N_out`); it does not describe the chain the fill emits.** When
   `doubled_resolution` overshoots the target `segments` (i.e. always, except at
-  `segments ∈ {4, 8, 16, …}`), the *emitted* rim is read back off that
-  polyline **by chord fraction** — landing on a chord, strictly
+  `segments ∈ {4, 8, 16, …}`), the *emitted* rim is read back **by chord
+  fraction** — off that polyline whenever the neighbouring sector's source table
+  does not saturate, and off an interior row of the relaxed net when it does
+  ([`#rim-j-coordinate`](#rim-j-coordinate)) — landing on a chord, strictly
   inside the curve — and on *this* (general) fill nothing projects it back out.
   The emission rule is §8.2.2.1.1 (step 4 and "The emitted boundary" below); what
   the pinning here supplies is that rule's **source polyline** `Q_m`. Do not read
@@ -18932,9 +19146,14 @@ the `k` axis is this sector's own chain, and the `j` axis is the
 fraction (a "per-ring" kind on `j` against a "profile-chain" kind on `k`);
 there is one kind, applied twice. **Both axes are chord, not arc**, and the
 carve-out blockquote below (which fixes the rim by chord fraction) is
-describing the *same* parametrisation on the `k` axis, not a different one —
-which is exactly why the `j = 0` row degenerates to a pure `k`-axis 1-D
-read-back. The interpolation kernel is the **interior non-uniqueness**
+describing the *same* parametrisation on the `k` axis, not a different one.
+The `j = 0` row is **not** exempt from the two-axis read: it carries a `j`
+source coordinate like every other row, and it collapses to a pure `k`-axis
+1-D read-back **only when that coordinate comes out zero** — the ordinary
+case, but not a universal one. ["The rim's own `j`
+coordinate"](#rim-j-coordinate) below states the rule that produces it, the
+exact condition under which it collapses, and what the rim becomes when it
+does not. The interpolation kernel is the **interior non-uniqueness**
 (§8.5.5.2): this is why the general grid is Tier-2, not strictly isomorphic.
 
 > **The `j` axis reading a *reversed* table is not cosmetic — it is what makes a
@@ -18953,14 +19172,348 @@ read-back. The interpolation kernel is the **interior non-uniqueness**
 >
 > **The two axes do not consume the same table, and on the `spread = 0` inner
 > miter they do not even land on the same branch of the guard.** The source table
-> `g` is built at `N` (a power of two) and takes the fallback; the target table `f`
-> is built at `segments` and, whenever a resample runs at all, does *not* — see
-> [§8.9.5.4(c)](#degenerate-arc-target-table), which derives that from the
-> interpolation's rounding and measures the resulting cap. An earlier form of this
+> `g` is built at `N` (a power of two) and *usually* takes the fallback; the target
+> table `f` is built at `segments` and, whenever a resample runs at all, does
+> *not* — see [§8.9.5.4(c)](#degenerate-arc-target-table), which derives that from
+> the interpolation's rounding and measures the resulting cap. **"Usually" is
+> load-bearing:** a dyadic sample parameter makes the source chain bit-constant
+> only if the meet point's mantissa also cooperates
+> ([§8.9.5.4(c)](#dyadic-is-not-sufficient)), and when it does not, `g` is a
+> **saturating** table instead — which is what moves the *next* chain's rim off
+> the polyline via [`j*_rim`](#rim-j-coordinate). An earlier form of this
 > blockquote asserted that the asymmetry "lives in the indexing" and that both
 > blocks land on one stored column read from its two ends; that is retired. The
 > two flanking blocks land on **different ring edges** of the junction, and the
 > displacement is geometric, not merely an index relabelling.
+
+<a id="source-position-locate"></a>
+
+**The source position of a query fraction — `locate`, defined by what it has to
+satisfy.** Both axes turn a query fraction into a **real-valued position on the
+source axis**: `locate(q, g) ∈ [0, N]`, for a query `q ∈ [0, 1]` against a
+source table `g` defined on indices `0 … N` with `g_0 = 0`, `g_N = 1`, and `g`
+**non-decreasing** (it accumulates lengths, so it cannot fall — but it can stand
+still, and every case that matters here is one where it does). Every rule in the
+rest of this subsection, and the whole of [§8.9.5.4](#degenerate-arc-chord), is
+stated in terms of it, so define it once and precisely. "Find the span
+containing `q`" is not a definition: on a table with ties it names several spans
+and picks none.
+
+Write `ĝ` for the piecewise-linear interpolant of `g` over the real interval
+`[0, N]` — `ĝ(m) = g_m`, linear in between. Then
+
+```text
+   locate(q, g)  =  min { x ∈ [0, N] :  ĝ(x) ≥ q }
+```
+
+— **the least position at which the source's accumulated fraction reaches the
+query.** `ĝ` is continuous and non-decreasing with `ĝ(0) = 0 ≤ q` and
+`ĝ(N) = 1 ≥ q`, so the set is non-empty and closed, the minimum is attained, and
+`ĝ(locate(q, g)) = q` exactly. The single word doing the work is **least**: it is
+what disambiguates a plateau, and it is the thing a span search written any other
+way gets wrong.
+
+Four consequences, all load-bearing below and none of them implied by the
+"find the span" phrasing:
+
+- **A plateau resolves to its *lowest* index.** If `g_a = g_{a+1} = … = g_b` and
+  the query equals that shared value, the position is `a` — the plateau's first
+  index, not its last and not a point inside it.
+- **`locate(0, g) = 0` on every table**, including one whose first span is
+  collapsed (`g_1 = 0`). This is the case that punishes a division-first
+  implementation: the naive "how far across the span is `q`" is `0/0` there. The
+  definition never divides, so it never has to special-case it.
+- **`locate(1, g) = min { m : g_m = 1 }`.** This is the query the rim is read at
+  (["The rim's own `j` coordinate"](#rim-j-coordinate)), and it is a plateau
+  query on every table whose tail is flat.
+- **`locate(1, g) = N  ⟺  g_{N−1} < 1`** — the cheapest form to test. When it
+  is `< N` the table reaches `1` early; call that a **saturating** table. The
+  whole of [§8.9.5.4](#degenerate-arc-chord) turns on the distinction.
+
+**Computing it.** The definition is directly executable: find the first index at
+which the table has reached the query, then back up one and place the position
+inside that span.
+
+```rust
+/// Least position at which `cumulative`'s piecewise-linear interpolant reaches
+/// `query`.  `cumulative` is non-decreasing, starts at 0.0 and ends at 1.0;
+/// `query` lies in `[0.0, 1.0]`.  The result lies in `[0.0, n]`.
+fn locate(query: f32, cumulative: &[f32]) -> f32 {
+    let reached = cumulative.partition_point(|&fraction| fraction < query);
+    // The preconditions make this unreachable: the table ends at 1.0 and the
+    // query never exceeds it, so some entry is always >= query.  Assert it
+    // rather than clamp — reaching it means a caller broke normalisation, and
+    // a clamp would hide that behind a plausible-looking position.
+    debug_assert!(reached < cumulative.len(), "cumulative table does not reach query");
+    if reached == 0 {
+        return 0.0;                       // query == 0.0, however flat the head
+    }
+    let span_start = reached - 1;
+    // By construction cumulative[span_start] < query <= cumulative[reached],
+    // so this span has strictly positive width: the division is always safe
+    // and needs no zero test.
+    let across = (query - cumulative[span_start])
+        / (cumulative[reached] - cumulative[span_start]);
+    span_start as f32 + across
+}
+```
+
+<a id="locate-representation"></a>
+
+> **Representation remark — a position at an integer has two spellings, and the
+> emitted point cannot tell them apart.** An implementation that carries the
+> position as a `(span index, fraction across the span)` pair has two ways to
+> spell an integer position `p`: as `(p, 0)` and as `(p − 1, 1)`. The reference
+> produces **both** — the `k` axis reaches integer positions in the second
+> spelling and rewrites some of them into the first; the `j` axis reaches them in
+> the first and rewrites some of them into the second. None of that is
+> observable. The kernel below is a bilinear read at the *position*, and its
+> value at an integer coordinate is the same whichever spelling is fed to it (the
+> weights on the second lattice neighbour come out exactly zero either way). So:
+>
+> - **State the rule in positions**, as above, and no rewrite is needed at all.
+> - If you are matching the reference **expression** for expression, keep its
+>   rewrites; they cost nothing and change nothing.
+> - Do **not** reach for a rewrite to explain a degenerate case. What separates a
+>   fully degenerate table `[0, …, 0, 1]` (position `N`) from a partly degenerate
+>   one (position `< N`) is **where the plateau sits** — the "least" in the
+>   definition — and nothing else.
+
+**The two axes, and the reflection on `j`.** For target indices `j` and `k` of
+sub-patch `i`, with `f^{(i)}` the target table of chain `i` and `g^{(i)}` its
+source table, the two source positions are
+
+```text
+   k axis    pos_k  =            locate( f^{(i)}_k ,                g^{(i)}   )
+
+   j axis    pos_j  =  N  −      locate( f^{(i−1)}_{segments − j} ,  g^{(i−1)} )
+```
+
+The `j` line is §8.5.2's [backward seam rule](#seam-backward) in arithmetic
+form: the query index counts **down** from `segments`, it is asked of the
+**previous** chain's pair of tables, and the answer is **reflected** through
+`x ↦ N − x`. Both axes therefore call the same `locate`; only the `j` axis
+reflects, and the reflection is the entire difference between them.
+
+<a id="locate-epsilon-snap"></a>
+
+**The `1e-6` integer snap, pinned in one frame.** There is exactly **one** snap
+rule, and it is applied **twice** on the `j` axis and **once** on the `k` axis.
+The rule is
+
+```text
+        snap(pos):   if  frac(pos) < 1e-6  then  floor(pos)  else  pos
+```
+
+— a *downward* attraction only. It is applied:
+
+```text
+   k axis  —  one snap, on chain i's own source axis:
+
+       pos_k  =  snap( locate( f^{(i)}_k , g^{(i)} ) )
+
+   j axis  —  two snaps, straddling the reflection.  Written in APPLICATION
+              order, which is the reverse of the order they read in a nested
+              one-line spelling:
+
+       snap #1  (inner; BEFORE the reflection, on chain (i−1)'s own source axis)
+
+           p  =  snap( locate( f^{(i−1)}_{segments − j} , g^{(i−1)} ) )
+
+       snap #2  (outer; AFTER the reflection — the same collapse the kernel
+                 performs on any zero fraction)
+
+           pos_j  =  snap( N − p )
+```
+
+Name them in application order, as above, rather than annotating a nested
+expression: in `snap( N − snap( … ) )` the **leftmost** `snap` is the **last**
+one applied, and a bracket drawn under it reads backwards. Because reflection
+turns "just above an integer" into "just below" one, applying the same one-sided
+rule on both sides of the reflection makes the `j` axis **two-sided**:
+
+- **`j` axis: two-sided.** A `j` position within `1e-6` of an integer *on either
+  side* is read as exactly that integer, so the row read is a pure copy of that
+  source row.
+- **`k` axis: one-sided, from above only.** A `k` position `p + δ` with
+  `δ < 1e-6` is read as exactly `p`; a `k` position `p − δ` is **not** — it stays
+  a bilinear blend of columns `p − 1` and `p` weighted `δ : 1 − δ`, differing
+  from column `p` by `δ` times the column spacing.
+
+**State this in positions, never in remainders.** The sentence "a remainder just
+above `0` is snapped and one just below `1` is not" is true of the reference's
+`j`-axis intermediate pair and **false** of the position that pair denotes,
+because the reflection inverts the two ends: the `j` position the inner snap
+attracts is the **upper** endpoint of its span, not the lower one. Swapping frames
+mid-sentence silently reverses the bias, which is exactly what an earlier form of
+this paragraph did.
+
+<a id="two-axis-kernel"></a>
+
+**The kernel: a bilinear read of the source net at `(pos_j, pos_k)`.** Write
+`S(i, j, k)` for the source net's sample at sector `i`, ring index `j`, chain
+index `k`. **`S` is defined on the whole box `[0, N]²`, not on the canonical
+subset**: its two indices are source positions, and either or both of them
+over-run `h = N/2` routinely once a source table misbehaves. §8.5.2's [read
+domain](#read-domain) is where the meaning of an over-running index is fixed, and
+its [both-axes case](#both-axes-overrun) is the one this kernel makes reachable —
+do not carry a guard here that rejects it. Split each position into its integer and
+fractional parts,
+take the next lattice line only where the fraction is non-zero, and blend:
+
+```text
+   ring_lo   = ⌊pos_j⌋ ,   ring_frac  = pos_j − ring_lo
+   chain_lo  = ⌊pos_k⌋ ,   chain_frac = pos_k − chain_lo
+
+   ring_hi   = ring_lo  + (ring_frac  > 0)          // 1 if non-zero, else 0
+   chain_hi  = chain_lo + (chain_frac > 0)
+
+   emit =  (1 − chain_frac)·(1 − ring_frac) · S(i, ring_lo, chain_lo)
+         +      chain_frac ·(1 − ring_frac) · S(i, ring_lo, chain_hi)
+         +      chain_frac ·     ring_frac  · S(i, ring_hi, chain_hi)
+         + (1 − chain_frac)·     ring_frac  · S(i, ring_hi, chain_lo)
+```
+
+Three properties of this form, each of which removes a special case an
+implementation is otherwise tempted to write:
+
+- **No far-edge clamp is needed.** A position of exactly `N` has fractional part
+  `0`, so `hi = lo = N` and the read never steps off the net. The far edge is
+  protected by the arithmetic, not by a guard; a guard written for it can never
+  fire, and its presence is a sign of a transcribed control flow rather than a
+  derived rule.
+- **No zero-fraction branch is needed.** At `ring_frac = 0` the two `ring_hi`
+  terms carry the exact factor `0`, so the sum collapses — the two lattice
+  neighbours coincide and the discarded products are exactly zero — to a 1-D
+  blend along source row `ring_lo`. (*Bit-exactly for this formulation, and
+  equal only up to ULPs against one that does not floor.* The collapse here is
+  exact because [the `1e-6` snap](#locate-epsilon-snap) floors the **position**,
+  so a sub-epsilon fraction never reaches the kernel. A formulation that keeps
+  the fractional weight instead — and merely lets the two lattice neighbours
+  coincide — evaluates a four-term sum with a tiny non-zero weight for
+  `frac ∈ (0, 1e-6)` where this one evaluates a two-term sum. Algebraically
+  identical, not bit-identical; the discrepancy is bounded by `1e-6` times the
+  row spacing and is below any measurable quantum, so it is not a divergence —
+  but do not quote "bit-exact" at it, because §8.9.5.4(g).5 makes the
+  *expression* part of the contract elsewhere.) At `chain_frac = 0` it
+  collapses to a 1-D blend down source column
+  `chain_lo`, and when both vanish it is a verbatim copy of `S(i, ring_lo,
+  chain_lo)`. **This 1-D collapse is the consequence used repeatedly below**: it
+  is how the rim row becomes a pure `k`-axis read, and the condition for it is
+  `ring_frac = 0`, never anything about `j` being a boundary index.
+- **It is a four-term sum in `f32`, and the accumulation order is the only part
+  of it that is not fixed by the algebra.** Two of the four terms are exactly zero
+  whenever a fraction vanishes, so order cannot matter there; on a genuine interior
+  read it can, at the last ULP. Treat the value as spec and the order as a
+  tie-breaker to match only if you are chasing a bit-exact comparison
+  (§8.9.5.4(g).5 is where that kind of obligation is stated and why it bites).
+
+<a id="rim-j-coordinate"></a>
+
+> **The rim's own `j` coordinate — `j*_rim = N − locate(1, g_{i−1})`, and it is
+> zero only when the *previous* chain's source table does not saturate.** This
+> is the rule the rest of this subsection's rim statements quietly assume, and
+> the one [§8.9.5.4](#degenerate-arc-chord) is entirely about.
+>
+> The emitted rim sample `(i, 0, k)` is the `j = 0` row of the two-axis read
+> above — not a separate 1-D rule. Substituting `j = 0` into the `j` line gives
+> the query `f^{(i−1)}_{segments}`, which is `1` for **every** normalised target
+> table, saturating or not. So the rim's source row is
+>
+> ```text
+>    pos_j |_{j = 0}  =  j*_rim  =  N − locate( 1 , g^{(i−1)} )
+>                                =  N − min { m : g^{(i−1)}_m == 1 }
+> ```
+>
+> — a quantity of the **neighbouring** chain, with nothing of chain `i` in it.
+> Note that it is an **integer** position: `locate` at a plateau query returns an
+> exact index, so `ring_frac = 0` on the rim row identically, with no epsilon
+> involved and no dependence on the [`1e-6` snap](#locate-epsilon-snap).
+>
+> **The collapse condition.** `j*_rim = 0` exactly when `g^{(i−1)}_{N−1} < 1`,
+> i.e. when chain `i−1`'s source polyline still has strictly positive length in
+> its final span. That holds for every well-conditioned chain, which is why the
+> rim normally *is* the pure `k`-axis 1-D read-back of §8.2.2.1.1 step 3 — with
+> `j*_rim = 0` and `ring_frac = 0` the kernel's [1-D collapse](#two-axis-kernel)
+> leaves a blend along source row `0`, and source row `0` **is** the profile
+> polyline `Q_m`. The collapse is a theorem about well-conditioned tables, not a
+> rule of the fill.
+>
+> **When it fails, the rim leaves the profile polyline entirely.** If chain
+> `i−1`'s source table saturates at `p < N`, then `j*_rim = N − p > 0` and chain
+> `i`'s rim samples are lerped along **row `N − p` of the relaxed net** — an
+> interior grid row, which lies inside the cap and is not on the profile curve,
+> not on its chord polyline, and not reachable by any 1-D read of chain `i`'s own
+> chain. The emitted rim is still a chain of `segments + 1` points between the
+> two boundverts, still the right count, still stitched to the same interior —
+> it is simply somewhere else. **Nothing in the census, the ring split, or the
+> face count changes**, which is exactly what makes this failure mode quiet.
+>
+> **Only the first `⌊segments/2⌋` rim samples can move this way.** The block
+> loop of the resample computes `(i, j, k)` for `j = 0 … ⌈segments/2⌉ − 1` and
+> `k = 0 … ⌊segments/2⌋`, so chain `i`'s rim is produced in **two halves by two
+> different sub-patches**:
+>
+> ```text
+>    k = 1 … h            block i,   row j = 0,  source row  pos_j = j*_rim = N − p_{i−1}
+>                                                source col  pos_k = locate(f_k^{(i)}, g^{(i)})
+>
+>    k = h+1 … segments−1 block i+1, column k = 0,  via (i, 0, k) ≡ (i+1, segments−k, 0)
+>                                                source col  pos_k = 0
+>                                                source row  from chain i's OWN table
+>
+>       h = ⌊segments/2⌋ ;  p_{i−1} = locate(1, g^{(i−1)})
+> ```
+>
+> The second half is computed by the `j` axis of the *next* block, whose query
+> is `f^{(i)}_{segments − j} = f^{(i)}_k` against `g^{(i)}` — chain `i`'s own
+> pair of tables. With `pos_k = 0` the kernel's [1-D collapse](#two-axis-kernel)
+> leaves a blend down the `k = 0` column of sub-patch `i+1`, and that column is,
+> by the storage aliasing, chain `i`'s own profile polyline read from the far
+> end. So **the second half reproduces the 1-D read-back algebraically, at every
+> `segments`, whatever any table does**; only the first half carries a foreign
+> ring position.
+>
+> **This is the mechanism behind "mirror-symmetric junction, mirror-asymmetric
+> cap" ([§8.9.5.4(d)](#mirror-asymmetric-cap)).** One chain's two rim
+> halves are computed by two different sub-patches, against two different `j`
+> coordinates, from two different chains' tables. There is no arithmetic reason
+> for them to be reflections of each other, and when `p_{i−1} < N` they are not
+> — the first half is displaced into the interior and the second half is not.
+> A junction can be invariant under a reflection that swaps its two chains and
+> still emit a cap that is not, because the reflection does not swap "the block
+> that owns my first rim half" with "the block that owns my second".
+>
+> <a id="rim-not-on-polyline-caution"></a>
+>
+> **Standing caution — the hypothesis that produced the bug.** Earlier forms of
+> this subsection and of §8.2.2.1.1 step 3 licensed the reading *"the emitted rim
+> is a 1-D chord-fraction read-back along the source polyline, so a fill may
+> finalise each chain's emitted chain from the profile alone, before any cap net
+> or index table exists."* That reading is **true whenever every chain's source
+> table is non-saturating**, which is every fixture a well-conditioned suite is
+> likely to contain — and it is **false exactly in the regime §8.9.5.4 is
+> about**. An implementor who took it faithfully produced a divergence that is
+> invisible on the census, invisible on the ring, invisible on the interior, and
+> confined to `⌊segments/2⌋` rim vertices per chain.
+>
+> Two inferences to refuse, because both are locally sound and jointly wrong:
+>
+> - *"The rim is on the profile polyline, so it can be computed from the
+>   profile."* The rim is on the profile polyline **as a consequence of**
+>   `j*_rim = 0`, and `j*_rim` is a property of the **neighbouring** chain. A
+>   chain's rim is therefore not a function of that chain.
+> - *"A degenerate chain's own rim is the degenerate point either way, so a
+>   collapsed chain cannot hurt the rim."* It does not hurt **its own** rim; it
+>   hurts its **successor's**, through `g_{i−1}`. The chain that is displaced is
+>   never the chain that is degenerate.
+>
+> The structural consequence for a fill: a chain's emitted rim vertices are
+> **shared** with the beveled edge's cross-section, so they are the same
+> vertices the edge strip consumes — but they cannot be minted until the cap's
+> source net and **both** neighbours' index tables exist. The reference mints
+> them from the down-resampled net, and every rim vertex except the two
+> boundverts comes out of that net rather than out of the profile.
 
 <a id="even-mid-index"></a>
 
@@ -19003,10 +19556,14 @@ read-back. The interpolation kernel is the **interior non-uniqueness**
 > fractions precisely so that an interior column stands over the dense polyline where
 > its **own rim sample** stands — the interior meets the rim it is stitched to. The
 > rim vertex at the head of the seam column is chain `i`'s emitted sample `h`, which
-> §8.2.2.1.1 places at chord fraction `f_h`, and `f_h` is **not** `1/2` on a skewed
-> cell. Pinning the column to the dense mid stands it over a different point of the
-> source polyline from the rim vertex it is stitched to — it breaks exactly the
-> property (d)'s parametrisation exists to supply.
+> the two-axis read places at `k`-axis source position `locate(f_h, g)`, and `f_h` is
+> **not** `1/2` on a skewed cell. Pinning the column to the dense mid stands it over a
+> different point of the source polyline from the rim vertex it is stitched to — it
+> breaks exactly the property (d)'s parametrisation exists to supply. (The rim
+> vertex's *own* `k` position comes from the same table, so an override does not
+> merely mis-stitch the column: it moves the rim sample at `k = h` as well. Both are
+> divergences; the fingerprint below counts only the interior ones, for the reason
+> given there.)
 >
 > **What *is* pinned.** The welded centre `(i, h, h)` is the dense net's own centre
 > vertex — the **source**-grid sample `(N/2, N/2)`, named by its *source* index so
@@ -19224,8 +19781,13 @@ read-back. The interpolation kernel is the **interior non-uniqueness**
 > **The fingerprint, if you suspect it.** The defect is confined to the **seam
 > columns**: the canonical triples `(i, j, h)` for `j = 1 … h−1`, i.e. exactly
 > `s · (h − 1)` cap vertices, with the welded centre **excluded** and the rim row
-> `j = 0` **excluded** too (the rim is emitted by §8.2.2.1.1's own read-back, which
-> no interior override touches). Geometrically they are the `s` interior grid lines
+> `j = 0` **excluded** too. (That last exclusion was measured against a backend
+> that emits its rim from §8.2.2.1.1's 1-D read-back, where no interior index
+> override can reach it. In the **reference**, the rim is the `j = 0` row of the
+> same two-axis read (["The rim's own `j` coordinate"](#rim-j-coordinate)), so a
+> mid-index override on the `k` table *would* move the rim sample at `k = h`.
+> Read the exclusion as a fingerprint of that particular defect, not as a
+> statement that the rim is unreachable from the tables.) Geometrically they are the `s` interior grid lines
 > that run inward from each chain's mid rim sample — on a flat fan they are visibly
 > the rays lying along the beveled spokes.
 >
@@ -19234,8 +19796,11 @@ read-back. The interpolation kernel is the **interior non-uniqueness**
 > §8.2.2.1.1's emitted-rim read-back is keyed to both by construction (source table
 > at `N`, target table at `segments`; [§8.9.5.4(c)](#degenerate-arc-target-table) is
 > a whole subsection on that pairing), so a sawtooth in `segments` alone does not
-> single this rule out. The displaced *set* does: rim clean, centre clean, exactly
-> the `s` interior seam columns moved.
+> single this rule out. The displaced *set* does: centre clean, exactly the `s`
+> interior seam columns moved, and the rim clean **on a backend whose rim comes from
+> the 1-D read-back** (the caveat above). A backend that emits its rim from the net
+> and then also pins the mid index shows `s` extra moved rim vertices; that is the
+> same defect with one more symptom, not a different one.
 >
 > Its magnitude is the second-order discrepancy between a chord table taken at
 > `segments` and one taken at `N`, so it scales as
@@ -19289,10 +19854,19 @@ read-back. The interpolation kernel is the **interior non-uniqueness**
 > cap, and needs two backends to see. They agree, and (1) bounds (2) wherever both sit
 > above the quantum floor.
 >
-> **(1) The mid coordinate itself, from the oracle's output alone.** Both readings
-> agree about the emitted **rim** (§8.2.2.1.1 owns it, and no interior override
-> touches it), which is exactly what makes the rim usable as a probe of the shared
-> table: the emitted rim sample `h` at an even `segments` sits, by construction, at
+> **(1) The mid coordinate itself, from the oracle's output alone.** This
+> measurement reads the **rim** and needs the rim to be a faithful probe of the
+> shared table. Two conditions make it one on these fixtures, and both must be
+> stated because an earlier form of this justification asserted a third that is
+> false ("no interior override touches the rim" — a mid-index override *does* move
+> the rim sample at `k = h`, since the rim's own `k` position is read from the same
+> table). What actually licenses the probe here is: (a) the fixtures are
+> well-conditioned, so `j*_rim = 0` on every sector and the rim row **is** the pure
+> `k`-axis read along the source polyline ([`#rim-j-coordinate`](#rim-j-coordinate));
+> and (b) the quantity compared is the *reference's own* rim against the *reference's
+> own* power-of-two rim, so no override is in play on either side. Given those, the
+> rim is exactly a read-out of the shared table's `h` entry: the emitted rim sample
+> `h` at an even `segments` sits, by construction, at
 > chord fraction `f_h` of the source polyline, and the emitted rim sample `N/2` of the
 > run at `segments = N` **is** the source polyline's vertex `N/2` (a power-of-two
 > target resamples nothing). Their separation is therefore precisely the distance
@@ -19449,14 +20023,23 @@ read-back. The interpolation kernel is the **interior non-uniqueness**
 > (§8.5.5.7 works the factor between the two). Treat the diagnostic numbers as a
 > fingerprint to recognise, not as a specification to assert against.
 
-> **Carve-out: the `j = 0` boundary row is *not* part of this free resample.** The
-> free kernel applies to the grid's **interior** rows (`j ≥ 1`) only. The `k`
-> direction *is* the profile-chain boundary, and the emitted rim is fixed by the
-> **deterministic** chord-fraction read-back of §8.2.2.1.1 (steps 1–3), with **no**
-> snap on this fill ("The emitted boundary", below). Reading the rim back off the
-> dense grid with the bilinear kernel above is a **hard A/B failure**, not Tier-2
-> noise (§8.5.5.7). The two things called "the resample" are different rules with
-> different licences; keep them apart.
+> **Carve-out: the `j = 0` boundary row carries no kernel *freedom*.** The
+> Tier-2 licence to choose an interpolation kernel applies to the grid's
+> **interior** rows (`j ≥ 1`) only. The `k` direction *is* the profile-chain
+> boundary: the emitted rim is **deterministic**, with no snap on this fill
+> ("The emitted boundary", below), and substituting a smoother or a higher-order
+> kernel there — anything other than the exact read specified above — is a
+> **hard A/B failure**, not Tier-2 noise (§8.5.5.7). The two things called "the
+> resample" carry different licences; keep them apart.
+>
+> **What this carve-out does *not* say, and used to.** It is not a claim that
+> the rim bypasses the two-axis read. Earlier it read "the emitted rim is fixed
+> by the chord-fraction read-back of §8.2.2.1.1 (steps 1–3)" and called reading
+> the rim off the dense net with the kernel above a hard failure. That is
+> backwards: the rim **is** read off the dense net with that kernel, at `j = 0`,
+> and it coincides with §8.2.2.1.1's 1-D read-back only when
+> [`j*_rim`](#rim-j-coordinate) comes out zero. The licence statement survives;
+> the mechanism statement is retired.
 
 <a id="always-doubles-once"></a>
 
@@ -19597,6 +20180,16 @@ skipped and the emitted rim is the **bare chord point** — it lies on a chord o
 source polyline and therefore sits *strictly inside* the profile curve, at cell
 radius `< 1`.
 
+**Read "on a chord of the source polyline" as the `j*_rim = 0` case**, which is
+every ring below and every well-conditioned ring generally. The rim is the `j = 0`
+row of §8.5.5.5(d)'s [two-axis read](#two-axis-kernel), and that row coincides with
+a chord of the source polyline exactly when the neighbouring sector's source table
+does not saturate ([`#rim-j-coordinate`](#rim-j-coordinate)); when it does, the rim
+lies on a chord of an *interior row* of the relaxed net instead — still inside the
+curve, still emitted unsnapped, but no longer on the profile chain. Nothing else in
+this part changes under that scope; the "resampled, and not snapped" claim, the
+measurements, and the pin are all unaffected.
+
 That inward offset is **not** a defect and **not** a Tier-2 free choice: it is the
 oracle's own emission, and it is what makes the rim of the general cap coincide
 with the arriving edge strips, which are resampled by the same rule. Concretely,
@@ -19621,7 +20214,11 @@ sample — **≈61×** the ≤8-quantum Tier-2 interior band of
 arc position differs). Pinned by
 `adj_cap_rim_general_ring_emits_the_bare_resample_unsnapped`.
 
-The three-way summary an implementor should code the gate from:
+The three-way summary an implementor should code the gate from. **The "emitted rim
+lies…" column is stated at `j*_rim = 0`** — the ordinary case; where the
+neighbouring sector's source table saturates, substitute "on a chord of the relaxed
+net's row `j*_rim`" for "on a source chord" throughout, and the snap column is
+unchanged ([`#rim-j-coordinate`](#rim-j-coordinate)):
 
 | cap | resample (§8.2.2.1.1 steps 1–3) | snap (§8.5.5.3 / step 4) | emitted rim lies… |
 |---|---|---|---|
@@ -22148,7 +22745,12 @@ untested; measure it before gating an implementation on either direction.
   on the general cap is precisely when `N ≠ segments` — and nothing else; the index
   window plays no part in *this* condition. There the read-back lands each target sample
   on a *chord* of the source polyline `Q_m`, hence strictly **inside** the cross-section
-  curve, and the replant is what pushes it back out — on the second half of the chain
+  curve (stated at `j*_rim = 0` — §8.2.2.1.1 step 3's
+  [scope note](#step3-is-a-specialisation) — which is where every pipe fixture here
+  sits, the flanking chains' neighbours being non-saturating; a saturating neighbour
+  would put the sample on a chord of a relaxed-net row instead, still inside the curve
+  and still replanted identically), and the replant is what pushes it back out — on
+  the second half of the chain
   only. Whether a non-raw rim is *observable* as a mirror break additionally needs the
   window to be non-empty, which is clause (A)'s business, not this one's.
 - **(A) the empty-window clause, `segments = 2`.** Here the raw-rim reasoning does
@@ -22380,7 +22982,12 @@ invariant part.
 **Why the magnitude shrinks with `segments`.** The displacement of a replanted rim
 sample is precisely the **chord sagitta** of the source polyline `Q_m` at that sample:
 the un-replanted position sits on a chord of the resolution-`N` polyline, the replanted
-one on the curve. Sagitta falls as `O(1/N²)`, so each doubling of `N` should divide the
+one on the curve. (Again at `j*_rim = 0` — §8.2.2.1.1 step 3's
+[scope note](#step3-is-a-specialisation) — which every fixture in this ladder is in.
+A saturating neighbour would replace "chord of `Q_m`" by "chord of a relaxed-net row",
+so the sagitta *law* below would no longer be the right model for the magnitude; the
+ladder's measured numbers are unaffected, since none of its counts saturates.)
+Sagitta falls as `O(1/N²)`, so each doubling of `N` should divide the
 gap by ≈4, and the measured worst gaps track that. Taking "worst" as the **largest single
 component** of any measured pair at that `N` — the max-component norm, read off the
 valence-3 column of the table above, and used consistently wherever this ladder is cited:
@@ -23061,10 +23668,14 @@ it assumed symmetry.
 > moves interior samples inside the Tier-2 band defined below, and that is what makes
 > this subsection's invariants-not-isomorphism framing necessary. The §8.2.2.1.1
 > **boundary** resample (each ring-edge chain's profile → its emitted rim samples, by
-> chord fraction off the source polyline) is the opposite: it is **deterministic and
-> strictly pinnable**, a fixed chord-length reparametrisation of a fixed polyline with
-> no free choice in it, and a wrong boundary is a **hard A/B failure**, not Tier-2
-> noise. Nothing in this subsection licenses deviation on the emitted boundary. On
+> chord fraction along a row of the source net — the source polyline itself whenever
+> `j*_rim = 0`, [`#rim-j-coordinate`](#rim-j-coordinate)) is the opposite: it is
+> **deterministic and strictly pinnable**, a fixed chord-length reparametrisation of a
+> fixed row with no free choice in it, and a wrong boundary is a **hard A/B failure**,
+> not Tier-2 noise. Note that the two resamples share a *kernel* and differ in
+> *licence*: the boundary row is read by the same bilinear kernel as the interior, and
+> what it lacks is permission to substitute a different one. Nothing in this
+> subsection licenses deviation on the emitted boundary. On
 > *this* fill it is also the **last** word on the rim: there is no superellipsoid,
 > so §8.2.2.1.1 step 4's snap does not run and the emitted rim is the bare chord
 > point (§8.5.5.5, "The emitted boundary"). Emitting the raw even-angle chain here
@@ -23146,22 +23757,27 @@ it assumed symmetry.
 > > **Retraction (2026-07-27).** An earlier revision of this blockquote offered
 > > "two faithful forms" of the (d) read-back — a raw-profile chord-fraction axis
 > > *and* "the source-boundary chord-length axis over the `−1/6`-sharpened
-> > subdivided boundary the oracle actually stores". **There is only one axis, and
-> > the sharpened boundary is not it.** The sharpening tap of §8.5.5.5(c) touches
-> > only the *stencil input* — see that bullet's scope limit, "[the mask] never
-> > [changes] the boundary row the grid stores; it therefore has no bearing on what
-> > the rim is emitted as" — and each round ends by re-pinning the whole output
-> > boundary row from the profile chain at `N_out`, so no sharpened value ever
-> > survives into storage. The read-back's source polyline is therefore the **raw**
-> > profile polyline throughout: exactly §8.2.2.1.1 step 3's `Q_m` with its
-> > chord-length accumulation `g_m`. This matters because it is the question an
+> > subdivided boundary the oracle actually stores". **The sharpened boundary is
+> > not a source of the read-back at all.** The sharpening tap of §8.5.5.5(c)
+> > touches only the *stencil input* — see that bullet's scope limit, "[the mask]
+> > never [changes] the boundary row the grid stores; it therefore has no bearing
+> > on what the rim is emitted as" — and each round ends by re-pinning the whole
+> > output boundary row from the profile chain at `N_out`, so no sharpened value
+> > ever survives into storage. **The stored boundary row — row `0` of the source
+> > net, which is what the `k` axis reads along — is therefore the *raw* profile
+> > chain**: exactly §8.2.2.1.1 step 3's `Q_m` with its chord-length accumulation
+> > `g_m`. (That is a statement about the *contents* of the source net, not about
+> > how many axes read it. §8.5.5.5(d) is a genuinely **two**-axis read, and its
+> > `j` axis reads interior rows of that same net — see [the two-axis
+> > kernel](#two-axis-kernel). What the retraction denies is a *second, sharpened*
+> > polyline, not the second axis.) This matters because it is the question an
 > > implementor must answer while wiring the tap — *does it write back to the
 > > stored rim?* — and the answer is **no**; a wrong emitted rim is the **hard A/B
 > > failure** this subsection's opening blockquote sizes at ≈490 quanta at
 > > `segments = 3`, not Tier-2 noise.
 >
-> Feed the §8.5.5.5(d) read-back — on its one source axis, the raw-profile
-> chord-fraction axis just named — a mirror-symmetric
+> Feed the §8.5.5.5(d) read-back — over the source net just named, whose
+> boundary row is the raw profile chain — a mirror-symmetric
 > per-sector control net — mirror-paired boundverts, mirror-paired chain profiles, a
 > mirror-invariant fullness centre — and the interior it emits is mirror-symmetric to
 > within a **couple of quanta** (the residue is the oracle's own interior-fraction
@@ -23536,7 +24152,9 @@ Three readings of that table an implementor should take:
 - **The rim is *not* the raw even-chord sample.** The chain interiors sit at
   `(0.583876, 0.966646)` in their sector plane. The *raw* `segments = 3` even-chord
   superellipse samples for `r = 3.886716` are **not** these — the emitted rim is the
-  chord-fraction read-back off the `segments = 4` polyline (§8.2.2.1.1 steps 1–3),
+  chord-fraction read-back off the `segments = 4` polyline (§8.2.2.1.1 steps 1–3;
+  this is a well-conditioned corner, so `j*_rim = 0` and the read-back is the whole
+  rule — [`#rim-j-coordinate`](#rim-j-coordinate) for when it is not),
   *then* pushed back out by the snap (step 4). The check that it lands on the curve
   (`0.583876^r + 0.966646^r = 1`) is satisfied by both candidates and therefore
   proves nothing (§8.5.5.6, invariant 2's warning); the *arc position* is what
@@ -23862,7 +24480,11 @@ curve:
   >   finer polyline, exactly as it does for the analytic case, so its **emitted**
   >   rim is that read-back — which *reduces to* this chain at
   >   `segments ∈ {4, 8, 16, …}`, and also on any all-vector-handle net **on the
-  >   `n ≥ E` branch**, but is not in general equal to it. (The `n ≥ E` qualifier
+  >   `n ≥ E` branch**, but is not in general equal to it. (And "that read-back" is
+  >   the `k` axis of a **two-axis** read whose `j` axis belongs to the neighbouring
+  >   sector; the 1-D form is the `j*_rim = 0` specialisation, which holds on every
+  >   well-conditioned ring and not universally — §8.6.3.1(4).4's
+  >   [scope note](#step3-is-a-specialisation).) (The `n ≥ E` qualifier
   >   is load-bearing: an all-vector net with `E ≥ 3` at `segments = 2` takes
   >   §8.6.3.1(4).3's *jump*, whose sub-chain's chord fractions differ grossly from
   >   those of the full control polyline the finer chain traces. The split net of
@@ -25125,7 +25747,7 @@ item 3 below.
    |---|---|
    | **[V-ADJ]** the coarse control net's one interior rim sample per sector — §8.5.5.5(a)'s "raw coarse mids", the input to the centre stencil. This is a read at `m = 2` | `chain_at(2)[1]` under the stride rule above, i.e. **`target[1]` when `segments == 2`** (the `m == segments` arm) and **`doubled[doubled_resolution / 2]` at every `segments ≥ 3`**. A **branch**, not a coincidence: at `segments == 2` the two expressions denote *different* points |
    | **[V-ADJ]** the working rim of each doubling round at resolution `m` (§8.5.5.5(c)) | the stride rule above: `doubled[k·(doubled_resolution/m)]`, or `target[k]` on the doubling round where `m == segments`, **if there is one** — for `segments ∈ {3, 5, 6, 7, 9, …}` every doubling round is a power of two `≠ segments`, so no round takes that arm (the read at `m == segments` in those cases is row 4's, in the final down-resample) |
-   | **[V-ADJ]** the **emitted** rim of a cap (§8.2.2.1.1) | **always** the chord-fraction read-back of the `doubled` source polyline, taken at `target`'s own chord fractions. It *reduces to* `target` in two cases — see the two bullets below the pseudocode |
+   | **[V-ADJ]** the **emitted** rim of a cap (§8.2.2.1.1) | the chord-fraction read-back taken at `target`'s own chord fractions — off the `doubled` source polyline whenever the **previous** sector's source table does not saturate (`j*_rim = 0`; see the scope note below the pseudocode, and [`#rim-j-coordinate`](#rim-j-coordinate)), and off an interior row of the relaxed net when it does. It *reduces to* `target` in two further cases — see the bullets below the pseudocode |
    | **[V-ADJ]** the target chord fractions that read-back uses (§8.2.2.1.1 step 2) | `target`, mapped and projected into 3-D |
    | **[V-ADJ]** the custom fullness law **F1** (§8.5.5.5(f.3)), which places the coarse centre | `target`, indices `0 … segments − 1` |
    | the ring of **any non-[V-ADJ]** sector: the §8.3.0.2 poly-filled terminal, the §8.3.0.3 two-sector weld, the §8.3 cutoff fill, the §7.6 single-segment strip, the §8.2.2.1 terminal far-end cross-section | `target[k]`, **raw**, at every `segments`. No cascade, no source polyline, no read-back, no stride — §8.2.2.1.1's **Scope** blockquote puts these chains out of the resample's scope. `doubled` may still be *materialised* (it is built per profile whenever `doubled_resolution != segments`, fill-kind-blind), but nothing in these fills ever reads it |
@@ -25178,14 +25800,30 @@ item 3 below.
    let f = normalised_cumulative_chord_length(&want);    // fractions, f[0]=0, f[n]=1
    let g = normalised_cumulative_chord_length(&source);
    for k in 1..segments {
+       // ONLY VALID WHEN j*_rim == 0 — see the scope note directly below.
        rim[k] = point_at_chord_fraction(&source, &g, f[k]);   // linear within one span
    }
    ```
 
-   **The read-back is the rim, at every `segments ≥ 2`.** It is safe to *implement*
-   it unconditionally: what varies is only whether it happens to *reduce to* the
-   identity, and it does so in **two** independent cases — which is the point an
-   "iff" statement here gets wrong:
+   > **Scope: this 1-D form is the `j*_rim = 0` specialisation, and the `j` axis is
+   > missing from it.** The loop above is §8.2.2.1.1 step 3 written out for the
+   > custom case, and it inherits step 3's scope exactly — see
+   > [`#step3-is-a-specialisation`](#step3-is-a-specialisation). The rim is really the
+   > `j = 0` row of §8.5.5.5(d)'s [two-axis read](#two-axis-kernel), whose ring
+   > position `j*_rim = N − locate(1, g_{i−1})` is a property of the **previous**
+   > sector's tables. The loop is correct whenever that comes out zero, which is every
+   > well-conditioned sector and therefore every custom-profile fixture in the suite —
+   > and wrong on the first `⌊segments/2⌋` samples of any sector whose predecessor's
+   > source table saturates ([`#rim-j-coordinate`](#rim-j-coordinate)). Read it as an
+   > expansion of *what the `k` axis does*, not as a licence to compute the rim from
+   > one sector's own pair of chains. In particular the scheduling consequence carries
+   > over unchanged: the rim cannot be finalised before the cap's source net and both
+   > flanking sectors' tables exist.
+
+   **The read-back is the rim, at every `segments ≥ 2`.** Implement it
+   unconditionally *on the `k` axis*: what varies is only whether it happens to
+   *reduce to* the identity — and what makes the whole rim reduce to this 1-D loop is
+   a **third**, independent condition that is not an identity case at all. All three:
 
    - **Whenever `doubled_resolution == segments`** — `segments ∈ {4, 8, 16, …}` —
      because then `source == want`, every `f[k]` lands on its own vertex of the
@@ -25196,6 +25834,11 @@ item 3 below.
      the straight control polyline and chord length along a straight run is
      additive. See the blockquote below — this is precisely why the earlier
      custom-profile pins reported nothing.
+   - **Whenever the previous sector's source table does not saturate**
+     (`g^{(i−1)}_{N−1} < 1`, so `j*_rim = 0`). Unlike the two above, this is not a
+     case in which the loop is an identity — it is the case in which the loop is the
+     **right rule at all**. It holds on every well-conditioned ring, so it is easy to
+     mistake for a theorem; it is not one.
 
    The first case is why §8.2.2.1.1 step 1 is allowed to short-circuit to step 4
    when its `N == segments`: skipping an identity is an optimisation, not a rule.
@@ -28492,7 +29135,9 @@ fixture's chains are `segments = 2` **symmetric** cells — the arc's legs
 is the identity on them. In general the raw profile point is the fill's **coarse
 control point** and the emitted rim vertex is its §8.2.2.1.1 chord-fraction
 resample; on a skewed cell, or at any non-power-of-two `segments`, the two differ.
-See §8.9.5.1.)* Feeding
+See §8.9.5.1. And where the neighbouring sector's source table saturates, the
+emitted rim is not a resample of *this* chain at all —
+[`#rim-j-coordinate`](#rim-j-coordinate).)* Feeding
 either enlarged ring through the §8.5.5.5 general grid (§8.9.5) yields the `+1`
 (ARC) / `+2` (PATCH) boundvert deltas of §8.9.6 and the distinct `V/E/F` totals
 the §9 A/B compare reads from the oracle.
@@ -30746,8 +31391,10 @@ plus the §8.6.4 spacing table:
   and this bites at `segments = 2` too.** The arc chain is a ring-edge chain of
   the [V-ADJ] cap like any other, so it goes through the §8.2.2.1.1 boundary
   resample **unconditionally**: the fill materialises the profile at
-  `N = next power of two ≥ max(4, segments)` and reads each target sample back off
-  *that* polyline **by chord fraction**. §8.2.2.1.1's two-part gate then decides
+  `N = next power of two ≥ max(4, segments)` and reads each target sample back
+  **by chord fraction** — off *that* polyline at `j*_rim = 0`, which holds
+  throughout this subsection's stations ([`#rim-j-coordinate`](#rim-j-coordinate)
+  for the general rule). §8.2.2.1.1's two-part gate then decides
   what actually moves, and it splits the arc into three regimes — only the **first**
   of which emits raw samples:
 
@@ -31058,7 +31705,13 @@ cross-section carries `segments − 1` interior samples, and **each** is read of
 source polyline — the profile materialised at `N = next power of two ≥
 max(4, segments)`, **not** at `2·segments` — at that sample's chord fraction of the
 even-chord parametrisation. It is the §8.2.2.1.1 resample applied once per
-interior index rather than once total. (At `segments = 3` the source is the
+interior index rather than once total. ("Off the source polyline" carries
+§8.2.2.1.1 step 3's scope, as everywhere else: it is the `j*_rim = 0` reading
+([scope note](#step3-is-a-specialisation)), which is what every fixture in this
+subsection is in — the flanking cells here are ordinary cross-sections whose
+neighbours' source tables do not saturate, so the saturating branch is
+unreachable here and is noted only so the phrase is not read as unconditional.)
+(At `segments = 3` the source is the
 **4**-segment profile, not a 6-segment one; at `segments = 5, 6, 7` it is the
 8-segment profile; at `segments ∈ {4, 8, …}` there is no source-vs-target gap and no
 resample at all.)
@@ -31461,7 +32114,11 @@ even straight subdivision `lerp(start, end, k / segments)`. With
 — determinate, mirror-symmetric, and with no free choice in it. Every miter row
 of the ring collapses onto the meet point it was split from. **Nothing has gone
 wrong yet**, and an implementation that stops here has the right answer for the
-ring itself.
+ring itself. (Read `[M, M, …, M]` as *geometrically* coincident: whether each
+interior sample is `M` **bit-exactly** is a separate question, answered in
+[(c)](#dyadic-is-not-sufficient), and the answer is "usually, not always". At
+this stage the distinction is invisible; it becomes the whole story one stage
+later.)
 
 Note which arm of clause (1) fires: the *zero-axis* arm, not clause (2)'s
 anti-parallel `EPS_ANG` arm, and not §7.6.2's `2°` ladder. The `spread = 0` arc
@@ -31521,16 +32178,32 @@ the two-axis form). Two tables feed that read-back per ring edge:
                             the run's own  segments
 ```
 
-> **Correction, and it is the load-bearing one in this subsection.** An earlier
-> form of (c) reasoned that a chain whose two ends coincide has total chord length
-> `0` at *every* resolution, so **both** tables take §8.2.2.1.1's
-> [zero-length-chain fallback](#degenerate-chord-table) `[0, …, 0, 1]`, and built
-> the whole mirror-asymmetry story on reading that one table forward on `k` and
-> reversed on `j`. **That premise is false.** Only `g` takes the fallback. `f`
-> does not — and it fails to, at exactly the counts where the resample runs. An
+> **Correction, in two layers — and the second layer is the load-bearing one.**
+>
+> **Layer 1 (retired 2026-08-17, first pass).** An earlier form of (c) reasoned
+> that a chain whose two ends coincide has total chord length `0` at *every*
+> resolution, so **both** tables take §8.2.2.1.1's [zero-length-chain
+> fallback](#degenerate-chord-table) `[0, …, 0, 1]`, and built the whole
+> mirror-asymmetry story on reading that one table forward on `k` and reversed
+> on `j`. That premise is false: a collapsed chain materialised at a
+> non-power-of-two count has ULP-scale but strictly positive chords, so `f` does
+> **not** take the fallback at exactly the counts where the resample runs. An
 > implementation that applies the fallback on both axes produces a *different*
-> mesh from the reference's, and the difference is the ≈`729` quanta of (d), not a
-> rounding tail. The rest of (c) is the corrected account.
+> mesh from the reference's, and the difference is the ≈`729` quanta of (d), not
+> a rounding tail.
+>
+> **Layer 2 (this pass).** The replacement premise — *"`g` is built at a dyadic
+> `N`, so the source chain is bit-constant and `g` is always the fallback"* — is
+> **also false**, and its failure is what the whole `spread = 0` divergence
+> actually rides on. Dyadic sample parameters make bit-exactness *possible*, not
+> automatic: it additionally needs the meet point's own mantissa to cooperate
+> (below). When it does not, `g` is neither the fallback nor a clean monotone
+> table but a **saturating** one — it reaches `1` at some index `p < N` and
+> plateaus there — and a saturating `g` moves the **next** chain's emitted rim
+> off the profile polyline through
+> [`j*_rim = N − locate(1, g)`](#rim-j-coordinate). That, not the `f`-table
+> quantisation of layer 1, is the mechanism with the largest observable
+> consequence, and (e) restates the scope around it.
 
 **Why `g` is exactly degenerate and `f` is not.** Both tables are built by walking
 the chain's samples, accumulating chord lengths, and dividing through by the total
@@ -31556,16 +32229,64 @@ does not:
 
 `t = k / n` is dyadic for every `k` **iff `n` is a power of two**. So:
 
-- the **source** chain is materialised at `N`, which is a power of two *by
-  construction* (§8.2.2.1.1 step 1). Every sample is exactly `M`, the accumulated
-  length is exactly `0`, the guard fires, and `g = [0, …, 0, 1]` — the genuine
-  fallback.
-- the **target** chain is materialised at `segments`. But a down-resample runs at
+- the **target** chain is materialised at `segments`. A down-resample runs at
   all only when `segments` is **not** a power of two (§8.2.2.1.1 gate part (i)) —
   which is precisely when some `k / segments` is non-dyadic. So **whenever the
   table is used, `f` is built from a chain with ULP-scale but *strictly positive*
   chord lengths, the guard does not fire, and `f` is the ordinary normalisation of
   that noise.**
+- the **source** chain is materialised at `N`, a power of two *by construction*
+  (§8.2.2.1.1 step 1), so every `t` there **is** dyadic — and that is where the
+  story used to stop. It is not enough.
+
+<a id="dyadic-is-not-sufficient"></a>
+
+> **A dyadic `t` is necessary for the two-term form to return `M`, and it is not
+> sufficient. The meet point's mantissa decides the rest.** Write the two-term
+> form out on coincident ends:
+>
+> ```text
+>    (1 − t)·M + t·M          with  t  dyadic,  everything in f32
+> ```
+>
+> `1 − t` is exact for dyadic `t`, so both coefficients are short-mantissa
+> constants. But each **product** is an independent rounding: `t·M` is exact only
+> when `M`'s significand has enough trailing room to absorb the multiplication,
+> and likewise for `(1 − t)·M`. When *both* products are exact the sum returns `M`
+> bit-exactly — that is a **sufficient** condition, not a characterisation: two
+> inexact products whose errors cancel, or whose sum rounds back, also land on `M`,
+> which is why the drift pattern in the measured table below is sparse and
+> irregular rather than "every non-halving `t`". At `t = 1/2` the two products are
+> exact for every finite `M` (halving only decrements the exponent). At
+> `t = 3/8`, `5/8`, `3/4`, … exactness holds only for particular `M`, and the
+> cancelling cases are not predictable from `t` alone either.
+>
+> So a collapsed chain at a dyadic resolution is **generally** constant and
+> **not always** constant, and which of its interior samples drift is a function
+> of the meet point's coordinates alone.
+>
+> **Measured**, at `offset = 0.25`, `segments = 5`, hence `N = 8`, meet point
+> `M = (0.24999999, 0.25, 0)` on the fan of (d):
+>
+> ```text
+>    k              =   0    1    2    3    4    5    6    7    8
+>    source sample      M    M    M    M′   M    M′   M    M    M     M′ = M ± 1 ulp
+>    chord to k−1            0    0    d    d    d    d    0    0
+>    normalised g_k     0    0    0    ¼    ½    ¾    1    1    1
+> ```
+>
+> `g` is neither the `[0, …, 0, 1]` fallback nor a well-formed monotone table.
+> It **saturates**: `g_6 = g_7 = g_8 = 1`, so
+> `locate(1, g) = 6 < 8 = N` and the next chain's rim is read at
+> [`j*_rim = 8 − 6 = 2`](#rim-j-coordinate) — two rows inside the relaxed net.
+>
+> And note which chain: on this same run the *sibling* arc of the same
+> mirror-symmetric junction **is** exactly degenerate, so its `g` is the genuine
+> fallback and its successor's rim reads at `j*_rim = 0`. **The two arcs of one
+> symmetric junction land on different branches of the guard on the source side
+> too**, which is a second, independent generator of the asymmetry of (d) — and
+> one that no reasoning from `segments` alone can predict, because the two arcs
+> have the same `segments` and differ only in where they sit in space.
 
 The resulting `f` is a table of `0`s, halves, and `1`s determined by *which*
 samples happened to round off `M` and in which direction. Measured on the fan of
@@ -31583,25 +32304,39 @@ samples happened to round off `M` and in which direction. Measured on the fan of
 
 **These tables depend on the meet point's coordinates, not only on `segments`.**
 At a meet point whose components are exactly representable with a short mantissa
-— `M = (0.5, 0.5, 0)`, `M = (0.25, −0.125, 0)` — the two-term form *does* return
-`M` bit-exactly at every `t`, the guard fires, and `f` is the fallback at every
-count. Two junctions with the same topology, the same `segments` and the same
-miter therefore take **different branches of the same guard** purely on where they
-sit in space. That is the honest characterisation of the reference's behaviour
-here, and (g) says what to do about it.
+— `M = (0.5, 0.5, 0)`, `M = (0.25, −0.125, 0)` — the two-term form was measured
+to return `M` bit-exactly at every count tried, the guard fires, and `f` is the
+fallback throughout. Two junctions with the same topology, the same `segments`
+and the same miter therefore take **different branches of the same guard** purely
+on where they sit in space. Read the short-mantissa cases as *measurements on
+those meet points*, not as a theorem: the governing rule is the
+[mantissa-cooperation](#dyadic-is-not-sufficient) one above, which is a joint
+condition on `M` **and** on each individual `t`, and there is no clean class of
+`M` for which it holds at every `t`. That is the honest characterisation of the
+reference's behaviour here, and (g) says what to do about it.
 
-**How the asymmetry arises, given those two tables.** Read §8.5.5.5(d)'s two-axis
-form with `g` degenerate and `f` not:
+**How the asymmetry arises, given those two tables.** There are **three**
+generators, and they are worth separating because they have very different
+magnitudes and very different fingerprints. The first two live in the cap
+interior and are the subject of the bullets below; the third is the rim
+displacement, is the largest, and gets its own paragraph after them.
 
-- Against a degenerate `g = [0, …, 0, 1]`, the source-position lookup is a **step
-  function with only two outputs**: any query strictly below `1` lands at source
-  position `0`; a query of exactly `1` lands at source position `N`. Everything in
-  between is erased.
-- So each entry of `f` is quantised to one of the two ends of the source axis by
-  whether it is `1` or not — and, when it is neither `0` nor `1`, to a position
-  `N − 1 + f_k` inside the *last* source span, which the seam rules
-  ([backward](#seam-backward), forward) then rewrite into a **neighbouring
-  sector's** stored slots.
+Read §8.5.5.5(d)'s two-axis form with `g` **fully** degenerate and `f` not:
+
+- Against a fully degenerate `g = [0, …, 0, 1]`, the source axis **collapses into
+  its final span**. The interpolant `ĝ` is flat at `0` all the way to `N − 1` and
+  climbs to `1` only across the last span, so by the [definition of
+  `locate`](#source-position-locate) every query `q ∈ (0, 1]` lands at position
+  `N − 1 + q`, and only `q = 0` lands at position `0`. The `N − 1` interior source
+  indices are unreachable; the whole target chain is read out of one span.
+  (**Not** "everything below `1` lands at position `0`" — that was an earlier form
+  of this bullet, and it confuses the *source* table's role with the *target*
+  table's, where a fallback `f` does put every interior query at `0`.)
+- On the `j` axis the same table gives ring positions `N − (N − 1 + q) = 1 − q`,
+  all inside the **first** ring span — the reflection of the same collapse. So a
+  fully degenerate source table pins its consumer to one span on each axis, and the
+  seam rules ([backward](#seam-backward), forward) then rewrite the chain-axis
+  reads into a **neighbouring sector's** stored slots.
 - The `k` axis reads `f` **forward**, the neighbouring sector's `j` axis reads it
   **reversed** (§8.5.5.5(d)). Mirror symmetry of the emitted cap requires
   `f_k = 1 − f_{segments − k}`. **No table in the column above satisfies that** —
@@ -31629,6 +32364,76 @@ implementor will trip on:
   the centre-polygon slot of the block whose *`j`* axis is the arc-B chain —
   lands on the **`E(90°)`** chain. Those are two different ring edges of the
   junction, and their images under `x ↦ −x` are not each other.
+
+<a id="saturating-g-rim"></a>
+
+**The third generator, and the one with the largest and quietest consequence: a
+*saturating* `g` displaces the NEXT chain's rim.** The two bullets above are
+about a `g` that is fully degenerate, which erases the source axis but leaves the
+rim on the profile polyline (`locate(1, [0, …, 0, 1]) = N`, so `j*_rim = 0`). The
+[measured](#dyadic-is-not-sufficient) case is the other one: `g` saturates at
+`p < N`, and then
+
+```text
+   j*_rim  =  N − p  >  0
+```
+
+so **chain `i`'s first `⌊segments/2⌋` emitted rim samples are lerped along source
+row `N − p` of the relaxed net instead of along the profile polyline**, where `i`
+is the chain *after* the degenerate one. See ["The rim's own `j`
+coordinate"](#rim-j-coordinate) for the rule and for why only the first half
+moves. Four properties make this the generator to key a diagnosis on:
+
+- **It displaces the *emitted boundary*, not the interior.** Those rim vertices
+  are shared with the beveled edge's cross-section, so the moved vertices sit on
+  the visible seam between the cap and the edge strip.
+- **The chain that is degenerate is never the chain that moves.** The zero-length
+  arc's own rim is one repeated point either way; its *successor* around the ring
+  is what gets displaced, through `g_{i−1}`.
+- **Nothing else changes.** Same census, same ring split, same face count, same
+  interior. A fill that emits its rim from the profile chain alone diverges here
+  and nowhere else, and the residual is *exactly* the moved rim samples —
+  worked in (e).
+- **It is invisible at every count where `g` does not saturate**, which includes
+  every well-conditioned fixture and, at a cooperative meet point, every count at
+  all. Absence of the symptom is not evidence about the rule.
+
+> **Worked, with zero residual — the whole divergence accounted for by two
+> vertices.** Same station as the measurement above: the fan of (d) at
+> `offset = 0.25`, `segments = 5`, `N = 8`, `miter_inner = ARC`, `spread = 0`,
+> chain `0` the collapsed arc whose `g` is the saturating
+> `[0, 0, 0, ¼, ½, ¾, 1, 1, 1]`, chain `1` its successor.
+>
+> Compare the cap-vertex multiset the reference emits against the one a
+> profile-emitting fill produces. They differ in **exactly two elements each**,
+> and the four are identified:
+>
+> ```text
+>    profile-emitting fill     chain 1's 1-D chord read-back at source
+>                              positions 1.6 and 3.2   (its own f, its own g)
+>
+>    reference                 sample( chain 1, j* = 2, 1.6 )
+>                              sample( chain 1, j* = 2, 3.2 )
+>
+>                              j* = 2 = N − locate(1, g_0) = 8 − 6
+> ```
+>
+> The two `k` positions are checkable in one line: chain `1` is well-conditioned, so
+> its tables are the uniform ones (`f_k = k/5`, `g_m = m/8`) and
+> `locate(k/5, g) = 8k/5`, giving `1.6` and `3.2` at `k = 1, 2`. Both sides read the
+> same two `k` positions; only the row differs.
+>
+> The reference's two are values the profile-emitting fill has **already
+> computed** elsewhere in its own interior, to the quantum — they are net rows,
+> not new geometry. Two moved vertices is `⌊segments/2⌋ = 2`, the first-half rim
+> count of ["The rim's own `j` coordinate"](#rim-j-coordinate), on the one chain
+> whose predecessor saturated. Nothing else in the cap differs, the census is
+> identical, and the residual after accounting for these two is zero — which is
+> what makes this a mechanism rather than a correlation.
+>
+> **Provenance: measured in a diagnostic run, not pinned.**
+
+<a id="mirror-asymmetric-cap"></a>
 
 **(d) Consequence: a mirror-symmetric junction gets a mirror-*asymmetric* mesh, and
 that is the reference's own answer.** Take the flat 12-spoke fan
@@ -31674,6 +32479,16 @@ the **excess** — an order of magnitude above both controls.)
 > degenerate chain's `k` axis and a degenerate chain's reversed `j` axis meet, and
 > it is the `f`-table quantisation of (c) that puts them there.
 >
+> **Why the rim rows come out mirror-exact *here*, given that the two halves of a
+> rim need not be reflections at all** ([the structural answer](#rim-j-coordinate),
+> restated fifteen lines below): the halves need not agree, and on this station they
+> do, because neither source table saturates at `offset = 0.2`, `segments = 3` —
+> so `j*_rim = 0` on every sector, both halves reduce to the same 1-D read-back, and
+> the mirror symmetry of the ring carries through them. This station's asymmetry is
+> the *interior* generator only. The station where the rim rows stop being
+> mirror-exact is the saturating one of [(e)](#saturation-predicate), and that is a
+> different measurement.
+>
 > **What a fallback-on-both-axes implementation reads here is ≈`9` quanta, not
 > `729.5`.** That is the number to compare against when auditing a backend on this
 > fixture: matching `729.5` requires the `f`-table of (c); applying the fallback
@@ -31682,6 +32497,22 @@ the **excess** — an order of magnitude above both controls.)
 > the metric reports as single-digit quanta. A backend reading single-digit quanta
 > at `segments = 3` has **not** matched the reference — it has implemented the
 > retired premise.
+>
+> **Why a mirror-symmetric junction can produce a mirror-asymmetric cap at all —
+> the structural answer, which is not about miters.** A sub-patch is not a
+> sector: block `i` reads chain `i`'s table on `k` and chain `i − 1`'s table,
+> reversed, on `j` (§8.5.5.5(d)). So the fill's unit of work **straddles** a
+> boundvert, and a reflection of the junction that swaps two chains does *not*
+> map "the block that owns chain `A`'s first rim half" onto "the block that owns
+> chain `B`'s first rim half" — those are different blocks with different
+> partners. Concretely, one chain's rim is emitted in [two halves by two
+> different sub-patches](#rim-j-coordinate), carrying two different `j`
+> coordinates drawn from two different chains' tables; there is no arithmetic
+> reason for the halves to be reflections of each other. On a well-conditioned
+> ring the two tables involved are near-identical and the asymmetry stays at the
+> `f32` floor, which is why this is invisible everywhere else. Degeneracy does
+> not *create* the asymmetry; it makes the two tables violently different and so
+> makes it visible.
 
 **(e) The scope is "does the down-resample reach an interior sample", not "is
 `segments` odd".** This is worth stating flatly because the odd/even reading is
@@ -31723,22 +32554,75 @@ guard therefore *fails* to fire on `f`. The two coincide exactly, so the LIVE se
 resample runs, therefore the fallback is consumed on both axes" — that is the
 retired premise, and (c) is where it is retired.
 
-**What is *not* fixed by `segments` is the magnitude.** Per (c) the `f` table
-depends on the meet point's coordinates, so two junctions at the same `segments`
-with the same topology can sit on different sides of the guard. A fixture whose
-meet point has a short mantissa (`(0.5, 0.5, 0)`, `(0.25, −0.125, 0)`) takes the
-fallback on `f` too, at every count; the fan of (d) does not. A sweep over
-`segments` on one fixture therefore establishes the LIVE **set** but not the
-per-count **values**, and a backend can agree on one fixture's numbers while
-diverging on another's.
+<a id="saturation-predicate"></a>
+
+**But LIVE is not the same predicate as DIVERGES, and conflating the two is how
+this row acquired a false scope.** "The resample runs" says only that the two
+tables are *consulted*. Whether a fill that emits its rim from the profile chain
+alone then diverges from the reference is a **third**, independent condition, and
+it is stated on the source table rather than on `segments`:
+
+```text
+   a chain's block diverges  ⟺  the PREVIOUS chain's source table saturates
+                             ⟺  locate(1, g_{i−1}) < N
+                             ⟺  g^{(i−1)}_{N−1} == 1
+```
+
+Nothing else correlates. Not `segments`, not `N`, not parity, not the
+`f`-table's shape — those all move the *magnitude* around and none of them
+decides the *presence* of the divergence. This is [the third
+generator](#saturating-g-rim) of (c) restated as a test an implementor can
+evaluate: build the source table, ask whether its final chord survived
+normalisation, and you know whether the neighbouring rim is on the profile
+polyline or two rows inside the net.
+
+> **Evidence, and what it retires: an `offset` sweep on one fixture family.**
+> The scope this row carried until now — *"diverges at non-power-of-two
+> `segments ≥ 9`, with `N = next pow2 ≥ max(4, segments) ≥ 16` as the bisection
+> handle"* — was read off a fixture family that holds `offset = 0.2` and sweeps
+> `segments`. Sweeping `offset` instead, on the same family, breaks it in both
+> directions:
+>
+> ```text
+>    offset   segments 5    segments 7    segments 9 … 17
+>    0.2      agree         agree         diverge          ← the old scope
+>    0.25     1191 q        1287 q        —   (not swept)
+>    0.375    —             —             AGREE
+>    0.5      —             —             AGREE
+> ```
+>
+> `segments = 5` and `7` are counts the *live sibling arm* runs green at
+> `offset = 0.2`; at `offset = 0.25` they diverge by ~1200 quanta. `segments =
+> 9 … 17` are the counts the old scope called the failing band; at
+> `offset = 0.375` and `0.5` they agree. So **both** halves of the old
+> statement — the `≥ 9` floor and the `N ≥ 16` handle — are artefacts of one
+> held `offset`. What varies with `offset` is the meet point `M`, and what
+> varies with `M` is whether the source chain's dyadic samples come out
+> bit-constant — i.e. exactly the saturation predicate above.
+>
+> **Provenance: measured in a diagnostic sweep, not pinned.** No test in the
+> suite discriminates these rows. Treat the predicate as the spec and the sweep
+> as the reason the previous scope was withdrawn.
+
+**What is *not* fixed by `segments` is the magnitude — or, as it turns out, the
+presence.** Per (c) both tables depend on the meet point's coordinates, so two
+junctions at the same `segments` with the same topology can sit on different
+sides of the guard, and the same junction at two `offset`s can too. A sweep over
+`segments` on one fixture at one `offset` therefore establishes **neither** the
+diverging set nor the per-count values. Any scope written as a set of `segments`
+is a statement about a fixture; the statement about the operator is the
+saturation predicate.
 
 **(f) It is a removable singularity, and its guard is exact — but its
 *conditioning* is not.** The guard on the **accumulated chord length** fires only
 at an exactly zero
 chord, and a chord is exactly zero only when `M + spread·d` rounds back to `M` in
-`f32` **and** the chain's sample parameters are dyadic — the second conjunct is
-(c)'s, and it is what makes the guard's exactness a statement about the *source*
-table `g` in practice. At `offset = 0.2` on the fan above the first conjunct holds
+`f32` **and** the chain's sample parameters are dyadic **and** `M`'s mantissa
+cooperates with each of them ([(c)](#dyadic-is-not-sufficient)). The last two
+conjuncts are why the guard's exactness is not, in practice, a statement that the
+*source* table `g` is always the fallback: when the third fails, `g` is a
+saturating table instead and the guard never fires on it at all.
+At `offset = 0.2` on the fan above the first conjunct holds
 for every `spread ≲ 1e-8`. Just
 outside it the guard does not fire, but the fraction table is being built from
 differences of a few ULPs, so it is numerically meaningless for another decade or
@@ -31762,15 +32646,44 @@ it fixes.
 > visible only somewhere in this un-pinned decade. Treat the exactness of the guard
 > as spec, and the decay numbers as the evidence for why an inexact one is worse.
 
-**(g) What an implementor must do.** Three things, and only the third is peculiar:
+**(g) What an implementor must do.** Five things. The first two are ordinary; the
+last three are each peculiar in a different way — item 3 constrains the operator's
+**scheduling**, item 4 constrains a **tie-break** nobody would guess, and item 5
+constrains an **expression** rather than a value:
 
 1. Let the cell-frame builder's clause (1) handle (b) — it already does, and its
    emission (an even interpolation between coincident ends) is the arc.
 2. In the chord-fraction resample, implement the zero-total fallback as
    §8.2.2.1.1's [`[0, …, 0, 1]`](#degenerate-chord-table) — **not** as a uniform
-   table and **not** as "return the raw chain unchanged". That is still right, and
-   it is still where the *source* table `g` lands. It is just not the whole story.
-3. **Match the arithmetic of the collapsed-chain sampler and of the chord
+   table and **not** as "return the raw chain unchanged". That is still right,
+   and it is still where a *fully* degenerate source table `g` lands. It is just
+   the least interesting of the branches a collapsed chain can take: a
+   **partly** degenerate one never reaches this guard at all.
+3. **Emit the rim from the resampled net, not from the profile chain — and
+   schedule it accordingly.** The rim samples `(i, 0, k)` are the `j = 0` row of
+   the two-axis read (§8.5.5.5(d), ["The rim's own `j`
+   coordinate"](#rim-j-coordinate)), whose `j` source coordinate
+   `j*_rim = N − locate(1, g_{i−1})` belongs to the **previous** chain. A fill
+   that finalises each chain's emitted chain from that chain's own two tables —
+   the shape §8.2.2.1.1 step 3 invites — is correct on every non-saturating
+   junction and wrong on exactly [the saturating ones](#saturation-predicate).
+   Because those rim vertices are shared with the beveled edge's cross-section,
+   this is a **scheduling** constraint as much as an arithmetic one: the ring's
+   emitted chains cannot be finalised before the cap's source net and both
+   flanking chains' index tables exist.
+4. **Implement [`locate`](#source-position-locate) as the *least* position at
+   which the source table reaches the query.** A span search written as "the last
+   span whose lower endpoint is `≤ q`", or one that resolves a plateau to its
+   midpoint or to its far end, will disagree with the reference precisely on a
+   saturating table — which is the only place any of this is observable. The
+   consequences to check your implementation against are the four listed at
+   `#source-position-locate`; the sharpest is
+   `locate(1, g) = min { m : g_m = 1 }`. Note also what *is* free: the
+   `(span index, fraction)` [representation](#locate-representation) at an integer
+   position is not observable, so the reference's two rewrites need not be
+   reproduced. Getting the tie-break right is the obligation; getting the spelling
+   right is not.
+5. **Match the arithmetic of the collapsed-chain sampler and of the chord
    accumulation, not merely their algebra.** Per (c) the target table `f` is
    decided by ULP-level rounding, so this is the rare place in the operator where
    the *expression* is part of the contract. Concretely, in `f32`:
@@ -31828,12 +32741,15 @@ because at a non-power-of-two `segments` there is no single table to apply — w
 operator has.
 
 > **If a project decides not to take that obligation**, the honest form of the
-> decision is: pin `spread = 0` at power-of-two `segments` only (where both tables
-> take the fallback and the answer *is* algorithmic), and record the
+> decision is: pin `spread = 0` at power-of-two `segments` only (where no
+> down-resample runs at all, so the answer *is* algorithmic), and record the
 > non-power-of-two counts as a known numeric divergence with this subsection as
 > the reference. Do **not** record it as "the fallback table read in reverse" —
 > that description is retired, and a backend built to it will read single-digit
-> quanta where the reference reads hundreds ((d)'s box).
+> quanta where the reference reads hundreds ((d)'s box). Do **not** record it as
+> a set of `segments` either: per [(e)](#saturation-predicate) the diverging set
+> moves with `offset`, so a `segments`-shaped scope will be wrong on the next
+> fixture.
 
 **Pinned.** The reference-side property — mirror-exact at `segments ∈ {2, 4}`,
 mirror-asymmetric by an order of magnitude at `segments ∈ {3, 6}` — is pinned
@@ -31841,39 +32757,58 @@ oracle-only by
 `adj_cap_zero_spread_inner_miter_breaks_mirror_symmetry_exactly_when_the_resample_runs`
 in `bmesh-compat-tests/tests/bevel_adj_boundary_resample.rs`. The cross-backend
 arm is
-`bevel_edge_inner_miter_arc_zero_spread_diverges_at_odd_segments_cube_corner_flat_fan_and_reflex_ring`
-in `bmesh-compat-tests/tests/bevel_pipe_gate_reachability.rs` (runnable,
-`#[ignore]`d on the divergence this subsection now specifies).
+`bevel_edge_inner_miter_arc_zero_spread_agrees_over_the_offset_by_segments_saturation_grid_cube_corner_flat_fan_and_reflex_ring`
+in `bmesh-compat-tests/tests/bevel_pipe_gate_reachability.rs` — runnable, **not**
+`#[ignore]`d, and **agreeing**. It walks an `offset × segments` grid
+(`offset ∈ {0.125, 0.2, 0.25, 0.3, 0.375, 0.5}` ×
+`segments ∈ {3, 5, 6, 7, 9 … 15, 17, 18, 20, 23, 24, 31, 33}`) across four
+junction classes and reads `0`–`1` canonical quanta at every station, census
+identical everywhere — the same floor the `miter_inner = SHARP` control reads,
+i.e. ordinary two-backend `f32` read-back noise. The stations that once read
+`2050`–`2780` quanta (cube corner) and `436`–`570` (flat fan) now read `0`–`1`.
 
-**Read that arm's ignore reason against this subsection, not the other way round.**
-It predates the subsection and is stale in three separate ways, the last of which
-matters most:
+**The `offset` axis is what makes that grid non-blind, and it is not optional.**
+Per [(e)](#saturation-predicate) saturation is a knife-edge mantissa condition,
+so a grid that holds `offset` fixed can report an *absence* of divergence that is
+really an absence of saturating junctions. The arm's six offsets are backed by a
+finer diagnostic sweep beside it — `offset` `0.05 → 0.35` in `0.005` steps ×
+`segments ∈ {3, 5, 6, 7, 9, 11, 13}` × three classes — whose worst station is
+also `1` quantum. An implementor re-deriving this coverage should keep the
+`offset` axis for the same reason.
 
-1. **Scope.** It says "odd segments"; the predicate is
-   `segments ≥ 3 ∧ segments` not a power of two — (e). Its own measurements
-   (`3` and `5`) are consistent with both readings, so nothing in the arm catches
-   the difference; `segments = 6` would.
-2. **Mechanism.** It attributes the divergence to an unnormalisable arc chord
+**Three accounts this arm used to carry are retired, and the third is the one
+worth remembering.** They are recorded here because each is a plausible reading of
+the symptom that a re-derivation could arrive at again:
+
+1. **Scope.** The arm's earlier name and ignore reason scoped the divergence to
+   *non-power-of-two `segments ≥ 9`*, with `N ≥ 16` offered as a bisection
+   handle. Both are artefacts of the fixture family's held `offset = 0.2`; the
+   `offset` sweep in [(e)](#saturation-predicate) breaks them in both directions,
+   missing real divergence at `segments = 5` and `7` and reporting divergence at
+   `9 … 17` that a wider `offset` does not see. The operator-level predicate is
+   `locate(1, g_{i−1}) < N`, and no set of `segments` expresses it. (A still
+   earlier string said "odd segments"; that was retired first and is a different
+   error from this one.)
+2. **Mechanism.** It attributed the divergence to an unnormalisable arc chord
    resolved by traversal order. Part (a) retires the first half — the chord is
    never read as a direction, so there is nothing to normalise — and the closing
    paragraph of (g) retires the second: block `i` depends only on sectors `i` and
-   `i − 1`, so no enumeration order enters. The actual mechanism is (c): a
-   **fallback** source table `g` read against a **rounding-noise** target table
-   `f`, forward on `k` and reversed on the neighbour's `j`.
-3. **Ownership.** It flags the divergence as a probable *guide gap*, on the
-   grounds that the guide did not say what an arc start does with a degenerate
-   chord. That reading was retired once, on the strength of (c)'s first account,
-   and (c)'s correction **reinstates it in a narrower form**: the guide gap was
-   real, it was in (c) itself, and it is closed by (c)'s
-   [target-table paragraphs](#degenerate-arc-target-table) and (g).3. A backend
-   that implemented the retired premise faithfully is *not* defective against the
-   spec it was given; it is correct against a spec that was wrong. The divergence
-   it exhibits is the ≈`9`-quanta reading of (d)'s box.
-
-Refreshing the reason string — and re-running the arm against whatever the
-implementation side now does — is the A/B author's job, tracked in `FOLLOWUPS.md`.
-Until that lands, the string is the older account and this subsection is the
-current one.
+   `i − 1`, so no enumeration order enters. The actual mechanism is (c)'s
+   [third generator](#saturating-g-rim): a **saturating** source table `g` gives
+   the *next* chain's rim a non-zero `j` source coordinate, and a fill that emits
+   its rim from the profile chain alone puts `⌊segments/2⌋` rim vertices per
+   affected chain in the wrong place. The residual was exact — see (e) — not a
+   rounding tail, which is why the fix moved it to zero rather than shrinking it.
+3. **Ownership.** It flagged the divergence as a **`loopmesh-bug`**, on the
+   grounds that the two arcs' meet points are bit-identical between the backends
+   and that (c)'s published target tables reproduce term for term from them. Both
+   of those observations are correct and the conclusion drawn from them is not:
+   the inputs and the `f` tables were never the site. The site is the rim's `j`
+   coordinate, and the classification is **`guide-gap`**. A fill that emits the
+   rim from the profile chain implemented §8.2.2.1.1 step 3 exactly as written;
+   the step was written as a standalone 1-D rule when it is a specialisation
+   ([step 3's own caveat](#step3-is-a-specialisation)). Emitting the rim from the
+   resampled net per (g) item 3 is what closed the gap.
 
 ##### 8.9.6 Element-count deltas
 
