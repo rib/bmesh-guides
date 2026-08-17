@@ -7375,10 +7375,27 @@ assertion.
 >   position. The measurement lives on the `oblique_valence4_flat_apex` fixture, via
 >   the passing cross-backend A/B arms
 >   `bevel_edge_square_grid_near_flat_ring_seed_diverges_even_segments_2` and
->   `..._parallel_offset_diverges_even_segments_4`. It remains a *per-site* rule (it
+>   `bevel_edge_square_grid_near_flat_ring_parallel_offset_diverges_even_segments_4`.
+>   Every sector of that fixture classifies **non-reflex**, so
+>   what is pinned *there* is the non-reflex reach of the rule (near-flat sectors
+>   included); the proposal does not run at a *reflex-classified* or **straight**
+>   boundvert at all (§8.5.5.5(f.5) case 4), and those two suppressions are pinned
+>   separately — on **both** backends, by running arms that assert the pass-2 seed
+>   values and the *absence* of this rule's foot — under case 4's own measurement
+>   blocks. It remains a *per-site* rule (it
 >   names the edge's line directly) and is **not** claimed as an instance of the
 >   terminal §7.5.1 "first = disk predecessor" rule — but the foot it places is now
 >   measured, not merely asserted.
+> - **§8.5.5.5's pass-2 two-arc meet** (the sector flanked by two arc starts; the meet
+>   of `E`'s line with the line through the sector's two boundverts) — takes the point
+>   on the **edge**'s line, the same designation as the pass-1 entry above and for the
+>   same per-site reason. When the two lines are **skew** this is the closest-approach
+>   point *on `E`*, never the midpoint of the closest pair; the `mid(B_i, B_{i+1})`
+>   fallback belongs to the **(anti)parallel** case alone. **Not discriminated by
+>   measurement**: every fixture reaching this branch is planar, and there the meet
+>   fires *and* coincides with the midpoint (both boundverts sit `offset` from `E`'s
+>   line on opposite sides), so the arm that reads the value cannot tell the two
+>   outcomes apart — see §8.5.5.5(f.5)'s two-arc account.
 > - **§8.2.2.1's arc `mid`** (the foot on `E`) — takes the point on the **edge**'s
 >   line, on its own authority. Stated as a *per-site* rule; **not oracle-pinned as
 >   an instance of the terminal rule** (§7.5.1 defines "first" by disk order, which
@@ -10257,7 +10274,7 @@ construction*, and that locality is what makes irregular junctions behave.
 
 #### 7.6.3 The patch face and the count delta
 
-<a name="patch-face-ring-gate"></a>
+<a id="patch-face-ring-gate"></a>
 
 > **Read the whole subsection with `n`, the boundvert **ring size**, as the
 > variable — never `s`, the beveled-edge count.** For the base sharp junction the
@@ -19881,6 +19898,8 @@ intersection pattern of **parallel offset lines**. Its shape:
 > face-drop step runs, and there the midpoint is only provisional. Do **not**
 > generalise this site's rule back to the offset-line meets of §7.5.1 / §7.6.2.
 
+<a id="square-lattice-parallel"></a>
+
 **"Parallel" here means parallel-*but-distinct*, not coincident — and it is a real
 case, not an input guard.** The lattice's `parallel` branch is reachable as a
 sector opens toward flat: as the sector's dihedral widens, its two swept offset-line
@@ -19962,7 +19981,10 @@ everywhere, so start from the geometry.
 First, the fact that makes the pass make sense — it is just **§7.6.1's boundvert
 model** (each beveled edge `g_k` connects `B_{k−1}` to `B_k`, so `s` beveled edges
 give `s` boundverts, one per disk sector) read from the boundvert's side rather than
-the edge's:
+the edge's. Read that count as the **un-mitered** one: a firing miter enlarges the
+ring past `s` (§7.6.3's [ring-size box](#patch-face-ring-gate) — `+2` boundverts per
+`PATCH`, `+1` per `ARC`), and everything below is indexed by the **enlarged**
+boundvert count, never by `s`.
 
 ```text
    B_i sits at the offset-meet of TWO CONSECUTIVE EDGES at v.  Name them
@@ -20006,10 +20028,31 @@ or an arc never gets a sharp evaluation):
    `C_{i+1}`, the sector *trailing* the arc: that centreline stays open to a pass-1
    proposal from the still-live `B_{i+2}` under the usual closer-to-`v` arbitration,
    and falls to pass 2 only if nothing proposes for it.
-3. **Sharp or reflex boundvert** — the angle at `v` between `edge_in(i)` and
-   `edge_out(i)` is well-defined and non-collinear, whether **convex** *or* **reflex**.
-   Proposes a candidate for **both** adjacent centrelines, one per bounding edge, and
-   this is the case the name "parallel offset" is about:
+3. **Sharp (non-reflex, non-straight) boundvert** — `B_i`'s own disk sector, the wedge
+   at `v` between `edge_in(i)` and `edge_out(i)`, is classified **non-reflex *and* not
+   straight** by §8.9.1's three-way signed test. **That classification is the case's
+   entry condition, not a description of it** — a boundvert whose sector comes back
+   *reflex* falls through to case 4 and proposes nothing (see case 4, which is where
+   the reflex geometry is worked). This is the same predicate, evaluated the same way
+   on the same two edges, that decides whether an inner miter fires at that corner
+   (§8.9.3); reading it off a *different* frame here than §8.9.1 uses there is the
+   defect this case is most often built with, and its signature is described under
+   case 4.
+
+   Two clarifications that the rest of this subsection leans on. First, **"the same
+   predicate" means the classification and nothing more**: the miters wrap it in gates
+   of their *own* (the `miter_inner` / `miter_outer` parameter, and §8.9.2's `s ≥ 3`
+   beveled-edge count for the outer one), and this pass has none of them — it reads the
+   three-way verdict directly. There is in particular **no "firing margin" test here**;
+   see case 4. Second, the title says *non-reflex*, not *convex*, deliberately:
+   §8.9.1's "the two notions of 'reflex' come apart" passage is emphatic that
+   convex/reflex is the **swept-angle** notion while the gate here is the **signed 3-D
+   test**, and that a strongly folded sub-`180°` sector is not excluded a priori from
+   reading reflex. Wherever this subsection says "reflex" or "non-reflex" it means the
+   verdict of that test, never the swept angle.
+
+   A boundvert that passes proposes a candidate for **both** adjacent centrelines,
+   one per bounding edge, and this is the case the name "parallel offset" is about:
 
    ```text
       candidate for CL_i        (the sector AFTER B_i):
@@ -20037,37 +20080,357 @@ or an arc never gets a sharp evaluation):
 
    This is a **per-site** rule: this site names the bounding **edge**'s line
    directly, and it is *not* an instance of §7.5.1's first-line rule (§7.5.1 defines
-   "first" by **disk order**, which this site has no notion of). It is now
-   **oracle-pinned**: measured at a strongly-oblique valence-4 sharp junction, the
-   foot this rule places — resolved against its sibling proposal by the closer-to-`v`
-   tiebreak below — reproduces BMesh's placed centreline seed at *every* spoke, to
-   the canonical position quantum. The backing measurement lives on the
-   `oblique_valence4_flat_apex` fixture, exercised by the passing cross-backend A/B arms
+   "first" by **disk order**, which this site has no notion of). The **foot
+   construction, and the arbitration that resolves it against its sibling, are
+   oracle-pinned at non-reflex corners including strongly near-flat ones**: measured at a
+   strongly-oblique valence-4 junction, the foot this rule places — resolved against
+   its sibling proposal by the closer-to-`v` tiebreak below — reproduces BMesh's
+   placed centreline seed at *every* spoke, to the canonical position quantum. The
+   backing measurement lives on the `oblique_valence4_flat_apex` fixture, exercised by
+   the passing cross-backend A/B arms
    `bevel_edge_square_grid_near_flat_ring_seed_diverges_even_segments_2` and
-   `..._parallel_offset_diverges_even_segments_4`. (§8.2.2.1's arc `mid` likewise names `E`'s line,
+   `bevel_edge_square_grid_near_flat_ring_parallel_offset_diverges_even_segments_4`
+   (`op_bevel.rs`). **Read the scope of
+   that citation precisely**: every sector of that fixture classifies **non-reflex**
+   (they are convex by swept angle too) — it carries no reflex sector and fires no
+   outer miter, as its own description records — so those two arms pin this case's
+   *non-reflex* reach, one very-open near-flat sector included, and say nothing
+   whatever about a reflex-classified corner. The reflex side is pinned **separately**,
+   by the two running arms set out under case 4 — which hold *both* backends to pass 2's
+   projection there and to the **absence** of the foot this case would have placed.
+   (§8.2.2.1's arc `mid` likewise names `E`'s line,
    on its own authority, and has not been separately measured.) If a pair is parallel
    and does not meet at all, that candidate is simply not proposed (the other one
    still is).
-4. **Straight or degenerate boundvert** — the two bounding edges are **collinear**
-   through `v` (a *straight* corner), or the boundvert lacks a well-defined second
-   bounding edge (a missing / zero-direction edge). In either geometry case 3's
-   companion parallel line runs (anti)parallel to the bounding edge's own line, so their
-   closest-approach foot is at infinity: no candidate is proposed, and the affected
-   centreline is left to pass 2. (This is the "parallel pair, not proposed" fall-through
-   already noted at the end of case 3.)
+4. **Reflex-classified, straight, or degenerate boundvert — proposes nothing.** Three
+   distinct geometries land here, and they are suppressed for two *different* reasons.
+   The affected centreline is left to pass 2 in all three. ("Reflex-classified", again,
+   is the verdict of §8.9.1's signed test, not a statement about the swept angle; the
+   `θ ∈ (180°, 360°)` readings below are the **planar** specialisation, where the two
+   notions do coincide.)
 
-   A **reflex** boundvert is emphatically *not* this case. Its two bounding edges meet at
-   a well-defined, non-collinear angle, so case 3's foot-on-edge-line **is** defined and
-   the reflex boundvert **proposes for both of its adjacent centrelines exactly as a
-   convex one does**. The parallel-offset proposal is therefore *unconditional in the
-   corner's convex/reflex classification* — only the collinear/degenerate geometry above
-   suppresses it. This matters most at a strongly-oblique near-flat junction, where the
-   reflex (very-open) sector's boundvert contributes the **near-`v`** foot that the
-   closer-to-`v` arbitration below keeps as the survivor; skipping the reflex boundvert
-   there would strand its shared centreline on the far proposal. It is oracle-pinned by
-   the passing cross-backend A/B arms
-   `bevel_edge_square_grid_near_flat_ring_seed_diverges_even_segments_2` and
-   `..._parallel_offset_diverges_even_segments_4`.
+   - **Straight** — the two bounding edges are **collinear** through `v` (§8.9.1's
+     third classification: opposite rays, or doubled back).
+   - **Degenerate** — the boundvert lacks a well-defined second bounding edge (a
+     missing / zero-direction edge).
+   - **Reflex-classified** — `B_i`'s own disk sector comes back **reflex** from
+     §8.9.1's signed test. Such a boundvert only *reaches* this case when the outer
+     miter did not tag it: cases 1 and 2 come first, so wherever the outer miter fires,
+     the ring's one reflex boundvert is a patch or an arc start and is seeded there.
+     What sends it here instead is one of the **outer miter's own** gates failing —
+     `miter_outer = SHARP`, or §8.9.2's `s ≥ 3` beveled-edge count, which forces
+     `SHARP` at a two-edge junction regardless of the parameter. Both are gates on the
+     *miter*, not on this pass.
+
+     **There is no "firing margin" clause here, and an earlier revision of this bullet
+     that added one was wrong.** §8.9.1 states the margin is *a property of the signed
+     test, not of the span*: it is the name for the gap between the swept-angle notion
+     and the signed verdict, not a second test applied after the verdict. So a sector
+     that "does not clear the margin" is exactly a sector whose signed test returns
+     **non-reflex** — and its boundvert therefore lands in **case 3** and *proposes*,
+     which is what case 3's "the same predicate, evaluated the same way on the same two
+     edges" already asserts. The seed at a sub-margin junction is case 3's foot, not
+     pass 2's projection. This pass evaluates the three-way verdict and nothing else:
+     no margin test, no angular cutoff, no flat-span check anywhere on the path.
+
+   In the **straight** and **degenerate** geometries, case 3's companion parallel line
+   runs (anti)parallel to the bounding edge's own line, so their closest-approach foot
+   is at infinity and there is nothing to propose. That is the "parallel pair, not
+   proposed" fall-through already noted at the end of case 3, and it is suppression
+   **by geometry**: the construction fails. The straight half of that sentence carries
+   an oracle bracket of its own — where the band's edge sits, and why seeing the
+   suppression at all needs a ring with *two* banded flanks — worked at the end of this
+   case.
+
+   Reflex is suppressed **by classification, not by geometry**, and that distinction is
+   the whole content of this bullet. A reflex corner's two bounding edges meet at a
+   well-defined, non-collinear angle, so case 3's foot-on-edge-line is perfectly well
+   *defined* there — it is simply **not a proposal**, because case 3 never runs. An
+   implementation that computes the foot whenever it exists, rather than gating on the
+   classification first, will therefore produce a candidate the reference never
+   produces, and — because that candidate is frequently the *nearest* one — will win
+   the arbitration below with it.
+
+   **Where that foot actually lands, and why it is not a near-`v` point.** Take a
+   boundvert whose own **disk** sector — §7.6.1's wedge at `v` between `edge_in(i)` and
+   `edge_out(i)`, the one the classification reads, *not* the grid sector this section
+   otherwise means — is planar with swept angle `θ`, the boundvert itself being the meet
+   of the two offset lines at distance `offset` from each bounding edge. Case 3's foot
+   then sits at the same parameter on **both** bounding edges, measured from `v` toward
+   the edge's far endpoint:
+
+   ```text
+      t  =  offset / sin θ            (identically on edge_in(i) and edge_out(i))
+   ```
+
+   Every "sector of swept angle `θ`" from here to the end of the arbitration blockquote
+   below is that **disk** sector. Two consequences, both worth stating flatly because an
+   earlier revision of this section got each of them backwards:
+
+   - `|t| = offset / |sin θ|` **grows without bound as `θ` approaches `180°`** — from
+     either side. A very-open sector's foot is the *far* one, not the near one. There
+     is no sense in which an open sector "contributes the near-`v` foot".
+   - `t` is **negative for every reflex sector of a planar junction** — `θ ∈ (180°,
+     360°)` gives `sin θ < 0`, and on a planar junction that range is exactly what the
+     signed test calls reflex (§8.9.1; off-plane the two notions come apart and this
+     closed form no longer applies). The foot lands *behind* `v`, off the beveled-edge segment
+     altogether — on the far side of the junction from the edge it is nominally a foot
+     on. A seed there drags the centreline, and every rim row and interior sample the
+     centreline feeds, out through the vertex.
+
+   ```text
+      non-reflex sector (θ < 180°)        reflex-classified sector (θ > 180°)
+
+          foot at t = offset/sin θ > 0          foot at t = offset/sin θ < 0
+                    |                                                   |
+    far end --------+------- v            far end --------------- v ----+
+                    |                                                   |
+             on the beveled edge,                            behind the junction,
+             in front of the junction                        off the segment
+   ```
+
+   **Which suppression the reference implements.** Two readings would both keep the
+   behaviour above out of the seed set, and on any *planar* junction they are
+   observationally identical — since `t = offset / sin θ` is negative exactly when `θ`
+   is reflex, "skip reflex corners" and "reject a foot at negative parameter" select
+   the same set. They are **not** the same rule off-plane, and the reference
+   implements the **classification** one: the proposal is gated on §8.9.1's three-way
+   verdict for the boundvert's own sector coming back non-reflex-and-not-straight,
+   before any foot is computed. There is no parameter-sign test anywhere on this path,
+   and no post-hoc rejection of a computed foot. Implement the gate, not the filter.
+
+   **The trap this gate walks into, and how to avoid re-opening it.** Because the gate
+   is the classification, a build whose classification is *wrong* now fails in a new
+   place: a near-flat corner the reference reads **non-reflex**, misread here as
+   reflex, loses its proposal, which
+   strands its centreline on the far sibling or on pass 2 — the exact failure the
+   `oblique_valence4_flat_apex` arms cited under case 3 catch. The remedy is **not** to
+   drop the gate; it is to evaluate §8.9.1's test here on the same footing §8.9.3
+   evaluates it for the inner miter: the two edge directions taken along the boundvert's
+   own `edge_in`/`edge_out` (both toward `v`, or both away — the cross product's sign is
+   invariant to negating both), and the reference normal taken from §8.9.1's fallback
+   chain (forward incident face, then back incident face, then the junction vertex
+   normal), never from a flattened working plane. Get that frame right and a near-flat
+   corner classifies **non-reflex**, keeps its proposal, and the near-flat arms stay
+   green.
+
+   **Measured and pinned — and read which side does what.** The reflex geometry is
+   **pinned on both backends**, by two running arms that assert their positions
+   **absolutely on each backend** rather than merely comparing the two (a bare
+   isomorphism check cannot tell two agreeing builds from two agreeing mistakes). What
+   is measured, at `offset 0.2`, `segments 2`, inside §8.6.2's band, on the flat
+   12-spoke fan:
+
+   - **What is placed.** Neither side places a seed behind `v`. Both leave the reflex
+     boundvert's two centrelines unseeded in pass 1 and fill them from **pass 2's
+     clamped projection**, which lands each of them on the **projection of** the
+     adjacent miter-split boundvert **onto the beveled edge's segment** — in front of
+     `v`, on that segment (`(0.3, 0, 0)` and `(−0.38660, 0.22320, 0)` on the
+     `0°/90°/150°` ring with its `210°` reflex sector at `spread 0.1`; `(0.2, 0, 0)`
+     and `(−0.3, 0.17320, 0)` on the same ring at `spread 0`). Read "projection of"
+     strictly rather than as loose phrasing for "at the boundvert": at `spread 0.1`
+     the two adjacent miter-split boundverts themselves are at `(0.3, 0.2, 0)` and
+     `(−0.28660, 0.39641, 0)`, a full `offset = 0.2` off their edges' lines, and the
+     seeds above are their feet on those lines. Both readings sit in front of `v` on
+     the beveled edge, so seeding the boundvert instead of its foot is a plausible
+     mis-build that looks right and is wrong by exactly one `offset` in every
+     reflex-adjacent sector.
+   - **What is asserted absent.** The behind-`v` foot — case 3's closed form evaluated
+     at the reflex sector, `t = offset / sin θ_reflex`, i.e. `0.2 / sin 210° = −0.4`
+     along each of the reflex boundvert's two bounding spokes (`(−0.4, 0, 0)` and
+     `(0.34641, −0.2, 0)` on that ring) — is asserted **absent on both backends**, at
+     every station. That half is what makes the arms strong: they pin the corrected
+     values *and* the absence of the ones a gate-less build produces, so neither can
+     pass by both sides making the same mistake. The foot is `spread`-independent
+     (case 3 never sees `spread`), which is why the same absence assertion runs at
+     `spread 0.1` and at `spread 0` alike.
+
+   Both arms carry `profile = 0.94` **absence controls at both spreads** — one station
+   below §8.6.2's sentinel the general relaxed cap runs instead of (f.5), so every seed
+   value above must vanish there — which is what keeps each presence assertion a
+   statement about (f.5) having run rather than a coincidence of the ring. The two arms
+   are
+   `bevel_edge_inner_miter_square_band_reflex_ring_seeds_its_centrelines_in_front_of_the_junction_flat_fan`
+   (an inner-mitered ring, where a reflex proposal would be *unconditionally* decisive:
+   every other boundvert of the enlarged ring is an arc start or a boundvert an arc
+   consumed, so neither proposes and the reflex foot would win the arbitration by
+   default) and
+   `bevel_edge_square_grid_reflex_boundvert_proposes_nothing_and_the_convex_neighbour_seeds_flat_fan`
+   (the same rule with **no** miter running at all, where the gate is observable only
+   through the arbitration: the arbitration compares *distance* to `v`, not signed
+   parameter, so an ungated behind-`v` proposal survives exactly when the reflex sector
+   is more open than the convex neighbour sharing that edge — which on
+   `triangulated_fan(12)` decides both shared centrelines of a `270°` ring but only
+   *one* of a `240°` ring's three, an asymmetry no other (f.5) defect would reproduce).
+   Both are in `bevel_pipe_gate_reachability.rs` and both run un-`#[ignore]`d. The two
+   arms cited under case 3 are the **non-reflex** ones and pin a different claim.
+
+   **The straight class has an oracle bracket too, and the cut is at `2°`.** That class
+   was stated here for a long time on the guide's own authority, with no measurement
+   behind it; it now has one, taken from *both* sides of the cut and agreeing on both
+   backends. `Fixture::triangulated_fan(n)` beveled at spokes `1`, `1 + n/2` and `n`
+   leaves one sector of exactly `360°/n`, so sweeping `n` walks that sector across the
+   band in steps of about `0.011°`:
+
+   | fixture | sliver | the `0°` spoke's centreline seed, on **both** backends |
+   |---|---|---|
+   | `triangulated_fan(179)` | `2.0112°` — outside the band | `(5.69890, 0, 0)` = `offset / sin 2.0112°`, i.e. case 3's foot |
+   | `triangulated_fan(181)` | `1.9890°` — inside the band | `(0.00174, 0, 0)`, pass 2's clamped projection; the foot at `5.76070` is **absent** |
+
+   So the reference puts the straight / non-straight cut at `2°` as well, matching the
+   `EPS_ANG = 2°` band §7.6.2's ladder uses (["Parallel and anti-parallel special
+   cases"](#collinear-ladder)) to within `±0.011°` — and that figure is the *sampling
+   step*, not slack in the band.
+
+   **Why seeing this suppression at all needs a ring with *two* banded flanks.** Inside
+   the band the foot case 3 would have placed sits at `t = offset / |sin θ|`, hence at
+   least `offset / sin 2° = 28.65 · offset` from `v` — farther than any proposal from a
+   boundvert *outside* the band, which the closer-to-`v` arbitration therefore keeps
+   regardless. A centreline with one banded flank and one unbanded one consequently
+   looks identical gated and ungated. The suppression is observable only on a centreline
+   **both** of whose flanking boundverts are banded, where pass 1 proposes nothing at
+   all and pass 2 takes over. On a planar ring that forces a sliver somewhere (the
+   sectors sum to `360°`), but it is perfectly reachable: on `triangulated_fan(720)`'s
+   half-degree spokes, the ring beveled at `0°/179°/359°` has sectors `179°/180°/1°` —
+   **all three** banded, so no boundvert on the ring proposes at all — and both backends
+   place the `0°`-spoke centreline at pass 2's clamped projection `(0.00175, 0, 0)`,
+   with the would-be feet at `offset / sin 1° = 11.45877` absent on both. Its contrast
+   on the same fixture, `0°/178.5°/357°` (sectors `178.5°/178.5°/3°`, only the two flats
+   banded), seeds instead from the *unbanded* sliver boundvert's own foot at
+   `offset / sin 3° = 3.82146` while the banded flank's would-be `7.64040` stays absent
+   — the gate firing on one flank and not the other within a single ring. All of this is
+   held by the running arm
+   `bevel_edge_square_grid_degenerate_band_boundvert_pair_seeds_from_pass_two_flat_fan`
+   (`bevel_pipe_gate_reachability.rs`), with the whole seed set asserted absent at
+   `profile 0.94`.
+
+   **The band is on the *direction* angle, so it is symmetric.** Every reading above is
+   a near-**pinched** sector (`θ_swept` near `0°`), whereas §8.9.1's straight panel is
+   usually pictured as a near-**flat** one (`θ_swept` near `180°`). They are the same
+   class: the test is on `θ_dir = 180° − θ_swept` (§7.5.1, "Three regimes") and the band
+   is `2°` wide at **both** ends of `θ_dir`'s `[0°, 180°]` range, so
+   `θ_swept ∈ (178°, 182°)` and `θ_swept` within `2°` of `0°` are suppressed alike. An
+   implementation that bands only the flat end silently loses the pinched half of the
+   class.
+
+   **One honest caveat: `2.0000°` exactly is a boundary straddle, not a band
+   mismatch.** On the constant itself the two sides fall opposite ways — `loopmesh`
+   reads the sector as non-straight and carries case 3's foot
+   `offset / sin 2° = 28.65 · offset` (`(5.73073, 0, 0)` at `offset 0.2`), the reference
+   reads it as straight and does not. The gap is `473 132` canonical quanta and the
+   element census is **identical** on both sides, so only the seed moves. A sweep of
+   `n ∈ [168, 196]` — sliver `2.1429°` down to `1.8367°`, about `0.011°` per step —
+   agrees at **every** sample except `n = 180`. That is the signature of a measure-zero
+   input on which the two sides' strict-versus-non-strict comparison (or the last bit of
+   each side's own angle evaluation) resolves oppositely, not of a band sitting at a
+   different angle. It is pinned separately and `#[ignore]`d as
+   `bevel_edge_square_grid_two_degree_sector_straddles_the_meet_band_edge_flat_fan`, and
+   it is **not** a property of the double-banded configuration: the same divergence
+   fires on `triangulated_fan(720)` at spokes `0°/90°/358°` (sectors `90°/268°/2°`),
+   where no banded flat pair exists at all. Nor is it a property of slivers as such —
+   `2.5°` and `3°` slivers agree on both backends.
+
+**Pass 1, assembled.** The four cases and the arbitration below, as one loop — this is
+the whole of pass 1, and nothing outside it writes a seed until pass 2 runs.
+(`n_ring` below **is** [§7.6.3](#patch-face-ring-gate)'s ring size `n`, evaluated on
+the enlarged ring — not a second quantity. The subscript is a local reminder that a
+firing miter has already grown it past the beveled-edge count `s`; §7.6.3's warning
+against phrasing any ring gate in terms of `s` applies here verbatim.)
+
+```text
+   n_ring := the ENLARGED ring's boundvert count    // s beveled edges PLUS the miters'
+                                                    //   additions (+2 per PATCH, +1 per
+                                                    //   ARC).  n_ring >= s, equal only
+                                                    //   on an all-SHARP ring.  There
+                                                    //   are n_ring grid sectors too —
+                                                    //   one per B_i -> B_{i+1}.
+   seed[0 .. n_ring)     := (undefined)             // one per grid sector
+   seed_set[0 .. n_ring) := false                   // has this sector been seeded yet?
+
+   i := 0                                           // ring position 0 is the ring's
+   while i < n_ring:                                //   canonical first boundvert
+       B_i := the boundvert at ring position i      //   (§7.6.1.2's origin)
+
+       if B_i is a patch start:                     // CASE 1
+           set seed[i]   <- mid(B_i,     B_{i+1})
+           set seed[i+1] <- mid(B_{i+1}, B_{i+2})
+           i := i + 3                               // STEPS OVER B_{i+1}, B_{i+2}
+           continue
+       if B_i is an arc start:                      // CASE 2
+           set seed[i] <- B_i's arc profile MIDDLE control point
+           i := i + 2                               // STEPS OVER B_{i+1}
+           continue
+
+       // CASES 3 / 4 — the gate, evaluated BEFORE any foot is computed.
+       kind := classify(edge_in(i), edge_out(i), v)      // §8.9.1's three-way test
+       if kind != NON_REFLEX:                       // CASE 4: reflex, straight,
+           i := i + 1                               //   degenerate — no proposal,
+           continue                                 //   pass 2 will fill
+
+       // CASE 3 — two feet, one per bounding edge.
+       if foot(line_of(edge_out(i)), through B_i parallel to edge_in(i))  exists:
+           propose it for seed[i]
+       if foot(line_of(edge_in(i)),  through B_i parallel to edge_out(i)) exists:
+           propose it for seed[i-1]                 // i-1 wraps to n_ring-1 at i = 0
+       i := i + 1
+
+   // "set seed[k] <- x"       is:  seed[k] <- x;  seed_set[k] <- true
+   // "propose x for seed[k]"  is the arbitration below:
+   //     if not seed_set[k]:  seed[k] <- x;  seed_set[k] <- true
+   //     else:                seed[k] <- whichever of {seed[k], x} is nearer v
+```
+
+**The lap is linear from a pinned origin, and the skip is positional — not a
+"consumed" flag.** Three properties of the loop's shape decide seeds, and an earlier
+revision of this block stated the third one in a way that disagreed with the prose
+around it:
+
+- **Where it starts is pinned.** Ring position `0` is the ring's canonical first
+  boundvert — [§7.6.1.2](#ring-origin)'s origin, the same index-0 every other ring
+  walk in §8 uses. The pass is not rotation-invariant (see the last bullet), so an
+  implementation that starts the lap anywhere else can produce different seeds on the
+  same ring.
+- **It is one lap, and the cursor and the index advance together.** A patch start
+  advances both by three, an arc start by two, every other boundvert by one. So a
+  boundvert a patch or an arc swallowed is **never visited *after* being
+  swallowed**, rather than visited and then discounted: there is no flag consulted at
+  a later iteration, and consequently no way for a skip to retract a proposal that
+  has already been made. (`seed_set[]` above is *not* that flag — it records which
+  **sectors** are already seeded, and it is what the arbitration reads.) The "after"
+  is load-bearing at the ring's end, because boundvert references are cyclic: a
+  start in one of the last two positions swallows `B_0` (a patch at `n_ring − 1`
+  swallows `B_0` and `B_1`; a patch at `n_ring − 2` and an arc at `n_ring − 1` each
+  swallow `B_0`), and the lap visited those boundverts at `i = 0` / `i = 1` long
+  before it reached the start. Those visits happened, and any proposals they made
+  **stand** — the swallow only prevents a *second* visit. The next bullet's
+  resolution depends on exactly that.
+- **Only a patch start in the *last* position runs off the end of the lap, and its
+  trailing seed index is not wrapped.** Keep two kinds of indexing apart
+  here. **Boundvert** references are cyclic — the ring is a cycle, so `B_{i+1}` and
+  `B_{i+2}` are always well defined and the two midpoints are always computable.
+  The index arithmetic on `seed[]` is **linear**: at `i = n_ring − 1` a patch's
+  *second* write addresses one past the last sector, and the right action is to
+  **drop that write**, not to wrap it back onto `seed[0]`. Sector `0`'s seed on such
+  a ring is whatever the lap's earlier boundverts proposed for it (`B_0` and `B_1`
+  *were* visited, at the top of the lap — see the previous bullet), or pass 2's fill;
+  a wrapped write would overwrite that with a value the reference never produces.
+  (Only case 3's `seed[i-1]` wraps, and only at `i = 0`, where the sector *before*
+  the first boundvert genuinely is the last one.) The two neighbouring positions
+  need no special handling at all: a patch at `n_ring − 2` writes `seed[n_ring − 2]`
+  and `seed[n_ring − 1]`, both in range, and an arc start at `n_ring − 1` writes its
+  one seed in range; in each case the step simply ends the lap. This is read off the
+  reference's control flow rather than measured — no
+  fixture places a miter start in the last two ring positions — so treat it as the
+  guide's reading, but do not substitute the modular guess for it.
+
+Note the two independent reasons a case-3 boundvert can still end up proposing
+nothing: the **gate** (`kind != NON_REFLEX`, which never computes a foot) and the
+**existence test** on each foot (a (anti)parallel pair, whose foot is at infinity).
+The gate is per boundvert; the existence test is per candidate, so a boundvert can
+propose for one of its two centrelines and not the other. Also note that `classify`
+is called on the boundvert's **own** pair of bounding edges — `edge_in(i)` and
+`edge_out(i)`, the same pair the two candidate constructions use — not on the sector
+whose centreline is being seeded.
 
 **Arbitration: closer to `v` wins.** `CL_i` can receive proposals from *both* of the
 boundverts that bound sector `i` — from `B_i` via its `edge_out`, and from `B_{i+1}`
@@ -20077,27 +20440,64 @@ centreline that is already set, the surviving seed is whichever of the two is
 **closer to `v`**. This rule is uniform: it does not care whether the incumbent came
 from a patch, an arc, or the other sharp neighbour.
 
+That said, the patch / arc incumbent is a leg you will never reach, and it is worth
+knowing so rather than re-deriving it: the only boundverts that ever propose for
+`seed[k]` are `B_k` and `B_{k+1}`, and a patch or an arc that set `seed[k]` has
+either *been* one of those two or **consumed** it (case 1 consumes `B_{i+1}` and
+`B_{i+2}`, case 2 consumes `B_{i+1}`). So a patch- or arc-set seed is never contested
+on a lap where the start precedes its own sectors — which is every lap except one
+carrying a **miter start in the last two ring positions**. That is the whole
+carve-out class, and it is wider than just the ring-end patch: `B_0`'s case-3
+back-write proposes for `seed[n_ring − 1]` (the one wrapping write, at `i = 0`), and
+a patch at `n_ring − 1`, a patch at `n_ring − 2`, and an arc at `n_ring − 1` each
+later write that same sector. In all three the miter's write is an unconditional
+`set` that overwrites the earlier proposal, not a proposal that arbitrates. State
+the rule uniformly (the reference does); just do not go looking for a fixture that
+exercises the arbitrating leg.
+
 > **The tiebreak is gross, not fine, at an oblique junction — and both proposals
 > must actually be generated.** Do not treat closer-to-`v` as a rounding-level
-> nicety, and do not treat "propose for both adjacent centrelines" as optional. At a
-> strongly-oblique sharp-or-reflex junction — one very-open (near-flat) sector flanked by
-> tighter ones — the two proposals a single centreline receives can sit **far** apart
-> along the shared edge: the proposal contributed by the open sector's boundvert
-> lands near `v`, while the proposal from the boundvert on the other side lands deep
-> toward the far base vertex, a whole fraction of the spoke away. Keeping the wrong
-> one — the *farther* — misplaces that centreline, and every rim row and interior
-> sample it seeds, by that full distance. Measured at such a junction, BMesh keeps
-> the near-`v` proposal at every spoke; the counter-case is the ordinary convex ring,
-> where the two proposals for each centreline nearly coincide and the tiebreak is
-> unobservable. A build that generates only one of the two proposals per centreline
-> (e.g. only the `edge_out`/"after" proposal), or that breaks the tie the other way,
-> agrees with BMesh on a regular ring and diverges **only** at the near-flat sector —
-> exactly the signature to watch for.
+> nicety, and do not treat "propose for both adjacent centrelines" as optional. The
+> reason is the closed form in case 4: on a planar **disk** sector of swept angle `θ`
+> (the boundvert's own wedge at `v`, as in case 4 — not the grid sector), both of
+> that boundvert's proposals sit at parameter `offset / sin θ` along their respective
+> bounding edges. That parameter is smallest at `θ = 90°` and **diverges at both ends
+> of the range** — a very tight disk sector and a very open (near-flat) one each throw
+> their proposals far out toward the far base vertex. So on a centreline whose two
+> bounding boundverts have a near-flat disk sector and a moderately-open one
+> respectively, the two proposals it receives sit
+> **far** apart along the shared edge: the near-flat boundvert contributes
+> the **far** one, its neighbour the near one, and closer-to-`v` keeps the
+> neighbour's. (An earlier revision of this blockquote had that backwards, asserting
+> the open sector supplied the near foot. It does not — `|t| = offset / |sin θ|`
+> grows without bound as `θ → 180°`.)
+>
+> What makes generating *both* proposals load-bearing is exactly this asymmetry. A
+> build that emits only one proposal per centreline (e.g. only the
+> `edge_out`/"after" one) leaves precisely the centrelines bounded by the near-flat
+> boundvert holding that boundvert's far proposal, with the neighbour's near one
+> never computed — misplacing the centreline, and every rim row and interior sample
+> it seeds, by a whole fraction of the spoke. Breaking the tie the other way does the
+> same thing on the same centrelines. Either defect agrees with BMesh on an ordinary
+> convex ring, where every disk sector is comfortably open and the two proposals for
+> each centreline nearly coincide, and diverges **only** at the near-flat one — exactly
+> the signature to watch for, and exactly what the `oblique_valence4_flat_apex` arms
+> cited under case 3 measure. Note also that a centreline receiving only **one**
+> proposal takes it unconditionally, however far out it lands: the tiebreak arbitrates
+> between candidates, it never rejects one.
+>
+> **Reflex boundverts are not participants.** Per case 4 they propose nothing, so they
+> never enter this arbitration. That matters here rather than only there because a
+> reflex proposal, if one were generated, sits at a *negative* parameter — behind `v`
+> — and negative parameters are not excluded by "closer to `v`"; a point behind `v`
+> can be nearer to `v` than any legitimate candidate and would win. The exclusion has
+> to happen in the classification gate, upstream of this rule.
 
 **Pass 2 — fill the centrelines still unseeded.** Every centreline `CL_i` that pass 1
-left untouched (straight/degenerate sectors — those whose bounding boundverts all
-proposed nothing — and the sectors that patch and arc starts skipped past) is seeded
-here, from sector `i`'s shared edge `E = edge_out(i)`. There
+left untouched — the sectors whose bounding boundverts *both* proposed nothing, which
+means **reflex-classified, straight, or degenerate** (all three of case 4's classes,
+not just the last two), plus the sectors that patch and arc starts skipped past — is
+seeded here, from sector `i`'s shared edge `E = edge_out(i)`. There
 is no arbitration in this pass — it only fires where nothing was set:
 
 ```text
@@ -20106,7 +20506,11 @@ is no arbitration in this pass — it only fires where nothing was set:
 
    else if B_{i-1} and B_{i+1} are BOTH arc starts:
        C_i = the point on E's LINE where it meets the LINE through B_i and B_{i+1}
-             (if those lines do not meet: C_i = mid(B_i, B_{i+1}))
+             SKEW:     the closest-approach point ON E's LINE  (same site rule as
+                       case 3 — keep the foot on the edge, never the midpoint of
+                       the closest pair)
+             PARALLEL: no such point exists, and only then
+                       C_i = mid(B_i, B_{i+1})
 
    else if B_{i-1} alone is an arc start:
        C_i = the point of SEGMENT E closest to B_i        // the EARLIER boundvert
@@ -20119,13 +20523,24 @@ The last branch is the one a first implementation lives in, and it is worth read
 twice: with no arcs anywhere on the ring, a straight or degenerate sector (one no
 boundvert proposed for) seeds its centreline by projecting **the later of its two
 boundverts** onto the **segment** of the edge between them — clamped to the segment,
-not to the infinite line. (A reflex sector does *not* reach here: its boundvert
-proposed in pass 1, case 3 — see case 4.)
+not to the infinite line. (A centreline bounded on both sides by reflex, straight or
+degenerate boundverts *does* reach here: none of them proposed in pass 1 — see case
+4. The clamp to the segment is what keeps such a centreline on the beveled edge, in
+front of `v`.)
 
 > **Scope note — what is and is not pinned.** The **seeding machinery** above is
-> pinned in full: the boundvert-granularity pass, the sharp boundvert's two
-> candidates and which centreline each lands on, the closer-to-`v` arbitration, the
-> skip-ahead, and every branch of pass 2. The input that cases 1 and 2 read —
+> pinned to the depth a build needs: the boundvert-granularity pass, the sharp
+> boundvert's two candidates and which centreline each lands on, the closer-to-`v`
+> arbitration, the skip-ahead, and the *firing conditions* of every branch of pass 2
+> — each branch fires exactly where this subsection says it does. Two things inside
+> that machinery are **not discriminated by measurement**, and are flagged where they
+> live rather than only here: (i) pass 2's **two-arc branch's meet-versus-midpoint
+> outcome** — every fixture reaching that branch is planar, and there the meet fires
+> *and* coincides with the midpoint, so the arm reading the value cannot tell the two
+> apart and the skew leg is untested (see the two-arc account below and §7.5.1's
+> line-choice roster); and (ii) the **ring-end skip** arithmetic of the third bullet
+> above, read off the reference's control flow because no fixture places a miter
+> start in the last two ring positions. The input that cases 1 and 2 read —
 > **what makes a boundvert a patch start or an arc start, and what an arc's profile
 > *middle* control point is** — comes out of the outer-miter construction of §8.9.2 /
 > §8.9.2.1 and is now pinned to implementable depth in the *arc/patch seed-input
@@ -20135,7 +20550,8 @@ proposed in pass 1, case 3 — see case 4.)
 >   straight, or reflex — is buildable end-to-end from pass 1's case 3 and case 4,
 >   pass 2's last branch, and the patch lattice above. That is the case a first
 >   `loopmesh` implementation should target, and it is *not* a toy: straight and
->   reflex sectors occur routinely in such a ring and are fully covered.
+>   reflex sectors occur routinely in such a ring and are fully covered — both
+>   propose nothing in pass 1 and are picked up by pass 2's clamped projection.
 > - **A ring carrying an arc or a patch** is **also** buildable now: the arc/patch
 >   classification and the arc's middle control point are resolved below, so cases 1
 >   and 2 and pass 2's reachable arc branch all have their inputs. Pass 2's two-arc
@@ -20287,35 +20703,128 @@ retained meet-point promoted to a real ring vertex (§8.9.2.1); the two midpoint
 straddle it. No arc control point is consulted — a patch's centreline seeds are
 midpoints, full stop.
 
-**Pass 2's arc-dependent branches — one reachable, one defensive.** With the
-arc-start predicate pinned, pass 2's first two branches resolve:
+**Pass 2's arc-dependent branches — both reachable.** With the arc-start predicate
+pinned, pass 2's first two branches resolve:
 
 - **`B_{i-1}` alone is an arc start** — the sector *immediately after* the arc, whose
   predecessor boundvert is the arc start `B_1` (so its own earlier boundvert is the
   arc end `B_3`). This fires **only when that sector received no pass-1 proposal** —
-  that is, when the sector's *later* boundvert is straight or degenerate and so
-  proposed nothing. When that later boundvert **proposes** (sharp *or* reflex — case 3's
-  foot-on-edge-line is defined for both), pass 1 has already seeded the centreline from
-  its parallel-offset proposal under the closer-to-`v` arbitration,
+  that is, when the sector's *later* boundvert fell to case 4 (reflex, straight or
+  degenerate) and so proposed nothing. When that later boundvert **proposes** — which
+  per case 3 means §8.9.1's test classified its disk sector **non-reflex** and not
+  straight — pass 1 has already seeded the
+  centreline from its parallel-offset proposal under the closer-to-`v` arbitration,
   and this pass-2 branch is skipped (pass 2 only ever fires where nothing was set). When
   it does fire, it seeds `C_i` from the *earlier* boundvert (the arc end), exactly as
-  the branch is written.
+  the branch is written. Note that the reflex route into this branch is a *live* one,
+  not a curiosity: it is how a reflex-cornered ring gets its trailing-arc centreline
+  placed on the beveled-edge **segment** instead of behind `v`.
 - **`B_{i-1}` and `B_{i+1}` are BOTH arc starts** — a sector flanked by two arcs. This
   requires **two** arc starts on one ring, which the *outer* miter alone cannot supply
-  (§8.9.1: one reflex sector per junction, hence one outer start). It is nevertheless
-  **reachable**, via path 2 above: two *consecutive* non-reflex corners both firing
-  inner miters put an arc start on each side of the sector between them (that sector
-  runs from the first miter's inserted partner boundvert to the second miter's tagged
-  corner boundvert). Whether pass 2 then actually *fires* on that sector is a further
-  condition — pass 2 only seeds centrelines pass 1 left untouched — so the branch is
-  rare rather than dead. Treat it as live code with a narrow trigger: `miter_inner =
-  ARC` plus two adjacent inner corners.
+  (§8.9.1: one reflex sector per junction, hence one outer start). It is **reachable**
+  via path 2 above: two *consecutive* non-reflex corners both firing inner miters put
+  an arc start on each side of the sector between them (that sector runs from the first
+  miter's inserted partner boundvert to the second miter's tagged corner boundvert).
+  Trigger: `miter_inner = ARC` plus two adjacent inner corners.
+
+  **On a planar mitered ring this branch's meet *fires*, and it coincides with the
+  midpoint — which is exactly why the existing measurement cannot tell the two
+  apart.** The geometry, first, because an earlier revision of this paragraph asserted
+  the opposite and it does not survive: both boundverts bounding a two-arc sector are
+  **miter-split** boundverts, and §8.9.3 (§8.9.2 for the outer form) places each of
+  them by sliding `spread` along its own beveled edge **starting from the stored
+  §7.6.2 meet point**. That meet point sits at perpendicular distance `offset` from
+  *both* of its corner's flanking edge lines, and sliding along the shared edge's own
+  direction does not change the distance to that edge's line. So each of the two
+  boundverts sits `offset` **beside** `E`, never **on** it — the same fact §8.9.4.1
+  leans on when it derives the apex closed form ("both endpoints stay `offset` off
+  `E`'s line while sliding arbitrarily far along it"). The pair is therefore **not**
+  collinear with `E`; and because the two boundverts come from the two corners
+  flanking `E`, whose disk sectors lie on **opposite** sides of it, their two
+  perpendicular offsets point to opposite sides and the line through them is **not
+  (anti)parallel** to `E`'s line.
+
+  That weaker claim — not "the pair line *crosses* `E`" — is the one that carries
+  the argument, and the weakening is deliberate. In 3-D two non-parallel lines
+  generically do **not** meet; they are **skew**, which is precisely the off-plane
+  case set out below. Not-parallel is nonetheless enough, because it is exactly what
+  makes the meet routine return a point: a true crossing when the junction is
+  planar, and the closest-approach foot **on `E`** when it is skew. Do not read the
+  condition as an exact-intersection test with "no crossing" as its refusal — that is
+  the defect this paragraph exists to prevent, and it swallows the skew leg (see the
+  single-refusal-test note that closes this branch).
+
+  When the junction is **planar**, the two perpendicular offsets are exactly
+  antiparallel and of equal length `offset`, so the crossing is reached at parameter
+  `½` along the line through the pair: the meet **is** `mid(B_i, B_{i+1})`, exactly.
+  That coincidence is an artefact of the **offset symmetry**, not of the slides — it
+  survives unequal `spread` displacements along `E`, because it depends only on the
+  two perpendicular components cancelling, not on where the feet sit.
+
+  ```text
+     flat 12-fan, spokes 0°/90°/180°, offset 0.2, spread 0.1.  E = the 90° spoke,
+     the shared beveled edge;  B_i and B_{i+1} = the two miter-split boundverts.
+
+                       E (the shared beveled edge, along the 90° spoke)
+                       |
+   B_{i+1}             |             B_i
+ (-0.2, 0.3, 0)        |        (0.2, 0.3, 0)
+        o------ 0.2 ---+--- 0.2 ------o  <-- meet = (0, 0.3, 0) = mid(B_i, B_{i+1})
+                       |                     the line through the pair (y = 0.3)
+                       |                     CROSSES E right THERE, at the '+', on
+                       |                     this PLANAR station; the pair is neither
+                       |                     collinear with E nor parallel to it
+                       v   (the junction)
+
+     Each boundvert is offset 0.2 from E's LINE (that perpendicular distance is what
+     `offset` means for it, and the `spread` slide runs ALONG E, so it cannot change
+     it).  Planar + equal offsets on opposite sides  =>  the crossing is at parameter
+     1/2, i.e. the meet coincides with the midpoint.  Off-plane it does not.
+  ```
+
+  **What the measurement settles, and what it cannot.** The value on that station is
+  read on both backends by
+  `bevel_edge_inner_miter_square_band_seeds_the_arc_centreline_on_the_stored_meet_point_cube_corner_and_flat_fan`
+  (`bevel_pipe_gate_reachability.rs`), which asserts the flank seed at `(0, 0.3, 0)` on
+  the `0°/90°/180°` pipe ring and at `(0, 0.37321, 0)` on the `0°/90°/150°` reflex ring
+  — the latter with the two boundverts `0.3` and `0.44641` out along `E`, so the value
+  is a genuinely off-centre midpoint and not a symmetry fixed point — each with a
+  `profile = 0.94` absence control. What that arm settles is the **seed value**. What
+  it **cannot** settle is *which* of the branch's two outcomes produced it: on a planar
+  ring the meet and the midpoint fallback are the same point, so the arm passes under
+  either reading. Do not cite it as evidence that the meet is refused.
+
+  **The genuinely unexercised leg is the *skew* one, and it does not fall to the
+  midpoint.** Off-plane the two perpendicular offsets are no longer antiparallel, so
+  the line through the pair and `E`'s line are generically **skew** — and a skew pair
+  *does* have a designated point: the closest-approach point **on `E`'s line**. That is
+  the same per-site convention case 3 states for its own feet ("when the two are skew,
+  keep the foot on the edge line, not the midpoint of the closest pair"), the one
+  §7.5.1's line-choice roster records for this family, and the branch's pseudocode
+  above spells it out. Only a genuinely **(anti)parallel** pair has no such point, and
+  that needs the two perpendicular offsets to be *equal* — i.e. both flanking faces
+  folded to the same side of `E`, a degenerate fold rather than an ordinary mitered
+  ring. **Only that case falls to `mid(B_i, B_{i+1})`.** Every fixture that reaches a
+  two-arc sector today is planar, so the skew leg is untested; leave it untested rather
+  than collapsing it into the fallback, because off-plane the midpoint is *not* the
+  answer and the difference is a whole perpendicular offset wide.
+
+  One consequence for the meet routine itself, and it lines up with the emphasis the
+  patch-interior lattice makes about **coincident versus parallel-but-distinct** lines
+  (see ["Parallel" here means parallel-*but-distinct*](#square-lattice-parallel) — the
+  two are separate cases and a routine that recognises only the coincident one
+  mis-routes): here the **coincident** case cannot arise at all. The pair line lying
+  *on* `E` would need both boundverts on `E`'s line, and both sit `offset` off it. So
+  this branch needs exactly one refusal test — **directions (anti)parallel** — and
+  never a shared-point test; and a routine that reserves its refusal for coincident
+  lines will refuse nothing here, which happens to be right, while a routine that
+  refuses on any non-crossing pair will wrongly swallow the skew leg.
 
 > **What is now buildable.** With the classification and the arc middle control point
 > pinned, the (f.5) parallel-offset square grid is buildable end-to-end for a ring
 > carrying an arc start (case 2, its trailing sector seeded by a pass-1 proposal
-> or — when that sector's later boundvert is straight or degenerate — the pass-2 arc
-> branch) or a patch start (case 1), in addition to the arc-free / patch-free ring
+> or — when that sector's later boundvert falls to case 4, i.e. is reflex, straight or
+> degenerate — the pass-2 arc branch) or a patch start (case 1), in addition to the arc-free / patch-free ring
 > already covered by the scope note above. Counts are no longer a restriction: path 2
 > admits **`m`** inner arc starts on one ring, and the same case-2 machinery simply
 > applies **per start** — each tagged corner seeds its own centreline from its own
@@ -21364,8 +21873,24 @@ skip-ahead, and pass 2's branches) *and* the inputs cases 1 and 2 read — the
 arc/patch classification (the fired reflex `B_1` of §8.9.1 / §8.9.2) and the arc's
 profile middle control point (the stored §7.6.2 reflex meet-point). A ring with no
 arcs and no patches, a ring carrying one arc, and a ring carrying one patch are all
-buildable from (f.5); only the two-arc pass-2 branch is unreachable at a single
-junction and stays defensive.
+buildable from (f.5). The two-arc pass-2 branch is **not** unreachable and is not
+defensive — an earlier revision of this paragraph said it was, and that was falsified
+by the arm
+`bevel_edge_inner_miter_square_band_seeds_the_arc_centreline_on_the_stored_meet_point_cube_corner_and_flat_fan`
+(`bevel_pipe_gate_reachability.rs`): on an inner-mitered ring it is the *only* branch
+that fires for such a sector, and the arm reads the seed value it produces on both
+backends — `(0, 0.3, 0)` on the `0°/90°/180°` fan ring, `(0, 0.37321, 0)` on the
+`0°/90°/150°` one, each against a `profile = 0.94` absence control. What that arm does
+**not** settle is *which* of the branch's outcomes produced the value: on a planar ring
+the branch's line-line meet **fires** and happens to coincide with its
+`mid(B_i, B_{i+1})` fallback, because the two miter-split boundverts sit at equal
+perpendicular distance `offset` on opposite sides of the shared edge's line. (An
+earlier revision claimed instead that the pair is *collinear* with that edge and the
+meet is always refused; it is not — a `spread` slide runs *along* the edge and so
+preserves the `offset` standoff, so neither boundvert is ever on the edge's line.) What
+is still unexercised there is the **skew** leg — off-plane the pair and the edge line
+are skew, and a skew pair takes the closest-approach point *on the edge*, not the
+midpoint — see the branch's own account in the *arc/patch seed-input resolution* above.
 
 A second facet that *looks* like a deferral is not one, and is recorded here so it
 isn't re-opened. **Unequal offsets need no `fullness` re-fit.** The control-net
@@ -27073,9 +27598,15 @@ it.) Two practical consequences:
 ##### 8.9.2 The outer miter (reflex sector)
 
 The outer miter only engages when **both** hold: the junction has `s ≥ 3`
-beveled edges, and it has a reflex sector **past the §8.9.1 firing margin** (the
-reported `216°` five-fan does not fire it, while a `210°` twelve-fan does — the
-margin is a property of the signed test, not of the span; see §8.9.1). With fewer than three
+beveled edges, and §8.9.1's **signed 3-D test returns a reflex verdict** for one of
+its sectors. Those are two conditions, not three: the "firing margin" is **not** a
+separate conjunct to test on top of the verdict — it is what the verdict's own
+behaviour *looks like* from outside when the signed test is evaluated faithfully in
+the true vertex-normal frame (§8.9.1 and §8.9.1's closing note are explicit that the
+margin is a property of the signed test, not a constant to encode). That is why the
+reported `216°` five-fan does not fire while a `210°` twelve-fan does: the test
+returns non-reflex on the one and reflex on the other, and no span threshold
+reproduces that. With fewer than three
 beveled edges `miter_outer` is forced to `SHARP` regardless of the parameter —
 a two-edge junction's single sector is treated as a plain meet. The reflex
 sector's **leading beveled edge** — the `g_k` of the meet pair below — anchors the
