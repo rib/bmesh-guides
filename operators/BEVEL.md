@@ -1078,6 +1078,24 @@ ring edge ends with a radial count of exactly 2
 winding wrong flips the cap normal and breaks the manifold; it is the single
 most error-prone step of the foundational case.
 
+> **"Wind it against the rebuilt face across the edge they share" is a
+> *consequence* here, not the definition — and it has a blind spot.** It settles
+> the cap because the cap does share a chamfer edge with each rebuilt face. A new
+> face that shares **no** edge with any rebuilt original has no such handle, and
+> the operator does emit one: the edge strip over an inconsistently-wound flank
+> pair **whose two endpoints collapse *opposite* flanks** — the tied-vote twist
+> — whose two rails then belong to neither rebuilt flank (§7.8.3's crack). Note
+> the qualifier: inconsistent winding *alone* does not remove the anchor. In the
+> decisive-vote regime, and in the tied-vote case where both ends happen to
+> collapse the *same* flank, each rebuilt flank's strip-side pair still **is**
+> one of the strip's rails — the strip and the untouched flank share one edge
+> element, and the derivation has its input as usual (§7.8.3). The **twisted**
+> strip's winding is fixed instead by a neighbour-free combinatorial rule over the
+> endpoints' side labels — §7.8.3, "The strip's absolute winding". Any
+> implementation whose face orientations are *derived* from an adjacent face
+> rather than emitted from a stated cycle should check that subsection before
+> assuming the derivation always has an input.
+
 **The two halves of that rule are the same rule — say them together or you will
 invert one.** The cap traverses the ring **in the disk order**, `r_0 → r_1 → …
 → r_(n−1) → r_0`, *and* it therefore runs **opposite to every rebuilt face** on
@@ -6527,6 +6545,20 @@ sharp crease along `E` with:
 2. **A strip face** — a single quad `aL — bL — bR — aR` running the length of
    `E`, the flat chamfer that replaces the crease. (For `segments ≥ 2` this one
    quad becomes a run of `segments` quads across the profile; the §7.6 stub.)
+
+   **This sequence says which verts share a side; it does not fix the winding.**
+   The `L` / `R` names are introduced above only as "the two members of `E`'s
+   radial cycle" and are never anchored to an endpoint's `prev_face(E)` /
+   `next_face(E)` slots, so `aL` may be either of the endpoint's two ring verts
+   and the sequence reads as either this directed cycle or its reverse depending
+   on how a reader binds them. That much holds here because this section's flank
+   pair is consistently wound, so either binding gives the same *pairing* and only
+   the direction is loose; on an inconsistently-wound pair the sequence loses the
+   pairing as well, and §7.8.3 spells that out. The **directed** cycle is fixed by the label-anchored form in
+   §7.8.3 ("The side-label pairing rule" for the sides, "The strip's absolute
+   winding" for the direction, which derives it from §5.1's radial-2 condition
+   without any `L` / `R` naming). Cite that form, not this one, whenever the
+   direction is what is at stake.
 3. **The endpoint corners absorbed by the surviving face.** Because each endpoint
    also carries *other, unbeveled* edges, the corner where `E` met them is cut
    back. For the foundational **valence-3** endpoint (the cube-edge case, §7.4)
@@ -11086,7 +11118,10 @@ Two regimes follow from the vote:
   happened to have. *Which* flank disagrees is then decided by the endpoint's
   stored disk order, not by geometry — and the two endpoints of the same edge
   decide **independently**, so they can disagree. See §7.8.3 for the twisted
-  topology that results and §7.8.6 for what it costs in pinnability.
+  topology that results — and for the strip's **winding**, which the same side
+  labels fix without reference to either flank, this being the one configuration
+  where no flank is available to wind against — and §7.8.6 for what it costs in
+  pinnability.
 
 #### 7.8.2 Why the disagreeing flank collapses
 
@@ -11325,7 +11360,8 @@ the beveled edge *across* at one endpoint, joining that endpoint's two ring
 verts. The other two are **rails**: each runs the *length* of the beveled edge,
 joining a rung end at `a` to a rung end at `b`. §7.1 fixes the rungs — an
 endpoint's two ring verts for the beveled edge are, by construction, the two ends
-of its rung — and it does state the rail pairing too, as the quad
+of its rung — and it does state the rail *pairing* too (though not the
+direction: see §7.1 item 2's caveat), as the quad
 `aL—bL—bR—aR` (§7.1, items 2 and 4). What it does **not** do is state it in a
 form that survives mis-winding: the `L` / `R` names presuppose a consistently-wound
 flank pair, so the moment the two flanks disagree they stop naming a side at all
@@ -11373,11 +11409,16 @@ and never `P(a)—P(b)` / `N(a)—N(b)`. Equivalently, as a face:
 
 ```rust
 // The single strip quad (`segments == 1`).  `E = {a, b}` is unordered (§7.1);
-// `a` here means the endpoint stored first in `E`'s own endpoint slots, and the
-// cycle below is emitted starting there, which fixes the quad's winding.  The
-// donor is independent of that emission order: it is `prev_face(E)` read at the
-// stored first endpoint (§6.6.1, donor table, "Edge-strip quad" row) — the flank
-// on the P side of that endpoint — whichever vert the cycle happens to start on.
+// `a` here means the endpoint stored first in `E`'s own endpoint slots — a binding
+// the donor sentence below needs, and nothing else does.  What fixes the quad's
+// winding is the four-element ORDER below, NOT which vert the cycle starts on and
+// NOT which endpoint is called `a`: relabelling `a` <-> `b` rotates this tuple by
+// two positions, which is the same face walked the same way (the endpoint-symmetry
+// lemma, "The rule is symmetric in the two endpoints" under "The strip's absolute
+// winding" below).  The donor is likewise independent of the emission order: it is
+// `prev_face(E)` read at the stored first endpoint (§6.6.1, donor table,
+// "Edge-strip quad" row) — the flank on the P side of that endpoint — whichever
+// vert the cycle happens to start on.
 fn strip_quad(E: Edge, a: Vertex, b: Vertex) -> [RingVert; 4] {
     [ring_on_prev_side(E, a),      // P(a)
      ring_on_next_side(E, b),      // N(b)   <- rail 1 closes here
@@ -11579,6 +11620,222 @@ what the operator does, and they are stable and reproducible; parity means
 reproducing them, not repairing them. An implementation that "fixes" the input
 by re-winding a flank first will diverge on every such mesh.
 
+##### The strip's absolute winding — which way each quad's cycle is walked
+
+The pairing rule above fixes which rung ends share a **side**. It does not fix
+the **direction** the resulting cycle is walked, and a quad walked the other way
+round is a different face (§5.1) — same incidences, opposite normal, opposite
+loop cycle. On any mesh outside this subsection the direction can be recovered
+*after* the fact and never has to be stated: each rail is some rebuilt flank's
+own strip-side pair, so winding the strip **against** that flank across the rail
+they share is §5.1's radial-2 condition and settles the whole strip in one
+decision. The tied-vote twist removes exactly that handle. Neither rail is any
+flank's pair (the crack, above), the strip shares no edge with anything, and
+there is nothing left to wind against.
+
+So the strip's winding needs a rule that never consults a neighbour. There is
+one; it is combinatorial, it reads only the side labels, and it is the **same
+rule at every `segments`** — the twist does not change it, it merely removes
+every other way of arriving at it.
+
+**The rule.** Index each endpoint's profile arc **forward from that endpoint's
+`P` end**. Write `A_0 … A_segments` for endpoint `a`'s arc, so `A_0 = P(a)` and
+`A_segments = N(a)`, and `B_0 … B_segments` for `b`'s, so `B_0 = P(b)` and
+`B_segments = N(b)`. (These are §8.3.0's profile chains, and pinning index `0` to
+the `P` end **restates** the chain convention already in force rather than
+re-indexing on top of it. §8.2.2 pins chain sample `0` to the boundvert `B_k` that
+comes first in ring order; the ring order follows the endpoint's normalised
+rotational order (§7.8.1(a)); and of `E`'s two boundverts the one lying in the
+sector *preceding* `E` in that order is exactly `P(v)`. An implementor gets a free
+consistency check out of the identification: if the chains are indexed from ring
+order and the labels are read off the same normalised order, `A_0 == P(a)` should
+already hold with nothing extra done, and if it does not, one of the two is being
+read against the opposite rotational sense — fix that rather than compensating
+here.) The cross-label pairing of the previous
+subsection is then just `A_j ↔ B_(segments−j)`, and the strip's `segments` quads
+are emitted as:
+
+```rust
+// The strip along `E`, quad by quad.  What this fixes is each quad's DIRECTED
+// cycle; the order the quads themselves come out in is not part of the rule
+// (the endpoint-symmetry argument below preserves the SET of directed quads
+// while reversing their sequence).
+// Nothing but the two arcs and their P-end indexing is consulted: no face
+// normal, no adjacent face, no vertex position, and not which endpoint `E`
+// happens to store first.
+fn strip_quads(a_arc: &[RingVert], b_arc: &[RingVert], segments: usize) -> Vec<[RingVert; 4]> {
+    (1..=segments)
+        .map(|k| {
+            [a_arc[k - 1],            // leave a's arc, crossing the edge...
+             b_arc[segments - k + 1], // ...onto a_arc[k-1]'s cross-label partner at b
+             b_arc[segments - k],     // one step DOWN b's arc (index decreasing)
+             a_arc[k]]                // back across; the cycle closes with one step
+        })                            //   DOWN a's arc, from a_arc[k] to a_arc[k-1]
+        .collect()
+}
+```
+
+At `segments == 1` this is `[P(a), N(b), P(b), N(a)]` — character for character
+the cycle the label-anchored `strip_quad` pseudocode above spells out. **That
+pseudocode is the direction authority for the single-segment case, and §7.1 is
+not.** §7.1 introduces `fL` and `fR` only as "the two members of `E`'s radial
+cycle"; it never anchors either name to `prev_face(E)` or `next_face(E)`. So
+`aL` may be `P(a)` *or* `N(a)`, and **on mirrored labels** — a consistently-wound
+flank pair, or the decisive-vote case — §7.1's literal sequence `aL—bL—bR—aR`
+expands to this cycle under one reading of the names and to its **reverse** under
+the other. That scoping is not decoration: on mirrored labels a physical flank
+occupies opposite slots at the two ends, so either binding of `fL` / `fR` yields
+a cross-labelled pairing and only the *direction* is up for grabs.
+
+**Under un-mirrored labels §7.1's sequence fails harder than that**, and it fails
+into a trap already named above. Substitute the diagram's own labels (`fL = N`
+and `fR = P` at *both* ends): `aL = N(a) = sA`, `bL = N(b) = cB`, `bR = P(b) = sB`,
+`aR = P(a) = cA`, so `aL—bL—bR—aR` reads `sA · cB · sB · cA`, whose two long sides
+are `N(a)–N(b)` and `P(a)–P(b)`. That is the **like-label** quad — the "by
+flank-face identity" route of the trap list above, and the recorded 10 E failure
+signature — not the reverse of `[P(a), N(b), P(b), N(a)]` (that reverse is
+`cA · sA · sB · cB`) and not even the same undirected quad. Binding the names the
+other way round (`fL = P`, `fR = N` at both ends) gives `cA · sB · cB · sA`: the
+same like-label quad walked backwards. So in this regime both readings of §7.1
+land on the wrong **pairing**, and its sequence is not direction-ambiguous but
+simply wrong. `strip_quad` is the authority here for the pairing **and** for the
+direction.
+
+Read `L` / `R` as naming *sides*; they do not fix a direction, and a reader who
+checks the collapse against §7.1 rather than against `strip_quad` gets a coin flip
+on whether the rule is backwards — and, on this configuration, the wrong quad
+besides. The single-segment quad is the **degenerate of this rule**, not a
+separate convention, and an implementation that keeps two code paths must make
+sure both spell the same cycle.
+
+**The direction, derived with no `L` / `R` naming at all.** On a consistently
+wound pair the direction is *forced*, in two steps, by §5.1's radial-2 condition
+— and the derivation never names a left or a right face, so nothing in it can be
+read the other way round:
+
+1. One physical flank's winding **leaves** `a` along `E` and therefore
+   **arrives** at `b` along it. By the winding reading of §6.6.1's slots (the
+   "why opposite labels, and not alike" paragraph above), that flank is
+   `next_face(E)` at `a` and `prev_face(E)` at `b`; its two strip-touching verts
+   are `N(a)` and `P(b)`, and its rebuilt corner run crosses the **rail** between
+   them in the same direction it used to cross `E` — i.e. `N(a) → P(b)`. (A
+   *rail*, the longitudinal edge of §6.7.5.1, and not a rung: `N(a)` and `P(b)`
+   sit at *different* endpoints, so the side joining them runs the length of `E`.)
+2. The strip shares that edge and, by §5.1, must walk it the **other** way:
+   `P(b) → N(a)`. The other flank leaves `b` and arrives at `a`, so it is
+   `next_face(E)` at `b` and `prev_face(E)` at `a`, runs `N(b) → P(a)`, and
+   hands the strip `P(a) → N(b)`.
+
+Those two are the two rails of reading (2) below, verbatim. That is what turns the `P`/`N`
+convention from an asserted one into a checkable one: on any mesh where a flank
+*is* available, the rule is a consequence of the radial-2 condition rather than
+an extra stipulation — and the twisted case simply keeps the same cycle when no
+flank is left to derive it from.
+
+**Two equivalent readings**, either sufficient to implement it:
+
+1. *By arc index.* Walking a quad's loop cycle, the profile index **decreases**
+   along **both** endpoints' arcs — `A_k → A_(k−1)` at `a`, and
+   `B_(segments−k+1) → B_(segments−k)` at `b`. Equivalently: every strip quad's
+   two same-endpoint sides run **`N`-ward to `P`-ward**.
+2. *By rail direction.* Each of the two outer rails is traversed from its `P`
+   end to its `N` end: rail 1 as `P(a) → N(b)` (it is a side of quad `1`) and
+   rail 2 as `P(b) → N(a)` (a side of quad `segments`). The `segments − 1`
+   interior longitudinal edges are each shared by two consecutive quads and so
+   are traversed both ways, as they must be for the strip to be a surface.
+
+**The rule is symmetric in the two endpoints, so no tie-break is needed.** `E`
+is unordered (§7.1), and a rule phrased over "`a`" and "`b`" has to be checked
+for that. Relabelling `a ↔ b` sends quad `k` to quad `segments − k + 1` **with
+its directed cycle unchanged** — the relabelled tuple is the original one rotated
+by two positions, which is the same face walked the same way. An implementation
+may therefore index whichever endpoint's arc it likes first and get the identical
+strip, directed edges included. This matters here more than usual: in the twisted
+case there is no downstream check that would catch an endpoint-order dependence,
+because no rail is shared with anything that could disagree.
+
+> **The trap: seeding each quad from both arcs read *forward*.** The natural
+> multi-segment loop walks the two chains in step and emits
+> `[A_(k−1), A_k, B_(segments−k), B_(segments−k+1)]`. That is the same four
+> verts, the same two rails, the same cross-label pairing — and the **reverse
+> cycle**, at every `k`. An implementation seeded that way and then repaired by
+> "reverse the strip if an outer rail would otherwise not end radial-2 against
+> the rebuilt flank that already owns it" is correct on every mesh where such a
+> rail exists, which is every mesh **except** this one. Here the crack means
+> neither outer rail is anybody's, the repair has no input, the seed's handedness
+> survives untouched, and the entire strip comes out backwards — every quad of
+> it, consistently, so nothing downstream complains.
+>
+> That is also why an implementation can be **green at `segments = 1` and red
+> above it** on the very same fixture, which looks paradoxical until the seeds
+> are compared. The single-segment path is normally seeded from the rule's own
+> cycle (the label-anchored `strip_quad` form above is how the single quad has
+> always been spelled out here), so when its
+> anchor is missing the fallback leaves it already correct; the multi-segment
+> path, seeded from the reverse, falls back to wrong. The split is in the seed,
+> not in the segment count — `segments` is only what selects the path. Seed both
+> paths from the rule above and the anchor question never arises in either.
+
+**Worked, on the twisted fixture.** Bevel `{1, 2}` of
+[`Fixture::two_quads_shared_edge_noncontiguous`](../../bmesh-compat-tests/src/fixtures.rs)
+at `offset = 0.25`, `segments = 2`; everything stays in `z = 0`. (The offset is
+`0.25` here and `0.2` in the count-delta paragraphs above and in §7.8.4 for one
+reason only: `0.25` is the offset the two winding pins cited below actually run
+at, so these coordinates can be read straight off one of their failure messages
+without rescaling. Nothing in the rule depends on the value.) The labels are
+the diagram's: at `a = (1, 0, 0)`, `P(a)` is the **collapsed** vert `(1, 0, 0)`
+and `N(a)` the slid `(0.75, 0, 0)`; at `b = (1, 1, 0)`, `P(b)` is the **slid**
+vert `(1.25, 1, 0)` and `N(b)` the collapsed `(1, 1, 0)`. So
+
+```
+    A_0 = (1,    0, 0)      A_1 = (0.875, 0, 0)      A_2 = (0.75, 0, 0)
+    B_0 = (1.25, 1, 0)      B_1 = (1.125, 1, 0)      B_2 = (1,    1, 0)
+```
+
+and the rule emits
+
+```
+    quad 1 = A_0 · B_2 · B_1 · A_1 = (1,     0, 0) · (1,     1, 0) · (1.125, 1, 0) · (0.875, 0, 0)
+    quad 2 = A_1 · B_1 · B_0 · A_2 = (0.875, 0, 0) · (1.125, 1, 0) · (1.25,  1, 0) · (0.75,  0, 0)
+```
+
+Two properties of that output are worth pulling out because they are directly
+machine-checkable against the oracle, and the reversed strip fails the second
+while passing the first:
+
+- **Each quad's four corners are mirror-symmetric about the plane `x = 1`** —
+  `{1, 0.875}` at `a` against `{1, 1.125}` at `b` in quad 1. That is the
+  cross-label pairing showing up positionally on this fixture, and it is
+  orientation-blind.
+- **Both same-endpoint sides of every quad run in `+x`** — `A_1 → A_0` is
+  `0.875 → 1` and `B_2 → B_1` is `1 → 1.125`. That is reading (1) with this
+  fixture's labels substituted, and it is the only one of the two that can see a
+  reversal.
+
+Both are measured against the reference at `segments ∈ 2..=5` × `profile ∈ {0,
+0.25, 0.5, 0.75}` by `bevel_edge_noncontiguous_twisted_strip_quads_wind_n_to_p_at_both_ends_oracle`.
+The `segments = 1` leg of "the same rule at every `segments`" is evidenced
+separately, and by a *cross-backend* arm rather than an oracle one:
+`bevel_edge_noncontiguous_twisted_strip_winding_sensitive_single_segment_two_quads_shared_edge_noncontiguous`
+runs the same fixture, the same lone edge, the same `offset = 0.25` and the same
+four profiles at `segments = 1`, canonicalising **winding-sensitively** so a
+reversed quad cannot compare equal — and it is green. So the rule's two legs are
+measured by two different instruments: the single-segment quad by agreement
+between backends, the multi-rung strip by direct assertion against the reference.
+The latter pin is deliberately **oracle-only**: it states a direction of the output, and
+two implementations reversed together would agree with each other and be wrong
+together, so no cross-backend equality can establish it. Note also what *cannot*
+detect a reversal here. A **self-consistency** check — counting directed edges
+traversed the same way by two faces that share them, the usual cheap proxy for
+"is this surface coherently oriented" — reads **clean** on a reversed strip,
+precisely because the crack leaves the strip sharing no edge with anything it
+could disagree with; reversing all of it at once keeps it internally consistent.
+And an isomorphism test
+([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) that treats a face and its
+reverse as the same face is, of course, blind by construction. A winding
+divergence on this configuration is visible **only** to an orientation-sensitive
+comparison against the reference.
+
 #### 7.8.4 Interaction with `segments`
 
 None, beyond the obvious. The strip's profile is laid across the rung's span, and
@@ -11589,12 +11846,22 @@ entirely on one flank. There is **no even/odd exception**: the collapse
 reproduces identically at every `segments`, including the even counts where no
 odd-`segments` centre-quad question arises.
 
-On the two-quad plane at `offset = 0.2`, the profile samples run `0.8, 0.9, 1.0`
+On the two-quad plane at `offset = 0.2` — the offset §7.8.3's count-delta
+figures use, as against the `0.25` of its worked winding example, which is set
+by the offset the winding pins run at — the profile samples run `0.8, 0.9, 1.0`
 at `segments = 2` on one end and `1.0, 1.1, 1.2` on the other; at
 `segments = 3` they run `0.8, 0.8667, 0.9333, 1.0` and `1.0, 1.0667, 1.1333,
 1.2`. When the two ends collapsed opposite flanks, the strip quads pair
 sample `k` at one end with sample `segments − k` at the other, which is the
 per-quad expression of the twist in §7.8.3.
+
+That pairing is only half of what fixes a strip quad. Its **winding** is fixed by
+§7.8.3's absolute-winding sub-box, and that rule is `segments`-independent in
+exactly the same sense as the collapse itself: the single-segment quad is its
+`segments = 1` case, not a separate convention. The one thing `segments` does
+change is which of an implementation's code paths emits the quad, which is why a
+divergence here can present as "correct at one segment, reversed above it" — see
+the trap box in §7.8.3.
 
 #### 7.8.5 Attributes, donors, and the interpolation seam
 
@@ -11675,6 +11942,25 @@ it takes the endpoint's block unblended.
   This is the same class of artefact as §7.2.1's wire-spoke host choice: pin it
   only against a fixed construction sequence, and prefer the decisive-vote
   (≥ 3 face-sector) fixtures when the intent is to pin the *rule*.
+- **The strip's winding is *not* a second freedom on top of that.** What the
+  construction order decides is the **labels**; once they are decided, §7.8.3's
+  absolute-winding rule determines every strip quad's directed cycle, at every
+  `segments`, with nothing else consulted. So a mesh whose disk order came out
+  the other way **at both ends** collapses the other flank at each *and* winds
+  its strip the other way — one bit per endpoint, flipped together, two
+  symptoms. Be precise about which flip is being described: flipping **one**
+  endpoint's bit does not reverse the strip, it changes the **regime** — the
+  labels go from un-mirrored to mirrored, the two ends stop collapsing opposite
+  flanks, the twist and its crack disappear, and the strip is back to sharing a
+  rail with each rebuilt flank (12 E → 10 E on the fixture above). Only the
+  **both-ends** flip stays inside the twisted regime and reverses the directed
+  cycle there. That is the per-endpoint reading of §7.8.3's "un-mirrored labels
+  and opposite-flank collapse are the same bit" paragraph, which locks the two
+  symptoms *at an endpoint*; the strip-wide consequence needs both endpoints
+  quantified. An implementation is
+  therefore fully pinned here relative to whatever labels it derives; a winding
+  divergence on a fixture where both sides agree on the collapsed flanks and on
+  every position is a defect in the emission cycle, never a licensed artefact.
 - **A tie at a higher-valence endpoint is unexplored.** An endpoint with four
   face-sectors of which exactly two are mis-wound also ties. Nothing here
   predicts it beyond "the stored order survives"; it has no oracle measurement
@@ -11683,7 +11969,11 @@ it takes the endpoint's block unblended.
   endpoint — one beveled edge at the endpoint. When two or more beveled edges
   meet at an inconsistently-wound endpoint, the sector meets of §7.6.2 are
   involved instead of the leg meet, and while the same sign convention drives
-  them, the resulting boundvert ring is not measured here.
+  them, the resulting boundvert ring is not measured here. What this bullet
+  scopes out is the **collapse** and the ring it produces — *not* the `P` / `N`
+  side labels, which are defined at every beveled endpoint of any valence
+  (§7.8.1(a), §6.6.1) and which §8.3.0's general multi-segment strip reads at
+  both of its ends, junction or terminal.
 - **Non-manifold flanks are a different exclusion.** An edge with other than two
   faces is not beveled at all (§2.1); this subsection is only about a manifold
   radial pair that happens to disagree on direction.
@@ -13527,17 +13817,71 @@ quads, one per `k` from `1` to `segments`:
                     |        |        |        |
       q's chain:   P3^q --- P2^q --- P1^q --- P0^q     (q's chain, reversed)
 
-   quad k (k = 1..segments) has corners:
-       P_(k-1)^p , P_k^p                  (p-side rung k-1 and k)
-   i.e.  P_(k-1)^p — P_k^p — P_(segments-k)^q — P_(segments-k+1)^q
+   quad k (k = 1..segments) has four corners, two on each endpoint's chain:
+       p side:  P_(k-1)^p  and  P_k^p
+       q side:  P_(segments-k)^q  and  P_(segments-k+1)^q
+
+   and they are walked in THIS directed cycle (the direction is part of the
+   rule — see below).  Arrows are the traversal order, not the geometry:
+
+       P_(k-1)^p          ──▶  P_(segments-k+1)^q   along the LENGTH of E
+       P_(segments-k+1)^q ──▶  P_(segments-k)^q     ACROSS E at q, index DOWN
+       P_(segments-k)^q   ──▶  P_k^p                along the LENGTH of E
+       P_k^p              ──▶  P_(k-1)^p            ACROSS E at p, index DOWN
+                                                    — closes the cycle
 ```
 
-Concretely each quad `k` has the four corners — `p`-side sample `k−1`, `p`-side
-sample `k`, `q`-side sample `segments−k`, `q`-side sample `segments−k+1` — wound
-so the quad's two long edges run along the strip (one on each adjacent original
-face's side) and its two short edges are the rungs. At `segments = 1` this
-collapses to the single quad `P_0^p — P_1^p — P_0^q — P_1^q` of §7.1, recovering
-the foundational strip.
+Each quad therefore has two **long** sides running along the strip — one on each
+adjacent original face's side, the *longitudinal* edges of §6.7.5.1 — and two
+**short** sides running across `E`, one at each endpoint. (Two vocabularies meet
+here. The numbering sentence above calls the `k`-th chain-to-chain
+correspondence "rung `k`", which is a longitudinal edge; §7.8.3 reserves *rung*
+for a short side and *rail* for the outermost two longitudinal edges. Where it
+matters below, the sides are named by what they do — "along the length of `E`"
+versus "across `E`" — so neither convention has to be picked.)
+
+**The cycle above is directed, and the direction is part of the rule.** Index
+each chain **forward from that endpoint's `P` side label** (§7.8.3's
+`prev_face(E)` end), i.e. `P_0^p = P(p)` and `P_segments^p = N(p)`.
+
+> **Mind the glyph collision.** `P_k^p` with a subscript is a *chain sample* —
+> the `k`-th vert of `p`'s profile chain along `E`. `P(p)` with parentheses is a
+> *side label* — the boundvert on the `prev_face(E)` side at `p`. They are
+> different things that happen to start with the same letter, and the sentence
+> above says the two coincide only at the endpoints of the chain: `P_0^p` (the
+> sample) *is* `P(p)` (the label), and `P_segments^p` is `N(p)`. No interior
+> sample carries a side label at all.
+>
+> **And note the labels are available here.** `P(·)` / `N(·)` are defined at
+> **every** beveled endpoint — junction or terminal — because they are read off
+> that endpoint's normalised rotational order and `E`'s two flanking-face slots
+> in it (§7.8.1(a), §6.6.1), which exist wherever `E` arrives at a beveled
+> vertex. §7.8.6's **"Junctions are out of scope"** bullet restricts the *collapse*
+> (§7.8.2) to terminals; it does not restrict the labels — it says so explicitly,
+> naming this subsection — and this subsection's general multi-segment strip is
+> entitled to them at both of its ends.
+
+With that indexing, the
+emitted cycle is exactly the one drawn — leave `p`'s chain at sample `k−1`, cross
+to its cross-label partner at `q`, step **down** `q`'s chain, and close by
+stepping **down** `p`'s. Reading both chains *forward* instead — `P_(k−1)^p —
+P_k^p — P_(segments−k)^q — P_(segments−k+1)^q` — gives the same four corners, the
+same pairing, and the **reverse** face. §7.8.3's "The strip's absolute winding"
+states the rule, its two equivalent readings, and the one configuration (the
+inconsistently-wound flank pair) where no adjacent face is available to recover
+the direction after the fact.
+
+At `segments = 1` this collapses to the single quad
+`P_0^p — P_1^q — P_0^q — P_1^p` — i.e. `P(p) — N(q) — P(q) — N(p)`, which is the
+cycle §7.8.3's label-anchored `strip_quad` pseudocode spells out. Cite that
+pseudocode for the direction, **not** §7.1's `aL—bL—bR—aR`: as §7.8.3 now
+records, §7.1's `L` / `R` names are never anchored to `prev_face(E)` /
+`next_face(E)`, so on the consistently-wound pair assumed here that sequence reads
+as either this cycle or its reverse depending on which way a reader binds them
+(and where the flanks disagree it loses the pairing too — §7.8.3). §7.8.3 also derives the direction
+from §5.1's radial-2 condition using no `L` / `R` naming at all, which is the
+form to check an implementation against. With that reading, the foundational
+strip is recovered here winding included.
 
 **Both ends carry interior chain verts.** The load-bearing point for cutoff is
 that the strip carries the profile chain at **both** its ends — at the junction

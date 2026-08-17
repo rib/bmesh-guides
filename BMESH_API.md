@@ -1134,13 +1134,18 @@ and is the assumed basis for the behavioural notes below.
 **With one carve-out, which a shim author must read before relying on that
 freedom.** "Free to differ in internal ordering" does **not** extend to the three
 cycle entry pointers — a vertex's disk anchor, an edge's radial entry, a face's
-loop head — nor to the *order* of a radial cycle. Those are read back by later
-operators, and what those operators compute from them lands in the mesh as
-topology, so a shim that seats them differently diverges on the very axis the
-comparison *does* measure — just one operator later. They are seated and re-seated
-by the rules in [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §4.2 and
-§6.5; see [`MESH_COMPARISON.md`](MESH_COMPARISON.md) ("The carve-out: cycle
-entries and radial order are *not* free") and `RADIAL_EDGE_STRUCTURE.md` §8's
+loop head — nor to the *order* of a radial cycle, nor to a **face's winding** (the
+direction its loop cycle is walked, as opposed to the set of corners it visits).
+Those five facts are read back by later operators, and what those operators
+compute from them lands in the mesh as topology, so a shim that seats them
+differently diverges on the very axis the comparison *does* measure — just one
+operator later. Winding is the easiest of the five to lose: a face and its
+reverse have identical incidences, so an isomorphism check cannot separate them,
+yet the next operator that needs an orientation reads the difference. The cycle
+entries are seated and re-seated by the rules in
+[`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §4.2 and §6.5; see
+[`MESH_COMPARISON.md`](MESH_COMPARISON.md) ("The carve-out: cycle entries, radial
+order, and face winding are *not* free") and `RADIAL_EDGE_STRUCTURE.md` §8's
 carve-out for the argument.
 
 | BMesh API group | Rests on |

@@ -6,8 +6,13 @@ exact equality. It matters because it is the assumed basis for validating
 operator implementations: when the operator references describe what an
 operation produces, "produces the same result as BMesh" means **isomorphic to**
 BMesh's result, not byte-for-byte identical. A compatible implementation is free
-to differ in everything the comparison treats as insignificant — internal
-ordering, element indices, and (within a tolerance) exact float values.
+to differ in storage order, element indices, and (within a tolerance) exact float
+values. It is **not** free to differ in everything the comparison happens to be
+blind to: five ordering facts — the three cycle entry pointers, the order of a
+radial cycle, and each face's winding — are obliged to match even though a single
+isomorphism check cannot see them. See *The carve-out: cycle entries, radial
+order, and face winding are not free*, below, before reading "insignificant to the
+comparison" as "free to the implementation".
 
 It builds on [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) (the elements
 and cycles) and follows the approach Blender uses for its own mesh unit tests
@@ -122,7 +127,9 @@ obligations:
 
 - the *storage* order of vertices, edges, faces, and loops — the order the
   mesh-wide element lists enumerate them in — and any handle/index values;
-- the direction the canonical comparison happens to pick when it walks a face;
+- the direction the canonical comparison happens to pick when it walks a face —
+  this is a statement about the *comparison*, not a licence for the mesh: a
+  face's own winding is **obliged** to match, see the carve-out below;
 - exact floating-point values, up to the comparison tolerance.
 
 **Obliged to match:**
@@ -132,20 +139,20 @@ obligations:
 - any attributes the operation is specified to produce or interpolate (within
   tolerance), including how they are blended at element-creation sites (see
   [`BMESH.md`](BMESH.md) §10);
-- **the three cycle entry pointers, and the order of the radial cycle** — see the
-  carve-out immediately below.
+- **the three cycle entry pointers, the order of the radial cycle, and each
+  face's winding** — see the carve-out immediately below.
 
 So when an operator reference says an operation yields, for example, "a new
 vertex at the midpoint and one new edge per incident face," conformance means
 the result is *isomorphic* to that description — not that the new elements
 occupy any particular indices.
 
-### The carve-out: cycle entries and radial order are *not* free
+### The carve-out: cycle entries, radial order, and face winding are *not* free
 
 > This section is the one an implementer reads first for the equivalence
 > contract, so the limit of that contract belongs here rather than only in the
 > structure guide. **Isomorphism is what the comparison can *see*; it is not the
-> whole contract.** Four ordering facts are read back by later operators, and
+> whole contract.** Five ordering facts are read back by later operators, and
 > what those operators compute from them lands in the mesh — as *topology*, which
 > the comparison then does see. They are therefore obliged to match, even though
 > a single canonical comparison taken in isolation cannot detect a divergence in
@@ -173,8 +180,20 @@ occupy any particular indices.
 >   re-appends each, so a different visit order yields a different cyclic order on
 >   the destination edge, which the next splice, split, or fan read resolves
 >   differently.
+> - **A face's winding** — the *direction* its loop cycle is walked, as opposed
+>   to the set of corners it visits. A face and its reverse have identical
+>   incidences and opposite normals, so the canonical comparison above cannot
+>   separate them; but the winding is what the next operator reads when it needs
+>   an orientation, and an operator that emits a face backwards produces a
+>   different mesh. It is not a free choice merely because the comparison is
+>   blind to it. Where an operator's output winding is *not* recoverable from a
+>   neighbouring face across a shared edge, the operator guide must state the
+>   winding as a rule and pin it against the reference directly — see
+>   [`operators/BEVEL.md`](operators/BEVEL.md) §7.8.6, where a strip that shares
+>   no edge with anything is fully determined all the same, and a reversal there
+>   is a defect rather than a licensed artefact.
 >
-> All three entries are seated and re-seated by the rules in
+> The three cycle entries are seated and re-seated by the rules in
 > [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §4.2 and §6.5, and §8's
 > carve-out states the same limit from the operator side. What *remains* free is
 > everything in the list above: storage order, handles, indices, floats within
