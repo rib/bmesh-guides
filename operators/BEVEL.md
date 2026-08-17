@@ -118,7 +118,7 @@ mesh, and the parity comparison ignores them (§9).
 | `face_strength_mode` | enum | Tag the new / affected / all faces with a "face strength" customdata value (`NONE` / `NEW` / `AFFECTED` / `ALL`), used downstream by the weighted-normal modifier. | ⏸ (§8) |
 | `miter_outer` | enum | At a junction where beveled edges meet at a **reflex** (convex outer) angle, how to shape the corner: `SHARP` (the default V-join), `PATCH` (a small flat fill), or `ARC` (a rounded fill). Only engages at a junction with `s ≥ 3` beveled edges and a reflex sector. | 🔬 (§8.9.2) |
 | `miter_inner` | enum | The same choice at a **non-reflex** (inner) corner; here `PATCH` and `ARC` coincide (inner is always an arc start). | 🔬 (§8.9.3) |
-| `spread` | float | How far an inner `ARC` miter is spread away from the junction (outer miter ignores it). Applied **unconditionally** — no clamp against `offset`, edge length or neighbouring boundvert. A large `spread`-to-`offset` ratio is nevertheless a distinct *regime*, because it swings the cross-section chords flanking any un-mitered neighbour into the §8.2.2.1 `2°` degenerate-`mid` band (§8.9.4.1). | 🚧 (§8.9.4, §8.9.4.1) — **no longer scaffold-only**: the `spread`-to-`offset` **ratio** axis is pinned by real passing cross-backend A/B arms (the `bevel_edge_inner_miter_arc_…_reflex_junction_two_material` family, including the `≈11.46` straddle and the ratio-held-`offset`-swept arm), so this row's own regime is measured. It stays 🚧 rather than ✅ only because `spread` is a miter parameter and the miters as a whole (`bmesh-parity/operators/bevel.md`, the miters row) still carry unpinned sub-cases. |
+| `spread` | float | How far an inner `ARC` miter is spread away from the junction (outer miter ignores it). Applied **unconditionally** — no clamp against `offset`, edge length or neighbouring boundvert. A large `spread`-to-`offset` ratio is nevertheless a distinct *regime*, because it swings the cross-section chords flanking any un-mitered neighbour into the §8.2.2.1 `2°` degenerate-`mid` band (§8.9.4.1). Its **boundary value `0`** is a third regime, specified end to end in §8.9.5.4: the arc's two ends coincide exactly, and the resulting zero-length chain reaches the neighbouring sector's block through the [V-ADJ] chord-fraction resample. | 🚧 (§8.9.4, §8.9.4.1, §8.9.5.4) — **no longer scaffold-only**: the `spread`-to-`offset` **ratio** axis is pinned by real passing cross-backend A/B arms (the `bevel_edge_inner_miter_arc_…_reflex_junction_two_material` family, including the `≈11.46` straddle and the ratio-held-`offset`-swept arm), so this row's own regime is measured. It stays 🚧 rather than ✅ only because `spread` is a miter parameter and the miters as a whole (`bmesh-parity/operators/bevel.md`, the miters row) still carry unpinned sub-cases. |
 | `vmesh_method` | enum | How the **vertex-mesh patch** at a multi-edge junction is filled: `ADJ` (the adjacency-grid fill, the default) or `CUTOFF` (a flat cut across the junction). **Two halves with different scopes — do not collapse them** ([breakdown](#miters-need-adj)). The *fill* choice is a `segments ≥ 2` matter: at one segment neither grid runs, so nothing about the grids is observable. But the *value* is read at **every** `segments`, `1` included, because `CUTOFF` **normalises both `miter_outer` and `miter_inner` to `SHARP` up front**, before any placement or fill decision (§8.3.0.3). So `vmesh_method = CUTOFF` suppresses the miters at one segment too — measured on the cube corner at `segments = 1`, `ADJ` gives 16/24/10 (mitered) and `CUTOFF` gives 13/21/10 (sharp). Reading this row as "only relevant for multi-segment edge bevel" is the mis-inference [§8.9.5's breakdown](#miters-need-adj) exists to kill. | fill ⏸ (§8); miter-normalisation gate documented (§8.3.0.3, §8.9.5) |
 
 The two per-element customdata weight layers (`bevel_weight_vert` per-vertex and
@@ -12530,7 +12530,11 @@ Two of the deliberate rows are load-bearing beyond their own construction:
   make a miter arc a circle, because the [S] spacing table it is sampled by is
   built from the operation-wide exponent. §8.9.5's
   [exponent-scope blockquote](#arc-exponent-scope) works out why the two facts
-  coexist.
+  coexist. Note also what this row does **not** carry: the arc-start branch that
+  stamps the circle exponent *also* clears the record's whole projection setup
+  ([§8.9.5.4(a)](#degenerate-arc-chord)). This table tracks the exponent field
+  only, so do not cite a row of it for a claim about `projection_dir`; the
+  [signature box](#zero-projection-dir-signature) below is where that lives.
 
 **Who reads it, and why *that* list does close.** The reader side has the
 criterion the writer side lacks, and it is what makes the enumeration exhaustive
@@ -12748,6 +12752,16 @@ and `120°` from `180°`, so the predicate answers **false** and the rescue is s
 `mid` coinciding with `start` (or with `end`) is exactly that case. It is not
 exotic — it is the *normal* state of one recognisable configuration:
 
+> **Scope: exactly *one* zero axis.** The `60°` reading, and with it the "rescue
+> skipped" verdict, is derived below for a cell with one zero axis and one good
+> one. With **both** axes zero the same `angle_between` returns `0°` — §8.6.3.1
+> pins that case separately — which is *inside* the band, so this subsection's
+> argument does **not** carry over and the rescue would fire if it were reached.
+> The document's one both-axes-zero cell is the `spread = 0` inner miter, and
+> [§8.9.5.4(b)](#degenerate-arc-chord) is where the (structural, not numeric)
+> reason it is never reached is given. Do not generalise "a zero axis skips the
+> rescue" from here to there.
+
 > **`60°`, and where that number comes from — do not leave it to your `angle_between`.**
 > This subsection's whole conclusion turns on the zero axis reading as *neither* `0°`
 > *nor* `180°`, and that is a fact about the **arithmetic** `angle_between` uses, not
@@ -12808,8 +12822,12 @@ Three consequences, each of which has been guessed wrongly at least once:
    `mid_plane_normal`, which is the cross product of the two axes and is therefore
    **zero**. Every downstream test that keys on "`projection_dir` is zero" — the
    terminal snap's precondition 1, the weld's all-or-nothing gate (§8.3.0.3) —
-   therefore reads this profile as an ordinary, non-collapsed one. That is the
-   answer, not an oversight: §8.3.0.3 spells out what it means for the weld.
+   therefore reads this profile as one with a projection to cast, and proceeds. That
+   is the answer, not an oversight: §8.3.0.3 spells out what it means for the weld.
+   (This is the *converse* trap to the one
+   [the signature box](#zero-projection-dir-signature) names: there, a zero
+   `projection_dir` that is not a collapse; here, a genuine degeneracy that is not a
+   zero `projection_dir`. Neither direction of the implication holds.)
 
 2. **The frame cannot be built, and the builder's own test is what catches it.** The
    test is deliberately *not* a second copy of the rescue's ladder — it is shorter,
@@ -13161,9 +13179,36 @@ projection direction" — the terminal snap below, the weld override's gate
 (§8.3.0.3) — means `projection_dir`.
 
 A **collapse** (tier 3) goes further: the chord profile has *no* projection setup at
-all. `plane_point`, `mid_plane_normal` and `projection_dir` are all **zeroed**. "`projection_dir`
-is zero" is thus the machine-checkable signature of a collapsed profile, and both
-downstream overrides key on it.
+all. `plane_point`, `mid_plane_normal` and `projection_dir` are all **zeroed**.
+
+<a id="zero-projection-dir-signature"></a>
+
+> **"`projection_dir` is zero" is the signature of a profile with *no projection to
+> cast* — not of a collapsed one.** The two downstream overrides (the terminal snap
+> below, and §8.3.0.3's weld gate) key on the zero, and keying on the zero is
+> **right**; what is wrong is reading the zero *back* as "this profile collapsed".
+> The implication runs one way only. Tier 3 is the collapse producer, but it is not
+> the only producer, and the guide names three:
+>
+> - **Tier-3 collapse** (this subsection). The zero travels bundled with the linear
+>   flag, a chord-midpoint `mid`, and the even straight subdivision.
+> - **An inner- or outer-`ARC` miter's arc-start record** (§8.9.5, and
+>   [§8.9.5.4(a)](#degenerate-arc-chord) for the derivation). Its whole projection
+>   setup is cleared at construction, and it is **not** flagged linear — it carries
+>   the circle exponent (row 3 of the [record exponent field](#profile-exponent-field)
+>   table).
+> - **A vertex-mode cap sector's chain** (§8.11.2(b)). Likewise not linear, and its
+>   cell map is used in full; only the projection *step* is absent.
+>
+> So write the gates as "if there is no projection direction to cast along", never
+> as "if collapsed". Both spellings agree on tier 3; only the first one routes an
+> arc start or a vertex-mode cap correctly — and for those two the immediate return
+> is the *right* answer, since there is genuinely no ray to re-plane. §8.11.2(b)
+> works the vertex-mode case through and states the same warning from its own side.
+> The *inverse* mis-reading is also live and is a separate trap: a profile can be
+> undeniably degenerate and still carry a **non**-zero `projection_dir` — the
+> zero-cell-axis case of ["The other degeneracy"](#zero-cell-axis) above keeps
+> `projection_dir = edge_dir` throughout.
 
 **The terminal-far-end plane override (`mid_plane_normal` snap).** The default
 `mid_plane_normal` above — the normal of the `start–mid–end` triangle — is the
@@ -13192,11 +13237,13 @@ the corner's own frame.
 **The snap's three preconditions** — and note that *none* of them is "is the normal
 parallel to `edge_dir`":
 
-1. **A collapsed profile is skipped outright.** If the profile's `projection_dir` is zero
-   (the tier-3 chord above), the snap **returns immediately, changing nothing** —
-   not even the stickiness mark of (3). There is no projection to re-plane. This is
-   the same precondition the weld override's all-or-nothing gate rests on (§8.3.0.3),
-   and for the same reason.
+1. **A profile with no projection to cast is skipped outright.** If the profile's
+   `projection_dir` is zero — the tier-3 chord above being the commonest but *not*
+   the only way to arrive in that state
+   ([the signature box](#zero-projection-dir-signature)) — the snap **returns
+   immediately, changing nothing** — not even the stickiness mark of (3). There is
+   no projection to re-plane. This is the same precondition the weld override's
+   all-or-nothing gate rests on (§8.3.0.3), and for the same reason.
 2. **The candidate plane must be well-formed *and must not contain the profile's
    own projection direction*.** The second half is the part that is easy to state
    wrongly. The referent is **`projection_dir`, not `edge_dir`** — for a *rescued* profile
@@ -13541,6 +13588,81 @@ default. Then:
    ```
    The two ends are fixed (`f_0 = 0`, `f_segments = 1`), so only the
    `segments − 1` interior samples can move.
+
+   <a id="degenerate-chord-table"></a>
+
+   > **The zero-length chain — the guard is on the *total*, and its fallback is
+   > `[0, 0, …, 0, 1]`.** Both normalisations above divide by the chain's total
+   > chord length, and a chain can genuinely have **zero** total: every one of its
+   > samples is the same point. (The construction that motivates stating it here is
+   > the **inner miter at `spread = 0`** — [§8.9.5.4](#degenerate-arc-chord) — but
+   > the rule is a property of the resample, not of the miter, and other ways to
+   > collapse a chain exist: a vanishing effective `offset` closes the same distance
+   > between a chain's two ends. So state the rule here, and do not read the miter
+   > as its only reachable trigger.) The guard requires the **accumulated chord
+   > length to be strictly positive**, tested exactly — not a length floor, not an
+   > epsilon — and when it fails the table is **not** left undivided, **not** filled
+   > uniformly, and the resample is **not** skipped. Instead only the *last* entry
+   > is set:
+   >
+   > **"The chain's two ends coincide" is *not* the same predicate as "the total is
+   > zero", and the gap between them is where the miter case actually lives.** A
+   > collapsed chain's interior samples are produced by interpolating between its
+   > two ends, and the two-term interpolation the reference performs returns the
+   > end bit-exactly only at **dyadic** parameters. So a chain built at a
+   > power-of-two resolution has an exactly zero total and takes this fallback,
+   > while the *same* collapsed chain built at `3`, `5`, `6`, `7`, … has ULP-scale
+   > but strictly positive chords and takes the ordinary normalisation instead.
+   > Since the source polyline `Q_m` is materialised at `N` (always a power of two)
+   > and the target chain `T_k` at `segments`, the two tables of steps 2–3 can and
+   > do land on **different branches of this guard at the same junction**.
+   > [§8.9.5.4(c)](#degenerate-arc-target-table) works that through and measures
+   > it; treat the fallback below as the rule for `g`, and read (c) before assuming
+   > it is also the rule for `f`.
+   >
+   > ```text
+   > f_0 … f_{n−1} = 0 ,   f_n = 1          // n = the chain's own segment count
+   > ```
+   >
+   > Read that table for what it is: it says the chain has **no** extent until the
+   > very last step, and then jumps. Every query fraction it produces for an
+   > interior index is `0`, so every interior sample of a degenerate chain reads
+   > the source polyline at its **`start` end**. Three consequences an implementor
+   > must carry:
+   >
+   > - **It is not the uniform table.** `[0, 1/n, 2/n, …, 1]` — the natural
+   >   "nothing to weight by, so weight evenly" reading — is a *different* rule and
+   >   a divergence wherever the resample reaches an interior sample.
+   > - **It is not "return the chain unchanged".** Bailing out of the resample and
+   >   emitting the raw target chain is likewise a different rule. It happens to
+   >   agree on the chain's *own* samples (they are all one point either way) and
+   >   to **disagree** on everything the table is read against elsewhere — which is
+   >   the next point.
+   > - **The table is asymmetric under reversal, and it *is* read in both
+   >   directions.** §8.5.5.5(d) reads each sector's table forward on the `k`
+   >   (profile) axis and the **neighbouring** sector's table *reversed* on the `j`
+   >   (radial) axis. Reversed, `[0, …, 0, 1]` becomes `[1, 0, …, 0]` — a
+   >   completely different weighting, so a chain that lands on this fallback
+   >   treats the two sides of a boundvert differently. Mirror symmetry of the
+   >   emitted cap needs `f_k = 1 − f_{n−k}`, and this table does not satisfy it
+   >   at any interior index. On an otherwise mirror-symmetric junction that is
+   >   enough to make the emitted mesh visibly asymmetric.
+   >
+   >   **But do not carry that sentence over to the `spread = 0` miter as though
+   >   the fallback were what both axes consume there.** By the dyadic-parameter
+   >   note above, the miter's *target* table is not this table at any count where
+   >   the resample runs, and the resulting asymmetry is larger and differently
+   >   shaped than the fallback's own.
+   >   [§8.9.5.4(c)](#degenerate-arc-target-table) is where that is worked and
+   >   measured; the fallback's reversal-asymmetry stated here is a property of the
+   >   **source** table `g`, and of any chain that genuinely reaches this branch on
+   >   both resolutions.
+   >
+   > Note the two guards' different characters. The frame builder's **clause (1)**
+   > (§8.2.2.1) is an exact component-wise zero test on the *cell axes*; this one
+   > is an exact zero test on an *accumulated length*. Neither is §7.6.2's `2°`
+   > `EPS_ANG` ladder, which is angular and fires on well-conditioned inputs; do
+   > not fold any of the three into the others.
 4. **Snap back onto the profile curve — but only on the closed-form tri-corner
    cap.** This step is **not a fourth step of the chord resample**: it is the
    fill's own *grid-level* snap (§8.5.5.3), which the boundary rule merely
@@ -17245,7 +17367,8 @@ The map itself follows.
   the reflex/non-reflex sector classification (§8.9.1), the outer miter at a
   `s ≥ 3` reflex junction with its `PATCH`/`ARC` boundvert additions and
   neighbour-plane repositioning (§8.9.2), the inner miter at non-reflex sectors
-  (where `PATCH` ≡ `ARC`, §8.9.3) and its `spread` placement (§8.9.4), the
+  (where `PATCH` ≡ `ARC`, §8.9.3) and its `spread` placement (§8.9.4, with the
+  degenerate boundary value `spread = 0` specified end to end in §8.9.5.4), the
   miter profile (at the run's own `profile` exponent) and how the [V-ADJ] grid
   spans it (§8.9.5), and the
   per-sector count deltas (§8.9.6). It rides the [V-ADJ] fill (the `CUTOFF` fill
@@ -18017,17 +18140,61 @@ range be `i ∈ [0, s)`, `j ∈ [0, h]`, `k ∈ [0, segments]`. Then:
 
 ```text
    (i, j, k)  ==  (i+1, segments - k, j)          when  k > h        // seam forward
+   (i, j, k)  ==  (i-1, k, segments - j)          when  j > h        // seam backward
    (i, h, k)  ==  (i-1, k, h)                     when  segments even, k < h
    (i, h, h)  ==  (0, h, h)   for every i         when  segments even  // the apex
 ```
 
 The first rule is the sector seam: past the halfway point of sector `i`'s chain, the
-index is really a *ring* index of sector `i+1`. The second is the same seam read from
-the other side, at the one row (`j = h`) an even segment count puts exactly on it.
-The third welds the apex.
+index is really a *ring* index of sector `i+1`. The second is that same seam crossed
+in the other direction, and is the one a reader is most likely to be missing — it is
+spelled out on its own below. The third is the second read at the one row (`j = h`) an
+even segment count puts exactly on the seam. The fourth welds the apex.
 
-A triple that is not rewritten by any of these is **index-canonical** — the unique
-representative of its equivalence class:
+<a id="seam-backward"></a>
+
+**The backward seam, and why the list would be incomplete without it.** Rules 1 and 2
+are exact mirrors: *exchange the two axis indices, then reflect the one that ends up
+as the chain index*, stepping one sector forward when the **chain** index over-runs
+and one sector **back** when the **ring** index does. Rule 1 is the one every
+in-domain construction meets, because `k` is declared over `[0, segments]` and so
+routinely exceeds `h`. Rule 2 looks unreachable by comparison, since `j` is declared
+over `[0, h]` — but a construction does not have to *store* a triple to *query* one,
+and two in this guide query past the far end of the ring axis:
+
+- §8.5.5.5(d)'s `j`-axis read-back, whose stated form
+  `(i, j, 0) == (i-1, 0, N_source - j)` is exactly rule 2 at `k = 0` and at the
+  source resolution;
+- the degenerate arc chord of [§8.9.5.4(c)](#degenerate-arc-target-table), whose
+  source table is the `[0, …, 0, 1]` fallback: against it a reversed `j` query of
+  exactly `1` lands on `j = N_source` outright, and a query of anything else lands
+  inside the *last* source span, `j = N_source − 1 + f`. Both leave the declared
+  `[0, h]` range and are rewritten here. (Which of the two a given `j` takes is
+  decided by the **target** table, which — see (c) — is generally *not* the
+  fallback.)
+
+Three checks that the rule is the right one, all of which an implementor can run:
+
+- **It subsumes rule 3.** Put `j = h` with `segments` even, so `segments - j = h`,
+  and rule 2 reads `(i, h, k) == (i-1, k, h)` — rule 3 verbatim. Rule 3 is the
+  boundary case of rule 2, not an independent fact.
+- **It is silent at `j = h` when `segments` is odd, and must be.** The same
+  substitution gives `(i-1, k, h+1)`, whose chain index exceeds `h`, so rule 1
+  applies and carries it straight back to `(i, h, k)`. The composition is the
+  identity — which is precisely why rule 3 is stated for even counts only.
+- **Its image is canonical.** With `j > h` and `k ≤ h`, the result has ring index
+  `k ≤ h` and chain index `segments - j ≤ h`, so neither seam rule applies again.
+  One rewrite suffices; do not iterate.
+
+The guard `k ≤ h` on rule 2 is not decorative. Rules 1 and 2 are rewrites *toward*
+the canonical representative from the two different directions an index can leave
+the domain, and applying both to a triple that has left it on both axes at once
+walks two sectors in opposite directions. In practice that triple never arises —
+every querying construction over-runs one axis at a time — so state the guard and
+reject anything that violates it rather than defining behaviour for it.
+
+A triple that none of the four rules above rewrites is **index-canonical** — the
+unique representative of its equivalence class:
 
 ```text
    segments odd:    j <= h  and  k <= h
@@ -18742,8 +18909,8 @@ that axis's stored ring polyline's cumulative chord fractions at the **source**
 (dense) resolution (the `g_m`). The axes differ only in *whose* chain each is:
 the `k` axis is this sector's own chain, and the `j` axis is the
 **neighbouring** sector's chain traversed in reverse —
-`(i, j, 0) == (i−1, 0, N_source − j)` under §8.5.2's
-[seam rule](#index-canonical) — the same storage aliasing (c)'s
+`(i, j, 0) == (i−1, 0, N_source − j)`, the `k = 0` instance of §8.5.2's
+[backward seam rule](#seam-backward) — the same storage aliasing (c)'s
 [half-chain mask](#half-chain-mask) turns on, written from the other side. Do
 **not** read the axes as carrying two different *kinds* of
 fraction (a "per-ring" kind on `j` against a "profile-chain" kind on `k`);
@@ -18753,6 +18920,31 @@ describing the *same* parametrisation on the `k` axis, not a different one —
 which is exactly why the `j = 0` row degenerates to a pure `k`-axis 1-D
 read-back. The interpolation kernel is the **interior non-uniqueness**
 (§8.5.5.2): this is why the general grid is Tier-2, not strictly isomorphic.
+
+> **The `j` axis reading a *reversed* table is not cosmetic — it is what makes a
+> zero-length chain break mirror symmetry.** Because sector `i`'s block consumes
+> sector `i`'s table forward and sector `i − 1`'s table backward, any table that
+> is not symmetric under reversal treats the two sides of a boundvert
+> differently. On well-conditioned chains that asymmetry is small (the two
+> readings are of the same monotone table). On a **degenerate** chain it is total:
+> §8.2.2.1.1's [zero-length-chain fallback](#degenerate-chord-table) is
+> `[0, …, 0, 1]`, whose reversal is `[1, 0, …, 0]` — so a table on that branch
+> weights the two sides of a boundvert completely differently, and mirror symmetry
+> of the emitted cap (which needs `f_k = 1 − f_{n−k}`) fails at every interior
+> index. Note what this is **not**: it is not a dependence on where the ring
+> enumeration started. Block `i` depends only on sectors `i` and `i − 1`, so
+> re-seeding the ring permutes the blocks and changes nothing about any of them.
+>
+> **The two axes do not consume the same table, and on the `spread = 0` inner
+> miter they do not even land on the same branch of the guard.** The source table
+> `g` is built at `N` (a power of two) and takes the fallback; the target table `f`
+> is built at `segments` and, whenever a resample runs at all, does *not* — see
+> [§8.9.5.4(c)](#degenerate-arc-target-table), which derives that from the
+> interpolation's rounding and measures the resulting cap. An earlier form of this
+> blockquote asserted that the asymmetry "lives in the indexing" and that both
+> blocks land on one stored column read from its two ends; that is retired. The
+> two flanking blocks land on **different ring edges** of the junction, and the
+> displacement is geometric, not merely an index relabelling.
 
 > **Carve-out: the `j = 0` boundary row is *not* part of this free resample.** The
 > free kernel applies to the grid's **interior** rows (`j ≥ 1`) only. The `k`
@@ -28552,6 +28744,23 @@ vertex that BMesh does not have: placing a bulge vertex *at* the stored corner,
 and placing one at the chord midpoint. There is no vertex between `B_1` and
 `B_3`.
 
+> **The one-segment miter is also the one place a `spread = 0` inner miter is
+> completely safe.** At `spread = 0` the split's two ends coincide exactly
+> (§8.9.4), so the chord above has **length exactly zero** — and at `segments = 1`
+> nothing reads it at all, neither as a direction nor as a cell axis. It is one
+> ring edge between two coincident boundverts, carrying no interior sample, so
+> there is no consumer for a degeneracy to reach. The ring, the patch face and
+> **every count in (d)–(g)** are unaffected — a zero-`spread` `segments = 1` miter
+> is still a genuine split and still distinguishable from `SHARP` by (h)'s test.
+> (Read those counts off (d)–(g) as they stand, **including (f)'s
+> `n = 2 → n' ≥ 3` carve-out**; do not re-derive them from the per-sector delta,
+> which (f) is precisely about the counts that delta gets wrong.) From
+> `segments ≥ 2` the degenerate chord stops being free, because the [V-ADJ] fill's
+> chord-fraction resample then has a zero-length chain to parameterise;
+> [§8.9.5.4](#degenerate-arc-chord) is where that is specified, scoped and
+> measured, and it is the subsection to read before implementing `spread = 0` at
+> any multi-segment count.
+
 Unrolling the ring makes the whole one-segment change legible:
 
 ```text
@@ -28856,9 +29065,27 @@ them:
 `spread` is a single distance that applies **only to inner miters** (§8.9.3). It
 is the amount each inner arc end is pushed out from the junction along its
 beveled edge. At `spread = 0` the two arc ends stay coincident with the
-meet-point and the arc collapses to a near-degenerate sliver, so a meaningful
-inner miter wants `spread > 0`. The outer miter ignores `spread` entirely; its
-spread is implied by the neighbour-plane repositioning of §8.9.2.
+meet-point, so a meaningful inner miter wants `spread > 0`; that boundary value is
+a specification in its own right, given end to end in
+[§8.9.5.4](#degenerate-arc-chord). The outer miter ignores `spread` entirely
+(§8.9.5.4's opening scope note included); its spread is implied by the
+neighbour-plane repositioning of §8.9.2.
+
+> **`spread = 0` is *exactly*, not nearly, degenerate — and it is not inert.**
+> "Collapses to a near-degenerate sliver" (which this paragraph used to say) is
+> the wrong picture and it hides a real divergence. Both arc ends and the stored
+> midpoint are the **same `f32` point**, so the arc's cell axes are exactly zero,
+> and the exact-zero guards downstream fire squarely rather than being approached.
+> The split still happens — the ring still grows, the census still changes — and
+> the chain still participates in the [V-ADJ] fill's chord-fraction resample,
+> where it acquires a **source** fraction table on the named zero-length fallback
+> and a **target** table that (at every count where the resample runs) is *not* on
+> it — see [§8.9.5.4(c)](#degenerate-arc-target-table), which is the part a backend
+> has to reproduce and is not what an earlier form of this guide said it was. The
+> combined effect reaches
+> the *neighbouring* sector's block. [§8.9.5.4](#degenerate-arc-chord) works the
+> whole path through, gives the scope (`segments ≥ 3` and not a power of two —
+> **not** "odd `segments`"), and measures it.
 
 **`spread` is unconditional — there is no clamp.** It is not limited against
 `offset`, against the beveled edge's length, against the neighbouring boundvert, nor
@@ -30586,6 +30813,489 @@ never which face the rep is:
   arc ends is already present on the non-centre columns, with no tie-break in the
   path.
 
+<a id="degenerate-arc-chord"></a>
+
+###### 8.9.5.4 `spread = 0` — the degenerate arc chord, end to end
+
+`spread` is the *only* thing that separates an inner arc's two ends (§8.9.4): the
+split mints `B_1` and `B_3` **both at the retained meet point `M`**, and the
+reposition slides each of them `spread` along its own flanking beveled edge from
+`M`. At `spread = 0` neither slides. So
+
+```text
+   B_1 = B_3 = stored midpoint = M          (all three anchors, one point)
+```
+
+and the arc's cell (§8.2.2.1) has **both** axes exactly zero. This is not a
+"near-degenerate sliver" — the chord has length exactly `0` in `f32`, and every
+guard below is an **exact** test that it hits squarely. This subsection states
+what happens then, because two entirely separate stages consume the chord and only
+the second one is interesting.
+
+Scope, before anything else: this is an **inner**-miter phenomenon. The outer
+miter (§8.9.2) ignores `spread` — its two arc ends are placed by the
+neighbour-plane reposition and are separated at every parameter setting — so an
+outer `ARC` at `spread = 0` is an ordinary, well-conditioned arc and nothing here
+applies to it.
+
+**(a) The chord is never used as a *direction*.** The tempting first guess is that
+`normalise(B_3 − B_1)` appears somewhere — as a profile-plane axis, as a
+projection direction, as the frame's handedness. It does not. An arc-start
+boundvert's profile record carries a **zeroed** projection setup: `plane_point`,
+`mid_plane_normal` and `projection_dir` are all cleared when the record is built.
+That clearing and the circle-exponent stamp are two halves of the *same* arc-start
+construction; §8.2.2.1's [record exponent field](#profile-exponent-field) table
+carries only the exponent half (its row 3), and this is the subsection that states
+the projection half. A record with no `projection_dir` casts no ray and re-planes
+nothing, so the only geometry the arc ever reads off its two ends is their
+**difference**, as a cell axis. The arc is sampled purely in the
+`(B_1, midpoint, B_3)` cell frame, and a cell frame is built from *differences*,
+never from a normalised chord. So there is no unnormalisable direction anywhere in
+the arc's own construction, and no fallback direction is needed or supplied.
+
+> **This fact costs §8.2.2.1 a uniqueness claim, and the correction is already
+> made there.** A zeroed projection setup used to be describable as the signature
+> of a tier-3 *collapse*; an arc start carries it at **every** `spread`, including
+> the well-conditioned ones, and is not collapsed. §8.2.2.1's
+> [signature box](#zero-projection-dir-signature) restates the characterisation as
+> "a profile with no projection to cast" and lists the producers. No **behaviour**
+> changes: the two gates that key on the zero (the terminal snap's precondition 1,
+> §8.3.0.3's weld gate) test the zero directly, and returning immediately is the
+> right answer for an arc start too — there is genuinely no ray to re-plane. What
+> changes is the reading: an implementation that spells those gates
+> `if profile.is_collapsed()` and derives the predicate from the linear flag will
+> mis-route every arc start, at every `spread`, and this subsection's degenerate
+> case is not where it will first show up.
+
+**(b) First consumption: the cell-frame builder, which declines — and the rule is
+already written.** With `a_axis = M − B_1 = 0` and `b_axis = M − B_3 = 0`, the
+frame builder's **clause (1)** (§8.2.2.1 — "either axis is exactly zero,
+component-wise", tested first, before any normalisation) refuses to produce a
+frame. Its documented emission then applies verbatim: the chain's interior is the
+even straight subdivision `lerp(start, end, k / segments)`. With
+`start = end = M` that is
+
+```text
+   the whole arc chain  =  [M, M, M, …, M]        segments + 1 coincident samples
+```
+
+— determinate, mirror-symmetric, and with no free choice in it. Every miter row
+of the ring collapses onto the meet point it was split from. **Nothing has gone
+wrong yet**, and an implementation that stops here has the right answer for the
+ring itself.
+
+Note which arm of clause (1) fires: the *zero-axis* arm, not clause (2)'s
+anti-parallel `EPS_ANG` arm, and not §7.6.2's `2°` ladder. The `spread = 0` arc
+is the cleanest instance of the zero-axis arm in the whole operator, and it is the
+reason clause (1) cannot be "improved" into a length floor or an angle band: the
+inputs here are exactly equal, not nearly so.
+
+**And the guard that runs *earliest* of all — the degenerate-`mid` rescue's own
+entry test — is skipped for a structural reason, not a numeric one.** It shares
+`EPS_ANG = 2°` with the ladder just ruled out, but it is a **different site**: the
+three guards above are about what catches the finished *cell axes*, this one is
+about whether the control points reach the frame builder at all. The step has to be
+argued rather than waved through, because the numbers point the other way. §8.2.2.1's
+["The other degeneracy"](#zero-cell-axis) derives its `60°` reading, and hence its
+"the rescue does not fire" verdict, for **one** zero axis; the `spread = 0` arc is
+the first cell in this document with **both** axes zero, and §8.6.3.1's pinned
+`angle_between` scores that case at `0°` — the difference chord of two zero
+vectors is itself zero — which is *inside* the `2°` band. So a reader who reaches
+for the numbers concludes the rescue **does** fire: tier 1 would set `mid = v`,
+tier 3's re-check would then collapse the profile anyway (with `start = end` the
+re-derived legs `v − start` and `v − end` are the *same* vector, so the re-check
+reads `0°` — inside the band, wherever `v` sits), and the record would come out
+carrying the **straight** exponent and the linear flag.
+
+It does not fire, and the reason is where the record is built. The arc-start record
+of (a) is minted in a branch **mutually exclusive** with the rescue ladder: rows 1–4
+of §8.2.2.1's [record exponent field](#profile-exponent-field) table are, as that
+table's own note says, *four mutually exclusive branches of one construction* — the
+per-boundvert profile-parameter pass that also derives `mid`. The arc start takes
+the row-3 branch; the rescue's tiers live on the others. A record that took row 3
+never enters the ladder at all, at any `spread`. The cell-frame builder of (b) is
+therefore genuinely the **first** consumer of the degenerate chord, which is what
+lets the rest of this subsection start there.
+
+The emitted points are the same either way — a tier-3 collapse and a declined frame
+both emit `lerp(start, end, k / segments)` on coincident ends (§8.2.2.1's
+[consequence 3](#zero-cell-axis)) — so nothing in the chain's own samples will
+catch a wrong branch here. The **record state** differs, and it is read: the
+straight exponent *is* the linear flag, and §8.2.2.1's reader list has three sites
+that ask for it (the sampler's cell bypass, the pipe replant's surface snap, and
+§8.3.0.3's straight-vs-curved weld preference). Get the branch right on the
+structure; do not rely on the coincidence of the points.
+
+<a id="degenerate-arc-target-table"></a>
+
+**(c) Second consumption: the chord-fraction resample — and the surprise is that
+the zero-length guard fires on only *one* of the two tables.** The [V-ADJ] fill
+does not emit the raw chain. It reaches its target `segments` by doubling a coarse
+control net and, when that overshoots, **resampling back down against cumulative
+chord fractions on both parametric axes** (§8.2.2.1.1 steps 1–3; §8.5.5.5(d) for
+the two-axis form). Two tables feed that read-back per ring edge:
+
+```text
+   g  —  the SOURCE table:  cumulative chord fractions of the STORED ring-0 chain,
+                            materialised at  N = next pow2 ≥ max(4, segments)
+   f  —  the TARGET table:  cumulative chord fractions of the profile sampled at
+                            the run's own  segments
+```
+
+> **Correction, and it is the load-bearing one in this subsection.** An earlier
+> form of (c) reasoned that a chain whose two ends coincide has total chord length
+> `0` at *every* resolution, so **both** tables take §8.2.2.1.1's
+> [zero-length-chain fallback](#degenerate-chord-table) `[0, …, 0, 1]`, and built
+> the whole mirror-asymmetry story on reading that one table forward on `k` and
+> reversed on `j`. **That premise is false.** Only `g` takes the fallback. `f`
+> does not — and it fails to, at exactly the counts where the resample runs. An
+> implementation that applies the fallback on both axes produces a *different*
+> mesh from the reference's, and the difference is the ≈`729` quanta of (d), not a
+> rounding tail. The rest of (c) is the corrected account.
+
+**Why `g` is exactly degenerate and `f` is not.** Both tables are built by walking
+the chain's samples, accumulating chord lengths, and dividing through by the total
+*only if the total is strictly positive* (§8.2.2.1.1's guard). So everything turns
+on whether the collapsed chain's interior samples come out **bit-identical** to the
+meet point `M`. They do not always, and the criterion is arithmetic, not
+geometric.
+
+Per (b), the cell frame declines, so the sampler emits the interior samples by
+plain interpolation between the two ends. The interpolation the reference performs
+is the **two-term** form — evaluate `s = 1 − t` first, then take `s·start + t·end`
+componentwise — **not** the one-term form `start + t·(end − start)`. On coincident
+ends the one-term form returns `start` bit-exactly for every `t`; the two-term form
+does not:
+
+```text
+   with  start == end == M  (bitwise),  t = k / n  in f32:
+
+      one-term   M + t·(M − M)          = M          exactly, all k
+      two-term   (1 − t)·M + t·M        = M          only when t is DYADIC
+                                        = M ± 1 ULP  otherwise
+```
+
+`t = k / n` is dyadic for every `k` **iff `n` is a power of two**. So:
+
+- the **source** chain is materialised at `N`, which is a power of two *by
+  construction* (§8.2.2.1.1 step 1). Every sample is exactly `M`, the accumulated
+  length is exactly `0`, the guard fires, and `g = [0, …, 0, 1]` — the genuine
+  fallback.
+- the **target** chain is materialised at `segments`. But a down-resample runs at
+  all only when `segments` is **not** a power of two (§8.2.2.1.1 gate part (i)) —
+  which is precisely when some `k / segments` is non-dyadic. So **whenever the
+  table is used, `f` is built from a chain with ULP-scale but *strictly positive*
+  chord lengths, the guard does not fire, and `f` is the ordinary normalisation of
+  that noise.**
+
+The resulting `f` is a table of `0`s, halves, and `1`s determined by *which*
+samples happened to round off `M` and in which direction. Measured on the fan of
+(d) (`offset = 0.2`, so the `+x` arc's meet point is `M ≈ (0.2, 0.2, 0)`):
+
+| `segments` | interior samples all exactly `M`? | target table `f` |
+|---|---|---|
+| `2` | yes (`t = 1/2`) | `[0, 0, 1]` — fallback |
+| `3` | **no** | `[0, 0.5, 1, 1]` |
+| `4` | yes | `[0, 0, 0, 0, 1]` — fallback |
+| `5` | **no** | `[0, 0.25, 0.25, 0.5, 0.75, 1]` |
+| `6` | **no** | `[0, 0, 0.2929, 0.5858, 0.5858, 0.7929, 1]` |
+| `7` | **no** | `[0, 0, 0.25, 0.75, 1, 1, 1, 1]` |
+| `8` | yes | `[0, …, 0, 1]` — fallback |
+
+**These tables depend on the meet point's coordinates, not only on `segments`.**
+At a meet point whose components are exactly representable with a short mantissa
+— `M = (0.5, 0.5, 0)`, `M = (0.25, −0.125, 0)` — the two-term form *does* return
+`M` bit-exactly at every `t`, the guard fires, and `f` is the fallback at every
+count. Two junctions with the same topology, the same `segments` and the same
+miter therefore take **different branches of the same guard** purely on where they
+sit in space. That is the honest characterisation of the reference's behaviour
+here, and (g) says what to do about it.
+
+**How the asymmetry arises, given those two tables.** Read §8.5.5.5(d)'s two-axis
+form with `g` degenerate and `f` not:
+
+- Against a degenerate `g = [0, …, 0, 1]`, the source-position lookup is a **step
+  function with only two outputs**: any query strictly below `1` lands at source
+  position `0`; a query of exactly `1` lands at source position `N`. Everything in
+  between is erased.
+- So each entry of `f` is quantised to one of the two ends of the source axis by
+  whether it is `1` or not — and, when it is neither `0` nor `1`, to a position
+  `N − 1 + f_k` inside the *last* source span, which the seam rules
+  ([backward](#seam-backward), forward) then rewrite into a **neighbouring
+  sector's** stored slots.
+- The `k` axis reads `f` **forward**, the neighbouring sector's `j` axis reads it
+  **reversed** (§8.5.5.5(d)). Mirror symmetry of the emitted cap requires
+  `f_k = 1 − f_{segments − k}`. **No table in the column above satisfies that** —
+  not the rounding tables, and not the fallback either. At `segments = 3`,
+  `f = [0, 0.5, 1, 1]` gives `f_1 = 0.5` against `1 − f_2 = 0`.
+
+Two further consequences worth stating separately, because they are the ones an
+implementor will trip on:
+
+- **The two mirror-image arcs of a mirror-symmetric junction can get *different*
+  tables.** On the fan of (d) the `+x` arc's meet point is `≈(0.2, 0.2, 0)` and
+  the `−x` arc's is `≈(−0.2, 0.2, 0)`. At `segments = 3` both round to
+  `[0, 0.5, 1, 1]`, so the asymmetry there is entirely the non-reversal-symmetry
+  above. At `segments = 6` they round to `[0, 0, 0.2929, 0.5858, 0.5858, 0.7929,
+  1]` and `[0, 0, 0.5, 1, 1, 1, 1]` — **different tables** — which is a *second*,
+  independent asymmetry source that no fallback-based implementation can produce
+  at all.
+- **The displacement is onto a different line of the mesh, not merely a different
+  index.** An earlier form of this subsection claimed the asymmetry "lives
+  entirely in the indexing" and that "nothing is being pulled onto two different
+  lines of the mesh". Both claims are wrong. Worked at `segments = 3` on the fan
+  of (d) (ring size `5`: two collapsed arcs, three beveled-edge chains), the
+  centre-polygon slot `(i, 1, 1)` of the arc-A sector lands on the **`E(0°)`
+  beveled-edge chain** at source parameter `≈2.67`, while its mirror partner —
+  the centre-polygon slot of the block whose *`j`* axis is the arc-B chain —
+  lands on the **`E(90°)`** chain. Those are two different ring edges of the
+  junction, and their images under `x ↦ −x` are not each other.
+
+**(d) Consequence: a mirror-symmetric junction gets a mirror-*asymmetric* mesh, and
+that is the reference's own answer.** Take the flat 12-spoke fan
+(`Fixture::triangulated_fan(12)`) with the `0° / 90° / 180°` spokes beveled: the
+whole configuration is invariant under `x ↦ −x`, so a rule that reads no
+direction and breaks no tie must produce an `x ↦ −x`-invariant mesh. Measured
+against the reference at `offset = 0.2`, `profile = 0.5`, `miter_inner = ARC`,
+`miter_outer = SHARP`, as the worst mirror-partner gap in `1e-5` position quanta:
+
+| `segments` | resample runs? | `SHARP`, `spread = 0` | `ARC`, `spread = 0.1` | `ARC`, `spread = 0` |
+|---|---|---|---|---|
+| `2` | rim only | `0.04` | `0.04` | `0.04` |
+| `3` | **yes** | `0.04` | `0.04` | **`729.5`** |
+| `4` | no (power of two) | `0.04` | `0.04` | `0.04` |
+| `6` | **yes** | `206.9` | `311.1` | **`3072.4`** |
+| `8` | no (power of two) | `265.8` | `366.9` | `248.6` |
+
+`0.04` quanta is the `f32` read-back floor. The two controls hold the fixture and
+the miter fixed and vary only the one thing this subsection is about, and at
+`segments = 3` the reference's own output goes from mirror-exact to `729`
+quanta asymmetric on `spread` alone. (The `segments ≥ 5` rows carry an
+independent baseline asymmetry of a few hundred quanta that the `SHARP` column
+shows and that has nothing to do with miters; what is read at `segments = 6` is
+the **excess** — an order of magnitude above both controls.)
+
+> **The `729.5` is a live measurement of the reference, and the two vertices that
+> carry it are named.** This is worth stating because (c)'s first account was in
+> tension with the number and the number won. The metric is the worst
+> nearest-mirror-partner gap over the whole vertex set, so a slot whose mirror
+> image happens to coincide with *some other* vertex contributes nothing; at
+> `segments = 3` exactly **two** of the junction's twenty cap slots are
+> unpartnered, and both are **centre-polygon** slots `(i, ⌊n/2⌋, ⌊n/2⌋)`:
+>
+> ```text
+>    slot            emitted position          nearest mirror partner    gap
+>    arc-A block     (−0.09448, +0.07776)      (+0.10178, +0.07206)      729.5 q
+>    arc-B block     (+0.06932, +0.12672)      (−0.07216, +0.13151)      479.1 q
+> ```
+>
+> Every other slot — including both blocks' rim rows, both `(i, h, 0)` rows and
+> the un-mitered sector's whole block — is mirror-exact to the `f32` floor. So the
+> divergence is **narrow and structural**: it is confined to the slots where a
+> degenerate chain's `k` axis and a degenerate chain's reversed `j` axis meet, and
+> it is the `f`-table quantisation of (c) that puts them there.
+>
+> **What a fallback-on-both-axes implementation reads here is ≈`9` quanta, not
+> `729.5`.** That is the number to compare against when auditing a backend on this
+> fixture: matching `729.5` requires the `f`-table of (c); applying the fallback
+> to both tables collapses the two carrier slots onto positions whose mirror
+> images *do* exist elsewhere in the set, leaving only a ULP-scale residue that
+> the metric reports as single-digit quanta. A backend reading single-digit quanta
+> at `segments = 3` has **not** matched the reference — it has implemented the
+> retired premise.
+
+**(e) The scope is "does the down-resample reach an interior sample", not "is
+`segments` odd".** This is worth stating flatly because the odd/even reading is
+the natural one from a `{1, 2, 3, 4, 5}` sweep and it is **wrong**. Walk
+§8.2.2.1.1's gate part (i):
+
+```text
+   segments = 1        no grid at all (§8.9.3.2(b)) — the ring is capped by the
+                       flat patch face, and the arc contributes one ring edge
+                       between two coincident ends. Nothing samples the chord.
+
+   segments = 2        on the general fill the resample runs (source N = 4 —
+                       gate part (i)'s floor), but the only samples it computes
+                       are on the rim, and a degenerate rim is one repeated point
+                       whatever the table says; on the tri-corner cap it does not
+                       run at all. Inert either way.
+
+   segments ∈ {4, 8, 16, …}
+                       gate part (i) DECLINES — the doubling lands on the target
+                       exactly, no table is ever built. Inert.
+
+   segments ∈ {3, 5, 6, 7, 9, …}   (not a power of two, ≥ 3)
+                       the resample runs AND reaches interior rows. LIVE.
+```
+
+`segments = 6` is the discriminator between the two readings — even, and live —
+and the table in (d) shows it firing hardest of all the counts measured. Any
+implementation note, matrix row or ignore-reason that scopes this to "odd
+`segments`" is mis-stating it; the predicate is `segments ≥ 3 ∧ segments` not a
+power of two.
+
+**The predicate is now *doubly* determined, and the two determinations are the
+same condition — which is why the scope survived (c)'s correction unchanged.**
+"Not a power of two" is both (i) the condition under which a down-resample runs at
+all, and (ii), per (c), the condition under which the collapsed target chain's
+sample parameters `k / segments` include a non-dyadic one and the zero-length
+guard therefore *fails* to fire on `f`. The two coincide exactly, so the LIVE set
+`{3, 5, 6, 7, 9, …}` is right on either reading. Do not simplify that to "the
+resample runs, therefore the fallback is consumed on both axes" — that is the
+retired premise, and (c) is where it is retired.
+
+**What is *not* fixed by `segments` is the magnitude.** Per (c) the `f` table
+depends on the meet point's coordinates, so two junctions at the same `segments`
+with the same topology can sit on different sides of the guard. A fixture whose
+meet point has a short mantissa (`(0.5, 0.5, 0)`, `(0.25, −0.125, 0)`) takes the
+fallback on `f` too, at every count; the fan of (d) does not. A sweep over
+`segments` on one fixture therefore establishes the LIVE **set** but not the
+per-count **values**, and a backend can agree on one fixture's numbers while
+diverging on another's.
+
+**(f) It is a removable singularity, and its guard is exact — but its
+*conditioning* is not.** The guard on the **accumulated chord length** fires only
+at an exactly zero
+chord, and a chord is exactly zero only when `M + spread·d` rounds back to `M` in
+`f32` **and** the chain's sample parameters are dyadic — the second conjunct is
+(c)'s, and it is what makes the guard's exactness a statement about the *source*
+table `g` in practice. At `offset = 0.2` on the fan above the first conjunct holds
+for every `spread ≲ 1e-8`. Just
+outside it the guard does not fire, but the fraction table is being built from
+differences of a few ULPs, so it is numerically meaningless for another decade or
+so; the reference's mirror gap at `segments = 3` runs `730 → 730 → 750 → 67 → 1`
+canonical quanta across `spread = 0, 1e-9, 1e-7, 1e-6, 1e-4` (the `1e-9` column is
+*bit-identical* to `spread = 0` — that spread rounds away entirely). So the divergence
+**decays out of zero** rather than switching at a threshold, and a backend that
+matches the reference at `spread = 1e-4` tells you nothing about `spread = 0`.
+Do not chase this with a wider epsilon: widening the guard changes the answer for
+a band of *well-defined* spreads, which is a much larger divergence than the one
+it fixes.
+
+> **Provenance: measured, not pinned.** The decay figures in this part — the
+> `730 → 730 → 750 → 67 → 1` ladder and the `spread ≲ 1e-8` rounding threshold at
+> `offset = 0.2` — come from a sweep of the reference, and no test in the suite
+> discriminates them. The two pins named at the end of this subsection bracket the
+> *endpoints* (`spread = 0` and a well-conditioned `spread`) and say nothing about
+> the interval between. That matters because the paragraph's advice — *do not widen
+> the guard* — is the part an implementor acts on, and its support is a
+> measurement: the widening it warns against would be invisible on both pins and
+> visible only somewhere in this un-pinned decade. Treat the exactness of the guard
+> as spec, and the decay numbers as the evidence for why an inexact one is worse.
+
+**(g) What an implementor must do.** Three things, and only the third is peculiar:
+
+1. Let the cell-frame builder's clause (1) handle (b) — it already does, and its
+   emission (an even interpolation between coincident ends) is the arc.
+2. In the chord-fraction resample, implement the zero-total fallback as
+   §8.2.2.1.1's [`[0, …, 0, 1]`](#degenerate-chord-table) — **not** as a uniform
+   table and **not** as "return the raw chain unchanged". That is still right, and
+   it is still where the *source* table `g` lands. It is just not the whole story.
+3. **Match the arithmetic of the collapsed-chain sampler and of the chord
+   accumulation, not merely their algebra.** Per (c) the target table `f` is
+   decided by ULP-level rounding, so this is the rare place in the operator where
+   the *expression* is part of the contract. Concretely, in `f32`:
+
+   ```rust
+   // Interior samples of a chain whose cell declined (§8.2.2.1 clause (1)).
+   // The TWO-TERM form is load-bearing: the one-term
+   //   start + t * (end - start)
+   // returns `start` bit-exactly on coincident ends and silently rebuilds the
+   // retired premise of (c).
+   fn collapsed_chain_sample(start: [f32; 3], end: [f32; 3], k: u32, n: u32) -> [f32; 3] {
+       if k == 0 { return start; }
+       if k == n { return end; }
+       let t: f32 = (k as f32) / (n as f32);
+       let s: f32 = 1.0 - t;
+       [ s * start[0] + t * end[0],
+         s * start[1] + t * end[1],
+         s * start[2] + t * end[2] ]
+   }
+
+   // Cumulative chord fractions, with the exact zero-total guard.
+   fn chord_fractions(anchor: [f32; 3], samples: &[[f32; 3]]) -> Vec<f32> {
+       let n = samples.len();
+       let mut frac = vec![0.0f32; n + 1];
+       let mut total = 0.0f32;
+       let mut prev = anchor;
+       for (k, &p) in samples.iter().enumerate() {
+           total += distance_f32(prev, p);   // f32 sqrt of the f32 squared difference
+           frac[k + 1] = total;
+           prev = p;
+       }
+       if total > 0.0 {
+           for f in frac[1..].iter_mut() { *f /= total; }   // f32 division
+       } else {
+           frac[n] = 1.0;                                    // the fallback
+       }
+       frac
+   }
+   ```
+
+   Accumulate in `f32`, not `f64`; take the square root per chord rather than
+   summing squared lengths; test `total > 0.0` exactly. Any of those three
+   changed and the collapsed chain's table changes with it.
+
+The reference's answer here is **deterministic** — it does not depend on ring
+seeding or traversal order (§8.5.5.5(d)'s block `i` depends only on sectors `i`
+and `i − 1`), and it will reproduce bit-for-bit on any IEEE-754 single-precision
+implementation of the expressions above. But it is **not** determined by the
+*algorithm* alone, and an earlier form of this paragraph over-claimed exactly
+there: "two implementations that both apply the table agree exactly" is false,
+because at a non-power-of-two `segments` there is no single table to apply — what
+`f` contains is a function of the meet point's mantissa. Parity at
+`spread = 0`, `vmesh_method = ADJ`, `segments` not a power of two is a
+**floating-point-expression-level** obligation, and it is the only one this
+operator has.
+
+> **If a project decides not to take that obligation**, the honest form of the
+> decision is: pin `spread = 0` at power-of-two `segments` only (where both tables
+> take the fallback and the answer *is* algorithmic), and record the
+> non-power-of-two counts as a known numeric divergence with this subsection as
+> the reference. Do **not** record it as "the fallback table read in reverse" —
+> that description is retired, and a backend built to it will read single-digit
+> quanta where the reference reads hundreds ((d)'s box).
+
+**Pinned.** The reference-side property — mirror-exact at `segments ∈ {2, 4}`,
+mirror-asymmetric by an order of magnitude at `segments ∈ {3, 6}` — is pinned
+oracle-only by
+`adj_cap_zero_spread_inner_miter_breaks_mirror_symmetry_exactly_when_the_resample_runs`
+in `bmesh-compat-tests/tests/bevel_adj_boundary_resample.rs`. The cross-backend
+arm is
+`bevel_edge_inner_miter_arc_zero_spread_diverges_at_odd_segments_cube_corner_flat_fan_and_reflex_ring`
+in `bmesh-compat-tests/tests/bevel_pipe_gate_reachability.rs` (runnable,
+`#[ignore]`d on the divergence this subsection now specifies).
+
+**Read that arm's ignore reason against this subsection, not the other way round.**
+It predates the subsection and is stale in three separate ways, the last of which
+matters most:
+
+1. **Scope.** It says "odd segments"; the predicate is
+   `segments ≥ 3 ∧ segments` not a power of two — (e). Its own measurements
+   (`3` and `5`) are consistent with both readings, so nothing in the arm catches
+   the difference; `segments = 6` would.
+2. **Mechanism.** It attributes the divergence to an unnormalisable arc chord
+   resolved by traversal order. Part (a) retires the first half — the chord is
+   never read as a direction, so there is nothing to normalise — and the closing
+   paragraph of (g) retires the second: block `i` depends only on sectors `i` and
+   `i − 1`, so no enumeration order enters. The actual mechanism is (c): a
+   **fallback** source table `g` read against a **rounding-noise** target table
+   `f`, forward on `k` and reversed on the neighbour's `j`.
+3. **Ownership.** It flags the divergence as a probable *guide gap*, on the
+   grounds that the guide did not say what an arc start does with a degenerate
+   chord. That reading was retired once, on the strength of (c)'s first account,
+   and (c)'s correction **reinstates it in a narrower form**: the guide gap was
+   real, it was in (c) itself, and it is closed by (c)'s
+   [target-table paragraphs](#degenerate-arc-target-table) and (g).3. A backend
+   that implemented the retired premise faithfully is *not* defective against the
+   spec it was given; it is correct against a spec that was wrong. The divergence
+   it exhibits is the ≈`9`-quanta reading of (d)'s box.
+
+Refreshing the reason string — and re-running the arm against whatever the
+implementation side now does — is the A/B author's job, tracked in `FOLLOWUPS.md`.
+Until that lands, the string is the older account and this subsection is the
+current one.
+
 ##### 8.9.6 Element-count deltas
 
 Miters change counts purely through the **extra boundverts** they add to the
@@ -30678,7 +31388,9 @@ It is the DAG stage after the fills in
 What this section pins to implementable depth: the reflex/non-reflex
 classification (§8.9.1), the outer miter boundvert additions and neighbour-plane
 repositioning (§8.9.2), the inner miter arc-start construction and `spread`
-placement (§8.9.3 / §8.9.4), the `segments = 1` patch-face case for both miters
+placement (§8.9.3 / §8.9.4) including its degenerate boundary value
+[`spread = 0`](#degenerate-arc-chord) (§8.9.5.4), the `segments = 1` patch-face
+case for both miters
 (§8.9.3.2), the miter profile (at the run's own `profile` exponent) and its
 consumption by
 the adjacency grid (§8.9.5), and the per-sector count deltas (§8.9.6). Both miters
@@ -31410,7 +32122,11 @@ nothing about *where* the sample lands. The distinction is therefore **not** abo
 sampled coordinates; it is purely about **gating**. In edge mode, `projection_dir = 0`
 is the machine-checkable signature the two downstream overrides key on (the terminal
 far-end snap and the weld override, §8.2.2.1 / §8.3.0.3): each returns immediately on a
-zero `projection_dir`. In vertex mode those overrides never fire in the first place
+zero `projection_dir`. (Edge mode has a *third* producer of that zero besides tier 3 —
+the miter arc start of [§8.9.5.4(a)](#degenerate-arc-chord) — so the caution below is
+not a vertex-mode peculiarity; §8.2.2.1's
+[signature box](#zero-projection-dir-signature) collects all three.) In vertex mode
+those overrides never fire in the first place
 (there is no terminal beveled edge to snap, no weld pair to reconcile), so the zero
 `projection_dir` is inert as a gate too — but it is inert because the override *sites*
 do not exist, not because the profile has collapsed. Treat the zero here as "no
