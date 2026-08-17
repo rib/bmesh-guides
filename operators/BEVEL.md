@@ -10738,10 +10738,12 @@ nor right-angled. Two consequences, split by segment count:
       `≥ 3·π/4` crease bailout, or whose signed dihedral sum has a **magnitude**
       outside the `3·π/2 ± tol` window
       ([total-angle box](#tri-corner-total-angle)) — drops through to the
-      fullness-seeded, subdivide-once-then-resample
+      fullness-seeded, subdivide-then-resample
       general cap (§8.5.5.5(a), the `s`-quad pinwheel; centre carried through the
-      mandatory single subdivision round of §8.5.5.5(c)/(d) to the once-subdivided
-      Sabin centre of §8.5.5.7). Nothing about the reflex sector suppresses a
+      fill's `⌈log₂(max(4, segments)/2)⌉` doubling rounds of §8.5.5.5(c)/(d) to the
+      welded Sabin centre of §8.5.5.7 — that is exactly **one** round only at
+      `segments ∈ {2, 4}`, and two or more from `segments = 5` up, so do not read
+      this as "one round, always"). Nothing about the reflex sector suppresses a
       spoke or a face on this path either.
 
 The rule for an implementor: **do not** route a junction to the general cap fill
@@ -18206,7 +18208,21 @@ and then copies each value out to the rest of its class; a rule that writes a
 non-canonical triple directly is a rule that will be overwritten, and a post-pass
 that visits every triple rather than only the canonical ones applies itself twice to
 some verts and once to others. Both are silent divergences, and both are easy to
-write. (This sense of "canonical" is about the *index*, not about mesh isomorphism —
+write.
+
+**Canonicality is the *whole* reconciliation mechanism — do not add a second one.**
+Rules 3 and 4 make the coordinate `h` look, at an even segment count, like something
+two neighbouring sub-patches must be *forced* to agree about. They are not: the
+shared row `j = h` of sector `i` is sector `i−1`'s seam column `k = h` (rule 3, over
+its guarded range `k < h`, with rule 4 taking the single remaining entry `k = h`),
+it has one owner, and it is evaluated once. In particular, a construction that reads a
+per-sector table indexed by the target sample number (the §8.5.5.5(d) read-back is
+the one that does) must **not** override that table's `h` entry to keep the two sides
+"consistent". §8.5.5.5(d)'s ["even-`segments` mid index"](#even-mid-index) blockquote
+states the rule, names the `s · (h − 1)` cap vertices such an override displaces, and
+gives the sawtooth-in-`segments` fingerprint it leaves.
+
+(This sense of "canonical" is about the *index*, not about mesh isomorphism —
 compare the "combinatorially canonical" of §8.3.5 / §8.5.4, and the canonical form of
 §9, which are unrelated.)
 
@@ -18946,6 +18962,493 @@ read-back. The interpolation kernel is the **interior non-uniqueness**
 > two flanking blocks land on **different ring edges** of the junction, and the
 > displacement is geometric, not merely an index relabelling.
 
+<a id="even-mid-index"></a>
+
+> **At an even `segments` the mid index `h = segments/2` is read off the chord table
+> like every other index. The ONLY quantity pinned to the dense mid is the welded
+> centre.** This is the single rule of (d) an implementation is most likely to get
+> wrong, because the wrong version is *derivable* from two true statements sitting a
+> few paragraphs apart, and because it is the identity on every fixture a
+> circular-profile symmetric-corner test suite is likely to carry.
+>
+> **The tempting wrong rule.** At an even count §8.5.2's rules 3 and 4 put a whole
+> row and the centre on the coordinate `h`: `(i, h, k) ≡ (i−1, k, h)` for `k < h`,
+> and `(i, h, h) ≡ (0, h, h)` for every `i`. (Rule 3's `k < h` guard is not
+> decorative — the two rules partition the row, they do not overlap on it.) Read
+> casually, that says two neighbouring
+> sub-patches "both have to resolve `h`", which invites an implementation to force
+> the mid entry of every chain's index table to the dense mid — on both axes —
+> so the two blocks are guaranteed to land on the same dense column:
+>
+> ```rust
+> // WRONG. Do not do this.
+> let mut index = chord_fraction_indices(target_chain, source_chain);
+> if segments % 2 == 0 {
+>     index[segments / 2] = source_resolution as f32 / 2.0;   // "so the seam agrees"
+> }
+> ```
+>
+> **Why it is unnecessary.** Nothing needs reconciling, because index-canonicality
+> already did it. Every triple has exactly one [index-canonical
+> representative](#index-canonical), and the whole grid is computed *only* at
+> canonical triples. Sector `i` never computes its own `j = h` row: that row **is**
+> sector `i−1`'s seam column `k = h`, evaluated once, with sector `i−1`'s own pair of
+> tables. There is no second evaluation to disagree with, so there is nothing for a
+> pin to protect. (This is the practical payoff of the canonical-representative
+> discipline §8.5.2 insists on; an implementation that instead visits every triple
+> and pins indices to keep the duplicates consistent has paid twice for a problem it
+> created.)
+>
+> **Why it is wrong.** The `k` axis is parametrised against the chain's chord
+> fractions precisely so that an interior column stands over the dense polyline where
+> its **own rim sample** stands — the interior meets the rim it is stitched to. The
+> rim vertex at the head of the seam column is chain `i`'s emitted sample `h`, which
+> §8.2.2.1.1 places at chord fraction `f_h`, and `f_h` is **not** `1/2` on a skewed
+> cell. Pinning the column to the dense mid stands it over a different point of the
+> source polyline from the rim vertex it is stitched to — it breaks exactly the
+> property (d)'s parametrisation exists to supply.
+>
+> **What *is* pinned.** The welded centre `(i, h, h)` is the dense net's own centre
+> vertex — the **source**-grid sample `(N/2, N/2)`, named by its *source* index so
+> that an implementation never has to re-derive it from the target index `h` or from
+> either table — taken **verbatim** at every even target, and as its own rule rather
+> than as a consequence of where the two tables happen to land. The observable
+> consequence is that the even welded centre is a function of the **source**
+> resolution `N` alone and is **independent of `segments`**; see the band table below.
+> At an **odd** target the rule does nothing, because there is nothing for it to
+> place: no sample lands on the sector centre, the interior closes with a central
+> `s`-gon instead (§8.5.5.4, §8.5.5.5(e)), and every interior sample — the `s` that
+> ring the hole included — is an ordinary chord-table read like any other. This is
+> the general form of the `segments = 2` parenthetical in the ["always subdivides at least
+> once"](#always-doubles-once) blockquote below and of §8.9.5's "keeps the subdivided
+> centre verbatim". Neither of those is evidence for a mid-*index* pin: they are
+> statements about **one vertex**, and generalising them to the coordinate `h`
+> displaces `s · (h − 1)` others.
+>
+> **Why the wrong rule hides.** Pinning is the identity in five common situations,
+> and a suite built only out of them cannot see the difference:
+>
+> - **A mirror-symmetric profile cell.** Then `f_h = 1/2` on the target polyline and
+>   `g_{N/2} = 1/2` on the source one, so the table already reads `N/2`. Every
+>   equal-sector ring is in this class — the cube corner, a regular `n`-fan with
+>   evenly spaced beveled spokes, `barrel_tube(6)`'s v12 ring.
+> - **`segments` a power of two — and *at least* `4`.** At `4, 8, 16, …` source and
+>   target tables are the *same* table, so the read is exact at every index, `h`
+>   included. Do **not** extend the bullet to `2`: the general fill's source
+>   resolution carries a floor of `4` (§8.2.2.1.1's gate (i), and the ["always
+>   subdivides at least once"](#always-doubles-once) blockquote below), so
+>   `segments = 2` *does* resample (`4 → 2`) and its two tables genuinely differ.
+>   It is quiet for an unrelated reason — `h = 1`, so the displaced set `s · (h − 1)`
+>   is empty whatever the tables say.
+> - **The polyline exponents.** On a straight chain (`r = 1`, the
+>   [exponent-snap](#exponent-snap) line window) equal parameter steps are equal
+>   chords in **any** affine image of the cell, so both tables are uniform and every
+>   index reads exactly. `square` and `square-in` are quiet on this account only in
+>   **edge** mode, where (f.4)/(f.5) route the corner away from this kernel
+>   entirely; the **vertex**-mode square-in corner takes the ordinary (a)–(e) grid
+>   ([(f.4b)](#square-in-vertex-grid)), resamples to non-power-of-two counts like any
+>   other, and is exempt only for the reason the vertex-mode bullet below gives.
+> - **Odd `segments`.** There is no `h`-shared coordinate at all — the centre is an
+>   `s`-gon, not a welded vertex — so the pin has nothing to bite on.
+> - **Vertex mode, until the slide is clamped.** §8.11.2 puts every vertex-mode
+>   cell's `mid` **control point** at the corner vertex itself, and §4's ring slides
+>   *every* incident edge by the same `offset` — so both control-point legs
+>   `|corner − start|` and `|corner − end|` are `offset` and the cell is
+>   mirror-symmetric **by construction**, which is the first bullet reached
+>   structurally rather than by luck of the fixture. What breaks it is anything that
+>   makes the slide distances unequal: §4.1's edge-length clamp, [W] per-element
+>   weights, and the non-`OFFSET` `offset_type`s.
+>
+>   Two quantities get called "the chord ratio" here and they are **not** the same
+>   number off a symmetric cell, so keep them apart before reproducing anything: the
+>   **control-leg** ratio `|corner − start| / (|corner − start| + |corner − end|)`,
+>   which is what the "both legs are `offset`" argument is about, and the
+>   **emitted-mid** ratio `|m − start| / (|m − start| + |m − end|)` taken at the
+>   coarse `segments = 2` rim sample `m` — the latter being what this subsection's
+>   tables report and what the rule keys on. Both are exactly `½` on a symmetric
+>   cell (which is all the rule needs); off it they separate by the emitted mid's own
+>   displacement from the legs' midpoint, and by how much depends on the exponent.
+>
+>   **Measured** on the tall hexagonal pyramid's base vertex `0` (two base edges of
+>   length `1.5`, one apex spoke of length `3.354`), `segments = 2`:
+>
+>   ```text
+>                                          the two skewed cells (the third reads ½)
+>      offset profile  ring slides      control-leg        emitted-mid
+>      0.5    0.9      0.5, 0.5, 0.5    ½        / ½       ½        / ½
+>      0.5    0.0      0.5, 0.5, 0.5    ½        / ½       ½        / ½
+>      1.6    0.9      1.49995 ×2, 1.6  0.483863 / 0.516137  0.483514 / 0.516486
+>      1.6    0.0      1.49995 ×2, 1.6  0.483863 / 0.516137  0.483863 / 0.516137
+>   ```
+>
+>   `1.49995` is §4.1's `SLIDE_CLAMP_GAP = 5·10⁻⁵` taken off the `1.5` base edge; the
+>   apex spoke is long enough to slide the full `1.6`. The third cell — the one
+>   spanning the two clamped base edges — stays at exactly `½`; the two straddling
+>   the apex spoke are the skewed pair. Note that the control-leg ratio is exactly
+>   `1.49995 / 3.09995 = 0.483863` and is **derivable**, while the emitted-mid ratio
+>   is not: at the curved exponent it sits `3.5·10⁻⁴` off it, and at the square-in
+>   exponent `profile = 0` it lands back on it exactly. A reader who derives one from
+>   the other and finds a mismatch has found the exponent, not a stale figure.
+>
+>   So vertex mode is quiet because of the ring, not because of routing, and a
+>   clamped vertex bevel is inside this rule's blast radius. Asserted — slides, both
+>   ratio families, and the "unclamped is symmetric / clamped is not" non-vacuity
+>   guard — by
+>   `adj_cap_vertex_mode_cell_is_symmetric_by_ring_construction_until_the_slide_clamp`
+>   in `bmesh-compat-tests/tests/bevel_adj_boundary_resample.rs`.
+>
+> **Coinciding *mathematically* is not coinciding in `f32`, and the innermost seam
+> entry is where that bites.** Every coincidence above is an identity in real
+> arithmetic — on a mirror-symmetric cell the table's `h` entry *is* `N/2` — so
+> dropping a mid-pin looks like a guaranteed no-op on the whole symmetric half of any
+> fixture set. It is not. The entry is produced by accumulating chord lengths and
+> dividing, which lands it within an ulp or two of `N/2` rather than on it, and a
+> bilinear read at `N/2 ± ε` can round into the neighbouring `10⁻⁵` position bucket.
+> The exposed vertices are the **innermost** seam entries `(i, h − 1, h)` — the `s`
+> neighbours of the welded centre. That they are the exposed ones is an **observation**,
+> not a derivation: this guide does not claim a mechanism for why the innermost row and
+> not another, and in particular the naive "the samples crowd there" story is backwards
+> (closer source samples map a given index perturbation to a *smaller* position error,
+> not a larger one). **Observed:** on the mirror-symmetric cube corner at
+> `segments = 12` with a custom profile, exactly those `s = 3` vertices land `1`
+> quantum off the reference while every other cap vertex is exact.
+>
+> So treat "the symmetric case comes out bit-identical" as a constraint on *how* the
+> index is computed — match the accumulation, or snap — and not as something the
+> identity hands you. **If you snap, carry the guard with the remedy**, because a
+> loosely-specified snap *is* the wrong rule of this subsection wearing a different
+> hat:
+>
+> - **ULP-scale only.** A window of a few ulps around a whole source sample. It will
+>   capture *some* genuinely skewed reads at any width — see the bound below, which is
+>   what makes that acceptable — but the cost it licenses grows linearly in the width,
+>   so keep the width at the scale of the residual you are cleaning up and no larger.
+> - **Applied uniformly to every emitted entry**, keyed only to that entry's own value.
+> - **Never keyed to `h`, to `N/2`, or to `segments` parity.** A snap that fires only
+>   at the mid index is the pin, restored.
+>
+> **What makes such a snap safe is a bound on its *consequence*, not a separation
+> between the two populations of index.** The separation argument is the tempting one
+> and it is **false**, so it is worth spelling out before giving the argument that
+> holds.
+>
+> **The snap does move genuinely skewed indices — that is not a bug in the window, it
+> is unavoidable at any width.** Swept over bulge × profile × `segments = 4 … 256` on
+> a valence-3 cap ring, a 4-ulp window snaps a *nonzero real* mid-index skew onto the
+> dense mid in **1797 configurations** (`3508` of `783 240` emitted indices moved, all
+> by `≤ 4` ulp). The reason is that the margin *in ulps* is not a constant of the
+> rule: the genuine deviation of the mid entry from `N/2` scales, in index units, as
+> `C(skew) · N · (1/segments² − 1/N²)` (the same law this subsection's magnitude
+> formula reports in position units), while one ulp of an index near `N/2` scales as
+> `N · 2⁻²⁴`. The `N`s cancel and what is left is
+>
+> ```text
+>    margin (ulps)  ~  C(skew) · 2²⁴ · ( 1/segments² − 1/N² )
+> ```
+>
+> which **collapses both at large `segments` and at mild skew**. Measured on that
+> ring, worst mid-entry deviation in ulps:
+>
+> ```text
+>    bulge 0.9    segments   6 → 12972    30 → 120    62 → 15    126 → 6    254 → 3
+>    bulge 0.6    segments   6 →  1604    30 →  18    62 →  1    126 → 2    200 → 5
+>    bulge 0.52   segments   6 →   298    30 →   3    62 →  3    100 → 2    200 → 0
+> ```
+>
+> A real skew is inside a 4-ulp window at `bulge 0.9 / segments 254` and again at
+> `bulge ≈ 0.52 / segments ≈ 30`, both well inside the range `segments` accepts. A
+> reading like "the window is hundreds of times narrower than the closest real skew"
+> is what you get by sampling that surface only at `segments ≤ 20` and at strong skew;
+> it is a statement about a fixture and a count range, not about the rule.
+>
+> **The bound that does hold is scale-free, and it is stated on the emitted position —
+> which is what canonical comparison actually sees.** A `k`-ulp window moves an index
+> near `N/2` by at most `k · ulp(N/2) = k · N · 2⁻²⁴`. The index-to-position map is
+> piecewise linear on the source polyline, so its exact Lipschitz constant is that
+> polyline's **largest** chord `s_max` — not its mean `L/N`, which is a lower bound on
+> the derivative and would make the "bound" below an estimate rather than a bound.
+> Writing `ρ = s_max · N / L ≥ 1` for the polyline's spacing non-uniformity, the two
+> `N` factors cancel:
+>
+> ```text
+>    | Δposition |  ≤  k · N · 2⁻²⁴ · s_max  =  k · ρ · L · 2⁻²⁴
+>
+>       L     = arc length of the source chain the index reads along
+>       s_max = its largest chord;  ρ = s_max·N/L  ≥ 1  its non-uniformity
+>       independent of N, of segments, and of the cell's skew
+> ```
+>
+> So the *most* a snapped skewed index can cost is a fixed fraction `ρ · 2⁻²⁴ · k` of
+> the chain it lives on, whatever the count and however mild the skew that got
+> captured. `ρ` is the one empirical term, and it is small and settles with
+> refinement: measured on the reference's own emitted polylines over
+> `profile ∈ {0.25, 0.5, 0.7, 0.9}` × `N ∈ {8, 16, 32, 64}` on both a skewed and a
+> mirror-symmetric ring it reads at worst `1.347` (exactly `1` at the straight-line
+> exponent), and it does **not** drift upward with `N`. At the landed `k = 4` that
+> makes the bound `≲ 1.35 · L · 2⁻²²` — at worst `0.143` of a `10⁻⁵` position quantum
+> on every chain measured. Asserted, including the `N`-stability that carries the
+> scale-freedom, by
+> `adj_source_profile_polyline_chord_spacing_is_near_uniform_across_source_resolutions`
+> in `bmesh-compat-tests/tests/bevel_adj_boundary_resample.rs`.
+>
+> **Measured end to end**, over bulge `∈ {0.5, 0.505, 0.52, 0.6, 0.9}` ×
+> `segments ∈ {6, 10, 12, 20, 30, 62, 100, 126, 200}`, in `10⁻⁵` position quanta: the
+> snap moves no emitted position by more than **`0.033` quanta**, against **`81.6`
+> quanta** for the forbidden mid-pin on the same configurations. That is three and a
+> half orders of magnitude, and — unlike the ulp figure — the ratio does **not** decay
+> with `segments`. At `ρ · L · 2⁻²²` the snap first reaches a whole `10⁻⁵` quantum
+> only for `L` of order a few tens; a chain that long carries coordinates whose own
+> single-ulp spacing `|x| · 2⁻²³` is already within a small factor of a quantum, so
+> the canonical comparison is noise-dominated before the snap becomes visible.
+>
+> **Justify a snap by bounding its positional consequence; never by quoting a ulp
+> gap.** A ulp-gap margin is fixture-local — it holds at the counts and skews it was
+> measured at and silently fails elsewhere — and its natural failure mode is exactly
+> the one this subsection exists to prevent: a future reader, finding the "margin"
+> comfortable on the fixture in front of them, widens the window until the snap is the
+> mid-pin restored under another name. A bound of the form `k · ρ · L · 2⁻²⁴` is
+> checkable at any `segments`, any `N`, and any fixture, and it prices the window
+> honestly: it says what the snap may cost, not that it costs nothing.
+>
+> **The bound prices the window's *width*; the three bullets above police its *key*,
+> and the bound does not substitute for them.** A rule keyed to `h`, to `N/2`, or to
+> `segments` parity obeys the same arithmetic *while* its window stays a few ulps
+> wide — but it has no reason to stop there, because the argument that motivates it
+> ("the mid coordinate is shared, so make it agree") argues just as well for firing
+> unconditionally. At that point the displacement is no longer ulp-scale: it is the
+> thousands-of-ulps column of the table above, and its cost is this subsection's whole
+> `s · (h − 1)` displaced set at tens of quanta a vertex. A snap keyed only to the
+> entry's own value cannot grow that way — its sole free parameter is a width, and a
+> width is something you can price.
+>
+> **The fingerprint, if you suspect it.** The defect is confined to the **seam
+> columns**: the canonical triples `(i, j, h)` for `j = 1 … h−1`, i.e. exactly
+> `s · (h − 1)` cap vertices, with the welded centre **excluded** and the rim row
+> `j = 0` **excluded** too (the rim is emitted by §8.2.2.1.1's own read-back, which
+> no interior override touches). Geometrically they are the `s` interior grid lines
+> that run inward from each chain's mid rim sample — on a flat fan they are visibly
+> the rays lying along the beveled spokes.
+>
+> ***Which* vertices move is the identifying half; the sawtooth is corroboration.**
+> Do not reach for "this is the only rule keyed to both resolutions at once" —
+> §8.2.2.1.1's emitted-rim read-back is keyed to both by construction (source table
+> at `N`, target table at `segments`; [§8.9.5.4(c)](#degenerate-arc-target-table) is
+> a whole subsection on that pairing), so a sawtooth in `segments` alone does not
+> single this rule out. The displaced *set* does: rim clean, centre clean, exactly
+> the `s` interior seam columns moved.
+>
+> Its magnitude is the second-order discrepancy between a chord table taken at
+> `segments` and one taken at `N`, so it scales as
+>
+> ```text
+>    displacement  ~  offset · C(cell skew, exponent) · ( 1/segments² − 1/N² )
+>
+>       for EVEN segments >= 4,   N = next power of two >= max(4, segments)
+> ```
+>
+> **The domain is exactly "even `segments ≥ 4`", and the law is asymptotic within
+> it.** Five things to keep straight before quoting a number out of it:
+>
+> - At **`segments = 2`** the expression evaluates to `1/4 − 1/16` — a large
+>   number — while the true answer is exactly `0`, because `h = 1` empties the
+>   displaced set `s · (h − 1)`. The two tables *do* differ there (the `4 → 2`
+>   resample runs); there is simply no seam column for them to displace.
+> - At **odd `segments`** there is no shared coordinate and no welded centre, so the
+>   quantity has no referent at all; feeding `3` in produces a number of nothing.
+> - The **zero set** over the domain is therefore exactly the power-of-two counts
+>   `segments ∈ {4, 8, 16, 32, …}` (source table = target table), plus *every* count
+>   on a ring all of whose cells are mirror-symmetric and *every* count at the line
+>   exponent (both are `C = 0`).
+> - **Within** one `N` band the law's *ratios* are accurate — measured
+>   `1 : 0.720 : 0.511 : 0.356` (from the **unrounded** readings; the rounded table
+>   below gives `1 : 0.731 : 0.538 : 0.346`) against a predicted
+>   `1 : 0.722 : 0.517 : 0.360` over `segments = 18 … 24` in measurement (1) below.
+> - **Across** bands a single constant `C` is only a rough fit, and at `segments = 6`
+>   it over-predicts on **both** rings measured below — **same sign, two very
+>   different magnitudes**, not opposite senses. Any "misses by `k×`" figure is
+>   normalisation-dependent, so name the normalisation with it. Normalising at the
+>   `6 : 12` pair, where the law predicts a ratio of exactly `4.00`: measurement (2)'s
+>   flat fan reads `114 : 31 = 3.68` (law high by `1.09×`) and the pyramid's `0.5805`
+>   cell in measurement (1) reads `45 : 32 = 1.41` (law high by `2.8×`). Normalising
+>   at `segments = 10`, at `18`, or anywhere in the tail puts both on the same side
+>   again. What genuinely differs in *sense* between the two rings is how the next `N`
+>   band opens: the pyramid ring **rises** `45 → 59` across the `8 → 16` boundary while
+>   the fan **falls** `114 → 60`. So do not use the law to predict an absolute
+>   magnitude, and in particular do not infer that a new `N` band must open *below*
+>   the previous band's first entry — one of the two rings below measurably does the
+>   opposite.
+>
+> What survives all of that, and is what a diagnosis should key on: the value is
+> **exactly zero at every power-of-two `segments ≥ 4`**, non-zero at every other even
+> count on a ring with a skewed cell, and **jumps back up** at each `N` boundary
+> instead of falling monotonically.
+>
+> **Measured, two ways.** Measurement (1) reads the disputed quantity straight off
+> the reference and needs no second backend; it is the one that *separates* the two
+> readings. Measurement (2) is the divergence a wrong reading actually emits into the
+> cap, and needs two backends to see. They agree, and (1) bounds (2) wherever both sit
+> above the quantum floor.
+>
+> **(1) The mid coordinate itself, from the oracle's output alone.** Both readings
+> agree about the emitted **rim** (§8.2.2.1.1 owns it, and no interior override
+> touches it), which is exactly what makes the rim usable as a probe of the shared
+> table: the emitted rim sample `h` at an even `segments` sits, by construction, at
+> chord fraction `f_h` of the source polyline, and the emitted rim sample `N/2` of the
+> run at `segments = N` **is** the source polyline's vertex `N/2` (a power-of-two
+> target resamples nothing). Their separation is therefore precisely the distance
+> between where the chord table sends the mid coordinate and where a mid-pin would
+> send it — **zero if and only if the table's `h` entry is `N/2`**. On the tall
+> hexagonal pyramid's apex with spokes `0/1/3` beveled (spans `1/2/3` base faces),
+> `offset = 1.2`, `profile = 0.9`, `miter_inner = miter_outer = SHARP`, whose three
+> coarse cells have emitted-mid chord ratios
+> `|m − start| / (|m − start| + |m − end|)` of `0.5000`, `0.5805` and `0.5968`
+> (listed **ascending**, as the pin and the parity matrix list them):
+>
+> ```text
+>    segments               6    10    12    14    16    18    20    22    24
+>    N                      8    16    16    16    16    32    32    32    32
+>    cell 0.5000 (symm.)    0     0     0     0     0     0     0     0     0
+>    cell 0.5805           45    59    32    14     0    26    19    14     9
+>    cell 0.5968           32    37    20     8     0    15    11     8     5
+> ```
+>
+> (worst-axis separation, `10⁻⁵` position quanta.) **The rows are not transposed, and
+> the displacement is not monotone in skew.** The *less* skewed of the two cells —
+> `0.5805`, at `|ratio − ½| = 0.0805` — moves about `40 %` **more** than `0.5968` at
+> `0.0968`, at every count. The `C` of the law is a function of the whole cell's shape,
+> not of `|ratio − ½|` alone, so a reader checking "bigger skew ⇒ bigger number" will
+> conclude the table is mislabelled when it is not. What the rows *do* share is the
+> zero at `16` and the sawtooth.
+>
+> The **symmetric** sibling of the
+> same apex — spokes `0/2/4`, spans `2/2/2`, all three cells at chord ratio exactly
+> `0.5000` — reads `0` on every chain at every one of those counts, as does the flat
+> fan's equal-sector `0°/120°/240°` ring. Note the `45 → 59` **rise** across the
+> `N = 8 → 16` boundary: the asymptotic law would open the `N = 16` band *below* `45`,
+> and on this ring it measurably does not. That is the law's neglected higher-order
+> term at `segments = 6`, not a broken rule, and it is why the domain note above
+> forbids using the law as an absolute predictor.
+>
+> **(2) The cap-vertex displacement, backend against backend.** On
+> `triangulated_fan(12)`, `offset = 0.8`, `profile = 0.7`,
+> `miter_inner = miter_outer = SHARP`, three-spoke `0°/90°/150°` ring (sector spans
+> `90°/60°/210°`; coarse cell chord ratios `0.4079 / 0.5545 / 0.6179`, every one
+> skewed), worst cap-vertex displacement in `10⁻⁵` position quanta between a
+> table-reading fill and a mid-pinning one:
+>
+> ```text
+>    segments      6    10    12    14    16    18    20    22    24    28    30
+>    N             8    16    16    16    16    32    32    32    32    32    32
+>    measured    114    60    31    12     1    22    16    12     8     4     2
+>    law         114    57    28    11     0    20    14    10     7     3     1
+>    (1) here    184    81    40    16     0    27    19    14    10     4     2
+> ```
+>
+> The law row is the displacement formula normalised to the `segments = 6` entry. On
+> **this** ring it tracks the measurement across two `N` bands including the jump at
+> `segments = 18` — but read the agreement per entry, not as one headline percentage:
+> `12` vs `10` is 20 %, `4` vs `3` is 33 %, `2` vs `1` is 100 %, and `1` vs `0` is
+> unbounded. What the tail confirms is the law's *shape*, not its digits; and the
+> pyramid ring above misses the same law in the **same** direction but by a much
+> larger factor — normalised at the `6 : 12` pair the law is high by `1.09×` here and
+> by `2.8×` there (see the domain note above, which names the normalisation).
+> **`≤ 1` quantum is this measurement's floor, not a signal:** one quantum
+> is one canonical position bucket (§9), i.e. the f32 tie granularity, so the `1` at
+> `segments = 16` sits at a count whose exact answer is `0`.
+>
+> The third row is measurement (1) run on this same ring, and it is what ties the two
+> together: it is `1.0×`–`1.6×` the cap-vertex row at every count **except**
+> `segments = 16`, whose exact answer is `0` and where the cap row's `1` is the
+> quantum floor rather than a reading. Entry for entry the ratio runs
+> `1.61 / 1.35 / 1.29 / 1.33 / — / 1.23 / 1.19 / 1.17 / 1.25 / 1.00 / 1.00`,
+> narrowing monotonically as `segments` grows within each band; the trailing `1.00`s
+> at `28` and `30` are two small integers agreeing, so read them as consistent rather
+> than as evidence of a ratio. The two rows share their zeros and their sawtooth.
+> That ordering is the expected one — (1) is the
+> discrepancy at the rim, and the seam column is its attenuated image running inward,
+> pinned at both ends (the rim, which does not move, and the welded centre, which does
+> not either).
+>
+> On the four-spoke `0°/60°/180°/240°` ring of the same fan the count of displaced
+> vertices is `8, 16, 20, 24, 32, 36` at `segments = 6, 10, 12, 14, 18, 20` —
+> `s · (h − 1)` exactly, six counts running, with the welded centre agreeing to `0`
+> quanta at every one of them. Displacement is **linear in `offset`**
+> (`4 / 7 / 14 / 28` quanta at `offset = 0.05 / 0.1 / 0.2 / 0.4`, `segments = 6`,
+> `profile = 0.5`) and vanishes at the line exponent (`profile` sweep at
+> `segments = 6`, `offset = 0.2`: `0` at `0.25`, `1` at `0.3`, then
+> `12 / 14 / 18 / 29 / 17` at `0.4 / 0.5 / 0.6 / 0.7 / 0.9`).
+>
+> **Controls that read `≤ 1` quantum at *every* count**, and which a diagnosis must
+> reproduce before blaming this rule: the equal-sector rings `0°/120°/240°` and
+> `0°/90°/180°/270°` of the same fan; the cube corner; `barrel_tube(6)`'s v12 ring;
+> and, in three dimensions, the tall hexagonal pyramid's apex with spokes `0/2/4`
+> beveled (spans `2/2/2` faces). What every one of them has in common is a ring of
+> **mirror-symmetric cells** — so check the cells, not the sector spans. Unequal
+> sector spans are neither necessary nor sufficient, and the pyramid's `0/1/3` ring
+> makes the point twice over: it is the *cells* at chord ratio `0.5968` and `0.5805`
+> that carry the divergence, while its third cell sits at exactly `0.5000` despite
+> flanking two grossly unequal sectors and reads `0` at every count alongside them.
+> Since that ring is a genuine three-dimensional corner at a curved exponent, this is
+> **not** a flat-fan artefact — but neither is it an "irregular-looking ring"
+> artefact.
+>
+> The **welded centre** of that same skewed pyramid ring (the cap's unique valence-3
+> vertex) is meanwhile constant across each source-resolution band, and steps between
+> them:
+>
+> ```text
+>    N =  8   (segments  6,  8)                       (0.18310, 0.19595, 2.08845)
+>    N = 16   (segments 10, 12, 14, 16)               (0.18634, 0.19986, 2.06634)
+>    N = 32   (segments 18, 20, 22, 24, 28, 30, 32)   (0.18680, 0.20041, 2.06322)
+> ```
+>
+> — stepping `2211` and `312` quanta **between** bands, against a residual drift
+> **within** a band of `≤ 2` quanta over `segments = 10 … 16` and `≤ 5` over
+> `18 … 32`. That residual is not a skew effect and is not evidence against the rule:
+> it is monotone in `segments`, confined here to the `z` component, and the
+> **symmetric** `0/2/4` control drifts the same way (`≤ 4` over `18 … 32`, on a centre
+> whose `x` and `y` are identically zero). Its cause is not established; carry `≤ 8`
+> quanta as a pin's band-internal tolerance and read the two-orders-of-magnitude gap
+> to the between-band step as the signal.
+>
+> **Read the band table for what it is — corroboration, not discrimination.** Both
+> readings put the welded centre on the dense net's centre: under the wrong one it
+> lands there because the pinned coordinate takes it there, under the right one
+> because the rule says so. So *both* predict band-constancy, and the two agree to `0`
+> quanta at the centre on every fixture tried. The band table confirms that the centre
+> is a vertex of the dense net and that the fill's resolution schedule is
+> `N = next power of two ≥ max(4, segments)`; the measurement that separates the two
+> readings is (1) above, and the displaced-set count is what confirms the consequence.
+>
+> **What is pinned, and — just as important — what is not.** Exactly two of the
+> numbers above are asserted by a test, on the fixtures and at the counts quoted:
+>
+> - **Measurement (1) on the pyramid ring**, by
+>   `adj_cap_even_segments_mid_coordinate_is_read_off_the_chord_table_not_pinned_to_the_dense_mid`
+>   — its `9 × 3` table entry for entry, *plus* the coarse chord ratios, so a fixture
+>   drift that quietly symmetrises the ring fails loudly instead of silently zeroing
+>   the measurement.
+> - **The welded-centre band table**, by
+>   `adj_cap_even_segments_welded_centre_is_keyed_to_the_source_resolution_not_to_segments`
+>   — the three band values, the band-internal spread and the between-band step.
+>
+> Both live in `bmesh-compat-tests/tests/bevel_adj_boundary_resample.rs`, and two further
+> tests in the same file pin the vertex-mode clamp figures earlier in this subsection and
+> the `ρ` term of the `f32` note's snap bound
+> (`adj_source_profile_polyline_chord_spacing_is_near_uniform_across_source_resolutions`).
+> **Everything else here is a diagnostic run, recorded but not asserted:**
+> measurement (2)'s `114 / 60 / …` and its `law` and `(1) here` rows, the four-spoke
+> displaced-vertex counts, the offset-linearity sweep and the profile sweep, and the
+> `f32` note's two sweeps — the mid-entry ulp-deviation table over bulge × `segments`
+> and the end-to-end `0.033` / `81.6` quanta figures. The one
+> cross-backend arm that exists for measurement (2) —
+> `bevel_edge_adj_fill_even_segments_flat_fan_diverges_at_a_well_conditioned_spread`
+> in `bmesh-compat-tests/tests/bevel_pipe_gate_reachability.rs` — is `#[ignore]`d
+> pending the loopmesh fix **and** runs at `offset = 0.2`, `profile = 0.5`, so it will
+> not reproduce `114 / 60 / …`; at those parameters the same ring reads `14 / 8 / 4 / 2`
+> (§8.5.5.7 works the factor between the two). Treat the diagnostic numbers as a
+> fingerprint to recognise, not as a specification to assert against.
+
 > **Carve-out: the `j = 0` boundary row is *not* part of this free resample.** The
 > free kernel applies to the grid's **interior** rows (`j ≥ 1`) only. The `k`
 > direction *is* the profile-chain boundary, and the emitted rim is fixed by the
@@ -18954,6 +19457,8 @@ read-back. The interpolation kernel is the **interior non-uniqueness**
 > dense grid with the bilinear kernel above is a **hard A/B failure**, not Tier-2
 > noise (§8.5.5.7). The two things called "the resample" are different rules with
 > different licences; keep them apart.
+
+<a id="always-doubles-once"></a>
 
 > **The general fill always subdivides at least once, even at `segments = 2`.** The
 > round count of §8.5.5.1 (`target 2 → 0 rounds`) is the **closed-form tri-corner**
@@ -18966,8 +19471,15 @@ read-back. The interpolation kernel is the **interior non-uniqueness**
 > resampled back to 2 by the kernel above. The extra round is what relaxes the
 > fullness-seeded centre off its seed toward the subdivision-limit position; it is the
 > mechanism behind the inner-miter apex pull-in worked in §8.9.5. (At the even base
-> resolution the resample keeps the subdivided centre vertex verbatim, so the apex is
-> exactly the once-subdivided centre.)
+> resolution the **centre rule** — not the resample — copies the subdivided centre
+> vertex down verbatim, so the apex is
+> exactly the once-subdivided centre. That is the `segments = 2` instance of the
+> centre-verbatim rule, and it is a statement about **one vertex** — read
+> ["the even-`segments` mid index"](#even-mid-index) above before generalising it to
+> the coordinate `h`, which is a divergence worth `s · (⌊segments/2⌋ − 1)` displaced
+> cap vertices. That count is `0` **here**, at `segments = 2`, which is precisely why
+> the wrong generalisation is invisible at the count this blockquote is about; the
+> first even count at which it bites is **`6`**, where it is `2·s`.)
 
 > **Editor's note — do not re-letter this subsection.** The two bold-titled
 > paragraphs that follow ("The centre stencil consumes the *raw coarse* profile
@@ -22568,6 +23080,44 @@ it assumed symmetry.
 > is a real divergence to be diagnosed, not tolerated. This is the band §8.5.5.5(d)
 > and §8.9.5.1 cite; it applies to the **interior** only, and only to a symmetric /
 > near-congruent ring (see below).
+>
+> **The band is not a licence to reparametrise.** The Tier-2 freedom is the
+> interpolation *kernel* — how the dense grid is read **between** its samples. Where
+> each target sample is read **from** is not free: it is §8.5.5.5(d)'s chord-fraction
+> pair, and getting it wrong is an ordinary divergence that merely happens to be small
+> at high `segments`. The known instance is the even-`segments` mid coordinate
+> ([§8.5.5.5(d)](#even-mid-index)), which exceeds this band on a skewed ring at low
+> counts and falls back inside it as `segments` grows — so a diagnosis that reads only
+> the worst gap at one large count will mis-file it as kernel noise. Its sawtooth in
+> `segments` is what separates the two.
+>
+> **Whether it exceeds the band depends on `offset`, on `profile` *and* on the miter
+> row you read, so quote all three with the claim.** The displacement is linear in
+> `offset` and varies by ≈`2×` across the profile range (both §8.5.5.5(d)), so the same
+> ring sits either side of `8` quanta on those two parameters alone.
+>
+> - On the `offset = 0.2`, `profile = 0.5` arm this note was first written for, the
+>   reflex ring's **`miter_inner = SHARP`** row reads `14 / 8 / 4 / 2` at
+>   `segments = 6 / 10 / 12 / 14` and so exceeds the band at `segments = 6` **only**.
+>   The *same* ring at the *same* offset with **`miter_inner = ARC`** (`spread = 0.1`)
+>   reads `31 / 15 / 8 / 4` — exceeding at `6` and `10`, and merely *tying* the band
+>   at `12`. Cite the miter row, not just the ring.
+> - On the `offset = 0.8`, `profile = 0.7` flat fan of §8.5.5.5(d)'s measurement (2)
+>   it exceeds the band at every even count from `6` to `22` **bar the powers of two
+>   `8` and `16`**, and re-enters it at `24`, where it reads exactly `8` — the band's
+>   inclusive edge. Both powers of two are exactly `0` by §8.5.5.5(d)'s zero set
+>   (source table = target table). `16` appears in that subsection's published table
+>   reading `1`, which is the quantum floor rather than a non-zero; **`8` does not
+>   appear in it at all** — it is simply absent from the sampled counts, so nothing
+>   in the table catches a claim that forgets it. It is easy to write "bar the
+>   power-of-two `16`" here and be wrong for that reason alone.
+>
+> **The two readings are mutually consistent once both parameters are applied**, which
+> is worth doing because it is good corroboration for the linearity and profile
+> figures: `14` quanta × `4` (offset `0.2 → 0.8`, linear) × `2.07` (profile
+> `0.5 → 0.7`, from §8.5.5.5(d)'s own profile sweep) ≈ `116`, against a measured `114`.
+> That agreement is why the two rows can be quoted side by side at all; what neither
+> generalises to is "any skewed ring".
 
 > **The (d) resample is symmetry-preserving — it introduces no asymmetry *of its
 > own*. That is not the same as "a symmetric ring's cap is symmetric", and on a pipe
@@ -22770,15 +23320,34 @@ it assumed symmetry.
 > measured directly, because a position-only observer cannot tell which member of a
 > stranded pair was the one that moved.
 
-**The centre apex is *not* a free choice — it is a deterministic once-subdivided
-Sabin extraordinary centre.** The free-kernel framing above applies to the
+**The centre apex is *not* a free choice — it is a deterministic subdivided Sabin
+extraordinary centre.** The free-kernel framing above applies to the
 *emitted interior triangulation's* fine sample positions (the Tier-2 band just
 defined), **not** to the welded centre apex — and **not** to the emitted boundary
 chains (§8.2.2.1.1), which are pinned exactly. The apex is fully
 determined and strictly pinnable: seed the coarse (`segments = 2`) centre by the
-fullness blend (§8.5.5.5(b)), run **one** cubic-subdivision round (§8.5.5.5(c)/(d))
-over the coarse control net, and — for an even target — copy that once-subdivided
-extraordinary centre down verbatim. Every input to that round is nameable and
+fullness blend (§8.5.5.5(b)), run the fill's doubling rounds (§8.5.5.5(c)/(d)) over
+the coarse control net, and — for an even target — copy the extraordinary centre of
+the **dense** net down verbatim (§8.5.5.5(d),
+[the even-`segments` mid index](#even-mid-index)).
+
+**The *once*-subdivided form of that sentence is scoped to
+`segments ∈ {2, 4}`, and only there.** The round count is
+`⌈log₂(max(4, target)/2)⌉`, which is `1` at targets `2`, `3` and `4` and `≥ 2` from
+`segments = 5` up (§8.9.5's validity-condition blockquote states the same split from
+the other side). The odd `3` is in the round count but not in this sentence's scope:
+at an odd target there is no welded apex to place at all (§8.5.5.5(e)), so `{2, 4}` is
+the scope of the *once-subdivided apex*, while `{2, 3, 4}` is the scope of the
+one-round formula. So "the once-subdivided coarse centre" is the apex at `2` and `4`;
+at higher counts the apex is the same kernel's output after two or more rounds, and
+it is keyed to the **source** resolution `N = next power of two ≥ max(4, segments)`,
+not to `segments` — which is why it is *constant across a whole `N` band* and steps
+at each band boundary (measured: `2211` and `312` quanta between the `8 / 16 / 32`
+bands on a three-dimensional skewed ring, §8.5.5.5(d)). Reading this paragraph as
+"one round, always" would predict one apex position for every even count, and the
+band table refutes that directly.
+
+For the `segments ∈ {2, 4}` case every input to the single round is nameable and
 reproducible: the raw coarse profile mids (§8.5.5.5(a), and the "the centre stencil
 consumes the raw coarse profile mids" paragraph that follows (d) — *not* the emitted
 resample),
@@ -29708,7 +30277,10 @@ centre_0 = centroid + 0.559 · (v − centroid) = (0.88240, −0.88240, −0.882
 general fill always doubles at least once: it subdivides the coarse `segments = 2`
 control net to `4`, then resamples back to `2`. For an *even* target the resample
 keeps the subdivided centre **verbatim** (§8.5.5.5(d)), so the apex is exactly the
-once-subdivided extraordinary centre — no further averaging. That single round is
+once-subdivided extraordinary centre — no further averaging. (That is a rule about
+the **welded centre vertex only**; it is *not* a rule about the mid coordinate `h`,
+and §8.5.5.5(d)'s ["even-`segments` mid index"](#even-mid-index) blockquote measures
+what generalising it costs.) That single round is
 the whole apex computation, and it reduces to four small averages plus the
 extraordinary-centre stencil:
 
@@ -29846,10 +30418,17 @@ so the blend is affine-invariant as it must be.
 > `segments`:
 >
 > - **`segments ∈ {2, 4}` — the collapse is exact.** Precisely one doubling round
->   runs (`⌈log₂(max(4, target)/2)⌉ = 1`), and an **even** target keeps the
->   subdivided centre **verbatim** (§8.5.5.5(d)) — at `4` because source and target
->   resolutions coincide and no resample runs at all, at `2` because the even
->   resample re-reads the centre unchanged. So the apex *is* the once-subdivided
+>   runs (`⌈log₂(max(4, target)/2)⌉ = 1`), and at an **even** target the welded centre
+>   is copied down from the dense net **verbatim** by §8.5.5.5(d)'s *centre* rule
+>   ([the even-`segments` mid index](#even-mid-index)) — at `4` because source and
+>   target resolutions coincide and no resample runs at all, at `2` because that rule
+>   places the centre directly, as its own rule and **not** as a consequence of what
+>   the resample does. Do not re-derive the `segments = 2` half from the resample: the
+>   `4 → 2` resample genuinely runs, and at the mid index `h = 1` a table-reading
+>   resample evaluates the centre's target coordinate at `(f_1, f_1)`, which on a
+>   **skewed** cell is not the dense `(N/2, N/2) = (2, 2)`. What the resample would do
+>   at `h = 1` is simply irrelevant to the apex, because the centre rule — not the
+>   resample — is what puts it there. So the apex *is* the once-subdivided
 >   extraordinary centre of the coarse inputs, which is what the three terms
 >   expand.
 > - **`segments ≥ 5` — two or more rounds, and the collapse stops holding.** From
