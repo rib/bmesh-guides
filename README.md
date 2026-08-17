@@ -1101,25 +1101,39 @@ its Euler-operator core:
     a sharp edge or a pointed corner into a multi-faceted transition. The
     largest, most geometry-heavy operator in the kernel — a topological surgery
     (build a ring of offset verts and a cap/strip of new faces) wrapped around a
-    numeric placement solver. This chapter is a **bounded start**: it pins the
-    operator's purpose and the **complete** parameter / slot surface (§1, every
-    BMOP slot — `offset`/`offset_type`, `segments`, `profile`/`profile_type`/
-    `custom_profile`, `affect`, `clamp_overlap`, `material`, `loop_slide`,
-    `mark_seam`/`mark_sharp`, `harden_normals`, `face_strength_mode`,
-    `miter_inner`/`miter_outer`/`spread`, `vmesh_method`, and the
-    `verts.out`/`edges.out`/`faces.out` buffers), and documents the
-    **foundational single-segment vertex bevel** to implementable depth: ring
+    numeric placement solver, and by a wide margin the longest chapter here. It
+    pins the operator's purpose and the **complete** parameter / slot surface
+    (§1, every BMOP slot — `offset`/`offset_type`, `segments`,
+    `profile`/`profile_type`/`custom_profile`, `affect`, `clamp_overlap`,
+    `material`, `loop_slide`, `mark_seam`/`mark_sharp`, `harden_normals`,
+    `face_strength_mode`, `miter_inner`/`miter_outer`/`spread`, `vmesh_method`,
+    and the `verts.out`/`edges.out`/`faces.out` buffers). The **foundational
+    single-segment vertex bevel** is documented to implementable depth: ring
     placement along incident edges (§4), ring + cap construction and cap winding
     (§5), and the incident-face re-stitch for the interior closed-fan and
-    boundary open-fan cases (§6). It also documents the **foundational
-    single-segment edge bevel** for one *isolated* manifold edge (§7): the
-    perpendicular strip-vert placement, the strip quad, and the valence-3
-    endpoint corner absorbed into the surviving third face. The multi-edge
-    junction solver (the Eigen meet-point), multi-segment fillets, the profile
-    curve, miters, overlap clamping, and flag/normal/material propagation are
-    listed as **documented-as-future stubs** (§8), each a parity row still at ⏸.
-    Records the count deltas + A/B taxonomy (§9) and the `bms_bevel` FFI shape a
-    scaffold needs (§10). Cross-links
+    boundary open-fan cases (§6). So is the **single-segment edge bevel** (§7) —
+    the isolated manifold edge, the terminal leg meet, the multi-edge junction's
+    boundvert ring and pairwise offset-line meet-point (§7.6), and the
+    inconsistently-wound one-sided strip (§7.8). §8, **the multi-segment
+    machine**, carries that machine at the same depth: the sub-stage map (§8.1),
+    boundvert profile chains (§8.2), the `CUTOFF` fill
+    (§8.3, including the pipe predicate of §8.3.4.1), the `ADJ` adjacency-grid
+    fill and its general-ring dispatch (§8.5, §8.5.5.5), profile sampling and the
+    superellipse family including custom curves (§8.6), per-element weights
+    (§8.7), `loop_slide` (§8.8), **miters** (§8.9 — over three thousand lines:
+    reflex classification, the outer and inner miters, the one-segment
+    construction, arc sampling and the mitered cap, and the dispatch tables for
+    which fill a mitered ring reaches), the `harden_normals` /
+    `face_strength_mode` shading post-pass (§8.10), and vertex-mode multi-segment
+    routing (§8.11). §8.4 is the parameter-by-parameter coverage map, and the
+    **three residual stubs** it still names are `clamp_overlap`'s edge-bevel
+    collision geometry, `offset_type`'s edge-bevel / multi-segment interaction,
+    and the per-side `offset_l` / `offset_r` offset split (§7.6.7). The matching
+    parity rows in
+    `bmesh-parity/operators/bevel.md` correspondingly run from ✅ through 🚧 and
+    📝 — treat any ⏸ description of §8 as stale. Records the count deltas + A/B
+    taxonomy (§9) and the `bms_bevel` FFI shape a scaffold needs (§10).
+    Cross-links
     [`INSET.md`](operators/INSET.md) (the closest corner-cut-and-ribbon cousin),
     [`POKE.md`](operators/POKE.md) (the face-centre-fan dual), and
     [`CREATE_VERT.md`](operators/CREATE_VERT.md) /

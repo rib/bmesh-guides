@@ -14,8 +14,9 @@ stitched) is only half of it; the other half is a numeric **placement** problem
 profiles are evenly spaced, offsets are measured consistently, and the result
 does not self-overlap. Blender solves the placement half with a dedicated
 geometry solver (including a linear-algebra step for the multi-segment
-intersection patches). This guide deliberately **does not** attempt to
-distil that full solver. It pins down:
+intersection patches). This guide does **not** present that solver as a solver:
+it works stage by stage from the constraints each placement has to satisfy, and
+each section states how far its own distillation reaches. It starts from:
 
 - the operator's purpose and its **complete parameter / slot surface** (§1), so
   the parity matrix records the full gap; and
@@ -26,12 +27,21 @@ It also lifts that foundation to the **single isolated edge** under
 `affect == EDGES` (§7), so the simplest edge bevel — one manifold edge, one
 segment — is implementable from this guide too.
 
-Everything beyond those two foundations — multi-edge junctions, multiple
+Everything beyond those two foundations — the multi-edge junction, multiple
 segments, the profile curve, miters, overlap clamping, normal/seam/material
-propagation — is described here only as a **forward stub** (§8): a sentence per
-parameter naming what it does and where its algorithm will eventually be
-documented, so an implementor knows the shape of the remaining work without
-mistaking a stub for a spec.
+propagation — is the subject of **§8, the multi-segment machine**, and most of it
+is now carried there at the same implementable depth as §3–§7: the sub-stage map
+(§8.1), multi-segment boundvert placement (§8.2), the `CUTOFF` fill (§8.3), the
+`ADJ` adjacency-grid fill and its general-ring dispatch (§8.5), profile sampling
+(§8.6), per-element bevel weights (§8.7), `loop_slide` (§8.8), miters (§8.9), the
+`harden_normals` / `face_strength_mode` post-pass (§8.10), and vertex-mode
+multi-segment routing (§8.11). What is genuinely still a **forward stub** is a
+short, named list: `clamp_overlap`'s edge-bevel collision geometry,
+`offset_type`'s edge-bevel and multi-segment interaction, and the per-side
+`offset_l` / `offset_r` offset split (§7.6.7). §8.4 keeps the map from parameter
+to section — each bullet says which section documents it, or that it is one of
+those three residuals — so an implementor can see the boundary of what is pinned
+without mistaking a stub for a spec.
 
 The single primitive at the bottom of the simplest case is ordinary
 face-construction plus vertex-creation, the same kernel primitives the
@@ -6519,8 +6529,15 @@ single-isolated-vertex scope of §3: it isolates "build a strip of new faces
 along one edge and close off each of its two ends" without the **multi-edge
 junction solver** that fires when two or more beveled edges meet at one vertex.
 That junction solver — the place the heavy geometry solver lives — is documented
-only at the level of a named forward stub (§7.6); it is the single largest
-remaining piece of bevel.
+in its own right in **§7.6**, at **one segment**: boundvert interleaving in disk
+order (§7.6.1), the pairwise offset-line meet-point (§7.6.2), the single flat
+patch face (§7.6.3), the width-reconciliation least-squares (§7.6.4), the
+endpoint-valence interaction (§7.6.5), and the reflex-sector closure (§7.6.6).
+Its `segments ≥ 2` continuation is §8's subject. Keeping it out of *this* section
+is a scoping choice, not a coverage gap: §7 is the single-edge shape, and the
+junction is a different construction that happens to reuse the same placement.
+What remains outstanding at the junction itself is the per-side `offset_l` /
+`offset_r` offset split (§7.6.7).
 
 Edge bevel adds no new Euler operator over vertex bevel. It is again
 vertex-creation plus face-construction
@@ -11980,11 +11997,21 @@ it takes the endpoint's block unblended.
 
 ---
 
-## 8. Documented-as-future (stubs)
+## 8. The multi-segment machine (and the remaining forward stubs)
 
-The following are real parts of bevel **not** specified by this guide. Each is a
-matrix row at ⏸ until its algorithm is documented. They are listed here so an
-implementor reading the foundational case knows the boundary of what is pinned.
+This chapter began as a bare list of parts this guide did **not** specify, and
+carried a heading that said so. Nearly all of that list is now distilled here to
+implementable depth, and each bullet in §8.4 says which section does it. **Three**
+residuals still say "forward stub" instead — `clamp_overlap`'s edge-bevel
+collision geometry, `offset_type`'s edge-bevel / multi-segment interaction, and
+the per-side `offset_l` / `offset_r` split (§7.6.7) — and §8.4 names all three up
+front so they are not left to be discovered bullet by bullet. (On the parity side
+they show as the deliberate *scoping* of the `clamp_overlap` and `offset_type`
+rows to the single-segment vertex-bevel regime — the latter's note naming the
+`offset_l` / `offset_r` split among what it defers — rather than as rows of their
+own.) The list is kept in its original shape so an implementor reading the
+foundational case can still see the boundary of what is pinned — it is now a map,
+not a backlog.
 
 ### 8.1 The multi-segment vmesh-patch machine — sub-stage map
 
@@ -12001,9 +12028,10 @@ That machine, its distill-vs-crate decisions, and the order its sub-stages must
 be implemented in are **decomposed** in the parity dashboard's prerequisite file
 (the dependency DAG and per-stage testing-tier analysis live there, since they
 are tracking concerns rather than algorithm prose). The first cycle of that DAG —
-**[P]** placement and the **[V-CUT]** cutoff fill — is now distilled to
-implementable depth in §8.2 / §8.3 below; the rest stay forward stubs. The
-sub-stages, in dependency order, are:
+**[P]** placement and the **[V-CUT]** cutoff fill — is distilled to implementable
+depth in §8.2 / §8.3 below, and every later sub-stage has since followed it; each
+bullet names the section that carries it. The sub-stages, in dependency order,
+are:
 
 - **[P] Multi-segment boundvert placement** — an *extension* of the landed
   single-segment meet-point (§7.6.2): the same per-sector pairwise offset-line
@@ -12057,7 +12085,7 @@ sub-stages, in dependency order, are:
   unconditional §6.7.1.1 AND, not under `mark_seam` / `mark_sharp`.
 
 These seven named sub-stages ([P], [S], [V-ADJ]/[V-CUT], [M], [L], [W], [F])
-are exactly the facets of the patch machine. The §8 stub list below is a
+are exactly the facets of the patch machine. The §8 coverage list below is a
 *superset*: it also carries bullets that are **independent of the patch machine**
 — `offset_type` ≠ `OFFSET` (a per-edge slide-distance re-measure, §4.3),
 `clamp_overlap` (a global offset-shrink guard), and `harden_normals` /
@@ -12087,8 +12115,9 @@ independent of the fill), and **[L] `loop_slide`** (§8.8, the silhouette-leg
 boundvert slide that is likewise realised at `segments = 1` on the landed
 junction meet-point). The larger-`segments` cube corner and the **general
 non-symmetric / general-valence [V-ADJ] relaxation grid** are now distilled too
-(§8.5.5.1–§8.5.5.5, profile-grid variants included, §8.5.5.5(f)). The remaining
-patch-machine sub-stage [M] stays a forward stub in the bullet list (§8.4); [F]
+(§8.5.5.1–§8.5.5.5, profile-grid variants included, §8.5.5.5(f)). [M] miters,
+the last patch-machine sub-stage to be a forward stub in the bullet list, is
+distilled in §8.9, and §8.4's miter bullet now says so rather than deferring; [F]
 multi-segment flag propagation is now distilled in §6.7.5, including both the
 single-face reflex miter-crossing (§6.7.5.4 cases (1)–(3)) and the multi-face
 reflex miter-crossing (§6.7.5.4 case (4)) — with the miter fill chain's
@@ -14960,7 +14989,7 @@ is that arc, with the cyclic `next` of the last leg being the first. Build the r
 from the arc, fill by the boundvert count, and let the gap-spanning ring edge be
 radial-1.
 
-##### 8.3.0.3 The two-sector junction (`s == 2`) at `segments ≥ 2` — the welded chain, and **no fill under either method**
+##### 8.3.0.3 The two-boundvert ring (`n == 2` — at a junction, typically but not synonymously `s == 2`) at `segments ≥ 2` — the welded chain, and **no fill under either method**
 
 §8.3.0.1 established the rule for terminals: *what fill a corner gets is decided
 by how many boundverts its ring ends up with*, and a two-boundvert ring gets
@@ -16673,6 +16702,60 @@ conditions:
    skipping any triple in which one of the three members has none; do not index a
    separate `g` array by `k`.
 
+   **That admission is about the count only — it is not a route into the pipe
+   branch.** Condition 1 lets a miter-split ring *reach* this condition, and the
+   predicate's remaining conditions then turn it away every time — but it takes
+   **conditions 2 and 3 together** to do so, and an earlier form of this paragraph
+   credited the whole of it to condition 2. Condition 2 contributes the collinear
+   pair, which cuts the disk walk into two sides. Condition 3 contributes the
+   **planarity** that makes each side span *exactly* `180°`: a sector's swept
+   angle is measured around the vertex (§8.9.1), and without condition 3 nothing
+   holds a side's intervening spokes in the plane through the axis — on the unit
+   sphere about `v` the two collinear spokes are **antipodal**, and a chain of
+   arcs joining antipodes only satisfies `≥ 180°`, with equality exactly when the
+   chain runs along one great circle (i.e. the spokes are coplanar with the axis).
+   So a collinear pair at a folded
+   or saddle junction would leave a `> 180°` sector perfectly possible. With both
+   in force the disk has **no reflex sector** — so the outer miter cannot fire at
+   all — and the inner miter has an **even** number of qualifying sectors, so any
+   inner miter that *does* fire pushes the ring straight past condition 1's
+   `{3, 4}` window (`3 → 5`; `4 → 6` or `4 → 8`) rather than into it. The
+   conclusion is unaffected by the re-attribution, because the predicate is a
+   **conjunction**: every junction that reaches this branch at all has satisfied
+   condition 3 as well. §8.9.8's
+   [why a mitered ring is never a pipe ring](#miter-never-pipe) works that out,
+   measures it, and records the residuals it leaves (both of them scope on
+   condition 3's one-face-per-slot enumeration — a non-manifold spoke, and an open
+   fan with a mid-side boundary gap).
+
+   **What dropping the middle-member check costs is the *anchor*, not the
+   verdict — and it is not a bogus angle reading either.** The search above is a
+   cyclic sweep over candidate starts, so *both* formulas keep looking after a
+   triple is declined. Label a 4-member ring `m0 … m3`, with the collinear pair
+   owned by `m0` and `m2` and a **miter-minted arc start** (§8.9) — a ring member
+   owning no beveled spoke — at `m1`. The naive formula halts at the first
+   collinear-reading triple, `(m0, m1, m2)`, and returns `m0`. The reference
+   declines that triple on its spokeless middle and sweeps on to `(m2, m3, m0)`,
+   whose outer two are that **same** pair — on a 4-member ring `m0` and `m2` sit
+   at ring distance 2 in *both* directions, and the collinearity test, orienting
+   both directions *through* `v`, is symmetric in the two outer members — so the
+   reference returns `m2`. Same pair, same pipe axis line, **different returned
+   boundvert**: the naive formula hands the pipe post-pass an anchor two members
+   away from the reference's. Whether that anchor difference is observable in the
+   resulting fill is **not established here** — nothing in this guide pins how the
+   returned boundvert seeds the pipe post-snap (§8.9.8's step 2) — so implement
+   the member walk as written rather than reasoning from an assumption that a
+   displaced anchor is harmless.
+
+   **Read that as index hygiene inside condition 2, not as the thing that shuts
+   the branch.** The shape just used is not offered as a junction the pipe branch
+   reaches: by §8.9.8's
+   [enumeration](#miter-never-pipe), a mitered ring at a junction satisfying
+   conditions 2 **and** 3 has 5, 6 or 8 members, so a 4-member mitered ring
+   carrying a genuine collinear pair fails condition **3** — which the member walk
+   and the array walk evaluate identically. What keeps a mitered ring out of the
+   pipe branch is conditions 1 ∧ 2 ∧ 3, as above.
+
    **The tolerance is an angle, and it is `EPS_ANG = 2°`** — the same coarse
    angular threshold §7.6.6 and §8.2's meet classification use, not a tight one.
    Build both directions as **unit** vectors oriented *through* `v` — one pointing
@@ -17068,9 +17151,10 @@ then mapped into 3-D through the now-fully-specified cell frame of §8.2.2.1 —
 mid-plane. So an implementer targeting only the default profile at `segments = 2`
 needs just that one-line circular sample (`(sin θ, cos θ)` at `θ = π/4 ≈ (0.707,
 0.707)`) fed through §8.2.2.1's `cell_to_3d` + projection — not the general
-iterative solver, and not a [P] chord-midpoint. The general-`profile`
-even-chord solve, and the custom-curve sampling, remain the full [S] stub
-(§8.4).
+iterative solver, and not a [P] chord-midpoint. The general-`profile` even-chord
+solve and the custom-curve sampling are the rest of the [S] stage, and they are
+**documented in §8.6** — this subsection is the default-profile shortcut into
+them, not a deferral of them.
 
 **Consequence for the dependency DAG.** The prerequisite decomposition
 (`bevel_vmesh.md`) previously listed [V-CUT] as depending on **[P] only**. That is
@@ -17079,7 +17163,23 @@ profile the matrix's strict-position A/B at `segments = 2` exercises — **[V-CU
 depends on [P] *and* [S]**, where [S] is, at minimum, the circular-arc sample for
 the default. The DAG annotation and the matrix rows are corrected accordingly.
 
-### 8.4 Remaining forward stubs
+### 8.4 The parameter-by-parameter coverage map (and the three residual stubs)
+
+One bullet per remaining parameter or sub-feature. Nearly all of them now say
+**"documented in §X"** and are a pointer, not a deferral; read the bullet for the
+section that carries it. Three genuine residuals are left, and they are named
+where they appear below so nothing hides in the prose:
+
+- **`clamp_overlap`'s edge-bevel collision geometry** — the vertex-bevel regime is
+  §4.4; the edge-bevel collision (a face-spanning collision, and the per-side
+  offset split) is not distilled.
+- **`offset_type`'s edge-bevel / multi-segment interaction** — the single-segment
+  vertex-bevel re-measure is §4.3; how the re-measured slide feeds the per-side
+  split and the profile spacing is not.
+- **The per-side `offset_l` / `offset_r` offset split (§7.6.7)** — named at the
+  junction and consumed by the two above; its own algorithm is outstanding.
+
+The map itself follows.
 
 - **Edge bevel — multi-edge junction (`affect == EDGES`, two or more beveled
   edges meeting at a vertex).** The **isolated single-edge** edge bevel (§7) and
@@ -20069,7 +20169,8 @@ meet-point boundvert `B_1` (§8.9.2) is tagged when three conditions hold:
    parameter (§8.9.2);
 2. the sector is *the* reflex sector by §8.9.1's **signed 3-D test**
    (`cross · n_ref < 0`, evaluated in the genuine vertex-normal frame, past the
-   firing margin — a merely-`216°` gap does not qualify);
+   firing margin — the reported `216°` five-fan does not qualify, and §8.9.1 is
+   where to read why that is not a statement about the span's size);
 3. `miter_outer` is not `SHARP`.
 
 When all three hold, that reflex sector's `B_1` is tagged:
@@ -20564,7 +20665,9 @@ Three facts, in the order they close the question:
   *third* value here — neither an exponent re-derived from the pipe's own geometry, nor
   a neighbouring record's copy (a miter arc start's, say, which §8.2.2.1 pins to the
   circle at every `profile`; it is unreachable from here, since an arc start owns no
-  beveled edge and so can never be the pipe boundvert). Read the pipe boundvert's own
+  beveled edge and so can never be the pipe boundvert — and, more bluntly, an arc start
+  cannot be on a pipe ring in the first place, §8.9.8's
+  [why a mitered ring is never a pipe ring](#miter-never-pipe)). Read the pipe boundvert's own
   field, which on a profile that did not collapse holds the operation's `r`.
 
 **A corollary worth stating separately, because it is what a wrong reading looks like on
@@ -24887,8 +24990,9 @@ that is a miter **arc start** or **patch start** always samples **forward**
 ignored. Which corners those are:
 
 - **Outer miter** (`miter_outer = ARC` or `PATCH`, at a reflex `s ≥ 3` sector **that
-  is past §8.9.1's firing margin** — a merely-`216°` gap is observably inert, so no
-  tag and no override): its lead boundvert is an arc/patch start ⇒ overridden,
+  is past §8.9.1's firing margin** — the reported `216°` five-fan is inert, so no
+  tag and no override; and per §8.9.1 that is not a threshold on the
+  span, since a `210°` fan *does* fire): its lead boundvert is an arc/patch start ⇒ overridden,
   `reverse = false`, miter spacing.
 - **Inner miter** when `miter_inner ≠ SHARP` (i.e. `ARC`): its boundvert is an arc
   start ⇒ overridden, `reverse = false`, miter spacing.
@@ -26734,7 +26838,7 @@ into. It does **not** depend on the multi-segment vmesh fill ([V-ADJ], §8.5.5),
 nor on profile sampling ([S], §8.6): the slide moves a *boundvert* (a
 patch-boundary point), and the boundvert ring is §8.2.1-established to be
 segment-count-independent. The interaction with **miters** ([M], the DAG entry in
-§8.1; stub in §8.4) is real but layered: a
+§8.1; distilled in §8.9) is real but layered: a
 miter reshapes specific boundverts *after* placement, so where both apply the
 slide runs first and the miter adjusts its output — but neither requires the
 other to land, and `loop_slide` is fully realisable at `segments = 1` with no
@@ -26857,22 +26961,83 @@ only one `> 180°` gap as the disk is walked), so there is **at most one outer
 miter per beveled vertex**. There can be several non-reflex sectors, so a
 junction may carry **several inner miters** at once.
 
-**A firing margin sits just past 180°.** Two distinct notions of "reflex" are in
-play here and must be kept apart. One is the *swept-angle* measure of the
+**The two notions of "reflex" come apart, and only a one-sided bound survives
+it.** Two distinct notions are in play here and must be kept apart. One is the
+*swept-angle* measure of the
 preceding panels: a sector whose flat angular span exceeds 180° is reflex **by
 definition**. The other is what actually *fires* the outer miter: the sector
 **passes the signed 3-D test** of the paragraph above (`cross · n_ref < 0` in the
 genuine vertex-normal frame). These two are not the same predicate, and the gap
 between them is observable. Beveling three adjacent of a five-edge fan (gap
 `= 360° − 2·72° = 216°`) is plainly reflex by the swept-angle measure, yet the
-outer miter is observably **inert** there — `SHARP`, `PATCH`, and `ARC` all
+outer miter is reported **inert** there — `SHARP`, `PATCH`, and `ARC` all
 produce the identical mesh — whereas the three-of-six fan (gap `240°`) and
-three-of-eight fan (gap `270°`) both engage. So the swept gap that *fires* the
-outer miter, across the fixtures we have measured, sits somewhere between `216°`
-and `240°`, not at `180°`.
+three-of-eight fan (gap `270°`) both engage. (That `216°` reading is
+**prose-only**: no `216°` fixture exists, and the provenance caution below is
+part of the reading, not an aside.) The gap is conventionally called the
+**firing margin** in this guide, and the name is kept — but read it as *the name
+of the gap*, not as a located threshold. What survives as a bound is one-sided,
+and it is **empirical in general and provable only in the planar case**: no
+sector whose span is **below** `180°` has ever been *observed* to fire. Do not
+promote that to a structural law by arguing "a sub-`180°` sector is non-reflex by
+definition" — "by definition" there is the *swept-angle* notion, whereas what
+§8.9.2 gates on is the **signed** test — which is the whole of the decision, and
+consequence 1 below is emphatic that it must not be *substituted for* by a flat
+swept-angle check nor supplemented with a fitted angular cutoff. Since the
+fold and the choice of
+reference normal (not the flat span) decide `cross · n_ref`'s sign, a strongly
+folded sub-`180°` sector is not excluded a priori from reading reflex; the
+divergence between the two notions has simply only ever been seen in the
+*over*-classifying direction. Where the bound *is* structural is the **planar**
+case: with the reference face coplanar with both edge directions the signed test
+degenerates into the in-plane orientation test, so a sub-`180°` in-plane sector
+reads non-reflex outright — that step is worked in §8.9.8's
+[why a mitered ring is never a pipe ring](#miter-never-pipe), and it is a
+statement about a planar neighbourhood, not about junctions at large. The
+**upper** bracket that an earlier form of this passage attached to the name is
+retired by the next paragraph.
 
-The honest framing is that this margin is **empirically bounded** (`216°`–`240°`
-on the fans above) with an **unproven mechanism**. The hypothesis — consistent
+**That bracket is not a threshold on the span, and a later datum settles it.** An
+earlier form of this passage read the three fans above as bounding the firing gap
+"somewhere between `216°` and `240°`", and advised tests to use `240°` or wider.
+A **`210°`** gap then turned up **firing**: a 12-spoke planar triangulated fan
+(`30°` spokes) with the spokes at `0° / 90° / 150°` beveled leaves a gap of
+`360° − 150° = 210°`, and the outer miter demonstrably engages there — `+1`
+boundvert for `ARC`, `+2` for `PATCH`, at `segments = 1`, measured as the
+non-vacuity control of §8.9.8's
+[why a mitered ring is never a pipe ring](#miter-never-pipe). A `210°` gap fires
+while a `216°` one does not, so **no interval in the flat span separates the
+firing cases from the inert ones** and the old bracket is void.
+
+The two are not comparable junctions, and that is the point: the firing-`240°`
+and firing-`270°` fans are **cone apices** (an apex lifted off its rim, so the
+fan folds about the vertex normal) — and the inert-`216°` reading, *if* it is
+their pentagonal sibling, would be one too, though with no fixture behind it its
+fold is not actually known (see the first caution below) — whereas the `210°` fan
+is **flat**. So the junction's **fold** is a second variable the
+old bracket ignored, and the samples differ in it as well as in span.
+
+**Two cautions before anyone builds a rule on the fold, because the sample set
+does not license one.** First, **the `216°` datum has no fixture behind it**. It
+survives only as prose: there is no pentagonal bipyramid — nor any other `216°`
+driver — among the fixtures, so unlike the `240°` and `270°` readings (taken on
+a hexagonal and an octagonal bipyramid: a unit-radius rim in `z = 0` under an
+apex at `(0, 0, 1)`) it cannot be re-run or inspected. Second, **if that `216°`
+sample is the natural pentagonal sibling of those two, the fold reading is
+contradicted rather than supported.** The two inspectable fixtures share an
+identical `45°`-half-angle cone shape, and a pentagonal sibling built the same
+way would too — so across `{216°, 240°, 270°}` the *fold is constant* and only
+the span varies, and it is on **span** that they split (`216°` inert, `240°` and
+`270°` firing). Fold separates the flat `210°` sample from the folded set; it
+does not order the folded set internally.
+
+The honest framing is therefore: the firing behaviour is **empirically sampled**
+(firing at `210°` on the flat twelve-fan; inert at `216°`, firing at `240°` and
+`270°` on the cone apices) with an **unproven mechanism**; the samples are
+consistent with a boundary at or below `210°` on a flat fan — the hypothesis
+below puts it just past `180°` — and a separate one somewhere in
+`(216°, 240°]` on these cone apices; and **nothing licenses a single span
+threshold spanning both**. The hypothesis — consistent
 with the data but not derived from first principles here — is that the margin is
 not a separate rule at all but a *consequence* of evaluating the signed test
 faithfully in the true vertex-normal frame against an incident-face reference: a
@@ -26889,19 +27054,28 @@ it.) Two practical consequences:
    reference exactly as §8.9.1 above describes, and let the firing behaviour
    *emerge* from it. Do **not** substitute a naive flat swept-angle `> 180°`
    check (it over-classifies — it would fire the inert `216°` case), and do
-   **not** hard-code an angular cutoff interpolated from the `216°`/`240°` data
-   points (it would be wrong for junctions whose 3-D fold differs from these
-   fans). The margin is a property of the signed test, not a constant to encode.
-2. **A test that means to *exercise* the outer miter must use a comfortably wide
-   gap** — the worked `240°` three-of-six fan, or wider — rather than a gap
-   sitting just over `180°`, or the "miter fires" assertion has nothing to bite
-   on.
+   **not** hard-code an angular cutoff fitted to the measured gaps (no cutoff
+   exists: `210°` fires and `216°` does not, so any threshold gets one of them
+   wrong, and either way it would be wrong for junctions whose 3-D fold differs
+   from these fans). The margin is a property of the signed test, not a constant
+   to encode.
+2. **A test that means to *exercise* the outer miter must check that its fixture
+   actually fires, not infer it from the gap.** The safe fixtures are the ones
+   measured firing — the `240°` three-of-six fan, the `270°` three-of-eight fan,
+   or the `210°` `0°/90°/150°` twelve-fan — and a gap sitting a whisker over
+   `180°` remains a poor bet on any fixture, flat or folded, because it sits on
+   the sign boundary itself. But "wide enough" is not a property of the span: a
+   `210°` gap fires where a `216°` one does not, so a *new* fixture's angle
+   predicts nothing on its own, and a "miter fires" assertion should be backed by
+   a **`SHARP` control on the same fixture** (assert that the mitered mesh differs
+   from the sharp one) rather than by the fixture's gap.
 
 ##### 8.9.2 The outer miter (reflex sector)
 
 The outer miter only engages when **both** hold: the junction has `s ≥ 3`
-beveled edges, and it has a reflex sector **past the §8.9.1 firing margin** (a
-modestly-reflex `216°` gap will not fire it — see §8.9.1). With fewer than three
+beveled edges, and it has a reflex sector **past the §8.9.1 firing margin** (the
+reported `216°` five-fan does not fire it, while a `210°` twelve-fan does — the
+margin is a property of the signed test, not of the span; see §8.9.1). With fewer than three
 beveled edges `miter_outer` is forced to `SHARP` regardless of the parameter —
 a two-edge junction's single sector is treated as a plain meet. The reflex
 sector's **leading beveled edge** — the `g_k` of the meet pair below — anchors the
@@ -27581,8 +27755,15 @@ here plus the arc-build and odd-parity cap fill there.
 
 ##### 8.9.3 The inner miter (non-reflex sector)
 
-The inner miter engages on every **non-reflex** sector when `miter_inner` is not
-`SHARP`. It has **no beveled-edge-count floor** (unlike the outer miter), **no
+The inner miter engages on every **non-reflex *and not straight*** sector when
+`miter_inner` is not `SHARP`. Both halves of that predicate are load-bearing:
+§8.9.1's classification is three-way (reflex / straight / non-reflex) and a
+straight sector fires **no** miter at all, so a branch written as "every
+non-reflex sector" over-splits every straight sector in the mesh. §8.9.3.2(a)
+states the same conjunction where an implementor meets it in the one-segment
+construction; this opening sentence used to give only the non-reflex half, which
+is what that subsection was left defending against. The inner miter has **no
+beveled-edge-count floor** (unlike the outer miter), **no
 `segments` floor** (see §8.9.3.2 — the construction is identical at
 `segments = 1`, only the fill that spans it degenerates), and there may be
 several per junction. One simplification is worth pinning up front:
@@ -27594,7 +27775,7 @@ several per junction. One simplification is worth pinning up front:
 > patch (two-boundvert flat) fill is an **outer-only** feature. An implementor
 > should treat `miter_inner ∈ {PATCH, ARC}` as a single "non-sharp inner" mode.
 
-So each non-reflex sector with a non-sharp inner miter is rebuilt exactly like an
+So each non-reflex, non-straight sector with a non-sharp inner miter is rebuilt exactly like an
 outer `ARC`: the meet-point boundvert `B_1` becomes an arc start with its
 original position stored as the arc midpoint, and one new boundvert `B_3` is
 added on the far flank.
@@ -28560,13 +28741,40 @@ so `(1,1)` recovers the stored midpoint and `(0,0)` the inner corner.
 > - **The pipe replant** (§8.5.5.5[(f.6)](#pipe-replant-curve)) reads the exponent
 >   off the **pipe boundvert**, the one owning the collinear beveled-edge pair —
 >   and an arc start owns no beveled edge, which is the very property that routed
->   it down the arc branch in the first place. Note what does *not* exclude it: a
->   four-boundvert miter ring is exactly one of the pipe branch's admissible
->   counts, so this is not a count argument.
+>   it down the arc branch in the first place. That ownership fact is the whole
+>   argument, and it is the one to implement against. **A second, independent
+>   exclusion also holds, and this bullet used to deny it:** the replant only runs
+>   on a ring that passed the pipe predicate, and no mitered ring ever does —
+>   condition 2's collinear pair together with condition 3's planarity leaves no
+>   reflex sector (no outer miter at all) and an even number of
+>   inner-miter-qualifying sectors (a firing inner miter overshoots the count
+>   window), while a mitered ring that *does* have four members fails condition
+>   **2** (no collinear pair) **or** condition **3** (a collinear pair at a folded
+>   junction, where the `180°`-per-side bound is not in force) — either way the
+>   conjunction declines it.
+>   The old sentence here ("a four-boundvert miter ring is exactly one of the pipe
+>   branch's admissible counts, so this is not a count argument") reasoned from
+>   §8.3.4.1 condition **1** alone and is false; §8.9.8's
+>   [why a mitered ring is never a pipe ring](#miter-never-pipe) measures it.
 > - **The weld's straight-vs-curved preference** (§8.3.0.3's merge rule) reads
->   the two records at a weld site — and a weld is an `s == 2` site, while an
->   outer miter needs `s ≥ 3` (§8.9.2). Unreachable by beveled-edge count, and by
->   nothing else.
+>   the two records at a weld site — and a weld site is defined by **ring size**:
+>   §8.3.0.3's dispatch is on `n == 2`, *not* on the beveled-edge count `s`. An
+>   arc start exists only where a miter has fired, and a firing miter always
+>   leaves `n ≥ 3`: the inner miter turns a qualifying sector into two boundverts
+>   (`n = 2 → 3` at its smallest, §8.9.3.2(f)'s `n' = 3` row), and the outer needs
+>   `s ≥ 3` and so `n ≥ 3` before it starts. So `n == 2` and "an arc start is
+>   present" are mutually exclusive, and the two records a weld reads can never
+>   include one. **Unreachable by ring size.**
+>
+>   An earlier form of this bullet argued it by *count* instead — "a weld is an
+>   `s == 2` site, while an outer miter needs `s ≥ 3`" — and that does not close.
+>   Arc starts are minted by the **inner** miter too, and §8.9.3 / §8.9.3.2(a) put
+>   no beveled-edge floor on it whatsoever; the guide's own worked case is
+>   precisely an `s == 2` junction going `n = 2 → 3`. Such a junction is `s == 2`
+>   and yet, having mitered, is no longer a weld — which is exactly why the
+>   exclusion has to be stated on `n`. (The "do not prop that up with a count
+>   argument" paragraph below warns against this same count-only shape of argument
+>   at the tri-corner cap; the two mistakes are the same mistake.)
 >
 > The **tri-corner** closed-form cap (§8.5.5.1–§8.5.5.4) belongs in this
 > paragraph only to be ruled out on the right grounds, because it is easy to
@@ -29017,10 +29225,12 @@ pinned by `miter_arc_admission_is_exponent_free_but_placement_is_not` — both i
 **Which §8.5 case each miter rides.** The decisive fact is that **either miter
 enlarges the boundvert ring**, and the §8.5 dispatch routes on the *resulting*
 ring — but never on it alone: the beveled-edge count, the pipe predicate, the
-exponent, the `segments` parity and the profile type all enter. §8.9.8's
+exponent, the `segments` parity and the profile type all enter. (The pipe predicate
+is *consulted* on a mitered ring like any other, but it can only ever decline one —
+§8.9.8's [why a mitered ring is never a pipe ring](#miter-never-pipe).) §8.9.8's
 [dispatch tables](#miter-dispatch-tables) give (f.1)'s steps in order, and for each
 whether a mitered ring can reach it; the two bullets below are only the
-**analytic, non-square, non-pipe** default, and every departure from that default
+**analytic, non-square** default, and every departure from that default
 is a different destination. Within that default the closed-form tri-corner snap
 (§8.5.2 / §8.5.5.1–§8.5.5.4) fires only for a junction that presents **exactly
 three** boundverts, so on a junction that already had three, any miter pushes it off
@@ -29042,12 +29252,20 @@ subdivision-relaxation stencil). At a three-edge cube corner:
   in the closing blockquote immediately above.
 - the **outer** miter decorates the one **reflex** sector of an `s ≥ 3` junction
   with `+1` (ARC) or `+2` (PATCH) boundverts, landing on that same §8.5.5.5 general
-  grid — **unless the junction passes the §8.3.4.1 pipe predicate**, which a
-  miter-split **4**-member ring on a **3**-beveled-edge junction is expressly
-  allowed to do (condition 1 bounds the two counts independently; Table 1's step-2
-  row). Then the cap is (f.6)'s **post-snap** over that grid, not the plain grid.
-  "Likewise lands on the general grid" is the sentence this bullet used to carry,
-  and it is wrong on exactly the pipe shapes.
+  grid. It does **not** divert to (f.6)'s pipe post-snap, and a previous revision
+  of this bullet said it could: the diversion needs the §8.3.4.1 pipe predicate to
+  pass, and its conditions 2 and 3 together (the collinear pair, plus the
+  planarity that makes each side of the disk span exactly `180°`) leave no reflex
+  sector at all, so the very sector this bullet decorates cannot exist at a pipe junction
+  ([the measurement](#miter-never-pipe)). What the bullet's *earlier* form got
+  right is the narrower point that the destination is not always the plain general
+  grid — for the **outer** miter the square sentinel (step 1) is the one real
+  diversion. Step 4's tri-corner shortcut is *not* a second one **here**: its
+  reachable shape is the `s = 2` / `n' = 3` ring, which is inner-miter-only
+  territory — §8.9.2's `s ≥ 3` floor forces `miter_outer` to `SHARP` below three
+  beveled edges, so the outer miter never sees such a ring. (An earlier form of
+  this sentence named it anyway. It is a real diversion on the miter path as a
+  whole; it is not one for this bullet's subject.)
 
 **Do not generalise the first bullet to "the inner miter always leaves more than
 three".** It does not: the inner miter has **no `s` gate** (§8.9.3.2(a)), so a
@@ -29062,10 +29280,12 @@ which the tri-corner predicate refuses outright; §8.9.8's consequence 1 states
 both. §8.5.5.5(f.5)'s
 [even-`n` weld reachability box](#even-n-weld-reachability) works that case with a
 measured witness. So both miters are implementable against documented fills — but
-there are **four** of those fills, not the two an earlier form of this sentence
-named: (f.5)'s planar parallel-offset lattice at the square sentinel (step 1),
-(f.6)'s pipe post-snap (step 2), the tri-corner family reached through step 4's
-shortcut (that `s = 2` shape), and §8.5.5.5's general grid as the residual.
+there are **three** of those fills, not the two an earlier form of this sentence
+named: (f.5)'s planar parallel-offset lattice at the square sentinel (step 1), the
+tri-corner family reached through step 4's shortcut (that `s = 2` shape), and
+§8.5.5.5's general grid as the residual. (A fourth stood here — (f.6)'s pipe
+post-snap, via step 2 — until that step was [measured unreachable from a
+mitered ring](#miter-never-pipe). The fill is real; no mitered ring arrives at it.)
 §8.9.8's [dispatch tables](#miter-dispatch-tables) give all of them in order with
 their gates. The only remaining gap is the loopmesh implementation of those fills,
 not a missing algorithm.
@@ -29955,16 +30175,18 @@ two miters have in common is the ring enlargement, **not** a single destination.
 **What the dispatch then selects is not one grid** — and it is not chosen by the
 `profile` band either. The enlarged ring is fed to the *whole*
 [(f.1) dispatch](#adj-dispatch), whose four steps are tried in order, and the
-ring's own shape decides which claims it. **Three** of the four are reachable from
-a mitered junction — step 1, step 2, and both halves of step 4; step **3** is
-not, and Table 1 keeps a row for it rather than omitting it, because "the table is
-exhaustive over the *steps*" and "every step is reachable" are different claims and
-only the first is true. The common case is the **general non-symmetric /
+ring's own shape decides which claims it. **Two** of the four are reachable from
+a mitered junction — step 1 and both halves of step 4; steps **2** and **3** are
+not, and Table 1 keeps a row for each rather than omitting them, because "the table
+is exhaustive over the *steps*" and "every step is reachable" are different claims
+and only the first is true. (Step 2's unreachability is the *measured* one, and it
+was the last to be established: see [why a mitered ring is never a pipe
+ring](#miter-never-pipe) under the table.) The common case is the **general non-symmetric /
 general-valence adjacency grid of §8.5.5.5** (step 4's residual: centre-fullness
 seed + subdivision-relaxation stencil; §8.9.5 works the inner-miter apex through
 it), but that is the residual, not the rule. So both miters are implementable against
 documented fills; the remaining gap is the loopmesh implementation of those fills —
-the general grid, the pipe post-snap, the tri-corner family, and the profile-grid
+the general grid, the tri-corner family, and the profile-grid
 variants (§8.5.5.5(f); the square grid's arc- and patch-sector centreline seeds are
 now pinned in §8.5.5.5(f.5)'s
 [arc/patch seed-input resolution](#arc-patch-seed-inputs)) — not a missing
@@ -29983,21 +30205,269 @@ decides **which step claims the ring**, and it runs in order regardless of band.
 
 *Table 1 — the dispatch, in order — with, for each step, whether a mitered ring can
 reach it. The table is exhaustive over the **steps**; it does not claim every step
-is reachable, and step 3's row says outright that it is not.*
+is reachable, and steps 2 and 3 say outright in their own rows that they are not
+(step 2's unreachability is worked and measured in the
+[blockquote](#miter-never-pipe) under the table).*
 
-| (f.1) step | its gate, in full | how a mitered ring reaches it |
+| (f.1) step | its gate, in full | whether — and how — a mitered ring reaches it |
 |---|---|---|
 | **1** — (f.5)'s planar parallel-offset lattice | **four** conditions: square exponent **and** beveled-edge count ≥ 3 **and** even `segments` **and** not a custom profile | the square sentinel on any beveled-edge count ≥ 3, analytic profile. The count is of **beveled edges**, so the enlarged ring neither lifts nor supplies it. A `CUSTOM` run is refused on the fourth condition even though §8.6.3.1's miter carve-out still gives its miter sectors an analytic square chain — see §8.9.5's [reduction](#miter-apex-exponent-general), closing blockquote |
-| **2** — the pipe branch: step 4's grid, post-snapped to the pipe profile (f.6) | the §8.3.4.1 pipe predicate, **all three** of its conditions and not two: (1) 3 or 4 beveled edges **and** a 3- or 4-member ring, bounded *independently*; (2) three *consecutive* ring members each owning a beveled spoke, with the outer two's spokes collinear through `v` — an **angle** test against `EPS_ANG = 2°`; (3) **every face in `v`'s fan** with its normal perpendicular to the pipe axis — and this one is a **dot-product magnitude tested against `1e-4`** (≈`0.0057°` off perpendicular), *not* an angle and emphatically not condition 2's window. §8.3.4.1 measures what reusing `2°` here costs: it admits hundreds of times more configurations than the reference, firing the pipe override on corners that merely turn gently. An implementor who builds the pipe test from this cell alone must build condition 3 in that form | **reachable, and §8.3.4.1's condition 1 names this case by name.** It bounds ring count and beveled-edge count *independently*, so a **4-member miter-split ring on a 3-beveled-edge junction** satisfies it; §8.9.5's [exponent-scope blockquote](#arc-exponent-scope) says the same from the other side ("a four-boundvert miter ring is exactly one of the pipe branch's admissible counts"). Such a junction is filled by (f.6)'s **post-snap**, not the plain general grid |
+| **2** — the pipe branch: step 4's grid, post-snapped to the pipe profile (f.6) | the §8.3.4.1 pipe predicate, **all three** of its conditions and not two: (1) 3 or 4 beveled edges **and** a 3- or 4-member ring, bounded *independently*; (2) three *consecutive* ring members each owning a beveled spoke, with the outer two's spokes collinear through `v` — an **angle** test against `EPS_ANG = 2°`; (3) **every face in `v`'s fan** with its normal perpendicular to the pipe axis — and this one is a **dot-product magnitude tested against `1e-4`** (≈`0.0057°` off perpendicular), *not* an angle and emphatically not condition 2's window. §8.3.4.1 measures what reusing `2°` here costs: it admits hundreds of times more configurations than the reference, firing the pipe override on corners that merely turn gently. An implementor who builds the pipe test from this cell alone must build condition 3 in that form | **not reachable — and it takes conditions 1, 2 *and* 3 to say so.** Condition 1 admits the **count**: it bounds ring size and beveled-edge count independently, so a **4-member miter-split ring on a 3-beveled-edge junction** satisfies it, and that ring shape really does exist. Conditions **2 and 3 together** then exclude the ring, and each supplies a different half: condition 2 the **collinear pair** (which cuts the disk walk into two sides), condition 3 the **planarity** that makes each side span *exactly* `180°` — a collinear pair at a folded junction would not, because off the axis plane a side's chain of arcs from one pipe spoke round to its antipode only satisfies `≥ 180°`. With both in force there is **no reflex sector** (so the outer miter cannot fire) and an **even** number of inner-miter-qualifying sectors (so a firing inner miter overshoots the window: `3 → 5`, and `4 → 6` or `4 → 8`). Since the predicate is a conjunction and every real pipe junction satisfies condition 3 too, a mitered ring is *never* a pipe ring. The full argument, with the measurement and the two enumeration-scope residuals (a non-manifold spoke, and an open fan with a mid-side boundary gap), is [below](#miter-never-pipe) — read it before reinstating the old cell, which read *"reachable, and §8.3.4.1's condition 1 names this case by name"* and reasoned from condition 1 alone |
 | **3** — the tri-corner family, itself exponent-dispatched | **edge bevel only** — (f.1) marks steps 1 and 3 `affect == EDGES`-only, and the §8.5.1 test hard-*refuses* a vertex-mode bevel before examining any geometry — **and** ring valence 3 **and** the §8.5.1 tri-corner test *fires*, the strict verdict, wanting three beveled edges *and* a three-edge disk | **not** from a firing miter: on a three-beveled-edge junction any firing miter leaves ring valence ≥ 4, and the `s = 2` ring that *is* valence 3 fails the strict verdict (two beveled edges) |
 | **4's tri-corner shortcut** — back into the tri-corner family (square-in excluded) | ring valence 3 **and** the tri-corner test *not refused* **and** the exponent not square-in | **reachable, and this is the row easiest to miss.** The inner miter has no `s` gate (§8.9.3.2(a)), so a **two**-beveled-edge junction with exactly one qualifying sector presents `n' = 3` (§8.9.3.2(f)'s `n' = 3` row) — declined by 1, 2 and 3, accepted here. §8.5.5.5(f.5)'s [even-`n` weld reachability box](#even-n-weld-reachability) works it with a measured witness |
-| **4's general grid** — (f.3)'s fullness-seeded relaxation | the residual: whatever the gates above leave | the common case — but **not** the single shape an earlier form of this row named. **Three** families land here. (i) **Ring valence ≥ 4 that fails the pipe predicate**, on an **analytic non-custom** profile: the default, and the branch §8.9.5's [general-exponent reduction](#miter-apex-exponent-general) works. (ii) **Any valence-3 ring the tri-corner predicate *refuses*** — refusal, not "doesn't apply" (which still reaches the shortcut). A `CUSTOM` run is an unconditional refusal ((f.1): a custom profile always lands on the general fullness grid, or on the pipe post-pass over it), and §8.6.3.1's miter carve-out means custom runs still *build* their miters, so mitered valence-3 rings do arrive here. (iii) **Square-in valence-3 rings**, which step 4's shortcut excludes on the exponent — vertex-mode square-in is (f.4b) by exactly this route |
+| **4's general grid** — (f.3)'s fullness-seeded relaxation | the residual: whatever the gates above leave | the common case — but **not** the single shape an earlier form of this row named. **Three** families land here. (i) **Ring valence ≥ 4 that fails the pipe predicate, on an analytic non-custom profile** — the default, and the branch §8.9.5's [general-exponent reduction](#miter-apex-exponent-general) works. On the miter path *every* valence-≥4 ring fails that predicate ([why](#miter-never-pipe)), so the pipe qualifier never excludes anything here; it is kept because it is the **gate's own wording** in (f.1), and dropping it would misreport the dispatch to a reader arriving from §8.5.5.5, who needs to see the test the step actually applies. (ii) **Any valence-3 ring the tri-corner predicate *refuses*** — refusal, not "doesn't apply" (which still reaches the shortcut). A `CUSTOM` run is an unconditional refusal ((f.1): a custom profile always lands on the general fullness grid, or on the pipe post-pass over it), and §8.6.3.1's miter carve-out means custom runs still *build* their miters, so mitered valence-3 rings do arrive here. (iii) **Square-in valence-3 rings**, which step 4's shortcut excludes on the exponent — vertex-mode square-in is (f.4b) by exactly this route |
+
+<a name="miter-never-pipe"></a>
+
+> **Why step 2 is unreachable: a mitered ring is never a pipe ring.** This is the
+> one row of Table 1 whose verdict cannot be read off a count, and an earlier
+> revision of the table got it backwards by trying. Condition 1 of the pipe
+> predicate really does admit the count — that much of the old cell was right —
+> but the predicate is a **conjunction**, and it is conditions **2 and 3
+> together** that a fired miter cannot live with. The reason is geometric, not
+> arithmetic, and the two conditions supply different halves of it. (An earlier
+> form of this blockquote credited the whole of it to condition 2; that is the
+> attribution corrected below. The verdict is untouched, because every genuine
+> pipe junction satisfies condition 3 as well.)
+>
+> - **Condition 2 supplies the collinear pair.** Two beveled spokes collinear
+>   *through* `v` fix the pipe axis and cut the junction's disk walk into two
+>   **sides**, each running from one pipe spoke round to the other, with every
+>   sector lying wholly inside one side or the other.
+> - **Condition 3 supplies the planarity that makes each side span exactly
+>   `180°`.** This does *not* follow from the collinear pair alone. A sector's
+>   swept angle is the span measured **around the vertex**, accumulating absorbed
+>   unbeveled legs (§8.9.1), and without condition 3 nothing holds a side's
+>   intervening spokes in the plane through the axis. On the unit sphere about `v`
+>   the two pipe spokes are **antipodal**, so a side's chain of arcs running from
+>   one to the other only satisfies `≥ 180°` — the great-circle distance between
+>   antipodes is the shortest path, and every other path is longer — with equality
+>   exactly when the chain lies along a single great circle, i.e. when those
+>   spokes are coplanar with the axis. A folded or saddle junction could therefore
+>   carry a collinear beveled pair **and** a `> 180°` sector, and the collinear
+>   pair on its own rules nothing out. Condition 3 is what removes that freedom.
+>   Every fan face's normal is perpendicular to the axis, so the axis line lies
+>   *in* each fan face's plane — and each such face's two spokes at `v` lie in
+>   that same plane. Walk one side: consecutive faces share a spoke, and two
+>   planes that both contain the axis and that shared spoke are the **same** plane
+>   whenever the shared spoke is not itself parallel to the axis. So the planes
+>   coincide spoke by spoke and the whole side lies in one plane through the axis,
+>   whose sphere arc from pipe spoke to pipe spoke is exactly `180°`. Every sector
+>   inside a side is at most that.
+>
+> **The two sides need not be coplanar with *each other*, and the derivation never
+> asks them to be.** Each side is a page of a book hinged on the axis line; the
+> junction may be genuinely folded across it, and the propagation above stops at
+> each pipe spoke precisely because a pipe spoke *is* parallel to the axis and so
+> licenses no join between the two sides. (A third spoke that happens to be
+> parallel to the axis lands on the axis itself and stops the propagation the same
+> way — and it costs nothing, because it coincides in direction with one of the
+> two pipe spokes and so sits *on* one of the two antipodes: of the two sub-chains
+> it cuts that side into, one spans `0°` and the other the whole `180°`, which
+> still sums to the side's `180°`. That is also the near-miss for the
+> supplementary-pair argument below — the pair reads `(0°, 180°)`, and §7.6.2's
+> `2°` band contains **both** ends of `[0°, 180°]`, so the band still takes the
+> two together and the firing count stays even.) What is fixed, per side, is only
+> the `180°` arc.
+>
+> **How this squares with §8.9.1's warning against flat-span reasoning — the two
+> sections are not in tension.** §8.9.1 is emphatic that a flattened working-plane
+> normal must never stand in for a genuine incident-face normal in the signed
+> reflex test, and that the flat swept angle **over**-classifies: its `216°`
+> three-of-five fan is plainly reflex by span and reported inert. Three points
+> keep the argument above clear of that:
+>
+> - the planarity it uses is **derived from condition 3's own measurement of this
+>   junction's geometry**, not manufactured by flattening a folded fan. It is a
+>   fact the pipe predicate has already established before the miter question is
+>   asked;
+> - the argument **does not need the margin at all**, in either direction, once
+>   condition 3 is in hand — and this is the point to lean on, because §8.9.1 no
+>   longer offers any bracket on the margin to borrow. §8.9.1's test compares
+>   `cross(d_k, d_(k+1))` against a **reference incident-face normal**: the
+>   forward face just past `g_k`, falling back to the back face just before
+>   `g_(k+1)`. Both of those faces lie *inside* the sector being classified,
+>   hence inside one side, hence — by the propagation above — in that side's own
+>   plane through the axis; and both edge directions lie in that plane too. So
+>   `n_ref` is that plane's normal, `cross(d_k, d_(k+1))` is parallel to it, and
+>   the signed test degenerates **exactly** into the in-plane orientation test on
+>   the side plane. A sector of at most `180°` in that plane reads non-reflex
+>   outright. No claim about where a firing margin sits, or which way it moves,
+>   is used. §8.9.1 names a **third** fallback after those two — the junction
+>   vertex normal `n_v` — and it is not left unvisited here: it is reached only
+>   when the sector has *neither* flanking face, i.e. spans a boundary gap in the
+>   fan. The case that matters is a **bare side**, whose two flanking spokes are
+>   the antipodal pipe spokes themselves. Those two spokes are the very pair
+>   condition 2 accepted, and it accepted them under the *same* `2°` window the
+>   straight branch applies, on the *same* through-`v` orientation, symmetric at
+>   both ends of `[0°, 180°]` (the inner-miter bullet below turns on that
+>   symmetry). So condition-2 acceptance **entails** the straight reading rather
+>   than approximating it: §8.9.1's **straight** branch claims the sector before
+>   any reflex classification is asked for — the same disqualification the
+>   inner-miter bullet below applies to a bare side. (A boundary gap sitting
+>   *between* other spokes is a different matter: an empty slot interrupts the
+>   face-to-face propagation this bullet's planarity rests on, so it falls under
+>   the enumeration-scope residual recorded at the end of this blockquote rather
+>   than under the degeneration step.) This is also precisely the step the
+>   non-manifold residual below qualifies, since that residual is about which
+>   faces the reference normal can be drawn from;
+> - it is **measured** independently anyway. The 60-station inertness reading
+>   below is a direct observation of the outer miter's output, not a deduction
+>   from spans.
+>
+> Two consequences, each independently measured against the reference:
+>
+> - **The outer miter is inert at every pipe junction.** No sector of a disk whose
+>   two sides each span exactly `180°` can *exceed* `180°`, so no sector is reflex
+>   (§8.9.1) — and a reflex sector past the firing margin is exactly what the
+>   outer miter needs (§8.9.2). So the `+1` (`ARC`) / `+2` (`PATCH`) route to an
+>   enlarged ring simply does not fire here: at a pipe junction `ARC` and `PATCH`
+>   produce meshes canonically identical to `SHARP`, measured over four pipe rings
+>   × `segments ∈ {1, 2, 3}` × `profile ∈ {0, 0.25, 0.5, 0.7, 1.0}` (60 stations)
+>   by `bevel_pipe_ring_outer_miter_is_inert_flat_fan_and_straight_tube`. The
+>   **reference measurement is the load-bearing one**; loopmesh reproduces it at
+>   `segments ∈ {2, 3}`, and its agreement at `segments = 1` is *vacuous* — it
+>   declines the outer miter there outright, a separately tracked implementation
+>   gap.
+> - **The inner miter fires on an *even* number of sectors — `0` or `2` on an
+>   `s = 3` pipe ring, `0`, `2` or `4` on an `s = 4` one — and never on an odd
+>   number.** Take the sides one at a time. A side with **no** intervening beveled
+>   spoke is a single sector of exactly `180°`: *exactly straight*, so §7.6.2's
+>   `θ_dir < EPS_ANG` branch disqualifies it outright (§8.9.3.2(a)'s
+>   non-reflex-**and**-not-straight predicate). A side with **one** intervening
+>   beveled spoke is cut into two **supplementary** sectors — `α` and `180° − α`,
+>   since together they fill that side's `180°` — and §7.6.2's `2°` band is
+>   symmetric at *both* ends of `[0°, 180°]`, so it calls such a pair straight
+>   together or non-straight together. Never one of each. On an **`s = 3`** pipe
+>   the third spoke sits on one side and the other side is bare: one supplementary
+>   pair, so `0` or `2` firings and a ring of `3` or `5`. On an **`s = 4`** pipe
+>   the two remaining beveled spokes fall **one on each side**, and that is
+>   *forced*, not observed: condition 2 requires the collinear pair to be the
+>   outer two of three **consecutive ring members**, so on a 4-member ring exactly
+>   one member sits between them on one side, and the fourth member necessarily
+>   falls on the other. (Read that as a statement about **ring** position, never
+>   disk position — on the measured `triangulated_fan(12)` cross the two collinear
+>   spokes are *six* disk slots apart and two ring members apart. Conflating the
+>   two indexings is exactly what §8.3.4.1's condition-2 note and this
+>   blockquote's closing ring-**member** paragraph exist to police.) So the
+>   `s = 4` pipe has *two* supplementary pairs, each all-or-nothing and each firing independently
+>   of the other, so `0`, `2` or `4` firings and a ring of `4`, `6` or `8`. (The
+>   measured fixtures realise the `2` and `4` stations — an `s = 4` pipe ring with
+>   *one* pair firing, ring `6`, is what the independence argument permits, not a
+>   station anyone has read. It changes no verdict: `6` is outside condition 1's
+>   window for the same reason `8` is. An earlier form of this bullet gave the
+>   `s = 4` outcome as `8` alone and so read as an exhaustive enumeration when it
+>   was not.) Pinned by
+>   `bevel_pipe_ring_inner_miter_splits_two_sectors_never_one_flat_fan_and_straight_tube`
+>   and, across 35 stations of the free parameter, by
+>   `bevel_pipe_ring_inner_miter_never_splits_exactly_one_sector_third_spoke_sweep_flat_fan`
+>   (the third spoke swept over a 72-spoke fan). That sweep walks `5°` to `175°`
+>   in `5°` steps and so never enters §7.6.2's `2°` band at either end: it
+>   witnesses the "`2`, never `1`" arm at every station, while the "`0`" arm is
+>   the band's own arithmetic rather than a measured station. Here too the
+>   reference measurement is the load-bearing one — loopmesh is pinned against it
+>   at `segments = 1` only, because at `segments ≥ 2` it declines the inner miter
+>   on every all-convex junction (a diagnosed implementation gap carried by the
+>   `#[ignore]`d sibling
+>   `bevel_pipe_ring_inner_miter_declines_at_multi_segment_flat_fan_and_straight_tube`),
+>   and the reference's own split counts are the same at `segments ∈ {2, 3}` as at
+>   `1`.
+>
+> **Both doors are therefore shut, and they are different doors — but the second
+> door has two leaves, and an earlier form of this paragraph named only one.**
+> Split on condition 3. A ring at a junction satisfying conditions 2 **and** 3 —
+> a genuine pipe geometry — that is *also* mitered has **5** members (an `s = 3`
+> pipe, its one supplementary pair firing), or **6** or **8** (an `s = 4` pipe,
+> one or both of its two pairs firing). Read that enumeration as what it is: it
+> covers `s ∈ {3, 4}` only, because those are the only beveled-edge counts
+> condition **1** admits in the first place — an `s ≥ 5` junction is turned away
+> on the count before any of this is asked, whatever its ring does. Within that
+> scope every listed outcome is outside condition 1's
+> `{3, 4}` window, so it fails condition **1** on the count. A **4**-member
+> miter-split ring — the shape condition 1 admits — is therefore never one of
+> those, and so it fails condition **2** (no collinear pair at all) *or*
+> condition **3** (a collinear pair at a junction folded enough that a side
+> accumulates past `180°`, where nothing above excludes the outer miter and a
+> 3-member ring can reach 4). Either way it fails the predicate, which is all the
+> conjunction needs. The same split governs the "**5** members" clause: `5` is
+> what a *pipe-geometry* `s = 3` ring reaches, and a folded `s = 3` ring carrying
+> a collinear pair is not constrained to it. This holds at every exponent and at
+> both `segments` parities, because neither miter's *admission* reads either of
+> them (§8.9.3.2(a), §8.9.2).
+>
+> **Where the *parity* of the firing count is load-bearing, and where it is not.**
+> Only the `s = 3` branch needs it. There a single firing would leave a 4-member
+> ring, landing exactly inside condition 1's window, and it is the supplementary
+> pair's all-or-nothing behaviour that rules that out. On the `s = 4` branch no
+> parity argument is required at all: the ring already has 4 members, so *any*
+> firing whatsoever takes it to 5 or more, and `6` and `8` are outside the window
+> for the same reason `5` is.
+>
+> **Two residuals, and both are scope on condition 3's own enumeration.** Condition 3 does not
+> test every face incident to `v`: it walks the disk slots and reads **one forward
+> face per slot** (§8.3.4.1 condition 3). On a **closed manifold** fan the two
+> descriptions coincide, and the propagation above is a statement about the
+> junction's real geometry. Two shapes fall outside that. At a **non-manifold**
+> spoke — radial ≥ 3 — the faces
+> the walk never reaches are never constrained, so what the argument establishes
+> there is the planarity of the faces *the reference's own enumeration visits*,
+> not of the full fan. That is the right scope for reproducing the reference, and
+> §8.9.1's sector classification reads the same one-face-per-slot disk walk for
+> its reference normals — but §8.9.1's fallback to the *back* incident face can
+> reach a face condition 3 never tested, so the derivation is not airtight at a
+> non-manifold pipe junction, and every fixture measured below is manifold. Treat
+> that corner as carried by the reference's enumeration rather than by full-fan
+> geometry, and do **not** "repair" condition 3 into a full face iteration to
+> close it — §8.3.4.1 records why that is a divergence, not a fix.
+>
+> The second shape is an **open** fan with a boundary gap sitting *between* two
+> spokes of one side (not at a pipe spoke). Condition 3 skips such a slot, so the
+> gap costs the junction nothing at the predicate — but it also breaks the
+> face-to-face chain the planarity propagation walks, leaving the sub-chains
+> either side of the gap each planar through the axis without being forced into
+> the *same* plane. The `180°` bound for that side is then not established by the
+> argument above. No measured fixture presents that shape — the pipe rings below
+> are closed fans (a fully triangulated 12-spoke fan, and the interior ring vertex
+> of a quad tube) — so it is recorded here as scope, not as a divergence;
+> the bare-side gap between the two antipodal pipe spokes is a different and
+> harmless case, handled by the straight branch in sub-argument (b) above.
+>
+> **Two controls keep the negative from being vacuous.** The 4-member miter-split
+> ring is not a fiction: a `0°/90°/150°` reflex fan takes an outer `ARC` for
+> exactly `+1` boundvert at `segments = 1`. That control is a **reference-only**
+> reading — at `segments = 1` loopmesh builds no outer miter to read — and its
+> cross-backend half is taken at `segments = 2` instead. And the pipe branch is
+> genuinely live at the junctions used above — condition 3's `1e-4` dot-magnitude
+> window is sharp enough that a `2·10⁻⁶` world-unit tilt of the fan flips it, and
+> the two sides of that flip differ by ≈13 000 position quanta. The miter fill
+> misses step 2 because the miter and the pipe cannot coexist, not because the
+> fixtures were too weak to reach it.
+>
+> **What this buys an implementation.** A fill written for a mitered ring need
+> never consult step 2 — that omission is correct *by unreachability*, and the
+> unreachability rests on conditions 1 ∧ 2 ∧ 3 above, not on any detail of how
+> the pipe search is coded. §8.3.4.1 condition 2's ring-**member** walk is worth
+> implementing as written for a separate and narrower reason, and it is worth
+> stating what that reason is and is not. It is *not* a bogus angle reading, and
+> it is *not* a spurious firing: the search is a **cyclic** sweep over candidate
+> starts, so on a ring where a spokeless **miter-minted arc start** sits between
+> the two members owning a collinear pair, the reference declines that triple on
+> its middle member and then reaches the *same* pair from a later start (the
+> collinearity test is symmetric in the triple's two outer members). What a
+> predicate that indexes a beveled-spoke array by ring position gets wrong is
+> therefore the **anchor**: it halts at the earlier triple and returns a boundvert
+> two members away from the reference's. Whether that displaced anchor is
+> observable in the resulting fill is not established here. It is in any case no
+> route back into step 2: by the enumeration above, a 4-member mitered ring
+> carrying a genuine collinear pair fails condition **3**, which the member walk
+> and the array walk evaluate identically.
 
 *Table 2 — the band, on a ring that reaches step 4's general grid*, ordered **up
 the slider from its concave floor**: §8.6.2's map continues below `0.25` into the
 concave notch and bottoms out at `profile = 0`, so a band table that starts at the
 straight chamfer silently drops the lower half of the slider. (On a ring that
-step 2 or step 4's shortcut claims, the band still fixes the chain; the interior
+step 1 or step 4's shortcut claims — step 2 claims no mitered ring at all,
+[why](#miter-never-pipe) — the band still fixes the chain; the interior
 kernel is that step's, not this column's.)
 
 | band | arc / inner chain | the residual general grid's seed |
@@ -30020,12 +30490,17 @@ square-sentinel row is not in play at all.) Off that ring shape the band is *alm
 never in charge — and "almost" is the word, because two earlier "at *every*
 exponent" claims here were each wrong at an endpoint:
 
-- a mitered **pipe** junction takes step 2 at every exponent **except the square
+- a **pipe** junction takes step 2 at every exponent **except the square
   sentinel**. A pipe carries 3 or 4 beveled edges, so at `profile ≥ 0.95` with even
   `segments` and an analytic profile it satisfies step **1** as well — and that is
   precisely the collision [(f.1)'s preamble](#adj-dispatch) names when it says the
   order is load-bearing and the square grid wins. At odd `segments`, or under a
-  custom profile, step 1 declines and step 2 has it back;
+  custom profile, step 1 declines and step 2 has it back. **That whole bullet is
+  about *un-mitered* rings, and an earlier form of it said "a mitered pipe
+  junction", which names nothing:** no mitered ring passes the pipe predicate at
+  all ([why](#miter-never-pipe)), so within this section's mitered-ring framing the
+  step-1-versus-step-2 collision is a fact about the dispatch order, not a
+  destination a miter can reach;
 - an inner miter's `s = 2` / `n' = 3` ring takes step 4's tri-corner shortcut at
   every exponent **except square-in** — the shortcut's own `r != EXP_SQUARE_IN`
   condition sends `profile = 0` to the general grid instead — and at **no**
