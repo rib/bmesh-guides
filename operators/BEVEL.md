@@ -13604,12 +13604,24 @@ default. Then:
    §8.5.5.5(d)'s [`locate`](#source-position-locate), the **least** position at
    which `g` reaches `f_k`, which is a stronger statement than "find the span
    containing `f_k`" and differs from it on every table with ties — then, writing
-   `m = ⌊locate(f_k, g)⌋` and `r = locate(f_k, g) − m`, interpolate linearly along
-   that span:
+   `(m, r)` for the `(span index, remainder)` pair it returns (whose exact
+   value is `m + r`; keep it a pair, per §8.5.5.5(d)'s [metric
+   note](#epsilon-metric)), interpolate linearly along that span:
    ```text
-   emitted_k = Q_m + r · (Q_{m+1} − Q_m) ,     with  Q_{N+1}  never read
-                                               (r = 0 whenever m = N).
+   emitted_k = Q_m + r · (Q_{m+1} − Q_m) ,     with  Q_{N+1}  never read,
+                                               because the pair form always has
+                                               m <= N-1 -- the far end arrives
+                                               as (N-1, 1), never as (N, 0).
    ```
+   That single fact is the whole guarantee, and it is a guarantee about the
+   *index*: `Q_{m+1}` is only ever `Q_N` or lower. Do not shore it up with "and
+   anyway `r = 0` at the far end" — an implementation that did reach `m = N` would
+   still *evaluate* `Q_{m+1} − Q_m`, and a zero `r` makes the term vanish, not the
+   read. If you deliberately carry the `(N, 0)` spelling here (§8.5.5.5(d)'s
+   [representation remark](#locate-representation) permits it in general) then this
+   line needs an actual guard; under [`locate`](#source-position-locate) as
+   specified it cannot arise and no guard is warranted.
+
    The two ends are fixed (`f_0 = 0`, `f_segments = 1`), so only the
    `segments − 1` interior samples can move.
 
@@ -19214,7 +19226,22 @@ what disambiguates a plateau, and it is the thing a span search written any othe
 way gets wrong.
 
 Four consequences, all load-bearing below and none of them implied by the
-"find the span" phrasing:
+"find the span" phrasing. **All four are stated on the position's *value*** —
+the real number `locate` denotes — and not on the `(span index, remainder)` pair
+the function actually returns (below). The two are easy to conflate because the
+index usually *is* the value's floor; but a query landing exactly on a source
+sample returns the upper-endpoint spelling `(p − 1, 1)` for the value `p`, and at
+the far end that is the **only** spelling available, because the index never
+reaches `N` at all. So read `locate(1, g) = N` as a claim about the *value*, and
+**never test the returned index against `N`**: that comparison is false on every
+table, so it answers "this table saturates" for tables that do not — the
+saturation predicate exactly backwards, and backwards on the common case. Test
+the source table itself (`g_{N−1} < 1`, the fourth bullet's form) or the pair as
+a whole (`index == N − 1 && remainder == 1`). The same reading applies wherever
+this subsection and [§8.9.5.4](#degenerate-arc-chord) write `locate(1, g)` inside
+an expression such as `j*_rim = N − locate(1, g)`: those are value-form
+identities, and an implementation carrying the pair evaluates them from the
+pair's value, not from its index.
 
 - **A plateau resolves to its *lowest* index.** If `g_a = g_{a+1} = … = g_b` and
   the query equals that shared value, the position is `a` — the plateau's first
@@ -19234,11 +19261,35 @@ Four consequences, all load-bearing below and none of them implied by the
 which the table has reached the query, then back up one and place the position
 inside that span.
 
+**It must return a `(span index, remainder)` pair, and the caller must keep it
+as a pair.** The real-valued `locate(q, g)` above is the *value* the pair
+denotes in exact arithmetic; it is not the representation to compute in.
+**"Remainder" is this subsection's single name for the pair's second component**
+— how far across its span the position sits, in units of one source span, so
+always in `[0, 1]` — and it is used for that component in every rule, proof,
+table and code block from here to the end of §8.5.5.5(d). The vocabulary is
+worth being pedantic about precisely because the component's *survival as its
+own value* is the thesis: a component that goes by four names in four adjacent
+blocks is a component an implementation quietly folds away. The
+[`1e-6` tolerance](#locate-epsilon-snap) below is measured **on the remainder**,
+and a remainder is a full-precision `f32` in `[0, 1]` whatever span it came from
+— whereas `index as f32 + remainder` quantises that remainder by half an ULP of
+the *position*, which grows with the index. Collapsing the pair therefore buys an
+index-dependent tolerance nobody specified; ["The tolerance's
+*metric*"](#epsilon-metric) below tables exactly how much, and it is the single
+most consequential representation choice in this subsection.
+
 ```rust
 /// Least position at which `cumulative`'s piecewise-linear interpolant reaches
-/// `query`.  `cumulative` is non-decreasing, starts at 0.0 and ends at 1.0;
-/// `query` lies in `[0.0, 1.0]`.  The result lies in `[0.0, n]`.
-fn locate(query: f32, cumulative: &[f32]) -> f32 {
+/// `query`, as a `(span index, remainder)` pair whose exact-arithmetic value is
+/// `index + remainder`.  `cumulative` is non-decreasing, starts at 0.0 and ends
+/// at 1.0; `query` lies in `[0.0, 1.0]`.  Writing `n = cumulative.len() - 1` for
+/// the axis's last sample index, the returned index lies in `0 ..= n - 1` and the
+/// remainder in `[0.0, 1.0]`, so the far end of the axis arrives as `(n - 1, 1.0)`
+/// rather than `(n, 0.0)` — the two spellings are interchangeable downstream.
+///
+/// Do NOT return `index as f32 + remainder`.  See `#epsilon-metric`.
+fn locate(query: f32, cumulative: &[f32]) -> (usize, f32) {
     let reached = cumulative.partition_point(|&fraction| fraction < query);
     // The preconditions make this unreachable: the table ends at 1.0 and the
     // query never exceeds it, so some entry is always >= query.  Assert it
@@ -19246,15 +19297,15 @@ fn locate(query: f32, cumulative: &[f32]) -> f32 {
     // a clamp would hide that behind a plausible-looking position.
     debug_assert!(reached < cumulative.len(), "cumulative table does not reach query");
     if reached == 0 {
-        return 0.0;                       // query == 0.0, however flat the head
+        return (0, 0.0);                  // query == 0.0, however flat the head
     }
     let span_start = reached - 1;
     // By construction cumulative[span_start] < query <= cumulative[reached],
     // so this span has strictly positive width: the division is always safe
     // and needs no zero test.
-    let across = (query - cumulative[span_start])
+    let remainder = (query - cumulative[span_start])
         / (cumulative[reached] - cumulative[span_start]);
-    span_start as f32 + across
+    (span_start, remainder)
 }
 ```
 
@@ -19262,14 +19313,26 @@ fn locate(query: f32, cumulative: &[f32]) -> f32 {
 
 > **Representation remark — a position at an integer has two spellings, and the
 > emitted point cannot tell them apart.** An implementation that carries the
-> position as a `(span index, fraction across the span)` pair has two ways to
-> spell an integer position `p`: as `(p, 0)` and as `(p − 1, 1)`. The reference
-> produces **both** — the `k` axis reaches integer positions in the second
-> spelling and rewrites some of them into the first; the `j` axis reaches them in
-> the first and rewrites some of them into the second. None of that is
-> observable. The kernel below is a bilinear read at the *position*, and its
-> value at an integer coordinate is the same whichever spelling is fed to it (the
-> weights on the second lattice neighbour come out exactly zero either way). So:
+> position as a `(span index, remainder)` pair has two ways to spell an integer
+> position `p`: as `(p, 0)` and as `(p − 1, 1)`. The reference produces **both**,
+> but not symmetrically — the `k` axis reaches integer positions in the second
+> spelling and leaves them in it, whereas the `j` axis
+> *consumes* the second and always *emits* the first. There is no rewrite on the
+> `k` axis: every measured instance in [the station table](#epsilon-at-the-mid)
+> records the index as `N/2 − 1`, and the far end of that axis likewise never
+> arrives as `(N, 0)` (the doc comment above, and [the kernel's far-edge
+> bullet](#two-axis-kernel)). The previous chain's
+> `locate` hands `j` the pair `(p − 1, 1)` whenever the backward query lands
+> exactly on a source sample (the [rim trace](#rim-j-coordinate) is that case);
+> but after the reflection `j`'s remainder is `1 − remainder_prev` on the
+> pass-through arm and `0` on both snapped arms, and `remainder_prev = 0` takes a
+> snapped arm by definition — so a `j` position can never carry a remainder of `1`
+> at all. None of that is observable **through the kernel**, which is a bilinear
+> read at the *position* and whose value at an integer coordinate is the same
+> whichever spelling is fed to it (the weights on the second lattice neighbour
+> come out exactly zero either way). Nor is it observable through the snap: at an integer position `(p, 0)`
+> and `(p − 1, 1)` are both fixed points of the [`1e-6` rule](#locate-epsilon-snap)
+> on both axes, and the `j` axis's reflection maps both to `(N − p, 0)`. So:
 >
 > - **State the rule in positions**, as above, and no rewrite is needed at all.
 > - If you are matching the reference **expression** for expression, keep its
@@ -19278,6 +19341,15 @@ fn locate(query: f32, cumulative: &[f32]) -> f32 {
 >   fully degenerate table `[0, …, 0, 1]` (position `N`) from a partly degenerate
 >   one (position `< N`) is **where the plateau sits** — the "least" in the
 >   definition — and nothing else.
+>
+> **Scope this remark to the two *pair* spellings. It does not license collapsing
+> the pair into a single position float.** "Interchangeable" here compares
+> `(p, 0)` against `(p − 1, 1)`, both of which carry the remainder at full
+> precision. It says nothing about `index as f32 + remainder`, which is a
+> **different and lossy** representation: the sum rounds the remainder to a
+> multiple of the position's ULP, and the [`1e-6` rule](#locate-epsilon-snap)
+> tests the remainder. That is exactly where pair-vs-collapsed **is** observable,
+> and ["The tolerance's *metric*"](#epsilon-metric) prices it.
 
 **The two axes, and the reflection on `j`.** For target indices `j` and `k` of
 sub-patch `i`, with `f^{(i)}` the target table of chain `i` and `g^{(i)}` its
@@ -19299,13 +19371,37 @@ reflects, and the reflection is the entire difference between them.
 
 **The `1e-6` integer snap, pinned in one frame.** There is exactly **one** snap
 rule, and it is applied **twice** on the `j` axis and **once** on the `k` axis.
-The rule is
+(What `1e-6` is measured *in*, and why a fixed-ULP window is a different rule
+rather than a spelling of this one, is ["The tolerance's
+*metric*"](#epsilon-metric) below — read it before implementing, not after.)
+
+**The rule tests the remainder, so state it on the pair
+[`locate`](#source-position-locate) returns:**
 
 ```text
-        snap(pos):   if  frac(pos) < 1e-6  then  floor(pos)  else  pos
+   snap(index, remainder):  if remainder < 1e-6  { (index, 0) }
+                            else                 { (index, remainder) }
 ```
 
-— a *downward* attraction only. It is applied:
+— a *downward* attraction only. Read as a statement about the position it
+denotes, that is "if the position is less than `1e-6` of a span past its span's
+lower index, move it back onto that index"; the position-level gloss
+`if frac(pos) < 1e-6 { floor(pos) }` is faithful **in exact arithmetic** and is
+a different rule once `pos` is an `f32` — see [Consequence
+1(b)](#epsilon-pair-representation). One unit of remainder is one source span,
+and the remainder is carried at full `f32` precision regardless of how large
+`index` is; that is the whole content of "the tolerance does not depend on the
+position".
+
+The `j` axis's reflection is likewise a pair operation, and it needs no
+subtraction of a position at all:
+
+```text
+   reflect(index, remainder)  =  if remainder == 0  { ( N − index    , 0             ) }
+                                 else               { ( N − index − 1, 1 − remainder ) }
+```
+
+The two applications:
 
 ```text
    k axis  —  one snap, on chain i's own source axis:
@@ -19321,32 +19417,548 @@ The rule is
            p  =  snap( locate( f^{(i−1)}_{segments − j} , g^{(i−1)} ) )
 
        snap #2  (outer; AFTER the reflection — the same collapse the kernel
-                 performs on any zero fraction)
+                 performs on any zero remainder)
 
-           pos_j  =  snap( N − p )
+           pos_j  =  snap( reflect( p ) )
 ```
 
 Name them in application order, as above, rather than annotating a nested
-expression: in `snap( N − snap( … ) )` the **leftmost** `snap` is the **last**
-one applied, and a bracket drawn under it reads backwards. Because reflection
-turns "just above an integer" into "just below" one, applying the same one-sided
-rule on both sides of the reflection makes the `j` axis **two-sided**:
+expression: in `snap( reflect( snap( … ) ) )` the **leftmost** `snap` is the
+**last** one applied, and a bracket drawn under it reads backwards. Because the
+reflection turns "just above an integer" into "just below" one, applying the same
+one-sided rule on both sides of it makes the `j` axis **two-sided**:
 
-- **`j` axis: two-sided.** A `j` position within `1e-6` of an integer *on either
-  side* is read as exactly that integer, so the row read is a pure copy of that
-  source row.
+- **`j` axis: two-sided.** A `j` position within `1e-6` **of a span** of an
+  integer *on either side* is read as exactly that integer, so the row read is a
+  pure copy of that source row.
 - **`k` axis: one-sided, from above only.** A `k` position `p + δ` with
-  `δ < 1e-6` is read as exactly `p`; a `k` position `p − δ` is **not** — it stays
-  a bilinear blend of columns `p − 1` and `p` weighted `δ : 1 − δ`, differing
-  from column `p` by `δ` times the column spacing.
+  `δ < 1e-6` of a span is read as exactly `p`; a `k` position `p − δ` is **not** —
+  it stays a bilinear blend of columns `p − 1` and `p` weighted `δ : 1 − δ`,
+  differing from column `p` by `δ` times the column spacing.
 
-**State this in positions, never in remainders.** The sentence "a remainder just
-above `0` is snapped and one just below `1` is not" is true of the reference's
-`j`-axis intermediate pair and **false** of the position that pair denotes,
-because the reflection inverts the two ends: the `j` position the inner snap
-attracts is the **upper** endpoint of its span, not the lower one. Swapping frames
-mid-sentence silently reverses the bias, which is exactly what an earlier form of
-this paragraph did.
+**Measure the tolerance in remainders; describe the *sidedness* in positions.**
+The two frames answer different questions and mixing them is the classic error
+here. The tolerance's unit is the remainder, one unit of which is one source
+span — that is where the reference compares, and stating it any other way makes
+it index-dependent (Consequence 1 below). The *sidedness*, though, is a claim about which end of the **position**
+axis is attracted, and there the pre-reflection remainder frame lies: "a
+remainder just above `0` is snapped and one just below `1` is not" is true of
+the `j` axis's **inner** application taken alone and **false** of the `j`
+position that pair denotes, because the reflection inverts the two ends — the
+`j` position the inner snap attracts is the **upper** endpoint of its span, not
+the lower one. Quoting the inner application's sidedness as the axis's is what
+silently reverses the bias, and it is exactly what an earlier form of this
+paragraph did. The composite `j` rule is two-sided, so on `j` the trap costs
+nothing once both applications are in view; on `k`, where there is only one
+application, the frames agree and the rule is one-sided in both.
+
+<a id="epsilon-metric"></a>
+
+> **The tolerance's *metric* and its *representation*, and why "within a few ULP of
+> a whole source sample" is a different rule — not a spelling of this one.** This
+> blockquote exists because the two are easy to confuse: they clean up the same
+> residue, they sit at the same point in the pipeline, and on a fixture set of short
+> chains and small counts they agree. They are still different rules, and [the
+> `f32`-coincidence note](#f32-coincidence) below — which licenses a snap as a
+> remedy — is *not* licensing a free choice of window here. The window is specified;
+> only its *justification* is open.
+>
+> **If you read one thing here, read this.** The tolerance is on the
+> **remainder**, so `locate` must hand its caller a `(span index, remainder)` pair and
+> the caller must keep it as one, all the way through the snap and into [the
+> kernel](#two-axis-kernel). An implementation that reduces the position to a single
+> `f32` has not chosen a different *spelling* of the rule; it has silently acquired
+> a **different rule**, with an index-dependent window that is up to `43%` too wide
+> at index `8`, `5%` too narrow at `16`, and `281%` too wide at `64` — and that
+> additionally snaps positions no epsilon test ever looked at. Consequence 1(b)
+> below tables it. Everything else in this blockquote is downstream of that one
+> choice.
+>
+> **`1e-6` is measured on the *remainder* — the second component of the pair
+> [`locate`](#source-position-locate) returns.** One unit is one source span. The
+> tolerance is *absolute* in that unit: it does not scale with the position's
+> magnitude, with the span index, with `N`, with `segments`, with the profile
+> exponent, or with the chain's length. It is not a world-space distance, it is not
+> a relative tolerance, and — this is the part that is easy to lose — it is **not**
+> a tolerance on a position value. The remainder is a full-precision `f32` in
+> `[0, 1]` whichever span it came from, so its resolution near `0` and near `1` is
+> the same at index `1` and at index `127`. **The reference's window therefore has
+> no binade structure of its own: it is a full-resolution `1e-6`-of-a-span at every
+> index, with no collapse and no crossover.**
+>
+> **Consequence 1(a) — a fixed-ULP-of-*position* window is a genuinely different
+> rule, and the two cross over at source position `4`.** The competitor phrases its
+> tolerance on the position value, which does have binade structure: a binary float
+> in `[2^e, 2^{e+1})` has spacing `u = 2^{e−23}`, so a `w`-ULP window is `w · 2^{e−23}`
+> **spans** wide and doubles at every binade boundary. Read across, the reference's
+> row is flat and the competitor's is a staircase:
+>
+> ```text
+>   source position  [0.25,0.5) [0.5,1)  [1,2)   [2,4)   [4,8)  [8,16) [16,32) [32,64)
+>   one ULP, in spans   2.98e-8  5.96e-8 1.19e-7 2.38e-7 4.77e-7 9.54e-7 1.91e-6 3.81e-6
+>
+>   reference,  spans    1.0e-6   1.0e-6  1.0e-6  1.0e-6  1.0e-6  1.0e-6  1.0e-6  1.0e-6
+>   reference,  ULP        33.6     16.8    8.39    4.19    2.10    1.05    0.524   0.262
+>
+>   4-ULP rule, ULP           4        4       4       4       4       4       4       4
+>   4-ULP rule, spans   1.19e-7  2.38e-7 4.77e-7 9.54e-7 1.91e-6 3.81e-6 7.63e-6 1.53e-5
+> ```
+>
+> Every row is a **window width**, and both rules are quoted in **both** units,
+> because that is the only way the comparison reads honestly: the reference is
+> constant in the *spans* rows, the competitor is constant in the *ULP* rows, and
+> neither is constant in the other's. (There is no `0⁺` column, and there should not
+> be: `[0.5, 1)` is where `locate` routinely lands on a near-collapsed leading span,
+> and reading the competitor's `4` there against the reference's `16.8` is the whole
+> of the "below `4`" bullet. A column labelled `0⁺` invites quoting one rule's width
+> in spans against the other's in ULP.) The crossover is exact rather than
+> approximate — the reference's ULP row steps `4.19 → 2.10` across the binade
+> boundary at position `4`, crossing the competitor's flat `4` precisely there, so
+> the two disagree in **opposite directions** on either side:
+>
+> - **Below `4`** the constant-ULP window is the *narrower* rule and declines snaps
+>   the reference performs. The extreme is the neighbourhood of `0`: the reference
+>   floors **every** position under `1e-6` of a span onto `0`, while a `w`-ULP
+>   window, being *relative*, shrinks in step with the position it is measured at
+>   and cannot reach any of them. At a position of `5·10⁻⁷` one ULP is about
+>   `6·10⁻¹⁴` — an ordinary normal float, not a subnormal; the reason the
+>   competitor cannot reach is that it scales, not that the arithmetic runs out.
+>   (Only `ulp(0)` itself is subnormal, and that is a boundary case, not the
+>   mechanism.) `locate(q, g)` lands just above `0` whenever the target's leading
+>   chords are tiny against the source's, which is not exotic — it is the ordinary
+>   shape of a near-collapsed target chain read against a well-conditioned source.
+> - **Above `4`** the constant-ULP window is the *wider* rule and snaps positions
+>   the reference leaves alone, by a factor that doubles at every binade: `1.9×` on
+>   `[4, 8)`, `3.8×` on `[8, 16)`, `7.6×` on `[16, 32)`, `15×` on `[32, 64)`. On a
+>   net at `N = 32` that is everything from source position `4` outward — seven
+>   eighths of the axis — so the competitor is not a hardened version of this rule
+>   on a large net, it is a progressively looser one. **What the reference does on
+>   that stretch is exactly what it does everywhere: fire on a remainder under
+>   `1e-6`.** There is no stretch of the axis on which it goes inert, and an
+>   implementation whose window changes character at position `16` has acquired a
+>   rule the reference does not have.
+>
+> <a id="epsilon-pair-representation"></a>
+>
+> **Consequence 1(b) — index-dependence enters *only* if the pair is collapsed into
+> a single position float, and then it wobbles rather than decays. This is the
+> representation claim to code from.** Suppose an implementation computes
+> `pos = index as f32 + remainder` and tests `frac(pos) < 1e-6`. Two effects compose,
+> and neither is in the specification:
+>
+> 1. The sum's rounding already quantises the remainder to multiples of `u`, the
+>    position's ULP — a snap of its own, with half-width `u/2`, applied before the
+>    tolerance is ever consulted.
+> 2. The surviving values of `frac(pos)` are multiples of `u`, so the `1e-6` test
+>    admits the multiples `0 … ⌊10⁻⁶ / u⌋` — `⌊10⁻⁶ / u⌋ + 1` values, counting zero — and no
+>    others. Count the admitted *values*, not the largest admitted multiple: the
+>    difference is the whole of the `[16, 32)` band, where `⌊10⁻⁶ / u⌋ = 0` and yet
+>    zero itself is still admitted, which is why that band's effective threshold is
+>    `u/2` rather than nothing at all.
+>
+> The effective threshold on the **true** remainder is therefore
+>
+> ```text
+>    threshold(remainder)  =  ( ⌊ 10⁻⁶ / u ⌋ + ½ ) · u ,   u = 2^{e−23} on binade [2^e, 2^{e+1})
+> ```
+>
+> which is `10⁻⁶` only by coincidence, and is off by:
+>
+> ```text
+>   span index        0       1      2–3     4–7    8–15   16–31   32–63  64–127
+>   u (spans)         —    1.19e-7 2.38e-7 4.77e-7 9.54e-7 1.91e-6 3.81e-6 7.63e-6
+>   effective thr  1.00e-6 1.01e-6 1.07e-6 1.19e-6 1.43e-6 9.54e-7 1.91e-6 3.81e-6
+>   vs the spec       ±0     +1%     +7%     +19%    +43%     −5%    +91%   +281%
+> ```
+>
+> Three things to take from that row. It has **no fixed sign** — the collapsed
+> spelling is too permissive on `[1, 16)`, too strict on `[16, 32)`, then
+> increasingly too permissive without bound. It is **not** a decay to inertness:
+> above index `32` the collapsed spelling snaps *more* than the reference, not less,
+> because step 1's rounding has already absorbed remainders the reference leaves
+> alone. And step 1 has a second consequence a window comparison misses entirely:
+> the collapsed spelling **manufactures exact hits**. A remainder of `1.5·10⁻⁶` at
+> index `32` rounds away in the sum, so the collapsed implementation reads an exact
+> integer position and emits a pure copy, where the reference declines the snap and
+> emits a bilinear blend with that weight on the next column. **The divergence is
+> created by the sum, before either tolerance is consulted, and neither comparison
+> changes anything**: the reference's declines (`1.5·10⁻⁶ ≮ 10⁻⁶`), and the
+> collapsed one's is taken *vacuously* — the sum has already produced an exact
+> integer, so its fraction is `0 < 10⁻⁶` and the branch fires, but snapping an
+> integer to itself is the identity. Do not read this case as "neither epsilon test
+> fired"; read it as "the epsilon tests were irrelevant to it".
+>
+> **This case has been caught in the act — it is reachable at an ordinary count on
+> an ordinary cell, not only in principle.** At `segments = 40` the mid entry is the
+> pair `(32, 1.62·10⁻⁶)` on a net at `N = 64`, where `u = ulp(32) = 3.81·10⁻⁶`. The
+> residue is under `u/2`, so the sum rounds it away: the collapsed spelling reads
+> the exact integer `32` and emits a pure copy, while the reference declines the
+> snap (`1.62·10⁻⁶ ≮ 10⁻⁶`) and emits a blend carrying weight `1.62·10⁻⁶` on column
+> `33`. [The station table](#epsilon-at-the-mid) below records the measurement; it
+> is the only place in this subsection where a predicted collapsed-spelling artefact
+> **in the emitted value** has been *observed* rather than derived. (The same sum also loses the **index**:
+> `(m − 1, 1)` and `(m, 0)` collapse to one float, so a collapsed reading cannot
+> recover which spelling `locate` returned. That is a second, independent way the
+> collapse destroys the quantity under test, and it is what made four other stations
+> in that table undecodable.)
+>
+> **The corrective is a representation, not a tolerance.** `locate` returns the
+> pair; the snap tests the pair's remainder; [the kernel](#two-axis-kernel) consumes
+> the pair. An implementation that does all three has no binade structure anywhere
+> in this path and agrees with the reference at every index, on both axes, at every
+> `N`. An implementation that collapses to one position float has bought an
+> index-dependent window it never specified, and the error is largest exactly where
+> the nets are densest — which is to say, exactly where this subsection's fixtures
+> live.
+>
+> **Consequence 2 — the sidedness is part of the rule, and only the `j` axis may be
+> made symmetric.** As executable requirements, stated on the remainder of the pair
+> each axis's `locate` returns:
+>
+> ```text
+>    j axis   snap when   min( remainder_prev , 1 − remainder_prev )  <  1e-6   (two-sided)
+>    k axis   snap when        remainder_k                            <  1e-6   (from above only)
+> ```
+>
+> — equivalently, in the position frame and in exact arithmetic,
+> `|pos_prev − round(pos_prev)| < 1e-6` on `j` and `pos_k − ⌊pos_k⌋ < 1e-6` on `k`.
+>
+> The `j` line is a **derived** simplification, and under the pair representation it
+> is not merely exact — it is literally the same pair of comparisons on the same two
+> stored floats. Proof, on the previous chain's own pair `(a, remainder_prev)`:
+>
+> - The inner application fires when `remainder_prev < 1e-6`, setting the
+>   remainder to `0`: the position drops to `a`, and the reflection carries it to
+>   `N − a`.
+> - When it does not fire, the reflection produces `(N − a − 1, 1 − remainder_prev)`,
+>   and the outer application fires when that **reflected remainder**
+>   `1 − remainder_prev` is under `1e-6`, setting it to `0`: the position becomes
+>   `N − a − 1`, which is the reflection of `a + 1` — i.e. of `remainder_prev`
+>   *raised* to the next integer.
+>
+> So the composite fires exactly when `min(remainder_prev, 1 − remainder_prev)`
+> is under `1e-6`, and moves the pre-reflection position to the nearer integer.
+> The reference's outer test is on the **reflected** remainder while the derived
+> form tests the pre-reflection one; those are the same predicate because
+> `1 − remainder_prev` is the quantity both name — which holds **under the
+> remainder representation** and is where the equivalence gets its exactness.
+> (`1 − remainder_prev` is computed without error on the arm that matters: that
+> arm has `remainder_prev > 1 − 10⁻⁶ > ½`, so the subtraction is exact.)
+>
+> Two precisions worth keeping, both of which an earlier form of this paragraph got
+> slightly wrong:
+>
+> - **The two windows meet at the integer; they are not disjoint.** `[m, m + 1e-6)`
+>   and `(m − 1e-6, m]` share the point `m`. That is not a measure-zero curiosity to
+>   be waved past: `pos_prev = N/2` is the reflection's own fixed point, it is
+>   integral on **every** net (`N` is a power of two), and it is precisely the
+>   configuration a mirror-symmetric cell reaches on every chain of the ring — the
+>   [`f32`-coincidence](#f32-coincidence) case. At `m` the position is already
+>   integral, so **both** applications are the identity there and the composite is
+>   well-defined and equal to the symmetric test. Say "meet only at the integer,
+>   where both are the identity", never "disjoint".
+> - **The "`N − x` is exact" remark covers only the snapped arm.** Once the inner
+>   application has produced an integral position, subtracting it from `N` is exact
+>   — that much is true, and in the pair spelling the subtraction is on integers
+>   anyway. On the *pass-through* arm nothing needs to be claimed, because both
+>   spellings evaluate the identical expression on the identical inputs; the remark
+>   buys nothing there and should not be quoted as though it did.
+>
+> **The same substitution on the `k` axis is a widening, not a simplification.** The
+> `k` axis has no reflection, so it has no second application, so nothing supplies
+> the from-below arm. A `k` position sitting a hair *below* an integer stays a
+> bilinear blend of the two flanking source columns, and that blend is what the
+> reference emits. Snapping it is a divergence — a quiet one, but a divergence — and
+> it is the single most likely way to implement this subsection's `1e-6` rule wrong
+> while believing you have implemented it.
+>
+> <a id="epsilon-at-the-mid"></a>
+>
+> **What all of this says at the dense mid `N/2` — the coordinate the
+> [even-`segments` mid index](#even-mid-index) rule is about.** Two facts collide
+> here and it is worth doing the arithmetic once rather than reasoning about it.
+> First, `N = next power of two ≥ max(4, segments)`, so `N/2` is itself a power of
+> two `≥ 2` and therefore **always a binade boundary**. That is invisible to the
+> reference — its window is a flat `1e-6` of a span on both sides of every integer
+> — but it means anything phrased in **ULP of the position** is discontinuous
+> exactly there, and "a one-ULP miss at the mid" names *two different
+> perturbations* depending on the side. Second, the `j` axis is two-sided and the
+> `k` axis is not. Taking `N = 32` (mid `16`) as the worked case:
+>
+> ```text
+>                                miss, in spans     under 1e-6?   snapped on k?  on j?
+>    16 + one ULP (above, 2⁻¹⁹)      1.907e-6            no            no          no
+>    16 − one ULP (below, 2⁻²⁰)      9.537e-7            yes           no*         YES
+>
+>       * the k axis has no from-below arm at all — see the paragraph above
+> ```
+>
+> So, **still measuring the miss in ULP of the position** (the next paragraph
+> replaces that unit; this one just gets it right): the mid is dead on `k` from
+> `N ≥ 32` up, dead on `j`-from-above from `N ≥ 32` up, and dead on `j`-from-below
+> only from `N ≥ 64` up. At `N = 16` **both** misses land inside the window (one
+> ULP above is `9.54e-7`, one below `4.77e-7`) — but *inside the window* is not
+> *acted on*, and `k` has no from-below arm to act with (the table's footnote,
+> three lines up). So what is live at `N = 16` is `j` on both sides and `k` from
+> above only: **three live quadrants of the four, never four.** There is no `N`
+> at which the fourth — `k` from below — is live, because it does not exist.
+> An earlier form of this paragraph said the reference "snaps a one-ULP miss at
+> `N = 16` and does not at `N ≥ 32`"; that is **false on `j` at `N = 32`**, and
+> the ingredient that
+> falsifies it — `j`'s two-sidedness — is stated a few lines above it. A claim of
+> the form "the rule turns over at `N = 32`, so an implementation whose window does
+> not turn over there is diverging" is therefore not available, and was retired
+> with it.
+>
+> **But "one ULP of the position" is the wrong unit for this perturbation, and
+> using it is what made that error easy.** The miss does not originate in a
+> position; it originates in the target fraction `f_h`, which a mirror-symmetric
+> cell computes as `1/2` in real arithmetic and delivers a few ULP of `0.5` away
+> from it. `locate` converts that into a remainder by dividing by the span width,
+> which near the mid is `≈ 1/N`. So a miss of `m` ULP of `0.5` — `m · 2⁻²⁴` in
+> fraction units — arrives as a remainder of about `m · N · 2⁻²⁴`, and the snap
+> fires iff
+>
+> ```text
+>    m · N  <  2²⁴ · 10⁻⁶  ≈  16.78
+> ```
+>
+> — representation-independent, one inequality, no binades. It says: at `N = 8` a
+> miss of up to **two** fraction-ULP snaps, at `N = 16` only a **one**-ULP miss,
+> and at `N ≥ 32` **none**. (This is a statement about a miss of a given size, not
+> a claim that any particular fixture produces one; [the station
+> table](#epsilon-at-the-mid) below measures which counts actually carry a residue,
+> and at four of eight the answer is none at all.) It also explains the asymmetry above without appeal to
+> binades: a one-*position*-ULP miss from below at `N = 32` is `9.54e-7` of a span,
+> i.e. `m = ½` — *half* the fraction-space perturbation of the from-above one. The
+> two are not the same experiment, which is exactly why quoting "one ULP" without
+> naming the unit produces contradictory answers.
+>
+> **What getting it wrong costs, and why a test suite will report nothing.** Both
+> disagreements — the metric and the `k`-axis arm — move a **source-axis position**
+> by at most the wider of the two windows, and the source-position-to-**emitted**-position
+> map is piecewise linear with Lipschitz constant the source polyline's **largest**
+> chord `s_max`. Writing `ρ = s_max·N/L ≥ 1` as in [the `f32`-coincidence
+> note](#f32-coincidence), and writing `w` for the competitor's window width in ULP
+> (that note spells the same width `k`; here `k` is already the chain axis, so the
+> two blockquotes' letters differ deliberately), a `w`-ULP window at a source-axis
+> position near `N/2` differs from the reference's **emitted** point by at most
+>
+> ```text
+>    | Δ emitted position |  ≤  w · ulp(N/2) · s_max  =  w · ρ · L · 2⁻²⁴
+> ```
+>
+> — the *same* bound that note prices, which is why the divergence is bounded rather
+> than catastrophic and why it is worth stating as a divergence rather than a defect.
+>
+> **Turned around, the bound says what a witnessing fixture has to supply, and it is
+> a demand on one chord.** Cancel the `ρ`/`L` bookkeeping and the requirement is
+> bare: against a `10⁻⁵` **emitted**-position quantum at `w = 4` on a net at
+> `N = 32`, a whole quantum needs
+>
+> ```text
+>    s_max  ≳  10⁻⁵ / ( w · N · 2⁻²⁴ )  ≈  1.3
+> ```
+>
+> — a **single source-polyline chord one and a third world units long**, next to an
+> index that has landed inside the disputed window. Neither factor is cheap. On a
+> well-conditioned chain `s_max ≈ L/N` with `ρ ∈ 1 … 1.35`, so this asks for a
+> profile chain tens of units long, which the [`f32`-coincidence
+> note](#f32-coincidence) already observes is noise-dominated: at that scale the
+> emitted coordinates' own ULP spacing is itself near a quantum. Concentrating the
+> length into one chord instead — driving `ρ` toward `N`, which is arithmetically the
+> other way to satisfy the bound — is not obviously available either, because the
+> chains that *do* concentrate their length are the collapsing ones of
+> [§8.9.5.4](#degenerate-arc-chord), whose arc length is small for the same reason:
+> a chain does not get to be both nearly-collapsed and one and a third units long.
+> **No chain family in this operator is known to supply both halves at once**, so
+> treat the metric-and-sidedness difference as a specification divergence with **no
+> known witness** — real, bounded, and not something a fixture search is likely to
+> surface. That is a reason to implement the rule as specified rather than to
+> negotiate with it from test results; it is not a reason to call the two rules the
+> same.
+>
+> The corollary is a standing methodological caution, and it is the same *shape* of
+> caution [§8.9.5.4](#degenerate-arc-chord) carries for the saturation predicate —
+> though a different cause, so do not fold them together: there, a sweep was blind
+> because it held the parameter that moves the mantissa fixed; here, a sweep is
+> blind because the effect it is hunting is bounded below the comparison's
+> resolution by the fixture's scale, whatever the mantissa does. **A sweep that varies `offset` over
+> a fraction of a unit on well-conditioned chains cannot witness this difference, so
+> its silence is not evidence of agreement**: at `ρ ≈ 1` and `L ≤ 1` the bound above
+> is `≤ 4 · 2⁻²⁴ ≈ 2.4·10⁻⁷`, a factor of about `42` — one and a half orders — below
+> the `10⁻⁵` quantum, **at every station, whatever the mantissa does**. (`42` is not
+> a comfortable margin the way "two orders" sounds; it is the reason the tipping
+> argument at the end of this blockquote is worth stating at all.) The parameter
+> that has to move is not the one that moves the mantissa; it is `s_max`.
+>
+> **Where the disputed window *is* entered systematically — and why that still does
+> not produce a witness.** A random target fraction lands within `~10⁻⁶` of a span
+> of a whole source sample about once in a million, so a sweep will not find one by
+> chance. But the [`f32`-coincidence](#f32-coincidence) case walks straight in: on a
+> mirror-symmetric cell the mid entry is *mathematically* `N/2` and comes out a
+> ULP or two beside it, which is inside a `4`-ULP window at every `N` and inside
+> the reference's window only when [the mid arithmetic
+> above](#epsilon-at-the-mid) says so — `m · N < 16.78` for a miss of `m` ULP of
+> the fraction, i.e. **for `m ≥ 1`**, never at `N ≥ 32`.
+>
+> The `m ≥ 1` qualifier carries the whole fixture recipe, so do not drop it. A mid
+> miss reached *from below* is `m = ½` (the derivation two paragraphs up), and at
+> `N = 32` that is `16 < 16.78`: the reference **does** fire there — on `j`, which
+> is the axis that has the from-below arm — and where it fires it *agrees* with a
+> `4`-ULP window rather than disagreeing with it. Spelling out the three regimes:
+>
+> ```text
+>    N = 16    m = 1 and m = ½ both fire -> the METRIC difference is inert:
+>              AGREE on j (both signs) and on k from above
+>    N = 32    m = 1 (from above)  -> reference declines: DISAGREE on j and on k
+>              m = ½ (from below)  -> reference fires on j: AGREE on j;
+>                                     k has no from-below arm, so DISAGREE on k
+>    N ≥ 64    m·N ≥ 32 either way -> reference declines: DISAGREE on both axes,
+>                                     both signs
+>
+>    at every N, the k axis's missing from-below arm is a SIDEDNESS difference
+>    that the metric regimes above do not touch
+> ```
+>
+> So the honest form of the recipe is: at `N = 32` — `segments` in `17 … 32` — a
+> mirror-symmetric cell puts the mid index in the disputed band on `k` at either
+> sign, and on `j` only for a from-above miss; from `N ≥ 64` — `segments ≥ 33` —
+> it does so unconditionally, on both axes and on every chain of the ring. Below
+> `N = 32`, `j` and `k` can still disagree with **each other**, because `j`
+> carries the from-below arm and `k` does not. **`N ≥ 64` with a mirror-symmetric
+> cell is the configuration to reach for**; `N = 32` will do if you also control
+> the sign of the mid miss, which is the harder half of the setup.
+>
+> **One precondition that recipe assumes and does not get for free: that there is a
+> miss at all.** Everything above prices a perturbation of `m` fraction-ULP; a
+> mirror-symmetric cell does not guarantee `m > 0`. [The station
+> table](#epsilon-at-the-mid) below measures four counts of eight — `6`, `10`, `16`,
+> `24` — at which the mid entry lands bit-exactly on a source sample and carries no
+> residue whatever, so there is nothing there to be inside or outside anybody's
+> window, and both rules agree vacuously. That includes `24`, i.e. **one of the two
+> measured counts at `N = 32`**, so "control the sign of the mid miss" at `N = 32`
+> presupposes a miss that half the measured counts do not supply. The `N ≥ 64` arm
+> is the sturdier one on the evidence — both measured counts there, `34` and `40`,
+> do carry a residue — but the first step of the recipe at any `N` is to *read the
+> remainder* and confirm it is non-zero, not to assume the cell's symmetry produced
+> one.
+>
+> **What to measure, and in what unit.** The question worth settling first is not
+> "which side is the miss on" but **"what is the remainder"** — the actual `f32`
+> the reference compares against `1e-6`. Sidedness alone does not decide anything
+> under the remainder model, because the `1e-6` window is symmetric in remainder
+> units on `j` and the `k` axis's one-sidedness is a property of the rule rather
+> than of the fixture. Read the remainder straight off the pair `locate` returns and
+> compare it to `1e-6`; that is the whole measurement.
+>
+> **Configuration.** The mirror-symmetric `skewed_cap_ring(0.5, 0.7)` cell built in
+> `loopmesh`'s own test module, all three chains of the ring, swept over
+> `segments ∈ {6, 10, 12, 16, 20, 24, 34, 40}`, with the mid entry's pair read
+> straight off [`locate`](#source-position-locate)'s second return value. The
+> in-crate pins standing over this same cell are
+> `adj_symmetric_mid_source_position_snaps_where_the_remainder_is_under_the_window`,
+> `source_position_snap_window_does_not_depend_on_the_span_index` and
+> `source_position_snap_is_one_sided_on_the_chain_axis_and_two_sided_on_the_ring_axis`
+> — they assert the predicate and its unit, not the station figures below.
+>
+> **The stations, measured in the pair frame — and the three outcomes a position
+> frame merges into two.** An earlier pass read the mid entry's miss as ULP of the
+> *combined* position `index + remainder` over that same sweep and got
+> `+0, +0, +1, +0, +1, +0, +1, +0`, from above at every count. Reading the pair
+> itself instead — the measurement asked for above — says something the collapsed
+> reading could not:
+>
+> ```text
+>   segments            6        10        12        16        20        24        34        40
+>   N                   8        16        16        16        32        32        64        64
+>   index               3         7         8         7        16        15        32        32
+>   remainder         1.0       1.0   8.15e-7       1.0   1.62e-6       1.0   4.85e-6   1.62e-6
+>
+>   k snap fires?      no        no       YES        no        no        no        no        no
+>   outcome         exact     exact   SNAPPED     exact  declined     exact  declined  declined
+>   collapsed          +0        +0        +1        +0        +1        +0        +1        +0
+> ```
+>
+> The collapsed row is the earlier fingerprint, reproduced exactly, so this is the
+> same configuration re-read in the right unit rather than a second experiment; all
+> three chains of the ring agree at every count. Decoded:
+>
+> - **Snapped — `12` alone.** The entry is `(N/2, 8.15e-7)`: a genuine residue,
+>   under `1e-6`, so the `k` snap fires and removes it. This is the station that
+>   keeps [the cube-corner regression](#f32-coincidence) closed, and the only one of
+>   the eight at which the tolerance is load-bearing.
+> - **Declined — `20`, `34`, `40`.** The entry is `(N/2, r)` for `r` of `1.62e-6`,
+>   `4.85e-6`, `1.62e-6`: a genuine residue, over `1e-6`, so the snap declines and
+>   [the kernel](#two-axis-kernel) emits a bilinear blend carrying that weight on
+>   column `N/2 + 1`.
+> - **Integral with no residue — the epsilon is evaluated but inert — `6`, `10`,
+>   `16`, `24`.**
+>   The entry is *exactly* `N/2`, but spelled `(N/2 − 1, 1.0)`: the
+>   **upper-endpoint spelling** of [`locate`](#locate-representation), reached
+>   because the mid query lands bit-exactly on a source sample, so the division
+>   comes out `1.0` and the span index stays one below. There is no residue for a
+>   tolerance to remove. The `k` test is evaluated and declines (`1.0 ≮ 1e-6`), and
+>   the decline costs nothing, because a remainder of exactly `1` already weights
+>   the blend entirely onto column `hi = N/2` — the kernel emits the pure copy
+>   without the epsilon's help. This is the same mechanism the [rim
+>   trace](#rim-j-coordinate) works through at the query `1`, arriving at the same
+>   pair for the same reason.
+>
+> **"Snapped" and "already exact, epsilon inert" are different states,
+> and the position frame cannot tell them apart** — which is exactly how the earlier
+> decoding went wrong. The collapse is not injective on pairs: `(m − 1, 1)` and
+> `(m, 0)` are the same position float, so a reading of `+0` cannot say which
+> spelling `locate` returned, and inferring "a small remainder at index `N/2`" from
+> it silently assumes the lower-endpoint one. At four of the eight stations that
+> assumption is false. The **emitted** value is the same either way — a snap at
+> `(N/2, 0⁺)` and a pass-through at `(N/2 − 1, 1)` both emit a pure copy of column
+> `N/2` — which is why the error was invisible in any output comparison, and why it
+> is a claim about the rule rather than about any fixture's vertices.
+>
+> One of the four exact hits is explained: at `segments = 16` the source and target
+> tables are the *same* table (`N = segments`, a power of two — the second bullet of
+> ["the even-`segments` mid index"](#even-mid-index)), so every index reads exactly,
+> `h` included. `6`, `10` and `24` are not explained by anything in this subsection
+> and the guide claims no mechanism for them. Take only this: a mirror-symmetric
+> cell delivers the exact hit at some counts and a sub-ULP residue at others, which
+> of the two is a property of the chain's arithmetic rather than of `N`, and it must
+> be **read**, not predicted.
+>
+> **These figures are a measurement, still recorded as a diagnostic rather than
+> asserted** — the same status as the sweeps listed under ["what is pinned, and what
+> is not"](#even-mid-index) below, and for the same reason: they are a fingerprint
+> to recognise, not a specification to assert against. What the guide *does* assert
+> is the predicate and its unit: **`remainder < 1e-6` on the `k`-axis pair and
+> `min(remainder, 1 − remainder) < 1e-6` on the `j`-axis one**, read off
+> [`locate`](#source-position-locate)'s second return value directly and never
+> recovered from a position.
+>
+> **What the collapsed decoding predicted, and how it fared.** It called five of the
+> eight decided by the reading alone — `6, 10, 16, 24` snapping and `34` declining —
+> and three, `12`, `20`, `40`, genuinely undetermined. The undetermined three were
+> called correctly, `34`'s decline was called correctly, and `40` was flagged as the
+> case to watch. The five-decided half was **wrong, in one specific way**:
+> `6, 10, 16, 24` do not snap, because they carry nothing to snap, and the argument
+> that they did — "their remainder is bounded below `1e-6` by the reading itself" —
+> assumed an index the reading never contained. What survives is everything phrased
+> on the residue itself: where a residue exists its magnitude is `0.42 … 1.3` ULP of
+> `0.5` in fraction units (`m · N` of `13.7`, `27.2`, `81.4`, `27.2` at
+> `12, 20, 34, 40`), so "a ULP or two beside `N/2`" is right about the *size* of a
+> miss wherever there is one, and `m · N < 16.78` separates `12` from the other
+> three exactly as derived. What does not survive is any inference from a collapsed
+> reading to a remainder — the whole class, not just the four instances of it.
+>
+> **And a settled remainder still does not give you a witness.** Even where the two
+> rules provably disagree, the index moves by at most a ULP or two of `N/2`, so the
+> emitted position moves by `≈ 1.9·10⁻⁶ · s_max`, and the `s_max ≳ 5` that a whole
+> quantum would need is the same wall as before. A comparison that quantises by
+> **rounding** is not strictly blind to a sub-quantum difference — a vertex sitting
+> within `Δ` of a bucket edge tips, at a rate of about `Δ` per quantum — so a wide
+> enough sweep of such cells is the *only* plausible way to see anything, and it
+> would see a scattering of one-quantum vertices rather than a clean signal.
+> Settling the rule by direct read-back of the remainder is cheaper than settling it by
+> A/B, and it is the only route that answers the question rather than bounding it.
 
 <a id="two-axis-kernel"></a>
 
@@ -19357,54 +19969,79 @@ subset**: its two indices are source positions, and either or both of them
 over-run `h = N/2` routinely once a source table misbehaves. §8.5.2's [read
 domain](#read-domain) is where the meaning of an over-running index is fixed, and
 its [both-axes case](#both-axes-overrun) is the one this kernel makes reachable —
-do not carry a guard here that rejects it. Split each position into its integer and
-fractional parts,
-take the next lattice line only where the fraction is non-zero, and blend:
+do not carry a guard here that rejects it. Split each position into its index and
+remainder —
+**which, if you carried the `(span index, remainder)` pair out of
+[`locate`](#source-position-locate) as [the metric note](#epsilon-metric) requires,
+is not a computation at all: the pair *is* the split, and the `_lo`/`_remainder`
+names below are names for its two components** —
+take the next lattice line only where the remainder is non-zero, and blend:
 
 ```text
-   ring_lo   = ⌊pos_j⌋ ,   ring_frac  = pos_j − ring_lo
-   chain_lo  = ⌊pos_k⌋ ,   chain_frac = pos_k − chain_lo
+   ring_lo   = ⌊pos_j⌋ ,   ring_remainder  = pos_j − ring_lo
+   chain_lo  = ⌊pos_k⌋ ,   chain_remainder = pos_k − chain_lo
 
-   ring_hi   = ring_lo  + (ring_frac  > 0)          // 1 if non-zero, else 0
-   chain_hi  = chain_lo + (chain_frac > 0)
+   ring_hi   = ring_lo  + (ring_remainder  > 0)      // 1 if non-zero, else 0
+   chain_hi  = chain_lo + (chain_remainder > 0)
 
-   emit =  (1 − chain_frac)·(1 − ring_frac) · S(i, ring_lo, chain_lo)
-         +      chain_frac ·(1 − ring_frac) · S(i, ring_lo, chain_hi)
-         +      chain_frac ·     ring_frac  · S(i, ring_hi, chain_hi)
-         + (1 − chain_frac)·     ring_frac  · S(i, ring_hi, chain_lo)
+   emit =  (1 − chain_remainder)·(1 − ring_remainder) · S(i, ring_lo, chain_lo)
+         +      chain_remainder ·(1 − ring_remainder) · S(i, ring_lo, chain_hi)
+         +      chain_remainder ·     ring_remainder  · S(i, ring_hi, chain_hi)
+         + (1 − chain_remainder)·     ring_remainder  · S(i, ring_hi, chain_lo)
 ```
 
 Three properties of this form, each of which removes a special case an
 implementation is otherwise tempted to write:
 
-- **No far-edge clamp is needed.** A position of exactly `N` has fractional part
-  `0`, so `hi = lo = N` and the read never steps off the net. The far edge is
-  protected by the arithmetic, not by a guard; a guard written for it can never
-  fire, and its presence is a sign of a transcribed control flow rather than a
-  derived rule.
-- **No zero-fraction branch is needed.** At `ring_frac = 0` the two `ring_hi`
-  terms carry the exact factor `0`, so the sum collapses — the two lattice
+- **No far-edge clamp is needed** — under **either** spelling of a position at
+  `N`, by two different mechanisms, so read both. On the `k` axis a position of
+  exactly `N` never arrives as `(N, 0)` at all: [`locate`](#source-position-locate)
+  spells it `(N − 1, 1)`, so `chain_lo = N − 1`, `chain_remainder = 1`,
+  `chain_hi = N`, and the highest lattice line read is `N` — nothing steps past it
+  because `chain_lo` is capped at `N − 1` by construction. On the `j` axis the
+  `(N, 0)` spelling *is* reachable, via [`reflect`](#locate-epsilon-snap) applied
+  to a zero-remainder pair at index `0`; there `ring_remainder = 0` gives
+  `ring_hi = ring_lo = N` and the read again stops at the net's last line. Either
+  way the far edge is protected by the arithmetic, not by a guard; a guard written
+  for it can never fire, and its presence is a sign of a transcribed control flow
+  rather than a derived rule.
+- **No zero-remainder branch is needed — and no `remainder < 1` invariant is
+  available either.** At `ring_remainder = 0` the two `ring_hi` terms
+  carry the exact factor `0`, so the sum collapses — the two lattice
   neighbours coincide and the discarded products are exactly zero — to a 1-D
   blend along source row `ring_lo`. (*Bit-exactly for this formulation, and
   equal only up to ULPs against one that does not floor.* The collapse here is
   exact because [the `1e-6` snap](#locate-epsilon-snap) floors the **position**,
-  so a sub-epsilon fraction never reaches the kernel. A formulation that keeps
+  so a sub-epsilon remainder never reaches the kernel. A formulation that keeps
   the fractional weight instead — and merely lets the two lattice neighbours
   coincide — evaluates a four-term sum with a tiny non-zero weight for
-  `frac ∈ (0, 1e-6)` where this one evaluates a two-term sum. Algebraically
+  `remainder ∈ (0, 1e-6)` where this one evaluates a two-term sum. Algebraically
   identical, not bit-identical; the discrepancy is bounded by `1e-6` times the
   row spacing and is below any measurable quantum, so it is not a divergence —
   but do not quote "bit-exact" at it, because §8.9.5.4(g).5 makes the
-  *expression* part of the contract elsewhere.) At `chain_frac = 0` it
-  collapses to a 1-D blend down source column
-  `chain_lo`, and when both vanish it is a verbatim copy of `S(i, ring_lo,
-  chain_lo)`. **This 1-D collapse is the consequence used repeatedly below**: it
-  is how the rim row becomes a pure `k`-axis read, and the condition for it is
-  `ring_frac = 0`, never anything about `j` being a boundary index.
+  *expression* part of the contract elsewhere.) At `chain_remainder = 0` it
+  collapses to a 1-D blend down source column `chain_lo`, and when both vanish it
+  is a verbatim copy of `S(i, ring_lo, chain_lo)`. **This 1-D collapse is the
+  consequence used repeatedly below**: it is how the rim row becomes a pure
+  `k`-axis read, and the condition for it is `ring_remainder = 0`, never anything
+  about `j` being a boundary index.
+
+  The mirror-image caution belongs here too, because it catches people the other
+  way round: a remainder of **exactly `1` is routine, not exceptional**. Any query
+  fraction landing exactly on a source sample makes [`locate`](#source-position-locate)'s
+  division come out `1.0` — the [rim trace](#rim-j-coordinate) below does it
+  deliberately, at the query `1` — so a `debug_assert!(remainder < 1.0)`, written
+  in the belief that a "fraction across a span" is half-open, fires on this
+  guide's own `locate`. The kernel needs no such invariant: at
+  `chain_remainder = 1` the two `chain_lo` terms carry the exact factor `0` and
+  the read is column `chain_hi`, the same value the `(chain_lo + 1, 0)` spelling
+  would have produced. The remainder's range is `[0, 1]`, closed at both ends;
+  only the `j` axis narrows it, and only by excluding `1`
+  ([the representation remark](#locate-representation)).
 - **It is a four-term sum in `f32`, and the accumulation order is the only part
   of it that is not fixed by the algebra.** Two of the four terms are exactly zero
-  whenever a fraction vanishes, so order cannot matter there; on a genuine interior
-  read it can, at the last ULP. Treat the value as spec and the order as a
+  whenever a remainder vanishes (or equals `1`), so order cannot matter there; on
+  a genuine interior read it can, at the last ULP. Treat the value as spec and the order as a
   tie-breaker to match only if you are chasing a bit-exact comparison
   (§8.9.5.4(g).5 is where that kind of obligation is stated and why it bites).
 
@@ -19426,15 +20063,23 @@ implementation is otherwise tempted to write:
 > ```
 >
 > — a quantity of the **neighbouring** chain, with nothing of chain `i` in it.
-> Note that it is an **integer** position: `locate` at a plateau query returns an
-> exact index, so `ring_frac = 0` on the rim row identically, with no epsilon
-> involved and no dependence on the [`1e-6` snap](#locate-epsilon-snap).
+> Note that it is an **integer** position, with `ring_remainder = 0` on the rim row
+> identically, no epsilon involved and no dependence on the [`1e-6`
+> snap](#locate-epsilon-snap). Worth tracing once in the [pair
+> representation](#source-position-locate), because it is a clean demonstration
+> that the two integer spellings really are interchangeable: at the query `1` the
+> division comes out `1.0` exactly (numerator and denominator are the same
+> number), so `locate` returns the pair `(p − 1, 1)` for `p = min { m : g_m = 1 }`
+> — the *upper*-endpoint spelling, with a remainder of `1`, not `0`. The inner
+> snap declines it (`1 ≮ 1e-6`), the reflection maps it to `(N − p, 0)`, and the
+> outer snap is the identity on a zero remainder. The rim row's integrality comes
+> out of the reflection's exact index arithmetic, not out of an epsilon.
 >
 > **The collapse condition.** `j*_rim = 0` exactly when `g^{(i−1)}_{N−1} < 1`,
 > i.e. when chain `i−1`'s source polyline still has strictly positive length in
 > its final span. That holds for every well-conditioned chain, which is why the
 > rim normally *is* the pure `k`-axis 1-D read-back of §8.2.2.1.1 step 3 — with
-> `j*_rim = 0` and `ring_frac = 0` the kernel's [1-D collapse](#two-axis-kernel)
+> `j*_rim = 0` and `ring_remainder = 0` the kernel's [1-D collapse](#two-axis-kernel)
 > leaves a blend along source row `0`, and source row `0` **is** the profile
 > polyline `Q_m`. The collapse is a theorem about well-conditioned tables, not a
 > rule of the fill.
@@ -19654,13 +20299,20 @@ implementation is otherwise tempted to write:
 >   `adj_cap_vertex_mode_cell_is_symmetric_by_ring_construction_until_the_slide_clamp`
 >   in `bmesh-compat-tests/tests/bevel_adj_boundary_resample.rs`.
 >
+> <a id="f32-coincidence"></a>
+>
 > **Coinciding *mathematically* is not coinciding in `f32`, and the innermost seam
 > entry is where that bites.** Every coincidence above is an identity in real
 > arithmetic — on a mirror-symmetric cell the table's `h` entry *is* `N/2` — so
 > dropping a mid-pin looks like a guaranteed no-op on the whole symmetric half of any
 > fixture set. It is not. The entry is produced by accumulating chord lengths and
-> dividing, which lands it within an ulp or two of `N/2` rather than on it, and a
+> dividing, which **may** land it within an ulp or two of `N/2` rather than on it, and a
 > bilinear read at `N/2 ± ε` can round into the neighbouring `10⁻⁵` position bucket.
+> ("May", not "does": at some counts the accumulation hits the source sample
+> bit-exactly and the entry really is `N/2`, in the upper-endpoint spelling
+> `(N/2 − 1, 1)`. [The station table](#epsilon-at-the-mid) measures four such counts
+> of eight. That is a reason to read the remainder rather than assume either way —
+> it is not a reason to reinstate the no-op reading, which fails at the other four.)
 > The exposed vertices are the **innermost** seam entries `(i, h − 1, h)` — the `s`
 > neighbours of the welded centre. That they are the exposed ones is an **observation**,
 > not a derivation: this guide does not claim a mechanism for why the innermost row and
@@ -19672,7 +20324,39 @@ implementation is otherwise tempted to write:
 >
 > So treat "the symmetric case comes out bit-identical" as a constraint on *how* the
 > index is computed — match the accumulation, or snap — and not as something the
-> identity hands you. **If you snap, carry the guard with the remedy**, because a
+> identity hands you.
+>
+> **Before choosing a window, read [the epsilon's metric](#epsilon-metric): the
+> reference already snaps here, and the slot is not empty.** The rule stated at
+> [`#locate-epsilon-snap`](#locate-epsilon-snap) occupies exactly this position in
+> the pipeline — it is applied to these same index values — so a snap adopted from
+> the bullets below is not a free addition sitting beside the reference's behaviour;
+> it either *is* that behaviour or it *replaces* it. Two specifics the bullets do
+> not carry and cannot be weakened by them: the reference's window is a constant
+> fraction of a source **span** — measured on the span **remainder**, not on a
+> position value — rather than a constant number of **ULP** (the two cross over
+> exactly at source position `4` and disagree in opposite directions on either side
+> of it, so a ULP window is *narrower* than the reference near `0` and *wider* from
+> `4` up, by `7.6×` at the dense mid of a net with `N = 32` and `15×` at `N = 64`);
+> and the window is **two-sided on the `j` axis only** — a `k`-axis position a hair
+> *below* a whole source sample is not snapped by the reference at any position, and
+> snapping it is a divergence rather than a hardening. The bullets below govern a
+> snap's **key** and price its **width**; `#epsilon-metric` fixes its **unit**, its
+> **representation**, and its **sidedness**.
+>
+> Two claims an earlier form of this paragraph carried are **retired**, because they
+> were properties of a collapsed-float spelling rather than of the reference: that
+> the reference's window is "sub-ULP and therefore inert" at the dense mid of a
+> large net, and that a ULP window is therefore the *stricter* rule there. Neither
+> holds. The reference fires on a remainder under `1e-6` at **every** index, with no
+> inert stretch anywhere on the axis; what varies with the index is a collapsed
+> `index as f32 + rest` spelling's *effective* window, and it varies by wobbling —
+> `+43%` at index `8`, `−5%` at `16`, `+281%` at `64` — not by decaying. See
+> [Consequence 1(b)](#epsilon-pair-representation), which is the reason the mid
+> entry's `f32` behaviour is a **representation** question before it is a **window**
+> question.
+>
+> **If you snap, carry the guard with the remedy**, because a
 > loosely-specified snap *is* the wrong rule of this subsection wearing a different
 > hat:
 >
@@ -20012,14 +20696,19 @@ implementation is otherwise tempted to write:
 > (`adj_source_profile_polyline_chord_spacing_is_near_uniform_across_source_resolutions`).
 > **Everything else here is a diagnostic run, recorded but not asserted:**
 > measurement (2)'s `114 / 60 / …` and its `law` and `(1) here` rows, the four-spoke
-> displaced-vertex counts, the offset-linearity sweep and the profile sweep, and the
+> displaced-vertex counts, the offset-linearity sweep and the profile sweep, the
 > `f32` note's two sweeps — the mid-entry ulp-deviation table over bulge × `segments`
-> and the end-to-end `0.033` / `81.6` quanta figures. The one
+> and the end-to-end `0.033` / `81.6` quanta figures — and [the metric note's
+> mid-entry station table](#epsilon-at-the-mid), in both the collapsed fingerprint
+> and the pair-frame re-measurement that corrected it. The one
 > cross-backend arm that exists for measurement (2) —
-> `bevel_edge_adj_fill_even_segments_flat_fan_diverges_at_a_well_conditioned_spread`
-> in `bmesh-compat-tests/tests/bevel_pipe_gate_reachability.rs` — is `#[ignore]`d
-> pending the loopmesh fix **and** runs at `offset = 0.2`, `profile = 0.5`, so it will
-> not reproduce `114 / 60 / …`; at those parameters the same ring reads `14 / 8 / 4 / 2`
+> `bevel_edge_adj_fill_even_segments_shared_mid_agrees_on_skewed_and_symmetric_rings_flat_fan_and_hex_pyramid`
+> in `bmesh-compat-tests/tests/bevel_pipe_gate_reachability.rs` — is **live and
+> passing** (since 2026-08-17; for one cycle it was `#[ignore]`d under the earlier
+> name `…_flat_fan_diverges_at_a_well_conditioned_spread`, pending the loopmesh fix
+> that has since landed) **and** runs at `offset = 0.2` over
+> `profile ∈ {0.25, 0.5, 0.7}`, so it will not reproduce `114 / 60 / …`; at
+> `profile = 0.5` the same ring reads `14 / 8 / 4 / 2`
 > (§8.5.5.7 works the factor between the two). Treat the diagnostic numbers as a
 > fingerprint to recognise, not as a specification to assert against.
 
