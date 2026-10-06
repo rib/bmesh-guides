@@ -1,0 +1,359 @@
+# Radial mesh illustrations
+
+This directory contains a procedural Blender illustration system for the
+four elements and three adjacency cycles described in
+[RADIAL_EDGE_STRUCTURE.md](../RADIAL_EDGE_STRUCTURE.md). The engineering topics
+in [BMESH.md](../BMESH.md), including per-corner attributes and interpolation,
+are future illustration subjects. Start with [AGENTS.md](AGENTS.md) when resuming
+work through Blender MCP. Use the [illustration review checklist](../ILLUSTRATION_REVIEW.md)
+when preparing a figure for the guides.
+
+[radial-mesh.blend](radial-mesh.blend) is an editable, generated scene asset.
+The Python and JSON files beside it are the authoritative source. The blend
+also includes source snapshots and these instructions as `RM/…` text blocks;
+they do not execute automatically.
+
+## Bootstrap scenes
+
+| Scene | Example | Forward traversal from entry |
+| --- | --- | --- |
+| `RM.01 Radial cycle` | Inset face loops projected onto a circular radial section behind the mesh, with a smaller link diagram | `F3(loop3) → F1(loop1) → F2(loop2) → F3(loop3)` |
+| `RM.02 Disk cycle` | Four wire edges meeting at vertex `V` | `e0 → e1 → e2 → e3 → e0` |
+| `RM.03 Face loop cycle` | One quad face with four directed edge uses | `L0 → L1 → L2 → L3 → L0` |
+| `RM.04 Three cycles in context` | The same mesh repeated with a vertex, an edge, and a face as the focus | Disk at `A`, radial at `e0`, face boundary at `F1` |
+
+Generate local review images using the rendering workflow below. Preview and
+render images are excluded from Git. The guide also has ASCII figures.
+
+A **loop is one directed use of a single edge by one face**, starting at one
+vertex. In the radial book, a faint closed trace follows each face's
+perimeter just inside its mesh edges. Faint chevrons follow that face's
+winding. The bold arrow for the shared-edge loop starts at a matching dot
+on its inset corner. Dotted lines continue the inset sides to a section
+behind the mesh. Thin copper arcs form a circle around the projected loop
+dots. Each arc's chevron points toward the next loop's tick. A dark
+chevron from the dot labeled `e0.radial_start` stops just before the first tick.
+
+The mesh, radial circle, and link diagram use the same display names
+`F1(loop1)`, `F2(loop2)`, and `F3(loop3)`. These names number the illustrated
+faces and their selected loops in face creation order. Blender metadata
+retains the fixture IDs. In the smaller diagram, copper `next` and pale
+`prev` arrows show the links in both directions.
+
+The disk and face detail figures use schematic linked-list insets. Inset
+dots denote nodes with named element references. Teal arrows show `next`,
+pale arrows show `prev`, and a dark pointer marks the entry. Loop references
+in these insets read **face / vertex / edge**. In the overview, the disk
+and radial links share thin orange arcs with open chevrons and a gap
+before each target. The disk uses dark highlighted edges and a single
+dot at `A`. Route disk links with `disk_link_controls` in panel-plane
+coordinates and `disk_link_source_fractions` along the source edges.
+Both settings are keyed by the source edge ID. Orange next links in the
+right panel extend each blue winding arrow and stop short of the next
+corner dot. Matching face tints and the vertex labels `A` and `B` connect
+the three views. Each panel's link chart marks the stored entry and shows
+the forward and reverse links between named boxes.
+
+Disk and radial order come from the stored links. Face angles may differ
+from the stored order. The four-spoke disk fixture demonstrates that
+difference explicitly.
+
+## Files and ownership
+
+| File | Purpose |
+| --- | --- |
+| `fixtures.json` | Named vertices, explicit edges in attachment order, faces in creation order, stable corner-loop IDs, camera and annotation settings |
+| `radial_topology.py` | Blender-independent incidence model, append-only cycle construction, validation and inspectable snapshots |
+| `styles.json` | Light/dark palettes, stroke widths, labels and output resolution |
+| `build.py` | Shared mesh, inset perimeter, winding, and marker drawing, plus scene export and rendering |
+| `context_view.py` | Contextual panels for three cycles on the same mesh |
+| `radial_view.py` | Shared-edge focus, flat face-boundary diagrams, and projected radial links |
+| `pack_asset.py` | Finalise the scene-only export in a temporary background Blender, including camera workspace and default scene |
+| `test_topology.py` | Tests for construction order, entries, edge-use direction, empty cycles and invalid incidence |
+| `verify_scene.py` | Checks topology, framing, inset corner dots, directed boundaries, face tints and successor links |
+| `previews/` | Ignored local review images generated from the illustration scenes |
+| `renders/` | Ignored scratch output for camera/style experiments |
+
+Generated datablocks carry `rm_owner = radial-mesh-illustrations-v1`. Rebuilding
+replaces only datablocks carrying that exact ownership tag. Mesh elements,
+annotations and cycle graphics have stable names; element objects also carry
+`rm_element_id` and `rm_domain` custom properties. Each scene records its fixture,
+style, guide section, full topology snapshot and presentation settings.
+
+The builder creates its scenes in the connected Blender and selects the radial
+scene in the UI. It preserves unrelated scenes and objects. Camera-mode/material
+viewport settings are adjusted to make the illustrations visible.
+`save_asset()` exports **only owned scenes and source texts** using Blender's
+library writer, then finalises that export in a temporary background Blender.
+The result is atomically moved into place. It produces a standalone `.blend`
+without including the user's other scenes, changing their current file path,
+or saving their work. Packing uses the running Blender's executable and inherited
+environment, and does not load user preferences or enable add-ons.
+
+The exported asset opens on the radial example with a camera-oriented workspace
+that uses the illustration's background color.
+Choose another scene in the top-bar scene selector. Render with F12.
+All labels and arrows are editable Blender
+objects, organised into `Surface`, `Vertices`, `Edges`, `Loops`, `Labels`,
+`Cycle`, and `Layout` collections per figure.
+
+## Blender MCP workflow
+
+The current asset was built and verified with **Blender 5.3.0** and EEVEE.
+The tested MCP setup uses **mcp-for-blender 2.1.8**, add-on protocol **13**.
+The add-on runs inside Blender and listens on `localhost:9876`. The MCP
+client starts a separate server over stdio to talk to that listener.
+
+At the start of a session, call `get_addon_status` and `get_scene_info`. Confirm
+the guide files are visible to Blender before building. Then execute this
+Python through `execute_blender_code`, adjusting the root for another checkout:
+
+```python
+import runpy
+
+root = "/path/to/radial-mesh-guides/blender"
+builder = runpy.run_path(root + "/build.py", run_name="radial_illustrations")
+builder["build_all"](style_name="light")
+builder["render_all"](percentage=100)
+# After reviewing the renders, call builder["save_asset"]() to export.
+```
+
+Import the builder again in each MCP call: execution variables do not persist
+between calls. Do not invoke it with `run_name="__main__"` through MCP, because
+that routes through the command-line argument parser.
+
+Inspect all four renders using MCP `look(image=absolute_path)` or the local
+image viewer. A viewport screenshot is useful for interaction but does not
+replace checking actual renders. To update the reviewed previews, render into
+`root + "/previews"`; scratch renders go into `renders/` by default.
+
+### Setup and connection troubleshooting
+
+Configure your MCP client to start this stdio server.
+
+```bash
+uvx --isolated mcp-for-blender==2.1.8
+```
+
+Install the matching add-on into the profile for the Blender version you
+run. On Linux with Blender 5.3, use the following command. Adjust `5.3`
+for other versions.
+
+```bash
+uvx --isolated mcp-for-blender==2.1.8 install-addon --addons-dir \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/blender/5.3/scripts/addons"
+```
+
+To update, change the release pin in both commands and rerun the installer.
+Enable **Interface: MCP for Blender** in Blender's Preferences → Add-ons
+and save preferences. After restarting Blender, press N in the 3D viewport,
+open **MCP for Blender**, and click **Start MCP Server** if needed.
+See the [upstream integration guide](https://github.com/ahujasid/mcp-for-blender)
+for other platforms.
+
+In the parent workspace, `scripts/bubble_wrap_agent.sh` mounts the existing
+host Blender profile read-write. Installation and saved preferences persist
+in that profile. The `--isolated` option gives uv a temporary tool environment
+even when its normal tool directory is read-only.
+
+Run this from the parent workspace.
+
+```bash
+blender radial-mesh-guides/blender/radial-mesh.blend
+```
+
+The sandbox launcher shares the host's dynamic linker cache and
+configuration read-only when present. If the cache cannot resolve ROCm
+or Intel oneAPI on the Arch Linux setup, use these library paths.
+
+```bash
+LD_LIBRARY_PATH="/opt/rocm/lib:/opt/intel/oneapi/compiler/latest/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+  blender radial-mesh-guides/blender/radial-mesh.blend
+```
+
+Launch Blender graphically inside the same sandbox as the MCP server if you
+want viewport screenshots. The two processes need to see the same temporary
+files. When Blender runs outside that sandbox, render into the shared checkout
+and inspect the PNG there. Check port 9876 before launching a second listener.
+
+## Procedural editing
+
+In `fixtures.json`, coordinates belong to the model; labels use camera-plane
+offsets. Every face supplies ordered `vertices`, outgoing `edges`, and `loops`
+of equal length. A loop's edge must connect its vertex to the next corner's
+vertex. IDs must be unique within their domain.
+
+Edges are explicitly created in the listed order before faces. This determines
+each vertex's disk anchor and forward disk order. Faces attach their loops in
+listed creation order. On these **append-only fixtures**, the radial entry is
+the most recently attached loop and its successor wraps to the first attached
+loop. Face heads start at the first listed corner. The inset entry and graph
+are derived from the model, rather than handwritten.
+
+These rules describe pristine fixtures. The model does not implement removal,
+Euler operators, or the subsequent entry reseating described by the guides.
+Do not use it as an independent BMesh oracle or as a mesh-kernel implementation.
+
+### Choose the mesh focus
+
+Use stable element IDs in the figure or panel's presentation settings.
+`muted_context` draws quieter geometry around the selected elements. For
+example, this selection emphasizes one vertex, one edge and one face:
+
+```json
+{
+  "muted_context": true,
+  "highlight_vertices": ["A"],
+  "highlight_edges": ["e0"],
+  "highlight_faces": ["F1"]
+}
+```
+
+Highlighted vertices are larger and use `vertex_highlight_material` (default
+`ink`). Highlighted edges are thicker and use `highlight_material` (also
+`ink` by default). Highlighted faces use their assigned palette colors.
+Set `tint_context_faces` to reuse those hues on unhighlighted faces even
+when their mesh edges and vertices are muted. Choose labels independently with `vertex_labels`, `edge_labels`,
+`face_labels` and `loop_labels`. The radial scenes derive their edge,
+endpoint and face highlights from the selected radial base.
+
+Additional settings include `view` (model toward camera), `camera_roll`,
+`model_offset`, `model_scale`, per-ID `label_offsets`,
+`edge_label_fractions`, `face_label_weights`, `leader_labels`, and
+`face_opacity`. These settings affect the drawing.
+
+### Draw the face cycle and radial cycle
+
+The face and radial panels share `Illustration.face_perimeter()` and
+`Illustration.winding_arrow()`. The perimeter is a closed line inset from
+the actual mesh edges in the face plane. A bold dot marks the start of
+each highlighted loop on the inset corner. The neutral mesh vertex and
+the inset dot represent the same corner. The face-colored arrow follows
+that loop's outgoing edge along the inset side.
+
+`spatial_perimeter_inset` sets the default margin in model units before
+figure scaling. `spatial_face_insets` overrides it by face ID. The inset
+follows the original edges of simple planar faces. Use small positive
+margins so the perimeter stays inside the face. `loop_labels` selects the
+loop names to print in a face-cycle view. The face's entire winding is
+drawn. Set `face_perimeter_material` in a panel to override the thin
+perimeter stroke's palette role. The winding arrows retain their face inks.
+In a face-cycle panel, `face_loop_arrow_fraction` sets the drawn arrow length
+as a fraction of its side. `face_loop_label_fraction` places the label anchor
+along that same side. Enable `show_cycle_links` for the face view to replace
+the thin closed outline with individual next arrows. Each arrow follows the
+inset side and stops before the next start dot.
+
+The contextual fixture has `layout: "context"` and a `panels` list. Each panel
+chooses a cycle `domain` / `base`, model offset, labels, perimeter insets and highlight
+colour. `model_view` and `model_roll` can reorient a panel's mesh independently
+of the overview camera. `model_rotation` rotates the placed mesh in model
+coordinates using an axis and an angle in degrees. The overview's center
+uses a half-turn about the purple face ray to exchange the endpoint and
+blue and green face positions while keeping the projected fan shape.
+`face_opacity` controls the fill tint. `zoom` uniformly magnifies a panel's
+mesh, loop glyphs, labels and links before its chart is added. The panels
+share one topology. Objects
+carry `rm_panel` to distinguish repeated depictions of the same semantic ID.
+Context link arrowheads record their cycle domain, base, source and destination.
+Disk highlights can be projected onto an annotation plane with
+`highlight_overlay` so edges behind translucent faces remain identifiable.
+An edge label can use a fraction along its own edge and an explicit coloured
+leader; the e4 disk label uses this to avoid suggesting a neighbouring edge.
+
+Use `layout: "radial_book"` for the oblique spatial view and set the base edge
+in `cycle.base`. Highlight the loops that use the edge. The rest of each
+face boundary uses light chevrons to show winding.
+
+Each highlighted arrow follows the inset side corresponding to the shared
+edge. The dotted guides continue these sides parallel to the edge and meet
+a plane perpendicular to it. `radial_projection_distance` sets the plane's
+distance past the rear endpoint in model units. The arcs share one radius
+that encloses all the projected dots. Colored ticks match the bearings of
+the dots. `radial_link_target_gap` sets the gap along the arc before each
+target tick, in model units before scaling. Short links cap the gap at
+one fifth of their arc length.
+Use `radial_winding_arrow_fractions` by loop ID to keep a winding head
+clear of an overlapping face. This adjusts its length on the inset edge.
+The oblique camera foreshortens the circle. Tune `spatial_loop_label_offsets`
+in camera coordinates after changing the view.
+
+In the smaller inset, each boundary diagram is projected into its face plane and
+oriented with the base edge's first endpoint on the left, so opposite loop
+directions remain visible. Its highlighted segment comes from the same
+winding that supplies the faint boundary. Place the radial node below the
+segment so the radial links have room to connect directly to loop IDs. The
+node order, entry pointer, and links in both directions are derived from
+the topology.
+
+The contextual face panel shows the full winding with the shared inset
+perimeter and corner dots. The quad detail figure also shows the forward
+and reverse links in its schematic inset.
+
+Try the dark palette or another view without changing the default sources:
+
+```python
+builder["build_all"](
+    style_name="dark",
+    view_overrides={"edge-radial": [7, -9, 6]},
+)
+builder["render_all"]()
+```
+
+Changing camera position interactively rotates the baked text/layout too.
+For a new documented angle, regenerate using `view` or `view_overrides`:
+labels and the cycle inset will face the new camera. Review label offsets
+afterwards; automatic collision avoidance is not implemented. The fixed inset
+layout suits small teaching examples; larger cycles need layout adjustments.
+
+The incidence model accepts isolated vertices, wire edges and n-gons. The inset
+renderer handles zero, one, two and multiple members. Filled-face rendering
+requires nonzero-area faces; faces with fewer than three corners are rejected.
+Self-intersecting or nonplanar polygon fills and degenerate-face illustrations
+need a deliberate rendering policy before they are used in guide figures.
+
+## Batch generation and validation
+
+From the parent workspace root:
+
+```bash
+python -m unittest discover -s radial-mesh-guides/blender -p test_topology.py
+blender --background --factory-startup --python radial-mesh-guides/blender/build.py -- --style light --render
+blender --background radial-mesh-guides/blender/radial-mesh.blend --python radial-mesh-guides/blender/verify_scene.py
+```
+
+The batch generator writes the default asset. For an experiment, supply
+`--output /absolute/path/experiment.blend` so it does not replace the tracked
+asset. `--percentage 60` produces faster review images. Rendering inherits the
+current scene's engine; the tested scenes use EEVEE with 256 render samples,
+orthographic cameras, Standard colour management and emission materials for
+consistent technical colours. The disk and face figures render at 1800 × 1100. The radial book uses
+2200 × 920 and writes `edge-radial-light.png` with the light preset.
+The contextual overview uses 2600 × 1000 and writes
+`three-cycles-one-mesh.png` with the light preset.
+
+These checks validate documentation assets; they do not change `loopmesh` or
+replace its A/B parity tests. Visual review must still verify label readability,
+correct arrow direction, visible entries, and understandable face overlap.
+
+## Git LFS and future sessions
+
+The guide repo's `.gitattributes` tracks `blender/*.blend` with Git LFS. Python,
+JSON and Markdown remain ordinary Git files. Generated previews and renders,
+Python caches and numbered Blender backups are ignored.
+
+On a fresh checkout, run `git lfs install` and `git lfs pull`. To save a change,
+regenerate, review the images, export the blend, and inspect the source diff.
+Stage `.gitattributes`, `blender/radial-mesh.blend`, and the changed sources
+together. Use `git lfs ls-files` after staging to confirm the asset is tracked.
+Exclude generated preview/render images from commits. Commit or push only when
+explicitly requested.
+
+Next useful additions are paired before/after figures for edge split, face
+split and winding reversal; loop-domain attribute colours; and explicit
+operation-state sequences. Animation should preserve semantic IDs across
+snapshots and distinguish geometric movement from link/topology changes.
+Document new semantics in the guides before illustrating them. Do not present
+an interpolated render mesh as a valid intermediate topology state.
+
+SPDX-License-Identifier: CC0-1.0

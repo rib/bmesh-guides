@@ -1,0 +1,156 @@
+# Working on radial mesh illustrations
+
+Read [README.md](README.md), [../RADIAL_EDGE_STRUCTURE.md](../RADIAL_EDGE_STRUCTURE.md)
+§4 and §6, and the relevant operator guide before editing an illustration.
+This directory belongs to the standalone `radial-mesh-guides` Git repo.
+
+## Current scope
+
+The Blender file contains four static teaching figures: a three-face radial book,
+a four-edge vertex disk, a quad's face-loop cycle, and an orthographic overview
+of all three adjacency cycles on the same repeated mesh. `build.py` creates
+editable Blender scenes from `fixtures.json` and `styles.json`; `radial_topology.py` models
+only explicit construction of pristine, append-only fixtures. There is no
+operator implementation or animation system yet. Existing ASCII illustrations
+remain in place. See README for tested versions and current rendering limits.
+
+## Resume through MCP
+
+1. Call Blender MCP `get_addon_status`, then `get_scene_info` with valid field
+   identifiers such as `settings`, `details`, and `materials`.
+2. Confirm Blender can read this checkout. Python executes in the user's live
+   Blender, potentially outside the agent's filesystem namespace.
+3. Read the source files before regenerating. Ask for missing paths only when
+   the shared checkout cannot be established.
+4. Use `runpy.run_path(path_to_build_py, run_name="radial_illustrations")` in
+   each call. MCP Python variables do not persist between calls.
+5. Build, render and inspect actual images before exporting the final asset.
+   Prefer `look(image=absolute_render_path)` for reviewing renders.
+   If it fails on a `/tmp/blender_look_…png` path, this bwrap has private `/tmp`:
+   inspect the shared-checkout PNG with the local image viewer instead.
+6. Run the topology tests and `verify_scene.py`; update previews and these
+   documents when the workflow, scene inventory, or supported scope changes.
+
+If tools cannot connect, confirm the add-on is installed and enabled in the
+profile for the running Blender version and listening on port 9876.
+Use the same release of `mcp-for-blender` for the client command and the
+add-on installer. See the [setup instructions](README.md#setup-and-connection-troubleshooting).
+
+Run Blender inside the same bwrap environment as the MCP server so
+screenshots can use the shared `/tmp`. The launcher mounts the existing
+Blender profile read-write, so add-on installs and preference changes persist.
+Check port 9876 before launching a second listener.
+
+## Semantic rules
+
+- A loop is one directed use of one edge by one face, starting at one vertex.
+  It is not the whole closed boundary. Its outgoing edge joins its vertex
+  to the next corner's vertex. Show separate uses when faces share an edge.
+- Legends use a point for vertex, line for edge, rectangle for face, and
+  a dot followed by a directed arrow for a loop.
+- Draw winding with the shared inset perimeter and loop arrow methods.
+  The bold dot sits at the inset corner corresponding to the loop's
+  start vertex. The arrow follows its outgoing side. Keep the inset
+  small so the inset dot and the actual mesh vertex read as a pair.
+- Labels identify their own marks. Use a leader to the interior of an
+  edge if proximity would make its label read as a vertex name.
+- Disk nodes are edges. Their links are per endpoint; an edge belongs to two
+  different vertex disks. Wire edges belong to disks and have empty radials.
+- Radial nodes are loops. Do not sort them by geometric face angle or imply
+  that the cycle is an angular sweep.
+- Use a consistent face color across the spatial mesh, radial boundary
+  drawings, and the projected radial section. Draw each radial loop as the emphasized
+  directed segment on its owning face's faint closed boundary. Orient the
+  face drawings using the same shared-edge endpoints. Keep the entry
+  pointer and radial next/prev arrows attached to the loop nodes. Draw
+  the face-boundary successor on the owning face.
+- Make the oblique spatial radial the main figure. Draw a faint inset
+  perimeter and winding chevrons in each owning face. Start the bold
+  shared-edge glyph at a matching dot on its inset corner. Continue the
+  inset sides with dotted guides to a perpendicular section past the rear
+  endpoint. Use arcs on a common circle around the projected dots. Match
+  ticks to those dots and end each arc with a chevron near its successor
+  tick. Use a dark chevron for the entry arrow to the first tick.
+- Use the same consecutive, face-qualified display labels throughout the
+  radial book. Preserve fixture IDs in object metadata. Keep the logical
+  next/prev inset secondary. The overview reuses the projected radial view and shares display names
+  between its radial and face-cycle panels.
+- Face cycles follow winding. Heads, disk anchors, and radial entries are
+  observable identities, not arbitrary choices of a visually convenient node.
+- The contextual face panel uses the same face-colored winding glyph as
+  the radial panel. Matching face tints and the marked vertices `A` and
+  `B` help compare the mesh across panels. The quad detail's inset shows
+  stored next and prev links in addition to the spatial face winding.
+- For fixtures built only by appending: disks start at the first attached
+  edge; radials start at the latest attached loop; face heads start at the
+  first listed corner. Refer to the guides for removal and reseating rules.
+- Loop-direction arrows, cycle links, and entry pointers have different
+  meanings. Retain distinct visual treatments and a legend.
+- Per-corner attributes belong to loops; shared geometric vertices do not
+  force their loop attributes to agree.
+- Illustration offsets and annotation-plane projection are presentation.
+  Preserve the underlying incidence and explain displaced or exploded views.
+
+Use the existing original-prose guides as the conceptual reference. Do not read
+Blender mesh-kernel implementation sources for this renderer. Follow the parent
+project's guide-firewall delegation instructions if an actual conceptual gap
+requires source research. Keep third-party add-on code outside this repo.
+
+## Source, ownership and persistence
+
+- Edit the disk Python/JSON sources first. Blend text blocks are snapshots and
+  are overwritten on rebuild; blend-only edits are not reproducible unless
+  promoted into source or explicitly recorded as an intentional exception.
+- IDs identify semantic elements, not Blender object indices or mesh-array
+  indices. Do not silently renumber existing fixtures.
+- The contextual overview repeats the same topology in three panels. Use
+  `rm_panel` with the element ID to identify each depiction. Contextual cycle
+  links must be derived from topology, and their source/destination metadata
+  must agree with that cycle's actual traversal.
+- Only remove or replace datablocks tagged with the exact illustration `rm_owner`.
+  Preserve unrelated scenes, objects, materials, files, and user edits. Managed
+  illustration objects may be regenerated within an authorised editing task.
+- `save_asset()` exports only managed scenes and texts, then `pack_asset.py`
+  finalises the file in a separate factory-startup background Blender. Do not
+  replace it with a whole-session save that includes unrelated user content.
+- Do not enable automatic text execution or add startup handlers. The asset
+  must remain usable as a normal scene without the MCP add-on.
+- Changing viewpoints requires regeneration so text, labels and schematic
+  overlays are oriented correctly. Review every new angle for occlusion.
+- Query installed Blender RNA when using version-sensitive properties or enum
+  values; some dynamic enum lists under-report options. Use checked assignment
+  and report unsupported properties clearly. Find shader nodes by type.
+- Keep styles independent of topology. Finish style experiments by rebuilding
+  the intended tracked preset; do not leave a dark experiment in the light asset.
+
+## Verification and version control
+
+From the parent workspace root, run:
+
+```bash
+python -m unittest discover -s radial-mesh-guides/blender -p test_topology.py
+blender --background radial-mesh-guides/blender/radial-mesh.blend --python radial-mesh-guides/blender/verify_scene.py
+```
+
+In live Blender, `runpy.run_path(path_to_verify_scene_py, run_name="__main__")`
+checks managed scenes while allowing unrelated scenes to remain open. If the
+machine's Blender needs the documented library-path wrapper, use it.
+
+Render and review each changed figure using the
+[illustration review checklist](../ILLUSTRATION_REVIEW.md). Check element correspondence,
+both link directions, entry pointers, text bounds, label collisions and face
+overlap. Check that the inset start dot and its arrow share a corner,
+and that the arrow follows the loop's outgoing edge. Compare hues for
+the same faces in the overview. Check face ownership and the closed
+perimeter, plus the projected arrows' plane membership and target gaps. Exercise
+zero/singleton/two-member insets when changing cycle layout.
+Tests of the conceptual model are not BMesh A/B parity evidence. Kernel tests
+and performance gates apply when the kernel itself changes.
+
+Track `.blend` via the guide repo's existing Git LFS pattern; keep source changes
+in ordinary Git. Keep reviewed PNGs in ignored `previews/`, temporary output in
+ignored `renders/`, and numbered backup blends out of commits. Exclude generated
+preview/render images from commits. Do not commit or push
+unless instructed. Never add `Claude-Session` links to commit messages.
+
+SPDX-License-Identifier: CC0-1.0

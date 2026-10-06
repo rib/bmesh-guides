@@ -1,0 +1,1142 @@
+{
+  "schema_version": 1,
+  "figures": [
+    {
+      "id": "edge-radial",
+      "scene": "RM.01 Radial cycle",
+      "title": "The radial cycle links loops",
+      "subtitle": "Each face’s loop gives e0 a direction along its boundary. Radial next links connect those loops across faces.",
+      "source": "RADIAL_EDGE_STRUCTURE.md §4.2 / §6.2 / §6.5",
+      "vertices": {
+        "A": [
+          -1.7,
+          0,
+          0
+        ],
+        "B": [
+          1.7,
+          0,
+          0
+        ],
+        "C0": [
+          1.7,
+          -2.0,
+          0
+        ],
+        "D0": [
+          -1.7,
+          -2.0,
+          0
+        ],
+        "C1": [
+          1.7,
+          1.0,
+          1.732
+        ],
+        "D1": [
+          -1.7,
+          1.0,
+          1.732
+        ],
+        "C2": [
+          1.7,
+          1.0,
+          -1.732
+        ],
+        "D2": [
+          -1.7,
+          1.0,
+          -1.732
+        ]
+      },
+      "edges": [
+        {
+          "id": "e0",
+          "vertices": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "e1",
+          "vertices": [
+            "B",
+            "C0"
+          ]
+        },
+        {
+          "id": "e2",
+          "vertices": [
+            "C0",
+            "D0"
+          ]
+        },
+        {
+          "id": "e3",
+          "vertices": [
+            "D0",
+            "A"
+          ]
+        },
+        {
+          "id": "e4",
+          "vertices": [
+            "A",
+            "D2"
+          ]
+        },
+        {
+          "id": "e5",
+          "vertices": [
+            "D2",
+            "C2"
+          ]
+        },
+        {
+          "id": "e6",
+          "vertices": [
+            "C2",
+            "B"
+          ]
+        },
+        {
+          "id": "e7",
+          "vertices": [
+            "B",
+            "C1"
+          ]
+        },
+        {
+          "id": "e8",
+          "vertices": [
+            "C1",
+            "D1"
+          ]
+        },
+        {
+          "id": "e9",
+          "vertices": [
+            "D1",
+            "A"
+          ]
+        }
+      ],
+      "faces": [
+        {
+          "id": "F0",
+          "vertices": [
+            "A",
+            "B",
+            "C0",
+            "D0"
+          ],
+          "edges": [
+            "e0",
+            "e1",
+            "e2",
+            "e3"
+          ],
+          "loops": [
+            "L0",
+            "L1",
+            "L2",
+            "L3"
+          ]
+        },
+        {
+          "id": "F1",
+          "vertices": [
+            "B",
+            "A",
+            "D2",
+            "C2"
+          ],
+          "edges": [
+            "e0",
+            "e4",
+            "e5",
+            "e6"
+          ],
+          "loops": [
+            "L4",
+            "L5",
+            "L6",
+            "L7"
+          ]
+        },
+        {
+          "id": "F2",
+          "vertices": [
+            "A",
+            "B",
+            "C1",
+            "D1"
+          ],
+          "edges": [
+            "e0",
+            "e7",
+            "e8",
+            "e9"
+          ],
+          "loops": [
+            "L8",
+            "L9",
+            "L10",
+            "L11"
+          ]
+        }
+      ],
+      "presentation": {
+        "view": [
+          12,
+          1,
+          6
+        ],
+        "camera_roll": 55,
+        "model_offset": [
+          -4.48,
+          0.0
+        ],
+        "model_scale": 1.31,
+        "vertex_labels": [],
+        "edge_labels": [
+          "e0"
+        ],
+        "loop_labels": [],
+        "face_labels": [
+          "F0",
+          "F1",
+          "F2"
+        ],
+        "face_opacity": 0.29,
+        "label_offsets": {
+          "e0": [
+            -1.44,
+            0.0
+          ],
+          "F0": [
+            -0.24,
+            0.26
+          ],
+          "F1": [
+            0.08,
+            -0.17
+          ],
+          "F2": [
+            0.28,
+            0.17
+          ]
+        },
+        "cycle": {
+          "domain": "radial",
+          "base": "e0"
+        },
+        "layout": "radial_book",
+        "ortho_scale": 16.8,
+        "resolution": [
+          2200,
+          920
+        ],
+        "face_label_weights": {
+          "F0": [
+            0.18,
+            0.18,
+            0.32,
+            0.32
+          ],
+          "F1": [
+            0.18,
+            0.18,
+            0.32,
+            0.32
+          ],
+          "F2": [
+            0.18,
+            0.18,
+            0.32,
+            0.32
+          ]
+        },
+        "edge_label_fractions": {
+          "e0": 0.79
+        },
+        "spatial_face_insets": {
+          "F0": 0.22,
+          "F1": 0.36,
+          "F2": 0.29
+        },
+        "spatial_loop_label_offsets": {
+          "L4": [
+            -0.02,
+            -0.33
+          ],
+          "L8": [
+            0.63,
+            -0.19
+          ]
+        },
+        "leader_labels": [
+          "e0"
+        ],
+        "radial_projection_distance": 4.8,
+        "radial_link_target_gap": 0.065
+      }
+    },
+    {
+      "id": "vertex-disk",
+      "scene": "RM.02 Disk cycle",
+      "title": "One vertex. Four incident edges.",
+      "subtitle": "An edge participates in a separate disk cycle at each endpoint.",
+      "source": "RADIAL_EDGE_STRUCTURE.md §4.2 / §6.1 / §6.5",
+      "vertices": {
+        "V": [
+          0,
+          0,
+          0
+        ],
+        "A": [
+          -2.2,
+          0,
+          0
+        ],
+        "B": [
+          2.2,
+          0,
+          0
+        ],
+        "C": [
+          0,
+          1.8,
+          0
+        ],
+        "D": [
+          0,
+          -1.8,
+          0
+        ]
+      },
+      "edges": [
+        {
+          "id": "e0",
+          "vertices": [
+            "V",
+            "A"
+          ]
+        },
+        {
+          "id": "e1",
+          "vertices": [
+            "V",
+            "B"
+          ]
+        },
+        {
+          "id": "e2",
+          "vertices": [
+            "V",
+            "C"
+          ]
+        },
+        {
+          "id": "e3",
+          "vertices": [
+            "V",
+            "D"
+          ]
+        }
+      ],
+      "faces": [],
+      "presentation": {
+        "view": [
+          0,
+          0,
+          1
+        ],
+        "model_offset": [
+          -2.9,
+          0
+        ],
+        "model_scale": 1,
+        "vertex_labels": [
+          "V",
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "edge_labels": [
+          "e0",
+          "e1",
+          "e2",
+          "e3"
+        ],
+        "loop_labels": [],
+        "face_labels": [],
+        "label_offsets": {
+          "V": [
+            -0.27,
+            0.28
+          ],
+          "A": [
+            -0.28,
+            0.25
+          ],
+          "B": [
+            0.22,
+            0.25
+          ],
+          "C": [
+            0.2,
+            0.15
+          ],
+          "D": [
+            0.2,
+            -0.2
+          ],
+          "e0": [
+            0,
+            0.24
+          ],
+          "e1": [
+            0,
+            0.24
+          ],
+          "e2": [
+            0.24,
+            0
+          ],
+          "e3": [
+            0.24,
+            0
+          ]
+        },
+        "cycle": {
+          "domain": "disk",
+          "base": "V",
+          "title": "DISK CYCLE",
+          "note": "Attach e0, e1, e2, e3: the anchor stays on e0.",
+          "detail": "Next / prev links belong to V's endpoint slot."
+        },
+        "footer": "These are wire edges: they belong to vertex disks but have no radial loops.",
+        "muted_context": true,
+        "highlight_vertices": [
+          "V"
+        ],
+        "highlight_edges": [
+          "e0",
+          "e1",
+          "e2",
+          "e3"
+        ],
+        "highlight_material": "disk_cycle"
+      }
+    },
+    {
+      "id": "face-loop",
+      "scene": "RM.03 Face loop cycle",
+      "title": "One face. Four directed edge uses.",
+      "subtitle": "Each loop starts at one vertex and follows one edge of this face.",
+      "source": "RADIAL_EDGE_STRUCTURE.md §4.1–4.3 / §6.3",
+      "vertices": {
+        "v0": [
+          -1.9,
+          -1.45,
+          0
+        ],
+        "v1": [
+          1.9,
+          -1.45,
+          0
+        ],
+        "v2": [
+          1.9,
+          1.45,
+          0
+        ],
+        "v3": [
+          -1.9,
+          1.45,
+          0
+        ]
+      },
+      "edges": [
+        {
+          "id": "e0",
+          "vertices": [
+            "v0",
+            "v1"
+          ]
+        },
+        {
+          "id": "e1",
+          "vertices": [
+            "v1",
+            "v2"
+          ]
+        },
+        {
+          "id": "e2",
+          "vertices": [
+            "v2",
+            "v3"
+          ]
+        },
+        {
+          "id": "e3",
+          "vertices": [
+            "v3",
+            "v0"
+          ]
+        }
+      ],
+      "faces": [
+        {
+          "id": "F0",
+          "vertices": [
+            "v0",
+            "v1",
+            "v2",
+            "v3"
+          ],
+          "edges": [
+            "e0",
+            "e1",
+            "e2",
+            "e3"
+          ],
+          "loops": [
+            "L0",
+            "L1",
+            "L2",
+            "L3"
+          ]
+        }
+      ],
+      "presentation": {
+        "view": [
+          0,
+          0,
+          1
+        ],
+        "model_offset": [
+          -2.9,
+          0
+        ],
+        "model_scale": 1,
+        "vertex_labels": [
+          "v0",
+          "v1",
+          "v2",
+          "v3"
+        ],
+        "edge_labels": [
+          "e0",
+          "e1",
+          "e2",
+          "e3"
+        ],
+        "loop_labels": [
+          "L0",
+          "L1",
+          "L2",
+          "L3"
+        ],
+        "face_labels": [
+          "F0"
+        ],
+        "label_offsets": {
+          "v0": [
+            -0.32,
+            -0.42
+          ],
+          "v1": [
+            0.32,
+            -0.42
+          ],
+          "v2": [
+            0.32,
+            0.42
+          ],
+          "v3": [
+            -0.32,
+            0.42
+          ],
+          "e0": [
+            0,
+            -0.27
+          ],
+          "e1": [
+            0.3,
+            0
+          ],
+          "e2": [
+            0,
+            0.27
+          ],
+          "e3": [
+            -0.3,
+            0
+          ],
+          "L0": [
+            0.17,
+            0.2
+          ],
+          "L1": [
+            -0.31,
+            0.17
+          ],
+          "L2": [
+            -0.18,
+            -0.22
+          ],
+          "L3": [
+            0.33,
+            -0.17
+          ]
+        },
+        "cycle": {
+          "domain": "loop",
+          "base": "F0",
+          "title": "FACE LOOP CYCLE",
+          "note": "List v0, v1, v2, v3: the head starts at L0.",
+          "detail": "Each edge joins l.vert to l.next.vert."
+        },
+        "footer": "A loop is one directed edge use. A face-loop cycle links all the loops bounding that face.",
+        "muted_context": true,
+        "highlight_faces": [
+          "F0"
+        ]
+      }
+    },
+    {
+      "id": "cycles-context",
+      "scene": "RM.04 Three cycles in context",
+      "title": "Three adjacency cycles. One mesh.",
+      "subtitle": "A disk joins edges at a vertex. A radial joins edge uses. A face cycle joins its directed boundary uses.",
+      "source": "RADIAL_EDGE_STRUCTURE.md §4.2–4.3 / §6.1–6.5",
+      "vertices": {
+        "A": [
+          -1.7,
+          0,
+          0
+        ],
+        "B": [
+          1.7,
+          0,
+          0
+        ],
+        "C0": [
+          1.7,
+          -2.0,
+          0
+        ],
+        "D0": [
+          -1.7,
+          -2.0,
+          0
+        ],
+        "C1": [
+          1.7,
+          1.0,
+          1.732
+        ],
+        "D1": [
+          -1.7,
+          1.0,
+          1.732
+        ],
+        "C2": [
+          1.7,
+          1.0,
+          -1.732
+        ],
+        "D2": [
+          -1.7,
+          1.0,
+          -1.732
+        ]
+      },
+      "edges": [
+        {
+          "id": "e0",
+          "vertices": [
+            "A",
+            "B"
+          ]
+        },
+        {
+          "id": "e1",
+          "vertices": [
+            "B",
+            "C0"
+          ]
+        },
+        {
+          "id": "e2",
+          "vertices": [
+            "C0",
+            "D0"
+          ]
+        },
+        {
+          "id": "e3",
+          "vertices": [
+            "D0",
+            "A"
+          ]
+        },
+        {
+          "id": "e4",
+          "vertices": [
+            "A",
+            "D2"
+          ]
+        },
+        {
+          "id": "e5",
+          "vertices": [
+            "D2",
+            "C2"
+          ]
+        },
+        {
+          "id": "e6",
+          "vertices": [
+            "C2",
+            "B"
+          ]
+        },
+        {
+          "id": "e7",
+          "vertices": [
+            "B",
+            "C1"
+          ]
+        },
+        {
+          "id": "e8",
+          "vertices": [
+            "C1",
+            "D1"
+          ]
+        },
+        {
+          "id": "e9",
+          "vertices": [
+            "D1",
+            "A"
+          ]
+        }
+      ],
+      "faces": [
+        {
+          "id": "F0",
+          "vertices": [
+            "A",
+            "B",
+            "C0",
+            "D0"
+          ],
+          "edges": [
+            "e0",
+            "e1",
+            "e2",
+            "e3"
+          ],
+          "loops": [
+            "L0",
+            "L1",
+            "L2",
+            "L3"
+          ]
+        },
+        {
+          "id": "F1",
+          "vertices": [
+            "B",
+            "A",
+            "D2",
+            "C2"
+          ],
+          "edges": [
+            "e0",
+            "e4",
+            "e5",
+            "e6"
+          ],
+          "loops": [
+            "L4",
+            "L5",
+            "L6",
+            "L7"
+          ]
+        },
+        {
+          "id": "F2",
+          "vertices": [
+            "A",
+            "B",
+            "C1",
+            "D1"
+          ],
+          "edges": [
+            "e0",
+            "e7",
+            "e8",
+            "e9"
+          ],
+          "loops": [
+            "L8",
+            "L9",
+            "L10",
+            "L11"
+          ]
+        }
+      ],
+      "presentation": {
+        "view": [
+          6,
+          -8,
+          5
+        ],
+        "model_offset": [
+          0,
+          0
+        ],
+        "model_scale": 0.95,
+        "vertex_labels": [
+          "A",
+          "B"
+        ],
+        "edge_labels": [
+          "e0"
+        ],
+        "face_labels": [
+          "F0",
+          "F1",
+          "F2"
+        ],
+        "highlight_edge": "e0",
+        "face_opacity": 0.44,
+        "leader_labels": [
+          "e0",
+          "F1"
+        ],
+        "label_offsets": {
+          "A": [
+            -0.3,
+            0.2
+          ],
+          "B": [
+            0.22,
+            -0.24
+          ],
+          "e0": [
+            1.65,
+            0.25
+          ],
+          "F0": [
+            -0.1,
+            -0.1
+          ],
+          "F1": [
+            0.65,
+            -0.77
+          ],
+          "L0": [
+            0,
+            -0.22
+          ],
+          "L4": [
+            0.12,
+            -0.24
+          ],
+          "L8": [
+            0,
+            0.2
+          ]
+        },
+        "layout": "context",
+        "ortho_scale": 20.4,
+        "resolution": [
+          2600,
+          1000
+        ],
+        "panels": [
+          {
+            "id": "disk",
+            "domain": "disk",
+            "base": "A",
+            "title": "VERTEX DISK",
+            "colour": "radial_next",
+            "model_offset": [
+              -6.5,
+              0.45
+            ],
+            "model_scale": 0.95,
+            "loop_labels": [],
+            "vertex_labels": [
+              "A",
+              "B"
+            ],
+            "edge_labels": [
+              "e0",
+              "e3",
+              "e4",
+              "e9"
+            ],
+            "highlight_edges": [
+              "e0",
+              "e3",
+              "e4",
+              "e9"
+            ],
+            "highlight_material": "radial_entry",
+            "highlight_edge": null,
+            "leader_labels": [
+              "e4"
+            ],
+            "label_offsets": {
+              "A": [
+                -0.45,
+                0.35
+              ],
+              "B": [
+                0.45,
+                -0.25
+              ],
+              "e0": [
+                0.1,
+                0.22
+              ],
+              "e3": [
+                -0.05,
+                -0.25
+              ],
+              "e4": [
+                0.4,
+                0.06
+              ],
+              "e9": [
+                -0.28,
+                0.05
+              ],
+              "F0": [
+                -0.4,
+                -0.35
+              ],
+              "F1": [
+                0.65,
+                -0.77
+              ]
+            },
+            "highlight_overlay": true,
+            "leader_material": "radial_entry",
+            "edge_label_fractions": {
+              "e4": 0.65
+            },
+            "muted_context": true,
+            "highlight_vertices": [
+              "A"
+            ],
+            "face_labels": [],
+            "vertex_highlight_material": "radial_entry",
+            "disk_link_controls": {
+              "e0": [
+                -1.1,
+                -2.0
+              ]
+            },
+            "disk_link_source_fractions": {
+              "e3": 0.23
+            }
+          },
+          {
+            "id": "radial",
+            "domain": "radial",
+            "base": "e0",
+            "title": "EDGE RADIAL",
+            "colour": "radial_next",
+            "model_offset": [
+              -1.33,
+              0.45
+            ],
+            "model_scale": 0.92,
+            "loop_labels": [],
+            "vertex_labels": [
+              "A",
+              "B"
+            ],
+            "edge_labels": [
+              "e0"
+            ],
+            "leader_labels": [
+              "e0",
+              "F0",
+              "F1"
+            ],
+            "label_offsets": {
+              "e0": [
+                -0.94,
+                0.0
+              ],
+              "F0": [
+                0.77,
+                -0.58
+              ],
+              "F1": [
+                1.08,
+                -0.3
+              ],
+              "F2": [
+                -0.17,
+                0.19
+              ],
+              "A": [
+                -0.22,
+                -0.08
+              ],
+              "B": [
+                -0.03,
+                0.37
+              ]
+            },
+            "model_view": [
+              12,
+              1,
+              6
+            ],
+            "model_roll": 55,
+            "face_labels": [
+              "F0",
+              "F1",
+              "F2"
+            ],
+            "face_label_weights": {
+              "F0": [
+                0.18,
+                0.18,
+                0.32,
+                0.32
+              ],
+              "F1": [
+                0.18,
+                0.18,
+                0.32,
+                0.32
+              ],
+              "F2": [
+                0.18,
+                0.18,
+                0.32,
+                0.32
+              ]
+            },
+            "edge_label_fractions": {
+              "e0": 0.21
+            },
+            "spatial_face_insets": {
+              "F0": 0.29,
+              "F1": 0.36,
+              "F2": 0.22
+            },
+            "radial_link_target_gap": 0.065,
+            "caption_x": 0,
+            "radial_projection_distance": 5.5,
+            "show_spatial_loop_labels": false,
+            "radial_winding_arrow_fractions": {
+              "L4": 0.86
+            },
+            "model_rotation": {
+              "axis": [
+                0,
+                1,
+                -1.732
+              ],
+              "degrees": 180
+            },
+            "radial_entry_label_height": 0.36
+          },
+          {
+            "id": "face",
+            "domain": "loop",
+            "base": "F0",
+            "title": "FACE LOOP CYCLE",
+            "colour": "face_cycle",
+            "model_offset": [
+              6.5,
+              0.45
+            ],
+            "model_scale": 0.95,
+            "loop_labels": [
+              "L0",
+              "L1",
+              "L2",
+              "L3"
+            ],
+            "vertex_labels": [
+              "A",
+              "B"
+            ],
+            "edge_labels": [],
+            "highlight_edge": null,
+            "leader_labels": [
+              "L0",
+              "L1",
+              "L2",
+              "L3"
+            ],
+            "label_offsets": {
+              "A": [
+                -0.45,
+                0.35
+              ],
+              "B": [
+                0.45,
+                -0.25
+              ],
+              "F0": [
+                0.17,
+                -0.13
+              ],
+              "F1": [
+                0.65,
+                -0.77
+              ],
+              "L0": [
+                0.38,
+                0.65
+              ],
+              "L1": [
+                1.68,
+                -0.4
+              ],
+              "L2": [
+                0.39,
+                -0.87
+              ],
+              "L3": [
+                -0.78,
+                0.44
+              ]
+            },
+            "muted_context": true,
+            "highlight_faces": [
+              "F0"
+            ],
+            "face_labels": [
+              "F0"
+            ],
+            "face_loop_arrow_fraction": 0.44,
+            "face_loop_label_fraction": 0.27,
+            "show_cycle_links": true
+          }
+        ],
+        "tint_context_faces": true
+      },
+      "render_filenames": {
+        "light": "three-cycles-one-mesh.png"
+      }
+    }
+  ]
+}

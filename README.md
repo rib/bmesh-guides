@@ -24,6 +24,9 @@ implementations of a radial-edge structure - even though the concept is very
 powerful - and so it's one of the few resources to learn from. So this
 documentation is also meant to be a bridge between those sources.
 
+Use the [illustration review checklist](ILLUSTRATION_REVIEW.md) when adding or
+revising figures in these guides.
+
 ## Why radial-edge meshes?
 
 A *boundary representation* describes a surface by its vertices, edges, and
