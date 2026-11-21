@@ -1112,7 +1112,9 @@ its Euler-operator core:
     a sharp edge or a pointed corner into a multi-faceted transition. The
     largest, most geometry-heavy operator in the kernel — a topological surgery
     (build a ring of offset verts and a cap/strip of new faces) wrapped around a
-    numeric placement solver, and by a wide margin the longest chapter here. It
+    numeric placement solver, and by a wide margin the longest chapter here.
+    `BEVEL.md` holds the intro and the section index; the sections themselves
+    live in the [`operators/bevel/`](operators/bevel/) pages. It
     pins the operator's purpose and the **complete** parameter / slot surface
     (§1, every BMOP slot — `offset`/`offset_type`, `segments`,
     `profile`/`profile_type`/`custom_profile`, `affect`, `clamp_overlap`,
