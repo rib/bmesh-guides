@@ -2678,7 +2678,7 @@ primitives* (§8.7 of the radial-edge structure doc) plus element creation.
 
 Two inset implementations are considered compatible if, for every
 operator-parameter tuple and every input mesh, the post-inset meshes are
-**isomorphic per [`MESH_COMPARISON.md`](MESH_COMPARISON.md)** modulo:
+**isomorphic per [`MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
 - vertex positions to within a small floating-point tolerance (the offset
   solver uses different-but-equivalent arithmetic across implementations);

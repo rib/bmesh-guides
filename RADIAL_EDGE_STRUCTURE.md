@@ -284,7 +284,15 @@ smallest mesh that exhibits it. The structs are pseudocode — real
 implementations vary the storage (handles vs. pointers, packed arrays vs.
 nodes); the field relationships are what matter.
 
+[![Three views of one mesh show the vertex disk, edge radial, and face boundary with their stored entry pointers and next and previous links.](assets/illustrations/three-cycles-one-mesh.webp)](assets/illustrations/three-cycles-one-mesh.webp)
+
+*The three cycles on one mesh. The orange arrows show the links for the cycle selected in each view.*
+
 #### Vertices and Disk Cycles — the edges around a vertex
+
+[![Four edges meet at a single vertex. The directed disk links visit those edges in their stored order.](assets/illustrations/vertex-disk-light.webp)](assets/illustrations/vertex-disk-light.webp)
+
+*The disk starts at the vertex’s stored entry edge and visits the incident edges in link order.*
 
 ```rust
 struct Vertex {
@@ -346,6 +354,10 @@ edges.*
 
 #### Edges and Radial Cycles — the loops around an edge
 
+[![Three colored faces meet at one edge. A loop from each face projects to a marked position on the directed radial cycle.](assets/illustrations/edge-radial-light.webp)](assets/illustrations/edge-radial-light.webp)
+
+*Each colored loop belongs to its own face. The projected ring shows the stored radial links between those loops.*
+
 ```rust
 struct Edge {
     /// The two endpoint vertices, in no particular order.
@@ -405,6 +417,10 @@ the two rules' interaction is what fixes the first loop of a vertex fan (§6.5).
 you whether the edge is wire, boundary, manifold, or non-manifold.*
 
 #### Faces and Loop Cycles — the loops around a face
+
+[![Arrows around a quadrilateral follow the four directed loops that form its boundary.](assets/illustrations/face-loop-light.webp)](assets/illustrations/face-loop-light.webp)
+
+*Following the face’s loop links from its stored entry traces the boundary in winding order.*
 
 ```rust
 struct Face {

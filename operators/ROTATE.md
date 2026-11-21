@@ -133,7 +133,7 @@ that frame, `effective = space⁻¹ · matrix_pivoted · space`, with the all-ze
 sentinel default meaning "world space, apply `matrix_pivoted` directly"
 (TRANSFORM.md §4).
 
-The contrast with [translate](TRANSLATE.md#3-the-space-parameter--usually-a-no-op-for-translate)
+The contrast with [translate](TRANSLATE.md#translate-space-parameter)
 is sharp. Translate's matrix is a *pure translation*, which commutes with a
 pure-translation `space`, so for translate `space` is almost always a no-op.
 Rotate's recentred matrix has a **non-trivial linear block** (the rotation `R`),

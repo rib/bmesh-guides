@@ -1,0 +1,47 @@
+body[data-md-color-scheme="default"] {
+  --md-typeset-a-color: #155ab3;
+  --md-accent-fg-color: #155ab3;
+  --md-accent-fg-color--transparent: #155ab314;
+  font-family: Inter, "Noto Sans", "DejaVu Sans", system-ui, sans-serif;
+}
+
+.md-grid {
+  max-width: 80rem;
+}
+
+.md-typeset {
+  font-size: 0.85rem;
+}
+
+.md-typeset h1 {
+  color: var(--md-default-fg-color);
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  margin-bottom: 1.35rem;
+}
+
+.md-typeset > p,
+.md-typeset > ul,
+.md-typeset > ol {
+  max-width: 78ch;
+}
+
+.md-typeset > p:has(> a[href*="/illustrations/"] > img) {
+  max-width: none;
+  margin-bottom: 0.5rem;
+}
+
+.md-typeset a[href*="/illustrations/"] > img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.4rem;
+  cursor: zoom-in;
+}
+
+.md-typeset > p:has(> a[href*="/illustrations/"] > img) + p:has(> em:only-child) {
+  margin-top: 0;
+  color: var(--md-default-fg-color--light);
+  font-size: 0.75rem;
+}

@@ -400,7 +400,7 @@ exist, these cases cannot be landed as runnable scaffolds — see §7.
   bindings (§6.3, strategy 1).
 
 The gate-blindness and the FFI gap are tracked as a follow-up in
-[`../../bmesh-parity/FOLLOWUPS.md`](../../bmesh-parity/FOLLOWUPS.md) and in the
+[`../../bmesh-parity/FOLLOWUPS.md`](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) and in the
 operator's matrix file.
 
 ---

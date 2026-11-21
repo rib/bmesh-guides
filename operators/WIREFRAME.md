@@ -615,10 +615,10 @@ edges are creased — the struts' long edges and the window edges are left
 uncreased.
 
 This axis is **invisible to the canonical A/B parity gate** unless the canonical
-form captures the edge-crease layer; see [`BMESH.md`](BMESH.md) §10 on which
+form captures the edge-crease layer; see [`BMESH.md`](../BMESH.md) §10 on which
 customdata layers participate in canonical equality. An A/B test of `use_crease`
 that asserts only topology will not see the crease values — see the matrix file
-[`bmesh-parity/operators/wireframe.md`](../../bmesh-parity/operators/wireframe.md)
+[`bmesh-parity/operators/wireframe.md`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/wireframe.md)
 for the value-comparison caveat.
 
 ---
@@ -841,7 +841,7 @@ per-corner heap allocation in the bridge pass once the arrays are sized.
 
 Two wireframe implementations are compatible if, for every parameter set and
 every input region, the post-wireframe meshes are **isomorphic per
-[`MESH_COMPARISON.md`](MESH_COMPARISON.md)** modulo:
+[`MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
 - the emission order of generated verts/edges/faces in `faces.out`;
 - floating-point tolerance on positions — the inset tangent (§4.3), the shell
@@ -916,7 +916,7 @@ reachable. Either way the modifier-layer behaviour is unobservable through
 `bms_wireframe`. They are therefore
 **triaged-excluded** — by-design omissions, not unimplemented parity gaps — and
 carry 🚫 rows in the matrix file
-[`bmesh-parity/operators/wireframe.md`](../../bmesh-parity/operators/wireframe.md).
+[`bmesh-parity/operators/wireframe.md`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/wireframe.md).
 This follows the established exclusion convention for modifier/sculpt-layer data
 documented in [`BMESH.md`](../BMESH.md) §10.2, and the local precedent of the §9
 `material_offset` BMOP-layer 🚫 row.
@@ -941,7 +941,7 @@ documented in [`BMESH.md`](../BMESH.md) §10.2, and the local precedent of the �
   wireframe slots are `faces`, `thickness`, `offset`, `use_replace`,
   `use_boundary`, `use_even_offset`, `use_relative_offset`, `use_crease`,
   `crease_weight`, and `material_offset` (see the slot listing in
-  [`bmesh-parity/operators/wireframe.md`](../../bmesh-parity/operators/wireframe.md))
+  [`bmesh-parity/operators/wireframe.md`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/wireframe.md))
   — there is no deform-group slot. The weight lookup is a modifier/editor concern
   that never enters the kernel operator, so it cannot be driven or observed
   through the canonical A/B gate and is deliberately excluded on the same grounds.
@@ -949,9 +949,9 @@ documented in [`BMESH.md`](../BMESH.md) §10.2, and the local precedent of the �
 The precedent for both is the §9 BMOP-layer `material_offset` 🚫 row together
 with the [`BMESH.md`](../BMESH.md) §10.2 modifier/sculpt-data exclusion
 convention (the same convention behind the Multires `CD_MDISPS` 🚫 rows on
-[`inset_region`](../../bmesh-parity/operators/inset_region.md),
-[`solidify`](../../bmesh-parity/operators/solidify.md), and
-[`reverse_faces`](../../bmesh-parity/operators/reverse_faces.md)): behaviour that
+[`inset_region`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/inset_region.md),
+[`solidify`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/solidify.md), and
+[`reverse_faces`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/reverse_faces.md)): behaviour that
 is genuinely Blender-modifier/editor-specific, not part of mesh-kernel semantics,
 and invisible to the canonical comparison is excluded rather than tracked as an
 open gap.

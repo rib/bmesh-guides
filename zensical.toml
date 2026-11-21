@@ -1,0 +1,126 @@
+[project]
+site_name = "Radial Mesh Guides"
+site_description = "Radial-edge mesh topology, BMesh, and mesh editing operators"
+repo_name = "kurn-app/bmesh-guides"
+repo_url = "https://github.com/kurn-app/bmesh-guides"
+docs_dir = "docs"
+site_dir = "site"
+dev_addr = "127.0.0.1:8765"
+extra_css = ["stylesheets/guide.css"]
+watch = [
+  "RADIAL_EDGE_STRUCTURE.md",
+  "BMESH.md",
+  "BMESH_API.md",
+  "BMESH_POLYGON_TRIANGULATION.md",
+  "MESH_COMPARISON.md",
+  "operators",
+  "assets/illustrations",
+  "LICENCES",
+]
+
+nav = [
+  { "Start here" = "index.md" },
+  { "Foundations" = [
+    { "The radial-edge structure" = "RADIAL_EDGE_STRUCTURE.md" },
+    { "BMesh design" = "BMESH.md" },
+    { "BMesh API" = "BMESH_API.md" },
+    { "Mesh comparison" = "MESH_COMPARISON.md" },
+    { "Polygon triangulation" = "BMESH_POLYGON_TRIANGULATION.md" },
+  ] },
+  { "Operators" = [
+    { "Create geometry" = [
+      "operators/CONTEXTUAL_CREATE.md",
+      "operators/CREATE_VERT.md",
+      "operators/CREATE_CIRCLE.md",
+      "operators/CREATE_CONE.md",
+      "operators/CREATE_CUBE.md",
+      "operators/CREATE_GRID.md",
+      "operators/CREATE_ICOSPHERE.md",
+      "operators/CREATE_UVSPHERE.md",
+      "operators/CONVEX_HULL.md",
+      "operators/DUPLICATE.md",
+      "operators/SPIN.md",
+    ] },
+    { "Extend and reshape" = [
+      "operators/BEVEL.md",
+      "operators/EXTRUDE.md",
+      "operators/INSET.md",
+      "operators/OFFSET_EDGELOOPS.md",
+      "operators/REGION_EXTEND.md",
+      "operators/SOLIDIFY.md",
+      "operators/WIREFRAME.md",
+    ] },
+    { "Connect and fill" = [
+      "operators/BRIDGE_LOOPS.md",
+      "operators/CONNECT_VERT_PAIR.md",
+      "operators/CONNECT_VERTS.md",
+      "operators/CONNECT_VERTS_CONCAVE.md",
+      "operators/CONNECT_VERTS_NONPLANAR.md",
+      "operators/EDGELOOP_FILL.md",
+      "operators/EDGENET_FILL.md",
+      "operators/EDGENET_PREPARE.md",
+      "operators/GRID_FILL.md",
+      "operators/HOLES_FILL.md",
+      "operators/JOIN_TRIANGLES.md",
+      "operators/TRIANGLE_FILL.md",
+    ] },
+    { "Cut and subdivide" = [
+      "operators/BISECT_EDGES.md",
+      "operators/BISECT_PLANE.md",
+      "operators/POKE.md",
+      "operators/SPLIT.md",
+      "operators/SPLIT_EDGES.md",
+      "operators/SUBDIVIDE_EDGERING.md",
+      "operators/SUBDIVIDE_EDGES.md",
+      "operators/UNSUBDIVIDE.md",
+    ] },
+    { "Merge, dissolve, and delete" = [
+      "operators/COLLAPSE.md",
+      "operators/DELETE.md",
+      "operators/DISSOLVE_DEGENERATE.md",
+      "operators/DISSOLVE_EDGES.md",
+      "operators/DISSOLVE_FACES.md",
+      "operators/DISSOLVE_LIMIT.md",
+      "operators/DISSOLVE_VERTS.md",
+      "operators/FIND_DOUBLES.md",
+      "operators/POINTMERGE.md",
+      "operators/REMOVE_DOUBLES.md",
+      "operators/WELD_VERTS.md",
+    ] },
+    { "Transform and smooth" = [
+      "operators/BEAUTIFY_FILL.md",
+      "operators/FLIP_QUAD_TESSELLATION.md",
+      "operators/MIRROR.md",
+      "operators/PLANAR_FACES.md",
+      "operators/RECALC_FACE_NORMALS.md",
+      "operators/REVERSE_FACES.md",
+      "operators/ROTATE.md",
+      "operators/ROTATE_EDGES.md",
+      "operators/SCALE.md",
+      "operators/SMOOTH_LAPLACIAN_VERT.md",
+      "operators/SMOOTH_VERT.md",
+      "operators/SYMMETRIZE.md",
+      "operators/TRANSFORM.md",
+      "operators/TRANSLATE.md",
+    ] },
+    { "Edit face-corner attributes" = [
+      "operators/AVERAGE_VERT_FACEDATA.md",
+      "operators/COLLAPSE_UVS.md",
+      "operators/FACE_ATTRIBUTE_FILL.md",
+      "operators/POINTMERGE_FACEDATA.md",
+      "operators/REVERSE_COLORS.md",
+      "operators/REVERSE_UVS.md",
+      "operators/ROTATE_COLORS.md",
+      "operators/ROTATE_UVS.md",
+    ] },
+  ] },
+]
+
+[project.theme]
+font = false
+features = ["navigation.path", "navigation.top", "toc.follow", "search.highlight"]
+
+[project.theme.palette]
+scheme = "default"
+primary = "blue"
+accent = "deep orange"

@@ -37,7 +37,7 @@ The single most important fact about this operator, and the one that governs
 its entire test strategy, is in **§1.1**: triangle-fill's fill engine is a
 **scanline sweep fill**, *not* a constrained-Delaunay triangulation. It does
 **not** consume the [Constrained Delaunay triangulation
-prerequisite](../../bmesh-parity/prerequisites/constrained_delaunay.md). A
+prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/constrained_delaunay.md). A
 loopmesh implementation that fills with a CDT will produce a *valid but
 different* triangulation, which has direct consequences for how the operator
 can be A/B-compared (§9).
@@ -47,7 +47,7 @@ The face-creation primitive is the triangle form of `BM_face_create_quad_tri`
 called with a no-double discipline so a triangle whose three edges already exist
 reuses them rather than duplicating. The beautify post-pass is the
 `beautify_fill` operator (a sibling fill operator, tracked in the
-[Fill operators](../../bmesh-parity/BMESH_PARITY.md) overview);
+[Fill operators](https://github.com/kurn-app/bmesh-parity/blob/main/BMESH_PARITY.md) overview);
 the dissolve post-pass is built from the Join-Face-Kill-Edge (JFKE) Euler
 operator ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) via
 `BM_faces_join_pair` ([`../BMESH_API.md`](../BMESH_API.md) §5).
@@ -103,7 +103,7 @@ then the result is a *beautified sweep fill*, not a from-scratch CDT, and it can
 differ from a true CDT on co-circular configurations.
 
 **Consequence for the CDT prerequisite.** The
-[CDT prerequisite](../../bmesh-parity/prerequisites/constrained_delaunay.md)
+[CDT prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/constrained_delaunay.md)
 listed triangle-fill as its "clearest case" with an explicit hedge. The hedge
 resolves to: **triangle-fill does not consume the `CdtProvider`.** A loopmesh
 triangle-fill that is faithful to BMesh's *output* is built on a sweep fill +
@@ -540,7 +540,7 @@ configuration the dissolve pass needs.
 
 When `use_beauty` is set, after the raw fill is built the operator runs the
 **beautify_fill** operator over the fill faces and edges (the sibling fill
-operator tracked in the [Fill operators](../../bmesh-parity/BMESH_PARITY.md)
+operator tracked in the [Fill operators](https://github.com/kurn-app/bmesh-parity/blob/main/BMESH_PARITY.md)
 overview). Beautify walks the fill's interior edges and, for each manifold interior edge
 shared by two fill triangles, considers **rotating** it: the edge `{a,c}` shared
 by triangles `(a,b,c)` and `(a,c,d)` can be replaced by the *other* diagonal

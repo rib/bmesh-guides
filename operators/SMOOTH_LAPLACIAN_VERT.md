@@ -474,7 +474,7 @@ scale = `−λ/(4·vweight_raw·ring_area)`. The pivot-only shortcut (accumulate
 to `curr`) yields a `ring_area` ~3× too small and over-smooths ~×3 — it is the
 single most likely parity break here. Matching the *solver* is not enough; matching
 the *assembly* is the gate (this is exactly the caveat the
-[Laplacian solve prerequisite](../../bmesh-parity/prerequisites/laplacian_solve.md)
+[Laplacian solve prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/laplacian_solve.md)
 flags).
 
 ### 4.6 A worked one-fan example
@@ -1049,7 +1049,7 @@ What is **numerically determined** (and therefore the parity gate):
   solver, not BMesh's) but tight enough to catch an *assembly* divergence — a
   wrong cotangent, area normalisation, boundary classification, or λ convention
   moves the solution well outside solver noise. This is the
-  [Laplacian solve prerequisite](../../bmesh-parity/prerequisites/laplacian_solve.md)'s
+  [Laplacian solve prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/laplacian_solve.md)'s
   **Tier-1 numeric A/B** gate.
 
 - **Topology** — identical to the input: same counts, incidence, loop cycles. A
@@ -1152,7 +1152,7 @@ topology+position pin.
   family.
 
 - The **Laplacian solve** is a [shared
-  prerequisite](../../bmesh-parity/prerequisites/laplacian_solve.md): the sparse
+  prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/laplacian_solve.md): the sparse
   SPD assemble-and-solve. This guide is the operator-side companion that pins the
   **assembly** half (weights, areas, boundary, λ) the prerequisite flags as the
   place parity is actually decided; the prerequisite owns the solver-adoption

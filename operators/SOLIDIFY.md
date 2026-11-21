@@ -240,7 +240,7 @@ Two distinct fallbacks exist and must not be confused:
 
 1. **Region-non-manifold vertex** → the *standard* per-vertex normal computed
    over the vertex's incident faces (the angle-weighted vertex normal from
-   [`BMESH.md`](BMESH.md) §11 — angle-weighted, *not* area-weighted). The
+   [`BMESH.md`](../BMESH.md) §11 — angle-weighted, *not* area-weighted). The
    smoothed estimate is not reliable across a non-manifold fan, so the operator
    backs off to the plain normal.
 
@@ -539,8 +539,8 @@ The reverse-faces flip is run with its multires-flip option enabled, so any
 multiresolution displacement grid (`CD_MDISPS`) on the input faces is flipped
 in lockstep with the winding. This is **invisible to the canonical A/B parity
 gate** (the canonical form captures no displacement-grid axis, and no fixture
-can build such a layer; see [`BMESH.md`](BMESH.md) §10.2 and the matrix row in
-[`bmesh-parity/operators/solidify.md`](../../bmesh-parity/operators/solidify.md)).
+can build such a layer; see [`BMESH.md`](../BMESH.md) §10.2 and the matrix row in
+[`bmesh-parity/operators/solidify.md`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/solidify.md)).
 It is noted here only so an implementor knows the flip is *winding + multires*,
 not winding alone — matching the same by-design exclusion that `inset_region`,
 `extrude_face_region`, `poke`, and `reverse_faces` carry.
@@ -857,7 +857,7 @@ of §6.2, which is sculpt-data behaviour invisible to the canonical gate (the
 separate precedent shared with the `extrude_face_region` / `inset_region` /
 `poke` / `triangulate` / `reverse_faces` multires rows). Each is recorded as a
 🚫 row in the matrix file
-[`bmesh-parity/operators/solidify.md`](../../bmesh-parity/operators/solidify.md).
+[`bmesh-parity/operators/solidify.md`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/solidify.md).
 
 - **Even-thickness *mode-selection* / thickness-clamp slider.** The kernel
   already produces a high-quality perpendicular-even offset *unconditionally*:
@@ -920,7 +920,7 @@ the scratch buffer is sized.
 
 Two solidify implementations are compatible if, for every `(thickness)` and
 every input region, the post-solidify meshes are **isomorphic per
-[`MESH_COMPARISON.md`](MESH_COMPARISON.md)** modulo:
+[`MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
 - the order of duplicate verts/edges/faces in `geom.out` (the region-extrude
   sub-operator's emission order; see [`EXTRUDE.md`](EXTRUDE.md) §14);

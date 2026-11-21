@@ -1,31 +1,39 @@
 # Radial-Edge Meshes, and the design of Blender's BMesh
 
-This repo provides a self-contained reference for implementing
-**radial-edge mesh data structures**: a family of boundary representations used
-to edit and operate on 3D surface meshes. It also explains how **Blender’s BMesh**
-realises a mature, scalable, and simplified variant of that family.
+These guides explain how to implement a **radial-edge mesh** for editing
+3D surfaces. The first chapters describe how vertices, edges, faces, and
+directed loops record connectivity, including non-manifold cases where
+three or more faces share an edge. The operator guides trace how
+extrude, dissolve, and bevel change those connections.
 
-The documents are implementation-agnostic. Their aim is twofold: to explain the
-ideas behind radial-edge meshes clearly enough to reason about and build one,
-and to draw on BMesh as a real-world worked example of a radial-edge mesh that
-is known to scale to large meshes and to express a wide range of high-level
-modeling operations.
+**Blender’s BMesh** is the worked example, with Weiler’s original
+radial-edge structure as the foundation. The guides describe the data structures
+and algorithms, so you can build your own radial-edge mesh library that matches
+BMesh’s behavior.
 
-If you are setting out to implement your own radial-edge mesh editing library
-with the same kind of expressiveness and performance as BMesh, these are meant
-to be a useful reference.
+Most of the content in this guide is AI generated, and there's a lot of
+"load-bearing" fluff to wade through in the current writing style. Considering
+the real lack of documentation on radial-edge meshes, I think it's still worth
+publishing at this stage and hopefully the style and readability can improve
+over time.
 
-A lot of this documentation has been written with the help of Claude Code / Opus
-4.7, which has been invaluable for clarifying radial-edge concepts that come
-from Weiler's early work in the 1980s. Weiler's original papers and PhD thesis
-are the primary sources for the ideas that underpin BMesh but are not always the
-easiest to read. Blender's BMesh implementation is also one of the few modern
-implementations of a radial-edge structure - even though the concept is very
-powerful - and so it's one of the few resources to learn from. So this
-documentation is also meant to be a bridge between those sources.
+## Local guide preview
 
-Use the [illustration review checklist](ILLUSTRATION_REVIEW.md) when adding or
-revising figures in these guides.
+From this repository root, start the Zensical preview.
+
+```sh
+uvx --isolated zensical==0.1.3 serve
+```
+
+Open <http://127.0.0.1:8765/>. The preview rebuilds when you edit an existing
+guide. Zensical follows the symbolic links in [`docs/`](docs/) to the original
+Markdown and the published stills. When adding a guide, update the sidebar in
+[`zensical.toml`](zensical.toml) and restart the preview. Edit the homepage in
+[`docs/index.md`](docs/index.md). See the [Blender illustration workflow](blender/README.md)
+for generating images to review.
+
+To validate links and build the static site into `site/`, run
+`uvx --isolated zensical==0.1.3 build --clean --strict`.
 
 ## Why radial-edge meshes?
 
@@ -1668,10 +1676,16 @@ its Euler-operator core:
 Further per-operator chapters will land here
 as the parity work uncovers a need for them.
 
+## Acknowledgments
+
+Much of this documentation was written with help from Claude Code and
+Opus 4.7, particularly in clarifying the concepts in Weiler’s original
+papers and PhD thesis.
+
 ## License
 
 This work is marked CC0 1.0. To view a copy of this mark, visit
 <https://creativecommons.org/publicdomain/zero/1.0/> or see
-[LICENSES/CC0-1.0.txt](LICENSES/CC0-1.0.txt).
+[LICENCES/CC0-1.0.txt](LICENCES/CC0-1.0.txt).
 
 SPDX-License-Identifier: CC0-1.0

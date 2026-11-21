@@ -196,7 +196,7 @@ The rest of this chapter unpacks each phase.
 ### 3.1 Phase one — flagging the input
 
 Tagging uses two operator-scratch flag bits, freshly pushed at the start of
-the operator (see [`BMESH.md`](BMESH.md) §7 on the layered tool-flag
+the operator (see [`BMESH.md`](../BMESH.md) §7 on the layered tool-flag
 system). One bit, conceptually `INPUT`, marks every input element; the
 other, `DEL`, marks elements that phase 5 should delete.
 
@@ -591,7 +591,7 @@ hflag merge rule for the new *vertical* edges is described in §4.4.
 The two vertical edges of a wall (between `v1_old`-`v1_dup` and
 `v2_old`-`v2_dup`) are not duplicates of anything; they're fresh edges
 that the wall needs as its left and right sides. Their persistent hflags
-(seam, sharp, smooth — see [`BMESH.md`](BMESH.md) §6 on hflags) are
+(seam, sharp, smooth — see [`BMESH.md`](../BMESH.md) §6 on hflags) are
 inferred from the surround:
 
 - For each of the two endpoint verts, walk the disk cycle through the
@@ -775,7 +775,7 @@ not, they're created.
 
 The intuition for the rule: *the wall must contribute a loop on `e_dup`
 that runs opposite to the duplicate face's loop on `e_dup`.* That's the
-radial-consistency requirement (see [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)
+radial-consistency requirement (see [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
 §4). Picking `edge_normal_flip` from `e_dup`'s first loop and then
 flipping if `use_normal_flip` is asserted gives exactly that. The
 `use_normal_from_adjacent` branch is the *fallback* for chained extrudes
@@ -941,7 +941,7 @@ merge, in lock-step with the boundary walk:
 
 1. *Join* the wall face with its surround by killing the shared original
    edge between them, using the join-face-kill-edge Euler operator (§8.4
-   of [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)). The wall
+   of [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)). The wall
    and the surround coalesce into a single larger face. The original
    boundary edge disappears in the join.
 
@@ -951,14 +951,14 @@ merge, in lock-step with the boundary walk:
    > (§8.4) **reuses** the surround face's handle: the wall's loops are
    > re-stamped onto it **in place**, no fresh loop is minted, and so —
    > by the entry-motion discriminant of
-   > [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §6.5 ("There
+   > [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5 ("There
    > is no third rule") — **every perimeter edge of the enlarged face
    > keeps its radial entry exactly where it was**, on the same loop, at
    > the same cyclic position. Only the killed boundary edge's own radial
    > cycle goes away, with the edge.
    >
    > This is the **opposite** of what the *composed* face join does
-   > ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9, "Face
+   > ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
    > join") — the merge used throughout the dissolve family and by edge
    > rotate. That one **constructs** its union as a new face, so it mints
    > a fresh loop on every perimeter edge and re-seats each of those
@@ -1031,7 +1031,7 @@ whereas a vert with a surviving (kept) wall retains that wall's vertical
 edge and stays at degree ≥ 3.
 
 The collapse itself uses the edge-collapse mid-level operation (Join Vert,
-Kill Edge — §8.5 of [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md):
+Kill Edge — §8.5 of [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md):
 kill the vert, fuse its two surviving edges into one). Of the two survivors, the
 operator collapses **along the one carrying the collapse-candidate edge
 flag** if either does — that flagged survivor is the wall's vertical
@@ -1474,7 +1474,7 @@ Other observable contracts:
 - *Index tables are invalidated.* The operator creates and (typically)
   destroys many elements. Any element-index table or cached index from
   before the call is stale by the time the call returns. See
-  [`BMESH_API.md`](BMESH_API.md) on index-table dirty bits.
+  [`BMESH_API.md`](../BMESH_API.md) on index-table dirty bits.
 - *The active face, if it was extruded, becomes the duplicate.* If
   `act_face` was in the input, it is remapped to its duplicate via the
   duplicate sub-operator's face-map.
@@ -1529,7 +1529,7 @@ For a region of N input faces with B boundary edges:
 
 Two extrude implementations are considered compatible if, for every
 operator-parameter tuple and every input mesh, the post-extrude meshes
-are **isomorphic per [`MESH_COMPARISON.md`](MESH_COMPARISON.md)** modulo:
+are **isomorphic per [`MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
 - the order of the duplicate verts/edges/faces in the output buffer
   (which follows the duplicate sub-operator's own emission order, which

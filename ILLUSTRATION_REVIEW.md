@@ -37,6 +37,7 @@ feature you inspected. Use these results for the render under review:
 | Controls overlap | Check the gap between each label and nearby lines, dots, and text at reading size. An overlapping label or a cluster that obscures which side each name refers to fails. For loops on a shared edge, check the projected strokes wherever their lengths overlap. Each loop needs a visible gap from its neighbors. Flag the closest pair and give the visible or measured clearance. Say how a crossing differs from a connection there. |
 | Keeps identities and style consistent | Compare the same concept across every panel and the reference figure. Check display names, colors, start markers, arrow shapes, stroke patterns, and inset or projection conventions. Compare actual face tints, including opacity. Record identity and style findings separately. For a deliberate difference, explain what it encodes and where the reader learns it. |
 | Fits the document | At which widths did you check the render? Name the smallest text or mark you checked, any clipping or wasted space, and what you observed beside the referring paragraph. |
+| Reads on a phone | Check the figure in the guide at a portrait phone viewport, such as 390 CSS pixels wide. Record the viewport width and the hardest label or mark to read. Fail if the reader needs to zoom or scroll sideways to read a label or trace a relationship. Prefer portrait layouts. Split side-by-side panels into separate images that stack vertically, using consistent labels and colors across the images. |
 
 ## Inventory the labels
 

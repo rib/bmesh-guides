@@ -30959,7 +30959,7 @@ them:
 > `B_1` / `B_3` pair on the split sector's own face and on the patch face — is
 > **not** measured here and **not** pinned by any A/B arm. It is filed as a named
 > residual, `bevel:seg1-miter-loop-interp`, in
-> [`../../bmesh-parity/FOLLOWUPS.md`](../../bmesh-parity/FOLLOWUPS.md) with the
+> [`../../bmesh-parity/FOLLOWUPS.md`](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) with the
 > reproducer parameters. Treat the donor rules above as complete for the per-face
 > block and silent on the per-loop blend.
 
@@ -33587,7 +33587,7 @@ implementation still tests `vmesh_method == ADJ`; what it no longer needs is the
 about the fill, not the parameter.
 
 It is the DAG stage after the fills in
-[`../../bmesh-parity/prerequisites/bevel_vmesh.md`](../../bmesh-parity/prerequisites/bevel_vmesh.md).
+[`../../bmesh-parity/prerequisites/bevel_vmesh.md`](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/bevel_vmesh.md).
 What this section pins to implementable depth: the reflex/non-reflex
 classification (§8.9.1), the outer miter boundvert additions and neighbour-plane
 repositioning (§8.9.2), the inner miter arc-start construction and `spread`

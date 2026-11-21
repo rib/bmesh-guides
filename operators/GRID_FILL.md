@@ -33,10 +33,10 @@ the only fill in the family that **creates new vertices** (the lattice interior)
 
 The single most important classification fact — the one that resolves the
 standing question in
-[`../../bmesh-parity/FOLLOWUPS.md`](../../bmesh-parity/FOLLOWUPS.md) under
+[`../../bmesh-parity/FOLLOWUPS.md`](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) under
 "Fill family ↔ CDT" — is that **grid-fill is a structured grid fill, not a
 triangulation, and therefore does not consume the
-[Constrained Delaunay triangulation prerequisite](../../bmesh-parity/prerequisites/constrained_delaunay.md).**
+[Constrained Delaunay triangulation prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/constrained_delaunay.md).**
 A grid of quads spanning a four-sided region needs no Delaunay test, no sweep,
 and no circumcircle question; the operator computes a lattice of vertex positions
 by interpolation and builds quads over it. See §1.1.
@@ -76,7 +76,7 @@ non-uniqueness (contrast [`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §1.1 / §9), an
 no circumcircle or Delaunay question of any kind.
 
 **Consequence for the CDT prerequisite.** The
-[FOLLOWUPS "Fill family ↔ CDT"](../../bmesh-parity/FOLLOWUPS.md) breakdown listed
+[FOLLOWUPS "Fill family ↔ CDT"](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) breakdown listed
 grid-fill among the fill operators to classify. That resolves to **no: grid-fill
 does not consume the `CdtProvider`.** A loopmesh implementation needs an edge-loop
 walk, a rail-discovery path search, an interior-vertex interpolation, and a quad
