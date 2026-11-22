@@ -111,7 +111,7 @@ Python through `execute_blender_code`, adjusting the root for another checkout:
 ```python
 import runpy
 
-root = "/path/to/radial-mesh-guides/blender"
+root = "/path/to/bmesh-guides/blender"
 builder = runpy.run_path(root + "/build.py", run_name="radial_illustrations")
 builder["build_all"](style_name="light")
 builder["render_all"](percentage=100)
@@ -159,7 +159,7 @@ even when its normal tool directory is read-only.
 Run this from the parent workspace.
 
 ```bash
-blender radial-mesh-guides/blender/radial-mesh.blend
+blender bmesh-guides/blender/radial-mesh.blend
 ```
 
 The sandbox launcher shares the host's dynamic linker cache and
@@ -168,7 +168,7 @@ or Intel oneAPI on the Arch Linux setup, use these library paths.
 
 ```bash
 LD_LIBRARY_PATH="/opt/rocm/lib:/opt/intel/oneapi/compiler/latest/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-  blender radial-mesh-guides/blender/radial-mesh.blend
+  blender bmesh-guides/blender/radial-mesh.blend
 ```
 
 Launch Blender graphically inside the same sandbox as the MCP server if you
@@ -317,9 +317,9 @@ need a deliberate rendering policy before they are used in guide figures.
 From the parent workspace root:
 
 ```bash
-python -m unittest discover -s radial-mesh-guides/blender -p test_topology.py
-blender --background --factory-startup --python radial-mesh-guides/blender/build.py -- --style light --render
-blender --background radial-mesh-guides/blender/radial-mesh.blend --python radial-mesh-guides/blender/verify_scene.py
+python -m unittest discover -s bmesh-guides/blender -p test_topology.py
+blender --background --factory-startup --python bmesh-guides/blender/build.py -- --style light --render
+blender --background bmesh-guides/blender/radial-mesh.blend --python bmesh-guides/blender/verify_scene.py
 ```
 
 The batch generator writes the default asset. For an experiment, supply

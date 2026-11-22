@@ -1,4 +1,4 @@
-# Radial Mesh Guides
+# BMesh Guides
 
 These guides explain how to implement a **radial-edge mesh** for editing
 3D surfaces. The first chapters describe how vertices, edges, faces, and

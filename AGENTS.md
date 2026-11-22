@@ -1,4 +1,4 @@
-# Writing the radial mesh guides
+# Writing the BMesh guides
 
 Write as a mesh kernel maintainer explaining an operation to a colleague
 who will implement it in another codebase. Assume the reader knows basic

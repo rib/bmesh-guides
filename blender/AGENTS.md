@@ -2,7 +2,7 @@
 
 Read [README.md](README.md), [../RADIAL_EDGE_STRUCTURE.md](../RADIAL_EDGE_STRUCTURE.md)
 §4 and §6, and the relevant operator guide before editing an illustration.
-This directory belongs to the standalone `radial-mesh-guides` Git repo.
+This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
@@ -128,8 +128,8 @@ requires source research. Keep third-party add-on code outside this repo.
 From the parent workspace root, run:
 
 ```bash
-python -m unittest discover -s radial-mesh-guides/blender -p test_topology.py
-blender --background radial-mesh-guides/blender/radial-mesh.blend --python radial-mesh-guides/blender/verify_scene.py
+python -m unittest discover -s bmesh-guides/blender -p test_topology.py
+blender --background bmesh-guides/blender/radial-mesh.blend --python bmesh-guides/blender/verify_scene.py
 ```
 
 In live Blender, `runpy.run_path(path_to_verify_scene_py, run_name="__main__")`

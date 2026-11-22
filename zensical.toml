@@ -1,5 +1,5 @@
 [project]
-site_name = "Radial Mesh Guides"
+site_name = "BMesh Guides"
 site_description = "Radial-edge mesh topology, BMesh, and mesh editing operators"
 repo_name = "kurn-app/bmesh-guides"
 repo_url = "https://github.com/kurn-app/bmesh-guides"
