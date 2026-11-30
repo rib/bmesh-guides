@@ -26,10 +26,10 @@ domains:
   and connected to its original by a fresh wire edge. Useful for growing
   skin-modifier armatures and similar wire networks.
 
-The four share a winding-aware side-quad construction and the same loop-data
-copy pattern (§5, §6); their topology surgery is otherwise disjoint. Region
-extrude is described first and in full (§§2–8); discrete, edge-only, and
-per-vertex variants are described as simplifications in §§9–11.
+The four share a winding-aware side-quad construction (§5) and the same
+loop-data copy pattern (§4.3); their topology surgery is otherwise disjoint.
+Region extrude is described first and in full (§§2–8); discrete, edge-only,
+and per-vertex variants are described as simplifications in §§9–11.
 
 Contrast with **inset** ([`INSET.md`](INSET.md)): inset shrinks the region
 inward in its own plane and stitches walls between the original boundary and
@@ -52,14 +52,14 @@ and faces — and a small bag of booleans that fine-tune what comes out:
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `geom` | mixed element set | The selection. Verts, edges, and faces may all appear; the operator routes each by its kind. A face in `geom` implies its edges and verts are also part of the input (see §2.1). |
-| `edges_exclude` | edge → empty map | Edges in this set will *not* get a side wall built between original and duplicate, and (when wire) any wire boundary edge in the set is also killed outright. Useful to suppress walls on particular seams of the input. |
-| `use_keep_orig` | bool | If set, leave the original interior in place — both the original and the duplicate exist after the operator, sharing the same boundary side walls. If clear (the default), the original interior is deleted so only the duplicate remains, sharing walls with the surround — **but only when the input has a surround face on some edge.** A surround-free input (an isolated face, or a closed shell) leaves the originals in place even with this flag clear, because the deletion pass is gated on the presence of a surround (§3.2.1). |
+| `geom` | mixed element set | The selection. Verts, edges, and faces may all appear; the operator routes each by its kind. Duplication covers each named face's edges and verts, but the delete decision reads only the edges named in `geom` (§3.1). |
+| `edges_exclude` | edge → empty map | Edges in this set get no side wall between original and duplicate. An excluded edge that is wire when its wall would be built has its *original* killed, plus any of that edge's endpoints left without edges (§4.6). |
+| `use_keep_orig` | bool | If set, leave the original interior in place: both the original and the duplicate exist after the operator, joined by the side walls. If clear (the default), the original interior is deleted so only the duplicate remains, joined to the surround by the walls. Deletion also needs a named edge of `geom` with a face outside the input (§3.2.1). |
 | `use_normal_flip` | bool | Reverse the side wall winding. The default winding is chosen so that walls' outward face normals point away from the duplicated face (see §4.2); flipping inverts that choice. |
-| `use_normal_from_adjacent` | bool | Take side-wall winding cues from the *surrounding* (un-extruded) face's loop direction rather than the duplicated face's. Used when chaining extrudes (e.g. spin) so successive iterations' side walls stay consistent. |
-| `use_dissolve_ortho_edges` | bool | After building the walls, dissolve any boundary wall whose surviving surround face is roughly *perpendicular* to the average lift normal of the extruded region — an "orthogonal edge" wall — absorbing it into that surround. Geared at the extrude-manifold gesture (lifting a face whose neighbours stand at right angles, e.g. the top of a box) where the operator would otherwise leave a thin sliver wall on each already-perpendicular side. The gate reads cached face normals; see §7.1–§7.2 for the exact predicate and the normal-validity precondition. |
+| `use_normal_from_adjacent` | bool | Take each wall's winding cue from the original edge's radial entry, as it stands when the wall is built, instead of from the duplicate face's loop. With no loop left on the original edge the cue is a fixed value. §5 gives the rule and the cases where it changes the result. Spin sets it on every step after the first. |
+| `use_dissolve_ortho_edges` | bool | While building the walls, absorb each wall whose original edge carries exactly one face, when that face is roughly *perpendicular* to the average lift normal. The wall is joined into that face, which is one of: the surround (originals deleted), a kept input face on a mesh-boundary edge (originals kept, §7.5), or the one face of a named edge with no input face (either way). Geared at the extrude-manifold gesture (lifting a face whose neighbours stand at right angles, e.g. the top of a box), where the operator would otherwise leave a sliver wall on each perpendicular side. The gate reads cached face normals; see §7.1–§7.2 for the predicate and the normal-validity precondition. |
 | `use_select_history` | bool | Carry the editor's selection history across the extrude: where the history names an element that's been extruded, rewrite the entry to name the duplicate. Pure bookkeeping; topology is unaffected. |
-| `skip_input_flip` | bool | If set, do not flip the normals of the original input faces when `use_keep_orig` is on. Used by chained operators (e.g. spin) that want to keep the original orientation rather than let extrude flip them as part of its kept-original cleanup. |
+| `skip_input_flip` | bool | If set, do not flip the original input faces when they are kept (§6.1). Used by chained operators (e.g. spin) that manage orientation themselves. |
 
 The output is a single mixed element buffer, `geom.out`, holding the
 **lifted duplicate only** — the geometry the duplicate sub-operator (§3.4)
@@ -80,9 +80,8 @@ boundary edge), not by reading them out of `geom.out`.
 
 The buffer is therefore the lifted-duplicate region — what the originals
 were copied to — not the union of cap plus walls. The original elements are
-deleted when the delete pass runs (the default *and* a surround on some
-input edge) or kept otherwise — with `use_keep_orig`, or for a surround-free
-input even under `use_keep_orig = false` (§3.2.1).
+deleted when the delete pass runs (`use_keep_orig` clear *and* a named
+input edge with a surround face) and kept otherwise (§3.2.1).
 
 ---
 
@@ -94,12 +93,14 @@ distinguishes (informally first, formally in §3):
 
 - **Input faces** — every face in `geom`. These will be *duplicated*. Their
   originals are deleted only when the delete pass actually runs — i.e. when
-  the selection touches a surround (non-input) face on some input edge
-  (`any_external == true`) and `use_keep_orig` is clear. A surround-free
-  input keeps its originals even with `use_keep_orig` clear (see §3.2.1).
+  a named input edge has a surround (non-input) face on its radial
+  (`any_external == true`) and `use_keep_orig` is clear. Otherwise the
+  originals are kept (see §3.2.1).
 - **Input edges** — every edge in `geom`, *plus* every edge of an input
-  face. Two kinds matter, distinguished by their *region radial count* — how
-  many of the radial faces of the edge are input faces:
+  face, for duplication and wall building. Only the edges named in `geom`
+  take part in the delete decision (§3.1). Two kinds matter, distinguished
+  by their *region radial count* — how many of the radial faces of the edge
+  are input faces:
   - **Boundary edge** — region radial count of 1 (manifold boundary of the
     region) or, when the operator declines a non-manifold case, of 0
     (wire-style input). Boundary edges get a side wall built; their
@@ -107,24 +108,29 @@ distinguishes (informally first, formally in §3):
   - **Interior edge** — region radial count ≥ 2 with no non-input face
     adjacent. These edges are *fully inside* the region. They are still
     duplicated (so the duplicated faces have edges to bind to), but get no
-    side wall, and the original is deleted along with the rest of the
-    interior *when the delete pass runs* (`any_external == true`). If the
-    whole input is surround-free, the delete pass never runs and the
-    interior edge survives alongside the kept originals (see §3.2.1, §6).
+    side wall. The original is deleted with the rest of the interior when
+    the delete pass runs (`any_external == true`) and the edge itself is
+    named in `geom`. An interior edge that is not named survives as a wire
+    edge. If the delete pass never runs, every interior edge survives
+    alongside the kept originals (see §3.2.1, §6).
 - **Input verts** — every vert in `geom`, *plus* every vert of an input
   edge, *plus* every vert of an input face. Each is duplicated. Whether the
-  original is deleted is decided by the *vert deletion test* in §3.3.
-- **Isolated input verts** — verts that are flagged "input" by the caller
-  but whose every incident edge and face is *also* input or otherwise marked
-  for deletion. These verts have nothing to anchor a wall to and would
-  otherwise become orphaned by the deletion phase. They are connected to
-  their duplicates by a fresh wire edge (§3.5).
-- **Wire input edges** — edges in `geom` with no face on either side. These
-  duplicate but get no side wall (no face context to wind a quad against);
-  they may also be suppressed entirely by `edges_exclude`. See §8.3.
+  original is deleted is decided by the *vert deletion test* in §3.2, which
+  does not care whether the vert was named.
+- **Isolated input verts** — verts named in `geom` with no named edge and
+  no named face incident (§3.4). Each is duplicated and linked to its
+  duplicate by a fresh wire edge (§3.5).
+- **Wire input edges** — named edges with no face. Each is duplicated, is
+  in the boundary map, and gets a quad wall unless it is in
+  `edges_exclude`, in which case its original is killed (§4.6, §8.3).
+- **Named edges with only non-input faces** — named edges that have faces,
+  none of them input. Each is duplicated, is in the boundary map and gets
+  a wall. Its faces are outside the input, so with `use_keep_orig` clear
+  it sets `any_external` (§3.2).
 
-The simple worked case — a 3×3 quad grid with the centre face in `geom`,
-nothing in `edges_exclude`, defaults elsewhere — looks like:
+The simple worked case — a 3×3 quad grid with the centre face and its
+edges and verts in `geom`, nothing in `edges_exclude`, defaults
+elsewhere — looks like:
 
 ```
                                                     ┌────┐
@@ -140,15 +146,16 @@ nothing in `edges_exclude`, defaults elsewhere — looks like:
 ```
 
 The centre face's four edges are all region-boundary: their non-input radial
-face is one of the four neighbours. The centre face itself is duplicated;
-the duplicate inherits the face's customdata and loops. The four original
-edges and the centre face get marked for deletion; four new vertical edges
-spring up between original and duplicate verts; four side-wall quads are
-built spanning each boundary edge to its duplicate. After the deletion
-phase, the original centre face is gone and the four neighbouring faces
-remain attached to the *original* boundary edges, which now also serve as
-the bottom side of the four walls. The duplicate face is the new top cap,
-ready to be translated upward by the caller.
+face is one of the four neighbours. The centre face is marked for deletion;
+its four edges and verts are not, because each touches a neighbour. The
+duplicate sub-operator copies the face with its edges and verts, and the
+copy inherits the face's customdata and loops. The delete pass then kills
+the original centre face, leaving the four neighbours attached to the
+*original* boundary edges. Only after that are the walls built: four new
+vertical edges between original and duplicate verts, and four side-wall
+quads spanning each original boundary edge to its duplicate. The original
+edges become the bottom side of the walls. The duplicate face is the new
+top cap, ready to be translated upward by the caller.
 
 The rest of this document walks every phase and edge case of that procedure
 to handle multi-face regions, isolated input verts, mesh-boundary edges,
@@ -159,267 +166,255 @@ optional ortho-edge dissolve.
 
 ## 3. The phases
 
-The operator runs five phases. Phase ordering matters because later phases
-read flags set by earlier ones, and the duplicate sub-operator (§4) needs
-the deletion flags to be settled before it runs.
+The operator runs its steps in this order. Each later step reads the state
+the earlier ones left, so the order is observable.
 
-1. **Tag input.** Mark every input element (face, edge, vert) with a fresh
-   operator-scratch flag, plus every implied element (faces' edges and
-   verts, edges' verts).
-2. **Decide what to delete.** Walk the input edges and verts; mark each one
-   that should be deleted because it sits strictly inside the region with
-   the *delete* flag. This is the phase that distinguishes boundary edges
-   (kept, used as the wall's lower side) from interior edges (deleted).
-3. **Duplicate and side-link.** Run the *duplicate* sub-operator on the
-   input set; it produces a duplicate of every input vert / edge / face,
-   plus an old→new boundary map of the boundary edges, plus an old→new
-   isolated-vert map of the lone input verts. Track that map.
-4. **Build the walls.** For each boundary edge, look up its duplicate via
-   the boundary map and build a four-vert quad spanning the two; copy
-   loop-customdata from the other radial loop across the original edge
-   onto the wall (§4.3).
-   For each isolated input vert, build a wire edge spanning original and
-   duplicate (§3.5).
-5. **Delete the originals.** If the region had any face neighbour outside
-   the input (i.e. some boundary edge had a non-input face on it), run the
-   delete sub-operator on the elements flagged in phase 2. This removes the
-   original interior; the boundary edges remain, now functioning as the
-   walls' lower side.
+1. **Tag input** (§3.1). Mark the faces and edges named in `geom` with the
+   `INPUT` flag. Named verts get no flag.
+2. **Decide what to delete** (§3.2). When `use_keep_orig` is clear, walk
+   the named edges, mark interior ones `DEL`, and record whether any named
+   edge has a face outside the input (`any_external`). Then mark `DEL` on
+   every vert left with nothing outside the deletion set, and on every
+   input face. These marks matter only if the delete pass runs.
+3. **Duplicate** (§3.4). Run the *duplicate* sub-operator on `geom`. It
+   copies every named vert, edge and face, plus the edges and verts of each
+   named face. It returns an old→new *boundary map* of the edges that will
+   get walls, and an old→new *isolated-vert map* of the lone named verts.
+4. **Delete the originals** (§6). If `any_external` is true, kill every
+   `DEL`-flagged face, then edge, then vert. Region edges with a surround
+   face keep it; mesh-boundary edges of the region are left with no face.
+5. **Flip kept originals** (§6.1). If the delete pass did not run and
+   `skip_input_flip` is clear, reverse every input face.
+6. **Build the walls** (§4, §5). For each boundary-map entry, apply
+   `edges_exclude` (§4.6), test the ortho-dissolve gate (§7.2), pick the
+   winding (§5), build a four-vert quad spanning the original edge and its
+   duplicate, and copy attributes onto it from the face across the
+   original edge (§4.3). If the gate fired, join the wall into that face
+   at once (§7.3).
+7. **Link isolated verts** (§3.5). Build a wire edge from each isolated
+   named vert to its duplicate.
+8. **Collapse** (§7.4). Only with `use_dissolve_ortho_edges`: collapse the
+   recorded verts that the joins left at degree 2 or less.
 
-If `use_keep_orig` is set, phase 5 is skipped entirely and phase 2 also
-makes no delete-flag decisions — both the original interior and the
-duplicate persist, sharing their boundary edges via the walls. Phase 4's
-walls then sit *between* two living copies of the region.
+So deletion and the kept-original flip both happen before any wall
+exists. Every read that wall construction makes of an original edge's
+radial cycle (the winding cue, the attribute source, the dissolve gate)
+sees the mesh after deletion and after the flip.
 
-The rest of this chapter unpacks each phase.
+If `use_keep_orig` is set, step 2 makes no decisions and step 4 never runs:
+the original interior and the duplicate both persist, and the walls sit
+*between* the two copies of the region.
 
-### 3.1 Phase one — flagging the input
+The rest of this chapter unpacks each step.
+
+### 3.1 Flagging the input
 
 Tagging uses two operator-scratch flag bits, freshly pushed at the start of
 the operator (see [`BMESH.md`](../BMESH.md) §7 on the layered tool-flag
-system). One bit, conceptually `INPUT`, marks every input element; the
-other, `DEL`, marks elements that phase 5 should delete.
+system). One bit, conceptually `INPUT`, marks input elements; the other,
+`DEL`, marks elements the delete pass (§6) should kill.
 
-Tagging is *closed under implication*. The user's `geom` set may name a
-face without naming its edges; the operator implies them:
+`INPUT` is set on exactly the faces and edges named in `geom`. There is no
+closure: a named face does not flag its edges, and named verts are not
+flagged at all. Two parts of the operator see different input sets as a
+result:
 
-- For every input face, also flag its loop-edges as `INPUT`, and recursively
-  their endpoints as `INPUT`.
-- For every input edge, also flag its endpoints as `INPUT`.
-- Input verts named directly stay flagged whether or not any incident edge
-  or face is also input.
+- **Duplication and walls** use the closed set. The duplicate
+  sub-operator (§3.4) copies each named face together with its edges and
+  verts, and its boundary map covers every edge of a named face. A named
+  face gets its walls whether or not its edges are named.
+- **The delete decision** (§3.2) reads only the named edges. An edge of a
+  named face that is not itself named is never tested, never marked
+  `DEL`, and cannot set `any_external`.
 
-After this closure, the `INPUT` set is precisely the union of (named verts,
-endpoints of named edges, verts of named faces, named edges, edges of named
-faces, named faces). This is the input boundary; the rest of the mesh is
-untouched.
+The consequence for a faces-only `geom`: no edge is tested, so
+`any_external` stays false, nothing is deleted, and the kept originals are
+flipped (§6.1) unless `skip_input_flip` is set: the kept-original result of
+§3.2.1, whatever `use_keep_orig` says. To get the "duplicate replaces
+original" result, a caller names each face's edges too. Interactive callers
+pass the whole selection, which includes them.
 
-### 3.2 Phase two — deciding what to delete
+Naming the verts changes only duplication (a named vert with no named
+edge or face becomes an isolated vert, §3.5). The vert deletion test in
+§3.2 runs over every vert of the mesh, named or not.
 
-The deletion question is: *which input elements are strictly inside the
-region?* A face is strictly inside if it's input (trivially). An edge is
-strictly inside if all its radial faces are input. A vert is strictly
-inside if all its incident edges and faces are also marked for deletion.
+### 3.2 Deciding what to delete
+
+The edge walk runs only when `use_keep_orig` is clear; with it set,
+`any_external` stays false and the marks below are never acted on. The
+question is *which originals sit strictly inside the region?* A face is
+inside if it is input. A named edge is inside if every face on its radial is
+input and there are at least two. A vert is inside if every incident edge is
+named and marked `DEL`, and every incident face is input.
 
 The walk:
 
 ```rust
-fn decide_deletes(mesh: &mut Mesh, inp: FlagBit, del: FlagBit) -> bool {
+/// Returns `any_external`. `named` is the `INPUT` bit of §3.1, set on
+/// named faces and named edges only.
+fn decide_deletes(mesh: &mut Mesh, named: FlagBit, del: FlagBit,
+                  use_keep_orig: bool) -> bool {
     let mut any_external = false;
 
-    // Edges: an input edge is interior iff its whole radial is input
-    // *and* the radial has at least 2 faces. Manifold boundaries (radial
-    // 1) are interior with respect to the deletion question — there's no
-    // surround on the other side that needs them — but the algorithm
-    // treats them as boundary for *wall*-construction purposes (§5).
-    for e in mesh.edges_iter().filter(|e| has_flag(e, inp)) {
-        let mut all_input = true;
-        let mut count = 0;
-        for f in mesh.radial_faces(e) {
-            count += 1;
-            if !has_flag(f, inp) {
-                all_input = false;
+    if !use_keep_orig {
+        for edge in mesh.edges().filter(|e| mesh.has(*e, named)) {
+            // Walk the radial from its entry, counting input faces until the
+            // first face outside the input.
+            let mut input_faces = 0;
+            let mut sees_outside = false;
+            for face in mesh.radial_faces(edge) {
+                if !mesh.has(face, named) {
+                    sees_outside = true;
+                    break;
+                }
+                input_faces += 1;
+            }
+            if sees_outside {
                 any_external = true;
-                break;
+            } else if input_faces >= 2 {
+                mesh.set(edge, del); // interior edge
             }
         }
-        if count > 1 && all_input {
-            set_flag(e, del);
+    }
+
+    // Every vert of the mesh with at least one edge, named or not.
+    for vert in mesh.verts().filter(|v| mesh.has_edges(*v)) {
+        let edges_all_deleted = mesh.edges_of_vert(vert)
+            .all(|e| mesh.has(e, named) && mesh.has(e, del));
+        let faces_all_input = mesh.faces_of_vert(vert)
+            .all(|f| mesh.has(f, named));
+        if edges_all_deleted && faces_all_input {
+            mesh.set(vert, del);
         }
     }
 
-    // Verts: interior iff all incident edges and faces are themselves
-    // input-or-deleted, after the edge pass has settled.
-    for v in mesh.verts_iter().filter(|v| has_flag(v, inp)) {
-        let any_non_input_edge = mesh.edges_of_vert(v)
-            .any(|e| !has_flag(e, inp) || !has_flag(e, del));
-        let any_non_input_face = mesh.faces_of_vert(v)
-            .any(|f| !has_flag(f, inp));
-        if !any_non_input_edge && !any_non_input_face {
-            set_flag(v, del);
-        }
-    }
-
-    // Faces: every input face is, by definition, "interior" to the input.
-    for f in mesh.faces_iter().filter(|f| has_flag(f, inp)) {
-        set_flag(f, del);
+    for face in mesh.faces().filter(|f| mesh.has(*f, named)) {
+        mesh.set(face, del);
     }
 
     any_external
 }
 ```
 
-A wire vert (no incident faces, no incident edges) flagged as input is
-treated as an isolated input vert and handled via §3.5 instead — the
-deletion test ignores it because the test only fires on verts that *have*
-incident geometry.
+A one-face edge (a mesh-boundary edge of the region) is never marked:
+it has fewer than two input faces. It survives the delete pass as a wire
+edge when its only face is deleted, and then serves as the bottom of its
+wall.
 
-The boolean `any_external` records whether phase 5 actually has anything
-to do: if no boundary edge ever saw a non-input face, the entire input
-forms a closed shell with no outside neighbour, and there's no original
-"interior" worth deleting (everything in the input shares walls with
-duplicates only). In that case phase 5 short-circuits.
+A vert with no edges is skipped by the vert test. If it is named, it is
+an isolated input vert and is handled in §3.5.
+
+The boolean `any_external` records whether the delete pass (§6) has
+anything to do. If no named edge saw a non-input face, the pass does not
+run.
 
 #### 3.2.1 The `any_external` gate governs *every* deletion, faces included
 
-The `DEL` flag set on faces (and on interior edges and verts) is a
-*candidate* mark, not a commitment. Whether phase 5 acts on it at all is
-decided by the single `any_external` verdict computed
-above: **the delete pass runs if and only if at least one input edge has
-a non-input face on its radial.** This is one all-or-nothing verdict for
-the whole operator invocation — there is no per-face decision. When it is
-true, every `DEL`-flagged element is removed (so every input face is
-deleted, exactly as the simple worked case suggests). When it is **false**
-— the input selection had a surround face on *none* of its edges — the
-delete pass never runs, and so:
+The `DEL` marks are candidates. The delete pass (§6) acts on them only if
+`any_external` is true, that is, at least one named edge has a non-input
+face on its radial. The verdict is one for the whole call; there is no
+per-face decision. When it is true, every `DEL`-flagged element is killed,
+so every input face goes. When it is false, the pass never runs:
 
-- **No input face is deleted.** The originals persist in place, even
-  though `use_keep_orig` is clear, *because there was no surround to
-  detach them from.* The `DEL` flag they carry is simply never acted on.
-- **No interior edge or vert is deleted** either, for the same reason
-  (none were `DEL`-flagged anyway when the whole input is surround-free,
-  but even if they were, the un-run delete pass leaves them).
-- **The kept originals are then flipped** (§6.1) — the same flip the
-  `use_keep_orig` path performs — because the originals are now in the
-  same "kept alongside duplicates, ringed by walls" configuration that
-  `use_keep_orig` produces. The flip is gated on "the delete pass did
-  *not* run," not on the `use_keep_orig` parameter, so a surround-free
-  input under `use_keep_orig = false` is flipped too (unless
-  `skip_input_flip` is set).
+- No input face is deleted, even with `use_keep_orig` clear. The `DEL`
+  marks on the faces are never acted on.
+- No interior edge or vert is deleted either.
+- The kept originals are flipped (§6.1) unless `skip_input_flip` is set.
+  The flip is gated on "the delete pass did not run", not on
+  `use_keep_orig`.
 
-The consequence is the load-bearing surprise for an implementer: **with
-`use_keep_orig = false`, a selection that has no surround face on any of
-its edges produces the *same* topology the `use_keep_orig = true` path
-would — original kept (and flipped), duplicate cap built, walls between
-them.** The `use_keep_orig` flag only changes the outcome when the input
-*does* have a surround somewhere; for a fully surround-free input the two
-settings coincide. The discriminator that makes the originals vanish is
-*the presence of a surround face on an input edge*, not the
-`use_keep_orig` flag.
+With `use_keep_orig` clear and `any_external` false, the result is the
+same as with `use_keep_orig` set: original kept and flipped, duplicate cap
+built, walls between them.
 
-What counts as "surround-free"? An input edge contributes a surround when
-its radial cycle holds at least one face that is *not* in the input. So:
+Examples, each with the faces' edges named in `geom`:
 
-- An **isolated single face** (every edge mesh-boundary, radial 1, the
-  one face being the input) is surround-free → original kept and flipped.
-- A face **welded into a larger mesh** on at least one edge (that edge has
-  an un-selected neighbour face) is *not* surround-free → that one
-  external edge sets `any_external = true`, and then *every* input face of
-  the invocation is deleted, including any face of the same selection that
-  happened to be locally isolated.
-- A **closed shell** with no outside (e.g. all six faces of a cube
-  selected) is surround-free → originals all kept and flipped, no walls
-  (every edge is interior); see §8.8.
-- A **single face of a closed solid** (e.g. just the top face of a cube)
-  *is* surround-touching: each of the top's four edges has a side face of
-  the cube as a non-input radial → `any_external == true` → the original
-  top is deleted. A cube extruded on its top this way goes from 6 faces
-  to 10: the 5 surviving cube faces (4 sides + bottom) + 4 new walls + 1
-  duplicate cap, with the original top gone. This is the direct positive
-  contrast to the surround-free closed-shell case above — a single
-  surround on an input edge flips the verdict from "kept" to "deleted."
+- An **isolated single face** (every edge has only that face) gives
+  `any_external` false: original kept and flipped.
+- A **closed shell** with every face selected (all six faces of a cube)
+  gives `any_external` false: originals kept and flipped, no walls (every
+  edge is interior); see §8.8.
+- A **single face of a closed solid** (the cube's top face) gives
+  `any_external` true: each of its four edges has a side face. The top is
+  deleted, and the cube goes from 6 faces to 10: 5 surviving cube faces,
+  4 walls and 1 duplicate cap.
+- A selection where only one face touches a surround still deletes every
+  input face, including faces of the same selection that are locally
+  isolated.
 
-Because the verdict is global, the rule "isolated inputs are preserved"
-is only correct when the *entire* selection is surround-free. A locally
-isolated face sharing a selection with a surround-touching face is *not*
-preserved — the surround elsewhere flips the global verdict and deletes
-it along with the rest.
+A faces-only `geom` keeps its originals in every one of these (§3.1). For
+the cube's top face that gives 11 faces: the 6 cube faces with the top
+flipped, 4 walls, and 1 cap.
 
-This gate is what an A/B harness must reproduce. A common shortcut on the
-BMesh side is to post-kill the surviving original input faces so the
-result matches a "duplicate always replaces original" implementation; if
-the implementation under test instead *keeps* surround-free originals (as
-BMesh does), the harness must drop that post-kill and compare the kept-
-original topology directly.
+A test harness that drives the BMesh side with a faces-only `geom` and then
+kills the surviving input faces does not reproduce the edges-named call.
+The walls in the two runs are built with different faces on the original
+edges, so the winding cue (§5) and the attribute source (§4.3) can differ
+even where the final face counts agree.
 
-The asymmetry between "edge interior iff full radial is input AND radial ≥
-2" and "vert interior iff all incident edges and faces are input or
-deleted" is important. A vert sitting on the mesh boundary, with one of
-its incident edges being a manifold boundary of the input, must still
-*survive* phase 5 — it's the lower-left corner of a wall and the walls
-need both their endpoints in place. The vert's incident manifold-boundary
-edge has radial 1 so it never got the `DEL` flag from the edge pass; the
-vert's test sees that edge as not-deleted and therefore keeps the vert.
+A vert on the region boundary survives the delete pass. It has at least one
+edge that is not marked `DEL`: a one-face edge (never marked) or an edge
+with a surround face. The vert test of §3.2 sees that edge and keeps the
+vert, which the wall needs as a corner.
 
 ### 3.3 Non-manifold and the "input touches more than two of my radial" case
 
-A non-manifold input edge — radial 3 or more, some input, some not — is
-treated as a boundary edge. The edge is not deleted (it has a non-input
-radial face that wants to keep using it), and a wall is built between it
-and its duplicate. The wall's existence raises the edge's region radial
-count by one; the original edge becomes radial 4 (one input face moved
-away, one wall added, and the remaining non-input radials), which is still
-non-manifold. This is the unique correct outcome — the operator does not
-try to manifold-ise a non-manifold input. An A/B test should pin this no-
-manifold-isation outcome.
+Walls go only on edges with fewer than two input faces (§3.4), so a
+non-manifold edge is handled by how many of its faces are input:
 
-A non-manifold input edge whose *every* radial is input — e.g. four input
-faces meeting at one edge — is still classified interior by the edge pass
-(all radial faces are input, radial > 1). It gets the `DEL` flag, gets
-duplicated, and the duplicate carries the same radial fan. No wall is
-built. Whether the duplicate is itself non-manifold (it is) is a property
-the caller inherits.
+- **Exactly one input face, one or more non-input faces.** A boundary edge.
+  It is not deleted, because it has a non-input face, and a wall is built
+  between it and its duplicate. With the originals deleted, the edge loses
+  its input face before the wall is added, so a radial-3 edge stays
+  radial 3. With the originals kept, it becomes radial 4. The operator
+  does not try to make the edge manifold.
+- **Two or more input faces and at least one non-input face**, such as
+  two input faces and one surround. The edge is never marked `DEL`,
+  because it sees a face outside the input; with `use_keep_orig` clear it
+  sets `any_external`. It is not in the boundary map, so no wall is built.
+  When the delete pass runs, the original edge keeps only its non-input
+  faces, while its duplicate carries the duplicated input faces. Nothing
+  joins the two along that edge: the result has an unwalled seam there.
+  With the originals kept, the original edge also keeps its input faces,
+  and still no wall joins it to the duplicate.
 
-### 3.4 Phase three — the duplicate sub-operator
+A named edge whose every radial face is input, such as four input faces
+meeting at one edge, is interior by the edge test (all input, at least
+two). It is marked `DEL` and duplicated, and the duplicate carries the same
+radial fan, so the duplicate is non-manifold too. No wall is built.
 
-Phase three delegates to the *duplicate* sub-operator, which is a
-free-standing operator: a self-contained "deep-copy this set of elements
-into freshly-allocated counterparts and return the source-↔-duplicate
-maps" pass. Conceptually:
+### 3.4 The duplicate sub-operator
 
-- For each `INPUT`-flagged vert, create a fresh vert at the same position
-  with attribs copied from the source. Record `source → duplicate` and
-  `duplicate → source` in a *vert-map* (bidirectional so callers can walk
-  either way).
-- For each `INPUT`-flagged edge, create a fresh edge between the
-  duplicates of its two endpoints. Record the source/duplicate pair in an
-  *edge-map*. *Additionally*, if the edge's region radial count is less
-  than 2 (i.e. one input face on it, or none — that is, a boundary edge),
-  record it in a separate *boundary-map* — this is what phase 4 will scan.
-- For each `INPUT`-flagged face, create a fresh face binding the duplicate
-  verts in the same loop order, with attribs and loop-customdata copied.
-  Record in a *face-map*.
-- For each input vert that turns out to have no input edge and no input
-  face on it (so it sits alone in the input set with respect to the
-  selection it came in via), record it in a separate *isolated-vert-map*
-  — these will get wire edges added in §3.5.
+The duplicate step runs a free-standing *duplicate* sub-operator that
+deep-copies a set of elements and returns source↔duplicate maps. It flags
+every element named in `geom` with its own input bit, then:
 
-The duplicate sub-operator's *boundary-map* has the precise semantic phase
-4 needs: it is keyed exactly on the input edges whose region radial count
-is at most 1, which by §3.2 are exactly the edges that should get walls.
-"At most 1" rather than "exactly 1" because input wire edges (radial 0)
-are also in the map; phase 4 then has to choose what to do with them
-(§8.3).
+- Copies each named vert to a fresh vert at the same position, with
+  attributes. The pair goes in a bidirectional *vert-map*.
+- Copies each named edge, and each edge of a named face, to a fresh edge
+  whose first vert is the copy of the source's first vert and whose second
+  vert is the copy of its second. The pair goes in an *edge-map*. If fewer
+  than two of the source edge's radial faces are named, the pair also goes
+  in the *boundary map*, keyed by the original edge.
+- Copies each named face to a fresh face over the duplicate verts in the
+  same loop order, with face and loop attributes, including the cached
+  face normal. The pair goes in a *face-map*.
+- Records each named vert with no named face and no named edge incident in
+  the *isolated-vert map*. §3.5 links these.
 
-Crucially, the operator at this point is still preserving both originals
-*and* duplicates: the originals haven't been deleted yet. Phase 4 reads
-the originals' radial cycles for winding decisions and Phase 5 deletes
-them at the end.
+The boundary map is keyed on exactly the edges that get walls: edges of
+the region with one named face, plus named edges with none (wire edges, or
+faced edges with no named face). A named face's edges are in it whether or
+not they are named, so walls do not depend on §3.1's closure rule.
+
+The delete pass and the kept-original flip run next, before any wall is
+built. Wall construction reads the original edges' radial cycles as those
+two steps left them (§4, §5).
 
 ### 3.5 Isolated input verts
 
-An isolated input vert is one named in `geom` but with no input edge or
-face touching it after closure. After duplication it has a duplicate at
+An isolated input vert is one named in `geom` with no named edge and no
+named face touching it (§3.4). After duplication it has a duplicate at
 the same position but nothing connecting them. To keep the duplicate from
 being a true orphan, the operator builds a wire edge between original and
 duplicate, picking the endpoint pair so the new edge winds consistently
@@ -434,10 +429,11 @@ through different paths.
 
 ---
 
-## 4. The wall-construction phase (phase four)
+## 4. Wall construction
 
-After phase three, every boundary edge has a known duplicate. Phase four
-walks the boundary-map and builds one wall per entry:
+Walls are built after the duplicate step, the delete pass and the
+kept-original flip (§3). Every boundary edge then has a known duplicate.
+Wall construction walks the boundary map and builds one wall per entry:
 
 ```
                 v1_dup ──── e_dup ──── v2_dup        (duplicate side, top of wall)
@@ -466,7 +462,7 @@ duplicate set are *separately created* by the duplicate sub-operator, not
 The consequence is that extrude's surgery is structurally simpler than
 inset's: no vertex-separate, no per-vert fan classification, no
 multi-fan glue step. The Euler operators it uses are pure element
-creation plus, in phase 5, element deletion.
+creation plus the delete pass's element deletion.
 
 ### 4.2 Wall winding
 
@@ -488,13 +484,13 @@ keeps it. There are three options, parameterised by `use_normal_flip` and
 2. **`use_normal_flip` flips the above.** Useful when the user has
    selected from the back side, or when extrude is being inverted into
    solidify (see §11.2).
-3. **`use_normal_from_adjacent` on.** Take winding cues from a *non-input*
-   neighbour face of the boundary edge — i.e. from the *surround* of the
-   region — rather than from the duplicated face. Used by chained
-   operators (`spin` being the canonical case) where the duplicate face's
-   normal at iteration N+1 is determined by iteration N's wall, not by
-   the original face. This option allows the chain to grow with
-   consistent normals all the way around a closed loop.
+3. **`use_normal_from_adjacent` on.** Take the winding cue from the
+   loop at the original edge's radial entry rather than from the
+   duplicated face. That loop belongs to whatever face is the entry once
+   the delete pass and the flip have run: a surround face, or a kept
+   input face. With no loop left, the cue is a fixed value. §5 gives the
+   cases. Spin uses it so that each step's walls follow the previous
+   step's walls instead of the duplicate.
 
 In all three modes, the resulting wall's outward normal is well defined.
 What `use_normal_flip` does is flip the *meaning* of the choice; the
@@ -502,11 +498,13 @@ operator builds a normal-consistent wall either way.
 
 ### 4.3 Wall loop customdata
 
-A wall has four loops, and all four are filled from a **single source
-loop pair** read across the *original* boundary edge. The wall is built so
-that its first loop sits on the original edge `e_old`, running from
-`v1_old` to `v2_old` (the §5 winding rule guarantees this ordering). Label
-the wall's four loops in cycle order starting from that edge:
+A wall has four loops, and all four are filled from a **single source loop
+pair** read across the *original* boundary edge. The wall is built so that
+its first loop sits on the original edge `e_old`. In this section `v1_old`
+and `v2_old` name the first and second verts of the wall's §5 order, so that
+loop runs from `v1_old` to `v2_old`, and `v1_dup`, `v2_dup` are their
+duplicates. Label the wall's four loops in cycle order starting from that
+edge:
 
 ```
               l_far_1 ──── e_dup ──── l_far_2        (duplicate side, top)
@@ -539,38 +537,51 @@ reads as a vertical extrusion of the source face's corner data: the top
 and bottom of each side carry identical attributes, and any across-edge
 gradient the source face had is reproduced left-to-right across the wall.
 
-**Which face is the source face is the load-bearing detail, and it is
-decided uniformly by "the other radial loop across `e_old`":**
+**The source face** is the face of the loop that follows the wall's own
+loop in `e_old`'s radial cycle, read right after the wall is built. Face
+construction splices the wall's loop in directly after `e_old`'s radial
+entry ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5,
+"Where a new radial loop splices in"). The source is therefore the loop
+that followed the entry before the wall arrived. If the wall's loop is
+alone on `e_old`, nothing is copied: the wall keeps default loop data and
+default face attributes, and a zero cached normal (§4.7).
 
-- **Surround present (the original edge had a non-input face).** The
-  source face is that *surround* face, and the wall becomes attribute-
-  transparent between the surround and itself: the surround's per-corner
-  values flow continuously over the wall into the lifted duplicate.
-- **No surround (the original edge was a mesh boundary — only the selected
-  face was attached).** The other radial loop across `e_old` is the
-  *original selected face's own loop* on that edge. The wall therefore
-  inherits the **original selected face's per-corner data at `v1_old` and
-  `v2_old`** — *not* default-zero. Concretely: the source loops are the
-  two loops the about-to-be-relifted face had on `e_old`, at exactly those
-  two verts, mapped column-for-column as above.
+The delete pass and the kept-original flip have already run (§3), so the
+source depends on which faces are still on `e_old`:
 
-The two cases are the *same rule* — "copy from the source loops across
-`e_old`" — differing only in which face happens to supply that loop. There
-is no special-cased zero for the no-surround case; the only configuration
-that yields default loop data is one where `e_old` has *no* other radial
-loop at all (a genuinely isolated wire edge with no face on either side —
-see §8.3), which never arises for a face-region boundary edge because the
-original selected face always furnishes that loop.
+| `e_old` when its wall is built | Source face |
+|---|---|
+| Originals deleted; the edge had one surround face | The surround. |
+| Originals deleted; mesh-boundary edge (its only face was the deleted input face) | None. Default data. |
+| Originals kept; mesh-boundary edge | The kept input face, after its flip. |
+| Originals kept; the edge also has one surround face | Whichever of the two faces is *not* the entry. In a cycle that has only been appended to, the entry is the face built last, so the source is the face built first. |
+| Wire edge named in `geom` | None. Default data. |
+| Named edge whose faces are all non-input | The face whose loop followed the entry; with one face, that face. Deletion and the flip never touch it. |
+| Several faces remain on the edge | The face whose loop followed the entry. |
 
-A worked check on `two_quads_shared_edge` extruding face 0 (corner UVs
-`(0,0),(1,0),(1,1),(0,1)` at verts `v0,v1,v2,v3`): the shared edge
-`v1–v2` is a surround edge, so its wall sources from the surround face's
-loops — `(1,0)` at `v1` and `(1,1)` at `v2`. The three mesh-boundary edges
-have no surround, so each sources from face 0's own loops: the `v0–v1`
-wall gets `(0,0)` and `(1,0)`; the `v2–v3` wall gets `(1,1)` and `(0,1)`;
-the `v3–v0` wall gets `(0,1)` and `(0,0)`. Every wall column carries the
-same value top and bottom. This is the behaviour an A/B test pins; the
-earlier "no surround → default zero" reading was wrong.
+The flip keeps each face's place in the radial cycle, and the entry stays
+on the same face (see the per-surgery table in
+[`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5). A flip
+reverses the face's loop cycle but leaves each corner's data at its vert,
+so the source values at `v1_old` and `v2_old` do not change.
+
+A worked check on `two_quads_shared_edge` extruding face 0, with corner
+UVs `(0,0),(1,0),(1,1),(0,1)` at verts `v0,v1,v2,v3` on face 0 and
+`(1,0),(2,0),(2,1),(1,1)` at `v1,v4,v5,v2` on face 1:
+
+- **Face 0 and its edges in `geom`.** The shared edge `v1–v2` has face 1,
+  so the delete pass runs and kills face 0 before the walls. The shared
+  edge's wall sources from face 1: `(1,0)` at `v1`, `(1,1)` at `v2`. The
+  three mesh-boundary edges are left with no face, so their walls get
+  default (zero) UVs.
+- **Face 0 alone in `geom`.** Nothing is deleted (§3.1) and face 0 is
+  flipped. The three mesh-boundary walls source from face 0: `(0,0)` and
+  `(1,0)` on `v0–v1`, `(1,1)` and `(0,1)` on `v2–v3`, `(0,1)` and
+  `(0,0)` on `v3–v0`. On the shared edge face 1 was built last and is
+  the entry, so the source there is face 0. Its values at `v1` and `v2`
+  happen to equal face 1's.
+
+Every wall column carries the same value top and bottom in both runs.
 
 In all cases the duplicate face's *own* loop customdata is untouched by
 wall construction — it was set by the duplicate sub-operator in §3.4 from
@@ -614,12 +625,12 @@ values.
 ### 4.5 Vertical edge sharing
 
 The wall's two vertical edges are *shared with their neighbouring wall*
-where the same vert sits on two boundary edges. Concretely: when phase 4
-processes boundary edge `e1` and creates a vertical edge at endpoint `v`,
-and then processes boundary edge `e2` that also has `v` as an endpoint,
-the second wall reuses the same vertical edge — it doesn't create a
-parallel one. The check is "does an edge already exist between `v_old`
-and `v_dup`?"; if yes, reuse; if no, create.
+where the same vert sits on two boundary edges. Concretely: when wall
+construction processes boundary edge `e1` and creates a vertical edge at
+endpoint `v`, and then processes boundary edge `e2` that also has `v` as an
+endpoint, the second wall reuses the same vertical edge — it doesn't create
+a parallel one. The check is "does an edge already exist between `v_old` and
+`v_dup`?"; if yes, reuse; if no, create.
 
 This is what gives a multi-edge region's walls a clean *ring*: each
 boundary vert contributes exactly one vertical edge to the wall ring,
@@ -629,101 +640,62 @@ vertical edges, leaving wire edges threaded through the ring.
 
 ### 4.6 `edges_exclude`
 
-The `edges_exclude` slot is checked twice per boundary edge:
+The `edges_exclude` slot is checked twice per boundary-map entry, in this
+order, as part of wall construction:
 
-- *Before wall construction.* If the edge is wire (radial 0) *and* in
-  `edges_exclude`, the duplicate edge is killed outright (and any
-  endpoints of that duplicate that have become orphaned by the kill are
-  killed too). The original wire edge stays where it is. This handles the
-  "user excluded a wire edge but the duplicate would otherwise have been
-  a stranded wire" case.
-- *For wall construction.* If the edge is in `edges_exclude` (wire or
-  not), the wall face for this edge is not built. The original and
-  duplicate edges both exist, with no wall stitching them — the
-  exclusion is "build no wall here".
+- **Excluded and wire.** If the original edge has no face at that moment
+  and is in `edges_exclude`, the *original* edge is killed, and so is
+  each of its endpoints left with no edge. The duplicate edge and its
+  verts stay. Nothing else happens for this entry.
+- **Excluded.** Otherwise, if the edge is in `edges_exclude`, no wall is
+  built. The original and the duplicate edge both stay, with nothing
+  stitching them.
 
-The two checks together let a caller surgically suppress walls at chosen
-seams (e.g. where they want a hole left in the side of the lifted region)
-while still extruding the duplicate cleanly.
+"Wire at that moment" is read after the delete pass (§3), so it covers two
+kinds of edge:
+
+- a wire edge named in `geom` (§8.3);
+- a mesh-boundary edge of the region whose only face was an input face
+  that the delete pass killed. Excluding such an edge removes the original
+  edge. Its endpoints usually keep other edges and survive. The
+  duplicate cap keeps its copy of the edge.
+
+With the originals kept, a region edge always still has the kept input
+face, so excluding it only suppresses the wall.
 
 ### 4.7 Wall stored face normal
 
-A freshly-built wall is a brand-new quad with no normal of its own — the
-face-create call leaves its cached face normal uninitialised. The operator
-does **not** recompute a geometric normal for the wall. Instead, in the
-**same** customdata-copy pass that fills the wall's loops (§4.3), it copies
-the *whole face attribute block* — including the **cached face normal** —
-from the **source face** onto the wall. The source face is the same one
-§4.3 names: the face on the other radial loop across the wall's base edge
-`e_old`. For a face-region boundary edge that source is:
+The operator does not compute a geometric normal for a wall. In the same
+copy that fills the wall's loops (§4.3), it copies the source face's whole
+face attribute block, cached face normal included. The wall's stored
+normal is therefore the source face's stored normal at the moment the wall
+is built. Nothing later refreshes it unless a normals update runs. When
+there is no source face (§4.3 table), the wall keeps the zero normal that
+face creation gives it.
 
-- the **surround** face, when the original edge had a non-input neighbour;
-  or
-- the **original selected face itself**, when the edge was a mesh boundary
-  (no surround). After the kept-original handling has run, this is the
-  selected face *at its current winding*.
+Let `n` be an input face's stored normal when the
+operator starts. The duplicate step copies `n` onto the duplicate cap. The
+kept-original flip (§6.1) then reverses the kept input face and negates
+its stored normal to `−n`. Walls are built after that (§3). So:
 
-So the wall's stored normal is **inherited verbatim from its base-edge
-neighbour's stored normal at copy time** — it is not derived from the
-wall's own four corners (which may even be degenerate, see below). This is
-a direct field copy of the cached normal, not a recompute: whatever value
-the source face carries in its normal cache at the instant the wall is
-built becomes the wall's normal, and nothing later refreshes it unless a
-normals-update pass runs over the wall.
+- A wall whose source is a kept input face gets `−n`: equal to the kept
+  face beside it and opposite to the duplicate cap.
+- With `skip_input_flip`, the kept face still carries `n`, and so does
+  the wall.
+- A wall whose source is a surround face gets that surround's normal.
 
-The **timing relative to the kept-original flip (§6.1) is load-bearing,
-and it is subtle** — easy to get backwards. The order of events, for the
-surround-free / `use_keep_orig` path where the originals are kept, is:
-
-1. **Walls are built**, and in the same per-wall customdata-copy pass the
-   wall's whole face block — including the cached face normal — is copied
-   from the source face. The kept-original flip *has not run yet*. So at
-   the instant the copy happens, the source kept-original face is still at
-   its **input winding** and still carries its **input stored normal** `+n_i`.
-   That `+n_i` is what lands in the wall's normal cache, by a direct field
-   copy (not a recompute).
-2. **Then the kept-original flip (§6.1) runs**, after every wall is built
-   and before the operator returns. The flip reverses the *kept-original
-   face's* loop winding and negates the *kept-original face's* stored
-   normal (`+n_i → −n_i`). The flip touches only the kept input faces. The
-   walls are distinct faces that already exist with their normals filled;
-   nothing in the flip pass revisits them.
-
-The conclusion an implementor must take away is therefore the opposite of
-the naive reading. The wall does **not** carry `+n_i` because "the source
-was already un-flipped at copy time and stays that way" — the source is
-*not* un-flipped at the end; it ends up flipped to `−n_i`. The wall carries
-`+n_i` because the **copy happened before the flip** (capturing the input
-`+n_i`), and the flip that later negates the *source's* stored normal does
-**not** propagate into the already-built wall's cached normal. The wall and
-its source kept-original part ways the moment the wall is built; the wall is
-frozen at the pre-flip value, the kept original moves on to the post-flip
-value. A consumer reading wall normals immediately after extrude therefore
-sees the wall's *pre-flip* inherited `+n_i`, even though the kept original
-beside it now reads `−n_i`.
-
-This rule matters whenever a downstream pass reads wall face normals
-*before* any normals-refresh — most importantly [`SOLIDIFY.md`](SOLIDIFY.md)
-§4.4 (fallback 1) and §7.4, where the non-manifold-vertex normal is
-accumulated from the **stored** normals of the post-extrude incident faces
-(duplicate wings **and** walls). The duplicate wing is a freshly-built cap
-with mirrored winding, so its stored normal is `−n_i`. The wall carries the
-pre-flip inherited `+n_i`, as just derived. So the (wing, wall) pair at a
-shared duplicate vertex contributes **exactly opposite** stored normals
-(`−n_i` and `+n_i`), and a symmetric fan of such pairs cancels.
-
-This is exactly what the live oracle shows on the non-manifold solidify
-fixture: at a duplicated spine vertex with three incident (wing, wall)
-pairs, the three walls carry stored normals `{+x, +z, +z}` while the three
-duplicate wings carry `{−x, −z, −z}` — sign-for-sign opposite, so the
-`π/2`-weighted sum over the six faces cancels to zero (modulo the
-single-precision residual examined in [`SOLIDIFY.md`](SOLIDIFY.md) §7.4).
-The walls reading the *un-flipped* `+n_i` is precisely what makes the fan
-symmetric; if an implementation instead copied the source's *post-flip*
-`−n_i` onto the wall (the mistake the timing makes seductive), the (wing,
-wall) pairs would *reinforce* (`−n_i` and `−n_i`) instead of cancelling,
-and the duplicate spine vertex would shoot off along a spurious direction —
-the falsified mechanism this fixture exists to retire.
+A later pass that reads wall normals before any refresh sees these
+values. [`SOLIDIFY.md`](SOLIDIFY.md) §4.4 (fallback 1) and §7.4 do: the
+non-manifold-vertex normal sums the stored normals of
+the faces around a duplicate vert, duplicate wings and walls alike.
+Solidify reverses its input before calling extrude, so with `n0` the
+input's original orientation, extrude sees `n = −n0`: the wings carry
+`−n0`, and walls sourced from the kept faces carry `+n0`. On the
+non-manifold solidify fixture, a duplicated spine vert with three
+(wing, wall) pairs sees walls `{+x, +z, +z}` and wings `{−x, −z, −z}`.
+The six normals cancel in opposite pairs, up to the single-precision
+residual examined in [`SOLIDIFY.md`](SOLIDIFY.md) §7.4. An implementation
+that gave the walls the cap's normal, or recomputed them, would not cancel.
 
 A degenerate wall (a zero-area quad, which is exactly the pre-offset state
 in solidify) has **no** meaningful geometric normal of its own; the
@@ -736,29 +708,34 @@ consequence.
 
 ## 5. Wall winding — the full rule
 
-Section 4.2 sketched the three winding-mode options. The full rule, in
-pseudocode and accounting for both flags simultaneously, is:
+Section 4.2 sketched the three winding modes. The full rule decides one
+boolean per wall, `reverse_wall`, and then combines it with
+`use_normal_flip`. It runs while the wall is being built: after the delete
+pass and the kept-original flip (§3), and before the wall's own loops
+exist. `radial_entry()` is the edge's radial entry
+([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5), and
+`l.vert` is the vert a loop starts at.
 
 ```rust
-fn wall_winding_vert_order(e_old: EdgeRef, e_dup: EdgeRef,
-                           use_normal_from_adjacent: bool,
-                           use_normal_flip: bool) -> [VertRef; 4] {
-    let edge_normal_flip = if !use_normal_from_adjacent {
-        // Orient as a loop of e_dup (the duplicate) — picks up the
-        // duplicate face's winding.
-        if let Some(l) = e_dup.first_loop() {
-            !(l.v == e_dup.v1)
-        } else {
-            // e_dup had no faces yet — fall back to the original's loop
-            // direction, with the sign flipped to match.
-            !(e_old.first_loop().map_or(true, |l| l.v == e_old.v1))
+fn wall_vert_order(e_old: EdgeRef, e_dup: EdgeRef,
+                   use_normal_from_adjacent: bool,
+                   use_normal_flip: bool) -> [VertRef; 4] {
+    let reverse_wall = if use_normal_from_adjacent {
+        // The original edge's entry loop, whatever face it belongs to now.
+        match e_old.radial_entry() {
+            Some(l) => l.vert == e_old.v1,
+            None => true,
         }
     } else {
-        // Take cues from the original (surround) face.
-        !(e_old.first_loop().is_some_and(|l| e_old.v1 != l.v))
+        // The duplicate face's loop; failing that, the original edge's.
+        match (e_dup.radial_entry(), e_old.radial_entry()) {
+            (Some(l_dup), _) => l_dup.vert != e_dup.v1,
+            (None, Some(l_old)) => l_old.vert == e_old.v1,
+            (None, None) => false,
+        }
     };
 
-    if edge_normal_flip == use_normal_flip {
+    if reverse_wall == use_normal_flip {
         [e_old.v1, e_old.v2, e_dup.v2, e_dup.v1]
     } else {
         [e_old.v2, e_old.v1, e_dup.v1, e_dup.v2]
@@ -766,94 +743,144 @@ fn wall_winding_vert_order(e_old: EdgeRef, e_dup: EdgeRef,
 }
 ```
 
-The four verts are then handed to face-create in the same order. The
-edges around the quad come from `[e_old, side_a, e_dup, side_b]` where
-`side_a` is the freshly-shared vertical edge at the first endpoint of the
-chosen winding and `side_b` is the vertical edge at the second. Both
-sides may exist already from a previous wall (the §4.5 sharing rule); if
-not, they're created.
+`e_dup.v1` is the copy of `e_old.v1` (§3.4). `e_dup` carries at most one
+loop at this point, from the duplicate face, because a boundary-map edge
+has at most one input face and its wall does not exist yet. A duplicate
+face copies its source's loop order, so its loop on `e_dup` starts at the
+copy of whichever vert the input face's loop on `e_old` started at.
 
-The intuition for the rule: *the wall must contribute a loop on `e_dup`
-that runs opposite to the duplicate face's loop on `e_dup`.* That's the
-radial-consistency requirement (see [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
-§4). Picking `edge_normal_flip` from `e_dup`'s first loop and then
-flipping if `use_normal_flip` is asserted gives exactly that. The
-`use_normal_from_adjacent` branch is the *fallback* for chained extrudes
-where the duplicate face hasn't been linked into anything else yet — its
-first loop's direction is just whatever the duplicate sub-operator gave
-it, which may not be what the caller wants in iteration two of a spin
-chain. Reading from the original's loops instead makes the chain
-self-consistent.
+The four verts go to face construction in that order. The edges around the
+quad are `[e_old, side_a, e_dup, side_b]`, where `side_a` is the vertical
+edge at the second vert of the order and `side_b` the one at the first.
+Either may already exist from a neighbouring wall (§4.5).
 
----
+The default branch makes the wall's loop on `e_dup` run opposite the
+duplicate face's loop there, which is what consistent winding needs
+([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4). Its second
+arm covers a named edge whose duplicate has no face: an edge with faces of
+which none is input. Its last arm covers a named wire edge.
 
-## 6. Phase five — deletion
+### 5.1 Which loop the adjacent cue reads
 
-If phase 2 found at least one boundary edge with a non-input neighbour
-(`any_external == true`), phase 5 runs. **If `any_external == false`,
-phase 5 does not run at all — including for faces** (§3.2.1): the input
-was surround-free, so its originals are kept (and flipped, §6.1) and the
-rest of this list does not apply. When phase 5 *does* run:
+With `use_normal_from_adjacent` set, the cue is the original edge's radial
+entry at wall time, and nothing else. The entry follows the two maintenance
+rules of [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5.
+Face construction moves the entry onto the new face's loop. A killed entry
+loop hands it forward to its radial successor. The flip leaves it on the
+same face. In a cycle that has only been appended to, the entry is the loop
+of the face built last.
 
-- Delete every face flagged `DEL`. This is every input face.
-- Delete every edge flagged `DEL` *if it would be orphaned*. This is every
-  edge whose only adjacent faces were input faces — i.e. exactly the
-  interior edges. Boundary edges have a non-input neighbour and survive.
-- Delete every vert flagged `DEL`. This is every input vert with no
-  surviving incident edge or face — i.e. interior verts of a multi-face
-  selection. Boundary verts have at least one survivor (the boundary
-  edge) and survive.
+| Original edge before the extrude | Originals deleted | Originals kept |
+|---|---|---|
+| One input face, one surround face | The surround's loop, the only one left once the input face is killed. | The loop of whichever face is the entry: the input face if it was built after the surround, else the surround. |
+| One input face, mesh boundary | No loop left: `reverse_wall = true`. | The kept input face's loop, after its flip. |
+| Wire edge named in `geom` | No loop: `reverse_wall = true`. | No loop: `reverse_wall = true`. |
+| One input face, several surround faces | The entry after the kill: unchanged if it was a surround loop, else the input loop's radial successor. | The entry, which may be the input face's loop. |
+| Named edge, all of its faces non-input | The entry, a non-input face's loop. | The same. |
 
-After phase 5:
+"Originals kept" means the delete pass did not run (§3.2.1).
 
-- Original interior faces are gone.
-- Original interior edges are gone.
-- Original interior verts are gone.
-- Original boundary edges remain, now wrapped around the duplicate region
-  via the walls.
-- Original boundary verts remain, each connected to its duplicate by a
-  vertical edge of a wall.
-- Duplicate verts, edges, and faces are all present.
-- Wall quads connect originals to duplicates around the boundary ring.
+### 5.2 When the adjacent cue changes the wall
 
-If `use_keep_orig` is set, phase 5 is skipped and the original interior
-also persists, sharing its boundary with the duplicate region through the
-walls. This is useful for chained operators (e.g. *spin*) that need both
-copies for the next iteration, and for *solidify* (§11.2).
+The two branches agree whenever the loop the adjacent cue reads runs
+opposite the duplicate face's loop. On a consistently wound mesh:
 
-### 6.1 The post-delete flip of kept originals
+- **A surround loop** runs opposite the input face's loop, so it agrees
+  with the default. Setting the flag changes nothing on these walls.
+- **A kept and flipped input loop** also runs opposite, so it agrees too.
+- **A kept input loop under `skip_input_flip`** runs the same way as the
+  duplicate's loop. Every wall whose entry is that loop reverses.
+- **No loop** gives `reverse_wall = true`. The default gives `true` when
+  the input face's loop on the edge starts at `e_old.v2`, and `false`
+  when it starts at `e_old.v1`. Face construction creates a missing edge
+  with its first vert where the face's loop starts. So when the input
+  face was the first face built on the edge, the default is `false` and
+  setting the flag reverses the wall. The reversed wall winds the same
+  way as the cap along `e_dup`, so the two are inconsistently wound.
+- **A named wire edge**: the default gives `false` and the flag gives
+  `true`, so the wall always reverses.
+- **A named edge whose faces are all non-input** has no duplicate face, so
+  the default falls through to the original edge's entry and applies the
+  same test as the adjacent branch. The flag changes nothing.
 
-A subtle invariant runs **whenever the originals are kept** — and not when
-`skip_input_flip` is set. After the walls are built and before the
-operator returns, every original input face has its normal flipped. The
-reasoning: the originals stay in place and now have the walls on the
-"outside" of where they used to live; their outward normals would point
-*into* the cavity formed by the walls if not flipped. Flipping them makes
-their normals point outward again, consistent with a closed double-shell
-view of the result.
+On an inconsistently wound mesh the surround loop can run the same way as
+the input face's loop, and then the flag reverses that wall too.
 
-The precise gate is "**the delete pass did not run**" — i.e.
-`any_external == false` — *not* the `use_keep_orig` parameter. There are
-two ways the originals end up kept, and both trigger the flip:
+Two configurations from the compat-test fixtures:
 
-- `use_keep_orig` is set (phase 5 deliberately skipped); or
-- `use_keep_orig` is clear but the input was surround-free, so
-  `any_external == false` and the delete pass never ran (§3.2.1).
+- `cube`, top face `[3, 2, 6, 7]` with its edges and verts in `geom`,
+  `use_keep_orig` and `skip_input_flip` set. The top is built after the
+  four side faces, so on each of its four edges the entry is the top's
+  loop, unflipped. The flag reverses all four walls. With
+  `skip_input_flip` clear, or with `use_keep_orig` clear (the top is
+  deleted and each edge is left with its side face), the flag changes
+  nothing.
+- `two_quads_shared_edge` or `corner_of_two_ortho_walls`, the first face
+  with its edges and verts in `geom`, `use_keep_orig` clear. That face is
+  built first, so it creates its edges with its loop starting at
+  `e_old.v1`. The delete pass leaves its mesh-boundary edges with no
+  loop, and the flag reverses their walls. The walls on edges shared with
+  another face read that face's loop and do not change.
 
-`skip_input_flip` is the escape hatch for callers (spin, again) who know
-they want the originals' orientation preserved across iterations and
-will handle normals separately.
+## 6. The delete pass and the kept-original flip
 
-When the delete pass *does* run (`any_external == true`, regardless of
-`use_keep_orig`), the originals are gone, so the flip question doesn't
-arise.
+The delete pass runs right after the duplicate step and before any wall
+is built (§3). It runs only if `any_external` is true (§3.2.1). It kills
+the `DEL`-flagged elements, faces first, then edges, then verts:
+
+- Every input face.
+- Every named interior edge (§3.2). Killing a face never takes its edges
+  with it, so an interior edge that was not named survives as a wire
+  edge, and so do its verts.
+- Every vert the vert test marked: one whose edges were all marked and
+  whose faces were all input.
+
+After the pass, before the walls:
+
+- Original interior faces, named interior edges and interior verts are
+  gone.
+- Each boundary edge that had a surround face keeps it, as its only face
+  (or faces, on a non-manifold edge).
+- Each mesh-boundary edge of the region has no face left. It is still
+  in the boundary map, gets its wall like any other, and is the case
+  §4.3, §4.6 and §5.1 treat as "no loop".
+- Boundary verts survive (§3.2.1).
+- The duplicate verts, edges and faces are all present.
+
+Wall construction then rings the duplicate with walls whose bottom edges
+are these surviving originals.
+
+If the pass does not run, because `use_keep_orig` is set or `any_external`
+is false, the original interior persists, and the walls are built between
+it and the duplicate. Spin (which chains steps) and solidify (§11.2) rely
+on this.
+
+### 6.1 The flip of kept originals
+
+When the delete pass did not run, for whatever reason (§3.2.1), every
+input face is reversed (its loop cycle and its stored normal), unless
+`skip_input_flip` is set. The flip runs after the delete decision and
+before the walls, so wall construction sees the kept faces already
+flipped (§4.3, §4.7, §5.1).
+
+The flip faces the kept originals away from the duplicate, so the
+original, the walls and the cap close into a shell with consistent
+normals.
+
+`skip_input_flip` lets a caller that manages orientation itself (spin)
+keep the input faces as they were. It also changes which way the kept
+faces' loops run on the original edges, which the adjacent winding cue
+reads (§5.2).
 
 ---
 
 ## 7. The optional ortho-edge dissolve
 
-`use_dissolve_ortho_edges` runs only when set, and only after phase 4's
-walls are all built and phase 5's deletion has settled. Its purpose is to
+`use_dissolve_ortho_edges` works inside wall construction (§3, step 6),
+so the delete pass and the kept-original flip have already run. Each
+wall's gate is tested just before that wall is built, and the join
+follows as soon as it exists; the vert collapse (§7.4) runs after every
+wall and every isolated-vert wire is in place. Its purpose is to
 absorb a wall back into its surround whenever the wall stands at a *right
 angle* to the lift — an "orthogonal edge" wall — rather than leaving a
 needle-thin sliver face perched on the side of an already-perpendicular
@@ -894,11 +921,15 @@ Two quantities drive the gate:
 - The **average lift normal** `n_avg`: the sum of the duplicate cap
   faces' cached normals, normalised. If that sum normalises to zero
   (e.g. the caps' normals cancel, or all are zero), fall back to `+Z`.
-- The **surround normal** `n_s`: the cached normal of the single face
-  that survives on the original boundary edge after phase 5. This face
-  exists only when the original edge is, *after deletion*, a true
-  boundary edge — exactly one incident face. That face is the surround:
-  the un-extruded neighbour the wall was stitched against.
+- The **surround normal** `n_s`: the cached normal of the one face on the
+  original edge, read before that edge's wall exists. The gate applies
+  only when the edge has exactly one face at that moment. With the
+  originals deleted, that face is the surround the wall is stitched
+  against, and a mesh-boundary edge has no face left and is never a
+  candidate. With the originals kept, the region's edges qualify only
+  where a kept input face sits alone on a mesh-boundary edge (§7.5). A
+  named edge with exactly one face, not an input face, qualifies either
+  way: its face is never deleted or flipped.
 
 For each boundary-map entry, the wall is marked for dissolution when
 **the surround is perpendicular to the average lift normal**:
@@ -980,15 +1011,13 @@ merge, in lock-step with the boundary walk:
    (vertical) edges still exist — the operator records the merge's
    imprint for §7.4. Two distinct things are recorded, and the
    distinction is load-bearing:
-   - The wall's two **horizontal** edges are flagged as
-     *collapse-candidate edges*. These are the original boundary edge
-     (`e_old`, about to be killed by the join) and the *near-side
-     vertical* edge of the wall — the edge `f_verts[1] → f_verts[2]`
-     in the §5 winding, i.e. the wall's left or right side running from
-     the original ring up to the duplicate ring. (The cap-side
-     horizontal `e_dup` is *not* flagged.) After the join, the only one
-     of these that survives is that vertical side edge; it carries the
-     collapse-candidate flag into §7.4.
+   - Two of the wall's edges are flagged as *collapse-candidate edges*:
+     the original boundary edge (`e_old`, about to be killed by the join)
+     and one vertical edge, the one from the second to the third vert of
+     the §5 order, running from the original ring up to the duplicate
+     ring. (The cap-side horizontal `e_dup` is *not* flagged.) After the
+     join, the only one of these that survives is that vertical side
+     edge; it carries the collapse-candidate flag into §7.4.
    - Both **endpoints of the original boundary edge** are appended to an
      ordered *collapse-candidate vert list*, each vert added **at most
      once** (a dedupe flag on the vert prevents a vert shared by two
@@ -1108,12 +1137,71 @@ that produce one are the L-fold's single shared corner and *every*
 corner of the closed cup; see §14 and the `corner_of_two_ortho_walls`
 and `open_box_cup` fixtures.
 
+### 7.5 The dissolve with the originals kept
+
+`use_dissolve_ortho_edges` does not check `use_keep_orig`. With the
+originals kept (`use_keep_orig` set, or `any_external` false), the gate of
+§7.2 still runs for every wall, but a different face passes it:
+
+- **An edge with a surround** still carries the kept input face, so it has
+  at least two faces. It is never a candidate. The walls an
+  extrude-manifold gesture would absorb are all kept.
+- **A mesh-boundary edge** carries only the kept input face, so the gate
+  tests that face. If it is perpendicular to `n_avg`, the wall is joined
+  into the kept input face (§7.3), and its corners go on the collapse
+  list (§7.4).
+- **A named edge with one non-input face** and no input face behaves as
+  it does with the originals deleted (§7.2).
+
+`n_avg` sums the duplicate caps' normals, which are copies of the input
+normals from before the flip. The kept face's normal is negated by the
+flip, which the absolute value in the gate ignores.
+
+A kept input face is perpendicular to `n_avg` only when the input region
+bends. Two cases:
+
+- **One face, or a flat region.** Every kept face is parallel to `n_avg`
+  (`|cos| = 1`), so nothing dissolves. The L-fold
+  (`corner_of_two_ortho_walls`) with only its cap in `geom` and
+  `use_keep_orig` set gives the same mesh with the flag on and off: its
+  two surround edges still carry the cap, and its two mesh-boundary
+  edges carry the cap, which is parallel to the lift.
+- **All five faces of `open_box_cup`**, with their edges and verts in
+  `geom`. The input is surround-free, so the originals are kept whatever
+  `use_keep_orig` says. Opposite cup walls cancel in `n_avg`, leaving the
+  floor's normal. The four rim edges are the only boundary-map entries,
+  and each carries only its cup wall, which is perpendicular to `n_avg`.
+  All four rim walls are joined into the kept cup walls. Each rim vert is
+  then left with its cup vertical and its wall vertical, degree 2, and is
+  collapsed. The flag-on result has 12 verts and 10 faces (5 kept, 5
+  duplicate), against 16 verts and 14 faces with the flag off.
+
+The join is the Euler join of
+[`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4, which
+refuses two faces whose loops on the shared edge run the same way. When
+it refuses, the wall stays, but its corners and edges were already
+recorded for §7.4. Under the default cue with `use_normal_flip` clear,
+the wall's loop on `e_old` runs the same way as the input face's original
+loop on that edge, and `use_normal_flip` reverses it. So, with the
+default cue:
+
+- a kept, flipped input face (or a surround, after deletion) accepts the
+  join when `use_normal_flip` is clear and refuses it when set;
+- a kept input face under `skip_input_flip` refuses it when
+  `use_normal_flip` is clear and accepts it when set.
+
+With `use_normal_from_adjacent` on a one-face edge, the cue reads the
+very face the gate picked, so the wall always opposes it and the join
+succeeds when `use_normal_flip` is clear. A named edge with no input face
+gets that cue from both branches (§5.2), so its join behaves the same way.
+
 ---
 
 ## 8. Edge cases
 
-The following cases have well-defined behaviour but are worth calling out
-because they are the easy ones to get wrong:
+The following cases have well-defined behaviour but are easy to get
+wrong. As in §14, `geom` holds each input face with its edges and verts
+unless a case says otherwise.
 
 ### 8.1 Isolated single face (no input neighbours)
 
@@ -1144,7 +1232,7 @@ original *face* survives.
 A region with a hole — say a tagged annulus — has *two* boundary rings:
 the outer perimeter and the inner perimeter of the hole. Both are
 mixed-radial against non-input faces (the surround for the outer, the
-hole's face for the inner). Phase 4 walks the boundary-map and builds
+hole's face for the inner). Wall construction walks the boundary map and builds
 walls on both rings, with the same per-wall winding rule. The duplicated
 annulus rises off the surface still annulus-shaped; the original
 annulus is deleted; the surround on the outside and any face inside the
@@ -1154,18 +1242,20 @@ wall rings.
 ### 8.3 Wire edges in the input
 
 A wire edge (radial 0) named in `geom` has no faces. It is duplicated by
-the duplicate sub-operator and recorded in the boundary-map (because its
-radial count is < 2). Then in phase 4:
+the duplicate sub-operator and recorded in the boundary map (no named face
+on it, §3.4). Then, during wall construction:
 
-- If the edge is in `edges_exclude`, the duplicate is killed and so are
-  any of its orphaned endpoint verts (§4.6).
-- Otherwise, a wall face for a wire edge cannot be built (no face context
-  to wind against), so the operator builds a quad anyway, using `e_old`
-  and `e_dup` as the two horizontal sides and freshly-created vertical
-  edges between the original and duplicate endpoints. The quad's winding
-  is undefined because there are no source loops to read; in practice the
-  operator picks an arbitrary consistent winding. Loop customdata on this
-  wall is default-initialised.
+- If the edge is in `edges_exclude`, the *original* edge is killed, and
+  so is each of its endpoints left with no edge (§4.6). Its duplicate
+  stays as a wire edge.
+- Otherwise a quad is built with `e_old` and `e_dup` as its horizontal
+  sides and vertical edges between the original and duplicate endpoints.
+  Neither edge has a loop, so the winding comes from the last arms of
+  §5's rule: `reverse_wall` is `false` by default and `true` with
+  `use_normal_from_adjacent`, then combined with `use_normal_flip`. With
+  both flags clear the quad is `[e_old.v1, e_old.v2, e_dup.v2,
+  e_dup.v1]`. There is no source face, so the wall's loop data and face
+  attributes are defaults and its stored normal is zero (§4.3, §4.7).
 
 The result is that an isolated wire edge gets thickened into a quad
 ribbon — sometimes the user's intent (skin modifier), sometimes not. The
@@ -1196,8 +1286,9 @@ as the original supported the originals.
 
 An edge with three radial faces, one of which is input and two of which
 are not, has region radial count 1. It is a boundary edge. A wall is
-built between it and its duplicate; the original edge keeps its two
-non-input radials and now also bears the new wall (radial count 3 still,
+built between it and its duplicate. With the originals deleted, the
+original edge keeps its two non-input radials and now also bears the new
+wall (radial count 3 still,
 just with different participants). The duplicate edge has only the
 duplicate face on it (radial 1). Both edges are kept. An A/B test should
 pin this configuration.
@@ -1213,32 +1304,25 @@ slot has already been forwarded, so it is never a member of `geom.out`
 
 ### 8.8 `use_keep_orig` with an entirely interior input (no `any_external`)
 
-If the input is a closed shell — say, the user selected all six faces of
-a cube — phase 2 finds no boundary edge with a non-input neighbour and
-returns `any_external = false`. Phase 5 then short-circuits (it had
-nothing to delete anyway). The result is: original cube still in place,
-duplicate cube also in place at the same position, *no walls* (every edge
-was interior). The two cubes coincide spatially but are independent. Most
-callers would follow this with a translate on the duplicate.
+Take a closed shell, such as all six faces of a cube. With `use_keep_orig`
+set, the delete decision's edge walk is skipped and the delete pass does
+not run. The result is the original cube in place, flipped unless
+`skip_input_flip` is set (§6.1), a duplicate cube at the same position,
+and *no walls*, because every edge is interior. The two cubes coincide
+but share nothing. Most callers follow this with a translate on the
+duplicate.
 
-If `use_keep_orig` is *not* set, the result is the **same**: because the
-input is surround-free, `any_external == false`, the delete pass never
-runs, and the originals are kept (and flipped, §6.1) alongside the
-duplicate cube. A surround-free closed shell is exactly the case where
-`use_keep_orig` makes no difference (§3.2.1) — both settings keep the
-original. The earlier reading that `use_keep_orig = false` here leaves
-"just the duplicate cube" was wrong: that outcome only occurs when the
-input has a surround face somewhere to trigger the delete pass, which a
-closed shell by definition does not.
+With `use_keep_orig` clear the result is the same, because the shell has
+no surround face (§3.2.1).
 
 ### 8.9 `edges_exclude` contains an interior edge
 
 An interior edge (region radial ≥ 2, fully input) is *not* in the
 boundary-map (the duplicate sub-operator only added boundary edges to
-it). So `edges_exclude` membership for an interior edge has no effect on
-phase 4 — the wall-construction phase only iterates the boundary-map and
-never sees the interior edge. The edge is still duplicated and still
-flagged for deletion in phase 2; the exclude flag is effectively ignored.
+it). So `edges_exclude` membership for an interior edge has no effect: wall
+construction only iterates the boundary map and never sees the interior
+edge. The edge is still duplicated, and still deleted when it is named and
+the delete pass runs; the exclude flag is ignored.
 
 This is the expected behaviour (interior edges can't have walls to
 exclude), but is worth knowing — a caller passing in an interior edge
@@ -1306,8 +1390,8 @@ Concretely, neither of the two pieces the flag could affect is touched:
   original edge, cross up to the successor corner on the duplicate edge,
   come back along the duplicate edge to its first corner, and drop back
   down to the original's first corner. There is no second branch: unlike region
-  extrude's `wall_winding_vert_order` (§5), the discrete path computes
-  no `edge_normal_flip`, performs no XOR against `use_normal_flip`, and
+  extrude's `wall_vert_order` (§5), the discrete path computes
+  no `reverse_wall`, performs no XOR against `use_normal_flip`, and
   has no alternate ordering to fall into. Every wall is built with the
   ordering above regardless of the flag's value.
 
@@ -1359,9 +1443,10 @@ The phases:
    region radial count is 0).
 3. **Build a wall per input edge.** For each boundary-map entry, build a
    four-vert quad spanning the original and duplicate edges. Winding
-   follows the same `use_normal_flip` rule as region extrude (§4.2),
-   reading the original edge's first-loop direction if it has any face
-   on it, or an arbitrary consistent direction if not.
+   uses the adjacent branch of §5's rule on every edge: `reverse_wall`
+   is true when the original edge's radial entry loop starts at its
+   first vert, and true when the edge has no loop, then combined with
+   `use_normal_flip` as in region extrude.
 
 Edge-only extrude has no deletion phase — the originals are kept,
 because they may still be attached to non-input faces in the surround.
@@ -1490,24 +1575,27 @@ Other observable contracts:
 
 ## 13. Complexity
 
-Region extrude is linear in the input size:
+Region extrude is linear in the mesh size, not only the input size,
+because several steps scan the whole mesh:
 
-- Phase 1 is O(|input verts| + |input edges| + |input faces|) — closure
-  over implied elements is one pass per kind.
-- Phase 2 is O(|input edges| × average radial) + O(|input verts| ×
-  average degree). For manifold inputs (radial ≤ 2, degree small) both
-  are effectively linear in the input size.
-- Phase 3 (the duplicate sub-operator) is linear in the input size: one
+- Tagging is O(|`geom`|).
+- With `use_keep_orig` clear, the delete decision scans every edge of
+  the mesh for the tag, costing O(|E|) plus O(radial) per named edge. Its
+  vert test runs either way and visits every vert of the mesh with at
+  least one edge, costing O(|V| × average degree), and its face marking
+  scans every face. The duplicate sub-operator scans the whole mesh once
+  more, and so does the kept-original flip when it runs.
+- The duplicate sub-operator is otherwise linear in the input size: one
   vert created per input vert, one edge per input edge, one face per
   input face, plus the boundary-map build, which is one map insert per
   edge with region radial < 2.
-- Phase 4 is linear in the boundary-map size: one wall built per
+- Wall construction is linear in the boundary-map size: one wall built per
   boundary edge. The vertical-edge reuse check (§4.5) is one disk-cycle
   lookup per endpoint per wall — O(1) amortised over all walls because
   each vert sees its own vertical edge created once and looked up at
   most a constant-bounded number of times.
-- Phase 5 is linear in the *deleted* set, which is at most the input
-  size.
+- The delete pass scans the mesh for `DEL` flags and kills at most the
+  input.
 
 No allocations beyond the boundary-map and isolated-vert-map (both
 proportional to input boundary), the tool-flag bits, and the output
@@ -1548,7 +1636,10 @@ bidirectional (source ↔ duplicate). An A/B comparison that pins both
 maps is much stronger than one that pins only `geom.out`.
 
 Strong A/B cases to cover (and the fixtures from
-`bmesh-compat-tests/src/fixtures.rs` they should be built on):
+`bmesh-compat-tests/src/fixtures.rs` they should be built on). Unless a
+case says otherwise, `geom` holds each input face with its edges and
+verts. A faces-only `geom` is a different call (§3.1) and should be
+tested as its own case.
 
 - **Single isolated quad** — the canonical lone-face extrude. All four
   edges are boundary. Two sub-cases, distinguished by surround (§3.2.1,
@@ -1588,17 +1679,28 @@ Strong A/B cases to cover (and the fixtures from
   mixed-radial test (§3.3). Wall built between the selected face's
   edge and its duplicate; original edge stays radial 3 (two non-input
   + one wall).
-- **Non-manifold T-junction, two of the three faces selected** —
-  fully-input-non-manifold test. The T-edge is interior (all radial
-  input) so it's deleted; both selected faces become a single
-  duplicated patch.
+- **Non-manifold T-junction, two of the three faces selected** — the
+  second §3.3 case. The T-edge sees the third face, so it is not deleted
+  and sets `any_external`; with two input faces it gets no wall. The two
+  selected faces become one duplicated patch, and the original T-edge
+  keeps only the third face, leaving an unwalled seam.
+- **Non-manifold edge, every face selected** — four input faces on one
+  edge. The edge is interior (§3.3), deleted, and its duplicate carries
+  the same four-face fan.
 - **Wire edges in input, with and without `edges_exclude`** — wire
-  duplication, exclude-kills-duplicate behaviour from §4.6 / §8.3.
+  duplication, and the exclusion that kills the original wire edge
+  (§4.6, §8.3).
 - **Isolated input verts** — wire-edge creation from §3.5.
-- **All `use_*` flag combinations** on a representative cube or grid
-  fixture — `use_keep_orig`, `use_normal_flip`,
+- **Flag combinations** — `use_keep_orig`, `use_normal_flip`,
   `use_normal_from_adjacent`, `use_dissolve_ortho_edges`,
-  `use_select_history`, `skip_input_flip`.
+  `use_select_history`, `skip_input_flip`. Pick each fixture so the flag
+  under test changes BMesh's result. `use_normal_from_adjacent` does
+  nothing on a consistently wound surround (§5.2), so use the cube's top
+  face under `use_keep_orig` + `skip_input_flip`, or a face with
+  mesh-boundary edges and the delete pass running
+  (`two_quads_shared_edge`, `corner_of_two_ortho_walls`).
+  `use_dissolve_ortho_edges` with the originals kept needs a bent region
+  with mesh-boundary edges, such as all of `open_box_cup` (§7.5).
 - **Edge-only and per-vert variants** on the same fixtures — these
   cover §10 and §11.1 respectively.
 - **Repeated extrude** (extrude, translate, extrude again) — exercises

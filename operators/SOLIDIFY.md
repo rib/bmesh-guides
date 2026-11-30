@@ -35,7 +35,7 @@ Solidify exposes a deliberately small surface:
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `geom` | mixed element set | The selection — the face region to solidify. As with region extrude (see [`EXTRUDE.md`](EXTRUDE.md) §2.1), naming a face implies its edges and verts. In practice solidify is driven by a face selection; the verts and edges that come along are the faces' own. |
+| `geom` | mixed element set | The selection — the face region to solidify, passed unchanged to the reverse-faces and region-extrude sub-operators. Region extrude duplicates each named face with the faces' own edges and verts whether or not they are named ([`EXTRUDE.md`](EXTRUDE.md) §3.1). Solidify runs it with `use_keep_orig = true`, which skips the delete decision, so naming the edges and verts changes nothing here. |
 | `thickness` | float | The signed shell thickness. The duplicate surface is displaced this far along the smoothed per-vertex normal. Because the duplicate's normals point *opposite* the input faces' original facing direction (the phase-1 flip, see §6), a **positive** thickness pushes the duplicate to the side the input faces' backs were on; a negative thickness pushes it the way the input faces originally faced. See §5.4. |
 
 The output is a single mixed element buffer, `geom.out`, holding the **lifted
@@ -120,9 +120,11 @@ new code.
 2. **Region-extrude with `use_keep_orig = true`.** Run the region-extrude
    sub-operator on `geom`, keeping the originals. This duplicates the region,
    builds the side walls around the boundary, and leaves both copies in place
-   ([`EXTRUDE.md`](EXTRUDE.md) §§3–6, with phase 5 deletion skipped because
-   `use_keep_orig` is set). The duplicate (duplicate-shell) geometry comes back
-   in the sub-operator's `geom.out`.
+   ([`EXTRUDE.md`](EXTRUDE.md) §§3–6). `use_keep_orig` skips the delete
+   pass (step 4, [`EXTRUDE.md`](EXTRUDE.md) §6), so the kept-original flip
+   (step 5, [`EXTRUDE.md`](EXTRUDE.md) §6.1) still runs, before the walls are
+   built. The duplicate (duplicate-shell) geometry comes back in the
+   sub-operator's `geom.out`.
 3. **Mark the duplicate region and estimate normals.** Flag the duplicate
    faces (the extrude output) as the *solidify region*, then compute a
    high-quality smoothed vertex normal for every vertex of that region
@@ -132,8 +134,9 @@ new code.
    shell geometry (§5).
 
 The phase order is load-bearing in two ways. First, the input faces must be
-flipped *before* the extrude, because extrude's kept-original flip (§6.1) and
-the wall winding both read the input faces' orientation. Second, the normal
+flipped *before* the extrude, because extrude's kept-original flip
+([`EXTRUDE.md`](EXTRUDE.md) §6.1) and the wall winding both read the input
+faces' orientation. Second, the normal
 estimate and the thickness push operate on the *duplicate* region (the extrude
 output), not on the original input — the original stays put as the kept shell;
 only the duplicate moves.
@@ -267,31 +270,23 @@ Two distinct fallbacks exist and must not be confused:
      over the duplicate vertex's incident faces, then normalised. The
      *corner angle* is measured from vertex positions, but the *direction*
      of each contribution is the face's **stored** normal, **not** a freshly
-     recomputed geometric one. The wall's stored normal is the one it
-     inherited at construction time from the kept-original wing across its
-     base edge ([`EXTRUDE.md`](EXTRUDE.md) §4.7); the wall has no geometric
-     normal of its own (it is a zero-area quad at this pre-offset moment).
-     The corner-angle measurement on such a degenerate wall is itself
-     special — see §7.4 for the exact degenerate-edge rule (a zero-length
-     corner edge contributes a fixed `π/2`). This stored-normal sourcing
-     matters because:
+     recomputed geometric one. The wall has no geometric normal of its own
+     (it is a zero-area quad at this pre-offset moment); its stored normal
+     is the one it copied from the kept wing across its base edge, after
+     extrude's flip ([`EXTRUDE.md`](EXTRUDE.md) §4.7). The corner-angle
+     measurement on such a degenerate wall is itself special — see §7.4
+     for the exact degenerate-edge rule (a zero-length corner edge
+     contributes a fixed `π/2`). With `n_i` the normal of wing `i` as the
+     caller built it, before solidify's flip:
 
-     - A side wall is created as a fresh quad with no geometric normal of its
-       own; instead it **inherits its stored normal from the kept-original
-       face across its base (rim) edge** — the verbatim cached-normal copy
-       documented at [`EXTRUDE.md`](EXTRUDE.md) §4.7. The copy happens *as the
-       wall is built*, and extrude's kept-original flip (§6.1) runs only
-       *after* every wall is built. So at copy time the source kept-original
-       face is still at its **input winding** with its **input (un-flipped)
-       normal** `+n_i`, and that `+n_i` is what lands in the wall's cache. The
-       flip that follows negates the *kept original's own* stored normal
-       (`+n_i → −n_i`) but does **not** revisit the already-built wall — so the
-       wall stays frozen at the un-flipped `+n_i` while the kept original
-       beside it ends up at `−n_i` (see [`EXTRUDE.md`](EXTRUDE.md) §4.7 for the
-       full derivation of why the wall keeps the pre-flip value).
-     - The matching **duplicate** wing inherits the *phase-1-flipped* winding
-       (extrude never re-flips the duplicate; §5.4, §6.1), so its stored normal
-       is the **negation** of that same original wing normal.
+     - Solidify's flip (step 1) turns each input wing to `−n_i`. Region
+       extrude then copies `−n_i` onto each duplicate wing. Before building
+       any wall, extrude flips the kept wings back to `+n_i`
+       ([`EXTRUDE.md`](EXTRUDE.md) §3, §6.1).
+     - Each wall copies its stored normal from the kept wing across its
+       base (rim) edge as it is built, so it carries `+n_i`
+       ([`EXTRUDE.md`](EXTRUDE.md) §4.3, §4.7). Wall and kept wing agree;
+       the duplicate wing carries the opposite normal.
 
      So for every rim edge at the non-manifold vertex there is a (duplicate
      wing, wall) pair whose stored normals are exactly opposite. This is the
@@ -760,8 +755,8 @@ n2 = (0.9487, 0, −0.3162)            wing 2
 
 At the duplicate of spine vertex `0`, the six incident faces and their
 **stored** normals at accumulation time are the three duplicate wings
-(flipped winding ⇒ `−n_i`) and the three walls (kept-neighbour inheritance,
-[`EXTRUDE.md`](EXTRUDE.md) §4.7 ⇒ `+n_i`):
+(copies of the flipped input ⇒ `−n_i`) and the three walls (copied from the
+kept wing after extrude's flip, [`EXTRUDE.md`](EXTRUDE.md) §4.7 ⇒ `+n_i`):
 
 | Face | Stored normal | Corner angle |
 |---|---|---|
@@ -802,8 +797,8 @@ This is **not** a blanket "non-manifold verts never move" rule, nor an
 both fixtures; only the `f32` cancellation residual differs. An
 implementation must reproduce the *accumulation* — over the post-extrude
 incident faces, **using each face's stored normal** (duplicate wings carry
-the flipped winding's normal; walls carry the kept-neighbour's un-flipped
-normal via [`EXTRUDE.md`](EXTRUDE.md) §4.7), angle-weighted by the
+`−n_i`; walls carry `+n_i`, copied from the kept wing after extrude's flip,
+[`EXTRUDE.md`](EXTRUDE.md) §4.7), angle-weighted by the
 position-measured corner angle (with the degenerate-base `π/2` rule), summed
 in single precision — and let the offset fall out of the normalise, including
 the bit-exact-zero degenerate case. Hard-coding either "no offset" or "always

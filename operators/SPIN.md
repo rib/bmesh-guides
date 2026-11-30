@@ -104,9 +104,13 @@ coincident spokes, a duplicated wall — see §5.1).
 The same picture generalises:
 
 - **Profile = face.** Each step extrudes the running face-ring; the band
-  between consecutive rings is a closed loop of wall quads, and the swept
-  surface is a solid tube of quad bands with the duplicated face caps at each
-  end (or merged away at 360°).
+  between consecutive rings is a closed loop of wall quads. Without
+  `use_merge`, every step after the first deletes the previous leading
+  ring's faces, so the tube of quad bands ends in the original profile
+  (when step 1 keeps it, §6.1) at one end and the final cap at the other.
+  With `use_merge` nothing is deleted: the original and the `steps − 1`
+  intermediate caps stay inside the closed tube, and the weld removes the
+  final cap, which duplicates the original (§6.2).
 - **Profile = vert.** Each step extrudes the running vert (per-vertex
   extrude, [`EXTRUDE.md`](EXTRUDE.md) §11) into a new vert one step round,
   joined by a wire edge — the sweep traces a polyline approximating the
@@ -144,9 +148,13 @@ The per-step procedure is:
    step.
 
 The extrude is run with carefully chosen flags so the chain stays
-self-consistent (§4.2): the originals are *kept* (`use_keep_orig` is tied to
-`use_merge`), the input flip is *skipped*, and the winding cue after the first
-step is taken *from the adjacent (surround) face* rather than from the
+self-consistent (§4.2). The originals are kept at every step only when
+merging (`use_keep_orig` is tied to `use_merge`). Without merging, each step
+after the first deletes the previous leading ring's faces, and step 1 keeps
+the original profile only when it has no surround or `geom` is faces-only
+([`EXTRUDE.md`](EXTRUDE.md) §3.1, §3.2.1). The input flip is *skipped*, and
+after the first step the winding cue is taken from each original edge's
+radial entry, which is the previous step's wall, rather than from the
 freshly-duplicated ring. Those flag choices are what let the wall bands wind
 consistently all the way around a multi-step sweep — without them the second
 step's walls would wind off the just-created duplicate, whose orientation is
@@ -244,9 +252,9 @@ own parameters:
 
 | Extrude flag | Value at step `k` | Why |
 |---|---|---|
-| `use_keep_orig` | `use_merge` | When merging a full revolution, the originals must be kept so the final-vs-first weld has both copies to fuse; when not merging, the running originals are kept implicitly by the surround-free / chained structure. See [`EXTRUDE.md`](EXTRUDE.md) §3.2.1 / §6.1. |
+| `use_keep_orig` | `use_merge` | When merging a full revolution, the originals must be kept so the final-vs-first weld has both copies to fuse. When not merging, extrude's own delete rule applies ([`EXTRUDE.md`](EXTRUDE.md) §3.2.1). From step 2 on, `geom` is the previous step's whole `geom.out`, so its edges are named and each carries the previous step's wall, a face outside the input. The delete pass therefore runs and kills the previous leading ring's faces, and their edges become the bottoms of the new walls. At step 1 the user's `geom` decides; an isolated face profile has no surround and is kept. |
 | `use_normal_flip` | `use_normal_flip && (k == 1)` | The user's flip is applied **only at the first step**. After that, each step's winding is inferred from the previous step's walls (next row), so re-flipping per step would un-flip on alternate steps. |
-| `use_normal_from_adjacent` | `k != 1` | The **first** step winds its walls off the freshly-duplicated ring (there is no prior surround yet); **every subsequent** step takes its winding cue from the adjacent (previous-step) wall, keeping the whole sweep's walls consistently oriented. See [`EXTRUDE.md`](EXTRUDE.md) §4.2 (option 3) / §5. |
+| `use_normal_from_adjacent` | `k != 1` | The **first** step winds its walls off the freshly-duplicated ring (there is no prior surround yet); **every subsequent** step takes its winding cue from each original edge's radial entry, which is the previous step's wall, keeping the whole sweep's walls consistently oriented. See [`EXTRUDE.md`](EXTRUDE.md) §4.2 (option 3) / §5.1. |
 | `skip_input_flip` | `true` (always) | Spin manages orientation across the chain itself and does not want extrude flipping the kept originals between steps (which would alternate the surface's facing). See [`EXTRUDE.md`](EXTRUDE.md) §6.1. |
 
 The first-step-only `use_normal_flip` and the after-first `use_normal_from_adjacent`
@@ -601,45 +609,63 @@ follow directly from the per-step primitive.
 Let the profile have `V` verts, `E` edges, `F` faces, with `B` of the edges on
 the profile's *open boundary* (the edges that get walls under extrude — for a
 single face profile `B = F`'s perimeter; for an edge profile `B = E`; for a
-vert profile `B = 0` and the per-vertex-extrude wire path applies). Let `Bv` be
-the number of *distinct verts* on that boundary. Each extrude step adds one
-vertical edge per boundary *vert*, not per boundary edge ([`EXTRUDE.md`](EXTRUDE.md)
-§6), so the two counts differ when the boundary is open: for an open chain of
-`B` boundary edges `Bv = B + 1`, while for a closed boundary loop `Bv = B`.
+vert profile `B = 0` and the per-vertex-extrude wire path applies). Let `Bv`
+be the number of *distinct verts* on that boundary. Each extrude step adds one
+vertical edge per boundary *vert*, not per boundary edge
+([`EXTRUDE.md`](EXTRUDE.md) §4.5), so the two counts differ when the boundary
+is open: for an open chain of `B` boundary edges `Bv = B + 1`, while for a
+closed boundary loop `Bv = B`.
 
 ### 6.1 Extrude mode, no merge
 
 Each step duplicates the profile (adding `V`, `E`, `F` of new ring geometry)
 and builds a wall band on the boundary (adding the vertical edges and wall
-faces of [`EXTRUDE.md`](EXTRUDE.md) §6). Across `steps` steps the swept surface
-grows linearly:
+faces of [`EXTRUDE.md`](EXTRUDE.md) §4). For a face profile, every step after
+the first also deletes the previous leading ring's faces, with that ring's
+interior edges and verts (§4.2, the `use_keep_orig` row). Let `V_int` and
+`E_int` be the profile's interior verts and edges (zero for a single face,
+and for edge and vert profiles). Across `steps` steps:
 
-- **+`steps · V`** verts (one new ring per step),
-- **+`steps · (E + Bv)`** edges (each step's duplicated edges plus the `Bv`
-  per-boundary-vert vertical edges of the wall band),
-- **+`steps · (F + B)`** faces (each step's duplicated faces plus the `B` wall
-  quads of the band).
+- **+`steps · V − (steps − 1) · V_int`** verts (one new ring per step, less
+  the interiors of the deleted rings),
+- **+`steps · (E + Bv) − (steps − 1) · E_int`** edges (each step's
+  duplicated edges plus the `Bv` per-boundary-vert vertical edges of the
+  wall band, less the deleted interiors),
+- **+`F + steps · B`** faces (the `B` wall quads of each band, plus the one
+  ring of duplicated faces that survives: the final cap).
 
-For the headline single-edge quarter-pipe the boundary is the open chain `a–b`,
-so `B = 1` but `Bv = 2`: each step adds two vertical edges (one at `a`, one at
-`b`), and the `E + Bv` term reads `1 + 2 = 3`. For a closed face-ring profile
-`Bv = B` and the vertical-edge term collapses back to `E + B`.
+For edge and vert profiles `F`, `V_int` and `E_int` are zero and nothing is
+deleted. For the headline single-edge quarter-pipe the boundary is the open
+chain `a–b`, so `B = 1` but `Bv = 2`: each step adds two vertical edges (one
+at `a`, one at `b`), and the `E + Bv` term reads `1 + 2 = 3`. For a closed
+face-ring profile `Bv = B` and the vertical-edge term collapses back to
+`E + B`.
 
-The original profile is kept (it is the first ring); the final leading ring is
-the `steps`-th duplicate.
+These counts assume step 1 keeps the original profile. It does when the
+profile has no surround face, or when `geom` names only the profile's faces
+([`EXTRUDE.md`](EXTRUDE.md) §3.1). If step 1 deletes the original instead,
+faces grow by `steps · B`, and the interior terms count `steps` deleted rings
+rather than `steps − 1`. The final leading ring is the `steps`-th duplicate.
 
 ### 6.2 Extrude mode, 360° merge
 
-The merge (§5) removes the final ring's redundancy: one ring of `V` verts,
-its `E` edges, and the last wall band's `B` duplicate faces are fused away. So
-relative to the no-merge count, the merge subtracts roughly one ring's worth of
-verts/edges and the last band's duplicate faces, closing the `steps` bands
-into a seamless cycle of `steps` bands with no doubled seam. The exact surviving
-*whole-mesh* counts are what §5.4's three passes produce and are the A/B
-comparison target — they are profile-dependent and best pinned by example
-rather than formula. (The separately-returned `geom_last.out` slot is *not* the
-weld remainder; after a full-revolution merge it holds the penultimate ring —
-§5.5, §6.4.)
+With `use_merge`, `use_keep_orig` is set at every step, so nothing is
+deleted, and with `skip_input_flip` nothing is flipped. For a face profile
+the original faces and the `steps − 1` intermediate caps all stay, inside
+the closed tube. The weld (§5.4) fuses the final ring's verts and edges onto
+the original's, and its face pass removes the final cap, which then
+duplicates the original faces. Relative to the §6.1 count (step 1 keeping the
+original), a face profile therefore ends with about `(steps − 2) · F` more
+faces: the `steps − 1` intermediate caps are kept, and the final cap is
+removed. Its verts and edges differ the same way: the weld removes one ring,
+and the kept intermediate rings keep their interiors. For edge and vert
+profiles the merge removes one ring of verts and edges, closing the `steps`
+bands into a seamless cycle with no doubled seam. The exact whole-mesh
+counts are what §5.4's three passes produce and are the A/B comparison
+target; no arm pins them for a face profile yet
+(`parity#spin-face-profile-flags`). (The separately-returned `geom_last.out`
+slot is *not* the weld remainder; after a full-revolution merge it holds the
+penultimate ring — §5.5, §6.4.)
 
 ### 6.3 Duplicate mode
 
