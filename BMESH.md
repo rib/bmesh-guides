@@ -400,8 +400,10 @@ The implementation calls these at element-creation sites in the Euler operators:
 - **Split face, make edge** — the new face copies the source face's data; each
   new loop copies the corresponding corner of the original face; the fresh
   interior edge takes default values.
-- **Collapse / merge** — the surviving vertex is typically a blend of the
-  merged endpoints.
+- **Collapse / merge** — the merge operators (weld, remove doubles, point
+  merge, collapse) keep the surviving vertex's data unchanged and blend no
+  vertex data; the bridge-loops merge is the one that blends each merged pair
+  (§10.4.5).
 - **Separate / duplicate** — duplicates copy their source verbatim.
 - **Poke (fan-triangulate a face)** — the new centre vertex and the spawned
   triangles' centre loops are resampled from the face's corners at the centre
@@ -418,6 +420,7 @@ float-accumulate-then-round for the 32-bit integer family; disjunction for
 booleans; and *no interpolation at all* for the rest (strings, narrow/vector
 integer types, opaque ids), which the blend simply leaves untouched. There is
 **no** nearest-source policy — see §10.1.4's retraction before reaching for one.
+The variable-length deform-weight layer has a rule of its own, given in §10.4.3.
 
 Two implementations that follow the same per-creation-site interpolation rules
 produce **equivalent** attribute results after the same edits — equal up to the
@@ -584,7 +587,9 @@ coordinate magnitude seen, so the tolerance tracks the data's scale):
   projected corner and this branch returns that corner's stored attributes
   byte-for-byte (no float drift). Faces all of whose corners are unmoved
   therefore rebake to an exact copy of their snapshot — the "identity rebake"
-  noted in [`operators/INSET.md`](operators/INSET.md) §7.
+  noted in [`operators/INSET.md`](operators/INSET.md) §7. The deform-weight
+  layer is the exception: its blend still runs on the one-hot weight vector and
+  rewrites the row (§10.4.3).
 - **On an edge.** If `q` lies on the segment between corners `i` and `i+1`
   (its squared distance to that segment falls below the epsilon squared) without
   coinciding with either endpoint, the weight vector is all zeros except for a
@@ -651,6 +656,10 @@ not vary smoothly with the type's width or its arithmetic. Four cases:
   a **create-from-example** mint (§13) it means the *example's* value survives. It
   is emphatically not "the dominant source corner": the blend never reads the
   sources for such a layer at all.
+
+The deform-weight layer fits none of the four cases. Its rows are variable-length
+lists of group weights, and its blend takes the union of the sources' groups
+with an upper clamp and no normalisation (§10.4.3).
 
 > **Retraction.** Earlier revisions of this guide (and, until this revision, the
 > porting note in [`BMESH_API.md`](BMESH_API.md) §11, the closing convention
@@ -888,6 +897,283 @@ as a genuine work item — the transform-family operators would then forward the
 same matrix/offset/reflection to the alternate-pose layers, exactly as the flag
 describes — but until that model exists there is nothing for the flag to move and
 nothing the comparison can observe.
+
+### 10.4 The deform-weight (vertex group) layer
+
+The deform-weight layer, conventionally `CD_MDEFORMVERT`, records which named
+vertex groups each vertex belongs to and its weight in each. Operators copy and
+blend it through the same per-layer behaviours as every other layer (§10), so it
+is inside the kernel parity scope, unlike the layers of §10.2 and §10.3. Its blend
+rule matches none of the policies in §10.1.4. Ordinary edits show the difference:
+a blended weight above 1 is clamped, a membership stored at weight 0 disappears,
+and a negative resample weight leaves a negative group weight.
+
+#### 10.4.1 Representation
+
+A vertex's value in the layer is a row: a variable-length list of entries, each a
+group index and a weight.
+
+```rust
+// Illustrative: one vertex's deform-weight value.
+struct DeformEntry {
+    group: u32,   // index into the mesh's ordered list of group names
+    weight: f32,
+}
+
+struct DeformRow {
+    entries: Vec<DeformEntry>,  // stored order is kept but carries no meaning
+}
+```
+
+The vertex's attribute block (§9) holds a fixed-size slot with the entry count, a
+pointer to a separately allocated entry array, and a runtime tag word that no
+kernel rule reads. The block owns the array, so the type defines a deep copy and a
+free behaviour (§10).
+
+The row format states four expectations: no group appears twice in a row, entries
+are unordered, weights lie in `[0, 1]`, and readers ignore an index past the end
+of the group list. The kernel enforces none of them. A row can hold repeated
+groups, weights outside `[0, 1]` and any index, and a copy keeps all of it. Only
+the blend of §10.4.3 reshapes a row.
+
+- **Layer count.** The type is a singleton: a domain's layer set holds at most
+  one deform layer, and adding another returns the existing one. The layer has
+  no name.
+- **Domain.** Vertices. Another domain's layer set could hold the type, but
+  nothing creates or reads it there.
+
+Group identity is not kernel data. The index in each entry refers to an ordered
+list of group names, stored with an active-group index and per-group lock flags
+on the mesh datablock outside the editing structure. The editing structure never
+sees the names, never checks an index against the list, and never renumbers an
+index. Resolving names happens at the object and editor level: assigning a
+vertex to a group by name, pairing a left group with its right partner for a
+mirror, and reconciling two meshes' group lists when they are joined.
+
+#### 10.4.2 Default, copy and free
+
+- **Default.** An empty row. A vertex minted without an example gets one, and
+  adding the layer to a mesh gives one to every existing vertex.
+- **Copy.** An exact duplicate of the source row: the same entries in the same
+  order, repeated groups and zero weights included. Every copy site uses it:
+  create-from-example (§13), duplicate, split and separation, and the copied
+  elements at the creation sites of §10.
+- **Free.** Releases the entry array.
+
+The vertex-pair blend, which takes two vertices and a factor `t` and is used by
+edge split and the bridge-loops merge, copies instead of blending at the ends of
+its range. With `t <= 0` it copies the first vertex and with `t >= 1` the second,
+and it does nothing when the destination is the vertex it would copy. An edge
+split at a factor of exactly 0 or 1 therefore gives the new vertex a verbatim
+copy of the nearer endpoint. Any factor strictly between goes through §10.4.3
+and rewrites the row.
+
+Duplicate and split can write into a second mesh. That copy pairs each layer of
+the destination mesh with the source layer of the same type and name, which for
+this unnamed singleton means the destination's deform layer, if it has one.
+
+- Group indices are copied verbatim, with no remapping. They mean whatever the
+  destination's group list says they mean, and keeping the two lists consistent
+  is the caller's job.
+- A destination mesh without a deform layer receives no rows. The copy does not
+  add the layer.
+
+#### 10.4.3 Interpolation
+
+The blend of source rows with per-source blend weights is an unnormalised
+weighted sum over the union of the sources' groups, with three adjustments. An
+entry whose product with its source's blend weight is exactly zero is skipped. A
+summed weight above 1 is clamped to 1. A blend with no surviving entry empties
+the destination.
+
+```rust
+// Original pseudocode for the deform layer's interpolation behaviour.
+fn blend_deform_rows(sources: &[&DeformRow], blend: &[f32]) -> DeformRow {
+    // One running sum per group, kept in order of the group's first contribution.
+    let mut sums: Vec<DeformEntry> = Vec::new();
+    for (row, &source_weight) in sources.iter().zip(blend) {
+        for entry in &row.entries {
+            let product = entry.weight * source_weight; // f32
+            if product == 0.0 {
+                continue; // true for -0.0 and for an underflow to zero
+            }
+            match sums.iter_mut().find(|sum| sum.group == entry.group) {
+                Some(sum) => sum.weight += product,
+                None => sums.push(DeformEntry { group: entry.group, weight: product }),
+            }
+        }
+    }
+    for sum in &mut sums {
+        if 1.0 < sum.weight {
+            sum.weight = 1.0; // upper bound only; NaN fails the test and stays NaN
+        }
+    }
+    sums.reverse(); // stored order: most recently added group first
+    DeformRow { entries: sums }
+}
+```
+
+The result replaces the destination's row. Every source is read before the
+destination is written, so the destination may be one of the sources.
+
+A worked example blends `A = [(0, 1.0), (2, 0.5), (4, 0.0)]` and
+`B = [(1, 0.8), (2, 0.25)]` at blend weights `(0.75, 0.25)`:
+
+| Group | Contributions | Stored weight |
+|---|---|---|
+| 0 | `1.0 × 0.75` | `0.75` |
+| 2 | `0.5 × 0.75 + 0.25 × 0.25` | `0.4375` |
+| 4 | `0.0 × 0.75`, skipped | absent |
+| 1 | `0.8 × 0.25` | `0.2` |
+
+The stored row is `[(1, 0.2), (2, 0.4375), (0, 0.75)]`. Its weights total
+`1.3875`.
+
+Each edge case below follows from the rule:
+
+- **Union.** A group joins the result when any source holds it with a non-zero
+  product. A source without the group adds nothing to that group's sum.
+- **No normalisation.** Nothing divides by the blend total or by the result's
+  own total. Rows `[(0, 0.6)]` and `[(1, 0.6)]` blended at `(0.5, 0.5)` give
+  `[(1, 0.3), (0, 0.3)]`.
+- **Zero blend weight.** Every product from a source at blend weight 0 is zero,
+  so that source's groups join only if another source supplies them. They do
+  not appear at weight 0.
+- **Zero entry.** An entry stored at weight 0.0 has a zero product at any blend
+  weight, so the blend always drops it, even from a single source at blend
+  weight 1.
+- **Negative blend weights.** The mean-value resample of §10.1.2 produces them
+  on concave polygons and at points outside the polygon. They are used as given:
+  their products join the sums, and a negative sum stays negative. Nothing
+  clamps at zero.
+- **Clamping.** Only the upper bound, and only on each group's final sum. A
+  single product `1.5 × 0.2 = 0.3` stays `0.3`, while two products of `0.9`
+  give `1.0`.
+- **Cancellation.** Non-zero products that sum to exactly zero leave the group
+  in the row at weight 0.0.
+- **Blend weights totalling zero.** No special case, since nothing divides by
+  the total. Rows `[(5, 0.5)]` and `[(5, 0.5)]` at `(1, -1)` give `[(5, 0.0)]`.
+- **Repeated group in one source.** Its products are summed into one entry, so
+  a blended row never repeats a group.
+- **Non-finite values.** Not checked. A NaN sum stays NaN, and an infinite sum
+  clamps to 1.
+- **No blend weights supplied.** The caller gets uniform weights `1 / n`.
+- **Nothing contributes.** Empty sources, all-zero blend weights, or sources
+  holding only zero entries empty the destination row. The layer types with no
+  interpolation in §10.1.4 leave the destination untouched instead.
+
+Two orders are fixed by the rule:
+
+- **Summation order.** Each group's products are added in source order, and
+  within a source in stored entry order, in `f32`. Adding in this order
+  reproduces BMesh's sums bit for bit. Another order changes them by rounding
+  only.
+- **Stored order.** The result lists groups in the reverse of the order in
+  which each first contributed. No kernel rule reads stored order (§10.4.6), so
+  it is not part of the contract.
+
+Every creation site of §10 that blends vertex data runs this rule: an edge split
+strictly between its endpoints and every subdivide cut built on one, the poke
+centre, the vertex resample of inset's `use_interpolate`, bevel's vertex
+resample, grid fill's interior vertices, and the bridge-loops merge. The exact
+on-corner and on-edge cases of §10.1.3 do not bypass it; they only choose the
+weight vector. A vertex resampled at its own unmoved position, with weight 1 at
+itself and 0 elsewhere, comes back with its zero entries dropped, repeated
+groups merged, weights above 1 clamped and its entries reversed. It is not the
+byte-for-byte copy §10.1.3 promises for the other layer types. Its neighbours'
+groups stay out, because their blend weights are zero.
+
+#### 10.4.4 Membership versus zero weight
+
+The kernel treats "in group `g` at weight 0" and "not in group `g`" as different
+rows:
+
+- A copy keeps a zero entry and the blend drops it. An operator that resamples a
+  vertex turns a zero membership into no membership; one that copies the vertex
+  keeps it.
+- The blend creates zero memberships by cancellation (§10.4.3) and negative
+  memberships from negative blend weights.
+- Membership follows exact zeros in the blend weights. A blend weight of exactly
+  0 keeps a source's groups out, while a tiny non-zero one brings them in at a
+  tiny weight. On a mirror-symmetric concave quad, the mean-value weights at the
+  poke centre are exactly 0 at the mirror pair of corners off the symmetry axis,
+  and those corners' groups are absent from the centre's row. Two implementations
+  whose resample weights differ near zero by rounding alone can disagree on
+  membership, not just on a weight value.
+
+A reader that only asks for a group's weight cannot tell the two rows apart: the
+weight lookup of §10.4.6 returns 0.0 for a non-member.
+
+No kernel path adds or removes entries except through the four behaviours: the
+empty default, the copy, the blend and the free. Assigning weights, removing a
+vertex from a group, normalising, cleaning out small weights, limiting the
+number of groups per vertex, mirroring and smoothing weights are all editor or
+object operations.
+
+#### 10.4.5 Operator behaviour beyond copy and interpolation
+
+No Euler operator and no high-level operator treats the layer specially. Each
+reaches it only through the copy, blend and free behaviours, at the creation
+sites §10 lists.
+
+- **Mirror and symmetrize** copy rows verbatim onto the reflected vertices. They
+  do not swap a group index for its left/right partner. That pairing needs group
+  names, so it belongs to the mirror modifier and to an editor command, both
+  outside the kernel.
+- **The merge family** keeps the surviving vertex's row unchanged. Weld, remove
+  doubles, point merge, collapse and edge collapse blend no vertex data, and the
+  removed vertex's row is freed with it. Collapse moves the survivor to the
+  centroid of the merged vertices but leaves its row alone, so the other
+  vertices' groups are lost. The bridge-loops merge option is the exception: it
+  combines each vertex pair with the vertex-pair blend of §10.4.2 at the merge
+  factor.
+- **Dissolve** creates no vertices, and the remaining vertices keep their rows.
+  Dissolving a two-valence vertex blends into the vertex being removed, which
+  leaves nothing observable.
+- **Weight readers.** Two tools can read a group's weight: bevel, to scale a
+  vertex-only bevel's offset per vertex, and wireframe, to scale thickness. Each
+  reads only when its caller passes a group index, and bevel also needs its
+  caller to pass the rows. The operator entry points pass no group, so no
+  operator reads weights; weighting by group is a modifier feature outside
+  kernel scope. The decimate tool takes a per-vertex weight
+  array that its modifier extracts from a group, and never reads the layer
+  itself.
+
+Everything else that reads or edits group weights, from weight painting and
+normalising to the armature and other deform modifiers, is editor, object or
+modifier behaviour, out of kernel scope in the same way as §10.2 and §10.3. The
+layer itself stays in scope: its copy and blend rules decide the rows every
+operator above produces.
+
+#### 10.4.6 Lookup, editing and group removal
+
+The editing structure has no per-row lookup or editing operations. It supplies
+only the four layer behaviours. The operations below belong to the object-level
+deform library outside it, and they fix what stored order and repeated groups
+mean to the rest of the system.
+
+- **Find.** Scan the row in stored order and return the first entry with the
+  group, or nothing.
+- **Weight lookup.** The found entry's weight, or 0.0 for a non-member or a
+  negative group index.
+- **Ensure.** Find; when absent, append an entry with weight 0.0 at the end and
+  return it.
+- **Unchecked add.** Append an entry without looking for the group first. This
+  can create a repeated group.
+- **Remove one entry.** Move the last entry into the removed slot and shorten
+  the row, which reorders it. Removing the only entry frees the array.
+- **Clear.** Empty the row.
+- **Remove a group from the mesh.** Remove that group's entry from every vertex,
+  then decrement every index above the removed one so the indices match the
+  shortened name list. The active-group index moves down with them, and the
+  layer itself is removed when no groups remain.
+
+Stored order matters only to these operations: find returns the first of two
+entries for the same group, and a few editor queries report the first matching
+group in row order. No kernel rule reads stored order. An implementation may
+store a row in any order, or keyed by group, without changing a kernel result,
+provided it reproduces the blend's summation order (§10.4.3) wherever it needs
+bit-identical sums.
 
 ---
 

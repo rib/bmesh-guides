@@ -68,7 +68,8 @@ Read in order; each builds on the previous.
    top of the bare structure: data-oriented pooled storage, persistent flags and
    the selection model, transient tool-flag layers, the typed slot interface
    operators communicate through, custom-data attribute layers and their
-   interpolation on topology changes, index/lookup tables with dirty-bit
+   interpolation on topology changes (including the variable-length
+   deform-weight layer, §10.4), index/lookup tables with dirty-bit
    maintenance, derived/cached data (including **face-normal computation** and
    its exact zero-area degenerate fallback, §11.1), and iteration. These are the
    ideas that make the structure scale and compose.

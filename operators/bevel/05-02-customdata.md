@@ -974,8 +974,11 @@ Scoped out here, deliberately:
   what is *not* scoped out here**: the weight-snap edge at the **cap** — including
   at `segments = 1` — *is* specified, in §5.2.1.1's seamed branch. `snap_to` is a
   foundational device, not a §8-fill device.
-- **Vertex-group / shape-key layers.** Vertex groups are treated as ordinary
-  per-vertex layers by the block blend; no bevel-specific behaviour. Shape-key
+- **Vertex-group / shape-key layers.** Vertex groups go through the block blend
+  like any other per-vertex layer, with no bevel-specific behaviour. The blend
+  applies the deform-weight layer's own rule: union of the donors' groups,
+  zero products skipped, sums clamped at 1, no normalisation
+  ([`../BMESH.md`](../../BMESH.md) §10.4.3). Shape-key
   *coordinate* layers are out of scope for the topological kernel
   ([`../BMESH.md`](../../BMESH.md) §10.3), and the shape-key **origin-index** layer is
   the one layer the mint of §5.2.1 step 1 does *not* copy from `v` (it is reset to
