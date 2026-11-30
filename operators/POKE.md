@@ -30,9 +30,9 @@ parameterisation for further deformation. The output is always a triangle
 fan, regardless of input face size — a triangle becomes three triangles, a
 quad becomes four, an n-gon becomes n.
 
-For the customdata machinery this operator shares with face-level
-interpolation more generally, see [`../BMESH_API.md`](../BMESH_API.md) §11 and
-`BM_loop_interp_from_face` therein.
+Poke resamples the centre's attributes with the face-level interpolation
+described in [`../BMESH.md`](../BMESH.md) §10.1. The matching API entry points
+are listed in [`../BMESH_API.md`](../BMESH_API.md) §11.
 
 ---
 
@@ -247,20 +247,24 @@ normal-computation entry points). The convention is "positive `offset` lifts
 in the same direction the face's normal points", which for a
 counter-clockwise-wound face viewed from outside is "out of the surface".
 
-The operator does not recompute the normal as part of its work — it reads
-whatever the face's normal currently is. If a previous operation left the
-mesh with stale normals, poke will lift in a stale direction. Callers that
-care should `BM_face_normal_update` (or the equivalent) on the input faces
-before the poke call; the BMesh operator framework typically arranges this
-through the `BMO_OPTYPE_FLAG_NORMALS_CALC` flag on the operator definition,
-which schedules a normal recompute as part of the operator's commit pass.
+The operator does not recompute the normal. It reads the face's stored
+normal twice: for the lift direction here, and for the projection plane of the
+attribute resample (§6.1 step 1). If a previous operation left the normal
+stale, both use the stale value. Callers that care must recompute the input
+faces' normals before the poke call ([`../BMESH_API.md`](../BMESH_API.md) §6).
+Poke's operator definition does ask the operator framework for a whole-mesh
+normals update ([`../BMESH.md`](../BMESH.md) §11.2), but that update runs
+after the operator body finishes. It fixes the new triangles' normals; it does
+not refresh the normal poke reads.
 
 The newly-created centre vertex's own normal is set to the input face's
 normal as well — it's the only sensible per-vertex normal at a freshly-made
 spike apex, since `v_c` has no incident geometry other than the spawned
 triangles, which all share the input face's normal direction (or at least
 start with it; for non-zero `offset` the triangle normals will diverge from
-the input face's normal once `v_c` is displaced).
+the input face's normal once `v_c` is displaced). When poke runs through the
+operator framework, the whole-mesh normals update that follows replaces this
+value with a normal computed from the fan triangles.
 
 ### 4.2 Distance — `offset` and `use_relative_offset`
 
@@ -331,11 +335,10 @@ observable in the output):
 
 1. Compute `base_center` from `f` using the chosen `center_mode` (§3).
 2. Compute the relative-offset scale if needed (§4.2).
-3. Create the centre vertex `v_c` at `base_center` (without yet applying
-   the lift — the lift is applied at step 8 so the customdata interpolation
-   in step 6 sees the un-lifted position).
-4. Interpolate per-vertex customdata onto `v_c` from `f`'s corners — the
-   uniform-weight average (§6.1).
+3. Create the centre vertex `v_c` at `base_center`. The lift waits until
+   step 7, so the interpolation in steps 4 and 5 sees the un-lifted position.
+4. Resample per-vertex customdata onto `v_c` from `f`'s corners, using the
+   mean-value weights at `v_c`'s position (§6.1).
 5. Walk the loop cycle of `f`. At each step, the current loop's vertex
    `v_i` and the next loop's vertex `v_{i+1}` together with `v_c` form
    the next triangle. For each such step:
@@ -351,12 +354,9 @@ observable in the output):
      bounding edges `(perimeter_edge_i, spoke_{i+1}, spoke_i)`. The
      winding follows from the corner order; see §5.2.
    - Copy face-level customdata from `f` to the new triangle (§6.2).
-   - Interpolate loop-level customdata onto the new triangle's three
-     loops from `f`'s loops (§6.3).
-   - For the first triangle only, *also* compute and stash the centre
-     loop's customdata to be reused by every subsequent triangle's centre
-     loop — this is an optimisation that avoids re-running the same
-     n-gon interpolation `n` times. See §6.3.
+   - Copy the two perimeter loops' data from `f`'s loops. On the first
+     triangle, blend the apex loop with the step 4 weights; on every later
+     triangle, copy that first apex block (§6.3).
 6. After the loop, set `v_c.normal = f.normal` (§4.1).
 7. Apply the lift: `v_c.position += f.normal * offset * scale`.
 8. Kill `f`. This destroys `f`'s own loops as a side effect (loop slots are
@@ -365,9 +365,9 @@ observable in the output):
    it (from the spawned triangle, or from the neighbouring face that
    already lived across the perimeter edge).
 
-The ordering of step 7 vs step 8 doesn't matter for correctness; step 6 must
-happen after step 5's interpolation (which reads `f`'s loops) but before
-step 8 (which destroys them).
+Step 8 runs last, because steps 5, 6 and 7 all read `f`. Step 7 runs after
+steps 4 and 5, which read `v_c`'s un-lifted position. Step 6 can run anywhere
+before step 8.
 
 Steps 5–8 are equivalent to a single Split-Face-Make-Edge invocation
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3) for
@@ -449,33 +449,44 @@ specific rules per class.
 ### 6.1 Centre vertex — interpolated from the face's corners
 
 `v_c`'s per-vertex customdata is resampled from the input face's corners at
-`v_c`'s position, using the **polygon-interior customdata resample** specified
-in [`../BMESH.md`](../BMESH.md) §10.1. Equivalently, it is the result of
-`BM_vert_interp_from_face` applied to `v_c` from `f`: project each corner and
-`v_c` into the face's axis-dominant 2D plane (§10.1.1), compute one **mean value
-coordinate** weight vector at the projected position of `v_c` (§10.1.2), and
-blend every per-vertex layer by those weights. The weights are *not* a
-triangle-fan barycentric or bilinear blend; for an n-gon (n ≥ 4) they are
-the mean-value weights the shared subsection pins.
+`v_c`'s un-lifted position, using the polygon-interior resample of
+[`../BMESH.md`](../BMESH.md) §10.1:
 
-For a centre at the geometric `MEAN` position (§3.1) on a *regular* polygon,
-the mean-value weights at the projection of `v_c` collapse to the uniform
-`1/n` weights, so the result matches the uniform average exactly.
+1. Project each corner of `f` and `v_c` into the plane perpendicular to
+   `f`'s stored normal (§10.1.1).
+2. Compute one mean-value weight per corner at `v_c`'s projected position
+   (§10.1.2). The weight vector is computed once per input face.
+3. Blend every per-vertex layer with those weights, under each layer's own
+   interpolation policy (§10.1.4).
 
-For a centre at `MEAN_WEIGHTED` or `BOUNDS`, or for an irregular polygon, the
-geometric centre is *not* the uniform centroid, so the mean-value weights at
-the projection of `v_c` are not uniform — they are whatever §10.1.2's formula
-yields at that 2D point. This is the correct
-behaviour for spatially-varying attributes (UVs, colours, masks): the
-interpolated value at `v_c` should reflect `v_c`'s actual position within
-the face's parameter space.
+The resample runs in every `center_mode`, `MEAN` included. The mode only
+decides where `v_c` sits (§3). The attribute weights are always the mean-value
+weights at that point, never the `1/n` weights that `MEAN` uses for the
+position.
 
-The current loopmesh implementation (as of writing) uses the uniform
-`1/n`-weight average unconditionally and is therefore exactly correct for
-`MEAN` and slightly off (by a barycentric vs uniform discrepancy) for the
-other two centre modes. This is a documented gap; an A/B test that
-exercises a `MEAN_WEIGHTED` poke on a face with non-trivial per-vertex
-customdata will catch it.
+Some faces do give `1/n` weights at the `MEAN` centre, so there the
+mean-value weights equal the `1/n` weights `MEAN` uses for the position:
+
+- Any triangle. Mean-value weights on a triangle are its barycentric
+  coordinates, which are `1/3` each at the corner average.
+- A planar face whose symmetries carry any corner onto any other, such as a
+  regular polygon or a rectangle. `MEAN_WEIGHTED` gives the same centre on
+  such a face. `BOUNDS` does too when the face is centrally symmetric.
+- Some faces without that symmetry. An isosceles trapezoid gets `1/4` at its
+  corner average.
+
+The list is not exhaustive. Most other faces get unequal weights in every
+mode, `MEAN` included: the right trapezoid `(0,0), (3,0), (1,1), (0,1)` gets
+about `0.30, 0.20, 0.40, 0.10` at its corner average. Check the weights of any
+fixture meant to tell mean-value weights from `1/n`.
+
+On a concave face some weights can be negative (§10.1.2). Whether they are
+depends on where `v_c` falls. A concave quad at its corner average gets either
+no negative weights or two, and shapes with none are the more common.
+Layers that blend linearly extrapolate past the corner values when a weight is
+negative. In the deform-weight layer, a group whose summed contribution is
+negative stays negative, since only the upper bound clamps
+([`../BMESH.md`](../BMESH.md) §10.4.3).
 
 ### 6.2 Spawned faces — copy from the input face
 
@@ -485,7 +496,7 @@ smooth flag, custom face floats) are copied wholesale; the triangles
 inherit the input face's identity at the face-attribute level.
 
 This is the standard "split-face copy" rule from
-[`../BMESH.md`](../BMESH.md) §11: when an operator splits one face into
+[`../BMESH.md`](../BMESH.md) §10: when an operator splits one face into
 many, every resulting face copies the source's face-level attributes
 verbatim.
 
@@ -508,19 +519,20 @@ flow continuously from `f` into every triangle — there is no seam at the
 perimeter — and the apex loops all carry the same value, which is the
 interpolated-at-centre value.
 
-The operator interpolates the apex-loop customdata **only once**, for
-the first spawned triangle, and copies that interpolated block verbatim
-to every subsequent triangle's apex loop. This is an O(n) optimisation
-over the naive O(n²) "interpolate per triangle" approach: the apex is
-the same 3D point and the same barycentric-weight set for every triangle,
-so the interpolated result is the same. The "first triangle interpolates,
-the rest copy" pattern is what produces the **`l_center_example`** stash
-referred to in BMesh's `poke` source.
+BMesh computes the §6.1 weight vector once per face and uses it for both the
+centre vertex's data and the first apex loop's data.
+
+The operator interpolates the apex-loop customdata only once, for the first
+spawned triangle, and copies that block verbatim to every later triangle's
+apex loop. Every apex loop sits at the same point with the same weights, so
+interpolating each one would give the same block at O(n²) total cost instead
+of O(n).
 
 ```rust
 // Conceptual pattern, one input face:
 let v_c = create_vertex(base_center);
-interpolate_vertex_data_from_face_corners(v_c, f);  // §6.1
+let weights = mean_value_weights(f, v_c.position);    // §6.1, solved once
+blend_vertex_data(v_c, f.corner_verts(), &weights);   // §6.1
 
 let mut center_loop_template: Option<LoopData> = None;
 
@@ -537,7 +549,7 @@ for i in 0..n {
     if let Some(template) = &center_loop_template {
         copy_loop_data(apex_loop, template);
     } else {
-        interpolate_loop_data_from_face_corners(apex_loop, f); // §6.1 analogue
+        blend_loop_data(apex_loop, f.loops(), &weights);  // same weights
         center_loop_template = Some(apex_loop.data_snapshot());
     }
 }
@@ -552,23 +564,18 @@ position within its face, so a triangle whose corners are at three
 particular places within `f`'s polygon needs the multires grid resampled
 at those new positions.
 
-The operator handles this through the same `BM_face_interp_multires` hook
-(anchored in [`../BMESH_API.md`](../BMESH_API.md) §11; see also
-[`../BMESH.md`](../BMESH.md) §10.2) that mid-level inset, extrude, and other
-face-splitting ops use. The hook is a
-no-op when the CD_MDISPS layer doesn't exist; when it does, it runs once
-per spawned triangle and is the most expensive customdata step the
-operator performs.
-
-The current loopmesh implementation has no multires layer support and
-therefore skips this step entirely. Parity for multires is gated on
-loopmesh growing a CD_MDISPS-equivalent layer kind.
+The operator does this with the same face-to-face multires resample that
+inset, extrude and the other face-splitting operators use
+([`../BMESH.md`](../BMESH.md) §10.2; entry point in
+[`../BMESH_API.md`](../BMESH_API.md) §11). The step is skipped when the mesh
+has no CD_MDISPS layer. When it has one, the resample runs once per spawned
+triangle and is the most expensive customdata step the operator performs.
 
 ---
 
 ## 7. Output buffers
 
-The operator emits two output buffers, built from BMOP tool-flag bits
+The operator emits two output buffers, built from tool-flag bits
 enabled on every newly-created vertex and face as they're created:
 
 - **`verts.out`** — the centre vertices `v_c`, one per input face. Order
@@ -596,10 +603,12 @@ out because they're easy to get wrong:
 
 - **Triangle input.** The minimum face size, `n = 3`. Poke turns one
   triangle into three triangles meeting at a centre vertex. No
-  degenerate handling is needed — the formulae of §3 all reduce sensibly
-  at `n = 3` (the `MEAN` and `MEAN_WEIGHTED` centroids of a triangle
-  coincide with the barycentre; the `BOUNDS` centre is in general
-  distinct from them but still well-defined).
+  degenerate handling is needed; the formulae of §3 all work at
+  `n = 3`. The `MEAN` centre is the barycentre. The `MEAN_WEIGHTED`
+  centre is the centroid of the triangle's boundary, which matches the
+  barycentre only on an equilateral triangle: a 3-4-5 triangle with
+  corners `(0,0), (3,0), (0,4)` gives `(1, 1.5)` against `(1, 4/3)`.
+  The `BOUNDS` centre generally differs from both.
 
 - **Quad input.** `n = 4`. Poke produces four triangles. This is the
   most common interactive use of the operator — it is the "triangulate
@@ -620,7 +629,9 @@ out because they're easy to get wrong:
   produces whatever triangles result from the formula. Callers that
   need concave-safe behaviour should pre-process the input (e.g. via
   triangulate, or by choosing `MEAN_WEIGHTED` which is more likely to
-  produce an interior centre than `BOUNDS`).
+  produce an interior centre than `BOUNDS`). The attribute resample at the
+  centre can give some corners negative weights here, in every
+  `center_mode` (§6.1).
 
 - **Non-planar (skewed) input face.** The "face plane" is not
   well-defined, but the centre formulae still produce a meaningful
@@ -636,10 +647,12 @@ out because they're easy to get wrong:
   the degenerate line; `BOUNDS` produces the line's midpoint.
   Triangles spawned from a zero-area face are themselves degenerate
   (zero area). The operator does not detect this; the output is
-  zero-area triangles. A `BM_face_normal_update` call on a zero-area
-  face produces a zero vector for the normal, so `offset != 0` with
+  zero-area triangles. Recomputing the normal of a zero-area face
+  gives a zero vector, so `offset != 0` with
   a zero-area input lifts the centre by zero distance regardless of
   `offset`'s magnitude.
+  With a zero normal, the attribute resample cannot project along it
+  ([`../BMESH.md`](../BMESH.md) §10.1.1).
 
 - **`offset = 0` on a planar face.** The centre vertex is placed
   exactly in the face's plane. The spawned triangles are coplanar
@@ -670,12 +683,8 @@ out because they're easy to get wrong:
   where poke produces a non-manifold radial. This case is exotic and
   not worth special-casing in interactive code.
 
-- **Stale face normal at call time.** §4.1 — the lift direction is
-  whatever the face's current stored normal says. Callers that have
-  not recently updated the face normal will get a lift in a stale
-  direction. The BMesh operator framework's normals-recalc flag
-  arranges this automatically; standalone callers must do it
-  themselves.
+- **Stale face normal at call time.** The lift and the attribute
+  resample both read the stored normal; see §4.1.
 
 ---
 
@@ -700,9 +709,11 @@ fn poke(mesh: &mut Mesh, params: PokeParams) -> (Vec<VertRef>, Vec<FaceRef>) {
             CenterMode::Bounds       => center_bounds(f),
         };
 
-        // §6.1 — create centre vertex with interpolated per-vertex data.
+        // §6.1 — create centre vertex; resample per-vertex data with the
+        // mean-value weights at its un-lifted position, in every centre mode.
         let v_c = create_vertex(mesh, base_center);
-        interpolate_vertex_data_from_face_corners(mesh, v_c, f);
+        let weights = mean_value_weights(mesh, f, base_center); // solved once
+        blend_vertex_data(mesh, v_c, &corners, &weights);
 
         // §5.1 — pre-create n spoke edges.
         let mut spokes: Vec<EdgeRef> = (0..n)
@@ -729,7 +740,7 @@ fn poke(mesh: &mut Mesh, params: PokeParams) -> (Vec<VertRef>, Vec<FaceRef>) {
             if let Some(t) = &center_loop_template {
                 copy_loop_data(mesh, l_apex, t);
             } else {
-                interpolate_loop_data_from_face_corners(mesh, l_apex, f);
+                blend_loop_data(mesh, l_apex, &orig_loops, &weights); // same weights
                 center_loop_template = Some(snapshot_loop_data(mesh, l_apex));
             }
 
@@ -762,11 +773,10 @@ fn poke(mesh: &mut Mesh, params: PokeParams) -> (Vec<VertRef>, Vec<FaceRef>) {
 The Euler-operator inventory the algorithm conceptually uses (per
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8):
 
-- Element creation (`BM_vert_create`, `BM_edge_create`,
-  `BM_face_create_quad_tri` / `BM_face_create_verts`) — for the centre
-  vertex, the n spokes, and the n triangles.
-- Face kill (`BM_face_kill`) — for the input face, after all triangles
-  have been spawned and customdata copied.
+- Element creation ([`../BMESH_API.md`](../BMESH_API.md) §3) for the
+  centre vertex, the n spokes, and the n triangles.
+- Face kill ([`../BMESH_API.md`](../BMESH_API.md) §3) for the input face,
+  after all triangles have been spawned and customdata copied.
 
 No SEMV / JEKV / SFME / JFKE / loop-reverse / edge-separate /
 vertex-separate calls are needed. The operator is built entirely out of
@@ -779,8 +789,8 @@ element creation plus one face kill per input face.
 Poke is linear in the input size:
 
 - Per input face of `n` corners: O(n) work to compute the centre, O(n)
-  to create the centre vertex with interpolated data (the
-  barycentric-from-face-corners interpolation is O(n)), O(n) to
+  to create the centre vertex with interpolated data (the mean-value
+  weights cost O(n)), O(n) to
   pre-create spokes, O(n) to spawn triangles, O(n) to copy perimeter
   loop data (`2n` copies, two per triangle), O(n) for face data copies,
   O(1) per triangle for the apex loop copy (after the first), O(n) for
@@ -812,9 +822,8 @@ operator-parameter tuple and every input mesh, the post-poke meshes are
   implementations; `MEAN_WEIGHTED` in particular has a sum-of-products
   whose order may differ);
 - customdata values to within a small floating-point tolerance (the
-  barycentric interpolation at the apex loop is sensitive to the axis
-  projection choice — see `BM_loop_interp_from_face` in
-  [`../BMESH_API.md`](../BMESH_API.md));
+  mean-value weights at the centre depend on the projection plane taken
+  from the stored face normal; see [`../BMESH.md`](../BMESH.md) §10.1);
 - the order of newly-created triangles in `faces.out` (which follows
   the input face's loop-cycle order — but the *starting* loop of that
   cycle is not part of the contract; an A/B test should canonicalise on
@@ -853,6 +862,15 @@ Strong A/B cases to cover (built on fixtures from
   perimeter loops must match the input face's per-corner UVs exactly).
 - **Quad face with per-vertex colour layer.** Pins the centre-vertex
   per-vertex-data interpolation.
+- **Irregular convex quad with per-vertex data, `MEAN` mode.** Pins
+  mean-value weights rather than `1/n` without negative weights. The
+  right trapezoid of §6.1 works. A square, rectangle, isosceles
+  trapezoid or any triangle cannot catch the difference (§6.1).
+- **Concave quad with per-vertex data, `MEAN` mode, chosen to give
+  negative weights.** Pins negative weights at the centre. Check the
+  weights first, since most concave quads give none (§6.1). The
+  `asymmetric_concave_quad` fixture, `(0,0), (3,0), (1.2,0.7), (0.6,2.6)`,
+  gives two.
 - **Two non-adjacent quads, both selected.** Pins the multi-face
   case; each poke must be independent.
 - **Two adjacent quads, both selected.** Pins the shared-perimeter

@@ -407,8 +407,9 @@ The implementation calls these at element-creation sites in the Euler operators:
 - **Separate / duplicate** — duplicates copy their source verbatim.
 - **Poke (fan-triangulate a face)** — the new centre vertex and the spawned
   triangles' centre loops are resampled from the face's corners at the centre
-  point by the polygon-interior resample of §10.1 (which collapses to a uniform
-  average only when the centre is the centroid of a regular polygon); every
+  point by the polygon-interior resample of §10.1, whatever the centre mode
+  (the weights are uniform only on some faces; see
+  [`operators/POKE.md`](operators/POKE.md) §6.1); every
   spawned triangle copies the source face's data; each triangle's two perimeter
   loops copy the corresponding original corner loops.
 
