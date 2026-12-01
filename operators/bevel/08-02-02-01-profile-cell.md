@@ -408,7 +408,10 @@ fn control_points_near_collinear(start, apex, end) -> bool {
 // FULL disk's neighbours (absorbed unbeveled legs included, which is exactly
 // how the gate below comes to be shut), and they are NOT "legs": a leg is by
 // definition unbeveled (§7.6.1), and tier 2 fires only when these two ARE
-// beveled.
+// beveled. A radial-0 wire spoke is never one of them and never counts toward
+// `v.beveled_edge_count`: it is absent from that full disk (§7.6.1.1), so the
+// neighbours are the nearest FACE-BEARING spokes on either side of `E`,
+// wherever the wire sits in angle or in the stored disk cycle.
 fn rescue_degenerate_mid(E, v, start, end) -> Mid {
     // Tier 1 — UNCONDITIONAL. Any beveled-edge sector, any number of beveled
     // edges `s` at the vertex, any `segments`. The bulge control point is taken
