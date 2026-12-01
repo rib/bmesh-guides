@@ -560,10 +560,9 @@ source depends on which faces are still on `e_old`:
 | Several faces remain on the edge | The face whose loop followed the entry. |
 
 The flip keeps each face's place in the radial cycle, and the entry stays
-on the same face (see the per-surgery table in
-[`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5). A flip
-reverses the face's loop cycle but leaves each corner's data at its vert,
-so the source values at `v1_old` and `v2_old` do not change.
+on the same face ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+§8.6). A flip reverses the face's loop cycle but leaves each corner's data
+at its vert, so the source values at `v1_old` and `v2_old` do not change.
 
 A worked check on `two_quads_shared_edge` extruding face 0, with corner
 UVs `(0,0),(1,0),(1,1),(0,1)` at verts `v0,v1,v2,v3` on face 0 and
@@ -574,7 +573,8 @@ UVs `(0,0),(1,0),(1,1),(0,1)` at verts `v0,v1,v2,v3` on face 0 and
   edge's wall sources from face 1: `(1,0)` at `v1`, `(1,1)` at `v2`. The
   three mesh-boundary edges are left with no face, so their walls get
   default (zero) UVs.
-- **Face 0 alone in `geom`.** Nothing is deleted (§3.1) and face 0 is
+- **Face 0 alone in `geom`**, or face 0 with its edges and verts and
+  `use_keep_orig` set. Nothing is deleted (§3.1, §3.2.1) and face 0 is
   flipped. The three mesh-boundary walls source from face 0: `(0,0)` and
   `(1,0)` on `v0–v1`, `(1,1)` and `(0,1)` on `v2–v3`, `(0,1)` and
   `(0,0)` on `v3–v0`. On the shared edge face 1 was built last and is
@@ -767,8 +767,8 @@ entry at wall time, and nothing else. The entry follows the two maintenance
 rules of [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5.
 Face construction moves the entry onto the new face's loop. A killed entry
 loop hands it forward to its radial successor. The flip leaves it on the
-same face. In a cycle that has only been appended to, the entry is the loop
-of the face built last.
+same face (§8.6 there). In a cycle that has only been appended to, the
+entry is the loop of the face built last.
 
 | Original edge before the extrude | Originals deleted | Originals kept |
 |---|---|---|

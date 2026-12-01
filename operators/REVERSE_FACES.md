@@ -112,9 +112,10 @@ fixed while its edge is reassigned**:
   connects the loop's vertex to the next loop's vertex" invariant true under the
   reversed cycle: when the cycle direction flips, the edge a loop should point at
   shifts by one position.
-- The radial cycles around each affected edge are relinked accordingly (the loop
-  detaches from its old edge's radial cycle and attaches to its new edge's), so
-  shared edges remain consistent (§4).
+- On each edge, the arriving loop takes the radial slot of the face's departing
+  loop, and the entry too if the departing loop held it. Every face keeps its
+  place in every radial cycle, and every edge's entry stays on the same face
+  ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.6).
 
 ```
    loop / edge association before and after (face a-b-c-d):

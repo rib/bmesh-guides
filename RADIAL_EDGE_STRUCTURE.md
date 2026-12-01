@@ -365,11 +365,12 @@ struct Edge {
     /// Per-endpoint disk links: disk_links[i] threads verts[i]'s disk cycle —
     /// these are the per-edge links the disk cycle above walks.
     disk_links: [Links; 2],
-    /// Entry point into the radial cycle: the *radial entry* — the specific loop
-    /// fixed by the append rule (new loop splices in after the entry, entry moves
-    /// onto it) and the removal rule (entry re-seats forward onto the successor
-    /// when the entry itself is removed). See §6.2 and §6.5. Not a free choice.
-    /// None for a wire edge (no faces).
+    /// Entry point into the radial cycle: the *radial entry*. The append rule
+    /// (new loop splices in after the entry, entry moves onto it) and the
+    /// removal rule (entry re-seats forward onto the successor when the entry
+    /// itself is removed) decide which face holds it; loop reverse (§8.6) hands
+    /// it to another loop of the same face. See §6.2 and §6.5. Not a free
+    /// choice. None for a wire edge (no faces).
     radial_start: Option<LoopRef>,
 }
 ```
@@ -1185,13 +1186,18 @@ fn radial_remove(mesh: &mut Mesh, e: EdgeRef, l: LoopRef) {
 }
 ```
 
-#### There is no third rule — entries are never *set*, only appended-onto and re-seated-forward
+#### There is no third rule — an entry changes face only by an append or a removal
 
-The append rule and the removal rule are not merely the *main* ways an entry
-moves; they are the **only** ways. **No operator assigns an entry.** There is no
-"seat the merged face on its perimeter" step, no "re-anchor the radial" pass, no
-fix-up sweep. Every entry an operator leaves behind is whatever the two local
-rules produced while its loops were appended and removed.
+The append rule and the removal rule are the only ways an entry moves to a
+different face. No operator picks a face to hold an entry. There is no "seat the
+merged face on its perimeter" step, no "re-anchor the radial" pass, no fix-up
+sweep. Every entry an operator leaves behind sits on the face the two local rules
+put it on while loops were appended and removed.
+
+Loop reverse (§8.6) writes the entry pointer without appending or removing. It
+replaces the face's loop in each radial slot with another loop of the same face,
+and the entry pointer follows the slot. No face changes position, and the entry
+stays on the same face.
 
 That makes predicting *any* surgery's effect on *any* edge's entry a single
 question:
@@ -1203,9 +1209,11 @@ question:
 >   entry and the entry moves onto it (append rule). If the surgery afterwards
 >   kills the faces it consumed, their loops merely *leave* (removal rule); none
 >   of them is the entry any more, so nothing rotates.
-> - **No** — the surgery only re-splices loops that **already exist** on this
->   edge, perhaps re-stamping which face owns them. Then **the entry does not
->   move at all**, and neither does any loop's position in the cycle.
+> - **No** — the surgery only re-splices loops that already exist on this
+>   edge, perhaps re-stamping which face owns them, or, for loop reverse (§8.6),
+>   replaces a face's loop with another loop of the same face in the same slot.
+>   Then the entry stays on the same face, and no face changes position in the
+>   cycle. Only loop reverse changes which loop holds the entry.
 
 Two families of surgery fall out, and every operator in this guide is in one of
 them:
@@ -1221,7 +1229,8 @@ them:
   handle, the dying face's loops are re-stamped to it *in place*, and not one
   of them leaves or re-enters a radial cycle. Consequence: **no perimeter entry
   moves.** Only the killed edge's own radial cycle disappears, along with the
-  edge.
+  edge. Loop reverse (§8.6) also belongs here: each loop it brings onto an edge
+  comes from the same face and takes the departing loop's slot.
 
 ##### The trap: "creating a face" is *not* the discriminant
 
@@ -1307,11 +1316,12 @@ observable, and a fixture has to dodge **all three** to be a real test:
 | Join-face-kill-edge (§8.4) — reuses a handle | no | **unchanged**, in pointer *and* position |
 | Split-face-make-edge (§8.3) — mints a handle, steals loops | no (only the new edge gets fresh loops) | **unchanged**; a loop's owning face may change beneath the entry |
 | Face kill | no (it removes loops) | moves forward only on edges whose entry was one of the killed loops |
-| Loop reverse (§8.6) | no | unchanged |
+| Loop reverse (§8.6) | no (the face's loop on each edge is swapped in place for another loop of the same face) | unchanged in face and position; the arriving loop takes the departing loop's slot, and the entry if the departing loop held it |
 
-The one operational rule for an implementer: **if you find yourself writing a
-line that assigns an entry pointer outside the append and removal primitives, you
-are encoding a rule the model does not have.** Get the loop churn right and the
+The one operational rule for an implementer: **outside the append and removal
+primitives, the only entry write the model has is loop reverse's hand-over to the
+arriving loop in the same slot. Any other line that moves an entry to a different
+face encodes a rule the model does not have.** Get the loop churn right and the
 entries follow for free — including the case of an n-way join, where "construct
 the union **once**" mints exactly **one** fresh loop per perimeter edge and
 therefore produces exactly **one** seat, never a chain of intermediate seats that
@@ -1748,7 +1758,9 @@ is incidence, winding/orientation, and attribute values.
 >   [`operators/FLIP_QUAD_TESSELLATION.md`](operators/FLIP_QUAD_TESSELLATION.md) is
 >   an entire operator whose only effect is to move it. All three are seated and
 >   re-seated by the rules in §4.2 / §6.5, and all three re-seat *forward onto the
->   successor* when the entry element departs.
+>   successor* when the entry element departs. The one other write is loop
+>   reverse (§8.6), which hands an edge's radial entry to another loop of the
+>   same face, in the same slot.
 > - **Radial cycle order itself.** The *relative* order of loops within a radial
 >   cycle is likewise contractual, because operators consume it as a sequence. The
 >   demonstration is §8.7's edge splice: it visits `e_src`'s loops in `e_src`'s
@@ -2201,19 +2213,111 @@ fn loop_reverse(mesh: &mut Mesh, face: FaceRef);
 **Preconditions.** None beyond a well-formed face.
 
 **Postcondition / invariant.** Counts unchanged. The loop cycle is traversed
-in the opposite direction; each loop's `vert` stays fixed but its `edge` is
-reassigned to the edge that previously belonged to the *preceding* loop, so the
-core loop↔edge invariant continues to hold under the reversed winding.
+in the opposite direction. Each loop keeps its `vert`, and its `edge` becomes
+the edge its predecessor held in the original order, so the core loop↔edge
+invariant (§5.1) holds under the reversed winding. The face's first loop does
+not change. No loop of any other face moves. The face's loops come in a new
+order, so the loop index table is marked dirty ([`BMESH.md`](BMESH.md) §5).
 
-**Surgery.**
+On each edge of the face, the radial cycle changes in exactly one way: the
+face's loop there is replaced by a different loop of the same face, which sits
+at the edge's other endpoint. Everything a radial walk observes stays put:
 
-1. Snapshot the loops of the face and each loop's current edge.
-2. Detach every loop from its edge's radial cycle.
-3. Re-attach each loop to the edge that previously belonged to the loop before
-   it in the original order.
-4. Swap each loop's `loop_links.next` and `loop_links.prev`.
+- **Position.** The arriving loop takes the departing loop's radial `prev` and
+  `next`. A forward walk from the entry visits the same faces in the same
+  order as before the flip.
+- **Entry.** If the departing loop was the edge's entry, the arriving loop
+  becomes the entry. The entry therefore stays on the same face. If the entry
+  was another face's loop, it is untouched.
+- **Boundary edges.** If the face was alone on the edge, the arriving loop is
+  alone on it too, and is the entry.
 
-**Inverse.** Itself (reversing twice restores the original).
+**Surgery.** Name the face's loops `l_0 … l_{n-1}` in their original order, with
+`l_i` on edge `e_i` from `v_i` to `v_{i+1}`, and indices taken mod `n`. Loop
+`l_i` moves onto `e_{i-1}` and takes the slot `l_{i-1}` held there. Because `l_i`'s own slot on `e_i` is
+taken by `l_{i+1}` in the same pass, record every loop's edge and radial
+neighbours before rewriting any of them.
+
+```rust
+fn loop_reverse(mesh: &mut Mesh, face: FaceRef) {
+    let loops: Vec<LoopRef> = face_loops(mesh, face).collect();   // original order
+    let count = loops.len();
+    // (edge, radial prev, radial next) of every loop, read before any rewrite.
+    let before: Vec<(EdgeRef, LoopRef, LoopRef)> = loops
+        .iter()
+        .map(|&l| (mesh[l].edge, mesh[l].radial_links.prev, mesh[l].radial_links.next))
+        .collect();
+
+    for i in 0..count {
+        let arriving = loops[i];
+        let departing = loops[(i + count - 1) % count];
+        let (edge, radial_prev, radial_next) = before[(i + count - 1) % count];
+
+        if radial_next == departing {
+            // The face was alone on `edge`.
+            mesh[arriving].radial_links = Links { prev: arriving, next: arriving };
+        } else {
+            mesh[arriving].radial_links = Links { prev: radial_prev, next: radial_next };
+            mesh[radial_prev].radial_links.next = arriving;
+            mesh[radial_next].radial_links.prev = arriving;
+        }
+        if mesh[edge].radial_start == Some(departing) {
+            mesh[edge].radial_start = Some(arriving);   // the entry follows the slot
+        }
+        mesh[arriving].edge = edge;
+    }
+
+    for &l in &loops {
+        let links = mesh[l].loop_links;
+        mesh[l].loop_links = Links { prev: links.next, next: links.prev };
+    }
+}
+```
+
+The writes to radial neighbours never land on this face's own loops. A face
+uses each of its edges with exactly one loop, so every radial neighbour read
+from `before` belongs to another face.
+
+A layout that stores a fixed radial head rather than the entry (the
+implementation note under "Where a new radial loop splices in", §6.5) must
+substitute the stored head the same way: if the departing loop was the head,
+the arriving loop becomes the head.
+
+Detaching every loop and re-appending it to its new edge gives a different
+result, and must not be used. The removal rule and the append rule of §6.5
+would move the face's loop to just after the entry and make it the entry, on
+every edge the face shares.
+
+Worked example, `two_quads_shared_edge` (face 0 = `[0,1,2,3]` built first,
+face 1 = `[1,4,5,2]` built second), flipping face 0. On the shared edge
+`{1,2}`:
+
+```text
+   before   cycle  A -> B (-> A)    entry = B
+            A = face 0's loop at v1 (runs 1 -> 2)
+            B = face 1's loop at v2 (runs 2 -> 1)
+
+   after    cycle  A' -> B (-> A')  entry = B
+            A' = face 0's loop at v2 (runs 2 -> 1), in A's slot
+            B unchanged
+
+   detach-and-append (wrong)        entry = A'
+```
+
+Both faces' loops on `{1,2}` now start at `v2`. The entry is still face 1.
+
+On three or more loops the wrong version also changes the cyclic order. Flip
+face A on an edge whose cycle is `X -> A -> Y` with entry `Y`:
+
+```text
+   in place            X -> A' -> Y (-> X)    entry = Y    walk from entry: Y X A'
+   detach-and-append   X -> Y -> A' (-> X)    entry = A'   walk from entry: A' X Y
+```
+
+The second cycle runs the three faces in the reverse cyclic order.
+
+**Inverse.** Itself (reversing twice restores the original, entries and radial
+positions included).
 
 ### 8.7 Non-manifold disentangling primitives
 
