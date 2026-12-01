@@ -16,8 +16,8 @@ two distinct faces. The set-input BMOP form adds two optional
 post-passes — `use_face_split` and `use_verts` — that change which
 *adjacent vertices* the operator also dissolves once the per-edge
 face-merges have run, and one numeric parameter — `angle_threshold` —
-that gates the vert dissolves on the dihedral angle around each
-candidate.
+that gates the vert dissolves on the blended edge-pair angle at each
+candidate (§5.2).
 
 The headline use of dissolve-edges is the **inverse of an edge cut**:
 selecting an interior edge between two triangles and dissolving it
@@ -35,7 +35,7 @@ trivial cases (wire edges, boundary edges) by killing them outright.
 | `edges` | edge set | (required) | The input edges. Each is processed independently in iteration order. |
 | `use_verts` | bool | `false` | Post-pass: after the face-merges have run, dissolve any vertex that became an edge-pair (exactly two incident edges). Implements "remove these edges as if they were never inserted" — the inverse of a cut. See §5. |
 | `use_face_split` | bool | `false` | Pre-pass: before any face-merge happens, draw a diagonal across every n-gon corner whose owning vert would become an edge-pair after the merges. Mirrors the dissolve-verts `use_face_split` pre-pass in shape (see [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4). See §4. |
-| `angle_threshold` | float (radians) | `π` (≈ 180°) | Gates `use_verts`. A candidate vert is only collapsed if the blended dihedral angle around it is *strictly less* than `angle_threshold − ε`. At the default `π`, every edge-pair vert qualifies; at `0`, none do (and the operator additionally short-circuits the `use_verts` pass entirely). See §6. |
+| `angle_threshold` | float (radians) | `π` (≈ 180°) | Gates `use_verts`. A candidate vert is only collapsed if the blended edge-pair angle at it (§5.2) is at most `angle_threshold − ε`. At the default `π`, every edge-pair vert qualifies; at `0`, none do (and the operator additionally short-circuits the `use_verts` pass entirely). See §6. |
 
 The operator emits one output buffer: `region.out`, the set of merged
 faces produced by the per-edge `BM_faces_join_pair` calls. The output
@@ -49,8 +49,8 @@ The four parameter knobs interact:
 - The per-edge face-merges run unconditionally over the input set.
 - `use_verts` runs last, as a post-pass, *after* every merge.
 - `angle_threshold` only matters when `use_verts == true` *and* the
-  threshold is meaningfully below π. At an angle below the epsilon
-  floor the operator forces `use_verts` off entirely.
+  threshold is meaningfully below π. At or below the epsilon floor
+  (§5.2.6) the operator forces `use_verts` off entirely.
 
 ---
 
@@ -292,14 +292,14 @@ edge-insertion brought in.
 
 2. **Angle-test surviving candidates** (post-merge). For each marked
    candidate that is *still* an edge-pair after the merges, blend the
-   raw edge-pair angle with the dihedral angle around the vert's
-   normal (§5.2). The blend is computed entirely on the **post-merge**
-   mesh — there is no pre-merge capture of normals or positions; the
-   face normals it may read are recomputed live, and only when the
-   candidate's primary edge still has two flanking faces at that moment
-   (§5.2.0, §5.2.2). Compare to `angle_threshold − ε`. If the angle is
-   smaller than the threshold, the vert remains marked; otherwise it
-   is unmarked and survives.
+   raw edge-pair angle with the corner angle measured around the
+   vert's stored normal (§5.2). The blend is computed entirely on the
+   **post-merge** mesh — there is no pre-merge capture of normals or
+   positions; the face normals it may read are recomputed live, and
+   only when the candidate's primary edge still has two flanking faces
+   at that moment (§5.2.0, §5.2.2). If the angle is at most
+   `angle_threshold − ε`, the vert remains marked; otherwise it is
+   unmarked and survives (§5.2.6).
 
 3. **Collapse marked candidates** (post-merge). Run
    `BM_vert_collapse_edge` on every vert still marked. Each collapse
@@ -378,7 +378,8 @@ of:
 
 - `v`'s two surviving incident edges and their far endpoints' positions
   (always available, since `v` is an edge-pair),
-- `v`'s vertex normal `v.no` (read from the vert header),
+- `v`'s vertex normal `v.no`, read as stored on the vert and never
+  recomputed by the operator (§5.2.2, §5.2.4),
 - and — **only if it currently exists** — the pair of faces flanking
   the single edge `v.e` (`v`'s primary incident edge). This face pair
   may or may not exist post-merge; the formula has a well-defined branch
@@ -405,8 +406,9 @@ flanking faces).
 - **Raw edge-pair angle:** `α_raw = π − ∠(v_a, v, v_b)`, the
   supplement of the corner angle. For a perfectly straight chain
   (`v_a`, `v`, `v_b` collinear), `α_raw = 0`. For a 90° corner,
-  `α_raw = π/2`. This term is **always** computed and is the result's
-  baseline.
+  `α_raw = π/2`. This term is always computed. It is the whole result
+  when the face-pair branch is not taken, and the `r`-weighted part of
+  the blend when it is (§5.2.2).
 
 #### 5.2.2 The face-pair branch (the only place normals enter)
 
@@ -426,42 +428,45 @@ When the branch *is* taken:
   operator; it is local to the two faces flanking `v.e`.)
 
 - **Normal-axis angle:** `α_normal = π − ∠axis(v_a, v, v_b, v.no)`, the
-  corner angle measured **around the vertex normal** `v.no`. The
-  projection convention (§5.2.3) and degeneracy handling (§5.2.4) are
-  spelled out below. For a flat-fold vert, `α_normal == α_raw`; for a
-  vert at a sharp dihedral, `α_normal < α_raw` because the projection
-  foreshortens the corner.
+  corner angle measured around the vertex normal `v.no`. §5.2.3 gives
+  the projection and §5.2.4 the degenerate inputs. `v.no` is the
+  vertex normal as stored on the vert when the operator runs. The
+  operator never recomputes vertex normals, before the merges or
+  after, so `v.no` is whatever the caller last computed: normally the
+  normal of the pre-operator face fan, since the merges move no vert.
+  When both incident edges already lie in the plane ⊥ `v.no`,
+  `α_normal == α_raw`. Otherwise they can differ in either direction.
+  When `v.no` is vertical and both neighbours sit the same distance
+  below `v`, the corner reads straighter around the normal and
+  `α_normal < α_raw` for any angle between the neighbours in plan
+  (§5.2.7).
 
-- **Raw-blend factor:** `r = clamp(−dot(no_a, no_b), 0, 1)`. For
-  coplanar / shallow dihedrals, `dot == 1` (faces face the same way) so
-  `r == 0`. For fold-back / sharp dihedrals where `dot ≤ 0`, `r > 0`,
-  ramping toward 1 as the faces fold past 90°. (`r` saturates at 1 when
-  the dihedral is 180° — the faces face exactly opposite directions.)
+- **Blend factor:** `r = clamp(−dot(no_a, no_b), 0, 1)`, with `no_a`,
+  `no_b` unit length. While the angle between the two face normals is
+  at most 90° (coplanar faces through a right-angle fold), `dot ≥ 0`
+  and `r = 0`. Past 90° `r` rises as `−cos` of the normal-to-normal
+  angle, reaching 1 when the normals are antiparallel (the faces folded
+  flat onto each other). `r` is not linear in the angle: at 120°
+  between the normals `r = 0.5`.
 
-- **Final blended angle:** `α = lerp(α_raw, α_normal, r) = α_raw + r ·
-  (α_normal − α_raw)`. Note the lerp direction: at flat dihedrals
-  (`r == 0`) the result is the raw angle; at fold-back dihedrals
-  (`r == 1`) the result is the normal-axis angle. The normal-axis
-  angle is more *intuitive* in flat / shallow-fold cases (it correctly
-  reports a straight chain as "0°" even if the chain is on a slight
-  curve), but at sharp dihedrals the projection-into-the-normal plane
-  becomes ill-conditioned (the normal points nearly edge-on to the
-  faces) and the raw angle is more reliable. The lerp pivots smoothly
-  between the two.
+- **Final blended angle:**
 
-**The no-live-two-face-edge case.** If `v.e` does **not** have exactly
-two flanking faces at compute time — i.e. it is a perimeter edge of a
-single face (one flanking face), a wire edge (zero), or sits on a
-non-manifold edge (≥ 3) — the face-pair branch is skipped entirely.
+  ```text
+  α = r · α_raw + (1 − r) · α_normal
+  ```
+
+  `r` weights the raw angle: the result is exactly `α_normal` at
+  `r = 0`, exactly `α_raw` at `r = 1`, and linear in `r` between them.
+
+**The no-live-two-face-edge case.** If `v.e` does not have exactly
+two flanking faces at compute time — it is a perimeter edge of a
+single face (one flanking face), a wire edge (zero), or a
+non-manifold edge (three or more) — the face-pair branch is skipped.
 No normal is read, `r` and `α_normal` are never formed, and the result
-is exactly `α = α_raw`. Equivalently, treat this case as `r = 0` (so the
-lerp degenerates to the raw angle) — but note that `α_normal` is *not
-even computed*, so there is nothing to lerp *toward*; the
-implementation simply returns `α_raw`. This is the common case for the
-inverse-of-a-cut workflow, because dissolving the input edge merges its
-two flanking faces into one, leaving the candidate sitting on the
-perimeter of that single merged face with both of its surviving edges
-single-face (§5.2.5).
+is `α = α_raw`. This is the common case for the inverse-of-a-cut
+workflow, because dissolving the input edge merges its two flanking
+faces into one, leaving the candidate on the perimeter of that single
+merged face with both of its surviving edges single-face (§5.2.5).
 
 #### 5.2.3 The `∠axis(...)` projection convention
 
@@ -472,52 +477,45 @@ projecting the two edge directions into the plane perpendicular to
 1. Form the two edge direction vectors `d_a = v_a − v` and
    `d_b = v_b − v`.
 2. Project each onto the plane through the origin with normal `axis`:
-   `d_a⊥ = d_a − (d_a · axis) · axis`, likewise `d_b⊥`. (`axis` is
-   taken as a unit vector; `v.no` is stored normalised.)
-3. The angle is the **unsigned** angle between `d_a⊥` and `d_b⊥`,
-   in `[0, π]`. There is no winding sign — the blended angle only ever
-   compares its magnitude against `angle_threshold`, so a signed angle
-   would carry no extra information. `α_normal = π − (that angle)`.
+   `d_a⊥ = d_a − (d_a · axis) · axis`, likewise `d_b⊥`. The formula
+   assumes `axis` is unit length and uses the stored `v.no` exactly as
+   it is, without renormalising it (§5.2.4 covers a zero normal).
+3. The angle is the unsigned angle between `d_a⊥` and `d_b⊥`, in
+   `[0, π]`, measured after normalising both projected directions. The
+   blended angle is only compared against `angle_threshold`, so it has
+   no winding sign. `α_normal = π − (that angle)`.
 
-The projection foreshortens any out-of-plane component of the two edge
-directions, which is exactly why `α_normal ≤ α_raw` for a non-flat
-corner and `α_normal == α_raw` when both edges already lie in the plane
-⊥ `v.no`.
+The projection removes each edge direction's component along `v.no`,
+so `α_normal == α_raw` when both edges already lie in the plane, and
+the two differ by however much the out-of-plane components bent the
+corner.
 
 #### 5.2.4 Degenerate-normal handling
 
-- **Zero-length or near-zero projected direction.** If projecting `d_a`
-  or `d_b` onto the plane ⊥ `axis` yields a (near-)zero vector — i.e. an
-  incident edge points (almost) along `v.no` — the unsigned angle
-  between the projected directions is taken via the same safe
-  angle-between-vectors primitive used elsewhere, which clamps the
-  argument and returns a finite angle rather than producing a NaN. The
-  practical effect is that an edge nearly parallel to the axis
-  contributes a near-degenerate projected direction and the resulting
-  `α_normal` tends toward 0 or π; because this only feeds the lerp under
-  a non-zero `r` (a genuine fold), it does not destabilise the flat
-  cases.
+- **Zero-length vertex normal.** If the stored `v.no` is the zero
+  vector, the projection subtracts nothing: `d_a⊥ = d_a`, `d_b⊥ = d_b`,
+  so `α_normal == α_raw` and the blend returns `α_raw` whatever `r` is.
+  A mesh whose vertex normals were never computed therefore behaves as
+  if the whole angle test were raw-only. Do not add a guard that
+  substitutes a computed normal; the zero normal is the stored state
+  BMesh reads.
 
-- **Antiparallel face normals (`dot(no_a, no_b) = −1`).** This is the
-  180°-fold limit: `r` saturates at 1, so `α = α_normal` exactly. The
-  vertex normal at a 180°-folded edge points nearly edge-on to both
-  faces, so `α_normal` reports a near-flat corner even though the faces
-  are sharply creased — this is the very condition the blend exists to
-  *avoid*, and it is handled not by special-casing the normal but by the
-  `r → 1` weighting that, perhaps counter-intuitively, hands the result
-  to `α_normal`. (The rationale is that beyond 90° the *raw* angle alone
-  over-reports; the blend is a heuristic tuned to feel natural to users,
-  not a strict dihedral measurement. An implementation must reproduce
-  the formula as written rather than substitute its own "more correct"
-  crease metric, or it will diverge from BMesh on creased input.)
+- **Stale vertex normal.** A non-zero `v.no` that no longer matches the
+  geometry is used as stored. Do not recompute or renormalise it. With
+  a non-unit `v.no` the projection removes the wrong amount of each
+  edge direction, and the result still follows the §5.2.3 formula
+  literally.
 
-- **Zero-length vertex normal.** If `v.no` is degenerate (length ≈ 0),
-  the projection has no well-defined plane; the safe primitives still
-  return a finite `α_normal`, but the result is geometrically
-  meaningless. In practice the vertex normal is non-degenerate for any
-  vert that is an edge-pair between real faces, so this case does not
-  arise on valid input; an implementation should match BMesh's
-  use of the same safe primitives rather than introduce its own guard.
+- **Zero projected direction.** The angle between the projected
+  directions normalises each one first. A vector whose squared length
+  is at most `1e-35` normalises to the zero vector instead of producing
+  a NaN. The angle is then taken from the chord between the two
+  normalised vectors, `2 · asin(|a − b| / 2)` when `a · b ≥ 0` and
+  `π − 2 · asin(|a + b| / 2)` otherwise. This fixes two outcomes. If one
+  incident edge points exactly along `v.no` and the other does not, the
+  corner angle is `π/3` and `α_normal = 2π/3`. If both do, the corner
+  angle is 0 and `α_normal = π`. The same rule applies to a zero edge
+  direction in `α_raw`.
 
 #### 5.2.5 Worked micro-example — the 90° fold
 
@@ -573,29 +571,28 @@ Dissolve input edge `{1,2}` with `use_verts = true`,
    identical by symmetry and also survives.
 
 5. **Result.** The two quads are merged (`−1 E`, `−1 F`) but no vert
-   collapses: 6 V, 6 E, 1 F. This matches the A/B scaffold's expected
-   outcome.
+   collapses: 6 V, 6 E, 1 F.
 
-Note the subtlety this example resolves: the scaffold's *prose* explains
-the rejection via the pre-merge source-quad normals
-`(0,0,1) · (−1,0,0) = 0 ⇒ r = 0 ⇒ α = α_raw`, which lands on the same
-number. But BMesh never reads those normals — it never reaches the
-face-pair branch at all, because by the time the angle is sampled the
-two source faces have already been merged away and `v.e` is a
-single-face perimeter edge. Both lines of reasoning yield `α = α_raw`;
-the *operative* reason in BMesh is "no live two-face edge ⇒ raw angle",
-not "`r = 0` from a specific normal pair." An implementation that
-faithfully (a) samples post-merge, (b) recomputes live normals only when
-`v.e` genuinely has two faces, and (c) falls back to `α_raw` otherwise,
-reproduces this case correctly without needing to capture anything
-pre-merge.
+The post-merge sampling decides this result. An implementation that
+instead read the two source quads before the merge would take the
+face-pair branch with `no_a = (0,0,1)`, `no_b = (−1,0,0)`, so `r = 0`
+and `α = α_normal`. The stored normal at vert 1 is
+`(−1,0,1)/√2`, the even blend of the two quad normals. Projected into
+the plane ⊥ to it, `d_a` becomes `(−½,0,−½)` and `d_b` becomes
+`(½,0,½)`, which are opposite, so `α_normal = 0` and both verts would
+collapse (4 V). BMesh samples after the merge, finds no live two-face
+edge, and returns `α_raw`. Recompute face normals only when `v.e` has
+two faces at sampling time, and fall back to `α_raw` otherwise; nothing
+needs to be captured before the merges.
 
 #### 5.2.6 Threshold comparison and chain-walk override
 
-The candidate is collapsed iff `α < angle_threshold − ε`, with `ε ≈
-RAD2DEG(0.0001)` worth of float-noise slack. At the default
-`angle_threshold = π`, this is `α < π − ε`, which every finite
-edge-pair angle satisfies — so every candidate vert collapses. (At the
+A candidate keeps its mark, and is collapsed, iff
+`α ≤ angle_threshold − ε`; it is unmarked and survives iff
+`α > angle_threshold − ε`. `ε ≈ 0.0057` radians: it is `0.0001`
+passed through a radians-to-degrees conversion, so it is about 0.33°
+rather than 0.0001 rad. At the default `angle_threshold = π`, every
+finite edge-pair angle passes, so every candidate vert collapses. (At the
 default, the operator skips the angle math entirely via the
 `dissolve_all` fast path; see §6.5 sub-step 3.) At `angle_threshold = 0`,
 the operator additionally short-circuits the whole `use_verts` pass (see
@@ -605,6 +602,50 @@ If the candidate `v` was reached via the chain-walk in §5.1 (i.e. it is
 in a chain of selected edges), the angle test is **skipped**: such
 verts are always collapsed regardless of `angle_threshold`. This
 preserves the canonical "selected chain dissolves entirely" behaviour.
+
+#### 5.2.7 Worked micro-example — the lifted petal fan
+
+This example takes the face-pair branch. The fixture is
+`quad_petal_fan_lifted(1.0)`: three quad petals around a centre vert 0
+lifted to `(0,0,1)`. Inner-ring verts 1, 2, 3 sit at radius 1 and
+angles 90°, 210°, 330°; petal tips 4, 5, 6 sit at radius 2 and angles
+150°, 270°, 30°, all at `z = 0`. The faces are F0 `[0,1,4,2]`,
+F1 `[0,2,5,3]` and F2 `[0,3,6,1]`. Vertex normals are current when the
+operator starts; by the fan's three-fold symmetry the centre's stored
+normal is `(0,0,1)`.
+
+Dissolve the spoke `{0,1}` with `use_verts = true` and
+`angle_threshold = 1.3`:
+
+1. **Merge.** F0 and F2 merge into the hexagon `[0,3,6,1,4,2]`:
+   7 V, 8 E, 2 F. Verts 0 and 1 are both marked (§5.1).
+
+2. **Vert 1.** Its surviving edges `{1,4}` and `{1,6}` bound only the
+   hexagon, so the fallback applies. Verts 4, 1, 6 are collinear, so
+   `α = α_raw = 0`.
+
+3. **Vert 0, raw angle.** Its surviving edges run to verts 2 and 3:
+   `d_a = (−√3/2, −½, −1)`, `d_b = (√3/2, −½, −1)`. Then
+   `cos ∠ = 0.5 / 2 = 0.25`, the corner angle is ≈ 1.3181 and
+   `α_raw ≈ 1.8235`.
+
+4. **Vert 0, face-pair branch.** `v.e` is `{0,2}` or `{0,3}`; either
+   one is flanked by the hexagon and F1, so the branch is taken. The
+   recomputed normals are ≈ `(0, 0.243, 0.970)` for the hexagon and
+   ≈ `(0, −0.447, 0.894)` for F1. Their dot product is ≈ 0.759, so
+   `r = 0`.
+
+5. **Vert 0, normal-axis angle.** Projecting onto the plane ⊥ `(0,0,1)`
+   drops the `z` components: `(−√3/2, −½)` and `(√3/2, −½)`, 120°
+   apart. `α_normal = π − 2π/3 = π/3 ≈ 1.0472`.
+
+6. **Blend and threshold.** `α = 0 · 1.8235 + 1 · 1.0472 ≈ 1.0472`.
+   The threshold is `1.3 − ε ≈ 1.2943`. Both verts have
+   `α ≤ 1.2943`, so both collapse: 5 V, 6 E, 2 F.
+
+At `lift_z = 0` the fan is flat, `α_raw = α_normal = π/3`, and the
+centre collapses. With a zero stored normal at vert 0 the projection changes nothing,
+`α = α_raw ≈ 1.8235`, and the centre survives (§5.2.4).
 
 ### 5.3 The collapse surgery (the surgery layer)
 
@@ -797,10 +838,10 @@ The cleanup pass runs in three sub-steps, in this order:
      angle test — chain verts always collapse (§5.2.6).
    - **Blended-angle test.** Otherwise, compute the blended angle
      (§5.2) **live on the current post-merge mesh** — sampling `v`'s two
-     surviving edges, `v.no`, and (only if the candidate's primary edge
-     `v.e` still has two flanking faces) the live-recomputed normals of
-     that face pair (§5.2.0–§5.2.2). If `α ≥ angle_threshold − ε`, clear
-     the mark; otherwise keep it.
+     surviving edges, the stored `v.no`, and (only if the candidate's
+     primary edge `v.e` still has two flanking faces) the
+     live-recomputed normals of that face pair (§5.2.0–§5.2.2). If
+     `α > angle_threshold − ε`, clear the mark; otherwise keep it.
 
    *Collapse sweep.* Iterate the verts that are still `VERT_MARK`-marked;
    for each, re-test `BM_vert_is_edge_pair` once more (a prior collapse
@@ -945,27 +986,28 @@ Cases worth calling out:
   match BMesh's iteration order to be deterministic.
 
 - **`use_verts = true`, `angle_threshold = 0.0`.** The operator
-  evaluates the special case `angle_threshold > angle_epsilon` and
-  **forces `use_verts = false`**. The post-pass is entirely
+  requires `angle_threshold > ε` (§5.2.6) for `use_verts`, so it
+  forces `use_verts = false`. The post-pass is entirely
   short-circuited. No vert is marked, no angle is computed, no
   collapse happens. This is a deliberate fast-path for "I only want
   to dissolve the edges, never the verts".
 
-- **`use_verts = true`, `angle_threshold = 0.001` (just above the
-  epsilon floor).** `use_verts` is *not* forced off, but the angle
-  test will reject every non-perfectly-straight edge-pair vert. Only
-  candidates with `α < 0.001 − ε ≈ 0` survive, i.e. only
-  exactly-straight chains. Useful for "only dissolve verts that are
-  on a perfectly straight line".
+- **`use_verts = true`, `angle_threshold = 0.01` (just above the
+  epsilon floor `ε ≈ 0.0057`).** `use_verts` is not forced off. A
+  candidate collapses only if `α ≤ 0.01 − ε ≈ 0.0043` (§5.2.6), so
+  only edge-pair verts on a nearly straight line are dissolved. Any
+  threshold at or below `ε` instead forces `use_verts` off, as in the
+  previous case.
 
-- **`use_verts = true`, `angle_threshold = π` (default).** Every
-  edge-pair candidate satisfies `α < π − ε`. Every marked candidate
-  (per §5.1) is collapsed. This is the canonical "inverse of an edge
+- **`use_verts = true`, `angle_threshold = π` (default).** The
+  `dissolve_all` fast path (§5.2.6, §6.5) keeps every candidate's mark
+  without computing an angle, so every marked candidate (per §5.1)
+  that is still an edge-pair is collapsed. This is the canonical "inverse of an edge
   cut" parameter set.
 
 - **A chain candidate whose chain crosses an EDGE_CHAIN that's
   already been walked** (e.g. two intersecting selection chains).
-  `bmo_find_end_of_chain` returns null when it encounters an
+  The §5.1 chain walk finds no end vert when it meets an
   already-tagged edge mid-walk; the candidate vert is then skipped
   with no marking. Avoids double-marking and avoids degenerate
   re-walks. The user's selection is allowed to be self-intersecting
@@ -1008,7 +1050,8 @@ A whole-of-operator outline. The five-phase structure is the same as
 fn dissolve_edges(mesh: &mut Mesh, params: DissolveEdgesParams) {
     let edges: Vec<EdgeRef> = params.edges.iter().collect();
 
-    let angle_eps = (0.0001_f32).to_degrees().to_radians();
+    // 0.0001 converted to degrees, then compared as radians (≈ 0.0057).
+    let angle_eps = 0.0001_f32.to_degrees();
     let use_verts = params.use_verts && params.angle_threshold > angle_eps;
     let dissolve_all = params.angle_threshold > (PI - angle_eps);
     let use_face_split = params.use_face_split;
@@ -1119,7 +1162,7 @@ fn dissolve_edges(mesh: &mut Mesh, params: DissolveEdgesParams) {
                 continue;
             }
             let angle = blended_edge_pair_angle(mesh, v);
-            if angle < params.angle_threshold - angle_eps {
+            if angle <= params.angle_threshold - angle_eps {
                 to_collapse.push(v);
             }
         }
@@ -1142,28 +1185,29 @@ fn blended_edge_pair_angle(mesh: &Mesh, v: VertRef) -> f32 {
     let v_a = other_vert(mesh, e0, v);
     let v_b = other_vert(mesh, e1, v);
 
-    // Baseline: always computed.
-    let mut angle = PI - corner_angle(pos(mesh, v_a), pos(mesh, v), pos(mesh, v_b));
+    // Always computed; the whole result when the branch below is skipped.
+    let raw_angle = PI - corner_angle(pos(mesh, v_a), pos(mesh, v), pos(mesh, v_b));
 
     // Face-pair branch: taken iff v's primary edge currently has two
     // distinct flanking faces. If it doesn't (single-face perimeter
-    // edge, wire, or non-manifold), we keep `angle == α_raw`.
-    if let Some((f_a, f_b)) = edge_face_pair(mesh, primary_edge(mesh, v)) {
-        // Cached face normals are stale after the merges — recompute live.
-        let no_a = face_normal_recomputed(mesh, f_a);
-        let no_b = face_normal_recomputed(mesh, f_b);
+    // edge, wire, or non-manifold), the result is `α_raw`.
+    let Some((f_a, f_b)) = edge_face_pair(mesh, primary_edge(mesh, v)) else {
+        return raw_angle;
+    };
 
-        let r = (-dot(no_a, no_b)).clamp(0.0, 1.0);
+    // Cached face normals are stale after the merges: recompute live.
+    let no_a = face_normal_recomputed(mesh, f_a);
+    let no_b = face_normal_recomputed(mesh, f_b);
 
-        // Unsigned corner angle measured in the plane ⊥ v.no (§5.2.3).
-        let normal_angle =
-            PI - corner_angle_on_axis(pos(mesh, v_a), pos(mesh, v), pos(mesh, v_b), vert_normal(mesh, v));
+    let r = (-dot(no_a, no_b)).clamp(0.0, 1.0); // §5.2.2
 
-        // lerp toward the normal-axis angle as the dihedral folds past 90°.
-        angle = angle + r * (normal_angle - angle);
-    }
+    // Unsigned corner angle in the plane ⊥ the stored vertex normal
+    // (§5.2.3); the normal is read as stored, never recomputed.
+    let normal_angle =
+        PI - corner_angle_on_axis(pos(mesh, v_a), pos(mesh, v), pos(mesh, v_b), stored_vert_normal(mesh, v));
 
-    angle
+    // r weights the raw angle (§5.2.2).
+    r * raw_angle + (1.0 - r) * normal_angle
 }
 ```
 
@@ -1171,9 +1215,10 @@ Two implementation notes that mirror BMesh's behaviour exactly:
 
 - `corner_angle_on_axis` projects both edge directions into the plane
   perpendicular to the axis (`v.no`) and returns the **unsigned** angle
-  between the projections — there is no winding sign (§5.2.3). Use the
-  same safe angle-between-vectors primitive that guards against NaN on
-  near-zero projected directions (§5.2.4).
+  between the projections — there is no winding sign (§5.2.3). A
+  projected direction with squared length at most `1e-35` becomes the
+  zero vector rather than a NaN, and a zero stored normal leaves both
+  directions unprojected (§5.2.4).
 - `face_normal_recomputed` derives each normal from the face's current
   corner positions; do **not** read a cached per-face normal field,
   which the phase-4 merges leave stale.
@@ -1353,6 +1398,17 @@ Strong A/B cases to cover (building on the fixtures in
   `0.5` rejects both collapses (6 V, 6 E, 1 F). This is the canonical
   pin for the "post-merge sampling, branch not taken" path and the one
   the current 🔬 scaffold exercises.
+
+- **Face-pair branch on a lifted fan (`quad_petal_fan_lifted`).**
+  Dissolving one spoke leaves the centre an edge-pair whose primary
+  edge still has two faces, so the branch is taken with `r = 0` and
+  `α = α_normal`. At `lift_z = 1.0` the centre has `α_raw ≈ 1.8235`
+  and `α_normal ≈ 1.0472`, so `angle_threshold = 1.3` collapses it
+  (5 V, 6 E, 2 F; §5.2.7). This case tells the blend direction apart:
+  an implementation that weights the raw angle by `1 − r` gets
+  `α ≈ 1.8235` and keeps the centre (6 V, 7 E, 2 F). A threshold above
+  both values, or `lift_z = 0`, collapses the centre under either
+  weighting.
 
 - **`angle_threshold = 0`, `use_verts = true`.** Confirm that
   `use_verts` is short-circuited: no candidate is marked, no
