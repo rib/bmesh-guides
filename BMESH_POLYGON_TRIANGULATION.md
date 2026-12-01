@@ -574,6 +574,31 @@ fix the intersection. Self-intersections must be resolved upstream
 triangulator's contract is *every input vertex used, exactly `n - 2`
 triples emitted*, not *no overlap*.
 
+**A zero stored normal reaches this fallback on ordinary faces.** The n-gon
+path projects along the stored normal without recomputing it (§2). Negating a
+zero vector gives a zero vector, so the §3.1 negated frame of a zero normal is
+the zero-normal frame of [`BMESH.md`](BMESH.md) §10.1.1: it drops `z` and does
+not mirror. What happens next depends on how the face winds seen from `+z`:
+
+- A planar face whose true normal has a negative `z` component projects
+  clockwise, as the `+1` hint expects, and the ear-clip yields the triangles
+  its true normal gives. §8 beautify scores area against perimeter, so its
+  swaps match the true-normal result only for a face lying in `xy`.
+- A face whose true normal has a positive `z` component projects
+  counter-clockwise, against the hint. Every convex corner then classifies
+  `CONCAVE` and every reflex corner `CONVEX`. On a convex face neither scan of
+  §7.4 accepts an ear, so every clip comes from the last-resort pick above.
+  That pick is the vertex the search started from, because the scan walks the
+  whole remaining cycle back to it. The kernel still emits `n - 2` triples in
+  the face's winding, and on a convex face the triangles are valid, but the
+  diagonals generally differ from the true-normal result; §8 beautify then
+  starts from that different set. On a concave face the misclassified reflex
+  corners can be clipped as ears, so triangles can overlap.
+- A face whose plane contains the `z` axis projects to a segment. Every corner
+  is tangential and the pass-2 and fallback picks clip it.
+
+Quads never reach this path; their split (§5, §6) reads no normal.
+
 ### 7.6 Output winding
 
 Each emitted triple is `(prev_index, ear_index, next_index)` — in the

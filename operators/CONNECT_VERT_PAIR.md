@@ -149,13 +149,22 @@ plane is built so that:
 Concretely, an orthonormal basis is constructed with:
 
 - one axis along the **A→B direction** (the segment direction, normalised);
-- one axis from the **combined vertex normals** of *A* and *B*, each first
-  projected to be perpendicular to the A→B direction, then summed (so that as a
-  normal approaches the segment direction it contributes less — this keeps a
-  vert whose normal happens to point nearly along the segment from dominating
-  the fit), with a sign-alignment so two oppositely-wound faces' normals
-  reinforce rather than cancel;
+- a second axis built from the **stored vertex normals** of *A* and *B*. Remove
+  from each normal its component along the segment and keep the remainders at
+  their reduced lengths. If the two remainders have a negative dot product,
+  negate *B*'s. Add them and normalise. Because the remainders are summed
+  before normalising, a normal lying close to the segment leaves a short
+  remainder and carries little weight, and the sign check keeps normals from
+  faces wound in opposite directions from cancelling;
 - the third axis as the cross product of the first two.
+
+The vertex normals are the stored `v.no` values as the caller left them, and the
+fallback below reads the incident faces' stored normals. The operator recomputes
+neither ([`../BMESH.md`](../BMESH.md) §11.3). The axis uses the angle-weighted
+vertex normal of [`../BMESH.md`](../BMESH.md) §11.2.1, not an unweighted sum of
+the incident face normals. With every stored normal zero, the first fallback
+below finds no usable face direction and the plane comes from the last
+resort.
 
 This basis defines a plane whose normal is the **third (cross-product) axis**;
 the segment A→B lies in the plane. The plane's signed offset (`axis_sep`) is
@@ -171,9 +180,12 @@ Two degenerate cases need a fallback:
   into the face plane, gives the highest alignment), and uses the better of the
   two as the in-surface direction.
 - **Still degenerate (e.g. an isolated edge with no faces).** As a last
-  resort, any arbitrary axis orthogonal to A→B is taken. The route then runs in
-  whatever plane that yields; on a flat strip this is harmless because every
-  candidate crossing lies on the segment anyway.
+  resort, let `d` be the unit segment direction. The second axis becomes
+  `normalize(ortho(d))`, with `ortho` the closed-form orthogonal pick of
+  [`../BMESH.md`](../BMESH.md) §10.1.1, and the third axis is the normalised
+  cross product of `d` with it. The route then runs in that plane; on a flat
+  strip this is harmless because every candidate crossing lies on the segment
+  anyway.
 
 The plane matters because it makes the search **deterministic and
 geometric**: at each step the operator only considers stepping onto elements

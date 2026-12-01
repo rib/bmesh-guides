@@ -1335,6 +1335,9 @@ only the pairing: one sector doubles back, the other runs straight through.
   3. Otherwise (no face anywhere in the span — a wire or fully open sector),
      `v`'s **vertex normal**.
 
+  Every normal in this ladder is a stored one; bevel recomputes none of them
+  before reading ([`../../BMESH.md`](../../BMESH.md) §11.3).
+
   **The perpendicular has no rescue, and that is observable.** There is no
   degenerate-case branch here — no test on `sector_normal`, no test on the cross
   product, no substitute normal. What absorbs the degenerate input is the

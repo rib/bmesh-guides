@@ -101,7 +101,8 @@ there is no separate continuous gating magnitude.
   mid-plane normals** — the line along which both strips fold — sign-flipped if
   necessary so it points *into* the solid (its dot with the junction vertex's
   outward surface normal is negative), i.e. downward into the corner rather than
-  out of it.
+  out of it. That outward normal is the junction vertex's stored normal, not
+  recomputed on entry ([`../../BMESH.md`](../../BMESH.md) §11.3).
 
   **This cross product is used *raw*, not re-normalised to unit length — and that
   is load-bearing, not an oversight.** Each mid-plane normal is already a unit

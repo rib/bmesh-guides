@@ -216,7 +216,10 @@ let inset_frame_vert = frame;                  // stored indexed by loop l
 The in-plane term is what gives the wire its width: the window shrinks inward
 from each edge by `thickness/2`. The optional normal term keeps the in-plane
 frame aligned with the off-centre cross-section produced by a non-zero `offset`
-rather than leaving it pinned in the surface.
+rather than leaving it pinned in the surface. `l.vert.normal` is the stored
+vertex normal, which the operator does not recompute
+([`../BMESH.md`](../BMESH.md) §11.3); with a zero stored normal the normal term
+vanishes and the frame vert stays in the face plane whatever `offset` is.
 
 ### 4.3 The inset direction and even-offset
 
@@ -227,7 +230,11 @@ same construction inset uses for its inward edge tangent (see
 sum them, and rotate into the face plane so the result points inward (a
 concavity check against the face normal fixes the sign).
 For a straight (collinear) corner the bisector is degenerate and the tangent
-falls back to a perpendicular taken against the face normal.
+falls back to a perpendicular taken against the face normal. Both uses read the
+face's stored normal, which the operator does not recompute
+([`../BMESH.md`](../BMESH.md) §11.3). With a zero stored normal a convex corner is
+unaffected, a reflex corner's tangent is not flipped and points out of the face,
+and a straight corner gets a zero tangent.
 
 When `use_even_offset` is set, multiply the per-corner inset distance by a
 **shell-angle factor**: `1 / cos(half_corner_deficit)`, where the corner deficit
@@ -322,9 +329,13 @@ thickness above and one half below, and the inset frame sits in the surface.
 
 The two shell verts of a tagged vertex (§4.1) land along the vertex normal at
 the near and far distances of §5.1, each first scaled by the relative factor
-(§5.4). Geometrically there is only one placement: `shell_neg` at `near_offset`,
-`shell_pos` at `far_offset`, measured from the original position along the
-normal.
+(§5.4). Geometrically there is only one placement: `shell_neg` at
+`near_offset`, `shell_pos` at `far_offset`, measured from the original position
+along the normal.
+
+The vertex normal is the stored `v.no` as the caller left it; the operator does
+not recompute it ([`../BMESH.md`](../BMESH.md) §11.3). A zero stored normal
+places both shell verts on the original vertex.
 
 There are two algebraically-equal ways to express it, and which one the
 implementation uses is a presentation choice, not a geometry choice. The direct
@@ -508,12 +519,17 @@ vertex per boundary vertex and an extra strut pair per boundary edge.
 For each vertex of a boundary edge, create one extra inset-frame-style vertex
 (call it `boundary_frame[i]`, indexed by its original vertex), placed like the
 per-loop inset vert (§4.2) but using a **boundary tangent** instead of the face
-tangent. The boundary tangent is
-derived from the (up to two) boundary edges meeting at that vertex and the
-incident tagged face's normal: it is the in-plane direction that runs *along* the
-rim, oriented so the cap closes outward. The shell-angle even-offset factor, when
-enabled, uses the angle subtended by the two boundary edges rather than the face
-corner angle.
+tangent. Take the boundary edges meeting at the vertex (up to two) and their
+tagged faces. The reference normal is the normalised sum of those faces' stored
+normals, which the operator does not recompute
+([`../BMESH.md`](../BMESH.md) §11.3). The boundary tangent is the cross product
+of the summed rim direction with that reference normal, normalised: it lies
+across the rim, and its sign is chosen so it points away from the faces'
+interior, so the cap closes outward. The shell-angle even-offset factor, when
+enabled, uses the angle the two boundary edges subtend measured around the
+reference normal, rather than the face corner angle. With zero stored normals
+the reference normal and the boundary tangent are zero, so the boundary frame
+vert sits on the vertex (plus the §4.2 normal term, which is zero too).
 
 A vertex with only one boundary edge (it sits where a single boundary-edged face
 meets otherwise-interior geometry) is a degenerate case: the tangent is taken

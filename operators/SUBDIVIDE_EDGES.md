@@ -3152,11 +3152,15 @@ centre cut, `i/(N+1)` for the multi-cut runs):
 - `smooth` (the scalar parameter), `smooth_falloff` (a curve enum), and
   `use_smooth_even` (a bool) — the three knobs this row tracks.
 
-A precondition: the endpoint vertex normals must be **current** before
-the offset is computed. An implementation that defers normal computation
-must ensure the cut edge's endpoint normals are up to date at placement
-time, or the bulge direction is undefined. (For the chord-only core this
-never mattered; for `smooth ≠ 0` it is a real ordering constraint.)
+BMesh reads the endpoints' stored normals `v.no` as the caller left them. The
+operator does not recompute them before placement; the framework refreshes
+normals only on return ([`../BMESH.md`](../BMESH.md) §11.3). An implementation
+that recomputes the endpoint normals inside the operator matches BMesh only
+when the caller's stored normals were current. With zero stored normals the
+§9.1.2 guards return the chord, so `smooth` has no effect; the §9.2.3.4 frame
+falls back to the `x` and `y` axes with no normal term, so the fractal jitter
+lands in `xy`. With `smooth = 0` and `fractal = 0` no position depends on the
+normals.
 
 #### 9.1.2 The curved target (direction off the chord)
 

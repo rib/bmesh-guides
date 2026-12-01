@@ -298,10 +298,16 @@ Before a diagonal can win, it must be **legal** — the straight segment between
 its two endpoints must lie *inside* the face's projected polygon and must not
 cross another edge. This is exactly the in-polygon legality test
 [`CONNECT_VERTS.md`](CONNECT_VERTS.md) §5.2 describes for connect-verts'
-`check_degenerate` path: project the face onto its best-fit plane and confirm the
-chord does not exit the polygon and re-enter (the "chord across the tips of a
-crescent" case). A diagonal that fails is skipped — the search moves on to the
-next candidate pair without considering it as the best.
+`check_degenerate` path: project the face in the axis frame of its stored
+normal and confirm the chord does not exit the polygon and re-enter (the "chord
+across the tips of a crescent" case). A diagonal that fails is skipped — the
+search moves on to the next candidate pair without considering it as the best.
+
+Only an input face is tested with the normal the caller left
+([`../BMESH.md`](../BMESH.md) §11.3). Each half a cut produces has its stored
+normal recomputed right after the split (§3), so every later test on a half
+uses a current normal. A zero stored normal on an input face behaves as
+connect-verts' §5.2 describes.
 
 The legality test is applied **lazily**, only when a candidate's error beats the
 running best (§3.2), so it runs at most once per improvement rather than for

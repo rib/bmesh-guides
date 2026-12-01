@@ -335,6 +335,22 @@ For each candidate edge `e`:
 
 The cost has dynamic range `[−1, +1]`, plus the sentinel `COST_INVALID`.
 
+`f_a.no` and `f_b.no` are the stored normals. The operator recomputes stored
+normals only on the faces its edge-pass merges create (§5.2) and on the faces
+around each vert-pass collapse (§6.2). Every other face is scored with the
+normal the caller left ([`../BMESH.md`](../BMESH.md) §11.3). The §6.1 dihedral
+and the §6.3 ear projection read stored face normals the same way.
+
+With zero stored normals both passes change:
+
+- **Edge pass.** Every candidate edge costs `0`, so at any `angle_limit` below
+  `π/2` no edge is popped.
+- **Vert pass.** The §6.1 dihedral of two zero normals is `0`, so every
+  candidate vert whose `v.e` is manifold and not delimited scores `0` and is
+  popped at any positive `angle_limit`, subject to §6.3, until a neighbouring
+  collapse refreshes the normals of the faces around `e_new` and §6.2 steps
+  4–5 re-score it with the real dihedral.
+
 ### 5.2 The pop-and-merge loop
 
 The pass loops:
@@ -688,7 +704,7 @@ vert candidate set. The flow branches on `use_dissolve_boundaries`:
 For each candidate vert `v` that survived the edge-pass cleanup
 (i.e. is not `null` in the input array — §5.4):
 
-- Compute `corner_angle = BM_vert_calc_edge_angle(v)`. For a vert
+- Compute the vert's `corner_angle`. For a vert
   whose disk cycle has exactly two edges and the two edges' "other
   endpoints" are `a` and `b`, this is the **supplement** of the
   angle subtended at `v`: `corner_angle = π − angle(a − v, b − v)`.
@@ -702,14 +718,15 @@ For each candidate vert `v` that survived the edge-pass cleanup
   This matches the worked examples of §2 and §8 (collinear interior
   verts have corner angle ≈ 0) and the supplement convention used
   for the analogous blended angle in
-  [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §5.2.1. For any other vert
-  (more or fewer incident edges), the helper returns a sentinel.
+  [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §5.2.1. A vert with more or
+  fewer than two incident edges gets the fixed value `π/2`.
 
 - If `v.e` is **manifold** *and* `v` is not a delimiter vert:
   modulate the cost by the dihedral angle of `v.e`:
 
   ```
-  e_angle = BM_edge_calc_face_angle(v.e)    // dihedral, [0, π]
+  // unsigned angle between the stored normals of v.e's two faces, [0, π]
+  e_angle = face_angle(v.e)
   cost = ((corner_angle / (π/2)) * (e_angle / (π/2))) * (π/2)
        = corner_angle * e_angle / (π/2)
   ```
@@ -750,12 +767,13 @@ cost-function and a different per-pop surgery:
    (§5.5); collinear candidate verts all score `0` and therefore all
    tie.
 2. **Pop and re-verify.** Pop `v`. Test the **degeneracy guard**
-   (§6.3) — `bm_vert_collapse_is_degenerate(v)`. If degenerate,
+   (§6.3). If degenerate,
    set the heap node's cost to `COST_INVALID` and continue (don't
    collapse).
-3. **Collapse.** Call `BM_vert_collapse_edge(bm, v.e, v, delete=true,
-   ..., true)`. The two incident edges merge into one survivor
-   `e_new`; the vert is killed.
+3. **Collapse.** Collapse `v` along `v.e` with the vert-collapse of
+   [`../BMESH_API.md`](../BMESH_API.md) §5, deleting `v` and removing any
+   doubled face the merge leaves. The two incident edges merge into one
+   survivor `e_new`; the vert is killed.
 4. **Re-score adjacent verts.** For each endpoint vert of `e_new`,
    look up its heap-node via the reverse-index, recompute its cost
    (the new edge changes one of its incident-edge endpoints, which
@@ -770,21 +788,20 @@ cost-function and a different per-pop surgery:
    a real cost, the heap-node is updated.
 6. **Loop.**
 
-The pass also updates the face normals of every face incident on
-`e_new` (`BM_face_normal_update` per face) — the geometry around
+The pass also recomputes the stored normal of every face incident on
+`e_new` — the geometry around
 the collapse has shifted, and any later re-score of a neighbouring
 vert that consults a face normal needs the freshest values.
 
 ### 6.3 The degeneracy guard
 
-`bm_vert_collapse_is_degenerate(v)` is a pre-collapse predicate that
+The degeneracy guard is a pre-collapse predicate on `v` that
 prevents collapses which would produce **self-intersecting** faces
 or **flipped corners**. The predicate runs three sub-checks:
 
-1. **Edge-pair check.** If `v` is not an edge-pair vert
-   (`BM_vert_edge_pair` returns false), the collapse is impossible
-   and the helper returns `true` (degenerate) — except for the
-   "wire edge passthrough" carve-out below.
+1. **Edge-pair check.** If `v` does not have exactly two incident
+   edges, the collapse is impossible and the guard reports degenerate,
+   except for the "wire edge passthrough" carve-out below.
 2. **Wire passthrough.** If either incident edge of `v` is wire,
    return `false` (allow the collapse — wire edges have no face
    geometry to invalidate).
@@ -795,13 +812,13 @@ or **flipped corners**. The predicate runs three sub-checks:
    `|cos(subtended_angle)| ≥ (1 − ε)` the corner is nearly collinear
    or nearly fully folded (a degenerate ear: subtended ≈ π gives a
    straight pass-through, subtended ≈ 0 gives a fold/spike where the
-   two edges nearly overlap); the 2D test is skipped and the helper
-   returns `false` (allow) — a degenerate ear has no interior to
+   two edges nearly overlap); the 2D test is skipped and the guard
+   allows the collapse — a degenerate ear has no interior to
    trap a vertex, so it cannot self-intersect. Otherwise (the common
    case: subtended comfortably between 0 and π), for every face that
-   touches the to-be-merged corner with more than 3 corners, run
-   `bm_loop_collapse_is_degenerate(l_pivot)` on the loop pivoted at
-   `v`. This helper performs two checks against the **ear triangle**
+   touches the to-be-merged corner with more than 3 corners, run the
+   per-face ear check on that face's corner at `v`. It performs two
+   checks against the **ear triangle**
    `(prev, v, next)` — the triangle formed by `v` and its two
    loop-neighbours, which is the area swept up by replacing the two
    edges through `v` with the single weld edge `prev → next`:
@@ -813,8 +830,10 @@ or **flipped corners**. The predicate runs three sub-checks:
      direction must match its sign against the new weld-edge
      direction. A sign change means the collapse would fold that
      neighbouring corner inside-out → degenerate.
-   - **Point-in-triangle.** Project the ear triangle into the face's
-     dominant 2D axis (relative to `v` for precision) and flip it to
+   - **Point-in-triangle.** Project the ear triangle into the 2D axis
+     frame of the face's stored normal, the frame of
+     [`../BMESH.md`](../BMESH.md) §10.1.1. Positions are taken relative
+     to `v` for precision. Flip the triangle to
      a consistent clockwise winding if it came out concave. Then, for
      every *other* perimeter vert of the face (all verts except `v`,
      `prev`, and `next`), test whether it lies inside the ear
@@ -995,7 +1014,7 @@ Cases worth calling out:
   *during the vert pass*, after the edge pass's cleanup, so the
   cost uses the *post-edge-pass* topology. If the vert is now an
   edge-pair, the corner-angle cost is real; if it has more
-  incident edges, the helper returns a sentinel.
+  incident edges, the corner angle is the fixed `π/2` of §6.1.
 
 - **A candidate vert that is delimited by a non-manifold edge.**
   §6.1 routes it to the un-modulated form (the dihedral
@@ -1300,7 +1319,7 @@ fn edge_dissolve_cost(mesh: &Mesh, e: EdgeRef, delimit: Delimit) -> f32 {
 
 // §6.1 — per-vert cost.
 fn vert_dissolve_cost(mesh: &Mesh, v: VertRef, delimit: Delimit) -> f32 {
-    let alpha = vert_calc_edge_angle(mesh, v); // returns sentinel if not edge-pair
+    let alpha = vert_calc_edge_angle(mesh, v); // π/2 if not edge-pair (§6.1)
     if v.has_manifold_canonical_edge() && !vert_is_delimiter(mesh, v, delimit) {
         let beta = edge_calc_face_angle(mesh, v.e);
         return alpha * beta / (PI / 2.0);

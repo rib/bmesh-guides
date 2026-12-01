@@ -467,6 +467,46 @@ coordinate; the same matrix is applied to every source corner and to the query
 point. See [`operators/INSET.md`](operators/INSET.md) §4.5 for where inset
 captures this matrix in its snapshot.
 
+The interpolation reads the stored normal and never recomputes it. A zero
+vector given to the frame construction selects **the zero-normal frame**, which
+drops `z` and keeps `x` and `y` unmirrored. It is the frame a true normal of
+`+z` gives. A source face whose stored normal is zero (built without a refresh,
+§11.3) is projected in one of two ways, depending on the hook:
+
+- The vertex hook (`BM_vert_interp_from_face` in [`BMESH_API.md`](BMESH_API.md))
+  and inset's whole-face rebake use the zero-normal frame. A face lying in the
+  `xy` plane gets the same weights as with its true normal, since a mirrored
+  frame does not change mean-value weights. Any other face is flattened onto
+  `xy`, which distorts it, and a face perpendicular to `xy` collapses to a
+  segment.
+- The loop hook (`BM_loop_interp_from_face`) uses a fallback frame instead. It
+  takes a unit tangent `t` of the face by arity, then projects along
+  `normalize(ortho(t))`:
+
+  - Triangle: for each corner, project its two neighbours onto the direction
+    from the corner to their midpoint and measure the squared distance between
+    the two projections. The corner with the smallest value is the most
+    symmetric. `t` lies along the opposite edge: the position of the corner
+    after it in loop order minus the position of the corner before it.
+    Number the corners `0, 1, 2` from the first loop. In a three-way tie (an
+    equilateral triangle) corner 1 is picked, so `t` is corner 2 minus corner
+    0. In a two-way tie the corner that comes next in cyclic loop order after
+    the other wins: 1 over 0, 2 over 1, and 0 over 2.
+  - Quad with corners `v0..v3` from the first loop: of `(v3 − v2) + (v0 − v1)`
+    and `(v0 − v3) + (v1 − v2)`, `t` is the longer, taking the first on a tie.
+  - Five or more corners: `t` is the position of a corner minus that of the
+    next corner, taken on the longest edge; on a tie the last such edge in
+    loop order wins.
+
+  `ortho(t)` picks a vector orthogonal to `t` from its dominant component:
+  `(−t.y − t.z, t.x, t.x)` when `|t.x|` beats both other components strictly,
+  else `(t.y, −t.x − t.z, t.y)` when `|t.y| > |t.z|`, else
+  `(t.z, t.z, −t.x − t.y)`. Flipping `t` flips the axis, which mirrors the
+  frame and leaves the weights unchanged. The axis is generally not the
+  face's normal. For `t = (1, 0, 0)` on an `xy` face it is `(0, 1, 1)/√2`. The
+  projected polygon is then a foreshortened copy, and the mean-value weights of
+  §10.1.2 differ from the ones the true normal gives.
+
 The projection need not be metrically faithful — it only has to be a consistent
 affine flattening shared by the corners and the query point — because the weight
 formula below is invariant to the in-plane affine frame up to the boundary-case
@@ -1648,6 +1688,38 @@ Which operators covered by these guides carry the flag:
 normal from before the call as the normal of the plane it flattens toward, on
 every iteration, and writes no stored normal. Every face or vertex it moves
 therefore returns with a stale stored normal.
+
+The framework does not refresh normals before the body runs. A body that reads
+a stored normal reads what the caller left, and a face or vertex created
+without an example and never refreshed stores the zero vector. These operators
+read the stored normals of their input in the body:
+
+| Operator | Stored normals read | Where |
+|---|---|---|
+| `bevel` | face and vertex | [`operators/bevel/07-05-terminal-endpoint.md`](operators/bevel/07-05-terminal-endpoint.md), [`07-06-02-offset-line-meet.md`](operators/bevel/07-06-02-offset-line-meet.md), [`07-09-edge-offset-type.md`](operators/bevel/07-09-edge-offset-type.md), [`08-03-01-cutoff-fill.md`](operators/bevel/08-03-01-cutoff-fill.md), [`08-08-loop-slide.md`](operators/bevel/08-08-loop-slide.md), [`08-09-00-miters.md`](operators/bevel/08-09-00-miters.md) |
+| `bisect_plane`, `symmetrize` | face, for a face crossed more than twice | [`operators/BISECT_PLANE.md`](operators/BISECT_PLANE.md) §7 |
+| `connect_vert_pair` | vertex; face in the fallback | [`operators/CONNECT_VERT_PAIR.md`](operators/CONNECT_VERT_PAIR.md) §3.3 |
+| `connect_verts` (`check_degenerate`), `connect_verts_nonplanar` | face (for `connect_verts_nonplanar`, the input faces only) | [`operators/CONNECT_VERTS.md`](operators/CONNECT_VERTS.md) §5.2, [`operators/CONNECT_VERTS_NONPLANAR.md`](operators/CONNECT_VERTS_NONPLANAR.md) §3.3 |
+| `connect_verts_concave` | face | [`operators/CONNECT_VERTS_CONCAVE.md`](operators/CONNECT_VERTS_CONCAVE.md) §3.1 |
+| `dissolve_edges` (`use_verts`) | vertex | [`operators/DISSOLVE_EDGES.md`](operators/DISSOLVE_EDGES.md) §5.2.2 |
+| `dissolve_limit` | face | [`operators/DISSOLVE_LIMIT.md`](operators/DISSOLVE_LIMIT.md) §5.1, §6.1, §6.3 |
+| `extrude_face_region` (`use_dissolve_ortho_edges`) | face | [`operators/EXTRUDE.md`](operators/EXTRUDE.md) §7.1 |
+| `inset_individual`, `inset_region` | face; vertex for region-interior verts | [`operators/INSET.md`](operators/INSET.md) §4.3, §5.7, §8, §10 |
+| `join_triangles` | face | [`operators/JOIN_TRIANGLES.md`](operators/JOIN_TRIANGLES.md) §4.3, §6.3 |
+| `planar_faces` | face | above |
+| `poke` | face | [`operators/POKE.md`](operators/POKE.md) §4.1, §6.1 |
+| `solidify` | face | [`operators/SOLIDIFY.md`](operators/SOLIDIFY.md) §4, §5 |
+| `subdivide_edges` (`smooth`, `fractal`) | vertex | [`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §9.1.1 |
+| `subdivide_edgering` (`SURFACE`) | face | [`operators/SUBDIVIDE_EDGERING.md`](operators/SUBDIVIDE_EDGERING.md) §6.2.3 |
+| `triangle_fill` | vertex, in the degenerate fallback | [`operators/TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) §3 |
+| `triangulate` | face, for faces of five or more corners | [`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) §2, §3.1, §7.5 |
+| `wireframe` | face and vertex | [`operators/WIREFRAME.md`](operators/WIREFRAME.md) §4.2, §4.3, §5.2, §6.1 |
+
+Any operator that interpolates a corner at an interior point of a source face
+also reads that face's stored normal, through the projection of §10.1.1.
+`offset_edgeloops` does so through its multi-vertex face split, but its new
+corners coincide with existing ones, where the projection does not change the
+result. `recalc_face_normals` reads face normals only after recomputing them.
 
 ---
 

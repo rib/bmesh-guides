@@ -327,12 +327,23 @@ The optimal filter routes the chord to a single chosen face.
 
 When the caller asks for degeneracy checking, a stronger geometric test
 replaces the optimal one. Each candidate chord is checked against the
-face's **projected polygon** (the face's corners projected onto its
-best-fit plane). A chord is **legal** iff the straight segment between its
-two endpoints lies *inside* the polygon — it must not exit the face's
+face's **projected polygon**: the face's corners flattened to 2D in the
+axis frame of the face's *stored* normal, the frame the vertex interpolation
+hook uses ([`../BMESH.md`](../BMESH.md) §10.1.1). The filter does not
+recompute that normal. A chord is **legal** iff the straight segment between
+its two endpoints lies *inside* the polygon — it must not exit the face's
 interior and re-enter (the "chord across the tips of a crescent-moon face"
 case), and it must not coincide with or cross another candidate chord.
 Illegal candidates are nulled.
+
+A zero stored normal selects the zero-normal frame, which drops `z`. A face
+lying in `xy` whose true normal points along `+z` is tested exactly as with
+that normal. One whose true normal points along `−z` is projected mirrored
+relative to its true frame. The inside test measures signed angles at the
+chord ends, so on a concave face it then rejects chords that stay inside and
+passes chords that leave; the edge-crossing tests are unaffected. Any other
+face is flattened onto `xy`, which distorts it, and a face perpendicular to
+`xy` becomes a segment; the test then answers for that projected shape.
 
 A fully **convex** face short-circuits: every chord between two of a convex
 polygon's corners lies inside it, so the legal filter passes them all

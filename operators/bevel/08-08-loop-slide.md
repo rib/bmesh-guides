@@ -126,7 +126,8 @@ For a sector `k` flanked by beveled edges `g_k` and `g_(k+1)`, `loop_slide` fire
    the other at the meet-point. Both sectors must slide. Use `n_v`, the genuine 3D
    vertex normal, for the sign; use it for the sign **only** (the placement
    distance is the un-projected `offset / sin α` of §8.8.3, not anything read off a
-   tilted frame).
+   tilted frame). The face and vertex normals behind `n_v` are stored values,
+   not recomputed on entry ([`../../BMESH.md`](../../BMESH.md) §11.3).
 
 If both conditions hold, the chosen unbeveled leg — call it `e_mid` — becomes the
 **slide target** and `B_k` is placed by the rule of §8.8.3 below. Otherwise `B_k`

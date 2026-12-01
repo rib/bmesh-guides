@@ -311,7 +311,8 @@ edges being met — and it falls back to the **endpoint's vertex normal** only w
 that sector has no face at all. Nothing is averaged on this path. Do not code it
 as "the vertex normal", and do not hoist it out of the per-sector loop: on a
 mis-wound flank the two readings disagree, and that disagreement is the whole of
-§7.8.
+§7.8. Both are stored normals; bevel recomputes neither before reading it
+([`../../BMESH.md`](../../BMESH.md) §11.3).
 
 > **Do not confuse this with the near-degenerate fallback — and note that its
 > averaging comes *second*, not first.** §7.6.2's ladder (the two edges within

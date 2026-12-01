@@ -174,8 +174,19 @@ convexity (it is the single-corner case of the polygon-convexity reasoning in
 [`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §5.1 /
 §7.2). Conceptually:
 
-1. Capture the **face normal** once (the operator's framework recomputes face
-   normals before running, so it is current and stable for the whole pass).
+1. Capture the face's **stored normal** once, before triangulating, and use that
+   copy for the whole pass. The operator does not recompute it: the framework
+   refreshes normals only when the operator returns
+   ([`../BMESH.md`](../BMESH.md) §11.3), so the value is whatever the caller
+   left. For five or more corners the §4.1 triangulation projects in the
+   negated frame of the same stored normal
+   ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md)
+   §3.1). A zero stored normal makes every corner's dot product zero, so every
+   corner tests reflex and no diagonal passes the §4.3 merge-back test. Every
+   input face with four or more corners then comes out fully triangulated, and
+   a face of five or more corners gets the zero-normal triangulation of
+   [`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md)
+   §7.5.
 2. At each corner, take the two perimeter edges meeting there as **direction
    vectors pointing away from the corner vertex** — one toward the previous
    vertex along the cycle, one toward the next.

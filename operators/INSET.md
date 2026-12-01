@@ -232,6 +232,15 @@ It is computed as `tangent = normalize(edge_dir × face_normal)`, with
 sign is what guarantees the result points inward into the seam loop's face,
 not outward.
 
+`face_normal` is the face's stored normal. Inset does not recompute it
+([`../BMESH.md`](../BMESH.md) §11.3), here or in the §8 depth pass. A zero
+stored normal gives a zero tangent. The §5.2 bisector and the §5.6
+direction with `use_even_offset` off are built from tangents, so they are zero
+and those corners stay put. The §5.5 rail slide and the §5.6 slide with
+`use_even_offset` on take their direction from vertex positions and keep it;
+their even factor measures the slide against a zero tangent and falls back
+to `1`.
+
 ### 4.4 Seam separation
 
 For each seam edge, the algorithm now runs edge-separate (§8.7 of the radial
@@ -2332,9 +2341,10 @@ face is treated as its own one-face region. The phases collapse to:
    plus a bisector-tangent inset, using the same `use_even_offset` and
    `use_relative_offset` math as region inset (§5.2, §5.3). The bisector
    inputs are the inward tangents of the two incident edges *of the source
-   face* at this corner. Apply `depth` along the face's normal at the same
-   time (no shell-factor or topological-fallback math — individual inset is
-   strictly per-face).
+   face* at this corner. Apply `depth` along the face's stored normal at the
+   same time (no shell-factor or topological-fallback math — individual inset
+   is strictly per-face). The tangents and the depth direction both read the
+   stored normal, as in §4.3; nothing recomputes it first.
 3. **Build wall quads.** For each edge of the source face, build a quad
    spanning the original edge and its new (detached) copy. Loop customdata
    on each wall is copied from the **source (inset) face's own loops** at

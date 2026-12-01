@@ -681,6 +681,42 @@ Other geometry/angle entry points operators use: `BM_edge_calc_face_angle`
 `BM_face_calc_center_bounds`, `BM_vert_calc_normal`,
 `BM_loop_calc_face_normal`.
 
+Several geometry helpers read the **stored** normal rather than computing one,
+so their answer is only as current as the caller's last refresh
+([`BMESH.md`](BMESH.md) §11.3):
+
+- `BM_edge_calc_face_angle` and its signed and matrix variants: the angle
+  between the stored normals of an edge's two faces.
+- `BM_edge_calc_face_tangent`: the unit in-face direction perpendicular to an
+  edge, the cross product of the edge with the stored normal of the given
+  loop's face.
+- `BM_loop_calc_face_tangent`: the unit inward bisector at a corner. The stored
+  face normal decides its sign at a reflex corner, and at a straight corner the
+  tangent is the cross product of the corner direction with the stored normal.
+- `BM_loop_is_convex`: whether a corner turns with its face, by the sign of the
+  corner's cross product against the stored face normal.
+- `BM_vert_calc_shell_factor`: the corner-angle-weighted mean, over a vertex's
+  faces, of `1 / |cos|` of the angle between the vertex's stored normal and
+  the face's stored normal. A near-zero cosine counts as `1`, so zero normals
+  give a factor of `1`.
+- `BM_loop_calc_face_normal`: a corner's own normal, falling back to the stored
+  face normal at a degenerate corner.
+- `BM_face_triangulate`: triangulates a face in place. Its n-gon path projects
+  in the negated frame of the stored normal
+  ([`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) §3.1;
+  zero-normal behaviour in §7.5).
+- `BM_face_splits_check_legal`: drops candidate splits that would leave the
+  face, testing them in the frame of the stored normal.
+- The two face-sampling hooks `BM_loop_interp_from_face` and
+  `BM_vert_interp_from_face` (§11): they project the source face in the frame
+  of its stored normal.
+
+The frame of a zero stored normal is the zero-normal frame, which drops `z`
+([`BMESH.md`](BMESH.md) §10.1.1); the loop hook substitutes its own fallback
+frame (same section). `BM_face_calc_normal` computes from corner positions
+alone. `BM_vert_calc_normal` blends the incident faces' *stored* normals, so it
+is only as current as they are.
+
 **Stored-normal maintenance** (writes the cached per-element normals; the
 algorithms, weighting, cost model, and fallbacks are pinned in
 [`BMESH.md`](BMESH.md) §11.1–§11.2):
