@@ -416,6 +416,16 @@ the region with one named face, plus named edges with none (wire edges, or
 faced edges with no named face). A named face's edges are in it whether or
 not they are named, so walls do not depend on §3.1's closure rule.
 
+When the mesh has the skin modifier's per-vertex customdata layer,
+region extrude clears the root flag on every vert the duplicate step
+created, as soon as that step returns. The flag is a bit in that layer,
+so clearing it changes no topology, and a mesh without the layer is left
+alone. Originals keep their flag: repeated region extrudes along a skin
+chain leave the root on the vert where it started. With `use_keep_orig`
+clear, a root on an original that the delete pass removes (§3.2, §6) is
+lost, because its duplicate, the vert that replaces it, had the flag
+cleared.
+
 The delete pass and the kept-original flip run next, before any wall is
 built. Wall construction reads the original edges' radial cycles as those
 two steps left them (§4, §5).
@@ -1436,6 +1446,12 @@ two co-located faces, which the operator doesn't expose), no
 winding from — the original face *is* the context), and no ortho-edge
 dissolve.
 
+Discrete extrude never touches the skin root flag (§3.4). The face copy
+gives each new vert its source's skin-layer value along with its other
+attributes, so every copy of a root vert is a root too. A root vert
+shared by `k` input faces gets `k` copies, and the mesh ends with `k + 1`
+roots, since the original vert survives the face-only delete.
+
 ### 9.1 `use_normal_flip` is accepted but has no effect
 
 This is the load-bearing detail of the discrete variant, and the one
@@ -1511,7 +1527,9 @@ The phases:
    duplicate set is just verts and edges. The duplicate sub-operator
    still produces a boundary-map; here every input edge is in it (radial
    is at most 2, and since there are no input faces, the duplicate's
-   region radial count is 0).
+   region radial count is 0). If the mesh has the skin layer, clear the
+   root flag on every duplicate vert, as region extrude does (§3.4).
+   Originals keep theirs.
 3. **Build a wall per input edge.** For each boundary-map entry, build a
    four-vert quad spanning the original and duplicate edges. Winding
    uses the adjacent branch of §5's rule on every edge: `reverse_wall`
@@ -1561,9 +1579,12 @@ being `v1` of its sole edge), the operator swaps original and duplicate
 in the wire edge it builds so the new wire continues to wind outward
 from existing wires.
 
-A skin-customdata integration also runs here — duplicates of verts
-carrying a skin-modifier attribute have the "root" flag cleared on the
-duplicate, so a chain of extruded skin verts has exactly one root.
+If the mesh has the skin layer (§3.4), the operator clears the root flag
+on each input vert right after creating its duplicate. The duplicate
+copied the flag first, so a root moves from the original to the
+duplicate; the endpoint swap above reorders the wire edge only and does
+not change which vert holds it. Extruding the new tip again moves the
+root again, so a chain grown this way keeps one root, on its newest vert.
 
 ### 11.2 Solidify
 
