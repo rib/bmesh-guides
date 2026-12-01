@@ -85,10 +85,9 @@ relevant only to fill operators whose contract is genuinely "Delaunay
 triangulation of a constrained region," which this is not.
 
 Grid-fill is also nearly **directly isomorphism-comparable** against BMesh: the
-output topology (the quad lattice) is fully determined by the input, and the only
-implementation-sensitive parts are interior-vertex *positions* (an interpolation
-that two faithful implementations must agree on within tolerance) and the global
-winding of the lattice (§4.2 / §9).
+output topology (the quad lattice) and its winding (§4.2) are fully determined by
+the input. Only the interior-vertex *positions* need a tolerance, because two
+faithful implementations of the interpolation can round differently (§9).
 
 ### 1.2 What this BMOP does *not* do: the single-loop "prepare" pass
 
@@ -238,20 +237,12 @@ overlap").
 > *counter-wound* frame (`Fixture::antiparallel_wire_ring`, top loop wound
 > opposite to the bottom so the rails attach crossed): a faithful fill must
 > reverse one loop to span the frame with a clean, non-self-intersecting grid,
-> and both backends are pinned to the same clean grid (orientation-tolerant, the
-> positions distinguishing clean from twisted). As with the §4.2 winding-vote
-> rim case, a flip-vs-no-flip *determinate* contrast is **not** coverable on a
-> single fixture — but this is because the two branches are indistinguishable in
-> the output, **not** because the branch choice is arbitrary. Which endpoint each
-> loop's discovery walk labels "first" is *determined by, but not observable
-> through*, the discovery labeling of §3.4a (the loop owning the lowest-indexed
-> marked edge, walked from that seed edge's stored endpoint order). That labeling
-> fixes which pairing branch fires, but **both** branches produce the identical
-> clean grid by construction, so no observable output distinguishes them: the flip
-> is a locked function of discovery that never leaks discovery into the result. The
-> counter-wound test therefore pins the observable invariant (counter-wound input
-> still fills to the agreed clean grid); the branch that fired is pinned upstream by
-> §3.4a's rule, not left free.
+> and both backends are pinned to the same clean grid, winding included (the
+> positions distinguish clean from twisted). No fixture can contrast the two
+> pairing branches, because both build the same grid. The corners are pinned by
+> side A's labelling (§3.4a), and B's reversal in step 2 only makes B agree with
+> the rails, so it changes neither the lattice nor the §4.2 winding. Which branch
+> fires depends on B's discovery labelling, which the output never shows.
 
 ### 3.4 Span equalisation
 
@@ -348,12 +339,14 @@ vertices remain even though the mismatched axis's scaffold collapses.
 > per the deterministic collapse rule it merges into that segment's origin-ward
 > endpoint — which for the second segment is the side's **middle** vertex, not a
 > corner. No vertex is created or left over (vertex count is unchanged):
-> the lone scaffold vertex collapses back into the top-middle vertex. Concretely
-> the three faces are `quad(bl, tl, tm, b1)`, `triangle(b1, tm, b2)`,
-> `quad(b2, tm, tr, br)` where `b1, b2` are the bottom side's two interior
-> vertices and `tm` is the top side's middle vertex shared across the fan. A
-> faithful fill must reproduce this exact quad/triangle partition, not reject and
-> not emit a pure quad grid.
+> the lone scaffold vertex collapses back into the top-middle vertex. Write `bl`,
+> `b1`, `b2`, `br` for the bottom side from left to right and `tl`, `tm`, `tr` for
+> the top. In `Fixture::unequal_sided_wire_ring(4, 3)` the seed edge is stored
+> `[0, 1]`, so `a_first = br = grid[0][0]` and lattice `x` runs right to left. The
+> three faces, in the §7 base order, are `quad(b2, tm, tr, br)`,
+> `triangle(b1, tm, b2)` and `quad(bl, tl, tm, b1)`. A faithful fill must
+> reproduce this exact quad/triangle partition and winding, not reject and not
+> emit a pure quad grid.
 
 > **Worked check (mismatched rails, 2-vs-3, single-edge sides).** Equal single-edge
 > opposing sides with a left rail of 2 vertices opposing a right rail of 3 fills
@@ -371,18 +364,14 @@ vertices remain even though the mismatched axis's scaffold collapses.
 > four corners are `grid[0][0]` (origin), `grid[1][0]` (bottom-right),
 > `grid[1][1]` (right-rail middle), and the scaffold at `grid[0][1]`; once the
 > scaffold collapses into `grid[0][0]` that cell becomes the **triangle**
-> `( grid[0][0], grid[1][0], grid[1][1] )`. The upper cell `(x=0, y=1)` keeps all
-> four distinct corners (its lower-left corner is now `grid[0][0]` after the
-> collapse) and stays the **quad**
-> `( grid[0][0], grid[1][1], grid[1][2], grid[0][2] )`. The two faces share the
-> edge `grid[0][0]–grid[1][1]` — the origin corner joined to the right-rail
-> midpoint. Canonicalised (vertices relabelled by the comparison's own ordering),
-> this is exactly BMesh's observed pair of faces `[[0, 1, 4, 3], [0, 2, 3]]`:
-> the triangle and quad both carry the origin corner and the right-rail midpoint
-> (the two indices common to both faces), with the triangle on the bottom cell.
-> Had the collapse instead merged toward `grid[0][rows-1]` (the far corner), the
-> triangle would land on the *top* cell — a valid fan, but a different topology
-> that BMesh never produces and that the origin-ward rule rules out. The right
+> `( grid[1][0], grid[1][1], grid[0][0] )`, listed in the §7 base order. The upper
+> cell `(x=0, y=1)` keeps all four distinct corners (its lower-left corner is now
+> `grid[0][0]` after the collapse) and stays the **quad**
+> `( grid[1][1], grid[1][2], grid[0][2], grid[0][0] )`. The two faces share the
+> edge `grid[0][0]–grid[1][1]`, the origin corner joined to the right-rail
+> midpoint. Had the collapse instead merged toward `grid[0][rows-1]` (the far
+> corner), the triangle would land on the *top* cell — a valid fan, but a
+> different topology that BMesh never produces and that the origin-ward rule rules out. The right
 > rail's middle vertex (`grid[1][1]`) is a genuine perimeter vertex of the input
 > (it bounds the rail), so it is retained; no new vertex is created, and the
 > vertex count is unchanged.
@@ -680,25 +669,21 @@ show why it once *looked* arbitrary but is not:
   edge's stored endpoint order flips `a_first` to the opposite terminus and mirrors
   the entire grid — the decisive fact that makes (iii) the pinning quantity.
 
-There is exactly **one** upstream free quantity here — the discovery labeling — not
-four. The four things that once each looked independently arbitrary are all the
-*same* labeling seen from different angles: the fan-apex corner (this section), the
-§3.3 endpoint-flip branch, the §4.2 winding vote, and the §3.4 collapse-survivor
-direction. The last three are each *locked deterministic functions* of the discovery
-labeling and none leaks it into observable output (both §3.3 flip branches build the
-identical clean grid by construction; the §4.2 vote self-corrects to surface
-coherence on a rim and is all-zero on a free frame; the §3.4 survivor is keyed to
-`grid[0][0] = a_first`). So **fixing discovery fixes all of it**: pin `a_first` by
-the rule above and the apex corner, the flip branch, the winding, and the collapse
-survivor are all determined together.
+On a free frame the discovery labelling is the only input that orients the
+lattice. It fixes four results together: the fan-apex corner (this section), the
+§3.4 collapse survivor (keyed to `grid[0][0] = a_first`), the free-frame winding
+(the §4.2 base order runs counter-clockwise in lattice coordinates, so moving
+`grid[0][0]` to the other terminus of A reverses every face), and the §3.3
+pairing branch. The first three follow from `a_first` alone.
+The pairing branch also depends on how loop B was labelled, and it is the only one
+of the four that leaves no trace in the output (§3.3).
 
-On a **left–right symmetric** frame the two possible discovery labelings are mirror
-images, so an implementation that adopts the *other* labeling places the fan apex on
-the mirror-opposite corner. Both are internally valid grids, but they are **not** the
-same physical mesh: a position-keyed comparison (which a reflection *relabels*, and
-which orientation-tolerance does **not** collapse) reports them as distinct. The apex
-corner is therefore **determinately pinnable** — the rule above pins it — provided the
-two backends agree on the discovery labeling, which is the harness dependency below.
+On a **left–right symmetric** frame the two possible discovery labellings are mirror
+images. An implementation that adopts the other labelling places the fan apex on
+the mirror-opposite corner and builds every free-frame face reversed. Both are
+valid grids, but a position-keyed, winding-sensitive comparison reports them as
+different meshes. The rule above pins one of them, provided the two backends agree
+on the discovery labelling, which is the harness dependency below.
 
 **Harness dependency (for A/B comparison).** Landing the *same physical apex* on a
 given A/B fixture takes more than each backend obeying the rule: it needs the two
@@ -747,50 +732,77 @@ The four corners are written by more than one of these, which is consistent
 because §3.3 pinned them to the same vertices. After this pass the entire
 perimeter ring of the lattice is populated and only the interior remains empty.
 
-### 4.2 Winding: agreeing with existing boundary faces
+### 4.2 Winding: the base order and the boundary vote
 
-A free wire frame has no inherent "front," but when a side or rail already
-borders an existing face (the loops are the open rim of an existing surface), the
-new quads should wind the same way as those neighbours so the patched surface has
-coherent normals. Grid-fill settles this with a **majority vote**, the same
-coherence rule as the rest of the fill family
-([`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §4,
-[`EDGELOOP_FILL.md`](EDGELOOP_FILL.md) §5):
+Every quad is built in one of two corner orders (§7). The **base order** runs
+counter-clockwise in lattice coordinates, with `x` increasing to the right and `y`
+increasing upward as drawn in §2:
 
-- Walk each of the four boundary sides edge by edge. For each edge that is a
-  **boundary edge** (already borders exactly one face), compare the direction the
-  existing face traverses that edge against the direction the grid would traverse
-  it, weighted by which side it lies on (the two opposing sides and the two rails
-  contribute with opposite sign, because around a rectangle opposite sides run in
-  opposite senses).
-- Sum the votes. If the tally comes out negative, **flip** the build orientation
-  of every quad so the whole grid agrees with the surrounding surface.
+```
+   grid[x][y+1] <---- grid[x+1][y+1]        base order, one cell:
+        |                  ^                  grid[x+1][y]
+        v                  |                  grid[x+1][y+1]
+   grid[x][y]   ----> grid[x+1][y]            grid[x][y+1]
+                                              grid[x][y]
+```
 
-For a **free wire frame** (no side edge borders any face) every vote is zero, so
-the tally is zero and the winding falls to the lattice build order. This is *not
-geometrically determined* — no surrounding surface constrains it — but it is not
-arbitrary either: the lattice build order is itself a locked function of the §3.4a
-discovery labeling (the loop owning the lowest-indexed marked edge, walked from its
-seed edge's stored endpoint order), so the free-frame winding is **determined by,
-but not observable through**, that same discovery labeling. It is unobservable
-because the free-frame comparison is **orientation-tolerant** (a face and its
-reverse compare equal), which collapses exactly the axis the winding lives on. On a
-rim of an existing surface the vote is non-zero and *self-corrects* the winding to
-surface coherence, making it a determinate, geometrically-anchored quantity that
-can be pinned orientation-sensitively. As with edgeloop-fill's free loops (§8), the
-free-frame A/B comparison must therefore be orientation-tolerant while the
-rim-of-a-surface fill is pinned orientation-sensitively — one upstream quantity, the
-discovery labeling, underlies both, exactly as in §3.4a.
+Around the lattice perimeter, base-order quads therefore run along side A in its
+own order (`+x`), up `rail_right` in its own order (`+y`), along side B against its
+order (`−x`), and down `rail_left` against its order (`−y`). The **flipped order**
+is the same four corners reversed (§7).
 
-> **Scaffold status.** The determinate-winding branch is now exercised by a
-> winding-sensitive A/B test
-> (`grid_fill_rim_of_surface_fills_with_coherent_winding`) over a one-cell-thick
-> frame of coherently-wound quads around a clean `2×2`-cell hole: every input side
-> edge borders one frame face, so the vote tallies non-zero and the four created
-> quads are pinned to wind coherently with the frame (faces compared up to
-> rotation only). As with edgeloop-fill's rim-of-a-hole case, a flip-vs-no-flip
-> *determinate* contrast is not coverable on a single frame — the rim's raw walk
-> runs one fixed way, so only the reverse-and-rebuild arm is reachable.
+The operator chooses between them by a vote over the perimeter edges that
+already border a face:
+
+1. Walk each of the four members in its stored order: side A and side B from
+   `x = 0`, `rail_left` and `rail_right` from `y = 0`. The vote runs after §3.4
+   Phase 1, so a member expanded with scaffolds is walked with its scaffolds in
+   place, and each piece of a split edge votes on its own.
+2. For each consecutive vertex pair, look up the edge between them. Skip it unless
+   it is a **boundary edge**, one with exactly one face. Wire edges and edges with
+   two or more faces cast no vote.
+3. Compare the direction the edge's one existing face runs it with the direction
+   the base-order quad of the adjacent cell will run it. If the two run opposite
+   ways (the new quad would be coherent with the neighbour), add `+1`. If they run
+   the same way, add `−1`.
+4. Build every quad in the flipped order if and only if the tally is strictly
+   negative. A tally of zero, and any positive tally, keeps the base order.
+
+Step 3 restated against each member's stored order:
+
+| Member | Base quad runs it | Neighbour runs it along the member's order | Neighbour runs it against the member's order |
+|---|---|---|---|
+| side A (`y = 0`) | along | `−1` | `+1` |
+| side B (`y = rows−1`) | against | `+1` | `−1` |
+| `rail_left` (`x = 0`) | against | `+1` | `−1` |
+| `rail_right` (`x = cols−1`) | along | `−1` | `+1` |
+
+**Free wire frame.** No perimeter edge has a face, so the tally is zero and every
+quad is built in the base order. The resulting winding is a fixed function of the
+§3.4a discovery labelling. Lattice `+x` runs from `a_first` to `a_last` and `+y`
+runs from side A toward side B, so the choice of `a_first` alone decides which way
+the quads face. On the flat `2×2` frame with corners `a_first`, `a_last`, `b_last`,
+`b_first`, the one quad is `(a_last, b_last, b_first, a_first)`. An implementation
+that builds a free frame in the flipped order produces every face reversed and does
+not match BMesh.
+
+**Rim of an existing surface.** When the members are the open rim of a coherently
+wound surface, every voting edge agrees and the tally is non-zero. The chosen order
+winds the new quads coherently with the surface. A mixed rim follows the majority
+(step 4).
+
+The vote is the same coherence idea the rest of the fill family uses
+([`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §4, [`EDGELOOP_FILL.md`](EDGELOOP_FILL.md)
+§5).
+
+> **Test status.** Winding is compared exactly in every grid-fill A/B arm. The
+> free-frame arms over `Fixture::rect_wire_ring`, the span-equalisation fixtures and
+> `Fixture::antiparallel_wire_ring` pin the base order at a zero tally.
+> `grid_fill_rim_of_surface_fills_with_coherent_winding` fills a clean `2×2`-cell
+> hole in a one-cell-thick frame of coherently wound quads
+> (`Fixture::grid_4x4_center_hole_2x2`). All eight perimeter edges border a frame
+> face and each votes `+1`, so the tally is positive and the base order is kept.
+> No arm reaches the flipped order (a tally below zero).
 
 ---
 
@@ -1067,12 +1079,17 @@ lattice topology, the perimeter, the quad count, or the winding.
 ## 7. Building the quads, attributes, and `faces.out`
 
 With the full `cols × rows` lattice populated, the operator builds one quad per
-cell. For each cell `(x, y)` with `x in 0..cols-1`, `y in 0..rows-1`, it creates a
-quad over the four corner vertices `grid[x][y]`, `grid[x][y+1]`,
-`grid[x+1][y+1]`, `grid[x+1][y]`, taken in the order fixed by the §4.2 winding
-(the corner order is reversed when the vote flipped the grid). Existing perimeter
-edges are reused; interior lattice edges are created as needed, shared between the
-two quads that flank them.
+cell, visiting cells column by column (`x` outer, `y` inner) for `x in 0..cols-1`,
+`y in 0..rows-1`. The §4.2 vote picks one corner order for the whole grid:
+
+```
+base order    (tally >= 0):  grid[x+1][y], grid[x+1][y+1], grid[x][y+1], grid[x][y]
+flipped order (tally <  0):  grid[x][y],   grid[x][y+1],   grid[x+1][y+1], grid[x+1][y]
+```
+
+The flipped order is the base order reversed. Each face starts at the first corner
+listed. Existing perimeter edges are reused; interior lattice edges are created as
+needed, shared between the two quads that flank them.
 
 Each created quad is then:
 
@@ -1120,6 +1137,8 @@ refinement and does not affect topology.
 - **Minimal `2×2` grid.** Two single-edge sides plus two single-edge rails fill to
   exactly **one** quad, with no interior vertex created — the degenerate but valid
   base case.
+- **Free wire frame.** No perimeter edge has a face, the §4.2 tally is zero, and
+  every quad is built in the base order.
 - **Rim of an existing surface.** Some side/rail edge already borders a face, so
   the §4.2 winding vote fires and the grid is wound coherently with the
   surrounding surface, patching the gap with consistent normals.
@@ -1166,19 +1185,17 @@ triangle-fill's non-unique triangulation. Two axes need care:
   `x = 1.0` (above its own column) while a uniform/symmetric weighting drifts it to
   `x = 1.25`, so the off-diagonal weighting bug the centered saddle would miss is
   caught.
-- **Winding is comparable only for rim-of-a-surface frames.** On a free wire
-  frame the grid's winding follows build order (§4.2), so a free-frame A/B must be
-  **orientation-tolerant** (a face and its reverse compare equal). On a frame
-  whose sides already border an existing surface, the §4.2 vote makes the winding
-  determinate (coherent with the surface), and that case can — and should — be
-  pinned **winding-sensitively**.
+- **Winding is exactly comparable.** On a free wire frame the tally is zero and
+  every quad takes the base order, fixed by the §3.4a labelling. On the rim of a
+  surface the vote winds the grid with the surface (§4.2). Compare winding in
+  every arm, free frames included.
 
 Strong cases to cover (built on fixtures from
 `bmesh-compat-tests/src/fixtures.rs`, adding new ones as needed):
 
 - **Flat rectangular frame → quad grid** (the canonical case): fill a `cols × rows`
   wire ring; assert `(cols−1)(rows−1)` quads, `(cols−2)(rows−2)` new interior
-  verts, the perimeter preserved, orientation-tolerant isomorphism. Pin at a few
+  verts, the perimeter preserved, winding-sensitive isomorphism. Pin at a few
   shapes (`2×2` single quad, `3×3`, a non-square `4×3`) to guard addressing
   off-by-ones.
 - **`mat_nr` / `use_smooth`**: assert every created quad carries the requested
@@ -1192,7 +1209,7 @@ Strong cases to cover (built on fixtures from
   pinned, not just the centered partition-of-unity (§6 off-center worked check).
 - **Rim-of-a-surface frame (winding-sensitive)**: fill between two open rims of an
   existing surface and assert the grid's winding agrees with the neighbours
-  (§4.2), pinned orientation-sensitively.
+  (§4.2).
 - **Span equalisation (mismatched sides / rails)**: fill a frame whose two
   opposing sides (or two rails) differ in vertex count and assert the §3.4
   quad/triangle fan, the perimeter's vertex set unchanged (every scaffold vertex
@@ -1201,29 +1218,26 @@ Strong cases to cover (built on fixtures from
   **minimal** (single-edge opposite axis), so each lands the closed-form `min−1`
   quads + `|Δ|` triangles of §3.4; a non-minimal opposite axis would retain interior
   quads and exceed `min−1` (§8). Because the patch contains triangles, the
-  comparison is the ordinary topology+position canonical form (orientation-tolerant
-  for a free frame, §4.2). The **placement** of each triangle in the fan is itself
+  comparison is the ordinary topology+position canonical form, winding included
+  (§4.2). The **placement** of each triangle in the fan is itself
   a determinate invariant, not just the quad/triangle counts: the §3.4 collapse-corner
   rule fixes which cell degenerates (the origin-ward cell), so a vertically
   symmetric frame still has one correct answer. The rail mismatch is therefore
   pinned to the triangle landing on the **bottom (origin) cell** — `grid[0][0]`'s
-  cell — not the top; orientation tolerance collapses a face with its reverse but
-  does *not* equate a bottom-cell triangle with a top-cell one, so this placement
-  is observable. An implementation whose collapse target depends on enumeration
+  cell — not the top. A bottom-cell triangle and a top-cell triangle are different
+  meshes under the canonical form. An implementation whose collapse target depends on enumeration
   order rather than the lattice origin fails here intermittently.
 - **Rejection cases**: two parallel loops with no rails (not connected), a single
   loop / wrong loop count, a closed loop, overlapping rails — assert nothing is
   created (§3, §8).
 
-### Self-test scaffold status
+### Test status
 
-Runnable A/B self-test scaffolds live in
-`bmesh-compat-tests/tests/op_grid_fill.rs`. Each drives BMesh's `grid_fill`
-through the `bms_grid_fill` / `bms_grid_fill_out` FFI shims twice — once as the
-oracle, once as a stand-in for the future `LoopMesh::grid_fill` path inside a
-marked `STUB` block — and asserts the two canonical forms match
-(orientation-tolerant for the free-frame winding caveat). When the loopmesh side
-lands, only the stub block of each is replaced. The fixture is
+The A/B arms live in `bmesh-compat-tests/tests/op_grid_fill.rs`. Each drives
+BMesh's `grid_fill` through the `bms_grid_fill` / `bms_grid_fill_out` FFI shims as
+the oracle and `LoopMesh::grid_fill` as the candidate, and asserts the two
+canonical forms match with winding compared, free frames included (§4.2). The core
+fixture is
 `Fixture::rect_wire_ring(cols, rows, warp)` (a rectangular wire ring whose two
 horizontal sides are the input loops and whose vertical sides are the discovered
 rails; `warp` saddles the boundary to exercise `use_interp_simple`).
