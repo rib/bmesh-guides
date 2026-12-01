@@ -497,11 +497,11 @@ weights and no clamp. The rest is documented elsewhere:
   values come from it: `PERCENT` is the only mode that gives an edge different
   offsets on its two sides (§7.9.1).
 
-Two more parameters reach the junction's offsets. Their edge-mode treatment is
-outside this section:
+Two more parameters reach the junction's offsets:
 
 - **Per-edge bevel weights** multiply both sides of a beveled edge by the edge's
   weight (§8.7.3), so they scale an edge's offsets without splitting its sides.
-- **`clamp_overlap`** scales every offset by one factor chosen from a collision
-  test. §4.4 gives that test for vertex mode; the edge-mode collision geometry is
-  not distilled.
+  §8.7.7 covers each edge path.
+- **`clamp_overlap`** scales every offset by one factor before the junction is
+  placed, and the reconciliation of §7.6.4 starts from the scaled offsets
+  (§7.10).

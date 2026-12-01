@@ -338,9 +338,9 @@ section:
   [§8.7.7](08-07-bevel-weights.md#877-edge-bevel-path-by-path) covers every edge
   path, including the chords and the `loop_slide` slide under `PERCENT` and
   `ABSOLUTE`.
-- **`clamp_overlap` in edge mode** scales every offset by one factor after its
-  own collision test, which treats `PERCENT` and `ABSOLUTE` separately. Its
-  edge-mode collision geometry is not distilled; §4.4 covers vertex mode.
+- **`clamp_overlap` in edge mode** scales every offset by one factor. Its limit
+  is measured in the mode's own offsets under `OFFSET`, `WIDTH` and `DEPTH`;
+  `PERCENT` and `ABSOLUTE` replace it with a coarser test (§7.10.3, §7.10.4).
 
 The A/B arms named `bevel_edge_offset_type_*` in `op_bevel.rs` pin this
 section. Each mode runs at `segments = 1` and `2` on

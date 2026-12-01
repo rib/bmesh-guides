@@ -1,16 +1,12 @@
-# 8.4 The parameter-by-parameter coverage map (and the residual stub)
+# 8.4 The parameter-by-parameter coverage map
 
-One bullet per remaining parameter or sub-feature. Nearly all of them now say
-**"documented in §X"** and are a pointer, not a deferral; read the bullet for the
-section that carries it. One residual is left, named where it appears below:
-
-- **`clamp_overlap`'s edge-bevel collision geometry** — the vertex-bevel regime is
-  §4.4; the edge-bevel collision (a face-spanning collision that also treats
-  `PERCENT` and `ABSOLUTE` separately) is not distilled.
+One bullet per remaining parameter or sub-feature. Each says **"documented in
+§X"** and is a pointer, not a deferral; read the bullet for the section that
+carries it. No forward stub remains.
 
 The per-side `offset_l` / `offset_r` offsets are what `offset_type` gives each
 beveled edge (§7.9.1), scaled by the edge's bevel weight (§8.7.3) and by
-`clamp_overlap`'s single factor.
+`clamp_overlap`'s single factor (§7.10.2).
 
 The map itself follows.
 
@@ -75,10 +71,11 @@ The map itself follows.
   pinned in §8.5.5.5(f.5)'s [arc/patch seed-input resolution](08-05-05-05e-parity-and-profile-variants.md#arc-patch-seed-inputs));
   what is outstanding is its loopmesh implementation.
 - **`clamp_overlap`.** Reduce the effective offset so adjacent bevels (or the two
-  ends of one bevel) never collide. **Documented for the single-segment
-  vertex-bevel regime in §4.4** (the global collision-offset clamp and its
-  relationship to §4.1's per-edge overshoot guard); the edge-bevel collision
-  geometry remains the residual stub above.
+  ends of one bevel) never collide. Documented for vertex mode in §4.4 (the
+  two-ended edge collision and its relationship to §4.1's per-edge overshoot
+  guard) and for edge mode in §7.10 (the per-face visits, the coarser `PERCENT` /
+  `ABSOLUTE` test, and how the one factor composes with weights and the width
+  reconciliation).
 - **`loop_slide`.** Prefer sliding new verts along existing edge directions over
   enforcing even offsets at irregular junctions. **Documented to implementable
   depth in §8.8**: the silhouette-leg classification and single-leg firing

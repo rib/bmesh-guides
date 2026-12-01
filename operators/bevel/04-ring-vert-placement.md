@@ -415,6 +415,10 @@ is left to the per-edge degeneracy guard (§4.1) to keep from inverting an edge;
 when `clamp_overlap == true` the offset is first reduced so that even the
 degenerate case never arises, the whole bevel shrinking uniformly to fit.
 
+This section gives the vertex-mode collision test. Edge mode applies the same
+single factor, but finds its limit by a different test, per face rather than per
+edge (§7.10).
+
 ### 4.4.1 Relationship to the §4.1 overshoot guard
 
 §4.1 and `clamp_overlap` address overlapping failure modes but are **not** the

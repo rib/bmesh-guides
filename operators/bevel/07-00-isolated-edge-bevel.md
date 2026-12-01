@@ -288,13 +288,12 @@ place the strip verts by sliding along the legs instead (§7.9.3).
 ### 7.3.1 The §4.1 / §4.4 guards still apply, per side
 
 A strip vert must not be slid so far that it overshoots the far side of its face
-or crosses the strip vert coming the other way; the per-side overshoot guard is
-the edge analogue of §4.1, and the two-ended collision clamp `clamp_overlap` is
-the edge analogue of §4.4 (here the collision is between the two strip verts of
-the *same* face converging from opposite endpoints of a short edge, plus — once
-junctions are in scope — between strips of adjacent beveled edges). The
-foundational isolated-edge case assumes `offset` is small enough that the strip
-fits within both incident faces; the full edge-bevel collision geometry is §7.6.
+or crosses the strip vert coming the other way. The per-side overshoot guard is
+the edge analogue of §4.1. `clamp_overlap` is the edge analogue of §4.4, but its
+test is different: it visits each face at each endpoint and limits the offset
+where a strip vert would slide off an unbeveled leg or where offset lines in one
+face would meet (§7.10). The foundational isolated-edge case assumes `offset` is
+small enough that the strip fits within both incident faces.
 
 **"Analogue of" is not "the same guard", and the difference is positional.** A
 strip vert is placed by a *meet*, not by a slide, so it does not go through

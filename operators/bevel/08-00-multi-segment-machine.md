@@ -1,13 +1,12 @@
-# 8. The multi-segment machine (and the remaining forward stub)
+# 8. The multi-segment machine
 
-This chapter began as a bare list of parts this guide did **not** specify, and
-carried a heading that said so. Nearly all of that list is now distilled here to
-implementable depth, and each bullet in §8.4 says which section does it. One
-residual still says "forward stub": `clamp_overlap`'s edge-bevel collision
-geometry, which §8.4 names up front. `offset_type` in edge mode and the per-side
-`offset_l` / `offset_r` values it produces are §7.9. The list is kept in its
-original shape so an implementor reading the foundational case can still see the
-boundary of what is pinned — it is now a map, not a backlog.
+This chapter began as a bare list of parts this guide did **not** specify. That
+list is now distilled to implementable depth, here or in §7, and each bullet in
+§8.4 says which section does it. `offset_type` in edge mode and the per-side
+`offset_l` / `offset_r` values it produces are §7.9, and `clamp_overlap` in edge
+mode is §7.10. The list is kept in its original shape so an implementor reading
+the foundational case can still see the boundary of what is pinned. It is a map,
+not a backlog.
 
 ## 8.1 The multi-segment vmesh-patch machine — sub-stage map
 
@@ -84,8 +83,8 @@ These seven named sub-stages ([P], [S], [V-ADJ]/[V-CUT], [M], [L], [W], [F])
 are exactly the facets of the patch machine. The §8 coverage list below is a
 *superset*: it also carries bullets that are **independent of the patch machine**
 — `offset_type` ≠ `OFFSET` (a per-edge slide-distance re-measure, §4.3 for
-vertex mode and §7.9 for edge mode),
-`clamp_overlap` (a global offset-shrink guard), and `harden_normals` /
+vertex mode and §7.9 for edge mode), `clamp_overlap` (a global offset-shrink
+guard, §4.4 for vertex mode and §7.10 for edge mode), and `harden_normals` /
 `face_strength_mode` (purely shading, computed after the topology is fixed — the
 post-pass distilled in §8.10). Those three close on their own and are not blocked
 on the patch machine. (`material` used to sit in this list as a fourth; it no

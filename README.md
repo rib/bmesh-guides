@@ -1140,9 +1140,10 @@ its Euler-operator core:
     which fill a mitered ring reaches), the `harden_normals` /
     `face_strength_mode` shading post-pass (§8.10), and vertex-mode multi-segment
     routing (§8.11). `offset_type` in edge mode, with the per-side
-    `offset_l` / `offset_r` values it produces, is §7.9. §8.4 is the
-    parameter-by-parameter coverage map, and the **one residual stub** it still
-    names is `clamp_overlap`'s edge-bevel collision geometry. The matching
+    `offset_l` / `offset_r` values it produces, is §7.9, and `clamp_overlap` in
+    edge mode (the per-face collision visits and the single limit factor) is
+    §7.10. §8.4 is the parameter-by-parameter coverage map; no forward stub
+    remains. The matching
     parity rows in
     `bmesh-parity/operators/bevel.md` correspondingly run from ✅ through 🚧 and
     📝 — treat any ⏸ description of §8 as stale. Records the count deltas + A/B

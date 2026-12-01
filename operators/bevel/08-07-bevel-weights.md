@@ -180,13 +180,15 @@ edge paths read the weight again directly or not at all (§8.7.7).
   a junction (§8.7.7.5). The §4.1 overshoot guard and §4.4 collision clamp apply
   to the *scaled* offset, so a weighted-down element can never overshoot something
   an unweighted one would have.
-- **Interaction with `clamp_overlap` (§4.4).** The weight scales the per-element
-  offset *before* the §4.4 collision clamp computes its reduction factor. So
-  `clamp_overlap`'s `edge_collision_offset` (§4.4.2) sees the *weighted* slide
-  rates — a corner weighted down to half offset collides later (or not at all),
-  and the global clamp factor is computed against the weighted slides. The weight
-  is the inner scale, the clamp the outer; both are pre-surgery offset
-  adjustments and compose by ordinary multiplication.
+- **Interaction with `clamp_overlap`.** In edge mode the weight scales each
+  beveled edge's offsets before the collision clamp computes its reduction
+  factor, and the visits read the weighted offsets (§7.10.1): an edge weighted
+  down to half offset collides later, or not at all. The weight is the inner
+  scale and the clamp the outer; both adjust the offsets before any surgery and
+  compose by multiplication. Under `PERCENT` and `ABSOLUTE` the edge-mode test
+  does not see the weights (§7.10.3). In vertex mode the clamp reads §4.4.2's
+  slide rates, and under `WIDTH` and `DEPTH` the vertex weight does not reach
+  them, contrary to §8.7.3 (`parity#bevel-vertex-weight-width-depth`).
 
 ## 8.7.5 Segment-count independence — [W] does not need the vmesh machine
 
@@ -452,8 +454,10 @@ two places, both of which read the raw `offset`:
 - The outer miter's fallback step, where its line is parallel to the plane it is
   intersected with.
 
-`clamp_overlap` in edge mode also reads the raw `offset`; its edge-mode collision
-is not distilled (§8.4).
+`clamp_overlap` keeps linearity under `OFFSET`, `WIDTH` and `DEPTH`: its limit is
+measured in the weighted offsets and its factor scales them (§7.10.4). Under
+`PERCENT` and `ABSOLUTE` it breaks it, since that test compares the raw `offset`
+with a fixed limit (§7.10.3).
 
 ### 8.7.7.8 A/B pins
 
