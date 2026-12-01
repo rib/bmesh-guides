@@ -190,6 +190,8 @@ durable per-element state. Persistent flags:
 
 - **selected** — the element is in the user's (or an algorithm's) selection;
 - **hidden** — excluded from display and most editing;
+- **seam** — on edges, marks a UV-unwrap seam. Kernel code ignores it; only
+  operators that delimit on seams or carry them onto new edges read it;
 - **smooth** — shading hint (on faces/edges); see the note below — this one is
   arguably redundant in a modern design;
 - **three general-purpose tags** — a small *fixed* set of exactly three generic

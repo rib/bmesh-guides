@@ -921,12 +921,32 @@ use them as conceptual anchors:
 
 | Anchor | Domain(s) | Meaning |
 |---|---|---|
-| `BM_ELEM_SELECT` | vert, edge, face | Selected. Domain-consistent (below), and the one flag **not** carried by a create-from-example copy ([`BMESH.md`](BMESH.md) §13). |
+| `BM_ELEM_SELECT` | vert, edge, face | Selected. Domain-consistent (below). One of the selection bits a create-from-example copy does not carry (below). |
 | `BM_ELEM_HIDDEN` | vert, edge, face | Hidden from the editor. |
 | `BM_ELEM_SEAM` | edge | The edge is a UV-unwrap **seam**. Purely a marker: nothing in the kernel reads it except operators that explicitly delimit or propagate on it. |
 | `BM_ELEM_SMOOTH` | edge, face | **Positive-presence for smooth.** An edge is "**sharp**" precisely when this flag is *cleared*; there is no separate sharp bit. On a face it selects smooth vs. flat shading. |
+| `BM_ELEM_SELECT_UV` | face, loop | UV-editor selection. On a loop it marks the corner's UV vertex as selected; on a face, the face as selected in the UV editor. |
+| `BM_ELEM_SELECT_UV_EDGE` | loop | UV-editor selection of the UV edge that starts at this corner. It shares its bit with `BM_ELEM_SEAM`, which loops do not use. |
 | `BM_ELEM_TAG` | vert, edge, face | A general-purpose, operator-local **work marker**. Not persistent across operations, and freely reused — which is exactly why an operator that keys a terminal sweep or an output harvest on it must control the tag state of everything it mints ([`BMESH.md`](BMESH.md) §13). |
 | `BM_ELEM_INTERNAL_TAG` | all | Reserved for kernel-internal bookkeeping; an operator should not rely on its value across a call. |
+
+An element created without an example starts with no header flag set, except
+that a new edge has `BM_ELEM_SMOOTH` set. A new edge is therefore smooth (not
+sharp) and not a seam, and a new face is flat.
+
+The **selection bits** of each domain are the flags a create-from-example
+copy ([`BMESH.md`](BMESH.md) §13) leaves on the destination instead of taking
+from the source:
+
+| Domain | Selection bits |
+|---|---|
+| vert, edge | `BM_ELEM_SELECT` |
+| face | `BM_ELEM_SELECT`, `BM_ELEM_SELECT_UV` |
+| loop | `BM_ELEM_SELECT`, `BM_ELEM_SELECT_UV`, `BM_ELEM_SELECT_UV_EDGE` |
+
+Every other header flag, hidden and the tags included, comes from the source.
+A freshly created destination has its selection bits clear, so the copy comes
+out unselected.
 
 Selection is more than the `Select` bit: it is a domain-consistent model with an
 ordered history identifying the *active* element.

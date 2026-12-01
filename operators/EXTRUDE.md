@@ -402,6 +402,15 @@ every element named in `geom` with its own input bit, then:
 - Records each named vert with no named face and no named edge incident in
   the *isolated-vert map*. §3.5 links these.
 
+Each copy, loops of a duplicate face included, takes every header flag of
+its source except the selection bits of its domain
+([`BMESH_API.md`](../BMESH_API.md) §9), and comes out unselected.
+A duplicate edge has its source's seam and smooth bits, so a sharp edge
+duplicates as sharp. A duplicate face has its source's smooth bit. Hidden
+carries over on verts, edges and faces alike. The duplicate cap in §4 is
+this copy, so the cap's flags are the input face's, with or without
+`use_keep_orig`.
+
 The boundary map is keyed on exactly the edges that get walls: edges of
 the region with one named face, plus named edges with none (wire edges, or
 faced edges with no named face). A named face's edges are in it whether or
@@ -592,35 +601,92 @@ adjacent loops keep the duplicated face's values. That split is the
 intended outcome for a tool that separates two regions that used to be
 one.
 
-The face-level customdata (per-face material, smoothness flags, the
-seam/sharp hflags on the wall face itself) is copied from the same source
-face onto the wall, so the wall reads as an extension of its source. The
-hflag merge rule for the new *vertical* edges is described in §4.4.
+The same source face also gives the wall its face-level data: the face
+attribute block, the material slot, the stored normal (§4.7) and the
+header flags. The wall takes every header flag of the source face except
+the face selection bits ([`BMESH_API.md`](../BMESH_API.md) §9), then
+clears hidden. A smooth source therefore
+gives a smooth wall, and a hidden source still gives a visible wall. A wall
+with no source face keeps the flags of a new face: all clear, so it is flat
+and visible. Edge-only extrude (§10) builds its walls with the same copy,
+so the rule there is identical. Discrete extrude (§9) differs; its walls
+copy the original face itself and keep hidden.
+
+The wall's own edges are not touched by this copy. Its bottom edge is
+`e_old` and its top edge is `e_dup` (flags from §3.4). §4.4 gives the flags
+of its two vertical edges.
 
 ### 4.4 Vertical edge hflag inference
 
-The two vertical edges of a wall (between `v1_old`-`v1_dup` and
-`v2_old`-`v2_dup`) are not duplicates of anything; they're fresh edges
-that the wall needs as its left and right sides. Their persistent hflags
-(seam, sharp, smooth — see [`BMESH.md`](../BMESH.md) §6 on hflags) are
-inferred from the surround:
+Region extrude sets the seam and smooth bits of each vertical edge it
+creates, from `v_old` up to `v_dup`, from the duplicates of the original
+edges at `v_old` that carry two or more input faces. No other flag is
+inferred: the edge starts unselected and visible.
 
-- For each of the two endpoint verts, walk the disk cycle through the
-  *originally-existing* manifold-interior edges (radial ≥ 2, not a
-  mesh-boundary), and look at their hflags.
-- The new vertical edge gets *enabled* hflags only if at least one
-  surround edge had them enabled (so seam-flag propagation is permissive).
-- The new vertical edge gets *disabled* hflags only if *all* surround
-  edges had them disabled (so smooth-flag preservation is conservative).
+When wall construction has to create the vertical edge from `v_old` to
+`v_dup` (§4.5 reuses an existing one without reading anything), it first
+reads the disk cycle of `v_dup`, the top of the column, and keeps every
+edge there with two or more faces. Those are exactly the duplicates of the
+original edges at `v_old` that carry two or more input faces. The set
+covers more than the edges §3.2 calls interior. It also holds the §3.3
+edge with two or more input faces and a surround face: that edge is never
+marked `DEL` and gets no wall, but its duplicate carries the duplicated
+input faces and is kept.
 
-This is a small heuristic but it matters: a chain of extrudes along a
-seam should propagate the seam flag down the new vertical edges; a chain
-along a smooth surface should keep the verticals smooth. An A/B test
-should pin this hflag inference against BMesh.
+The disk of `v_dup` holds only duplicates and, once a wall at this column
+exists, its vertical edge. The §3.5 isolated-vert wires are built after
+all walls. A duplicate of a boundary-map edge, a named wire included, has
+at most its cap face when the vertical edge is made, so it drops out: a
+wall built earlier on that edge would already have made the vertical edge
+at `v_dup`, and §4.5 would have reused it.
 
-If both endpoints have no surround interior edges to read (e.g. an
-extrude of an isolated face), the new vertical edges take default hflag
-values.
+The duplicates carry their originals' flags (§3.4), so the read sees the
+input's flags as they were when the operator started, even where the
+delete pass has removed the originals. The combine rule, over the kept
+edges:
+
+- **Seam** is set when any kept edge is a seam.
+- **Smooth** is cleared (the edge is sharp) when any kept edge is sharp.
+  The vertical edge stays smooth only if every kept edge is smooth.
+
+With no kept edge, the vertical edge keeps the flags every new edge starts
+with: smooth set (not sharp) and seam clear
+([`BMESH_API.md`](../BMESH_API.md) §9).
+
+```rust
+/// None means "leave the creation defaults".
+fn vertical_edge_seam_sharp(mesh: &Mesh, v_dup: Vert) -> Option<(bool, bool)> {
+    let multi_face: Vec<Edge> = mesh
+        .disk_edges(v_dup)
+        .filter(|&e| mesh.radial_len(e) >= 2)
+        .collect();
+    if multi_face.is_empty() {
+        return None;
+    }
+    let seam = multi_face.iter().any(|&e| mesh.is_seam(e));
+    let sharp = multi_face.iter().any(|&e| !mesh.is_smooth(e));
+    Some((seam, sharp))
+}
+```
+
+Each vertical edge reads its own column, so the two verticals of one wall
+can differ. Worked cases:
+
+- **A single input face** has no edge with two input faces, so every
+  vertical edge gets the defaults, whatever seams or sharp edges the
+  surround has.
+- **Both faces of `two_quads_shared_edge`** with the shared edge `v1–v2`
+  marked seam and sharp: the verticals at `v1` and `v2` are seam and sharp,
+  and the four corner verticals are not. Extruding face 0 alone with the
+  same marks gives no seam and no sharp vertical, although the marked edge
+  touches `v1` and `v2`.
+- **All three faces of `open_disk_fan(3)`** (apex `0`; spokes `0–2` and
+  `0–3` each carry two input faces) with only `0–2` marked seam: the verticals at `0` and `2`
+  are seams, and those at `1`, `3` and `4` are not.
+
+Only region extrude infers these bits. Edge-only extrude (§10), discrete
+extrude (§9), per-vertex extrude (§11.1) and the isolated-vert wire
+(§3.5) create their new edges with the defaults.
 
 ### 4.5 Vertical edge sharing
 
@@ -1353,7 +1419,12 @@ collapse to:
    (§9.1). Loop customdata on the wall is copied four-way from the
    original loop and its successor (per the same near/far pattern as §4.3
    but with the original face's loops as the source rather than a
-   surround face's).
+   surround face's). The wall is created with the original face as its
+   example, so it takes that face's attributes and every header flag
+   except the face selection bits ([`BMESH_API.md`](../BMESH_API.md) §9),
+   hidden included. Its vertical edges get the creation
+   defaults (§4.4). The copied face, edges and verts take their sources'
+   flags as in §3.4.
 4. **Kill the original face.** Run the delete sub-operator restricted to
    `DEL_ONLYFACES` so the edges and verts of the original face survive
    — they are needed as the bottom of the walls.
@@ -1474,8 +1545,11 @@ delete.
 The *per-vertex extrude* variant takes selected verts and no other
 input. For each input vert:
 
-1. Create a duplicate vert at the same position with attribs copied.
-2. Connect the original to the duplicate with a fresh wire edge.
+1. Create a duplicate vert at the same position, with the original as
+   its example. It takes the original's attributes and every header flag
+   except selection, hidden included ([`BMESH_API.md`](../BMESH_API.md) §9).
+2. Connect the original to the duplicate with a fresh wire edge. The edge
+   gets the creation defaults (§4.4).
 
 The result is a set of "antennae" sticking out from the original verts;
 the caller typically translates the duplicates outward to grow a wire
