@@ -437,34 +437,177 @@ boundary edge that had zero faces — a free wire loop — gains its first face)
 
 ## 3. Deriving the fill normal
 
-The fill is a 2D operation, so the operator needs a plane to project onto. The
-`normal` parameter, when non-zero, supplies it directly. When it is zero (the
-common case), the operator derives one from the input geometry.
+The fill is a 2D operation, so the operator needs a plane to project onto. A
+non-zero `normal` parameter supplies it directly. When `normal` is zero, the
+operator derives one from the input edges by summing per-corner cross products
+(§3.1, §3.2). Whichever way it was obtained, the normal also fixes which side the
+fill faces before any winding vote (§3.3). The input loop need not be planar or
+convex.
 
-The derivation does **not** assume the input loop is planar or convex; it builds
-a robust average normal from the local turn at each vertex:
+### 3.1 Corner normals
 
-1. For each vertex touched by exactly two input edges, form the two edge
-   directions out of that vertex and take their cross product. This is a local
-   "corner normal" — its magnitude grows with how square the corner is and
-   shrinks toward zero for a straight (collinear) corner.
-2. To make the choice of cross-product *sign* deterministic regardless of input
-   edge order, the corner normal is sign-normalised by a fixed rule based on the
-   two edge lengths (a tie-broken, order-independent convention) so that the
-   same corner always yields the same-signed normal.
-3. Sort the corner normals by magnitude (squarest corners first) and accumulate
-   them into a running fill normal, flipping any corner normal that opposes the
-   running sum before adding it. Seeding from the squarest corner and aligning
-   the rest makes the accumulation robust to a few near-degenerate corners.
-4. If **no** vertex has exactly two input edges (a fully degenerate net), fall
-   back to the average of the input vertices' own stored normals.
-5. As a final guard, if the derived normal still normalises to zero (genuinely
-   degenerate / collinear input), fall back to the +Z axis so the projection is
-   at least well-defined.
+**Visit order.** Vertices are visited in the order they first appear while walking
+the input `edges` buffer from its start, each edge contributing its first stored
+endpoint and then its second. A vertex seen again later keeps its first position.
+Both the corner list below and the fallback sum in §3.2 use this order.
 
-The derived normal only sets the *projection plane and a default orientation*;
-the actual winding of the output faces is then optionally corrected to agree
-with any existing boundary faces (§4).
+**Which vertices are corners.** A vertex is a corner when exactly two edges of
+the input set meet at it. Edges at the vertex that are not in the input set are
+ignored. A vertex with three or more input edges is not a corner. The count is
+taken over the whole input set before the loose-edge trim of §1.2.2, so the inner
+vertices of a dangling chain are corners and contribute to the normal even
+though the sweep later drops their edges.
+
+**The corner normal.** At corner `v`, call `near` the far end of the shorter of
+its two input edges and `far` the far end of the longer one. The corner normal is
+
+```text
+corner_normal = (near - v) × (far - v)
+```
+
+which is the normal of the triangle `v → near → far`. Lengths are compared as
+squared lengths in single precision. When the two squared lengths are exactly
+equal, the edges are taken in the order a walk of `v`'s disk cycle from its
+anchor reaches them
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5, "The disk's
+anchor edge"), not in input-buffer order. With `first` and `second` the far ends
+of the edge reached first and second,
+
+```text
+corner_normal = (first - v) × (second - v)      // only when the lengths tie
+```
+
+On a vertex whose edges were created in order and never removed, disk order is
+the order the two edges were attached to `v`. The corner's **magnitude** is the
+squared length of `corner_normal`, summed `x² + y² + z²` in that order.
+
+Negating both difference vectors leaves a cross product unchanged, bit for bit,
+so it does not matter whether the directions are taken into `v` or out of it.
+Swapping the two operands negates it, and the sign reaches the output face
+winding (§3.3).
+
+### 3.2 Accumulating the normal
+
+1. **Sort** the corners by magnitude, largest first. Corners of equal magnitude
+   keep visit order. BMesh sorts with the C library's `qsort`, which does not
+   promise stability, but the GNU C library's implementation used by the
+   reference build is a merge sort and keeps equal keys in order. A parity
+   implementation uses a stable sort. The first corner after sorting is the
+   **seed**: the corner of largest magnitude, and among equal magnitudes the
+   first visited.
+2. **Accumulate.** Set the running sum to the seed's corner normal. Then walk the
+   sorted corners from the first, the seed included, so the seed is counted
+   twice. Negate any corner normal whose dot product with the running sum is
+   negative, and add it to the sum. A dot product of exactly zero keeps the
+   corner's sign. Zero-magnitude corners (straight corners) add nothing.
+3. **No corners at all.** When no visited vertex is a corner, the sum is
+   instead the sum of the stored normals of every visited vertex. This fallback
+   applies only when the corner list is empty. If corners exist but every one
+   has zero magnitude (a closed collinear loop), the stored vertex normals are
+   not consulted and the sum stays zero.
+4. **Normalise, with a zero guard.** If the squared length of the vector is
+   greater than `1e-35`, divide it by its length. Otherwise, including when any
+   component is NaN (the comparison then fails), the fill normal is +Z. The
+   guard runs on the supplied path as well. A `normal` parameter counts as
+   supplied unless all three components are exactly zero, so a tiny or NaN
+   supplied normal becomes +Z and the vote of §4 stays skipped.
+
+```rust
+const MIN_NORMAL_LENGTH_SQUARED: f32 = 1.0e-35;
+
+/// Returns the fill normal and whether the §4 vote may run.
+fn fill_normal(mesh: &Mesh, input_edges: &[EdgeRef], supplied: Vec3) -> (Vec3, bool) {
+    let derived = supplied == Vec3::ZERO; // exact test on all three components
+    let raw = if derived { corner_normal_sum(mesh, input_edges) } else { supplied };
+    let length_squared = raw.length_squared();
+    // `>` is false for NaN, so a NaN vector also falls back to +Z
+    let normal = if length_squared > MIN_NORMAL_LENGTH_SQUARED {
+        raw / length_squared.sqrt()
+    } else {
+        Vec3::Z
+    };
+    (normal, derived)
+}
+
+fn corner_normal_sum(mesh: &Mesh, input_edges: &[EdgeRef]) -> Vec3 {
+    let visit_order = vertices_in_first_appearance_order(mesh, input_edges);
+    let mut corners: Vec<(f32, Vec3)> = Vec::new();
+    for &v in &visit_order {
+        // the two input edges at v, in disk-walk order from v's anchor
+        let Some([edge_a, edge_b]) = exactly_two_input_edges(mesh, v, input_edges) else {
+            continue;
+        };
+        let to_a = mesh.position(mesh.other_vert(edge_a, v)) - mesh.position(v);
+        let to_b = mesh.position(mesh.other_vert(edge_b, v)) - mesh.position(v);
+        // shorter direction first; on an exact tie, disk order
+        let corner_normal = if to_a.length_squared() > to_b.length_squared() {
+            to_b.cross(to_a)
+        } else {
+            to_a.cross(to_b)
+        };
+        corners.push((corner_normal.length_squared(), corner_normal));
+    }
+
+    if corners.is_empty() {
+        return visit_order.iter().map(|&v| mesh.stored_normal(v)).sum();
+    }
+
+    corners.sort_by(|a, b| b.0.total_cmp(&a.0)); // stable, largest first
+    let mut sum = corners[0].1; // the seed, counted again in the loop
+    for &(_, corner_normal) in &corners {
+        sum += if sum.dot(corner_normal) < 0.0 { -corner_normal } else { corner_normal };
+    }
+    sum
+}
+```
+
+The normal is derived once per call, from every input edge, before regions are
+found. Two disjoint loops filled in one call share one projection plane and one
+default facing.
+
+### 3.3 Which side the fill faces
+
+Every triangle the sweep emits faces along the fill normal `n`: seen from the tip
+of `n`, its corners run counter-clockwise. This holds whether `n` was supplied or
+derived, for every region in the call, including a region that is a single
+3-vertex loop (§4.1). A supplied normal is final. A derived normal is the
+default, and the winding vote of §4 may flip the whole fill.
+
+The facing comes from the sweep's 2D frame. The projection uses a rotation whose
+third axis is `-n`, so the 2D axes satisfy `x × y = -n`. At each apex the sweep
+emits its candidate triangle (§1.2.4) as `(lower-left end, apex, lower-right
+end)`, which is clockwise in that frame. Clockwise about `-n` is
+counter-clockwise about `n`. An implementation that projects differently must
+still produce triangles facing `+n`.
+
+For a planar loop every corner normal is parallel to the plane normal, so the
+alignment step only fixes signs and the derived normal points the same way as
+the seed's corner normal. A free planar fill therefore faces the corner normal
+(§3.1) of the seed (§3.2 step 1).
+
+```text
+   unit square, edges created and passed in the order
+   e0 = 0-1, e1 = 1-2, e2 = 2-3, e3 = 3-0
+
+     3 ─────── 2      all four corners tie on magnitude; the seed is vertex 0,
+     │         │      the first endpoint of e0. Its edges tie on length, so
+     │         │      disk order decides: e0 then e3, giving
+     │         │      (1 - 0) × (3 - 0) = +Z.
+     0 ─────── 1      Every fill triangle faces +Z, so the outline, and the
+                      n-gon left by use_dissolve, wind 0 → 1 → 2 → 3.
+
+   2 × 1 rectangle, same vertex and edge order
+
+     3 ───────────────── 2    the corners still tie on magnitude, so the seed
+     │                   │    is again vertex 0. Its edge e3 (length 1) is
+     │                   │    shorter than e0 (length 2): near = 3, far = 1,
+     0 ───────────────── 1    (3 - 0) × (1 - 0) = -Z.
+                              Every fill triangle faces -Z, so the outline
+                              winds 0 → 3 → 2 → 1.
+```
+
+The two shapes have the same vertex order and the same edge order, yet fill with
+opposite windings, because the seed corner's edge lengths decide the sign.
 
 ---
 
@@ -481,15 +624,26 @@ a **boundary edge** (an edge with exactly one face already — `BM_edge_is_bound
 winding vote is taken. This vote runs **only** when the normal was *derived*
 (a supplied non-zero `normal` is taken as authoritative and skips the vote).
 
-The vote works per fill triangle: for each of the triangle's edges that is a
-*boundary input edge*, compare the direction the existing face traverses that
-edge against the direction this fill triangle would traverse it. Agreement votes
-one way, disagreement the other. After all triangles vote, if the net tally
-favours the opposite orientation, **every** fill triangle is flipped (its second
-and third corners swapped) so the whole fill agrees with the existing surface.
-The flip is all-or-nothing across the fill — the sweep already produces a
-*consistently* wound set of triangles, so only the global orientation is in
-question, never an individual triangle.
+The vote runs after the sweep, over every triangle it produced in the call, and
+before any face is built. For each triangle side, taken in the triangle's
+winding as the directed pair `a → b`, look up an existing edge between `a` and
+`b`. The side votes only if that edge exists, is in the input set, and is a
+boundary edge. A boundary edge outside the input set does not vote, even when a
+fill diagonal lands on it. The vote is:
+
+- `+1` when the edge's one existing face runs it `b → a`, opposite to the
+  triangle. The two faces would have coherent normals.
+- `-1` when the existing face runs it `a → b`, the same way as the triangle.
+
+If the total is negative, every fill triangle is flipped by swapping its second
+and third corners. A total of zero or more keeps the sweep's winding, which faces
+the derived normal (§3.3).
+
+There is one tally and one decision per call, not per region. Triangles of every
+region add to the same total, and the flip, when taken, applies to every region.
+A region with no boundary input edge contributes nothing to the total but still
+follows the decision: a free loop filled in the same call as the rim of a hole is
+flipped whenever the rim is.
 
 ```
    Two faces that share one manifold edge have coherent normals exactly when
@@ -513,6 +667,15 @@ A fill triangle whose edge along the shared boundary runs *opposite* to the
 neighbour's traversal is coherent and is kept; one that runs the *same*
 direction as the neighbour is incoherent, and the whole fill is flipped to
 restore coherence.
+
+### 4.1 A 3-vertex loop
+
+A closed loop of three edges is filled like any other region: its normal comes
+from §3, the sweep emits one triangle facing it (§3.3), and the vote of §4
+applies. Its three corners have the same magnitude in exact arithmetic, the
+square of twice the triangle's area, but the single-precision values can differ
+in their last bits. The seed rule (§3.2 step 1) compares the computed values,
+so the seed is not always the first visited corner.
 
 ---
 
@@ -631,7 +794,9 @@ cannot dig past the fill region into the surrounding mesh.
 - **Multiple disjoint loops.** Each closed loop is a separate connected
   component (§1.2.1) and is filled independently in the one call; the output is
   the union of all fills. This is why the input is an edge *set*, not a single
-  ordered loop. (Disjoint loops whose 2D bounding boxes happen to overlap are
+  ordered loop. The loops are triangulated separately but share one derived
+  normal (§3.2) and one winding decision (§4), so every loop faces the same side
+  of that normal. (Disjoint loops whose 2D bounding boxes happen to overlap are
   coalesced into one sweep per §1.2.3, but still produce a valid triangulation
   of the combined vertex set.)
 - **A loop enclosing a hole (annulus).** When one input loop sits inside
@@ -653,7 +818,7 @@ cannot dig past the fill region into the surrounding mesh.
   hatch.
 - **Collinear / degenerate input.** Collinearity by itself does *not* make the
   fill a no-op. A **closed** loop whose vertices are collinear still bounds a
-  region topologically: the normal cannot be derived, so the +Z fallback (§3)
+  region topologically: the normal cannot be derived, so the +Z fallback (§3.2)
   takes over and projects the loop onto a line, but the sweep still emits the
   usual n−2 triangles for an n-vertex loop. Those triangles are *zero-area
   slivers* — degenerate in 3D, yet a topologically valid fan (correct vertex
