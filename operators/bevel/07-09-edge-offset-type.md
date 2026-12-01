@@ -314,9 +314,11 @@ reuses the single-segment ring. Past the ring:
 
 - **Leg verts** are boundverts too (§8.3.0.1). Their slide reads `E`'s left
   offset at any segment count, so the `PERCENT` reading of §7.9.3 holds there.
-- **Tri-corner admission.** §8.5.1's equal-offset clause compares the left
-  offsets of the beveled edges at the corner. Those are the §7.9.1 values, or
-  under `WIDTH` and `DEPTH` the §7.6.4 values where a chain was reconciled.
+- **Tri-corner admission.** §8.5.1's equal-offset clause requires every beveled
+  spoke's left offset at the corner to be within `1e-6` (absolute, inclusive) of
+  the left offset of the spoke in slot 0 of §7.6.1.2's array. Those are the
+  §7.9.1 values, or under `WIDTH` and `DEPTH` the §7.6.4 values where a chain was
+  reconciled.
   A three-edge corner whose beveled edges have different dihedrals (`WIDTH`,
   `DEPTH`) or predecessor spokes of different lengths (`PERCENT`) fails the
   clause and gets the general grid of §8.5.5.5, where `OFFSET` on the same

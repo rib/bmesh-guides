@@ -10,7 +10,8 @@ no on-edge vert (§7.2.1) — it is dealt with separately, after the close, by t
 post-pass of §8.3.0.4, which is what keeps the endpoint's consumption from
 destroying it. A radial-1 **boundary** spoke, by contrast, is a full leg here and
 counts. The two strip verts of `E` are the two ends of the chamfer at this corner.
-The **topology** of the close depends only on valence:
+The **topology** of the close depends only on valence. For `n = 2` see §7.5.5;
+otherwise:
 
 - For `n = 3` **on a closed fan** (the cube case) the single non-`E` face between
   the two unbeveled edges **absorbs** the corner: its endpoint vertex is replaced

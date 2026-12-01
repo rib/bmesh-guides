@@ -195,9 +195,22 @@ Four subtleties, all easy to get backwards:
   any offset or dihedral is looked at, so a vertex-mode corner is refused no matter
   how perfectly orthonormal it is; **unequal offsets** — and read this one
   carefully, because it is not *unconditionally* the symmetric "all beveled offsets
-  agree" test it looks like: every *beveled* spoke's offset is compared against a
-  **single reference value read off slot 0 of [§7.6.1.2](07-06-00-multi-edge-junction.md#ring-origin) step 2's
+  agree" test it looks like: every *beveled* spoke's **left** offset at `v` is
+  compared against a **single reference value, the left offset of whichever spoke
+  sits in slot 0 of [§7.6.1.2](07-06-00-multi-edge-junction.md#ring-origin) step 2's
   spoke array**, beveled or not, and an unbeveled spoke carries offset **zero**.
+  The test is `|left_offset(spoke) − left_offset(slot 0)| ≤ 1e-6` for each beveled
+  spoke: absolute, inclusive, single precision (§8.5.1 states which offset values
+  are read). Implement it as written, not as "all beveled offsets pairwise equal":
+
+  ```rust
+  let reference = left_offset_at(v, spokes[0]);      // 0.0 if spokes[0] is unbeveled
+  let unequal = spokes.iter()
+      .filter(|spoke| spoke.is_beveled())
+      .any(|spoke| (left_offset_at(v, *spoke) - reference).abs() > 1e-6);
+  if unequal { return TriCorner::Refused; }
+  ```
+
   Slot 0 is fully determined, so this is predictable rather than arbitrary: on a
   **closed, unreversed** junction slot 0 always holds a beveled spoke (the seed is
   the first beveled spoke in the stored scan, with no radial-1 spoke to outrank it),

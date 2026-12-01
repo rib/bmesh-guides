@@ -66,11 +66,19 @@ also meet — see the note after this list), are:
   **absorbed** into one sector (§7.6.1) still has three boundverts and still
   qualifies — its `edgecount` is `4` while its boundvert count stays `3`. The
   test keys on the ring, not the disk.
-- all **beveled** edges carry the **same offset** (within tolerance). The
-  comparison is not the symmetric one that phrasing suggests: the reference value
-  is read off **slot 0 of the spoke array of [§7.6.1.2](07-06-00-multi-edge-junction.md#ring-origin) step 2** —
-  whichever spoke occupies that slot, beveled or not — and an unbeveled spoke
-  carries offset **zero**, so a junction whose slot 0 is unbeveled fails this test
+- all **beveled** edges carry the **same offset**. Exactly: the reference
+  `ref` is the **left** offset at `v` (§7.9.1: the side toward the spoke in the
+  previous slot) of the spoke in **slot 0 of the spoke array of
+  [§7.6.1.2](07-06-00-multi-edge-junction.md#ring-origin) step 2** — whichever
+  spoke occupies that slot, beveled or not. Each **beveled** spoke's own left
+  offset `o` at `v` must then satisfy `|o − ref| ≤ 1e-6`: an **absolute**
+  tolerance, **inclusive**, evaluated in single precision. Right offsets are
+  never compared. The offsets are read when the fill is built, so they are the
+  §7.6.4-reconciled values wherever a chain was reconciled, and otherwise the
+  §7.9.1 values (`offset` itself under `OFFSET`). The comparison is not the
+  symmetric one "same offset" suggests: an unbeveled spoke carries offset
+  **zero**, so a junction whose slot 0 is unbeveled has `ref = 0` and fails as
+  soon as any beveled spoke's left offset exceeds `1e-6`, which in practice is
   outright. Slot 0 is fully determined by §7.6.1.2, and so is the consequence: on a
   **closed** fan the seed is the first *beveled* spoke (no radial-1 spoke exists to
   outrank the beveled clause), so on a **closed, unreversed** junction slot 0 always
