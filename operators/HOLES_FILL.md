@@ -63,7 +63,7 @@ does not let the caller choose orientation or material. Instead it *inherits* bo
 from the surrounding surface — winding is made coherent with, and material / UV /
 smooth attributes are copied from, an adjacent pre-existing face (§6). Only a hole
 with no adjacent existing face (a free wire loop) has no surface to inherit from;
-its winding falls back to a geometric normal recompute (§6.3).
+its winding is set by a recalculate-face-normals pass over such caps (§6.3).
 
 The operator carries the `NORMALS_CALC` and `SELECT_FLUSH` type flags.
 
@@ -169,8 +169,8 @@ purely as context (their faces are the "existing" faces §6 inherits from).
 ## 4. Phase 2 — the edgenet minimal-cycle fill (the core)
 
 This is the heart of the operator. Over the tagged boundary net, it repeatedly
-finds the **smallest closed cycle** that can become a face and creates that
-face, until no fillable tagged edge remains. The search is a **two-front
+takes the first cycle the §4.2 search accepts, refines it (§4.5) and creates a
+face over it, until no fillable tagged edge remains. The search is a **two-front
 breadth-first walk** that grows outward from a seed edge along tagged edges until
 the two fronts meet, closing a cycle.
 
@@ -205,7 +205,7 @@ once" rule** — what stops a region being capped twice is the overlap rejection
 (§4.4), not a per-edge one-shot guard.
 
 This asymmetry carries the two properties the gate relies on. Failed-seed
-*removal* is what makes a per-front refusal **final** (§4.3): the very edge a
+*removal* is what makes a gate refusal **final** (§4.3): the very edge a
 refused cycle needed to close is gone from the net, so no later seed can
 reconstruct it. And the same monotonic shrinking is what **terminates** the
 search even for a free wire loop, where a freshly-capped rim edge still borders
@@ -214,51 +214,86 @@ draining, not from any seed-once bookkeeping.
 
 ### 4.2 The two-front path search
 
-Pick any fillable edge as the seed. Its two endpoints are planted as the roots of
-**two opposing fronts**, which we will call the *near* front and the *far* front
-(one grows from each endpoint). The search advances both fronts outward, one
-breadth-first ring at a time, stepping only along fillable edges and only onto
-vertices not already claimed by the *same* front. Each newly reached vertex
-records a **predecessor link** — the edge it was reached through, and the
-existing face (if any) that edge borders — so a finished half-path can be
-retraced by following predecessor links back to its root.
+The seed is a fillable edge, chosen as §4.5 describes. Its first endpoint
+([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.1) roots the **near** front and its second endpoint
+roots the **far** front.
+Each search attempt gives its two fronts a fresh pair of labels, so marks left on
+vertices by earlier attempts never count as claimed by this one.
 
-A cycle closes when a step lands on a vertex the *opposite* front has already
-claimed: the two fronts have touched across a connecting edge whose two ends
-belong to different fronts. At that edge the half-paths join — retrace
-predecessor links from each end back to its root, then splice the near-side
-half-path onto the reversed far-side half-path. The result is a closed vertex
-cycle: the boundary of the smallest hole reachable from the seed.
+Each claimed vertex records four things:
+
+- its front;
+- its **predecessor**, the vertex it was reached from (a root's predecessor is
+  the other root);
+- the face bordered by the edge it was reached through (for a root, the seed's
+  face, or none if the seed is wire);
+- the **spans-distinct-faces flag** (§4.3). A root's flag is raised when the
+  seed is wire. A newly claimed vertex's flag is raised when its predecessor's
+  flag is raised, or the edge it was reached through is wire, or that edge's
+  face differs from the face recorded at the predecessor. The flag therefore
+  belongs to the vertex's half-path, and two branches of one front can differ.
+
+Following predecessors from any claimed vertex leads back to its root. That chain
+is the vertex's **half-path**.
+
+The search runs in **rings**. Ring 0 holds the two roots. A ring's vertex list is
+a stack: ring 0 processes the far root first, then the near root, and every later
+ring processes its vertices newest first. To process a vertex `v`:
+
+1. Walk `v`'s edges in disk-cycle order, starting at `v`'s disk anchor
+   ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.1, §6.5). For a mesh
+   built by creating edges one at a time, that is the order in which `v`'s edges
+   were created. Skip any edge whose other end is `v`'s predecessor.
+2. Count every remaining edge as a **candidate**, usable or not. If the edge is
+   fillable (§4.1), look at its other end `w`:
+   - `w` already on `v`'s front: ignore the edge.
+   - `w` on the opposite front: the edge is a possible **connecting edge**. It is
+     accepted when the §4.3 gate passes (`v`'s or `w`'s flag is raised) and the
+     §4.4 overlap test passes. Acceptance ends the search at once.
+   - `w` not claimed in this attempt: claim it for `v`'s front, set its
+     predecessor to `v`, record the edge's face, set its flag as above and push
+     it onto the next ring's list.
+3. **Chain continuation.** If `v` had exactly one candidate edge and that edge
+   claimed a new vertex, pop that vertex straight back off the next ring's list
+   and process it now, as part of the current ring. A front running along a chain
+   of net vertices with one onward edge each therefore covers the whole chain in
+   one ring.
+
+When a ring's list runs out, the next ring's list becomes current and the
+**cost** (rings completed) rises by one. If that list is empty, the search has
+failed and the seed is untagged (§4.1).
+
+A search may carry a **budget**. Before each ring starts, if the cost has reached
+the budget, the search stops with no result and the seed keeps its tag. The main
+search has no budget; the refinement searches of §4.5 do.
 
 ```
-   seed edge (v0,v1). The near front grows from v0, the far
-   front grows from v1. They touch at the connecting edge (x,y):
+   seed edge (a, b): a roots the near front, b roots the far front.
+   They touch across the connecting edge (x, y):
 
-        v0 --near--> ... --near--> x
-        |                          |   <- connecting edge x-y: x is on the near
-        v1 --far--> ... --far----> y      front, y on the far front -> the two
-                                          fronts touch and the cycle closes
+        a --near--> ... --near--> x
+        |                         |   <- connecting edge x-y: x is on the near
+        b --far---> ... --far---> y      front, y on the far front
 
-   cycle = [v0 .. x] ++ reverse([v1 .. y])  ->  one closed boundary cycle
+   cycle = near half-path + connecting edge + far half-path + seed
+   (§4.6 fixes the order its corners are written in)
 ```
 
-Because both fronts advance in lockstep (breadth-first), the *first* connecting
-edge found closes a **minimal-length** cycle — the search cannot return a longer
-cycle while a shorter one is still reachable. This is what makes holes-fill cap a
-hole with its own tight boundary rather than some meandering longer loop through
-the net.
+The cost is how many whole rings passed before the connecting edge turned up. A
+cycle found in ring 0 is accepted as it stands. A costlier one is checked for a
+shorter alternative by the §4.5 refinement before a cap is built.
 
 ### 4.3 The spans-distinct-faces gate — only close across a genuine boundary
 
 Not every meeting of the two fronts is a real hole. If both fronts walked only
 along edges that all border the *same* existing face, the cycle they trace lies
 *inside* that one face, and capping it would duplicate that face. The search
-guards against this with a per-front **spans-distinct-faces** flag. A front
-raises this flag the moment its path stops being confined to a single existing
-face — either because it has now touched edges belonging to two different
-existing faces, or because it has stepped along a wire edge (which borders no
-face at all). A connecting edge is accepted **only when at least one of the two
-meeting fronts has the flag raised** — i.e. the cycle genuinely separates
+guards against this with the **spans-distinct-faces** flag each claimed vertex
+carries for its half-path (§4.2). The flag rises the moment a half-path stops
+being confined to a single existing face — either because it has now touched
+edges belonging to two different existing faces, or because it has stepped along
+a wire edge (which borders no face at all). A connecting edge is accepted **only
+when the half-path of at least one of its two ends has the flag raised** — i.e. the cycle genuinely separates
 distinct surrounding regions (or open space) rather than sitting wholly within
 one face.
 
@@ -266,8 +301,8 @@ This is the rule that lets holes-fill run safely over a selection that happens t
 include interior edges of an existing surface: a cycle that would merely re-cap
 part of a single existing face is refused.
 
-**The flag is per-front, seeded from the seed edge, and the connecting edge is
-not consulted.** Three details make this gate implementable — and they are the
+**The flag follows each half-path, is seeded from the seed edge, and the
+connecting edge is not consulted.** Three details make this gate implementable — and they are the
 details that separate it from a tempting but *wrong* simplification:
 
 1. **Seeded from the seed edge's face.** A front does not start "unconfined";
@@ -275,12 +310,12 @@ details that separate it from a tempting but *wrong* simplification:
    is wire (borders no face), both fronts start with the flag already raised
    (the cycle touches open space from the outset). Otherwise both fronts start
    confined to the seed edge's single bordering face, and each subsequent step
-   compares the stepped edge's bordering face against the face the front is
-   currently confined to.
-2. **Sticky.** Once a front's flag is raised it stays raised for the remainder of
-   that front's growth — a front that has left the seed face never "re-confines."
+   compares the stepped edge's bordering face against the face recorded at the
+   predecessor, which is the seed's face while the flag is down.
+2. **Sticky.** A vertex inherits a raised flag from its predecessor, so once a
+   half-path has left the seed face, every extension of it stays flagged.
 3. **The connecting edge's own face is never folded in.** Acceptance consults
-   only the two *meeting fronts'* accumulated flags, not the face (or wireness)
+   only the flags at the connecting edge's two ends, not the face (or wireness)
    of the connecting edge across which they touch. The connecting edge is the one
    edge of the cycle that neither front traversed as a path step, so its face
    plays no part in the decision.
@@ -290,7 +325,7 @@ whole-cycle test "the cycle's edge set borders ≥ 2 distinct faces, or contains
 wire edge." Those two tests agree only when the distinguishing edge is one a
 front actually *traversed*. They diverge precisely when the **only** edge that
 escapes the seed face is the connecting edge itself: each front then stays
-confined to the single seed face, so the per-front gate **refuses**, while a
+confined to the single seed face, so the half-path gate **refuses**, while a
 whole-cycle test — seeing the connecting edge's wire-ness or third face — would
 **accept** and stack a spurious cap.
 
@@ -348,9 +383,9 @@ raises its flag, accepts across the still-present `(0,1)`). It is precisely
 because the failed seed's edge is pruned from the net that no such
 reconstruction is reachable.
 
-A correct implementation therefore tracks the flag **per front**, seeds it from
-the seed edge's bordering face, propagates it stickily as each front grows, and
-at a meeting consults only the two fronts' flags — never the connecting edge's
+A correct implementation therefore tracks the flag **per claimed vertex**, seeds
+it from the seed edge's bordering face, propagates it stickily along each
+half-path, and at a meeting consults only the flags at the two ends — never the connecting edge's
 own face. To match the oracle on this fixture it must additionally **seed in
 BMesh's order** (a face-bordering edge before the wire diagonal, so the wire
 lands as the bare connecting edge) and **remove a failed seed's edge from the
@@ -368,25 +403,40 @@ over a region that face already covers — the candidate is refused and the sear
 keeps looking for another connecting edge. This stops holes-fill from stacking a
 second face on top of a region that is already faced.
 
-### 4.5 Minimality refinement and termination
+### 4.5 Minimality refinement, seed order and termination
 
-A path found in the very first breadth-first ring is accepted as-is — it is
-trivially the shortest possible. A path that took several rings to close is
-**re-examined**: the search re-seeds from the edges of the candidate cycle to
-confirm none of them can reach a *shorter* closable cycle. If a shorter one is
-found, it replaces the candidate. This keeps the fill from committing to a long,
-meandering cap when a tighter cycle is available, so the caps it builds stay
-small and well-formed.
+**Refinement.** A cycle found at cost 0 (§4.2) is accepted as it stands. For a
+costlier cycle, the operator looks for a cheaper one through each of its sides:
 
-Once a cap is created (§4.6) the search moves on to the next seed drawn from the
-tagged net, preferring edges around the cap just made — including its own rim
-edges, which stay tagged and so may be seeded again — so a hole adjacent to the
-one just filled is discovered next. The outer loop keeps pulling seeds from the
-tagged net until the net yields none that produces a cap; failed seeds are pruned
-from the net as they are tried (below), so the supply is strictly consumed even
-though successful caps leave their edges in place.
+1. Walk the candidate's corners in the §4.6 order and pair each corner with the
+   one before it: corner 0 with the last corner, then corner 1 with corner 0, and
+   so on.
+2. Skip the pair joined by the seed edge. For every other pair, run a new search
+   seeded on the edge joining them, with the budget set to the current best cost.
+3. If that search finds a cycle, the cycle replaces the candidate and its cost
+   becomes the new budget.
 
-Termination does **not** rest on every cap turning its rim manifold. That holds
+The sides walked are always those of the original candidate, not of a
+replacement. Once a replacement at cost 0 is found, every later refinement search
+stops on its budget before ring 0 and changes nothing. A refinement search that
+runs out of net before reaching its budget fails like any other, and its seed is
+untagged (§4.1).
+
+**Seed order.** After a cap is built (§4.6), each of its sides that is still
+fillable is pushed onto a **seed stack**, walking the cap's corners in order (the
+side from corner `i` to corner `i + 1`). The next seed is popped from the top of
+the stack; a popped edge that is no longer fillable is discarded. Entries left
+from earlier caps stay below. When the stack is empty, the next seed is the first
+fillable edge in mesh edge order.
+
+The last side pushed is the cap's closing side, from its last corner back to
+corner 0. By §4.6 that side is the seed of the search that produced the cap. So
+the first seed after a cap is that cap's own seed, and the following seeds walk
+backwards around the cap. Its rim edges stay tagged; re-seeding them either finds
+a cell next to the cap or closes no acceptable cycle and is untagged. The loop keeps drawing
+seeds until no fillable tagged edge is left.
+
+**Termination.** It does not rest on every cap turning its rim manifold. That holds
 for a hole in an existing surface (its rim edges go from one bordering face to
 two, so they drop out of the fillable set, §4.1) but **not** for a free wire
 loop: capping a wire loop takes each rim edge from zero bordering faces to one,
@@ -416,13 +466,49 @@ one-shot-seed guard would mask that bug instead of exposing it.
 
 ### 4.6 Building the cap face
 
-With a closed vertex cycle in hand, the cap is created as a **single n-gon** over
-that cycle. Each side of the n-gon is looked up among existing edges (the cycle
-walked along existing tagged edges, so every side already exists) — the operator
-does **not** invent edges. The new face is tagged "new" so the later passes (§5,
-§6) can find exactly the faces this operator created. At creation time the cap's
-winding is whatever the cycle walk produced; it is *not* yet coherent with the
-surroundings — that correction happens in §6.
+The cap is a **single n-gon** over the accepted cycle. Each side is looked up
+among the existing edges; the operator never creates an edge. The new face
+is tagged "new" so the later passes (§5, §6) find exactly the faces this
+operator created.
+
+**Corner order.** Let `c1` and `c2` be the accepted connecting edge's first and
+second endpoints. The cap's corners, starting from its first corner, are:
+
+1. the root of `c2`'s front, then along `c2`'s half-path out to `c2`;
+2. `c1`, then back along `c1`'s half-path to its root.
+
+```rust
+fn cap_corners(connecting: Edge) -> Vec<Vertex> {
+    let [c1, c2] = connecting.endpoints();     // first, second
+    let mut corners = half_path_from_root(c2);   // root(c2) .. c2
+    let mut tail = half_path_from_root(c1);      // root(c1) .. c1
+    tail.reverse();                              // c1 .. root(c1)
+    corners.extend(tail);
+    corners
+}
+```
+
+The cap therefore runs along the connecting edge from its **second** endpoint to
+its **first**. Its closing side, from the last corner back to corner 0, is the
+seed edge, run from the root of `c1`'s front to the root of `c2`'s front. Which
+root that is depends on which front `c1` lies on, so the connecting edge's
+endpoint order fixes the cap's winding, not the seed's. After a §4.5 replacement, the
+replacement's own connecting edge and seed apply.
+
+No winding vote against neighbouring faces is taken at build time. Two caps that
+share an edge may be built wound inconsistently. §6 settles the final
+orientation.
+
+```
+   seed (0,1): near root 0, far root 1.
+   Connecting edge (3,4): first endpoint c1 = 3 lies on the near front,
+   second endpoint c2 = 4 on the far front.
+
+        3 ----- 4          corners: 1, 4, 3, 0
+        |       |          (root(c2) = 1 .. c2 = 4, then c1 = 3 .. root(c1) = 0)
+        0 ----- 1          sides: 1->4, 4->3 (connecting edge, c2 -> c1),
+                                  3->0, 0->1 (seed, root(c1) -> root(c2))
+```
 
 ---
 
@@ -505,22 +591,35 @@ face traverses it; if they agree (same direction → incoherent), the cap is
    cap traverses 1 -> 0 (same)      -> incoherent -> flip the cap
 ```
 
-Because winding is settled by this coherence pass — not by the arbitrary §4.6
-walk order — the cap of a hole in an existing surface has a **determinate**
-orientation, which is what makes the canonical case winding-sensitively
-comparable (§8).
+For a cap that the flood reaches, this coherence pass overrides the §4.6 corner
+order: the cap ends up wound to match the surface it borders.
 
-### 6.3 The isolated-cap fallback
+### 6.3 Caps the flood never reaches
 
-A cap that the flood never reaches — a hole with **no adjacent existing face**,
-i.e. a fully free wire loop — has no surface to inherit from. Its attributes stay
-at their defaults and its winding cannot be coherence-corrected. For these
-unreached caps the operator instead **recomputes a geometric face normal** from
-the cap's own winding (a recalc-normals pass), so the face at least has a
-well-defined normal vector. The resulting orientation is *not* geometrically
-determined (it depends on the §4.6 walk order, exactly as a free loop's winding
-is non-determinate in [`EDGELOOP_FILL.md`](EDGELOOP_FILL.md) §5), so an A/B test
-of the free-wire case must be orientation-tolerant (§8).
+A cap with no chain of shared edges leading to an existing face is never visited
+by the §6 flood. Every cap of a free wire loop, or of a free net of loops, is such
+a cap. Its attributes stay at their defaults. The operator collects these caps,
+refreshes each one's normal from its §4.6 corner order, and runs
+[recalculate-face-normals](RECALC_FACE_NORMALS.md) over exactly that set.
+
+Recalculate-face-normals splits the caps into components joined by manifold
+edges, picks one seed cap per component by the outermost-corner test of
+[`RECALC_FACE_NORMALS.md`](RECALC_FACE_NORMALS.md) §5.1, and winds the whole
+component to agree with the seed (§5.2 there). For flat free caps, §5.1 step 3
+there gives two outcomes:
+
+- **The caps lie in a plane through the origin** with exactly-zero out-of-plane
+  coordinates, for example a net drawn in `z = 0`. The seed cap keeps its §4.6
+  corner order and every other cap in the component is wound to match it. The free-cap
+  winding then follows from §4.5 seed order and §4.2 search order (which cycles
+  are found, which connecting edge closes each), §4.6 (each cap's corner order)
+  and the §5.1 seed choice.
+- **A component of several caps in a plane off the origin.** The component ends
+  facing away from the origin side of its plane. The §4.6 corner orders decide
+  only which caps get flipped.
+
+A single cap off the origin, or any component whose outward test lands within
+rounding of zero, has no rule for its winding; see §5.1 step 3 there.
 
 ---
 
@@ -533,9 +632,9 @@ of the free-wire case must be orientation-tolerant (§8).
   `n` edges, each bordering one existing face, is capped by one `n`-gon, wound
   coherently with the surface (§6.2) and inheriting its attributes (§6.1). This
   is the directly-isomorphism-comparable case (§8).
-- **A free wire loop (no surrounding surface).** Capped by one n-gon, but with no
-  surface to inherit from: attributes stay default and winding goes through the
-  §6.3 geometric-normal fallback (orientation non-determinate).
+- **A free wire loop (no surrounding surface).** Capped by one n-gon with no
+  surface to inherit from. Attributes stay default. Recalculate-face-normals
+  orients the cap (§6.3).
 - **`sides` smaller than a hole's perimeter.** The hole is filled, then its cap
   is deleted (§5), leaving it open. With `sides = 0` the same hole stays filled.
   This is the parameter contrast pair (§8).
@@ -552,7 +651,7 @@ of the free-wire case must be orientation-tolerant (§8).
   spans-distinct-faces gate (§4.3) refuses to close a cycle that lies within a
   single existing face, and the overlap rejection (§4.4) refuses a cap that would
   duplicate existing geometry — so stray interior selections do not produce
-  spurious caps. For the per-front gate's harder case — a stray net whose *only*
+  spurious caps. For the half-path gate's harder case — a stray net whose *only*
   wire or distinct-face edge is the meeting edge, e.g. an isolated quad plus a
   wire diagonal selected as two perimeter edges and the diagonal — the refusal
   depends on **the gate together with BMesh's seed order and failed-seed
@@ -573,20 +672,20 @@ of the free-wire case must be orientation-tolerant (§8).
 
 ## 8. Equivalence and testing
 
-For the canonical **hole-in-a-surface** case, holes-fill is **directly
-isomorphism-comparable** against BMesh: each hole yields exactly one n-gon over a
-fixed vertex/edge set (no interior diagonals, §1.1), and the §6.2 coherence pass
-makes the cap's winding determinate. The contract is captured by ordinary
-canonical-form equivalence ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)),
-**winding-sensitively** for the surface-hole case.
+Holes-fill is **directly isomorphism-comparable** against BMesh: each hole yields
+exactly one n-gon over a fixed vertex/edge set (no interior diagonals, §1.1), and
+every cap's winding is fixed, by the §6.2 coherence pass for a surface hole and by
+§6.3 for a free loop. The contract is captured by ordinary canonical-form
+equivalence ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)), compared
+**winding-sensitively**.
 
 - The **vertex and edge sets are exactly comparable.** The operator creates
   neither for a simple hole, so the output verts/edges are precisely the input's.
 - The **face set is exactly comparable** by incidence: one n-gon per surviving
   hole, its corners exactly the hole's boundary vertices.
-- **Winding is comparable winding-sensitively for a surface hole** (the §6.2 vote
-  makes it determinate), but only **orientation-tolerantly for a free wire loop**
-  (the §6.3 fallback leaves it walk-order dependent).
+- **Winding is comparable winding-sensitively** in both cases: §6.2 fixes it for
+  a surface hole, §6.3 for a free loop, except where the §6.3 outward test lands
+  within rounding of zero without being exactly zero.
 - **Inherited attributes** (material, smooth, UVs) are comparable only by a
   canonical form that captures the relevant attribute kind — a topology-only
   canonical form is blind to them. Pin a material / smooth inheritance case by
@@ -605,8 +704,8 @@ Strong cases to cover (built on fixtures from
   and the hole stays open. The contrast pin is what makes the `sides` row
   meaningful — without it a regression that ignores `sides` still passes the
   "fills" half.
-- **Free wire loop → single n-gon (orientation-tolerant).** Cap a free convex
-  ring; assert one n-gon, orientation-tolerant isomorphism (§6.3 fallback).
+- **Free wire loop → single n-gon.** Cap a free convex ring lying in a plane
+  through the origin; assert one n-gon, winding-sensitive isomorphism (§6.3).
 - **Attribute inheritance.** Cap a hole in a surface whose surrounding faces carry
   a non-default material / smooth flag / UV layer; assert the cap inherited it
   (§6.1) — read back the cap's slot explicitly if the canonical form is
@@ -623,7 +722,7 @@ which surfaces `faces.out`) now exists in `bmesh-sys`, driving the `holes_fill`
 BMOP via its slot-form (`holes_fill edges=%eb sides=%i`). A runnable A/B
 self-test scaffold has landed against it (`tests/op_holes_fill.rs`), covering the
 simple surface-hole winding-sensitive cap, the `sides` keep/delete contrast pair,
-the free-wire-loop orientation-tolerant fallback (§6.3), and the `faces.out` slot
+the free-wire-loop cap (§6.3), and the `faces.out` slot
 as a position-keyed face multiset. Each test runs the BMesh-side operator twice —
 once as the oracle, once inside a marked stand-in block — and asserts the two
 canonical forms match; the stand-in block is the future replacement target for
@@ -653,9 +752,9 @@ cross-backend A/B arms (`tests/op_holes_fill.rs`): a **sub-3-edge set**
 refuse) all pass cross-backend. The fourth sub-case — a **stray interior-edge
 net inside a face** (`holes_fill_interior_wire_net_in_face_refused`, on
 `Fixture::quad_with_interior_wire_diagonal`) — is the §4.3 divergence the prose
-above documents: the BMesh oracle refuses the interior triangle (per-front gate),
+above documents: the BMesh oracle refuses the interior triangle (half-path gate),
 while `LoopMesh::holes_fill`'s whole-cycle gate over-accepts and caps it. That
-arm is `#[ignore]`d pending the per-front meeting-point gate in the loopmesh
+arm is `#[ignore]`d pending the half-path meeting-point gate in the loopmesh
 implementation (the gate is the deciding factor here, since the only wire edge is
 the connecting edge).
 </content>

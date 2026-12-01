@@ -217,27 +217,68 @@ centroid?" — fails on shapes with sharp spikes, where a face on a thin
 protrusion can point back toward the centroid even though the surface is wound
 outward. BMesh uses a more robust **outermost-vertex** test:
 
-1. **Component centroid.** Compute an area-weighted centroid of the component's
-   faces: accumulate each face's median-weighted centre scaled by its area, and
-   divide by the total area. (Area weighting keeps slivers from dragging the
-   centroid.)
+1. **Component centroid.** For each face take its edge-length-weighted centre
+   (each corner weighted by the summed length of its two incident edges, see
+   [`BMESH_API.md`](../BMESH_API.md) `BM_face_calc_center_median_weighted`) and
+   its area. With `n` faces in the component:
 
-2. **Find the outermost loop-vertex.** Over every loop of every face in the
-   component, find the loop whose vertex is **furthest** from the centroid
-   (largest squared distance). Ties are broken by two further geometric
-   quantities, in order: the larger absolute dot product of the
-   centroid→vertex direction with the loop's two incident edge directions
-   (prefer a loop whose edges point most radially outward), then the absolute dot
-   product of that direction with the **loop corner normal** (the cross product
-   of the two incident edge directions, the local outward direction at that
-   corner).
+   ```
+   centroid = sum(area_i * centre_i) / (n * sum(area_i))
+   ```
 
-3. **Decide the flip.** At the winning loop, take the corner normal (oriented to
-   agree with the loop's face normal) and dot it with the centroid→vertex
-   direction. If that dot product is **negative**, the outermost corner points
-   *toward* the centroid — the seed face (and hence the whole consistent
-   component, after the flood) is oriented inward, so the component must be
-   flipped. If non-negative, the component already points outward.
+   The extra factor `1/n` is part of BMesh's result. For a one-face component it
+   vanishes. For larger components it pulls the point toward the origin, so the
+   "centroid" is not translation-invariant and can sit well outside the
+   component. A 2×2 grid of unit quads spanning `(0,0)`–`(2,2)` gets
+   `(0.25, 0.25, 0)`, not `(1, 1, 0)`. If the total area is zero the centroid is the
+   origin.
+
+2. **Find the outermost loop.** Visit the component's faces in the order the
+   partition collected them (start at the lowest-index face not yet grouped,
+   then pop faces from a depth-first stack; when a face is popped, its unseen
+   manifold neighbours are pushed as its loops are walked from its first loop,
+   §4.2). Within each face, visit its loops from its first loop. For each loop with vertex `v`:
+   - `d` = squared distance from the centroid to `v`. Consider the loop only if
+     `d` is at least the best distance so far. The best distance starts at the
+     float epsilon, so a vertex at the centroid never wins.
+   - `u` = unit direction from the centroid to `v`. Take the unit edge directions
+     from `v` to the next and to the previous loop's vertex; skip the loop if
+     either edge is degenerate.
+   - **Edge score** = the larger of `u · next_dir` and `u · prev_dir`, signed.
+     Continue only if `d` is strictly greater than the best, or the edge score is
+     at least the best edge score.
+   - **Corner normal** = the unit cross product `next_dir × prev_dir`, negated if
+     it disagrees with the face normal; skip the loop if it is degenerate.
+     **Corner score** = `|u · corner_normal|`.
+   - The loop becomes the best if `d` is strictly greater, or its edge score is
+     strictly greater, or its corner score is strictly greater than the best's.
+     Equal scores keep the earlier loop.
+
+3. **Decide the flip.** At the winning loop, compute `u · corner_normal` (signed).
+   If it is **strictly negative**, the outermost corner points toward the
+   centroid, so the seed face is oriented inward and is marked to flip. Zero or
+   positive leaves the seed as it is.
+
+   **Planar components.** Let every corner lie in the plane `n̂ · x = d` and let
+   the component have `n` faces. Every face centre lies in the plane, so the
+   step-1 centroid sits at `n̂ · c = d / n`, and the outermost corner lies
+   `d · (n − 1) / n` from it along `n̂`. The corner normal is `±n̂`. So:
+
+   - **More than one face, plane not through the origin (`d ≠ 0`).** The test is
+     decided by the side of the origin the plane lies on. The component ends
+     with its normals pointing **away from the origin side of its plane**,
+     whatever winding the seed started with. A 2×2 grid of quads in the plane
+     `z = 1` ends facing `+z`; the same grid in `z = −1` ends facing `−z`.
+   - **Plane through the origin (`d = 0`).** The dot product is zero, the seed is
+     not flipped, and the component takes the seed face's current winding. The
+     zero is exact when every out-of-plane coordinate is exactly zero, such as a
+     grid in `z = 0`.
+   - **One face.** The `d · (n − 1) / n` offset vanishes, so the dot product is
+     zero up to rounding. The face keeps its winding when the zero is exact
+     (plane through the origin, out-of-plane coordinates exactly zero).
+
+   Wherever the dot product lands within rounding of zero without being exactly
+   zero, its sign comes from arithmetic order and is not a rule.
 
 The outermost vertex is, by construction, on the convex-hull-ish silhouette of
 the component, so the ray from the centroid through it leaves the surface there —
@@ -454,12 +495,9 @@ Building on `bmesh-compat-tests/src/fixtures.rs`:
 - **Boundary / wire edges.** Boundary edges don't propagate (one face); wire edges
   carry no face. Neither participates in the flood. A face attached to the rest
   only by boundary edges is its own component and is seeded on its own.
-- **Isolated single face.** Forms a one-face component. The §5.1 test still runs
-  (centroid is the face centre; the outermost vertex is a corner), so the face is
-  oriented outward relative to its own centroid — but for a single planar face
-  this is essentially a coin-flip that the up-to-sign normal comparison cannot
-  observe anyway (§7.1). In practice recalc on a lone face is a no-op as far as
-  the testable contract is concerned.
+- **Isolated single face.** Forms a one-face component whose centroid is the
+  face's weighted centre. For a planar face the outward test is zero up to
+  rounding; §5.1 step 3 says when it keeps its winding.
 - **Degenerate (zero-area) face.** Its normal is the all-zero fallback
   ([`BMESH.md`](../BMESH.md) §11.1.4); it contributes zero area to the centroid
   and a zero corner normal to the seed test, so it neither drags the centroid nor

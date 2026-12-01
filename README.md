@@ -1395,14 +1395,15 @@ its Euler-operator core:
     fill** core (documented to implementable depth in §4). The chapter develops
     the §1 slot set (`edges`, `sides`), the §3 boundary-net tagging, the §4
     two-front breadth-first minimal-cycle search (§4.1 fillable/"step-ok" edges,
-    §4.2 the two-front walk, §4.3 the spans-distinct-faces gate, §4.4 overlap rejection, §4.5
-    minimality refinement + termination, §4.6 cap build), the §5 `sides`
+    §4.2 the two-front walk and its exact visiting order, §4.3 the spans-distinct-faces gate,
+    §4.4 overlap rejection, §4.5 minimality refinement, seed order + termination, §4.6 cap
+    build and corner order), the §5 `sides`
     post-fill deletion (the "fill-then-delete" workaround and why it is
     observable), the §6 attribute inheritance + winding coherence
-    (§6.1 custom-data, §6.2 coherence vote, §6.3 isolated-cap normal fallback),
-    the §7 edge cases, and the §8 equivalence analysis (directly
-    isomorphism-comparable winding-sensitively for a surface hole,
-    orientation-tolerant for a free wire loop). Contrast
+    (§6.1 custom-data, §6.2 coherence vote, §6.3 recalculate-face-normals over
+    caps the flood never reaches), the §7 edge cases, and the §8 equivalence
+    analysis (directly isomorphism-comparable, winding-sensitively, for surface
+    holes and free wire loops alike). Contrast
     [`GRID_FILL.md`](operators/GRID_FILL.md) (structured quad lattice) and
     [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) (sweep triangulation).
 
@@ -1622,11 +1623,11 @@ its Euler-operator core:
     stamp, and §6 the attribute flood — including the load-bearing **§6.1
     stamp-vs-flood interaction** (the flood *overwrites* the caller's material /
     smooth for any cap reaching an existing surface, so the knobs are observable
-    **only on free-net caps**), §6.2 the free-net geometric-normal winding
-    fallback, and §6.3 the inert `sides` slot (no post-fill deletion, the no-op
+    **only on free-net caps**), §6.2 the free-net winding rule
+    (with a worked 2×2 grid), and §6.3 the inert `sides` slot (no post-fill deletion, the no-op
     contrast with holes-fill). Closes with the §7 edge-case taxonomy (free
     single-/multi-cell nets, surface-touching caps, open chains) and the §8
-    equivalence analysis (orientation-tolerant on free-net winding,
+    equivalence analysis (winding-sensitive on free-net caps,
     value-sensitive on the material / smooth knobs where they survive). Contrast
     [`HOLES_FILL.md`](operators/HOLES_FILL.md) (boundary-hole intent, active
     `sides`, inherit-only) and [`EDGELOOP_FILL.md`](operators/EDGELOOP_FILL.md)
@@ -1676,7 +1677,8 @@ its Euler-operator core:
     sort about the centroid then cap, winding non-determinate (§10). Closes with
     the §11 edge-case taxonomy (0/1 vert, already-edged pair, single face,
     branched selection) and the §12 per-branch equivalence analysis (whole-mesh
-    canonical for the routing decision; orientation-tolerant on free caps;
+    canonical for the routing decision; winding-sensitive on free-net caps,
+    orientation-tolerant on free edgeloop and vert-cloud caps;
     `mat_nr` / `use_smooth` by read-back). It **invents almost no geometry
     itself** — every fill delegates to an existing operator.
 

@@ -147,8 +147,8 @@ reproduce this global rejection, not a per-component one.
 ## 4. Phase 2 — trace up to two open chains
 
 If the net validates, the operator walks it into **chains**. It repeatedly seeds
-a new chain at an unvisited tagged edge that has a **free endpoint** — a vertex of
-tagged-degree exactly one — and then walks outward from that seed, hopping from
+a new chain at the first unvisited input edge, in `edges` slot order, that has a
+**free endpoint** — a vertex of tagged-degree exactly one — and then walks outward from that seed, hopping from
 each edge to its next unvisited tagged neighbour around either shared vertex,
 until the walk runs out of unvisited tagged neighbours (it has reached the chain's
 other free end). Each visited edge is recorded into the current chain's ordered
@@ -205,10 +205,23 @@ deciding factor on ordinary open-chain input.
 
 For each surviving chain, the operator identifies its **two free endpoints** —
 the dangling vertex at the start and the dangling vertex at the end of the ordered
-edge list. For a one-edge chain these are simply that edge's two vertices; for a
-longer chain, the start endpoint is the vertex of the first edge **not** shared
+edge list. For a one-edge chain these are that edge's first and second
+endpoints, in that order; for a longer chain, the start endpoint is the vertex of the first edge **not** shared
 with the second edge, and the end endpoint is the vertex of the last edge **not**
 shared with the second-to-last edge.
+
+**Bridge direction.** Each connecting edge is created with a definite first and
+second endpoint ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.1),
+and that order is observable: a later fill winds its cap by the connecting edge's
+endpoint order ([`HOLES_FILL.md`](HOLES_FILL.md) §4.6). With **start** and
+**end** as just defined (the start is the free end of the chain's seed edge):
+
+- one chain (§5.1): the bridge runs from the chain's start to its end;
+- two chains (§5.2): both bridges run from a chain-one endpoint to its paired
+  chain-two endpoint. The bridge from chain one's start is created first, the
+  bridge from chain one's end second.
+
+A bridge reused under §5.3 keeps the endpoint order it already had.
 
 ### 5.1 One chain — one connecting edge
 
@@ -329,12 +342,13 @@ directly:
   edge set reflects exactly that. An A/B comparison of the *whole mesh* after
   prepare pins the operator's behaviour on the topology axis with no capturing FFI
   required — the new edges are simply present.
-- **Edges carry no orientation**, so — unlike a face-making operator — there is no
-  winding or normal axis to worry about. A new edge `(a,b)` is identical to
-  `(b,a)`; the two-chain pairing (§5.2) is observable purely as *which unordered
-  vertex pairs* gained an edge, and that pairing is determinate from positions, so
-  it is comparable **value-sensitively** (the exact endpoint pairs must match),
-  not merely up to some tolerance.
+- **No face, so no winding axis on prepare's own output.** The canonical form
+  compares edges as unordered vertex pairs, so the two-chain pairing (§5.2) is
+  observable as *which vertex pairs* gained an edge. That pairing is determinate
+  from positions and is compared **value-sensitively** (the exact endpoint pairs
+  must match). The bridges' endpoint order (§5) is not visible to that
+  comparison, but it fixes the winding of a cap a later fill builds across the
+  bridge, so a prepare-then-fill comparison observes it.
 - **No-op cases are gate-visible too.** A rejected branch net (§3), a lone single
   edge (§7), an already-closed loop (§4), or a third chain (§7) all leave the edge
   set unchanged — which the canonical form sees as "identical mesh," i.e. a
@@ -388,8 +402,10 @@ no-duplicate nuance needs the capturing slot form.
 
 Edge-net prepare is **directly isomorphism-comparable** against BMesh on the
 edge-set axis, and more cleanly than the face-making fills: it creates no faces,
-so there is no winding or normal to reconcile, and edges are unordered, so the
-comparison is a plain set comparison of "which vertex pairs gained an edge."
+so there is no winding or normal to reconcile, and the canonical form compares
+edges as unordered pairs, so the comparison is a plain set comparison of "which
+vertex pairs gained an edge." The bridges' endpoint order (§5) shows up only
+downstream, in the winding of a prepare-then-fill cap.
 
 - The **vertex set and face set are exactly comparable** — prepare changes
   neither, so they are identical before and after on both backends.

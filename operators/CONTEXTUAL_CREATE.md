@@ -187,10 +187,15 @@ selected vert by how many **selected** (`NEW`-flagged) edges touch it:
 If the scan finds more than one free vert, more than two endpoints, or any vert
 of selected-degree 3+, the branch **does nothing** (it does not return — it just
 skips its edit and lets the cascade continue to §6). Only when it finds exactly
-one free vert `v_free` and two endpoints `v_a`, `v_b` does it act.
+one free vert `v_free` and two endpoints `v_a`, `v_b` does it act. The scan walks
+the selected verts in input order, so `v_a` is the first chain endpoint it meets
+and `v_b` the second.
 
-**Action:** create two edges, `v_free–v_a` and `v_free–v_b` (each no-duplicate),
-raising `tote` by two. This closes the open chain-plus-vert into a single closed
+**Action:** create two edges, `v_free–v_a` then `v_free–v_b` (each no-duplicate),
+raising `tote` by two. Each new edge has `v_free` as its first endpoint and the
+chain end as its second; a reused edge keeps its own order. That order fixes the
+winding of the cap §6 builds across these edges
+([`HOLES_FILL.md`](HOLES_FILL.md) §4.6). This closes the open chain-plus-vert into a single closed
 loop. The branch then **falls through** — it does *not* return — so the now-closed
 net is picked up by the edge-net path (§6), which caps it with one face.
 
@@ -219,7 +224,9 @@ edges §5 may have just added).
 
 **Action, two delegated steps:**
 
-1. Run [edge-net prepare](EDGENET_PREPARE.md) over the `NEW`-flagged edges. This
+1. Run [edge-net prepare](EDGENET_PREPARE.md) over the `NEW`-flagged edges,
+   gathered in mesh edge order (that is prepare's input order, which picks its
+   chain seeds and so its bridge direction, §4 and §5 there). This
    bridges the free endpoints of one or two open chains with connecting edges,
    turning an almost-closed net into a closed one; a branched net is left
    unchanged (that operator's §3 rejection). Every edge prepare reports in its
@@ -351,8 +358,7 @@ more verts with no (or too few) edges to fill and no faces to dissolve.
 Because the polygon comes from an angular sort rather than a hull, the resulting
 n-gon's exact winding orientation is not geometrically determinate for a free
 cloud (it depends on the plane-normal sign the fit chose) — so a parity test of
-this branch must compare topology **orientation-tolerantly**, the same posture
-[`EDGENET_FILL.md`](EDGENET_FILL.md) §6.2 takes for a free-net cap. The
+this branch must compare topology **orientation-tolerantly**. The
 `mat_nr` (and, by read-back, `use_smooth`) *are* determinate and can be pinned
 value-sensitively.
 
@@ -408,10 +414,13 @@ strictness is inherited per branch:
   wrinkle needs the capturing slot, as in [`EDGENET_PREPARE.md`](EDGENET_PREPARE.md)
   §6.1.
 - **The fill branches (§6, §8, §10)** produce faces; compare topology by
-  incidence. Winding is determinate only where the fill made it coherent with an
-  existing surface; a **free** loop or cloud cap has walk/sort-order-dependent
-  winding and must be compared **orientation-tolerantly** (§10,
-  [`EDGENET_FILL.md`](EDGENET_FILL.md) §6.2).
+  incidence. A free-net cap from §6 is wound by the rule of
+  [`EDGENET_FILL.md`](EDGENET_FILL.md) §6.2, fed by the closure-edge order of
+  §5 and the bridge order of [`EDGENET_PREPARE.md`](EDGENET_PREPARE.md) §5, and
+  can be compared winding-sensitively. A free edgeloop cap (§8, see
+  [`EDGELOOP_FILL.md`](EDGELOOP_FILL.md) §5) and the vert-cloud cap (§10) have
+  walk- or sort-order-dependent winding and are compared
+  **orientation-tolerantly**.
 - **The `mat_nr` / `use_smooth` knobs** are observable on the §6 free-net caps
   and the §10 vert-cloud n-gon; pin them by an explicit face read-back (the
   smooth bit has no canonical-form bridge — the same gap

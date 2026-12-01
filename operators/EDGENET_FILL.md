@@ -167,8 +167,9 @@ from).
 ## 4. Phase 2 — the edgenet minimal-cycle fill (the shared core)
 
 **Reused verbatim from [`HOLES_FILL.md`](HOLES_FILL.md) §4.** Over the tagged net,
-the operator repeatedly finds the smallest closed cycle that can become a face and
-creates that face, until no fillable tagged edge remains. The search is the
+the operator repeatedly takes the first cycle the
+[`HOLES_FILL.md`](HOLES_FILL.md) §4.2 search accepts, refines it (§4.5 there)
+and creates a face over it, until no fillable tagged edge remains. The search is the
 two-front breadth-first walk of [`HOLES_FILL.md`](HOLES_FILL.md) §4.2; which edges
 are fillable is [`HOLES_FILL.md`](HOLES_FILL.md) §4.1; the spans-distinct-faces
 gate that refuses a cycle lying wholly inside one existing face is
@@ -264,7 +265,7 @@ the `mat_nr` / `use_smooth` values the §5 stamp just wrote. The observable rule
 - **A cap in a fully free / isolated net** (no existing face anywhere the flood
   can reach from it) is **never visited by the flood**, so it keeps the §5 stamp:
   the caller's `mat_nr` and `use_smooth` *are* observable on it, and its winding
-  goes through the geometric-normal fallback (§6.2). This is where edge-net fill
+  is set by recalculate-face-normals (§6.2). This is where edge-net fill
   genuinely differs from holes-fill — holes-fill leaves such a cap at defaults
   (material `0`, flat), whereas edge-net fill leaves it at the caller's chosen
   material / smooth.
@@ -273,18 +274,51 @@ So the `mat_nr` / `use_smooth` knobs are observable **only on caps in free
 components of the net**. This is the single most important behavioural subtlety
 of the operator and the thing an A/B test must pin (§8).
 
-### 6.2 The isolated-cap winding fallback
+### 6.2 Winding of caps the flood never reaches
 
-A cap the flood never reaches — every cap of a fully free net — cannot have its
-winding coherence-corrected (there is no adjacent existing face to be coherent
-with). For these caps the operator instead **recomputes a geometric face normal**
-from the cap's own winding, exactly as holes-fill does for a free wire loop
-([`HOLES_FILL.md`](HOLES_FILL.md) §6.3). The resulting orientation is *not*
-geometrically determinate — it depends on the [`HOLES_FILL.md`](HOLES_FILL.md)
-§4.6 walk order — so an A/B test of a free-net case must be **orientation-
-tolerant** on winding (§8). The material / smooth on such a cap *is* determinate,
-though: it is exactly the caller's `mat_nr` / `use_smooth` (§6.1), so those axes
-can still be pinned value-sensitively even when winding cannot.
+A cap the flood never reaches, such as every cap of a free net, is oriented
+exactly as in holes-fill: a recalculate-face-normals pass over the unreached
+caps, whose outcome for flat nets [`HOLES_FILL.md`](HOLES_FILL.md) §6.3 spells
+out. The material and smooth state on these caps are the caller's §5 stamp
+(§6.1).
+
+**Worked example: the free 2×2 wire grid.** Nine vertices in the `z = 0` plane:
+
+```
+   6 --- 7 --- 8      y = 2
+   |     |     |
+   3 --- 4 --- 5      y = 1
+   |     |     |
+   0 --- 1 --- 2      y = 0
+```
+
+The twelve wire edges are created rows first, then columns: `(0,1) (1,2) (3,4)
+(4,5) (6,7) (7,8) (0,3) (3,6) (1,4) (4,7) (2,5) (5,8)`, each with the lower
+index as its first endpoint. Each vertex's disk order is therefore its edges in this order. The fill
+builds four caps:
+
+| Cap | Seed of the main search | Cycle used | Connecting edge | Corners | Built winding, seen from `+z` |
+|---|---|---|---|---|---|
+| 1 | `(0,1)`, first fillable edge in mesh order | main search, ring 0 | `(3,4)` | 1, 4, 3, 0 | counter-clockwise |
+| 2 | `(3,4)` | refinement seeded on `(6,7)`, ring 0 | `(3,4)` | 7, 4, 3, 6 | clockwise |
+| 3 | `(4,7)` | refinement seeded on `(7,8)`, ring 0 | `(4,7)` | 7, 4, 5, 8 | counter-clockwise |
+| 4 | `(4,5)` | refinement seeded on `(2,5)`, ring 0 | `(1,4)` | 5, 4, 1, 2 | counter-clockwise |
+
+Cap 1: the far root `1` has two onward edges and stops. The near root `0` has one,
+so the chain continuation (§4.2 there) carries it to `3`, where `(3,4)` reaches
+`4` on the far front. Caps 2 to 4 each come from a main search that closed at
+cost 1 and was replaced by a ring-0 cycle in the §4.5 refinement. Between caps,
+the seeds popped from the §4.5 stack fail and are untagged: `(0,1)` and `(0,3)`
+after cap 1, `(6,7)` and `(3,6)` after cap 2, `(7,8)` and `(5,8)` after cap 3,
+then `(2,5)` and `(1,2)` after cap 4, which leaves no fillable tagged edge.
+
+The four caps form one component joined by the manifold edges `(3,4)`, `(4,7)`,
+`(4,5)` and `(1,4)`. Its centroid by
+[`RECALC_FACE_NORMALS.md`](RECALC_FACE_NORMALS.md) §5.1 is `(0.25, 0.25, 0)`,
+so the outermost corner is vertex `8`, which only cap 3 uses. The grid lies in
+`z = 0`, a plane through the origin, so cap 3 keeps its built winding
+([`HOLES_FILL.md`](HOLES_FILL.md) §6.3). Cap 2 is wound against cap 3 across
+`(4,7)` and is flipped. All four caps end counter-clockwise, normal `+z`.
 
 ### 6.3 The inert `sides` slot
 
@@ -307,13 +341,15 @@ would delete at `sides = n − 1`, edge-net fill keeps.
 ## 7. Edge cases
 
 - **A free single-cell net (one closed wire loop).** Capped by one n-gon over the
-  loop's existing edges, carrying the caller's `mat_nr` / `use_smooth` (§6.1) and
-  a geometric-normal winding (§6.2, orientation non-determinate). The minimal
+  loop's existing edges, carrying the caller's `mat_nr` / `use_smooth` (§6.1).
+  Its winding follows §6.2. The minimal
   edge-net-specific case that exercises the `mat_nr` / `use_smooth` knobs.
 - **A free multi-cell net (a wire lattice).** Each enclosed cell is capped
   independently in the single invocation (§4); every cap carries the caller's
   material / smooth (none reach an existing surface). Shared interior wire edges
-  become manifold; perimeter wire edges become boundary edges.
+  become manifold; perimeter wire edges become boundary edges. The caps may be
+  built with mixed windings; §6.2 makes each component consistent with its seed
+  cap.
 - **A net that closes against an existing surface.** Where a cap touches an
   existing face, it **inherits** that surface's material / smooth / loop-data and
   coherent winding (§6.1) — the caller's `mat_nr` / `use_smooth` are overwritten
@@ -349,10 +385,10 @@ caller-chosen material / smooth:
   neither (§2), so the output verts/edges are precisely the input's.
 - The **face set is exactly comparable** by incidence: one n-gon per enclosed
   cell, its corners exactly the cell's boundary vertices.
-- **Winding** is comparable winding-sensitively only where it is determinate —
-  i.e. for caps that reach an existing surface (the §6.1 coherence vote). For caps
-  in a free net, winding is walk-order dependent (§6.2 fallback), so those must be
-  compared **orientation-tolerantly**.
+- **Winding** is comparable winding-sensitively. Caps that reach an existing
+  surface take the surface's winding (§6.1). Caps in a free net are oriented by
+  §6.2, except where the outward test lands within rounding of zero
+  ([`HOLES_FILL.md`](HOLES_FILL.md) §6.3).
 - **Caller material / smooth** (`mat_nr` / `use_smooth`) is observable **only on
   free-net caps** (§6.1). Pin it there by reading the cap's material slot and
   smooth bit back explicitly, or via a canonical form that captures the material
@@ -367,11 +403,11 @@ caller-chosen material / smooth:
 Strong cases to cover (built on fixtures from
 `bmesh-compat-tests/src/fixtures.rs`, adding new ones as needed):
 
-- **Free single-cell net → one n-gon carrying the caller's material / smooth
-  (orientation-tolerant on winding, value-sensitive on material / smooth).** Cap a
-  free convex wire loop with `mat_nr = M`, `use_smooth = true`; assert one n-gon,
-  the cap's material is `M` and it is smooth, orientation-tolerant isomorphism on
-  topology. The minimal case that pins the `mat_nr` / `use_smooth` knobs (§6.1).
+- **Free single-cell net → one n-gon carrying the caller's material / smooth.**
+  Cap a free convex wire loop in a plane through the origin with `mat_nr = M`,
+  `use_smooth = true`; assert one n-gon, the cap's material is `M` and it is
+  smooth, winding-sensitive isomorphism. The minimal case that pins the
+  `mat_nr` / `use_smooth` knobs (§6.1).
 - **`mat_nr` / `use_smooth` contrast.** Same free loop, once with `mat_nr = M,
   use_smooth = true` and once with `mat_nr = 0, use_smooth = false`; assert the
   cap's material / smooth differ accordingly. The contrast that makes the knob
@@ -379,7 +415,9 @@ Strong cases to cover (built on fixtures from
   "fills" half.
 - **Free multi-cell net → several n-gons.** A wire lattice enclosing `k` cells;
   assert `k` caps in one invocation, each carrying the caller's material / smooth,
-  the interior wire edges now manifold.
+  the interior wire edges now manifold, every cap wound as §6.2 predicts. The
+  2×2 grid of §6.2 builds one cap clockwise, so it also pins the
+  recalculate-face-normals pass.
 - **`sides` no-op contrast.** A free cell with an `n`-vertex boundary, filled once
   with `sides = 0` and once with `sides = n − 1`; assert **both** keep the cap
   (§6.3) — the contrast that pins edge-net fill's inert-`sides` behaviour against
@@ -405,7 +443,7 @@ block is swapped for a `LoopMesh::edgenet_fill` call. Coverage:
   pentagon wire loop filled once with `mat_nr` / `use_smooth` set and once
   zeroed, pinning the §5/§6.1 stamp value-sensitively (material via the
   `material_index` canonical layer + explicit read-back; smooth by explicit
-  read-back, no canonical bridge) and orientation-tolerantly on topology (§6.2).
+  read-back, no canonical bridge) and winding-sensitively on topology (§6.2).
 - **Free multi-cell net** — a free `2×2` wire lattice capped into four quads in
   one call, each carrying the caller's material (§4 note / §7).
 - **Inert `sides` no-op contrast** — the same free loop filled with an unbounded
