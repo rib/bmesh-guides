@@ -328,17 +328,21 @@ loopmesh implementation should **omit it**; the cascade goes straight from §8 t
 branch having declined. In practice this is a **loose vert cloud**: three or
 more verts with no (or too few) edges to fill and no faces to dissolve.
 
+The branch works on the vertices of `geom` alone, in the order `geom` lists
+them (the input order below). Selected edges and faces play no part.
+
 **Action, three steps:**
 
-1. **Sort the verts into a planar order.** Fit a plane through the verts'
-   centroid, project them onto it, and sort by angle around the centroid in that
-   plane. This produces a rotational order that traces a non-self-intersecting
-   polygon for a convex-ish cloud (and a best-effort order for a non-convex one
-   — there is no convex-hull or triangulation step, just an angular sort).
-2. **Build one n-gon** over the sorted verts, creating the boundary edges
-   between consecutive verts as it goes (no-duplicate, so any pre-existing edge
-   is reused). The winding is chosen for coherence with any faces already
-   attached to those edges; absent any, it follows the sorted order.
+1. **Sort the verts by angle.** Build a reference normal from the centroid and
+   up to four extreme verts of the cloud (§10.1), then sort the verts by their
+   angle about the centroid, measured clockwise around the reference normal
+   from the vert farthest from the centroid (§10.2). There is no hull or
+   triangulation step. A non-convex cloud gets whatever polygon the angular
+   order traces, and that polygon can self-intersect.
+2. **Build one n-gon** over the sorted ring, creating the boundary edges
+   between consecutive verts (no-duplicate, so a pre-existing edge is reused).
+   A vote over the ring edges that already carry a face picks the winding; a
+   free cloud has no votes and keeps the sorted order (§10.3).
 3. **Stamp and inherit.** Set the new face's `mat_nr` and `use_smooth` from the
    caller's knobs, then copy per-corner loop data (UVs, colours) from any
    existing faces sharing the new face's edges — the same shared-corner copy
@@ -355,17 +359,171 @@ more verts with no (or too few) edges to fill and no faces to dissolve.
                                                       o___o
 ```
 
-Because the polygon comes from an angular sort rather than a hull, the resulting
-n-gon's exact winding orientation is not geometrically determinate for a free
-cloud (it depends on the plane-normal sign the fit chose) — so a parity test of
-this branch must compare topology **orientation-tolerantly**. The
-`mat_nr` (and, by read-back, `use_smooth`) *are* determinate and can be pinned
-value-sensitively.
+This is the last resort: it fires only when the selection is a bare vert cloud
+that no fill or dissolve could consume. A cloud of exactly two verts is handled
+far earlier by §4; a cloud of one or zero verts matches nothing and is a no-op
+(§11).
 
-This is genuinely the last resort: it fires only when the selection is a bare
-vert cloud that no fill or dissolve could consume. A cloud of exactly two verts
-is handled far earlier by §4; a cloud of one or zero verts matches nothing and
-is a no-op (§11).
+### 10.1 The reference normal
+
+The reference normal comes from the centroid and up to four extreme verts, all
+computed in single precision:
+
+- `c`, the centroid: the running sum of `position × (1/n)` over the verts in
+  input order.
+- `far_vert`, the vert with the largest squared distance from `c`.
+  `far_direction = normalize(far_vert − c)`.
+- `side_vert`, among the verts other than `far_vert`, the one whose offset from
+  `c` has the longest component perpendicular to `far_direction`.
+  `side_direction` is that perpendicular component, normalized.
+- For four or more verts, two opposite picks. `far_opposite` is the vert other
+  than `far_vert` with the smallest `position · far_direction`. `side_opposite`
+  is the vert other than `side_vert` with the smallest
+  `position · side_direction`. Both dot products use the raw position, not the
+  offset from `c`. The picks may coincide with each other or with `far_vert` and
+  `side_vert`.
+
+Each pick replaces its running best only on a strictly better value, so a tie
+goes to the earliest vert in input order. Normalizing a vector whose squared
+length is at most `1e-35` gives the zero vector.
+
+```rust
+fn cloud_reference_normal(verts: &[VertKey]) -> (Vec3, Vec3, VertKey) {
+    let weight = 1.0 / verts.len() as f32;
+    let c = verts.iter().fold(Vec3::ZERO, |sum, &v| sum + pos(v) * weight);
+
+    let far_vert = first_max_by(verts, |v| (pos(v) - c).length_squared());
+    let far_direction = normalize_or_zero(pos(far_vert) - c);
+    let perpendicular = |v| {
+        let offset = pos(v) - c;
+        offset - far_direction * offset.dot(far_direction)
+    };
+    let side_vert =
+        first_max_by(verts.except(far_vert), |v| perpendicular(v).length_squared());
+
+    let reference_normal = if verts.len() == 3 {
+        normalize_or_zero((pos(far_vert) - c).cross(pos(side_vert) - c))
+    } else {
+        let side_direction = normalize_or_zero(perpendicular(side_vert));
+        let far_opposite =
+            first_min_by(verts.except(far_vert), |v| pos(v).dot(far_direction));
+        let side_opposite =
+            first_min_by(verts.except(side_vert), |v| pos(v).dot(side_direction));
+        normalize_or_zero(
+            (pos(far_vert) - pos(far_opposite)).cross(pos(side_vert) - pos(side_opposite)),
+        )
+    };
+    (reference_normal, c, far_vert)
+}
+```
+
+With three verts, the reference normal is the normal of the triangle
+`(c, far_vert, side_vert)`, so it points along
+`(far_vert − c) × (side_vert − c)` and the side of the line through `c` and
+`far_vert` that `side_vert` falls on fixes its sign. With four or more, it is
+the cross product of the two diagonals of the quad
+`far_vert, side_vert, far_opposite, side_opposite`; on the worked example of
+§10.3 it also points along `(far_vert − c) × (side_vert − c)`. For a collinear
+cloud every perpendicular component is zero and so is the reference normal.
+
+On a cloud that is mirror-symmetric about the line through `c` and `far_vert`,
+each candidate for `side_vert` has a mirror image at the same perpendicular
+distance. The two tie in exact arithmetic, and the last bits of the
+single-precision values decide which becomes `side_vert`. That choice flips the
+reference normal and so flips the face. Every three-vert cloud ties for
+`side_vert`, symmetric or not: `c` lies on the median from `far_vert`, so the
+other two verts' offsets sum to `−(far_vert − c)` and their perpendicular
+components are equal and opposite. A free triangle's winding is therefore
+decided by rounding. To reproduce it,
+evaluate the picks in the order and precision given above.
+
+### 10.2 The angular sort
+
+Project `far_vert − c` onto the plane perpendicular to the reference normal to
+get the start direction `u`. For each vert `v`, project `v − c` the same way to
+get `w`, and give `v` the key:
+
+- `θ`, the unsigned angle between `u` and `w`, in `[0, π]`;
+- replaced by `2π − θ` when `w` lies counter-clockwise of `u` seen from the tip
+  of the reference normal, that is when `(u × w) · reference_normal > 0`.
+
+Sort the verts by ascending key.
+
+Compute `θ` from the unit vectors `û`, `ŵ` with the half-chord arcsine form, a
+standard technique that stays accurate near `0` and `π` where `acos` of the dot
+product does not: `θ = 2·asin(|û − ŵ| / 2)` when `û · ŵ ≥ 0`, otherwise
+`θ = π − 2·asin(|û + ŵ| / 2)`. With this form `far_vert`'s key is exactly `0`.
+
+```rust
+fn clockwise_key(u: Vec3, w: Vec3, reference_normal: Vec3) -> f32 {
+    let (u_unit, w_unit) = (normalize_or_zero(u), normalize_or_zero(w));
+    let theta = if u_unit.dot(w_unit) >= 0.0 {
+        2.0 * ((u_unit - w_unit).length() / 2.0).min(1.0).asin()
+    } else {
+        PI - 2.0 * ((u_unit + w_unit).length() / 2.0).min(1.0).asin()
+    };
+    if u.cross(w).dot(reference_normal) > 0.0 { TAU - theta } else { theta }
+}
+```
+
+- **Start.** `far_vert` has key exactly `0` and sorts first.
+- **Direction.** Keys grow clockwise around the reference normal seen from its
+  tip. A vert just clockwise of `far_vert` comes second; a vert just
+  counter-clockwise of it has a key near `2π` and comes last. A vert exactly
+  opposite `far_vert` keeps key `π`.
+- **A vert on the centroid.** When `w` is zero (for example a polygon plus its
+  centre vertex), `ŵ` normalizes to zero, the dot product is `0` so the first
+  arm gives `2·asin(1/2)`, and the cross product is zero so the key stays
+  `θ = π/3`.
+- **Ties.** The sort is not stable. Verts with equal keys lie on one ray from
+  `c` after projection, including any vert on `far_vert`'s own ray, which ties
+  `far_vert` at `0`. BMesh leaves their relative order unspecified, and the
+  polygon through them is degenerate.
+
+### 10.3 Building the face and its winding
+
+Let `s[0..n]` be the sorted verts, indices taken modulo `n`. Ring edge `e_i`
+joins `s[i−1]` to `s[i]`. The edges are made in order `e_0, e_1, …, e_{n−1}`, so
+the closing edge `s[n−1]–s[0]` comes first. Each new edge has `s[i−1]` as its
+first endpoint; where the pair already shares an edge, that edge is reused as
+it is.
+
+The winding comes from a vote over the ring edges that already carry a face:
+
+1. For each ring edge with a face, take the loop at its radial entry
+   ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). If that
+   loop's vertex is `s[i−1]`, the existing face runs the edge in sorted
+   direction: one vote `with`. Otherwise one vote `against`.
+2. Only the radial-entry loop votes. Other faces around a non-manifold edge are
+   ignored. Wire edges and the edges this branch just created have no face and
+   cast no vote. Existing edges between non-consecutive sorted verts are never
+   looked at.
+3. If `with > against`, the face runs against the sort:
+   `s[0], s[n−1], s[n−2], …, s[1]`. Otherwise, ties included, it runs with the
+   sort: `s[n−1], s[0], s[1], …, s[n−2]`, the sorted cycle with its first loop
+   at `s[n−1]`.
+
+Two consistently wound neighbours run their shared edge in opposite
+directions, so a `with` vote marks an edge where sorted order would clash with
+the face already there. The new face takes the direction that clashes with
+fewer radial-entry faces, and sorted order on a tie.
+
+The face is created no-duplicate. If some face already has exactly this vertex
+cycle, in either direction, no face is made; that existing face is the result,
+and step 3 stamps it.
+
+**Free cloud.** With no face on any ring edge the vote is `0 > 0`, false, so the
+face follows the sort: clockwise around the reference normal seen from its tip.
+For a cloud whose sorted polygon is simple and contains `c`, the face normal
+points opposite the reference normal.
+
+**Worked example.** `Fixture::coplanar_vert_cloud(5, 1.0)` places five verts on
+the unit circle in the XY plane at 0°, 72°, 144°, 216° and 288°, listed
+counter-clockwise. Whichever vert is `far_vert`, `side_vert` is one of its two
+neighbours, tied in exact arithmetic (§10.1). BMesh's run takes the
+counter-clockwise neighbour, so the reference normal is `+Z`; either choice of
+`far_opposite` gives the same sign. The sort then walks clockwise seen from
+`+Z`, and the cap is the 5-gon 0° → 288° → 216° → 144° → 72°, face normal `−Z`.
 
 ---
 
@@ -417,10 +575,10 @@ strictness is inherited per branch:
   incidence. A free-net cap from §6 is wound by the rule of
   [`EDGENET_FILL.md`](EDGENET_FILL.md) §6.2, fed by the closure-edge order of
   §5 and the bridge order of [`EDGENET_PREPARE.md`](EDGENET_PREPARE.md) §5, and
-  can be compared winding-sensitively. A free edgeloop cap (§8, see
-  [`EDGELOOP_FILL.md`](EDGELOOP_FILL.md) §5) and the vert-cloud cap (§10) have
-  walk- or sort-order-dependent winding and are compared
-  **orientation-tolerantly**.
+  can be compared winding-sensitively. The vert-cloud cap (§10) is wound by the
+  vote of §10.3 over the sort of §10.2 and is compared winding-sensitively. A
+  free edgeloop cap (§8, see [`EDGELOOP_FILL.md`](EDGELOOP_FILL.md) §5) is
+  compared as that chapter describes.
 - **The `mat_nr` / `use_smooth` knobs** are observable on the §6 free-net caps
   and the §10 vert-cloud n-gon; pin them by an explicit face read-back (the
   smooth bit has no canonical-form bridge — the same gap
@@ -448,7 +606,7 @@ Strong cases to cover (built on fixtures from
   created. The §6 pin.
 - **Loose vert cloud → one n-gon.** `Fixture::coplanar_vert_cloud(n, r)`,
   `geom` = the verts; assert one n-gon and `n` boundary edges created,
-  orientation-tolerant on winding, `mat_nr` value-sensitive. The §10 pin, with a
+  winding-sensitive (§10.3), `mat_nr` value-sensitive. The §10 pin, with a
   `mat_nr` / `use_smooth` stamp/zero contrast.
 - **Isolated vert closes a chain → fill.** `Fixture::open_chain_with_free_vert`,
   `geom` = the 5 verts + 3 chain edges; assert the two closure edges are added

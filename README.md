@@ -1674,11 +1674,13 @@ its Euler-operator core:
     [edgeloop fill](operators/EDGELOOP_FILL.md) as the around-existing-geometry
     fallback (§8); the **disabled, editor-history-only** select-line branch,
     triaged-excluded (§9); and the last-resort **vert-cloud n-gon** — angular
-    sort about the centroid then cap, winding non-determinate (§10). Closes with
+    sort about the centroid then cap, wound clockwise around an extreme-point
+    reference normal unless a vote over faces already on the ring edges reverses
+    it (§10). Closes with
     the §11 edge-case taxonomy (0/1 vert, already-edged pair, single face,
     branched selection) and the §12 per-branch equivalence analysis (whole-mesh
-    canonical for the routing decision; winding-sensitive on free-net caps,
-    orientation-tolerant on free edgeloop and vert-cloud caps;
+    canonical for the routing decision; winding-sensitive on free-net and
+    vert-cloud caps, orientation-tolerant on free edgeloop caps;
     `mat_nr` / `use_smooth` by read-back). It **invents almost no geometry
     itself** — every fill delegates to an existing operator.
 
