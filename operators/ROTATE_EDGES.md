@@ -5,8 +5,8 @@ selected edge to its other diagonal" tool. Where the single-edge
 **edge-rotate** Euler-composed operation
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
 rotate") handles one manifold edge in isolation — join its two faces with
-JFKE, re-split along the other diagonal with SFME — rotate-edges is the
-**operator-level layer on top**: it takes a *set* of edges plus a
+the composed face join, re-split along the other diagonal with SFME —
+rotate-edges is the **operator-level layer on top**: it takes a *set* of edges plus a
 direction flag, decides per edge whether the rotation is *eligible*,
 sequences the eligible rotations in a careful order, skips the ineligible
 ones silently, and reports the surviving rotated edges in an output slot.
@@ -37,7 +37,7 @@ arrive in the input slot.
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
 | `edges` | edge set | (required) | The input ("selected") edges. Each is a candidate to rotate; ineligible ones are skipped (§3). |
-| `use_ccw` | bool | `false` | Direction. When `true`, each edge rotates **counter-clockwise** (its new diagonal connects the corner pair reached by stepping *forward* around each adjacent face from the shared edge); when `false`, clockwise (stepping *backward*). This is the exact `ccw` flag of the single-edge primitive ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9). |
+| `use_ccw` | bool | `false` | Direction, passed unchanged as the `ccw` flag of the single-edge primitive ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge rotate", *Direction*). It picks which of the edge's two faces is the join's first face, and that face decides the outputs' first loops, their per-face data and the stored normal they carry inside the body ([`../BMESH.md`](../BMESH.md) §11.3). On two triangles both values connect the same two apexes. On larger faces they connect different corner pairs. |
 
 The operator emits one output buffer:
 
@@ -677,10 +677,13 @@ selection-flush, which re-selects the rotated edges).
 - **Single edge whose target diagonal already exists.** Ineligible by the
   "exists" guard (§3 condition 2). No-op.
 
-- **`use_ccw = true` vs `false` on the same edge.** The two directions
-  connect *different* corner pairs (§1) — the resulting diagonals differ. On
-  a symmetric quad both directions are eligible and produce mirror-image
-  results; the contrast pair pins that the flag is load-bearing.
+- **`use_ccw = true` vs `false` on the same edge.** The flag picks which
+  face is the join's first face (§1). On two triangles both values land the
+  same diagonal, and the results differ in each output face's first loop, its
+  per-face data and its stored normal inside the body
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
+  rotate", worked example). When the two faces have more than three sides, the
+  values also land different diagonals.
 
 - **Multiple disjoint eligible edges.** Each rotates independently (§4.1).
   Order-independent result; element counts unchanged; each edge on its other
@@ -746,9 +749,10 @@ fn rotate_edges(mesh: &mut Mesh, params: RotateEdgesParams) {
 
 The single primitive this operator stands on is the **single-edge
 edge-rotate** of
-[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9 — JFKE to
-join the two faces, SFME to re-split along the other diagonal, with the
-direction flag selecting the corner pair and the guards rejecting
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9 — the
+composed face join to join the two faces, SFME to re-split along the other
+diagonal, with the
+direction flag selecting the join's first face and the guards rejecting
 exists/degenerate results. Rotate-edges adds **no new Euler operator**; its
 entire contribution is:
 
@@ -758,7 +762,9 @@ entire contribution is:
 - the §6 output slot.
 
 The Euler-operator inventory is therefore exactly the single-edge
-primitive's: **JFKE** (join the two faces) then **SFME** (re-split),
+primitive's: the **composed face join**
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
+join") then **SFME** (re-split),
 invoked once per successfully-rotated edge. No vertex is created or killed;
 no face count changes.
 
@@ -769,7 +775,7 @@ no face count changes.
 For a selection of `k` input edges:
 
 - **Disjoint case** (§4.1): O(`k`) rotations, each O(face size) for the
-  JFKE+SFME surgery and per-loop customdata transfer. Total O(`k · s`) for
+  join-and-split surgery and per-loop customdata transfer. Total O(`k · s`) for
   average face size `s`.
 
 - **Shared-face case** (§4.2): the heap holds at most `k` entries; each
@@ -781,7 +787,7 @@ For a selection of `k` input edges:
   bounded number of times.
 
 The dominant constant factor, as with the other surgery operators, is the
-per-loop customdata transfer the JFKE+SFME pair performs on the two faces of
+per-loop customdata transfer the join-and-split pair performs on the two faces of
 each rotation; the heap bookkeeping is dwarfed by it on faces carrying UVs /
 colours.
 
@@ -797,7 +803,7 @@ Two rotate-edges implementations are considered compatible if, for every
   comparison ignores the buffer and compares the resulting mesh topology, so
   its ordering is not observable for parity.
 
-- **Per-face customdata identity after each rotation.** The JFKE+SFME pair
+- **Per-face customdata identity after each rotation.** The join-and-split pair
   assigns per-face / per-loop customdata to the re-split faces from the
   joined face; two implementations must follow the same single-edge-rotate
   customdata convention (the same one
@@ -828,10 +834,14 @@ Strong A/B cases to cover (building on
   meaningful case; reduces to the single-edge primitive (§7). Pins the
   `{exists}`-only guard and the basic surgery.
 
-- **`use_ccw = true` vs `false` contrast.** Same fixture, both directions;
-  pin that the two flags connect different corner pairs (the directions are
-  mirror images on a symmetric quad). The contrast is what makes the flag
-  load-bearing rather than incidental.
+- **`use_ccw = true` vs `false` contrast.** Two cases. On
+  `two_tris_shared_diagonal` both directions land `{1,3}`; pin the
+  difference in which face is the join's first face, read off each output
+  face's first loop and per-face data (the worked table in
+  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
+  rotate"). On `two_quads_shared_edge`, rotating `{1,2}` with face 1 holding
+  the edge's radial entry, `use_ccw = false` lands `{0,5}` and
+  `use_ccw = true` lands `{3,4}`; pin the two different diagonals there.
 
 - **Single ineligible edge → no-op.** A boundary edge of `quad` (radial 1)
   or a wire edge; the operator leaves the mesh unchanged and `edges.out`

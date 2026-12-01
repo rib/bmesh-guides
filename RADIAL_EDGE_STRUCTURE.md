@@ -3106,13 +3106,31 @@ fails a "beauty" heuristic.
 - *Degree 2* — merge its two edges into one with JEKV (§8.2); incident faces
   each lose a corner.
 - *Manifold interior* (every incident edge has radial 2, all faces in one fan) —
-  join the surrounding faces pairwise with JFKE until a single face encloses the
-  vertex, leaving it at degree 2, then remove it with JEKV. The result is one
-  face spanning the former fan with the vertex's corner gone.
+  with four or more spokes, three steps of the composed face join (above), each
+  in its deleting mode:
+  1. Reserve two spokes, `base` (the disk anchor) and `keep`, and join faces
+     pairwise across every other spoke until two faces remain at the vertex.
+  2. Collapse the vertex along `base`: one n-input join of every face still at
+     the vertex, which kills the vertex as a buried vertex, then a re-split of
+     the union between the far ends of `base` and of its disk successor.
+  3. Join the two faces of that re-split pairwise across the new edge.
+
+  No JEKV runs. The result is one face spanning the former fan with the
+  vertex's corner gone.
+  [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.7 defines the
+  reserved spokes and gives the schedule.
+
+  With three spokes every spoke shares a face with the anchor, so there is no
+  `keep` spoke. The fan takes one pairwise deleting join across the anchor
+  spoke, then the plain collapse: JEKV (§8.2) on the vertex, now at degree 2.
+  There is no re-split and no final join; see
+  [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.7,
+  "Low-valence special cases — the no-keep branch".
 - *Manifold boundary* (the vertex lies on an open edge; its faces form one fan
-  bounded by two boundary edges) — join the interior face pairs as above; the
-  vertex ends at degree 2 on the boundary and is removed with JEKV, leaving the
-  boundary edge spanning the gap.
+  bounded by two boundary edges) — the same schedule, but its outcome depends on
+  which reserved spokes are boundary edges, and on most boundary fans the vertex
+  is not removed. [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md)
+  §6.7, "Boundary fans", gives the rule.
 - *Non-manifold* (some incident edge has radial ≥ 3, or the faces form more than
   one fan) — there is no single well-defined heal, so the dissolve is declined
   (returns failure) rather than guessing. (One common variant accepts only the
@@ -3120,8 +3138,13 @@ fails a "beauty" heuristic.
   manifold-boundary case.)
 
 The merged face's loop cycle is the concatenation of the surrounding faces'
-boundaries with the dissolved corner removed, and it keeps the surviving face's
-attributes. An equivalent implementation must make the same per-case
+boundaries with the dissolved corner removed. It is a new face: each join copies
+its per-face data and stored normal from its first face, and
+[`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.7, "Helper
+donor rule", names the input face whose data reaches the result. A direct
+call of the vertex dissolve gets no normals refresh ([`BMESH.md`](BMESH.md)
+§11.3), so the merged face keeps that copied normal. An equivalent
+implementation must make the same per-case
 accept/decline decision and produce a merged face with the same boundary
 (equivalence judged per [`MESH_COMPARISON.md`](MESH_COMPARISON.md)).
 

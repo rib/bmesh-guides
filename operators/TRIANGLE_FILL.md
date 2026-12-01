@@ -48,9 +48,9 @@ called with a no-double discipline so a triangle whose three edges already exist
 reuses them rather than duplicating. The beautify post-pass is the
 `beautify_fill` operator (a sibling fill operator, tracked in the
 [Fill operators](https://github.com/kurn-app/bmesh-parity/blob/main/BMESH_PARITY.md) overview);
-the dissolve post-pass is built from the Join-Face-Kill-Edge (JFKE) Euler
-operator ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) via
-`BM_faces_join_pair` ([`../BMESH_API.md`](../BMESH_API.md) §5).
+the dissolve post-pass is built from the pairwise form of the composed face
+join, `BM_faces_join_pair` ([`../BMESH_API.md`](../BMESH_API.md) §5;
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face join").
 
 ---
 
@@ -582,9 +582,10 @@ The pass walks every edge flagged "new" interior (§5) and, for each:
 
 - If the edge is **manifold** (`BM_edge_is_manifold`,
   [`../BMESH_API.md`](../BMESH_API.md) §6 — exactly two faces on its radial
-  cycle), join its two faces into one with `BM_faces_join_pair` (the JFKE
-  primitive, [`../BMESH_API.md`](../BMESH_API.md) §5;
-  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4), then kill
+  cycle), join its two faces into one with `BM_faces_join_pair` (the composed
+  face join's pairwise form in its non-deleting mode,
+  [`../BMESH_API.md`](../BMESH_API.md) §5;
+  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9), then kill
   the now-edgeless edge. The joined face is re-flagged "new" so a chain of
   interior edges collapses progressively into one face.
 - If the edge ended up with **no** faces (a loose interior edge — possible in a
@@ -608,8 +609,8 @@ This is the path the editor's "fill then make n-gon" behaviour rides on.
      0 _/______1 _/______2                  0 _______ 1 _______ 2
 
    strip fill, four triangles:             the three interior edges
-     A=(5,4,0)  B=(0,4,1)                   4-0, 4-1, 3-1 are JFKE-joined
-     C=(4,3,1)  D=(1,3,2)                   away; the six boundary edges
+     A=(5,4,0)  B=(0,4,1)                   4-0, 4-1, 3-1 are dissolved
+     C=(4,3,1)  D=(1,3,2)                   by joins; the six boundary edges
    interior edges: 4-0, 4-1, 3-1           0-1-2-3-4-5 survive
 ```
 

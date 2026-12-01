@@ -468,12 +468,11 @@ input is an input on which *every* candidate ties. The pop order among
 those tied candidates is therefore not a curiosity; it is the operator's
 normal operating regime, and it is **observable**.
 
-**Why it is observable.** Each merge donates the surviving face's
-identity (and customdata) from the *radial entry* of the popped edge —
-the "first-passed loop's face wins" rule of
-[`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §3.1. And this operator's merge
-is a member of the **face-join family**, which **constructs** its union
-as a new face
+**Why it is observable.** Each merge copies its per-face data from the
+face on the popped edge's *radial entry*, the first-passed-loop donor
+rule of [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §3.1. And this
+operator's merge is a member of the **face-join family**, which
+**constructs** its union as a new face
 ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
 join"); constructing a face mints a fresh loop on every perimeter edge
 and so — by the radial **append** rule
@@ -1085,11 +1084,12 @@ Cases worth calling out:
   and it pairs naturally with an empty `edges` input.
 
 - **Customdata on a merged face.** Each `BM_faces_join_pair`
-  call inside the edge pass follows the same identity rule as
-  [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §3.1 — the first-passed
-  loop's face survives. The edge pass passes `e.l` first and
-  `e.l.radial_next` second, so the face whose loop is `e.l`
-  wins. Across a *chain* of merges this compounds: the merged
+  call inside the edge pass follows the same donor rule as
+  [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §3.1: the new merged face
+  copies the per-face data of the first-passed loop's face. The edge
+  pass passes `e.l` first and `e.l.radial_next` second, so the face
+  whose loop is `e.l` is the donor. Across a *chain* of merges this compounds:
+  the merged
   face re-seats itself as the radial entry of its own perimeter
   ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3), so the next
   merge along the chain donates from the *running* merged face,
@@ -1339,8 +1339,9 @@ priority queue changes the operator's observable output on tied input.
 The Euler-operator inventory the algorithm uses (per
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8):
 
-- **JFKE** (`BM_faces_join_pair`) — for the per-edge face-merge
-  in §5.2.
+- **The composed face join**, pairwise form (`BM_faces_join_pair`,
+  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
+  join") — for the per-edge face-merge in §5.2.
 - **JVKE** / **edge collapse** (`BM_vert_collapse_edge`) — for
   the vert-pass collapses in §6.2 and the §7 sweep.
 - **Edge kill** / **vert kill** — for the §5.4 cleanup.

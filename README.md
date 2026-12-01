@@ -545,7 +545,8 @@ its Euler-operator core:
     re-evaluation that makes the result depend on the *edge set* not its input
     order, the skip-don't-fail handling of ineligible edges, and the
     `edges.out` slot. Adds **no new Euler operator** — every rotation is one
-    JFKE + SFME of the single-edge primitive; element counts are unchanged
+    composed face join + SFME of the single-edge primitive; element counts are
+    unchanged
     (only incidence moves). Cross-links
     [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9 for the primitive
     it delegates to, [`DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) for the
@@ -559,8 +560,8 @@ its Euler-operator core:
     triangles, gather the manifold interior edges shared by two input
     triangles that pass a set of **delimit** gates (seam, sharp, material, UV,
     vertex-colour, fold-angle, quad-shape), and merge the surviving candidates
-    **best-quad-first** into quads via the JFKE primitive
-    ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.4). Adds the
+    **best-quad-first** into quads via the composed face join
+    ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9). Adds the
     per-candidate join-quality (quad-error) measure, the greedy priority sweep
     with stale-candidate skipping, the optional `topology_influence`
     grid-flow re-prioritisation, and the `faces.out` / `deselect_joined`
@@ -1235,14 +1236,14 @@ its Euler-operator core:
     `use_dissolve`), the §3 robust fill-normal derivation, the §4
     winding-from-boundary vote (rim-of-a-hole case), the §5 per-triangle
     no-double face surgery, the §6 beautify edge-rotation post-pass, the §7
-    `use_dissolve` JFKE-join-to-n-gon post-pass, the §8 edge cases (open net,
+    `use_dissolve` join-to-n-gon post-pass, the §8 edge cases (open net,
     multi-loop annulus, non-planar, degenerate), and the §9 equivalence
     analysis — why the default fill is **not** naively isomorphism-comparable
     (non-unique interior triangulation) and the three comparison strategies,
     the cleanest being `use_dissolve = true` whole-mesh isomorphism. Cross-links
     [`CONVEX_HULL.md`](operators/CONVEX_HULL.md) for the parallel
     non-uniqueness argument and [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)
-    §8.4 for the JFKE dissolve primitive.
+    §9 for the composed face join the dissolve post-pass uses.
 
 54. **[`SOLIDIFY.md`](operators/SOLIDIFY.md)** — the **solidify face region**
     operation: give a selected face sheet volume by keeping the original as the
@@ -1262,14 +1263,16 @@ its Euler-operator core:
     operation: iteratively flatten selected faces toward their own best-fit
     plane. Each non-triangle selected face contributes a point-and-normal plane
     (the face's length-weighted median center as the point — *frozen* at the
-    input geometry — and the face's *live cached normal* as the orientation,
-    §3.2 / §4.1 / §4.3); every vertex is **orthogonally projected** onto its
+    input geometry — and the face's stored normal from before the call as the
+    orientation, §3.2 / §4.1 / §4.3); every vertex is **orthogonally
+    projected** onto its
     incident faces' planes and pulled toward the **mean** of those projections,
     blended by `factor` (§4.2 / §5.1). The `iterations` loop lets a **connected
     patch** of faces, which fight over shared verts, converge, with an early-out
     when a pass moves nothing (§5.3). A **position-only** operator in the
     [`SMOOTH_VERT.md`](operators/SMOOTH_VERT.md) / [`TRANSFORM.md`](operators/TRANSFORM.md)
-    family — `ΔV = ΔE = ΔF = 0`, no Euler operator, normals-recalc only — whose
+    family — `ΔV = ΔE = ΔF = 0`, no Euler operator — that, unlike them, leaves
+    every stored normal as it was, and whose
     declared `geom.out` slot is always **empty** (§1.1). **Triangles are skipped**
     on side count (§3.1). Contrasts smooth-vert (which averages neighbour
     *positions*, not face *projections*) and connect-verts-nonplanar (which

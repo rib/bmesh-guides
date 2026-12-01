@@ -201,10 +201,11 @@ Two facts about this transform are load-bearing:
   disconnected-result consequence. The frame split is intentional: **§3 owns
   the `matrix` frame; §4 does not.**
 
-Normals are recomputed after the weld (the operator carries a normals-calc flag),
-so a parity implementation recomputes face/vertex normals on the affected
-geometry at the end rather than trying to derive them mid-surgery. The winding
-itself, though, is fixed by the reflection and must be allowed to stand.
+Each clone keeps the stored normal duplicate copied from its original until
+an outermost run's return refreshes every normal
+([`../BMESH.md`](../BMESH.md) §11.3), so the output normals follow the
+reflected winding. The winding itself is fixed by the reflection and must be
+allowed to stand.
 
 ### 3.1 Why the winding flip is observable (and where it isn't)
 
@@ -437,9 +438,8 @@ fn mirror(mesh: &mut Mesh, params: MirrorParams) -> Vec<ElemRef> {
     //    surviving original is kept.
     weld_verts(mesh, WeldVertsParams { targetmap: weld_map, use_centroid: false });
 
-    // 6. Recompute normals on the affected geometry; surface the surviving
-    //    clone as geom.out.
-    recompute_normals(mesh, &dup.geom_out);
+    // 6. Surface the surviving clone as geom.out. The body computes no
+    //    normal; an outermost run's return refreshes them all (§3).
     surviving(&dup.geom_out) // minus the welded-away seam clones
 }
 ```

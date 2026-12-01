@@ -126,20 +126,22 @@ wire and boundary edges" should use the lower-level edge-kill API.
 
 ### 3.1 What "merge" actually means
 
-For the manifold face-pair case, `BM_faces_join_pair` performs the
-**JFKE** Euler operation
-([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4): the
-two loops sharing the edge are removed, the two faces' loop cycles are
-spliced into one, and one of the two original face headers is retained
-to become the merged face's identity. The survivor is the face on the
-**first-passed loop** `l_a`, and this matters for per-face customdata.
+For the manifold face-pair case, `BM_faces_join_pair` is the pairwise
+form of the **composed face join**
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
+join"), called in its non-deleting mode (this guide's §6.4). It builds
+the merged face as a new face over the two faces' outer boundary and kills
+both input faces. The new face copies its per-face
+data from the face on the **first-passed loop** `l_a`, which takes the
+role of `region[0]`.
 
 Which physical face that resolves to is fixed by the
 `BM_edge_loop_pair` ordering convention. `BM_edge_loop_pair(e, &l_a,
 &l_b)` returns `l_a = e.l` (the dissolved edge's **radial entry**) and
 `l_b = e.l`'s radial-next (the other loop of the two-loop radial cycle).
-`BM_faces_join_pair` keeps `l_a`'s face, so **the merged face inherits
-the identity and per-face customdata of the face on `e.l`** — the
+So **the merged face takes the per-face customdata, material, header
+flags other than the selection flags, and stored normal of the face on
+`e.l`**, the
 dissolved edge's radial entry. This is the direct analogue of
 dissolve-verts' rule, where the merged face inherits the customdata of
 the radial entry of the **first radial-2 spoke in disk order from
@@ -149,6 +151,12 @@ first spoke that actually has a loop pair, here it is anchored on the
 dissolved edge `e` itself — which is radial-2 by precondition, so no
 stepping is needed and `e` plays the role of that first qualifying
 spoke.
+
+The copied stored normal holds inside the operator's body only. When
+dissolve-edges runs as the outermost operator, the framework recomputes
+every stored normal on return ([`../BMESH.md`](../BMESH.md) §11.3; the
+per-operator table under "The union's stored normal" in
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9).
 
 A loopmesh-only implementor needs two things to reproduce this winner.
 First, choose `l_a = e.l` as the first-passed loop (not `l_b`, not an
@@ -703,7 +711,7 @@ For every input edge `e`:
   its union, it does not recycle an input handle), but it inherits the
   **per-face customdata** of the face on `l_a` (the join seeds the union
   from its first face), which is what "the face on `e.l` wins" means here.
-  This is the same survivor convention dissolve-verts uses for
+  This is the same donor convention dissolve-verts uses for
   the entry of the first radial-2 spoke at the dissolved vert
   ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3 / §11), with the
   dissolved edge `e` standing in for that spoke (see §3.1).
@@ -971,10 +979,11 @@ Cases worth calling out:
   non-null) and the collapse pass handles it. The two cleanup paths
   do not conflict.
 
-- **Customdata on the merged face.** `BM_faces_join_pair`'s identity
-  rule (first-passed loop `l_a`'s face wins) determines which source
-  face's per-face customdata survives; with `l_a = e.l` from
-  `BM_edge_loop_pair`, the survivor is the face on the dissolved edge's
+- **Customdata on the merged face.** `BM_faces_join_pair`'s donor
+  rule (the new face copies from first-passed loop `l_a`'s face)
+  determines which source face's per-face customdata the merged face
+  carries; with `l_a = e.l` from
+  `BM_edge_loop_pair`, the donor is the face on the dissolved edge's
   **radial entry** (§3.1, §6.4, §11). The two source faces' per-loop
   customdata for the surviving loops is unchanged; only the two
   loops that touched the dissolved edge are removed (and their
@@ -1172,8 +1181,9 @@ Two implementation notes that mirror BMesh's behaviour exactly:
 The Euler-operator inventory the algorithm uses (per
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8):
 
-- **JFKE** (`BM_faces_join_pair`) — for the per-edge face-merge in
-  phase 4.
+- **The composed face join**, pairwise form (`BM_faces_join_pair`,
+  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
+  join") — for the per-edge face-merge in phase 4.
 - **SFME** (`BM_face_split`) — for the n-gon corner diagonal in the
   `use_face_split` pre-pass (the same `bm_face_split` helper
   dissolve-verts uses; see [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4
@@ -1245,7 +1255,8 @@ post-dissolve meshes are **isomorphic per
   not re-derived from build order (§3.1, §6.4).
   `BM_edge_loop_pair(e, &l_a, &l_b)` returns
   `l_a = e.l` and `l_b = e.l`'s radial-next, and `BM_faces_join_pair`
-  keeps `l_a`'s face. On a **pristine** flanking pair — no loop yet
+  copies the per-face data of `l_a`'s face onto the new merged face. On a
+  **pristine** flanking pair — no loop yet
   removed from `e`'s radial cycle — the entry reads as the loop of the
   **second-built** of the two faces, which is how the fixtures below are
   hand-traced; it is a reading of that state, not the rule, and it stops
@@ -1263,7 +1274,7 @@ post-dissolve meshes are **isomorphic per
   edge's radial entry, not the other flanking face. The iteration order
   of the input edge set only affects *which merged face* a given source
   face's customdata flows into when several edges merge overlapping face
-  regions; for a single isolated edge the survivor is fixed entirely by
+  regions; for a single isolated edge the donor is fixed entirely by
   `e.l`.
 - **Customdata identity on collapsed-edge survivors** (`use_verts`).
   Same rule as dissolve-verts §11; pinning requires per-edge

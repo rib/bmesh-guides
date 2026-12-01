@@ -620,15 +620,17 @@ For every input vert `v` that is **not** flagged as edge-pair:
 
 - For each edge `e` incident at `v` whose radial cycle has exactly two
   loops (`BM_edge_loop_pair(e)` returns the two loops), call
-  `BM_faces_join_pair` on those two loops. The two faces on either side
-  of `e` are merged into one; `e` and the two corner loops on it are
-  destroyed; the surviving face's loop cycle picks up the corner
-  vertices that used to belong to the killed face.
+  `BM_faces_join_pair` on those two loops. This is the pairwise form of
+  the composed face join
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
+  join"): it builds a new face over the two faces' outer boundary, copying
+  per-face data from the face on the first-passed loop, and kills both
+  input faces. `e` is left as a wire edge (property 3 below).
 
 The per-edge-pair join is repeated for every edge of `v` that qualifies
 (radial-2). A vert with `k` such edges undergoes `k` successive
-join-pair calls, each removing one spoke. The result is the same
-merged face that a single `BM_faces_join` call over the `k` source
+join-pair calls, each merging the two faces across one spoke. The result
+is the same merged face that a single `BM_faces_join` call over the `k` source
 faces would have produced — see §6.5 — but the operator chooses
 join-pair over join-multi here because the per-pair calls keep the
 data-structure invariants intact between joins (and the perimeter of
@@ -657,7 +659,7 @@ rule below, and all three are specific to the **set-input** form:
 
 A note on customdata: each join-pair call uses the rule of
 `BM_faces_join_pair` (see [`../BMESH_API.md`](../BMESH_API.md) §5),
-which keeps the *first-passed* face's per-face customdata. The merged
+which takes the *first-passed* face as the donor. The merged
 face is freshly created and seeded from that first-passed face's
 attributes; the second-passed face contributes none of its per-face
 customdata. The first-passed loop is the one the phase's edge walk
@@ -678,8 +680,9 @@ reproducible:
 - **Which side of that edge wins.** The join is called as
   `BM_faces_join_pair(l_a, l_b, delete=false, double_out=none)` with `l_a`
   the firing edge's **radial entry** (`e.l`) and `l_b` its radial partner.
-  The survivor's customdata comes from `l_a`'s face. The entry is read from the edge,
-  not derived from build order (§3.1, point 2); on a *pristine*
+  The donor of the merged face's per-face customdata is `l_a`'s face. The
+  entry is read from the edge, not derived from build order (§3.1, point 2);
+  on a *pristine*
   two-face edge it reads as the loop of the **second-built** of the two
   flanking faces, which is how the worked examples below hand-trace it —
   but by the time this phase runs on a *later* vertex of the same
@@ -2677,15 +2680,16 @@ fn boundary_tear_pre_pass(mesh: &mut Mesh, verts: &[VertRef]) {
 The Euler-operator inventory the algorithm conceptually uses (per
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8):
 
-- **JFKE** (`BM_faces_join_pair`) — for the per-edge fan merge in phase
-  3, and for that only. It is **not** the primitive the many-input
-  `BM_faces_join` is built from: that form is a *boundary construction*
-  (a fresh union face minted over the region's outer boundary) followed
-  by an edge/vertex-kill **cascade** that takes the source faces as
-  collateral — see [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.2 and
-  §9.1, and [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
-  §9 ("Face join"). Nothing in dissolve-verts calls the many-input form;
-  the fan merge is pairwise at every valence (§6.5).
+- **The composed face join**, pairwise form (`BM_faces_join_pair`) — for
+  the per-edge fan merge in phase 3, and for that only. The pairwise form
+  is the many-input `BM_faces_join` called
+  with two faces: a *boundary construction* (a fresh union face minted
+  over the region's outer boundary) that here, in the non-deleting mode,
+  kills the two source faces by name — see
+  [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.2, §4.1.6 and §9.1, and
+  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9 ("Face
+  join"). Nothing in dissolve-verts calls the many-input form with more
+  than two faces; the fan merge is pairwise at every valence (§6.5).
 - **SFME** (`BM_face_split`) — for the n-gon corner diagonal drawn by
   the shared corner-splitting pre-pass routine, which both
   `use_face_split` and `use_boundary_tear` run (§4.1, §5.1).

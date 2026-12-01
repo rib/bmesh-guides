@@ -563,7 +563,8 @@ entry ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5,
 "Where a new radial loop splices in"). The source is therefore the loop
 that followed the entry before the wall arrived. If the wall's loop is
 alone on `e_old`, nothing is copied: the wall keeps default loop data and
-default face attributes, and a zero cached normal (§4.7).
+default face attributes, and inside the operator's body a zero stored normal
+(§4.7).
 
 The delete pass and the kept-original flip have already run (§3), so the
 source depends on which faces are still on `e_old`:
@@ -743,11 +744,15 @@ face, so excluding it only suppresses the wall.
 
 The operator does not compute a geometric normal for a wall. In the same
 copy that fills the wall's loops (§4.3), it copies the source face's whole
-face attribute block, cached face normal included. The wall's stored
-normal is therefore the source face's stored normal at the moment the wall
-is built. Nothing later refreshes it unless a normals update runs. When
-there is no source face (§4.3 table), the wall keeps the zero normal that
-face creation gives it.
+face attribute block, stored face normal included. Inside the operator's
+body, and in any operator that runs extrude nested, the wall's stored normal
+is therefore the source face's stored normal at the moment the wall is built.
+When there is no source face (§4.3 table), the wall keeps the zero normal
+that face creation gives it. An outermost run's return refreshes every
+normal ([`../BMESH.md`](../BMESH.md) §11.3), and since extrude moves no
+vertex every wall is then zero-area and stores `(0, 0, 0)`
+([`../BMESH.md`](../BMESH.md) §11.1.4). The rest of this section gives the
+body values.
 
 Let `n` be an input face's stored normal when the
 operator starts. The duplicate step copies `n` onto the duplicate cap. The
@@ -761,7 +766,8 @@ its stored normal to `−n`. Walls are built after that (§3). So:
 - A wall whose source is a surround face gets that surround's normal.
 
 A later pass that reads wall normals before any refresh sees these
-values. [`SOLIDIFY.md`](SOLIDIFY.md) §4.4 (fallback 1) and §7.4 do: the
+values. Solidify runs extrude nested, so there is no refresh between the
+two, and [`SOLIDIFY.md`](SOLIDIFY.md) §4.4 (fallback 1) and §7.4 read them: the
 non-manifold-vertex normal sums the stored normals of
 the faces around a duplicate vert, duplicate wings and walls alike.
 Solidify reverses its input before calling extrude, so with `n0` the
@@ -773,12 +779,12 @@ The six normals cancel in opposite pairs, up to the single-precision
 residual examined in [`SOLIDIFY.md`](SOLIDIFY.md) §7.4. An implementation
 that gave the walls the cap's normal, or recomputed them, would not cancel.
 
-A degenerate wall (a zero-area quad, which is exactly the pre-offset state
-in solidify) has **no** meaningful geometric normal of its own; the
-inherited stored normal is the only sensible value, and an implementation
-that instead recomputes the wall's geometric normal at that moment gets zero
-and diverges. See [`SOLIDIFY.md`](SOLIDIFY.md) §7.4 for the worked
-consequence.
+Inside the body a wall is still zero-area (in solidify, before the offset)
+and has no geometric normal of its own. An implementation that recomputes the
+wall's normal at that point gets zero instead of the copied value and diverges
+in solidify; see [`SOLIDIFY.md`](SOLIDIFY.md) §7.4 for the worked
+consequence. An implementation that keeps the copied value at an outermost
+extrude's return diverges the other way, since BMesh returns zero there.
 
 ---
 
@@ -1660,11 +1666,7 @@ Other observable contracts:
   duplicate sub-operator's face-map.
 - *Selection history, if `use_select_history` was on, is remapped* — any
   named element that was extruded is rewritten to its duplicate.
-- *Normals are scheduled for recompute.* The operator is in the class
-  whose framework auto-marks per-vertex / per-face normals dirty on
-  commit. Implementations matching this behaviour should either
-  recompute normals before returning or expose a per-element
-  normal-dirty bit so the next consumer recomputes them lazily.
+- *Normals are recomputed on return* from an outermost run (§4.7).
 
 ---
 

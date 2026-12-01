@@ -6,8 +6,8 @@ Planar-faces nudges the vertices of each selected non-triangle face onto the
 plane that best represents that face, blends the nudge by a `factor` weight, and
 repeats the whole process `iterations` times so that a *patch* of connected
 faces converges toward a shared flat configuration. It changes **no topology**
-and **no attribute other than position** (and the cached normals position
-feeds) — like [`SMOOTH_VERT.md`](SMOOTH_VERT.md) and
+and **no attribute other than position**, and it leaves the stored normals as
+they were (§1.1) — like [`SMOOTH_VERT.md`](SMOOTH_VERT.md) and
 [`TRANSFORM.md`](TRANSFORM.md), it is a **position-only** operator that adds no
 Euler operator of its own.
 
@@ -17,7 +17,7 @@ onto the face plane**, accumulated over every selected face that vertex belongs
 to. Everything subtle about it lives in five places:
 
 1. **What "the face plane" is** — the plane through the face's
-   length-weighted median center with the face's *cached* normal as its
+   length-weighted median center with the face's *stored* normal as its
    orientation. It is **not** a least-squares fit; it is a point-and-normal
    plane, and the point is frozen at the input geometry (§3, §4).
 2. **The per-vertex target as a mean of projections** — each selected face
@@ -25,19 +25,18 @@ to. Everything subtle about it lives in five places:
    several selected faces is pulled toward the **running mean** of those
    projections (§4).
 3. **The factor blend and the iteration loop** — each iteration lerps every
-   moved vertex toward its mean projection by `factor`, then re-flattens only
-   the faces touched by a vertex that actually moved, with an early-out when an
-   iteration changes nothing (§5).
+   vertex whose target is off its position toward that target by `factor`, then
+   re-marks every face around every vertex it projected, with an early-out when
+   no target is off its position (§5).
 4. **The triangle skip** — triangles are already planar, so they are excluded
    from the selection's working set entirely (§3.1, §7).
-5. **The frozen plane center** — the plane *point* is computed once per face up
-   front and reused for every iteration, even as the vertices move; only the
-   *normal* is the live cached normal (§4.3). This is parity-critical.
+5. **The frozen plane** — each face's plane is fixed for the whole call
+   (§4.3).
 
 In the operator taxonomy planar-faces is a **non-destructive, position-only,
 multi-pass** relaxation: every input element survives, every edge/face/loop and
 per-element attribute is exactly as it was, and the only mutation is the
-position layer (and the normals derived from it). Its `geom.out` slot is part
+position layer. Its `geom.out` slot is part
 of the operator's declared interface but is **never populated** by the
 algorithm (§1.1).
 
@@ -66,12 +65,11 @@ declared interface and the actual behaviour diverge, and it is parity-relevant:
 an implementation that *filled* `geom.out` with, say, the moved verts would
 diverge from BMesh, which leaves it empty.
 
-The operator carries the framework's **normals-recalc / select-flush** flags:
-after the passes, affected faces' and verts' cached normals are recomputed from
-the new positions, and the selection is flushed and validated (the same
-`NORMALS_CALC` / select-flush bookkeeping [`TRANSFORM.md`](TRANSFORM.md) §5.1
-describes). That bookkeeping is operator-framework plumbing, not parity-relevant
-mesh semantics — the parity-relevant output is purely the moved positions.
+The operator carries the framework's select-flush and select-validate flags but
+not the normals-refresh flag ([`../BMESH.md`](../BMESH.md) §11.3), and its body
+writes no stored normal. Every face and vertex it moves therefore returns with
+the stored normal it had before the call, which no longer matches its corners.
+A caller that needs current normals refreshes them after the call.
 
 ---
 
@@ -85,7 +83,7 @@ vertex is lifted out of the plane of the other four, forming a shallow tent:
 
            a            a lifted by `ridge` above the plane
           / \           through the length-weighted center with
-        e     b         the face's cached normal
+        e     b         the face's stored normal
         |     |
         d-----c
 
@@ -100,7 +98,7 @@ vertex is lifted out of the plane of the other four, forming a shallow tent:
 
 The element counts are **invariant**: every vert/edge/face/loop and every
 incidence is exactly as it was. The only observable change is the position
-layer (and, downstream, the cached normals). This makes planar-faces'
+layer. This makes planar-faces'
 equivalence contract (§8) a **position comparison on a fixed combinatorial
 mesh**, exactly like [`SMOOTH_VERT.md`](SMOOTH_VERT.md) §2 and
 [`TRANSFORM.md`](TRANSFORM.md) §8 — not the isomorphism-up-to-relabelling
@@ -152,13 +150,9 @@ fn face_plane_center(f: Face) -> Vec3 {
 }
 ```
 
-The load-bearing point: this center is computed **from the input geometry and
-never recomputed**. Even as vertices move across iterations, the plane *point*
-stays frozen at its initial value (§4.3). Only the plane's *orientation* (the
-normal) tracks the live geometry, because each iteration reads the face's
-**cached** normal, which the framework keeps current (§4.2). A parity
-implementation that recomputed the center each iteration would drift the plane
-and diverge.
+This center is computed **from the input geometry and never recomputed**, so
+the plane *point* stays at its initial value as vertices move. The plane's
+normal is fixed as well (§4.3).
 
 ---
 
@@ -172,25 +166,23 @@ mean target.
 ### 4.1 The face plane
 
 The plane is a point-and-normal plane: the point is the frozen center (§3.2),
-the normal is the face's current cached normal `f.no`. Written as the usual
+the normal is the face's stored normal `f.no` (§4.3). Written as the usual
 4-component plane `(n, d)` with `d = -dot(n, center)` so that a point `p` is on
 the plane when `dot(n, p) + d = 0`:
 
 ```rust
 fn face_plane(center: Vec3, normal: Vec3) -> Plane {
-    // normal is the face's CACHED normal (unit length), center is frozen (§3.2)
+    // normal is the face's stored normal (§4.3); center is frozen (§3.2)
     Plane { normal, d: -normal.dot(center) }
 }
 ```
 
 This is emphatically **not a least-squares best-fit plane**. The "best-fit"
 framing in the operator's description refers to the fact that the
-length-weighted median center plus the cached face normal *is* BMesh's working
+length-weighted median center plus the stored face normal *is* BMesh's working
 notion of the face's representative plane — but it is computed directly from the
 center and the normal, never solved for. A parity implementation must use the
-**cached face normal**, computed by the framework's normal convention
-([`RECALC_FACE_NORMALS.md`](RECALC_FACE_NORMALS.md) describes how a face normal
-is derived from its loop cycle), not a freshly least-squares-fitted plane normal.
+stored normal (§4.3), not a least-squares-fitted plane normal.
 
 ### 4.2 The orthogonal projection and the running mean
 
@@ -241,24 +233,27 @@ vertex appearing twice in the same face's loop cycle (a pathological
 self-touching ngon) would be counted twice — mirror the loop walk rather than
 deduplicating to be exact, though this only matters on degenerate input.
 
-### 4.3 Why the center is frozen but the normal is live
+### 4.3 The center and the normal are both fixed for the whole call
 
-This is the subtle asymmetry an implementor must get right. Across iterations:
+Across iterations:
 
-- The plane **point** (center) is the value frozen at input (§3.2). It does
-  **not** move with the vertices.
-- The plane **normal** is the face's **cached** normal, read fresh each
-  iteration. As vertices move, the framework's recomputation keeps the cached
-  normal current, so successive iterations flatten against a normal that tracks
-  the (slowly flattening) face.
+- The plane **point** (center) is the value computed from the input positions
+  (§3.2). It does **not** move with the vertices.
+- The plane **normal** is the face's stored normal, read each iteration. The
+  operator writes no stored normal, and the framework refreshes none between
+  iterations or on return ([`../BMESH.md`](../BMESH.md) §11.3). Every iteration
+  reads the value the caller left.
 
-The effect is that the plane *pivots* about a fixed point as the face flattens,
-rather than translating with the vertices. Freezing the center prevents the
-whole face from drifting bodily through space as it flattens (which a recomputed
-center would allow); pinning the normal to the live cache lets the plane
-orient itself to the face as it settles. Get either wrong — a live center, or a
-stale normal — and the trajectory (and the converged result on a multi-face
-patch) diverges from BMesh.
+So each face's plane is fixed for the whole call, and every non-triangle input
+face is flattened on every pass (§5.2); iterations differ only in the positions
+being projected. An implementation that recomputes the center or the normal
+between iterations moves the plane and diverges from BMesh on any multi-pass
+run.
+
+The plane is the face's own geometric plane only if the caller's stored normal
+was current at the call. When the caller refreshed normals before the call
+([`../BMESH.md`](../BMESH.md) §11.1), the stored normal is the input face's
+geometric normal. §7 gives what a stale or zero stored normal does.
 
 ---
 
@@ -271,28 +266,32 @@ One iteration has three phases:
 1. **Flatten phase.** Walk the operator's **input `faces` buffer**; for each
    face that is *both* in that buffer *and* still marked "to flatten", build its
    plane (§4.1), accumulate each vertex's projection into the per-vertex running
-   mean (§4.2), then **clear that face's mark**. (A face only re-enters the
-   marked set if a moved vertex re-marks it — §5.2.) The walk is over the input
+   mean (§4.2), then **clear that face's mark**. (The face re-enters the
+   marked set in the apply phase, §5.2.) The walk is over the input
    buffer, not the marked set directly, which is why a mark on a face *outside*
    the input buffer is never acted on (§5.2).
 2. **Apply phase.** Walk the accumulated per-vertex targets. For each vertex
    whose target differs from its current position by more than a small epsilon,
-   lerp the vertex toward the target by `factor` and record that *something
-   changed*:
+   lerp the vertex toward the target by `factor` and set `changed`. Then, for
+   **every** vertex in the map, whether or not its target passed the test,
+   re-mark its faces:
 
    ```rust
-   if (target.co - position_of(v)).length_squared() > EPS_SQ {
-       set_position(v, lerp(position_of(v), target.co, factor)); // §5.1 blend
-       changed = true;
-       remark_faces_of(v);                                       // §5.2
+   for (v, target) in targets {
+       if (target.co - position_of(v)).length_squared() > EPS_SQ {
+           set_position(v, lerp(position_of(v), target.co, factor)); // §5.1 blend
+           changed = true;
+       }
+       remark_faces_of(v);                                           // §5.2
    }
    ```
 
    A vertex whose target is within epsilon of where it already is is left
-   untouched and triggers no re-marking. The epsilon is a small absolute
-   distance (BMesh uses a tolerance on the order of `1e-5`, compared as a
-   squared distance); a parity implementation should use a comparably tight
-   tolerance so the early-out (§5.3) fires at the same point.
+   untouched but still re-marks its faces. `changed` records that a target was
+   off its position, not that a vertex moved: with `factor = 0` it is set
+   while nothing moves. The epsilon is `1e-5`, compared as a squared distance
+   (`1e-10`); a parity implementation should use the same value so the
+   early-out (§5.3) fires at the same point.
 
 3. **Re-mark phase** (folded into the apply phase above, §5.2).
 
@@ -302,20 +301,25 @@ computed *before* any vertex in this iteration was moved, the iteration is still
 internally order-independent: all targets are accumulated first, then all
 applied. The next iteration sees the moved positions.
 
-### 5.2 Re-marking faces of moved vertices
+### 5.2 Re-marking faces of the projected vertices
 
-When a vertex actually moves, every **non-triangle** face incident to that
-vertex is re-marked "to flatten" for the next iteration (walk the vertex's
-incident faces, the `FacesOfVert` iterator, [`BMESH_API.md`](../BMESH_API.md),
-and mark each face whose side count is not 3). Triangles are never marked, in
-keeping with the skip (§3.1).
+For every vertex in the iteration's target map, moved or not, every
+**non-triangle** face incident to that vertex is re-marked "to flatten" for the
+next iteration (walk the vertex's incident faces, the `FacesOfVert` iterator,
+[`BMESH_API.md`](../BMESH_API.md), and mark each face whose side count is not
+3). Triangles are never marked, in keeping with the skip (§3.1).
 
-The re-marking is keyed on **incident faces of the moved vertex**, and the walk
-marks **every** non-triangle face incident to that vertex — including faces that
-were *not* in the original input set, if a moved vertex is shared with such a
-face. A parity implementation must mirror this exactly: walk the moved vertex's
-incident faces and mark each non-triangle one, with no working-set membership
-test in the marking step.
+Every face flattened in an iteration has all its vertices in the target map, so
+it re-marks itself. The marked input faces therefore never shrink: every
+non-triangle input face is flattened on every pass until the early-out (§5.3).
+An implementation that re-marks only around vertices that moved diverges on a
+patch: a face whose vertices all stayed within epsilon drops out of the next
+pass, and a shared vertex then averages fewer projections than BMesh's.
+
+The walk marks **every** non-triangle face incident to the vertex, including
+faces that were *not* in the original input set. A parity implementation must
+mirror this exactly: walk each projected vertex's incident faces and mark each
+non-triangle one, with no working-set membership test in the marking step.
 
 The marks on non-input faces are harmless, but the reason is **not** that they
 are visited-and-skipped: the flatten phase (§5.1) does not iterate the marked
@@ -326,16 +330,16 @@ is therefore **never visited** — the input-buffer filter makes the extra mark
 inert. This is why marking every incident face (rather than only working-set
 members) is safe, and it is the behaviour to copy: an implementation that
 "optimized" the re-mark into a working-set membership test would diverge on
-shared-vertex fixtures where a moved vertex touches both an input face and a
+shared-vertex fixtures where a projected vertex touches both an input face and a
 non-input face, because BMesh marks both and the implementation would mark only
 one — a difference that is invisible on the flatten output but is a real drift
 in the bookkeeping, and a hazard if the filter is ever loosened.
 
 ### 5.3 The early-out
 
-After the apply phase, if **no** vertex moved (the `changed` flag stayed false —
-every target was within epsilon of its current position), the loop **breaks
-immediately**, before exhausting `iterations`. This is both an optimisation and
+After the apply phase, if the `changed` flag stayed false (every target was
+within epsilon of its current position), the loop **breaks immediately**,
+before exhausting `iterations`. This is both an optimisation and
 a determinism point: a single isolated face flattens in one pass, so a request
 for 20 iterations on a lone pentagon does one real pass and then breaks. A
 parity implementation must implement the early-out so that the converged result
@@ -344,8 +348,8 @@ while harmless to the final position, can still differ in subtle float
 accumulation if the implementation's epsilon or apply logic differs.
 
 The running per-vertex accumulation is **reset between iterations**: each
-iteration starts with an empty target map and rebuilds it from the faces marked
-at the end of the previous iteration.
+iteration starts with an empty target map and rebuilds it from the input faces
+marked at the end of the previous iteration.
 
 ---
 
@@ -355,12 +359,13 @@ The single-face case is simple: one pass with `factor = 1` drops every vertex
 onto the face plane and the early-out fires next pass. The multi-face case is
 where `iterations` earns its keep.
 
-**A load-bearing caveat first.** Planar-faces flattens each face toward **its
-own** plane, never toward a shared global plane. So a vertex moves only when at
-least one of its incident selected faces is *itself* non-planar — i.e. that
-face's projection of the vertex differs from the vertex's current position. Two
-**flat** quads sharing an edge and folded along it into a "roof" therefore do
-**not** move at all: each quad is individually planar, so every corner already
+**A caveat first.** Planar-faces flattens each face toward **its own** plane,
+never toward a shared global plane. So, with stored normals current at the call
+(§4.3), a vertex moves only when at least one of its incident selected faces is
+*itself* non-planar — i.e. that face's projection of the vertex differs from the
+vertex's current position. Two **flat** quads sharing an edge and folded along
+it into a "roof", with current stored normals, therefore do **not** move at
+all: each quad is individually planar, so every corner already
 lies on its own face's plane, every projection is the identity, and the
 shared-edge verts receive two projections that are both just their current
 position. The fold of the patch is irrelevant — the operator never sees the
@@ -374,18 +379,18 @@ quad's four corners do **not** share a plane and the interior verts are each
 shared by several selected faces. An interior vertex shared by four selected
 faces receives **four** projections per iteration — one onto each incident
 face's plane — and is pulled toward their average (§4.2). With `factor < 1`, one
-pass eases each non-planar face toward flat; the moved verts re-mark their
-incident faces; the next pass re-projects against the (now slightly flatter)
-cached normals; and over `iterations` passes the patch relaxes. The early-out
-fires once a pass leaves every vertex within epsilon of where it was.
+pass eases each non-planar face toward flat; the next pass re-projects every
+vertex onto the same fixed planes (§4.3, §5.2); and over `iterations` passes the
+patch relaxes. The early-out
+fires once a pass finds every target within epsilon of its vertex.
 
 The convergence target is **not** a single global plane in general — it is the
 fixed point of "every shared vertex sits at the mean of its incident faces'
-projections, about each face's frozen center, with each face's live normal." For
+projections, about each face's frozen center, with each face's stored normal." For
 a symmetric patch this fixed point may be a flat configuration; for an asymmetric
 or larger patch the operator simply iterates toward whatever fixed point that
 coupled system has, which is why the result depends on `factor`, `iterations`,
-and the frozen centers (§4.3) all together.
+and the fixed planes (§4.3) all together.
 
 ---
 
@@ -397,15 +402,22 @@ and the frozen centers (§4.3) all together.
   only its non-triangle members; the triangles' verts move only insofar as they
   are *also* verts of a non-triangle face in the set.
 
-- **Already-planar (coplanar) quad / ngon.** In the working set, but every
-  vertex's projection equals its current position, so the first apply phase
-  moves nothing, `changed` stays false, and the early-out fires after one pass
-  (§5.3). Effectively a no-op, reached through the normal path rather than a
-  special case.
+- **Already-planar (coplanar) quad / ngon, stored normal current.** In the
+  working set, but every vertex's projection equals its current position, so
+  the first apply phase moves nothing, `changed` stays false, and the early-out
+  fires after one pass (§5.3). Effectively a no-op, reached through the normal
+  path rather than a special case.
 
-- **`factor = 0`.** Every blend reproduces the current position; nothing moves;
-  the early-out fires after the first pass. A position no-op (the
-  normals-recalc / select bookkeeping still runs). A valid input.
+- **Stale or zero stored normal.** The plane is built from whatever the caller
+  left (§4.3). A stale normal gives a plane through the face's center that is
+  not the face's own, so even a planar face moves: its vertices are pulled onto
+  that tilted plane. A zero normal makes every projection the identity, so the
+  face's vertices stay put (the degenerate-face bullet below).
+
+- **`factor = 0`.** Every blend reproduces the current position, so nothing
+  moves. On non-planar input `changed` is still set (§5.1), so the loop runs all
+  `iterations` passes without moving anything. A position no-op (the select
+  bookkeeping still runs). A valid input.
 
 - **`factor = 1`.** Each vertex snaps fully onto its mean projection each pass.
   A single isolated face flattens completely in one pass; a connected patch
@@ -418,11 +430,12 @@ and the frozen centers (§4.3) all together.
   past the projection, `factor < 0` moves away from it. Applied literally.
 
 - **Degenerate / zero-area face.** A face whose vertices are collinear or
-  coincident has a degenerate cached normal. The plane center's weighting (§3.2)
+  coincident has a degenerate normal, and when the caller refreshed normals
+  before the call that is its stored normal. The plane center's weighting (§3.2)
   guards against a zero total weight (an all-coincident face yields the
   accumulated point rather than a divide-by-zero), but the *projection* (§4.2)
-  uses the cached normal — and the framework's normal-fallback convention is
-  exact and load-bearing here. A zero-area face's cached normal is **not** a
+  uses the stored normal — and the framework's normal-fallback convention is
+  exact and load-bearing here. A zero-area face's refreshed normal is **not** a
   fixed-axis fallback and **not** a `NaN`-producing raw normalisation; it is the
   **all-zero vector `(0, 0, 0)`**, set by the `normalize_or_zero` guard that
   tests the squared length against `1.0e-35` and stores `(0, 0, 0)` when it
@@ -440,7 +453,7 @@ and the frozen centers (§4.3) all together.
   them). A degenerate face is thus a no-op in the same family as a coplanar quad
   (above), reached through the normal path: it is in the working set, but every
   projection is the identity. A parity implementation that produced a `(0,0,0)`
-  cached normal via `normalize_or_zero` gets this for free; one that produced a
+  stored normal via `normalize_or_zero` gets this for free; one that produced a
   `NaN` normal would drive the projection to `NaN` and diverge on every
   degenerate face. Degenerate faces are a parity *hazard*, not a meaningful
   flatten — the contract is "match BMesh" (which, with the `(0,0,0)` fallback,
@@ -481,8 +494,9 @@ observable contract:
   [`TRANSFORM.md`](TRANSFORM.md) §5.2 spells out).
 - **`geom.out`** — **empty** (§1.1). An implementation that populated it
   diverges from BMesh.
-- **Normals** — recomputed from the new positions (§1.1); only pinned if the
-  canonical form captures normals, and the canonical normal reduces up-to-sign
+- **Normals** — not recomputed: every stored normal is returned as the caller
+  left it (§1.1). Only pinned if the canonical form captures stored normals,
+  and the canonical normal reduces up-to-sign
   ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)), so most scaffolds rely on
   the topology+position pin rather than normals.
 
@@ -525,8 +539,9 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
 - **Degenerate / zero-area face no-op.** A zero-area, non-triangle face (e.g.
   the `degenerate_quad_sliver` fixture — a 4-sided sliver with parallel
   diagonals, so it is *not* triangle-skipped on side count) selected and
-  flattened with `factor = 1`. Its cached normal resolves to `(0, 0, 0)`
-  ([`../BMESH.md`](../BMESH.md) §11.1.4), so every projection is the identity and
+  flattened with `factor = 1`, with normals refreshed before the call. Its
+  stored normal is then `(0, 0, 0)` ([`../BMESH.md`](../BMESH.md) §11.1.4), so
+  every projection is the identity and
   the face's verts stay put (§7). Pins that the operator reaches the degenerate
   face through the normal path — in the working set, but a no-op — rather than
   producing `NaN` positions from a raw-normalised degenerate normal.
@@ -563,11 +578,13 @@ topology+position pin for the flatten rather than on the normal capture.
   positions** (a Laplacian step), while planar-faces pulls each vertex toward
   the **average of its orthogonal projections onto its incident faces' planes**.
   Smooth-vert flattens *bumps between verts*; planar-faces flattens *faces*.
-  Both share the position-only / no-Euler-operator / normals-recalc shape and
-  the position-comparison equivalence contract (§8), which is why this guide
-  mirrors that one's structure. A notable difference: smooth-vert is one pass
-  per call (its iteration is the caller's loop), whereas planar-faces owns its
-  iteration loop internally via the `iterations` parameter (§5).
+  Both share the position-only / no-Euler-operator shape and the
+  position-comparison equivalence contract (§8), which is why this guide
+  mirrors that one's structure. They differ in two ways. Smooth-vert is one
+  pass per call (its iteration is the caller's loop), whereas planar-faces
+  owns its iteration loop internally via the `iterations` parameter (§5).
+  Smooth-vert refreshes normals on return and planar-faces does not
+  ([`../BMESH.md`](../BMESH.md) §11.3).
 
 - **transform / translate / scale / rotate** ([`TRANSFORM.md`](TRANSFORM.md) and
   siblings) apply a fixed per-vert affine map that ignores connectivity;
@@ -585,8 +602,5 @@ topology+position pin for the flatten rather than on the normal capture.
   answers to "this face isn't flat": split it, or flatten it.
 
 - **recalc-face-normals** ([`RECALC_FACE_NORMALS.md`](RECALC_FACE_NORMALS.md))
-  defines the cached-normal convention planar-faces reads each iteration (§4.1):
-  the face plane's orientation is exactly the normal that operator's convention
-  produces. Planar-faces depends on that cached normal being kept current as
-  vertices move, so the two are coupled through the framework's normal
-  recomputation rather than through any direct call.
+  is one way a caller sets the stored normals planar-faces reads (§4.3) and
+  leaves stale (§1.1).

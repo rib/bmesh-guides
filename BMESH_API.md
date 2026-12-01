@@ -462,9 +462,10 @@ fn BM_faces_join(mesh: &mut Mesh, faces: &[Face], delete: bool,
                  double_out: Option<&mut Option<Face>> /* see the fork above */)
     -> Option<Face>;
 /// Pair form: merges the two faces flanking a shared edge, given the edge's
-/// two radial loops. The merged face inherits `l_a`'s face's per-face
-/// customdata (`l_a` is passed as `faces[0]` internally), so the survivor's
-/// identity is "the face on `l_a`". Callers that want a specific winner pass
+/// two radial loops. The merged face is new and copies the per-face data of
+/// `l_a`'s face, stored normal included (`l_a` is passed as `faces[0]`
+/// internally; [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9, "The
+/// union's stored normal"). Callers that want a specific donor pass
 /// that face's loop as `l_a` — e.g. dissolve-verts passes the firing edge's
 /// radial entry `e.l` (§2, §7 — the stored pointer, not "the last face
 /// attached") (see
