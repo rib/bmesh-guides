@@ -1989,6 +1989,25 @@ face's **winding orientation** (the two new loops traverse `new_edge` in
 opposite directions), so face normals stay consistent — which is observable and
 therefore part of the contract.
 
+**Stored normal and per-face data.** `new_face` copies `face`'s per-face data
+and its stored normal; `face` keeps both. Neither half's normal is recomputed,
+so after splitting a face that does not lie in one plane both halves store the
+pre-split normal, which is neither half's geometric normal. An operator that
+splits faces and carries the framework's normals-refresh flag replaces these
+on return ([`BMESH.md`](BMESH.md) §11.3).
+
+**First loops.** Whichever half holds `face`'s pre-split first loop keeps it as
+its first loop. The other half's first loop depends on where that loop sat:
+
+| Pre-split first loop | It stays first in | The other half's first loop |
+|---|---|---|
+| the loop at `v_a` | `face` | `new_face`'s loop before `l2`, the corner preceding `v_a` |
+| the loop before `l_b` (the corner preceding `v_b`) | `face` | the original loop at `v_b`, which now follows `l2` in `new_face` |
+| any other loop of `face`'s half | `face` | `l2` |
+| the loop at `v_b` | `new_face` | `face`'s loop before `l1`, the corner preceding `v_b` |
+| the loop before `l_a` (the corner preceding `v_a`) | `new_face` | the loop at `v_a`, which now follows `l1` in `face` |
+| any other loop of `new_face`'s half | `new_face` | `l1` |
+
 **Inverse.** Join Face, Kill Edge (§8.4).
 
 ```text
@@ -2112,7 +2131,10 @@ must discard those handles after the call; `f1`, the two endpoint vertices, and
 every other loop and edge remain valid. The merged face's boundary is `f1`'s
 loop cycle (minus `l_f1`) joined to `f2`'s (minus `l_f2`) where the shared edge
 was, with every surviving loop now stamped to `f1`; `f1.len` becomes the summed
-side count minus the two removed corners.
+side count minus the two removed corners. `f1` keeps its own stored normal and
+per-face data. JFKE computes no normal, so after joining two faces that do not
+lie in one plane, `f1`'s stored normal is no longer the merged face's geometric
+normal.
 
 **Radial entries — this operator moves none of them.** JFKE is a
 *loop-preserving* surgery in the sense of §6.5 ("There is no third rule"): it
@@ -2857,8 +2879,8 @@ fn faces_join(mesh: &mut Mesh, region: &[FaceRef]) -> Option<FaceRef> {
     // 2. CONSTRUCT the union. This is a face *construction*: it mints one fresh
     //    loop per boundary edge and APPENDS it to that edge's radial cycle, so
     //    each boundary edge's radial entry lands on the union's loop (§6.5).
-    //    Per-face attributes are seeded from `region[0]` — the caller's first
-    //    face, not any radial entry.
+    //    Per-face attributes, the stored normal included, are copied from
+    //    `region[0]`, the caller's first face, not from any radial entry.
     let union = create_face(mesh, &boundary, /* attrs from */ region[0])?;
 
     // 3. CASCADE. Two collected sets, and they PARTITION the dying edges:
@@ -2941,32 +2963,138 @@ loop passed as `region[0]`. If the two faces wind against each other across the
 edge, it first reverses the second face (§8.6), so the union always winds as
 `region[0]` does.
 
+**The union's stored normal.** The union copies `region[0]`'s stored normal
+along with the rest of its per-face data. The join does not compute a normal
+from the union's corners, in either delete mode, so the union's stored normal
+is `region[0]`'s even when the union does not lie in one plane. Example: a flat
+triangle with normal `(0, 0, −1)` joined to a triangle folded 30° away from it
+across their shared edge. With the flat triangle as `region[0]` the quad stores
+`(0, 0, −1)`; with the folded one it stores the folded triangle's normal. The
+quad's geometric normal lies 15° from each. Reversing the second face in the
+pairwise form does not matter here, because the second face's normal is never
+read. When the caller asks for a coincident pre-existing face to be reused in
+place of the union (the double case,
+[`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.2), the face
+returned keeps its own normal (compare §8.4).
+
+That is the rule for a direct call and for every use inside an operator's body.
+At an operator's output it is usually overwritten: every operator below carries
+the framework's normals-refresh flag, so when it runs as the outermost operator
+the whole mesh's stored normals are recomputed on return
+([`BMESH.md`](BMESH.md) §11.3). The copied normal then survives only inside the
+body, in a nested run, or for a direct call of the join itself.
+
+| Operator | Join form | `region[0]` | Stored normal inside the body | At the output of an outermost run |
+|---|---|---|---|---|
+| `join_triangles` | pairwise, deleting | the triangle holding the merged edge's radial-entry loop | copied; §6.3's re-scoring reads it ([`operators/JOIN_TRIANGLES.md`](operators/JOIN_TRIANGLES.md) §5.4) | refreshed |
+| `dissolve_faces` | n-input, deleting, once per region | the region's first face | copied | refreshed |
+| `dissolve_edges` | pairwise, non-deleting, once per input edge | the face of the edge's radial-entry loop | copied | refreshed |
+| `dissolve_verts` | pairwise, non-deleting, once per spoke of each input vertex | the face of the spoke's radial-entry loop | copied | refreshed |
+| `dissolve_limit` | pairwise, non-deleting, once per merged edge | the face of the edge's radial-entry loop | recomputed from the merged face's corners straight after each merge, because later merge costs read it | refreshed |
+| `triangle_fill` with `use_dissolve` | pairwise, non-deleting | the face of the edge's radial-entry loop | copied; the fill's triangles store a zero normal until the refresh ([`operators/TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) §1) | refreshed |
+| `connect_verts_concave` | n-input with the edge's two faces, deleting | the face of the edge's radial-entry loop | copied | refreshed |
+| `unsubdivide` | pairwise, deleting, inside its single-vertex dissolve | the face of the joined edge's radial-entry loop | copied | refreshed |
+| `rotate_edges`, `beautify_fill` | edge rotate (below): pairwise, deleting, then a face split | see "Edge rotate" below | copied to both new faces, one of them negated for opposite-wound inputs | refreshed |
+
+A join that recomputes the normal itself differs from BMesh inside operator
+bodies on non-flat faces (join-triangles' re-scoring is the observable case)
+and for direct calls.
+
 **Edge rotate.** Replace a manifold edge's diagonal by joining its two faces and
 re-splitting along the other diagonal — the **composed face join** (above), then
 SFME (§8.3).
 
 ```rust
-fn edge_rotate(mesh: &mut Mesh, e: EdgeRef) -> Option<EdgeRef> {
-    let [l_a, l_b] = two_radial_loops(mesh, e)?;          // requires radial count == 2
-    let (f_a, f_b) = (mesh[l_a].face, mesh[l_b].face);
-    let (a, b) = opposite_corners(mesh, e, f_a, f_b);     // the new diagonal's endpoints
+fn edge_rotate(mesh: &mut Mesh, e: EdgeRef, ccw: bool) -> Option<EdgeRef> {
+    // Requires radial count == 2, plus the guards below.
+    let entry_side = radial_entry(mesh, e);
+    let other_side = radial_partner(mesh, entry_side);
+    // `J` is the join's first face (region[0]); `K` is the other face.
+    let (j_side, k_side) = if ccw { (other_side, entry_side) } else { (entry_side, other_side) };
+    let (face_j, face_k) = (mesh[j_side].face, mesh[k_side].face);
+    let flags_j = mesh[face_j].flags; // smooth, hidden, select, ...
+    let flags_k = mesh[face_k].flags;
+    let opposite_wound = mesh[entry_side].vert == mesh[other_side].vert;
+
+    // `e`'s endpoints in the direction its radial-entry loop runs.
+    let (entry_start, entry_end) = (mesh[entry_side].vert, mesh[mesh[entry_side].next].vert);
+    let apex_j = corner_beside(mesh, face_j, entry_start, /* not */ entry_end); // `a`
+    let apex_k = corner_beside(mesh, face_k, entry_end, /* not */ entry_start); // `b`
+
     // The MINTING join (§9's "Face join"), not the Euler JFKE of §8.4: the merged
     // face is a fresh construction, so `e`'s surviving perimeter edges have their
     // radial entries re-seated onto it. Substituting JFKE here reaches the same
     // topology with DIFFERENT radial entries — observable at radial >= 3.
-    let merged = faces_join(mesh, &[f_a, f_b])?;
-    let (la, lb) = (loop_at_vert(mesh, merged, a), loop_at_vert(mesh, merged, b));
-    let (_new_face, new_edge) = split_face_make_edge(mesh, merged, la, lb)?;
+    // The pairwise form reverses `K` first when the two wind against each other.
+    let union = faces_join_pair(mesh, j_side, k_side)?;
+
+    // SFME (§8.3) from `a` to `b`: `union` keeps the run a -> b, `new_face`
+    // takes b -> a. Both copy `union`'s stored normal and per-face data (J's).
+    let (at_a, at_b) = (loop_at_vert(mesh, union, apex_j), loop_at_vert(mesh, union, apex_k));
+    let (new_face, new_edge) = split_face_make_edge(mesh, union, at_a, at_b)?;
+
+    // The element flags go back per input: J's to the face on the new edge's
+    // radial-entry loop (`new_face`), K's to the face keeping the union's handle.
+    mesh[new_face].flags = flags_j;
+    mesh[union].flags = flags_k;
+
+    if opposite_wound {
+        reverse_face(mesh, union); // §8.6, stored normal negated: wound as K was
+        if ccw {
+            move_radial_entry_to_next(mesh, new_edge);
+        }
+    }
     Some(new_edge)
 }
 ```
 
-*Direction and guards.* Which opposite corners `(a, b)` are chosen is set by a
-direction flag (`ccw`): one choice steps *forward* around each face from the
-shared edge, the other steps backward. The two choices rotate the diagonal
-opposite ways and connect **different** vertex pairs, so the flag is part of the
-operator's identity — the wrong choice yields a different (though valid) mesh.
-Before committing, guards reject the rotation (returning `None`, a no-op) when:
+*Direction.* A direction flag (`ccw`) picks the new diagonal's endpoints and
+the join's first face. Call the face on `e`'s radial-entry loop `F_entry` and
+the other face `F_other`.
+
+- `ccw` false: the join's first face `J` is `F_entry`, and `K` is `F_other`.
+- `ccw` true: `J` is `F_other`, and `K` is `F_entry`.
+
+Take `e`'s endpoints as `entry_start` and `entry_end`, in the direction `e`'s
+radial-entry loop runs. The new diagonal goes from `a`, the corner of `J`
+adjacent to `entry_start` other than `entry_end`, to `b`, the corner of `K`
+adjacent to `entry_end` other than `entry_start`. On two
+triangles `a` and `b` are the two apexes for either value of `ccw`, so both
+values build the same two triangles. They still differ in which face is `J`,
+which decides the outputs' first loops, stored normal and per-face data. On
+larger faces the two values also connect different corner pairs.
+
+*Corner order.* The join builds the union over `J` and `K` with `J` as
+`region[0]`, so the union winds as `J` and starts where "The union's first loop
+and winding" above says. The split is then called with the union's loop at `a`
+first and its loop at `b` second (`l_a` and `l_b` in §8.3). The union's handle
+keeps the run from `a` forward to `b`; the new face takes the run from `b`
+forward to `a`, and its loop on the new diagonal is that edge's radial entry.
+Their first loops follow §8.3's table. Both copy the union's stored normal,
+material index and face customdata, which are `J`'s. The element flags
+(smooth, hidden, select) are then put back per input: the new face gets `J`'s
+and the face keeping the union's handle gets `K`'s.
+
+Worked example: triangles `t0 = [0, 1, 2]` and `t1 = [0, 2, 3]` share
+`e = {0, 2}`, and `t1` was created second, so `F_entry = t1`.
+
+| `ccw` | `J` | union | split | kept half (union's handle), flags | new half, flags | stored normal of both |
+|---|---|---|---|---|---|---|
+| false | `t1` | `[2, 3, 0, 1]` | `3` to `1` | `[3, 0, 1]`, `t0`'s | `[2, 3, 1]`, `t1`'s | `t1`'s |
+| true | `t0` | `[0, 1, 2, 3]` | `1` to `3` | `[1, 2, 3]`, `t1`'s | `[0, 1, 3]`, `t0`'s | `t0`'s |
+
+Each half is listed from its first loop.
+
+*Opposite-wound inputs.* When `J` and `K` wind against each other across `e`,
+the join reverses `K` first (above), so the union winds as `J`. After the split
+the half that kept the union's handle is reversed, with its stored normal
+negated, so it ends wound as `K` was, with `K`'s flags. The new half keeps
+`J`'s winding, normal and flags. With `ccw` true the new diagonal's radial entry is then moved to its
+other loop. Example: `t0 = [0, 1, 2]` and `t1 = [0, 3, 2]` on `e = {0, 2}`
+(`t1` created second). With `ccw` false the outputs are `[0, 3, 1]` with `t1`'s
+normal and `[3, 1, 2]` with `t1`'s normal negated.
+
+*Guards.* Before committing, guards reject the rotation (returning `None`, a no-op) when:
 the edge is not 2-manifold; the new diagonal would duplicate an edge that
 already joins the chosen corners (a double edge); or — for interactive use —
 the rotation would be "degenerate" (a resulting face folds to zero area) or

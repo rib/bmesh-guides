@@ -141,6 +141,22 @@ gain the new diagonal in their disk cycles. Beautify-fill never invents this
 surgery — it only *decides* which eligible edges to put through it, and in what
 order.
 
+Beautify-fill always rotates with `ccw` false. The face on the rotated edge's
+radial-entry loop is therefore the join's first face `J`
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
+rotate"). Both new triangles take `J`'s face customdata, material index and
+stored normal. The element flags (smooth, hidden, select) go back per input:
+the new triangle on the new diagonal's radial-entry loop gets `J`'s, and the
+triangle keeping the joined face's handle gets the other face's. With `ccw`
+true the other face would be `J`, so the new triangles' first loops, per-face
+data and flags would differ.
+
+The operator carries the framework's normals-refresh flag
+([`../BMESH.md`](../BMESH.md) §11.3). Run as the outermost operator, it returns
+with every stored normal in the mesh recomputed. Run nested, as inside
+triangle-fill's `use_beauty` pass, it gets no refresh, and the rotated
+triangles keep `J`'s normal until an outer operator carrying the flag returns.
+
 ---
 
 ## 3. Edge eligibility

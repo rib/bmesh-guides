@@ -77,8 +77,15 @@ endpoint of an input edge. The operator **never creates a vertex** — it only
 adds interior edges and faces over the existing endpoint set (§2). It also never
 deletes an input edge; dissolve only removes edges the fill itself created.
 
-The operator runs under the normals-recalc flag, so new-face normals are brought
-up to date as part of its commit pass.
+Each new triangle is created with a zero stored normal, and the optional
+beautify and dissolve passes run on those. A dissolve merge copies its first
+face's stored normal
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "The union's
+stored normal"), so a merged face also stores zero inside the body. The operator
+carries the framework's normals-refresh flag, so when it runs as the outermost
+operator every stored normal in the mesh is recomputed on return
+([`../BMESH.md`](../BMESH.md) §11.3). Run nested inside another operator, its
+faces keep the zero normal until an outer operator carrying the flag returns.
 
 ### 1.1 The fill mechanism is a sweep fill, not a CDT
 

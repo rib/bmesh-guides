@@ -1525,7 +1525,9 @@ state covers index tables (§5) and loop-normal spaces, not the stored
 per-element normals. So the §11-intro "ensure/invalidate" discipline is
 implemented by *callers*, and a compatible implementation must mirror that
 contract: the kernel recomputes everything every call; avoiding work is the
-caller's job. The two caller patterns worth knowing:
+caller's job. One such caller is built into the operator framework: the refresh
+an outermost flagged operator gets on return (§11.3). The two caller patterns
+worth knowing outside it:
 
 - **Edit-loop pattern.** After a topology- or geometry-changing edit, the
   host application calls the full update once (typically bundled with
@@ -1601,6 +1603,51 @@ accumulator and simply never normalise when no corner contributed). A wire
 vertex therefore ends up with `normalize(position)` after a whole-mesh update
 but `(0, 0, 0)` after a single-vertex refresh. Parity tests must compare
 like-for-like entry points.
+
+### 11.3 The operator framework's normals refresh on return
+
+Each operator definition (§8) carries a set of type flags, and one of them asks
+for a normals refresh. When an operator with that flag is run through the
+operator framework as the outermost operator on the mesh, the framework
+runs the whole-mesh normals update of §11.2 once, after the operator's body
+returns and before the caller reads the result: every face's stored normal is
+recomputed from its corners (§11.1), then every vertex's from the refreshed
+face normals (§11.2.1). Hidden elements are included, and so are faces the
+operator never touched. The same step marks every loop-normal space dirty
+(§11).
+
+Three cases get no refresh:
+
+- **A nested operator.** An operator run from inside another operator's body
+  (the inner run pushes a second tool-flag layer, §7) never refreshes on its
+  own return, whatever its flag. The outermost operator's flag alone decides,
+  at the end of the outermost run. So inside an operator's body, faces built by
+  a nested call keep whatever stored normal the construction gave them.
+- **A direct primitive call.** The Euler operators
+  ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8) and the composed
+  helpers built on them (the face join and edge rotate of §9 there, the face
+  split) are not operators and never trigger the refresh. Each one's own rule
+  for the stored normal is what the caller sees.
+- **An operator without the flag**, listed below.
+
+The refresh makes the stored normals at an operator's output the computed ones,
+whatever the body left in them. A stored normal set inside the body, for
+example the one the face join copies from its first face, is observable only
+in an operator without the flag, in a nested run, or in the body's own reads
+before it returns (join-triangles' §6.3 re-scoring is one,
+[`operators/JOIN_TRIANGLES.md`](operators/JOIN_TRIANGLES.md)).
+
+Which operators covered by these guides carry the flag:
+
+| Refresh on return | Operators |
+|---|---|
+| yes | `beautify_fill`, `bevel`, `bisect_edges`, `bisect_plane`, `bridge_loops`, `collapse`, `connect_vert_pair`, `connect_verts`, `connect_verts_concave`, `connect_verts_nonplanar`, `contextual_create`, `convex_hull`, `create_circle`, `create_cone`, `create_cube`, `create_grid`, `create_icosphere`, `create_uvsphere`, `delete`, `dissolve_degenerate`, `dissolve_edges`, `dissolve_faces`, `dissolve_limit`, `dissolve_verts`, `duplicate`, `edgeloop_fill`, `edgenet_fill`, `extrude_discrete_faces`, `extrude_edge_only`, `extrude_face_region`, `face_attribute_fill`, `flip_quad_tessellation`, `grid_fill`, `holes_fill`, `inset_individual`, `inset_region`, `join_triangles`, `mirror`, `offset_edgeloops`, `pointmerge`, `poke`, `recalc_face_normals`, `remove_doubles`, `reverse_faces`, `rotate`, `rotate_edges`, `scale`, `smooth_laplacian_vert`, `smooth_vert`, `solidify`, `spin`, `split`, `split_edges`, `subdivide_edges`, `subdivide_edgering`, `symmetrize`, `transform`, `translate`, `triangle_fill`, `triangulate`, `unsubdivide`, `weld_verts`, `wireframe` |
+| no | `average_vert_facedata`, `collapse_uvs`, `create_vert`, `edgenet_prepare`, `extrude_vert_indiv`, `find_doubles`, `planar_faces`, `pointmerge_facedata`, `region_extend`, `reverse_colors`, `reverse_uvs`, `rotate_colors`, `rotate_uvs` |
+
+`planar_faces` moves vertices but has no flag. It uses each face's stored
+normal from before the call as the normal of the plane it flattens toward, on
+every iteration, and writes no stored normal. Every face or vertex it moves
+therefore returns with a stale stored normal.
 
 ---
 

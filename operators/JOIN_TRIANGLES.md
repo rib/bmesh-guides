@@ -15,16 +15,12 @@ threshold), and the surviving candidates are merged in a **greedy
 best-quad-first** order so that, when two candidate merges compete for the same
 triangle, the one that produces the better-shaped quad wins.
 
-The merge primitive itself is the **Join-Face-Kill-Edge (JFKE)** Euler
-operator ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) —
-the same *pairwise* primitive dissolve-edges and dissolve-limit stand on
-([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §3.1,
-[`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5); dissolve-faces' many-input join
-is a different primitive entirely
-([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §9.1) — applied pairwise to the two
-triangles flanking the chosen edge. Removing the shared edge fuses the two
-triangles into one quad; the quad's four corners are the two triangles' four
-distinct corners.
+Each merge is the pairwise form of the composed face join
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face join"),
+called on the two triangles flanking the chosen edge (§5.4). It builds the quad
+as a new face over the pair's four outer edges and removes the shared edge and
+both triangles. The quad's four corners are the two triangles' four distinct
+corners.
 
 ```
    input: two triangles sharing interior edge {0, 2}      after the merge
@@ -69,7 +65,7 @@ preferred over slivers and parallelograms).
 The operator emits one output buffer:
 
 - `faces.out` — by default, the set of **merged quads** produced by the
-  operator (one per successful JFKE merge). When `deselect_joined` is set,
+  operator (one per successful merge). When `deselect_joined` is set,
   this instead carries the input triangles that were **not** merged. The
   buffer drives BMesh's selection-flush framework; for topology comparison it
   is treated as a set ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) and the
@@ -82,8 +78,8 @@ Note what is **absent** by contrast with the dissolve family
   connected regions; it works edge-by-edge. The unit of merge is a single
   manifold edge between two triangles, never a region of three or more faces.
 - **No `use_verts` post-pass.** The operator never collapses verts; every
-  merge is a JFKE that removes exactly one edge and keeps all four corner
-  verts of the resulting quad. A vert that ends up as an edge-pair after a
+  merge removes exactly one edge and keeps all four corner verts of the
+  resulting quad. A vert that ends up as an edge-pair after a
   merge is left as-is.
 - **No `min_vertices` / n-gon target.** The output faces are always quads (the
   merge of two triangles), never larger n-gons. The operator as documented here
@@ -94,7 +90,8 @@ Note what is **absent** by contrast with the dissolve family
 ## 2. The structural picture
 
 The operator is a filter-then-greedy-merge pipeline over the *interior edges*
-of the input triangle set. Each successful merge is one JFKE:
+of the input triangle set. Each successful merge is one pairwise face join
+(§5.4):
 
 ```
    stage 0                 stage 1                stage 2
@@ -118,7 +115,7 @@ of the input triangle set. Each successful merge is one JFKE:
 
 For one successful merge of a triangle pair sharing edge `e`:
 
-- **−1 edge** — the shared edge `e` is removed by the JFKE.
+- **−1 edge** — the shared edge `e` is removed by the join.
 - **−1 face** — the two triangles become one quad.
 - **0 verts** — every corner survives; the merge never kills a vert.
 
@@ -375,7 +372,7 @@ failure the candidate is dropped. §9 has the whole operator.
 The priority queue is built once, up front. As merges proceed, a candidate
 edge `e` popped later may find that one (or both) of its triangles has *already
 been merged* into a quad by an earlier, higher-quality merge. The merge
-primitive guards against this: before attempting the JFKE it re-checks that
+primitive guards against this: before attempting the join it re-checks that
 *both* faces flanking `e` are still triangles (`face_len == 3`). If either is
 now a quad, the candidate is **declined** — `try_join_pair` returns `None`, the
 pop is dropped, and the loop continues.
@@ -389,24 +386,61 @@ cheaper than searching the queue to evict it.
 
 ### 5.4 The merge primitive
 
-The merge itself is **JFKE** (`BM_faces_join_pair`,
-[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) applied to the
-two loops on either side of the candidate edge. It removes the shared edge and
-fuses the two triangles into a single quad. The same primitive the dissolve
-family uses pairwise ([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §3.1,
-[`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5) — join-triangles differs only in
-*which* edges it feeds the primitive (the gated, quality-ordered candidate set)
-and in restricting both inputs to triangles.
-
-For its first loop, winding, normal and per-face data, the merged quad follows
-the composed face join
+The merge is the pairwise form of the composed face join
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face join"),
-with the triangle holding the edge's radial-entry loop (`l` in §3.3) as its
-first face.
+in its deleting mode. It is called with the candidate edge's radial-entry loop
+(`l` in §3.3) first and the other loop on the edge second, so the triangle
+holding `l` is the join's first face. If the two triangles wind against each
+other across the edge, the join reverses the second one first
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.6), and the
+quad winds as the first triangle does. Dissolve-edges, dissolve-verts and
+dissolve-limit call the same pairwise join in its non-deleting mode
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9 lists every
+caller). Join-triangles differs in which edges it feeds the join (the gated,
+quality-ordered candidates) and in requiring both faces to be triangles.
 
-Because both inputs are guaranteed manifold (§3.2 filter 1) and both are
+The join builds the quad as a new face over the pair's four outer edges, then
+kills the shared edge, which removes both triangles. So:
+
+- The quad is a new face, not one of the triangles reshaped. Its first loop is
+  set as described in "The union's first loop and winding"
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9); §6.2
+  walks the quad from it.
+- On each of the quad's four edges, the radial entry moves onto the quad's new
+  loop ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5).
+- The quad copies the first triangle's per-face data: material index, face
+  customdata, and the smooth and hidden flags (selection is not copied). Each
+  corner copies the per-loop data of the source loop on the same perimeter edge
+  (§8).
+- The quad copies the first triangle's stored normal, and the operator's body
+  never recomputes it. On `folded_two_tris(5π/6)`, whose triangle normals are
+  30° apart, the quad stores the entry triangle's normal, 15° from the quad's
+  own, for the rest of the run. §6.3 reads this stored normal when the quad
+  re-scores its neighbours.
+
+The operator carries the framework's normals-refresh flag
+([`../BMESH.md`](../BMESH.md) §11.3). Run as the outermost operator, it returns
+with every stored normal in the mesh recomputed, so the output quad stores its
+own geometric normal. Run nested inside another operator, the quad keeps the
+entry triangle's normal until an outer operator carrying the flag returns.
+
+Which triangle is first depends on the edge's radial order, not on the order of
+the `faces` slot. On a freshly built pair the entry loop belongs to the
+triangle created second ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+§6.5), whichever order the two triangles are passed in.
+
+The kernel join-face-kill-edge
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) gives a
+different result on the same tri-pair. The quad would be the first triangle's
+handle reshaped, not a new face, and no radial entry on the four perimeter
+edges would move. The two joins also differ on an edge with more than two
+faces, which the kernel join refuses and the composed join builds a face
+across; §3.2 item 1 keeps such edges out of the queue, so that case never
+reaches the merge.
+
+Because both inputs are guaranteed manifold (§3.2 item 1) and both are
 triangles, the merge produces a four-corner quad; the doubled-face outcome that
-`BM_faces_join` guards against ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2)
+the face join guards against ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2)
 does not arise in normal join-triangles inputs (it would require a third face
 already occupying the merged quad's footprint).
 
@@ -472,7 +506,7 @@ merge flows into existing grid-like topology even when a slightly worse-shaped
 quad would have to be built to do so.
 
 This is a heuristic refinement, not a change to the topology rules — every
-merge is still a gated, manifold tri-pair JFKE. The mechanism:
+merge is still a gated, manifold tri-pair face join. The mechanism:
 
 ### 6.1 Seeding from pre-existing quads
 
@@ -586,10 +620,11 @@ depending on where `Q`'s list starts. `Q`'s list starts at its first loop (for
 a freshly merged quad, see §6.2) and `C`'s at §3.3's first corner.
 
 `Q`'s normal is its stored face normal, so the mesh's face normals must be
-current before the operator runs (the §4.3 fold gate reads them too). A freshly
-merged quad keeps the stored normal of the triangle that held the merged edge's
-radial-entry loop (`l` in §3.3). It is not recomputed, which matters only when
-the quad is not flat.
+current before the operator runs (the §4.3 fold gate reads them too). For a
+freshly merged quad that is the entry triangle's normal (§5.4), so on a
+non-flat quad the alignment's unfold (step 1) turns `C`'s normal onto the entry
+triangle's normal, not onto the quad's geometric normal. The refresh on return
+(§5.4) comes after every re-score, so it does not change this.
 
 Values on flat, consistently wound meshes, where the unfold angle is 0:
 
@@ -792,19 +827,24 @@ and input mesh, the post-operator meshes are **isomorphic per
   influence-2 arm of the contested fixture *is* cross-implementation pinnable
   while the influence-0 arm is not.
 
-- **Sub-face customdata identity.** Each merged quad inherits per-face / per-loop
-  customdata from the two source triangles (§5.4): the triangle holding the
-  shared edge's radial-entry loop (`l` in §3.3) gives the per-face data, and
-  each surviving perimeter loop keeps its own per-loop data. Pinning this requires per-face / per-loop customdata on
-  the source triangles and matching the merge order.
+- **Sub-face customdata identity.** Each merged quad takes its customdata from
+  the two source triangles (§5.4). The triangle holding the shared edge's
+  radial-entry loop (`l` in §3.3) gives the per-face data. Each of the quad's
+  new corners copies the per-loop data of the source loop on the same perimeter
+  edge. Pinning this requires per-face and per-loop customdata on the source
+  triangles and matching the merge order.
 
 Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
 
 - **One manifold tri-pair → one quad.** The minimal case: two triangles sharing
   one interior edge, default parameters. The shared edge is merged; the result
   is a single quad. This is the simplest meaningful pin and reduces to a single
-  JFKE — the BMesh-side `BM_faces_join_pair` (exposed as the per-pair merge
-  primitive) is a faithful oracle for it without invoking the full operator.
+  pairwise face join (§5.4), so the composed join on the two triangles is a
+  faithful oracle for the resulting topology without invoking the full
+  operator. Its first face decides the quad's per-face data, so an oracle for
+  that must pass the entry triangle first or run the operator. A direct join
+  leaves the copied stored normal in place, while the operator returns the
+  refreshed one (§5.4), so a stored-normal oracle must run the operator.
 
 - **A tri-strip → a row of quads.** A run of triangles forming a strip, default
   parameters: alternate interior edges merge into quads, and the competing
@@ -911,25 +951,37 @@ The single primitive this operator stands on:
 // quad, removing the edge. Returns the new quad, or None when either side is
 // no longer a triangle (the §5.3 stale-candidate guard).
 fn try_join_pair(mesh: &mut Mesh, e: EdgeRef) -> Option<FaceRef> {
-    let (l_a, l_b) = (e.loop_a(), e.loop_a().radial_next());
-    if face_len_of(l_a) != 3 || face_len_of(l_b) != 3 {
+    // `e` is manifold (§3.2), so its radial cycle holds exactly two loops.
+    let entry_loop = radial_entry(mesh, e);
+    let other_loop = radial_partner(mesh, entry_loop);
+    let entry_triangle = loop_face(mesh, entry_loop);
+    let other_triangle = loop_face(mesh, other_loop);
+
+    // §5.3: an earlier merge may already have turned either side into a quad.
+    let still_a_pair = face_len(mesh, entry_triangle) == 3 && face_len(mesh, other_triangle) == 3;
+    if !still_a_pair {
         return None;
     }
-    Some(join_faces_pair(mesh, l_a, l_b)) // §5.4: first face is l_a's triangle
+
+    // §5.4: the pairwise composed join, entry side first. It reverses the
+    // other triangle if the two wind against each other, and the quad copies
+    // the entry triangle's per-face data and stored normal (the stored normal
+    // until the refresh on return).
+    composed_face_join_pair(mesh, entry_loop, other_loop)
 }
 ```
 
-The Euler-operator inventory:
+The topology inventory:
 
-- **JFKE** (`BM_faces_join_pair`,
-  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) — the only
-  surgical primitive, applied once per successful merge. The merged quad's
-  first loop, winding, normal and per-face data follow the composed face join
-  (§5.4).
+- **The pairwise composed face join**
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
+  join"), applied once per successful merge. The merged quad's first loop,
+  winding and per-face data follow from it, and so does its stored normal
+  until the refresh on return (§5.4).
 
-No SEMV, SFME, vertex-collapse, vertex-kill, or face-kill (beyond the one
-inside JFKE) is needed: join-triangles only ever *removes* edges by fusing
-faces, never splits or collapses.
+No SEMV, SFME, vertex collapse or vertex kill is needed, and no face is killed
+except the two triangles the join removes: join-triangles only ever removes
+edges by fusing faces, never splits or collapses.
 
 ---
 
@@ -942,7 +994,7 @@ For an input of `F` faces with `E` mesh edges and `C` candidate edges:
   checks and an O(1) quad-error computation, plus O(`C`) queue insertions at
   O(log `C`) each → O(`E` + `C` log `C`).
 - **Greedy merges** (§5.2): O(`C`) pops at O(log `C`) each; each successful
-  merge is one O(1) JFKE. With `topology_influence` active, each merge also
+  merge is one O(1) face join. With `topology_influence` active, each merge also
   re-scores up to a constant number (≤ 8) of neighbour candidates, each an
   O(log `C`) heap-update → still O(`C` log `C`).
 
@@ -968,8 +1020,9 @@ in O(1) before the O(log `C`) heap fix-up).
 
 - **The dissolve family** ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md),
   [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md),
-  [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md)) shares the JFKE merge primitive
-  (§5.4). The difference is the *selection of edges to merge*: dissolve-edges
+  [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md)) shares the pairwise face join
+  (§5.4); dissolve-faces calls its n-input form once per region. The
+  difference is the *selection of edges to merge*: dissolve-edges
   merges every selected edge's face pair unconditionally; dissolve-limit merges
   every face pair whose dihedral is within an angle limit, in a greedy
   smallest-angle-first order; join-triangles merges only **triangle** pairs,
@@ -980,9 +1033,9 @@ in O(1) before the O(log `C`) heap fix-up).
   triangles whereas dissolve-limit accepts any face pair.
 
 - **`connect_verts_concave`** ([`CONNECT_VERTS_CONCAVE.md`](CONNECT_VERTS_CONCAVE.md))
-  also pairs a triangulate over-cut with a JFKE merge-back, but its merge
+  also pairs a triangulate over-cut with a face-join merge-back, but its merge
   condition is *convexity preservation*, not quad quality, and it triangulates
   its own input first. Join-triangles takes an already-triangulated input and
   merges by shape quality; connect-verts-concave triangulates then merges by
-  convexity. Both stand on the same JFKE primitive with different merge
+  convexity. Both stand on the same face join with different merge
   criteria.
