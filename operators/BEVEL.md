@@ -35,13 +35,10 @@ is now carried there at the same implementable depth as §3–§7: the sub-stage
 `ADJ` adjacency-grid fill and its general-ring dispatch (§8.5), profile sampling
 (§8.6), per-element bevel weights (§8.7), `loop_slide` (§8.8), miters (§8.9), the
 `harden_normals` / `face_strength_mode` post-pass (§8.10), and vertex-mode
-multi-segment routing (§8.11). What is genuinely still a **forward stub** is a
-short, named list: `clamp_overlap`'s edge-bevel collision geometry,
-`offset_type`'s edge-bevel and multi-segment interaction, and the per-side
-`offset_l` / `offset_r` offset split (§7.6.7). §8.4 keeps the map from parameter
-to section — each bullet says which section documents it, or that it is one of
-those three residuals — so an implementor can see the boundary of what is pinned
-without mistaking a stub for a spec.
+multi-segment routing (§8.11). `offset_type` under `affect == EDGES`, including
+the per-side `offset_l` / `offset_r` values it produces, is §7.9. One forward stub
+remains: `clamp_overlap`'s edge-bevel collision geometry. §8.4 maps each parameter
+to the section that documents it and names that stub.
 
 The single primitive at the bottom of the simplest case is ordinary
 face-construction plus vertex-creation, the same kernel primitives the
@@ -158,6 +155,7 @@ citation such as `BEVEL.md §8.5.5.5(f.6)` resolves through this list.
     - [7.5.2 The zero-offset span clamp](bevel/07-05-terminal-endpoint.md#752-the-zero-offset-span-clamp)
     - [7.5.3 `loop_slide`, `PERCENT`, and `ABSOLUTE` at a terminal](bevel/07-05-terminal-endpoint.md#753-loop_slide-percent-and-absolute-at-a-terminal)
     - [7.5.4 The zero-length beveled edge — bevel it, and pin its boundverts to the endpoint](bevel/07-05-terminal-endpoint.md#754-the-zero-length-beveled-edge-bevel-it-and-pin-its-boundverts-to-the-endpoint)
+    - [7.5.5 The two-spoke terminal](bevel/07-05-terminal-endpoint.md#755-the-two-spoke-terminal)
 - [7.6 The single-segment multi-edge junction](bevel/07-06-00-multi-edge-junction.md)
     - [7.6.1 Boundverts and their interleaving in disk order](bevel/07-06-00-multi-edge-junction.md#761-boundverts-and-their-interleaving-in-disk-order)
     - [7.6.1.1 Which spokes count at a junction — the face-bearing disk, applied](bevel/07-06-00-multi-edge-junction.md#7611-which-spokes-count-at-a-junction-the-face-bearing-disk-applied)
@@ -173,7 +171,7 @@ citation such as `BEVEL.md §8.5.5.5(f.6)` resolves through this list.
     - [7.6.4.6 Scope and the symmetric no-op](bevel/07-06-03-patch-face-and-width.md#7646-scope-and-the-symmetric-no-op)
     - [7.6.5 Endpoint valence interaction](bevel/07-06-03-patch-face-and-width.md#765-endpoint-valence-interaction)
     - [7.6.6 Reflex sectors — the base sharp junction still closes](bevel/07-06-03-patch-face-and-width.md#766-reflex-sectors-the-base-sharp-junction-still-closes)
-    - [7.6.7 Out-of-scope this subsection (deferred stubs)](bevel/07-06-03-patch-face-and-width.md#767-out-of-scope-this-subsection-deferred-stubs)
+    - [7.6.7 What the single-segment junction leaves to other sections](bevel/07-06-03-patch-face-and-width.md#767-what-the-single-segment-junction-leaves-to-other-sections)
 - [7.7 Per-edge customdata on an edge bevel](bevel/07-07-edge-customdata.md)
     - [7.7.1 Surviving originals keep their block](bevel/07-07-edge-customdata.md#771-surviving-originals-keep-their-block)
     - [7.7.2 The beveled edge's own block: the two outer longitudinal edges](bevel/07-07-edge-customdata.md#772-the-beveled-edges-own-block-the-two-outer-longitudinal-edges)
@@ -187,7 +185,13 @@ citation such as `BEVEL.md §8.5.5.5(f.6)` resolves through this list.
     - [7.8.4 Interaction with `segments`](bevel/07-08-inconsistently-wound-flanks.md#784-interaction-with-segments)
     - [7.8.5 Attributes, donors, and the interpolation seam](bevel/07-08-inconsistently-wound-flanks.md#785-attributes-donors-and-the-interpolation-seam)
     - [7.8.6 Scope and what is *not* pinned](bevel/07-08-inconsistently-wound-flanks.md#786-scope-and-what-is-not-pinned)
-- [8. The multi-segment machine (and the remaining forward stubs)](bevel/08-00-multi-segment-machine.md)
+- [7.9 `offset_type` in edge mode](bevel/07-09-edge-offset-type.md)
+    - [7.9.1 The per-side offsets](bevel/07-09-edge-offset-type.md#791-the-per-side-offsets)
+    - [7.9.2 `WIDTH` and `DEPTH`: the `OFFSET` placement at a per-edge offset](bevel/07-09-edge-offset-type.md#792-width-and-depth-the-offset-placement-at-a-per-edge-offset)
+    - [7.9.3 `PERCENT` and `ABSOLUTE`: slides along existing edges](bevel/07-09-edge-offset-type.md#793-percent-and-absolute-slides-along-existing-edges)
+    - [7.9.4 `segments ≥ 2`](bevel/07-09-edge-offset-type.md#794-segments-2)
+    - [7.9.5 Scope and A/B pins](bevel/07-09-edge-offset-type.md#795-scope-and-ab-pins)
+- [8. The multi-segment machine (and the remaining forward stub)](bevel/08-00-multi-segment-machine.md)
     - [8.1 The multi-segment vmesh-patch machine — sub-stage map](bevel/08-00-multi-segment-machine.md#81-the-multi-segment-vmesh-patch-machine-sub-stage-map)
 - [8.2 [P] Multi-segment boundvert placement](bevel/08-02-00-boundvert-placement.md)
     - [8.2.1 The ring is the §7.6 ring, unchanged](bevel/08-02-00-boundvert-placement.md#821-the-ring-is-the-76-ring-unchanged)
@@ -211,7 +215,7 @@ citation such as `BEVEL.md §8.5.5.5(f.6)` resolves through this list.
     - [8.3.4.1 The anti-parallel opposite-pair re-tile (the "pipe" override)](bevel/08-03-01-cutoff-fill.md#8341-the-anti-parallel-opposite-pair-re-tile-the-pipe-override)
     - [8.3.5 When cutoff is combinatorially canonical (strict A/B) — and when it isn't](bevel/08-03-01-cutoff-fill.md#835-when-cutoff-is-combinatorially-canonical-strict-ab-and-when-it-isnt)
     - [8.3.6 The [S] dependency the default-profile cutoff carries](bevel/08-03-01-cutoff-fill.md#836-the-s-dependency-the-default-profile-cutoff-carries)
-- [8.4 The parameter-by-parameter coverage map (and the three residual stubs)](bevel/08-04-coverage-map.md)
+- [8.4 The parameter-by-parameter coverage map (and the residual stub)](bevel/08-04-coverage-map.md)
 - [8.5 [V-ADJ] Adjacency-grid vmesh fill (`vmesh_method == ADJ`) — the forced `segments = 2` 3-way case](bevel/08-05-00-adj-fill.md)
     - [8.5.1 The tri-corner special case (what makes the cube corner forced)](bevel/08-05-00-adj-fill.md#851-the-tri-corner-special-case-what-makes-the-cube-corner-forced)
     - [8.5.2 The unit-octant grid at `segments = 2`](bevel/08-05-00-adj-fill.md#852-the-unit-octant-grid-at-segments-2)

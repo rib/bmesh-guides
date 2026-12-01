@@ -61,6 +61,7 @@ nav = [
         "operators/bevel/07-06-03-patch-face-and-width.md",
         "operators/bevel/07-07-edge-customdata.md",
         "operators/bevel/07-08-inconsistently-wound-flanks.md",
+        "operators/bevel/07-09-edge-offset-type.md",
         "operators/bevel/08-00-multi-segment-machine.md",
         "operators/bevel/08-02-00-boundvert-placement.md",
         "operators/bevel/08-02-02-01-profile-cell.md",

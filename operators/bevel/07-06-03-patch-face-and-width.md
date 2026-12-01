@@ -483,29 +483,25 @@ This is independent of the `miter_outer` parameter: `miter_outer = SHARP` (the
 default) still closes the reflex junction as described here — the miter modes of
 §8.9 *reshape* that closed cap, they do not *create* the closure.
 
-## 7.6.7 Out-of-scope this subsection (deferred stubs)
+## 7.6.7 What the single-segment junction leaves to other sections
 
-The following remain deferred and are tracked as ⏸ / 📝 rows (§8); they are *not*
-required to implement the single-segment junction above:
+The junction above is complete for `segments = 1`, `offset_type = OFFSET`, no
+weights and no clamp. The rest is documented elsewhere:
 
-- **The vertex-mesh patch (`segments ≥ 2`).** For multiple segments the flat
-  patch face becomes a subdivided vertex-mesh: an adjacency grid
-  (`vmesh_method == ADJ`) or a flat cut (`CUTOFF`) blending the arriving rounded
-  strips. The single-segment patch (§7.6.3) is the `seg == 1` degenerate of this.
-- **Profile geometry (`segments ≥ 2`).** The superellipse / custom profile
-  spacing of the strip cross-section; invisible at one segment (a single chamfer
-  is straight regardless of profile).
-- **Miters (`miter_outer` / `miter_inner` / `spread`).** Reshaping the junction
-  where beveled edges meet at reflex / non-reflex angles (`SHARP` / `PATCH` /
-  `ARC`). The foundational junction uses the default sharp join; the non-sharp
-  modes are **distilled in §8.9**.
-- **Per-side offsets / `loop_slide` at the junction.** Distinct `offset_l` /
-  `offset_r` per beveled edge; the foundational junction uses one symmetric
-  `offset` and the meet-point solve. (The `loop_slide` silhouette-edge slide is
-  **no longer deferred** — it is distilled in §8.8 and realised at `segments = 1`
-  on this same meet-point; only the per-side offset split remains an §8 concern.)
+- **`segments ≥ 2`.** The flat patch face becomes a vertex-mesh fill, `CUTOFF`
+  (§8.3) or `ADJ` (§8.5), and the strips follow the profile (§8.6). The
+  single-segment patch is the `segments = 1` case of that fill.
+- **Miters** (`miter_outer`, `miter_inner`, `spread`): §8.9.
+- **`loop_slide`**: §8.8, on the same meet-point at `segments = 1`.
+- **`offset_type` ≠ `OFFSET`**: §7.9. The per-side `offset_l` / `offset_r`
+  values come from it: `PERCENT` is the only mode that gives an edge different
+  offsets on its two sides (§7.9.1).
 
-Until those land, edge bevel is pinned for the isolated single edge (§7.1–§7.5)
-and the **single-segment** multi-edge junction (§7.6.1–§7.6.6); the general
-multi-segment junction and profiles stay ⏸ (§8), while miters are documented in
-§8.9 (riding the [V-ADJ] fill).
+Two more parameters reach the junction's offsets. Their edge-mode treatment is
+outside this section:
+
+- **Per-edge bevel weights** multiply both sides of a beveled edge by the edge's
+  weight (§8.7.3), so they scale an edge's offsets without splitting its sides.
+- **`clamp_overlap`** scales every offset by one factor chosen from a collision
+  test. §4.4 gives that test for vertex mode; the edge-mode collision geometry is
+  not distilled.

@@ -113,10 +113,10 @@ multiplies **uniformly across all of that corner's incident edges** — a weight
 corner shrinks proportionally, keeping its shape, just smaller.
 
 **Edge bevel — prescale each beveled edge's offset.** For `affect == EDGES`, each
-beveled edge `E` carries its own per-side offsets `offset_l` / `offset_r` (the §7
-strip-placement and §7.6.2 meet-point inputs; these are the §7 `offset_l` /
-`offset_r` taken **pre-resolution**, i.e. before the §4.3 `offset_type` factor is
-folded in). The edge weight prescales **both sides**:
+beveled edge `E` carries its own per-side offsets `offset_l` / `offset_r` at each
+endpoint, the values §7.9.1 gives for the chosen `offset_type` (the §7 strip
+placement and §7.6.2 meet-point inputs). The edge weight prescales **both
+sides**:
 
 ```rust
 // per beveled edge E, affect == EDGES
@@ -125,11 +125,14 @@ edge.offset_l *= w_e;
 edge.offset_r *= w_e;
 ```
 
-By the linearity above, prescaling `offset_l` / `offset_r` here is numerically
-identical to resolving each side through the §4.3 `offset_type` rule first and
-then scaling the resolved per-side slide by `w_e`. Either way the weight is a
-plain scalar on the per-edge distance, composing multiplicatively with the
-`offset_type` factor and leaving the angle solve untouched.
+Every §7.9.1 value is linear in `offset`, so scaling `offset` by `w_e` before
+§7.9.1 and scaling its per-side results by `w_e` after it give the same numbers.
+Either way the weight is a plain scalar on the per-edge distance, composing
+multiplicatively with the `offset_type` factor and leaving the angle solve
+untouched. Under `PERCENT` and `ABSOLUTE` a junction boundvert is placed on
+chords built by sliding along the sector's face edges (§7.9.3), not from these
+offsets; each chord's slides take the weight of the beveled edge the chord
+belongs to.
 
 In **both** modes the rule is the same shape — `effective = resolved · weight` —
 linear, order-independent, and applied uniformly at the one site each mode

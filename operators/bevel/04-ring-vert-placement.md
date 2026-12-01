@@ -180,12 +180,10 @@ slide along an edge, on either profile branch and at any `segments`:
   no leg vert; their boundverts are the strip verts, placed by the leg meet. This
   is where the **profile-keyed** route reaches the guard, because §8.3.0.1 hands
   the leg verts — and only them — a slide distance lengthened by `√2`;
-- the artificial extra point that closes a **valence-2** terminal — §7.5's
-  topology bullets start at `n = 3`, so that terminal has no section of its own;
-  §8.8.2.2 is the nearest thing to a statement of it, and notes it is otherwise
-  undocumented here. Only that *third*, artificial point is a slide; the
-  valence-2 terminal's two strip verts take §7.3's perpendicular-in-face
-  placement and do **not** route through the primitive;
+- the third boundvert that closes a **valence-2** terminal (§7.5.5). Only that
+  point is a slide; the valence-2 terminal's two strip verts are pushed square
+  to the beveled edge into their faces and do **not** route through the
+  primitive;
 - the two `E`-flanking boundverts at a terminal under **`PERCENT` / `ABSOLUTE`**,
   which replace the angle solve by a plain slide (§7.5.3);
 - the **doubled-back** (`θ_dir ≈ 180°`) degenerate branch of the offset-line meet
@@ -262,7 +260,9 @@ change *how `d_i` is computed* from the `offset` value and the local corner
 geometry. Each mode interprets `offset` as a different physical quantity and
 solves for the slide distance that realises it. This subsection gives the exact
 per-edge slide for each mode, for the single-segment vertex-bevel regime
-(`affect == VERTICES`, `segments == 1`).
+(`affect == VERTICES`, `segments == 1`). Edge mode measures each beveled edge's
+offset from its own dihedral angle and the spokes beside it instead, and under
+`PERCENT` / `ABSOLUTE` it also changes how boundverts are placed: see §7.9.
 
 Two quantities of the local corner geometry are needed. For a beveled vertex
 `v` with incident edges `e_0 … e_(n-1)` and far endpoints `A_0 … A_(n-1)`:

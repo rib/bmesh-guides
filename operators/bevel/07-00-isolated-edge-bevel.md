@@ -17,8 +17,8 @@ endpoint-valence interaction (§7.6.5), and the reflex-sector closure (§7.6.6).
 Its `segments ≥ 2` continuation is §8's subject. Keeping it out of *this* section
 is a scoping choice, not a coverage gap: §7 is the single-edge shape, and the
 junction is a different construction that happens to reuse the same placement.
-What remains outstanding at the junction itself is the per-side `offset_l` /
-`offset_r` offset split (§7.6.7).
+`offset_type` in edge mode, including the per-side `offset_l` / `offset_r`
+values it gives each beveled edge, is §7.9.
 
 Edge bevel adds no new Euler operator over vertex bevel. It is again
 vertex-creation plus face-construction
@@ -42,7 +42,8 @@ sharp crease along `E` with:
    face (§7.3). These are the corners of the new chamfer face.
 2. **A strip face** — a single quad `aL — bL — bR — aR` running the length of
    `E`, the flat chamfer that replaces the crease. (For `segments ≥ 2` this one
-   quad becomes a run of `segments` quads across the profile; the §7.6 stub.)
+   quad becomes a run of `segments` quads across the profile: §8.2 builds the
+   profile chain and §8.6 samples it.)
 
    **This sequence says which verts share a side; it does not fix the winding.**
    The `L` / `R` names are introduced above only as "the two members of `E`'s
@@ -258,11 +259,11 @@ the same perpendicular distance from the original edge line.
 
 This is the edge-bevel analogue of §4's slide. Where vertex bevel slid **along**
 each incident edge (the chord direction), edge bevel slides **across** the
-beveled edge, in each adjacent face's plane. The `offset_type` re-measurement of
-§4.3 carries over in spirit — `WIDTH`/`DEPTH`/`PERCENT`/`ABSOLUTE` each rescale
-this perpendicular slide — but the edge-bevel `offset_l` / `offset_r`
-per-side split (an edge may carry a different offset on each face) is part of the
-§7.6 stub; the foundational case uses one symmetric `offset` on both sides.
+beveled edge, in each adjacent face's plane. The foundational case uses one
+`offset` on both sides. Under the other `offset_type` modes the edge carries a
+left and a right offset at each endpoint (§7.9.1): `WIDTH` and `DEPTH` replace
+`offset` by a per-edge value read from the dihedral, and `PERCENT` and `ABSOLUTE`
+place the strip verts by sliding along the legs instead (§7.9.3).
 
 > **`strip_vert_position` is an approximation that only holds at a *flat,
 > square* terminal.** The "slide perpendicular in the adjacent face's plane"

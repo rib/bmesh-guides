@@ -752,7 +752,10 @@ The terminal leg meet is an **offset-line meet**, so the per-mode behaviours tra
   the leg's length for `PERCENT`, the raw offset for `ABSOLUTE`), because those
   modes already define the offset as a length along an edge and there is no
   well-defined perpendicular to measure. This mirrors the §8.8.3 `PERCENT` /
-  `ABSOLUTE` simplification at a junction.
+  `ABSOLUTE` simplification at a junction. The vert on the `p` side slides by
+  `E`'s left offset and the one on the `q` side by its right offset; under
+  `PERCENT` those are fractions of `p`'s and `q`'s own lengths (§7.9.1, §7.9.3).
+  `WIDTH` and `DEPTH` keep the leg meet, at the per-edge offset of §7.9.2.
 
 So the **interior valence-3** terminal close (the foundational pin) creates **no**
 new face and **no** on-edge vert — the corner is absorbed by the surviving third
@@ -760,10 +763,10 @@ face growing one side (§7.4) — but its two strip verts are placed by the §7.
 meet, **not** the §7.3 perpendicular slide. (A **boundary** valence-3 terminal also
 creates no new face and no on-edge vert, and its strip verts are likewise placed by
 the leg meet; what it lacks is the absorbing face — §7.5's carve-out.) A *distinct* endpoint fill face, with
-its on-edge verts, first appears only at valence ≥ 4; for `segments ≥ 2` that fill
-becomes the vertex-mesh patch. The general multi-leg (`n ≥ 4`) and multi-segment
-endpoint fills are part of the §7.6 stub; the foundational row pins the valence-3
-absorbed-corner terminal close — with the corrected §7.5.1 placement.
+its on-edge verts, first appears only at valence ≥ 4. The terminal ring and its
+leg verts are §7.5 and §8.3.0.1; the fill that closes it, at any valence and any
+`segments`, is §8.3.0.2 (§8.3.0.2.2 for a boundary terminal), and a ring of two
+boundverts takes no fill (§8.3.0.3).
 
 The placement-before-surgery discipline of §6.4.1 applies here too: gather every
 beveled edge's strip-vert frame from the **pristine** mesh, place all strip and
@@ -912,3 +915,37 @@ resolve a zero-direction input to the endpoint base point rather than letting a
 defined-but-vacuous zero direction propagate on as if it were a line, so that the
 zero-length edge's offset line collapses to the single endpoint point and its
 boundverts mint exactly there.
+
+## 7.5.5 The two-spoke terminal
+
+A terminal whose face-bearing disk (§7.2.1) holds only `E` and one other spoke
+`o` has no legs to meet. Both of `E`'s faces then contain `o` as well: they meet
+`v` along the same two edges, like the corner of a pillow.
+`Fixture::quad_pentagon_shared_two_edges` beveled on `{0, 1}` has one at
+vertex `1`. Its ring has three boundverts, placed by two pushes and one slide:
+
+```rust
+// Two-spoke terminal of beveled edge E at v; o is the other face-bearing spoke.
+// left / right are E's offsets at v (OFFSET: both `offset`; other modes §7.9.1).
+let dir = (E.other_vert(v).position() - v.position()).normalize();
+let left_face  = E.face_before_at(v);   // the face whose corner at v arrives along E
+let right_face = E.face_after_at(v);    // the face whose corner at v leaves along E
+
+// Each strip vert is pushed square to E, into its own face's plane.
+let start = v.position() + cross(dir, left_face.normal()).normalize()  * left;
+let end   = v.position() + cross(right_face.normal(), dir).normalize() * right;
+// The third boundvert slides along o by the left offset (§4.1's primitive).
+let extra = slide_along(v, o, left);
+// Ring order: start, (profile chain of E), end, extra.
+```
+
+Before and after are the senses of the disk walk of §7.6.2. Neither strip vert
+is a meet, so §7.5.2's span clamp is never armed here; only the third boundvert
+can reach §4.1's slide clamp. The pushes and the slide are the same in both
+`loop_slide` states. The ring has three boundverts, so it is closed by
+§8.3.0.2's three-boundvert rule with `extra` in the leg vert's place. At
+`segments ≥ 2`, `E`'s far-end chain keeps the default profile plane: the
+terminal-far-end plane override of §8.3.0.1 fires only where the disk has three
+or more spokes. §7.9 gives the left and right offsets under the other
+`offset_type` modes.
+

@@ -14,9 +14,10 @@ multi-segment vmesh fill ([V-ADJ] / [M]). This section pins exactly which sector
 it fires in, what the alternative placement is, and the regime where it is
 observable.
 
-It is **distinct** from the per-side `offset_l` / `offset_r` offset split (which
-is its own §8 concern, the width-reconciliation of §7.6.4). `loop_slide` does not
-change a beveled edge's offsets; it changes a *boundvert's* meet-point rule. The
+It is **distinct** from the per-side `offset_l` / `offset_r` offsets (which
+`offset_type` sets, §7.9.1, and the width reconciliation of §7.6.4 adjusts).
+`loop_slide` does not change a beveled edge's offsets; it changes a
+*boundvert's* meet-point rule. The
 two can interact (the slide records a per-boundvert ratio that the width pass
 reads, §8.8.4) but they are separate switches.
 
@@ -198,9 +199,9 @@ So the firing predicate an implementation needs is the **union**: fire case A on
 every qualifying junction sector (per §8.8.2.1, in the vertex-normal frame), and
 fire case B on every valence-≥3 terminal's two beveled-edge-flanking strip verts
 (per §7.5.1), unconditionally. The valence-2 terminal is the lone exception that
-does *not* meet a leg — it uses the §7.3 perpendicular-in-face placement (one
-adjacent face, no second leg to meet; the valence-2 terminal is otherwise
-undocumented) — and is likewise `loop_slide`-independent.
+does *not* meet a leg — it pushes each strip vert square to `E` into its own face
+and slides a third boundvert along the other spoke (§7.5.5) — and is likewise
+`loop_slide`-independent.
 
 The far legs of a valence-≥4 terminal (legs **not** immediately adjacent to `E`)
 also land on their own legs, by a fixed slide of the bevel amount along each (the
@@ -319,7 +320,9 @@ For the **`PERCENT`** and **`ABSOLUTE`** `offset_type` modes (§4.3) the slide
 along `e_mid` is even simpler — it ignores the angle solve entirely and slides a
 fixed distance along `e_mid` (a fraction of `e_mid`'s length for `PERCENT`, the
 raw `offset` for `ABSOLUTE`), since those modes already define the slide as a
-length along an edge.
+length along an edge. Under these two modes the width reconciliation of §7.6.4
+does not run, so the slid boundvert keeps this first placement and the
+two-pass account of §8.8.3.1 does not apply (§7.9.3).
 
 ### 8.8.3.1 The slide runs *twice*, and the final apex sits on the reconciled offset
 

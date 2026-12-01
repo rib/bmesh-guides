@@ -1,18 +1,16 @@
-# 8.4 The parameter-by-parameter coverage map (and the three residual stubs)
+# 8.4 The parameter-by-parameter coverage map (and the residual stub)
 
 One bullet per remaining parameter or sub-feature. Nearly all of them now say
 **"documented in §X"** and are a pointer, not a deferral; read the bullet for the
-section that carries it. Three genuine residuals are left, and they are named
-where they appear below so nothing hides in the prose:
+section that carries it. One residual is left, named where it appears below:
 
 - **`clamp_overlap`'s edge-bevel collision geometry** — the vertex-bevel regime is
-  §4.4; the edge-bevel collision (a face-spanning collision, and the per-side
-  offset split) is not distilled.
-- **`offset_type`'s edge-bevel / multi-segment interaction** — the single-segment
-  vertex-bevel re-measure is §4.3; how the re-measured slide feeds the per-side
-  split and the profile spacing is not.
-- **The per-side `offset_l` / `offset_r` offset split (§7.6.7)** — named at the
-  junction and consumed by the two above; its own algorithm is outstanding.
+  §4.4; the edge-bevel collision (a face-spanning collision that also treats
+  `PERCENT` and `ABSOLUTE` separately) is not distilled.
+
+The per-side `offset_l` / `offset_r` offsets are what `offset_type` gives each
+beveled edge (§7.9.1), scaled by the edge's bevel weight (§8.7.3) and by
+`clamp_overlap`'s single factor.
 
 The map itself follows.
 
@@ -26,9 +24,9 @@ The map itself follows.
   (§7.6.6). What remains deferred is the
   *general* **multi-segment** junction beyond the forced cube-corner fills now
   distilled (§8.3 cutoff, §8.5 ADJ): the higher-valence / larger-`segments`
-  vertex-mesh patch, profile geometry, miters, and the per-side `offset_l` /
-  `offset_r` offset split (§7.6.7) — the pieces that only appear once `segments ≥ 2` at an
-  irregular junction or a non-sharp miter is requested.
+  vertex-mesh patch, profile geometry and miters — the pieces that only appear
+  once `segments ≥ 2` at an irregular junction or a non-sharp miter is
+  requested.
 - **Multiple segments (`segments ≥ 2`).** Replace the flat single chamfer with a
   rounded run of faces following the profile, including the even/odd central-cap
   parity (§4.2) and, for edge bevel at a junction, the vertex-mesh patch fill
@@ -38,10 +36,13 @@ The map itself follows.
   curved / square / square-in / pipe profile-grid variants in §8.5.5.5(f).
 - **Offset interpretation (`offset_type` ≠ `OFFSET`).** `WIDTH`, `DEPTH`,
   `PERCENT`, `ABSOLUTE` — each re-measures the slide distance per §4 from a
-  different target quantity. **Documented for the single-segment vertex-bevel
-  regime in §4.3**; the edge-bevel and multi-segment interactions (where the
-  per-side `offset_l`/`offset_r` split and the profile spacing also consume the
-  re-measured slide) remain part of the edge / multi-segment stubs above.
+  different target quantity. **Documented for vertex bevel in §4.3** and **for
+  edge bevel in §7.9**: the per-side offsets each mode gives a beveled edge
+  (§7.9.1), `WIDTH` / `DEPTH` as the `OFFSET` placement at a per-edge offset
+  (§7.9.2), `PERCENT` / `ABSOLUTE` as slides along existing edges with no width
+  reconciliation (§7.9.3), and the `segments ≥ 2` consumers, of which only the
+  tri-corner admission and the leg-vert slide see the mode (§7.9.4). The profile
+  spacing never reads the mode.
 - **Profile (`profile`, `profile_type`, `custom_profile`).** The cross-section
   shape of a multi-segment bevel: the superellipse family controlled by
   `profile`, or a user-supplied `custom_profile` curve. The full [S]
@@ -77,8 +78,7 @@ The map itself follows.
   ends of one bevel) never collide. **Documented for the single-segment
   vertex-bevel regime in §4.4** (the global collision-offset clamp and its
   relationship to §4.1's per-edge overshoot guard); the edge-bevel collision
-  geometry (where the per-side `offset_l`/`offset_r` split and a face-spanning
-  collision also enter) remains part of the edge-bevel stub above.
+  geometry remains the residual stub above.
 - **`loop_slide`.** Prefer sliding new verts along existing edge directions over
   enforcing even offsets at irregular junctions. **Documented to implementable
   depth in §8.8**: the silhouette-leg classification and single-leg firing

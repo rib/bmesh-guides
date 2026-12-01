@@ -6,11 +6,10 @@ stitched into one coherent patch instead of each closing off independently as a
 terminal corner (§7.5). This subsection documents the junction for the
 **single-segment** regime only: `segments == 1`, `offset_type == OFFSET`,
 default profile, no miters. That regime keeps the junction patch a **single flat
-n-gon** and is fully implementable from this section. The pieces that only
-appear once `segments ≥ 2` — the vertex-mesh patch fill (`vmesh_method`), the
-profile geometry — and the miter reshaping (`miter_outer` / `miter_inner` /
-`spread`) are still deferred; they are listed as explicit out-of-scope stubs at
-the end of this subsection and remain §8 rows.
+n-gon** and is fully implementable from this section. The other `offset_type`
+modes are §7.9. The pieces that only appear once `segments ≥ 2` (the vertex-mesh
+patch fill and the profile geometry) and the miter reshaping (`miter_outer` /
+`miter_inner` / `spread`) are §8's; §7.6.7 lists where each one is documented.
 
 The junction is the analogue, for *edges*, of the vertex-bevel cap (§5): just as
 a beveled vertex grows a ring of boundary verts capped by one face, a junction

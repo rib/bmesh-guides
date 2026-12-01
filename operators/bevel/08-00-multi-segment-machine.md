@@ -1,18 +1,13 @@
-# 8. The multi-segment machine (and the remaining forward stubs)
+# 8. The multi-segment machine (and the remaining forward stub)
 
 This chapter began as a bare list of parts this guide did **not** specify, and
 carried a heading that said so. Nearly all of that list is now distilled here to
-implementable depth, and each bullet in §8.4 says which section does it. **Three**
-residuals still say "forward stub" instead — `clamp_overlap`'s edge-bevel
-collision geometry, `offset_type`'s edge-bevel / multi-segment interaction, and
-the per-side `offset_l` / `offset_r` split (§7.6.7) — and §8.4 names all three up
-front so they are not left to be discovered bullet by bullet. (On the parity side
-they show as the deliberate *scoping* of the `clamp_overlap` and `offset_type`
-rows to the single-segment vertex-bevel regime — the latter's note naming the
-`offset_l` / `offset_r` split among what it defers — rather than as rows of their
-own.) The list is kept in its original shape so an implementor reading the
-foundational case can still see the boundary of what is pinned — it is now a map,
-not a backlog.
+implementable depth, and each bullet in §8.4 says which section does it. One
+residual still says "forward stub": `clamp_overlap`'s edge-bevel collision
+geometry, which §8.4 names up front. `offset_type` in edge mode and the per-side
+`offset_l` / `offset_r` values it produces are §7.9. The list is kept in its
+original shape so an implementor reading the foundational case can still see the
+boundary of what is pinned — it is now a map, not a backlog.
 
 ## 8.1 The multi-segment vmesh-patch machine — sub-stage map
 
@@ -67,7 +62,7 @@ are:
 - **[L] `loop_slide`** — a placement preference on [P]: bias the boundvert
   toward sliding along existing edge directions rather than enforcing strictly
   even offsets at the junction. (Distinct from the per-side `offset_l` /
-  `offset_r` offset split, which is its own §8 concern.) **Distilled in §8.8**
+  `offset_r` offsets, which `offset_type` sets, §7.9.1.) **Distilled in §8.8**
   (the silhouette-leg firing condition, the meet-on-the-leg placement, and the
   segment-count-independence finding — [L] takes full effect at `segments = 1`
   on the landed §7.6.2 junction meet-point, no vmesh fill required).
@@ -88,7 +83,8 @@ are:
 These seven named sub-stages ([P], [S], [V-ADJ]/[V-CUT], [M], [L], [W], [F])
 are exactly the facets of the patch machine. The §8 coverage list below is a
 *superset*: it also carries bullets that are **independent of the patch machine**
-— `offset_type` ≠ `OFFSET` (a per-edge slide-distance re-measure, §4.3),
+— `offset_type` ≠ `OFFSET` (a per-edge slide-distance re-measure, §4.3 for
+vertex mode and §7.9 for edge mode),
 `clamp_overlap` (a global offset-shrink guard), and `harden_normals` /
 `face_strength_mode` (purely shading, computed after the topology is fixed — the
 post-pass distilled in §8.10). Those three close on their own and are not blocked
