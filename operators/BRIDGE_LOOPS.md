@@ -112,9 +112,9 @@ The operator first tags every input edge, then floods the tagged edges into
 vertices, where each interior vertex has exactly two tagged edges. A loop is
 either **open** (a chain with two distinct endpoints, each a vertex with one
 tagged edge) or **closed** (a ring, every vertex with exactly two tagged
-edges). Each discovered loop records its ordered vertex sequence and a
-cached **centre** (the mean of its vertex positions), used by the alignment
-(§5) and ordering (§4.2) heuristics.
+edges). Each discovered loop records its ordered vertex sequence (§3.2) and a
+cached **centre** (§3.3), used by the alignment (§5) and ordering (§4.3)
+heuristics.
 
 A vertex with three or more tagged edges is a branch point and breaks the
 flood — the loops on either side of it become separate loops. The operator
@@ -138,6 +138,67 @@ the mesh unchanged) rather than a partial result:
   count. A length mismatch cancels. (Note this is *stricter* than the
   face-building path, which tolerates unequal lengths and pads — §5.5.)
 
+### 3.2 Seed edge and vertex order
+
+Discovery visits the tagged edges in the mesh's edge storage order
+([`../BMESH.md`](../BMESH.md) §1, *Storage order*). The order of the `edges`
+slot plays no part; the slot only says which edges are tagged. The first tagged
+edge not yet claimed by a loop becomes the **seed** of a new loop. Each loop's
+seed is therefore its earliest edge in storage order, and the loops enter the
+loop list in the storage order of their seeds.
+
+Name the seed's endpoints `s0` and `s1` in the edge's stored order, `verts[0]`
+then `verts[1]` ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+§4.2). Edge creation stores them in the order the caller passed them. The
+vertex list is built by two walks along tagged edges:
+
+1. Start at `s1` and walk away from `s0`, inserting each vertex at the
+   front of the list.
+2. Start at `s0` and walk away from `s1`, appending each vertex at the
+   back.
+
+The finished list crosses the seed edge from `s1` to `s0`. For an open chain,
+the head is the endpoint reached from `s1`'s side and the tail is the endpoint
+reached from `s0`'s side. Since `s1` always comes before `s0`, the head is
+never `s0`: when `s0` is a free end of the chain, it is the tail.
+
+For a closed ring, walk 1 goes all the way round and reaches `s0` last. The
+next step would return to `s1`, which closes the ring, and walk 2 adds
+nothing. The list starts at `s0`, continues to `s0`'s other neighbour (the one
+that is not `s1`), and ends at `s1`. The wrap step from tail to head is the
+seed edge, crossed `s1 → s0`.
+
+```
+   open chain, edges created (0,1), (1,2), (2,3); seed (0,1): s0 = 0, s1 = 1
+
+   walk 1, from 1 away from 0:   [1]  ->  [2, 1]  ->  [3, 2, 1]
+   walk 2, from 0 away from 1:   [3, 2, 1, 0]          head 3, tail 0
+
+   ring, edges created (0,1), (1,2), (2,3), (3,0); seed (0,1)
+
+   walk 1, from 1 away from 0:   [1] -> [2, 1] -> [3, 2, 1] -> [0, 3, 2, 1]
+   next step returns to 1: closed. List [0, 3, 2, 1]: the ring runs
+   against the order its edges were created in.
+```
+
+On a band with no existing faces this order fixes the winding of every band
+face (§5.7).
+
+### 3.3 Loop centre
+
+A loop's centre is a length-weighted average of its vertex positions. Treat
+the vertex list as cyclic, for an open loop as well: after the tail comes the
+head, through a closing segment that is not an edge of the mesh. Each vertex
+`p_i` gets the weight `w_i` = (distance to the previous vertex) + (distance to
+the next vertex), both taken cyclically. The centre is `Σ w_i p_i / Σ w_i`,
+and the origin when every weight is zero.
+
+On an open chain the closing segment adds the end-to-end distance to the
+weights of the head and the tail. The centre does not depend on walk
+direction or on which vertex a ring starts at. The operator computes every
+centre once, right after discovery, and reuses it for the loop ordering (§4.3)
+and for every pair the loop takes part in (§5).
+
 ---
 
 ## 4. Grouping — which loop pairs with which
@@ -151,7 +212,7 @@ depends on `use_pairs`.
 The loops are bridged in disjoint consecutive pairs: `(0,1)`, `(2,3)`,
 `(4,5)`, … Each pair is independent — pair mode is "bridge several separate
 two-loop spans in one call". The loop count must be even (§3.1). Before
-pairing, the loops are sorted (§4.2) so that the geometrically closest loops
+pairing, the loops are sorted (§4.3) so that the geometrically closest loops
 end up adjacent in the list, which is what makes "pair up the loops" do the
 intuitive thing when the caller selects several rings at once.
 
@@ -163,14 +224,44 @@ The loops form a single chain: bridge `(0,1)`, then `(1,2)`, then `(2,3)`,
 the chain: `(n−1, 0)`, turning the open stack into a closed loop of bands.
 
 In both modes, when there are more than two loops the operator first
-**orders** them so consecutive loops in the list are spatially consecutive.
-The ordering walks the loops by proximity of their cached centres, so that a
-set of rings selected in arbitrary order is bridged in the order they are
-physically stacked rather than the order they happened to arrive in the
-input. (In pair mode the ordering additionally consults each loop's computed
-normal so paired loops face compatibly.) This ordering is what gives the
-operator its order-independence: the result depends on the *set* of loops
-and their geometry, not the input-slot order of the edges.
+**orders** them so consecutive loops in the list are spatially consecutive
+(§4.3). A set of rings is then bridged in the order they are physically
+stacked, whatever order their edges arrived in.
+
+### 4.3 The order of the loop list
+
+With exactly two loops there is no ordering pass. The list stays in discovery
+order (§3.2): loop 0 is the loop whose seed edge comes first in edge storage
+order.
+
+With more than two loops the operator rebuilds the list greedily:
+
+1. Take the mean of all loop centres (§3.3). The first loop is the one whose
+   centre has the largest squared distance from that mean. On a tie, the
+   earlier loop in discovery order wins.
+2. Repeatedly append the remaining loop with the lowest score against the
+   loop appended last. On a tie, the earlier remaining loop wins.
+   - Chain mode: the score is the squared distance between the two centres.
+   - Pair mode: the score is `d · ((1 − |u · n_last|) + (1 − |u · n_cand|))`,
+     where `d` is the distance between the two centres, `u` the unit vector
+     between them, and `n_last`, `n_cand` the two loops' normals. Each normal
+     follows §5.2's closed-path rule, normalization and fallback included,
+     over the loop's discovery order, for open loops too. A loop whose normal points
+     along the line between the centres scores lower.
+
+The operator bridges `(list[i], list[i+1])` and offers `list[i]` as loop A
+(§5).
+
+A loop's state carries over from one pair to the next. Every flip in §5.1–§5.3
+reverses the loop's stored vertex list, and §5.4 and §5.6 rotate loop B's
+stored list in place. A padded B (§5.5) is a copy, so its rotations are lost;
+its flips happened before the copy and stay. In chain mode loop `i+1` takes part
+in both pair `(i, i+1)` and pair `(i+1, i+2)` (which of A or B it plays in each
+depends on the §5 swap), so the second pair starts from the direction the first
+pair left. Under `use_cyclic` the closing pair
+`(n−1, 0)` likewise sees loop 0 as pair `(0, 1)` left it. Bands built by
+earlier pairs are faces of the mesh, so the §5.3 vote can run on later pairs
+even when the input mesh had no faces.
 
 ---
 
@@ -181,80 +272,134 @@ vertex sequences are matched up so that step `i` of A corresponds to step
 `i` of B. This is the heart of the operator. The alignment runs as a fixed
 sequence of adjustments, each handling one degree of freedom.
 
+The pair arrives as `(list[i], list[i+1])` (§4.3). Let A be the longer
+loop: the operator swaps the pair only when the first loop has strictly fewer
+vertices than the second, so with equal lengths A is `list[i]`. With
+`len(A) ≥ len(B)`, the padding step (§5.5) always pads B.
+
 Throughout, write `between_loops_dir` for the vector from B's centre to A's
-centre (the **between-loops axis**), and let A be the **longer** of the two loops
-— the operator swaps the pair up front so `len(A) ≥ len(B)`, which makes the
-later padding step (§5.5) always pad B.
+centre (§3.3), unnormalized: `between_loops_dir = centre(A) − centre(B)`. It
+is computed once per pair, after the swap.
 
-### 5.1 Direction reconciliation (open loops)
+The pair takes the **closed path** only when both loops are closed. If either
+loop is open, the pair takes the **open path**: §5.1 runs, both loops get the
+axis-aligned normal of §5.2 (a closed loop in a mixed pair too), and the band
+walk of §6 stops at the end of the lists instead of wrapping.
 
-For **open** loops, the two chains have a head and a tail, and they may have
-been discovered running in opposite directions — so that A's head sits over
-B's tail. Walking them in lockstep then twists the band into an hourglass.
-To detect this, the operator forms each loop's **end-to-end direction**
-(head-vertex position minus tail-vertex position), projects each onto the
-plane perpendicular to `between_loops_dir` (so the comparison ignores the component
-along the between-loops axis), and compares them: if the two projected
-directions point *opposite* ways (negative dot product), loop B is
-**flipped** (its vertex order reversed) so both chains run the same way.
+A **flip** reverses a loop's stored vertex list and negates its stored normal.
+The normal is not recomputed after a flip.
 
-There is a degenerate sub-case: if a loop's end-to-end direction is itself
-parallel to `between_loops_dir` (the loops are stacked exactly along their own length —
-two collinear segments end-on), the projection vanishes and the operator
-falls back to comparing the *unprojected* end-to-end directions instead. The
-fallback keeps the flip decision well-defined when the perpendicular
-projection is degenerate.
+### 5.1 Direction reconciliation (open path)
 
-### 5.2 Normal-aligned winding (the loop normals)
+Open chains have a head and a tail, and the two loops may run in opposite
+directions, with A's head over B's tail. Walking them in lockstep then twists
+the band into an hourglass. To detect this, the operator forms each loop's
+**end-to-end direction**, `d = head − tail`. It removes the component along
+`between_loops_dir` from each by taking `(d × between_loops_dir) ×
+between_loops_dir`. That vector is the perpendicular part of `d`, negated and
+scaled by `|between_loops_dir|²`; both loops get the same negation and scale,
+so the sign of their dot product is unchanged. If the dot product of the two
+projected vectors is negative, B is flipped.
 
-Each loop has a **normal** — for a closed loop, the area-weighted polygon
-normal of its vertex ring; for an open loop, a normal computed *aligned to a
-reference axis* (the operator passes the normalized `between_loops_dir` as the
-reference so the open-loop normals are computed consistently in the
-between-loops frame). These normals drive the winding decisions below.
+If either projected vector is exactly the zero vector (all three components
+zero, no tolerance), the operator compares the unprojected `d` vectors
+instead. This happens when a loop runs exactly along `between_loops_dir`, as
+with two collinear segments placed end to end.
 
-The operator then reconciles the two loops' facing:
+### 5.2 Loop normals and the facing test
 
-- **The no-depth case.** If the two loop centres nearly coincide (`between_loops_dir`
-  is almost zero) *or* both loop normals are nearly perpendicular to
-  `between_loops_dir` (two coplanar concentric rings — e.g. two 2-D circles, one
-  scaled smaller, in the same plane), there is no meaningful "between" axis
-  to orient against. The operator instead just makes the two loop normals
-  agree: if they point opposite ways, B is flipped.
-- **The general case.** Otherwise, the operator checks whether the two loop
-  normals sit on the *same side* of `between_loops_dir` (same sign of
-  `normal · between_loops_dir`).
-  If they disagree — one normal points toward A, the other toward B — B is
-  flipped so they agree.
+Each loop gets a normal. The rule depends on the path:
 
-### 5.3 Face-winding vote (build mode only)
+- **Closed path.** Each loop's normal is the Newell sum
+  ([`../BMESH.md`](../BMESH.md) §11.1.3) of its vertex list in its current
+  order, including the tail-to-head pair. It follows the walk direction by
+  the right-hand rule, so reversing the list negates it.
+- **Open path.** Let `axis = normalize(between_loops_dir)`, or the zero vector
+  when `between_loops_dir` is zero. Sum one term per consecutive vertex pair of
+  the cyclic list, including tail to head:
 
-When building faces (`use_merge` clear) and the mesh already has faces, the
-new band's winding should match the faces the loops already border, so the
-band's normals are continuous with the surrounding surface rather than
-flipped. Two adjustments handle this:
+  ```rust
+  // For each consecutive pair (p_prev, p_curr), tail -> head included:
+  let d = p_curr - p_prev;
+  acc += d.cross(axis.cross(d));   // equals axis * |d|^2 - d * dot(d, axis)
+  ```
 
-- **Outward orientation.** The operator sums the two loop normals; if that
-  sum points *against* `between_loops_dir`, both loops are flipped together (this flips
-  the band's overall facing without changing the A-to-B correspondence).
-- **The boundary-edge winding vote.** The operator then walks each loop's
-  edges and, for every loop edge that is a **boundary edge** of an existing
-  face (radial-1 — it already borders exactly one face), casts a vote based
-  on whether that face traverses the edge in the loop's direction or against
-  it. The two loops accumulate signed vote tallies. If the loops are
-  direction-aligned (the normal sat perpendicular to `between_loops_dir`, so §5.2's
-  general test was ambiguous), the per-loop vote breaks the tie and may flip
-  that loop. If *both* loops' tallies agree that the band contradicts the
-  surrounding winding, both loops are flipped. This is what makes bridging
-  the open ends of two existing tubes produce a band whose faces wind
-  consistently with the tube walls, instead of a band of inside-out faces.
+  Each term is the axis with its component along that segment removed, scaled
+  by `|d|²`. The term is unchanged when `d` is negated, so the sum does not
+  depend on the loop's walk direction, and the sum's dot product with `axis`
+  is never negative.
 
-The winding vote is **build-mode only** — the merge path (§8) creates no
-faces, so it skips all of §5.3.
+Either sum is normalized as in [`../BMESH.md`](../BMESH.md) §11.1.4, which
+yields the zero vector when the squared length is at most `1e-35`. If the
+length before normalizing is below `1e-10`, the normal's `z` component is then
+set to `1`. The result is `(0, 0, 1)` when §11.1.4 produced the zero vector,
+and otherwise `(n_x, n_y, 1)`, which is not unit length. This fallback is the
+one exception to the sign rule above. An open loop whose every segment,
+including tail to head, lies along `axis` has a zero sum and gets `(0, 0, 1)`.
+Two 2-vertex chains lying along the z axis, one above the other, both fall
+back this way; with `between_loops_dir = (0, 0, −2)` both dot products are
+`−2`.
 
-### 5.4 Lowest-distance rotation (closed loops)
+The operator then records `dot_a = normal(A) · between_loops_dir` and
+`dot_b = normal(B) · between_loops_dir`, with `between_loops_dir`
+unnormalized. These two values are computed once, before any flip in this
+section, and §5.3 reuses them. With `eps = 1e-5`:
 
-For **closed** loops there is no head/tail to anchor the correspondence — a
+- **No-depth case.** If `|between_loops_dir|² < eps`, or both `|dot_a| < eps`
+  and `|dot_b| < eps`, there is no usable axis between the loops. Two coplanar
+  concentric rings fall in this case. The operator only makes the normals
+  agree: if `normal(A) · normal(B) < 0`, B is flipped.
+- **General case.** Otherwise, if exactly one of `dot_a` and `dot_b` is
+  negative, B is flipped.
+
+On the open path, unless a loop takes the fallback, both normals have a
+non-negative dot product with `between_loops_dir`, so the general case never
+flips B there.
+
+### 5.3 Outward test and face-winding vote (build mode only)
+
+When `use_merge` is clear, two steps follow §5.2. The merge path (§8) creates
+no faces and skips both.
+
+**Step 1, outward test.** This runs for every build-mode pair, whether or not
+the mesh has faces. If `(normal(A) + normal(B)) · between_loops_dir < 0`, both
+loops are flipped. The normals are the ones §5.2 left, so a B flipped there
+contributes its negated normal. When `between_loops_dir` is the zero vector
+the product is zero and nothing flips.
+
+**Step 2, boundary-edge vote.** This runs only when the mesh holds at least
+one face anywhere; the test is the mesh's face count, not faces on the loops.
+Each loop gets a signed tally. Walk each consecutive vertex pair `(v, v_next)`
+of the loop's list: a closed loop includes the tail-to-head pair, an open loop
+stops at the tail. Skip the pair unless the edge `{v, v_next}` exists and is a
+boundary edge (exactly one face). Otherwise that face's corner on the edge
+runs either `v → v_next` (along the loop) or `v_next → v` (against it):
+
+| Loop | Face runs along the loop | Face runs against the loop |
+|---|---|---|
+| A | +1 | −1 |
+| B | −1 | +1 |
+
+Given how a band face crosses the two loops' edges (§6.1), a positive count
+means the existing face and the band would cross the shared edge in opposite
+directions, which is what a consistently wound surface needs.
+
+If both tallies are zero, nothing flips. Otherwise the operator decides two
+flip marks, both starting clear:
+
+1. If `|dot_a| < eps` and A's tally is negative, set A's mark and negate A's
+   tally. Do the same for B with `|dot_b|` and B's tally. These are loops
+   whose normal gave §5.2 nothing to work with, so the faces they border
+   decide their direction alone.
+2. If the sum of the two tallies is negative, toggle both marks.
+3. Flip each loop whose mark is set.
+
+Bridging the open ends of two existing tubes this way gives a band wound
+consistently with the tube walls.
+
+### 5.4 Lowest-distance rotation (closed path)
+
+On the closed path there is no head/tail to anchor the correspondence — a
 ring can start its walk at any vertex. A bad choice spirals the band or
 crosses the rungs. The operator picks the rotation of loop B that minimises
 the total rung length: it tries each starting offset of B against A's fixed
@@ -263,6 +408,13 @@ cutoff once a candidate exceeds the best so far), and rotates B to begin at
 the offset with the smallest total. This lines the two rings up so each rung
 takes the shortest hop, which is the visually correct "straight across"
 bridge.
+
+Offsets are tried starting from B's current head and moving forward through
+its list. A candidate replaces the best only when its total is strictly
+smaller, so on a tie the earliest offset wins. The rotation runs after §5.5's
+padding, so a padded B is rotated as the padded copy. Rotation changes which
+B vertex starts the walk, not the walk direction, so it never changes the
+band's winding.
 
 ### 5.5 Length padding (unequal loops)
 
@@ -274,9 +426,10 @@ into a **triangle** (two of its corners coincide; §6.1). This coarse,
 triangle-padded band is then refined by the §7 triangulate + beautify pass
 so the extra geometry is distributed evenly rather than bunched at the
 padding points. (The copy is freed after the pair is bridged; the original
-B loop is left intact for any further pairing.)
+B loop keeps its length for any further pairing, along with any flips §5.1–§5.3
+made, §4.3.)
 
-### 5.6 Twist offset (closed loops)
+### 5.6 Twist offset (closed path)
 
 After §5.4's lowest-distance rotation has fixed the baseline correspondence
 `A_i → B_i`, a non-zero `twist_offset` applies a *further* cyclic rotation to
@@ -350,6 +503,69 @@ post-§5.4 loop B as a cyclic list and choosing its new starting vertex to be
 the one `t` positions before the *last* entry (with the floored-modulo wrap)
 yields the same correspondence.
 
+### 5.7 The band's winding
+
+§6.1 gives the direction in which a band face crosses each loop's edge. Where
+both loops run in direction `t` at a rung, the face normal therefore points
+along `t × between_loops_dir`. The list directions after
+§5.1–§5.3 therefore fix the winding of the whole band. The result per kind of
+pair:
+
+- **Open path, general case, neither loop lying along the axis.** When no
+  loop takes §5.2's `(0, 0, 1)` fallback, neither §5.2's general test nor
+  §5.3's outward test can fire (§5.2, last paragraph). On a mesh with no faces
+  the vote does not run, so A keeps the direction it was discovered in
+  (§3.2), and §5.1 sets B to match. A loop lying along `between_loops_dir`
+  takes the fallback, and then the outward test can flip both loops.
+- **Closed path, general case.** §5.2 and §5.3's outward test leave both
+  ring normals with a positive dot product with `between_loops_dir`, whatever
+  the discovery directions were. Each ring then runs counter-clockwise about
+  `between_loops_dir`, and the band faces point out of the tube.
+- **No-depth case.** §5.2 makes B agree with A. When the two centres are
+  exactly equal, `between_loops_dir` is zero, the outward test sees a zero
+  product, and A's discovery direction decides the winding. When the centres
+  differ only by rounding, the outward test reads the sign of that rounding.
+- **Any pair on a mesh with faces.** The vote of §5.3 can override the above,
+  including on later pairs of a chain that see the bands built earlier (§4.3).
+
+Worked example, two open loops on a mesh with no faces. Vertices 0–3 sit at
+`(0,0,0)`, `(1,0,0)`, `(2,0,0)`, `(3,0,0)` and vertices 4–7 at the same `x`
+with `y = 1`. The edges are created as `(0,1)`, `(1,2)`, `(2,3)`, `(4,5)`,
+`(5,6)`, `(6,7)`.
+
+1. Discovery (§3.2): loop 0 is `[3, 2, 1, 0]` and loop 1 is `[7, 6, 5, 4]`,
+   both running towards `−x`.
+2. Centres (§3.3): `(1.5, 0, 0)` and `(1.5, 1, 0)`. The lengths are equal, so
+   A is loop 0 and `between_loops_dir = (0, −1, 0)`.
+3. §5.1: both end-to-end directions are `(3, 0, 0)`; no flip.
+4. §5.2: both open-path normals are `(0, −1, 0)`, so `dot_a = dot_b = 1`. This
+   is the general case with equal signs; no flip.
+5. §5.3: the outward product is `2`; no flip. The mesh has no faces, so there
+   is no vote.
+6. §6: the first quad is `(7, 6, 2, 3)`, which visits `(3,1)`, `(2,1)`,
+   `(2,0)`, `(3,0)`. That is counter-clockwise seen from `+z`, matching
+   `t × between_loops_dir = (−x) × (−y) = +z`. All three band faces face `+z`.
+
+Starting the lists at vertices 0 and 4 instead gives the quad `(4, 5, 1, 0)`
+first and a band facing `−z`, every face reversed.
+
+Worked example, no-depth pair. An outer square ring 0–3 at `(−2,−2,0)`,
+`(2,−2,0)`, `(2,2,0)`, `(−2,2,0)` has edges created `(0,1)`, `(1,2)`, `(2,3)`,
+`(3,0)`. An inner ring 4–7 at `(−1,−1,0)`, `(−1,1,0)`, `(1,1,0)`, `(1,−1,0)`
+has edges created `(4,5)`, `(5,6)`, `(6,7)`, `(7,4)`.
+
+1. Discovery: the outer list is `[0, 3, 2, 1]`, clockwise seen from `+z`
+   (normal `−z`). The inner list is `[4, 7, 6, 5]`, counter-clockwise (normal
+   `+z`). The outer ring's seed `(0, 1)` comes first in storage order, so it
+   is loop 0, and with equal lengths it is A (§4.3, §5).
+2. Both centres are exactly the origin, so `between_loops_dir` is zero: the
+   no-depth case. The normals disagree, so B flips to `[5, 6, 7, 4]` with
+   normal `−z`.
+3. The outward product is zero; no flip.
+4. §5.4 rotates B to `[4, 5, 6, 7]` (total rung length `4√2`).
+5. The first quad is `(4, 5, 3, 0)`, counter-clockwise seen from `+z`. All
+   four band faces face `+z`.
+
 ---
 
 ## 6. Band construction
@@ -416,6 +632,11 @@ degenerates because two of its corners coincide, so the operator builds a
 triangle fanning from the single B vertex to the A edge. The triangle steps
 are exactly the places where the longer loop A has "extra" edges the shorter
 loop B cannot match one-to-one.
+
+The corners are listed in face order, starting at `v_b`. A quad crosses B's
+edge `v_b → v_b_next`, in B's list direction, and A's edge
+`v_a_next → v_a`, against A's list direction. The winding this gives the band
+is worked through in §5.7.
 
 ### 6.2 Customdata on the band faces
 
@@ -501,7 +722,7 @@ an A/B comparison against BMesh's `bridge_loops`.
 - **Two open equal-length loops (the headline case).** Two parallel open
   chains of `k+1` vertices each; bridging emits `k` quads and `k+1` rungs,
   net `+0 V, +(k+1) E, +k F`. The canonical pin: a clean quad strip joining
-  the two chains, faces wound consistently.
+  the two chains, every face wound as §5.7 derives from the discovery order.
 
 - **Two closed equal-length loops (a tube).** Two rings of `k` vertices;
   bridging emits `k` quads and `k` rungs, closing a tube between them. Pins
@@ -571,11 +792,14 @@ per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md). The observable
 contract:
 
 - **Topology** — the band faces (quads, with triangles where the loops
-  differ in length) and their rung edges, wound consistently with the
-  surrounding mesh per the §5 alignment. For closed loops, the rung
+  differ in length) and their rung edges. For closed loops, the rung
   correspondence is fixed by the lowest-distance rotation (§5.4) plus
   `twist_offset` (§5.6); for open loops by the direction reconciliation
   (§5.1) and winding vote (§5.3).
+- **Winding** — every band face's winding is part of the contract, on a free
+  band as much as next to existing faces. §5.7 derives it from the discovery
+  order (§3.2), the loop order (§4.3) and the flips of §5.1–§5.3. Compare band
+  faces with their winding, not up to reflection.
 - **Positions** — band vertices are the *existing* loop vertices, unmoved;
   the build path creates no new vertices, so positions are exact (no
   arithmetic). The merge path moves the surviving vertices to
