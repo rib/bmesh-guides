@@ -440,15 +440,12 @@ Strong A/B cases for the foundational case (building on
   **uniform / absent-weights** arm — the distinct-weights bevel must produce a mesh
   the uniform one does not, catching an implementation that ignored the layer (and
   the §8.7.2 gate asymmetry: a present layer scales by its float, an absent layer
-  under enabled weighting zeroes the bevel). The single-element case is **vacuous**
-  (§8.7.5): one weighted element with one weight is indistinguishable from a
-  smaller global `offset`, so the pin *requires* multiple distinctly-weighted
-  elements. **This scaffold cannot run against the operator slot form** — the
-  slot-form front-end hard-wires the weight gate off (§8.7.6), so the oracle
-  ignores the layers (an empirical slot-form check produces an *identical* mesh
-  with and without the weight layer). The pin is therefore blocked on a
-  weight-honouring invocation binding (§10's note), not on the algorithm, which is
-  complete in §8.7.
+  under enabled weighting gives every element a zero offset). The single-element
+  case is **vacuous** (§8.7.5): one weighted element with one weight is
+  indistinguishable from a smaller global `offset`, so the pin *requires* multiple
+  distinctly-weighted elements. The slot-form front end hard-wires the weight gate
+  off (§8.7.6), so the oracle drives a gate-on entry (§10's note). The edge-mode
+  arms and what each pins are listed in §8.7.7.8.
 
 - **`loop_slide` (§8.8) — boundvert sliding onto a silhouette edge.** Bevel the
   **two beveled edges flanking a single silhouette leg** at an **irregular**

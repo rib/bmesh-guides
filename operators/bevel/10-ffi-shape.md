@@ -74,34 +74,17 @@ outermost-ring profile-chain run, contrasted ON-vs-OFF for non-vacuity. The
 multi-segment scaffold is a self-test today (both sides run `bms_bevel`) pending
 the loopmesh `segments ≥ 2` + `mark_seam` path.
 
-**Weight-honouring invocation for the per-element bevel weights scaffold (§8.7 /
-§9).** Unlike `material` and `mark_seam` (where *driving* the bevel needs no new
-binding and only the *read-back* is missing), the per-element bevel weights need a
-new **driving** path. The reason is the §8.7.6 gate: the operator slot form
-forwards every parameter slot but **hard-wires the weight gate (`use_weights`)
-off**, so even a mesh carrying the `bevel_weight_vert` / `bevel_weight_edge` layers
-is beveled as if unweighted. An empirical check confirms this — a slot-form bevel
-of a weighted fixture and of the same fixture without the layer produce
-**identical** canonical meshes. So the existing operator binding cannot serve as
-the weight oracle. What is needed is one of:
-
-- a **direct mesh-bevel binding** that exposes the gate-on entry (the modifier-side
-  bevel call) with the weight gate forced true and the two named weight layers read
-  from the mesh; or
-- an **extended slot-form binding** carrying an explicit `use_weights` flag (and,
-  to *write* the weights for the test fixture, the existing per-element float CD
-  setter already suffices — the layers are ordinary `float` customdata named
-  `bevel_weight_vert` / `bevel_weight_edge`, written via the standard
-  `with_vert_cd` / `with_edge_cd` decoration).
-
-Either binding lets the oracle honour the weight layers; the *verification* side
-needs **no** new read-back, because [W] is a pure **position** axis (it scales the
-offset, moving ring verts / strip verts) that the existing topology+position
-canonical form already captures — distinct weights produce a non-uniform geometry
-the position buckets distinguish (§9). Until a weight-honouring driving binding
-lands, the **Per-element bevel weights** row stays 📝 (guide complete in §8.7,
-scaffold blocked on the driving FFI — *not* on any read-back, and *not* on the
-multi-segment vmesh machine, since [W] is realised at `segments = 1`, §8.7.5).
+**Weight-honouring invocation for the per-element bevel weights (§8.7 / §9).**
+The operator slot form forwards every parameter slot but **hard-wires the weight
+gate (`use_weights`) off** (§8.7.6): a slot-form bevel of a weighted fixture and of
+the same fixture without the layers give identical canonical meshes. The weight
+oracle is therefore a **direct mesh-bevel binding** with the gate forced on, which
+reads the two named float layers `bevel_weight_vert` / `bevel_weight_edge` from the
+mesh. The caller adds those layers and writes a value per element through the
+ordinary per-element float customdata setter. Under the forced gate an element the
+caller leaves unset reads `0.0`, and an absent layer gives every element `0.0`
+(§8.7.2). No new read-back is needed: weights move positions only, and the
+topology-and-position canonical form already captures them (§9).
 
 **`loop_slide` needs no new binding (§8.8 / §9).** Unlike the per-element weights,
 `loop_slide` is a **real bevel BMOP slot** — the bool slot already present in the

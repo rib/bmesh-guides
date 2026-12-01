@@ -91,7 +91,7 @@ In table form:
 - **The spec values.** These are the offsets the edge holds before any
   reconciliation: the spec targets of §7.6.4.2 and the `offset_spec(E)` that
   §8.3.0.1's leg verts read. Bevel weights multiply both sides of `E` by the
-  edge's weight (§8.7.3); this guide does not cover that interaction further.
+  edge's weight (§8.7.3); §8.7.7 takes each edge path through that product.
 
 **What `WIDTH` and `DEPTH` measure.** At a planar terminal whose legs leave
 square to `E`, each strip vert sits `t` from `E`'s line inside its face. The
@@ -317,8 +317,8 @@ reuses the single-segment ring. Past the ring:
 - **Tri-corner admission.** §8.5.1's equal-offset clause requires every beveled
   spoke's left offset at the corner to be within `1e-6` (absolute, inclusive) of
   the left offset of the spoke in slot 0 of §7.6.1.2's array. Those are the
-  §7.9.1 values, or under `WIDTH` and `DEPTH` the §7.6.4 values where a chain was
-  reconciled.
+  §7.9.1 values times each edge's bevel weight (§8.7.7.6), or under `WIDTH` and
+  `DEPTH` the §7.6.4 values where a chain was reconciled.
   A three-edge corner whose beveled edges have different dihedrals (`WIDTH`,
   `DEPTH`) or predecessor spokes of different lengths (`PERCENT`) fails the
   clause and gets the general grid of §8.5.5.5, where `OFFSET` on the same
@@ -334,12 +334,10 @@ The profile (§8.6) and the fills (§8.3, §8.5) read only the boundverts.
 Two parameters meet this measurement; their edge-mode treatment is outside this
 section:
 
-- **Bevel weights in edge mode** scale both sides of each beveled edge (§8.7).
-  Under `PERCENT` and `ABSOLUTE` they also scale the junction's chord slides,
-  each chord by the weight of the beveled edge it belongs to. The `loop_slide`
-  slide along an in-between edge (§8.8.3) is unweighted under `ABSOLUTE` and
-  scaled by the mean of the two flanking beveled edges' weights under
-  `PERCENT`.
+- **Bevel weights in edge mode** scale both sides of each beveled edge.
+  [§8.7.7](08-07-bevel-weights.md#877-edge-bevel-path-by-path) covers every edge
+  path, including the chords and the `loop_slide` slide under `PERCENT` and
+  `ABSOLUTE`.
 - **`clamp_overlap` in edge mode** scales every offset by one factor after its
   own collision test, which treats `PERCENT` and `ABSOLUTE` separately. Its
   edge-mode collision geometry is not distilled; §4.4 covers vertex mode.

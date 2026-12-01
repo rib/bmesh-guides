@@ -320,7 +320,9 @@ For the **`PERCENT`** and **`ABSOLUTE`** `offset_type` modes (§4.3) the slide
 along `e_mid` is even simpler — it ignores the angle solve entirely and slides a
 fixed distance along `e_mid` (a fraction of `e_mid`'s length for `PERCENT`, the
 raw `offset` for `ABSOLUTE`), since those modes already define the slide as a
-length along an edge. Under these two modes the width reconciliation of §7.6.4
+length along an edge. With bevel weights on, the `PERCENT` fraction is scaled by
+the mean of the two flanking beveled edges' weights and the `ABSOLUTE` slide
+ignores them (§8.7.7.4). Under these two modes the width reconciliation of §7.6.4
 does not run, so the slid boundvert keeps this first placement and the
 two-pass account of §8.8.3.1 does not apply (§7.9.3).
 

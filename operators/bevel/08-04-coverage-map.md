@@ -143,10 +143,9 @@ The map itself follows.
   two layers, the `use_weights` gate and its asymmetric present-vs-absent defaults
   (`1.0` when gating off, `0.0` when on but the layer is missing, §8.7.2), the
   `effective = resolved · weight` prescale at both `affect` sites (§8.7.3), the
-  range / clamp conventions and `clamp_overlap` interaction (§8.7.4), and the
-  **segment-count-independence** finding — [W] takes full effect at `segments = 1`
-  on the landed §4 / §7.6.2 placement paths, with no dependence on the
-  multi-segment vmesh fill (§8.7.5). What remains is **not** an algorithm gap but
-  an invocation-path one: the operator slot form hard-wires the gate off, so the
-  weight layers are unreachable through it (§8.7.6) — the A/B scaffold is blocked
-  on a weight-honouring binding, not on the patch machine.
+  range / clamp conventions and `clamp_overlap` interaction (§8.7.4), the
+  **segment-count-independence** finding — [W] takes full effect at `segments = 1`,
+  with no dependence on the multi-segment vmesh fill (§8.7.5) — and each edge
+  path in edge mode, zero weights included (§8.7.7). The operator slot form
+  hard-wires the gate off, so the weights are reachable only through a gate-on
+  entry (§8.7.6).

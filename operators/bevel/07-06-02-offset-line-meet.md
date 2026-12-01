@@ -1558,10 +1558,13 @@ only the pairing: one sector doubles back, the other runs straight through.
 
 ## The zero-offset overshoot guard
 
-When one of the two sides carries a **zero offset** (a degenerate or
-weight-zeroed side, §8.7), the offset line for that side passes through `v`
-itself, and the crossing with the other line can land *off the end* of the
-zero-offset edge — past one of its endpoints. Guard this: when a zero-offset
+When one of the two sides carries a **zero offset**, the offset line for that
+side passes through `v` itself. At a terminal the zero side is the unbeveled leg.
+At a junction both sides are beveled edges, and a side is zero when its edge's
+bevel weight is zero: the edge stays beveled with both offsets `0`
+([§8.7.7.5](08-07-bevel-weights.md#8775-zero-weights)). The crossing with the
+other line can land *off the end* of the zero-offset edge, past one of its
+endpoints. Guard this: when a zero-offset
 side's meet projects off that edge's span, **snap the meet bodily to the nearer
 endpoint** of that edge. This keeps a zero-width side anchored to its own edge
 rather than shooting out along an extension of it.
@@ -1627,15 +1630,16 @@ single-side statement:
   junction — the guard is inert and the crossing stands.
 
 At a terminal exactly one of the two sides is the zero-offset leg, so only one
-test is ever armed there; the two-sided case is a junction phenomenon (§8.7's
-weight-zeroed sides). **The one-sided form is oracle-pinned** (§7.5.2's sweep,
-and the `s_leg < 0` snap of §7.8.2); the **two-sided sequencing above is stated
-from the rule and is not pinned by any fixture in this document** — reaching it
-needs a junction whose *both* flanking sides are weight-zeroed and whose crossing
-runs off *both* spans, which no fixture here builds. Treat the three bullets as
-normative but unmeasured, and note that on a mesh where only one side is ever
-zero-offset — every fixture here — the difference between "thread the result" and
-"test both against the original crossing" is invisible.
+test is ever armed there. **The one-sided form is oracle-pinned** at terminals
+(§7.5.2's sweep, and the `s_leg < 0` snap of §7.8.2) and at a junction:
+§8.7.7.5's cuboid snaps a meet that runs past the far end of a zero-weight edge,
+in the arm `bevel_edge_weight_zero_keeps_edge_and_snaps_junction_meet_cuboid`.
+**The two-sided sequencing is stated from the rule and no fixture here pins it.**
+Two zero-weight sides give two lines through `v`, which cross at `v`; that point
+projects to `s_leg = 0` on both edges, inside both bands, so neither test fires.
+Weights alone therefore never reach the sequencing. Treat the three bullets as
+normative but unmeasured: on every fixture here the difference between "thread
+the result" and "test both against the original crossing" is invisible.
 
 **It sits downstream of the crossing, so the collinear ladder bypasses it.**
 The guard runs only on a meet produced by an actual line-line crossing. The two
