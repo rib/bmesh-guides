@@ -254,7 +254,7 @@ citation such as `BEVEL.md §8.5.5.5(f.6)` resolves through this list.
     - [8.7.7.3 Under each `offset_type`](bevel/08-07-bevel-weights.md#8773-under-each-offset_type)
     - [8.7.7.4 `loop_slide`](bevel/08-07-bevel-weights.md#8774-loop_slide)
     - [8.7.7.5 Zero weights](bevel/08-07-bevel-weights.md#8775-zero-weights)
-    - [8.7.7.6 `segments ≥ 2`](bevel/08-07-bevel-weights.md#8776-segments--2)
+    - [8.7.7.6 `segments ≥ 2`](bevel/08-07-bevel-weights.md#8776-segments-2)
     - [8.7.7.7 Linearity, and where it fails](bevel/08-07-bevel-weights.md#8777-linearity-and-where-it-fails)
     - [8.7.7.8 A/B pins](bevel/08-07-bevel-weights.md#8778-ab-pins)
 - [8.8 [L] `loop_slide` — sliding a boundvert onto a silhouette edge](bevel/08-08-loop-slide.md)
