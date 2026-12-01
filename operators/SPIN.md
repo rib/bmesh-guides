@@ -466,15 +466,19 @@ the operator and the part most worth A/B-pinning.
 ### 5.1 What "doubled seam" means
 
 After `steps` extrude steps through a full `2π`, the leading ring's verts sit
-exactly on top of the original profile's verts (modulo float error), its edges
-on top of the original edges, and the last wall band bridges them. Without a
-merge:
+exactly on top of the original profile's verts (modulo float error), and its
+edges on top of the original edges. Without a merge:
 
 - each original profile vert has a coincident final-ring vert (two verts at
   one point);
 - each original profile edge has a coincident final-ring edge;
-- the last wall band is a genuine ribbon of quads bridging two coincident
-  rings — i.e. a band of zero-width (degenerate) quads.
+- the last wall band joins ring `steps − 1` to the final ring and has full
+  width. No band joins the final ring to the originals, so the surface stays
+  open along the seam.
+
+With a merge, the final extrude is not rotated (§4.4). Its band has zero
+width until the vert splice (§5.4) moves the band's far side onto the
+originals.
 
 The merge removes that redundancy by welding the final ring's verts onto the
 originals, splicing the coincident edges, and culling the now-duplicate faces.
@@ -535,13 +539,16 @@ and in §5.5.
    radial cycles, kill the duplicate edge) and drop it from the working set.
    Edges with no coincident partner stay.
 3. **Faces.** For each remaining final-ring face, check whether an identical
-   face (same corner ring) already exists; if so, kill the now-duplicate
-   final face and drop it from the working set. This culls the degenerate
-   last-wall duplicates that the vert/edge splices left behind.
+   face (same corner ring) already exists; if so, kill the final face and drop
+   it from the working set. The working set holds no wall faces
+   ([`EXTRUDE.md`](EXTRUDE.md) §12). For a face profile this pass removes the
+   final cap, which duplicates the original faces once the vert and edge
+   splices land. Edge and vert profiles put no faces in the working set, so
+   the pass does nothing for them.
 
 After these three passes the doubled seam is gone: the final ring's verts and
-edges have been fused onto the originals and its duplicate wall faces killed,
-so the local working set has shrunk to (in the clean case) the empty
+edges have been fused onto the originals and, for a face profile, the final
+cap removed, so the local working set has shrunk to (in the clean case) the empty
 "nothing left to fuse" remainder. **That emptied working set is *not* what spin
 returns.** It is a scratch list belonging to the final extrude sub-operator,
 which the merge step mutates in place and then discards when that sub-operator
@@ -718,7 +725,7 @@ and winding/incidence compared exactly.
 
 - **Edge profile, full revolution, merge off.** The doubled-seam contrast
   (§5.1): same input as above but `use_merge = false`, so the final ring is a
-  *distinct* coincident copy and the last wall band is a degenerate ribbon.
+  *distinct* coincident copy and no band joins it to the originals.
   Pins that the merge actually changed the topology — without this contrast a
   regression that silently dropped the merge would pass the merge-on test by
   producing the merged topology anyway only if the operator happened to dedupe.
