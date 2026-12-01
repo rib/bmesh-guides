@@ -88,6 +88,18 @@ fixed-size slots in large contiguous chunks:
   near-contiguous memory, which dominates the cost of whole-mesh passes on
   large meshes.
 
+**Storage order.** A mesh-wide walk over one element kind visits its pool's
+chunks in the order they were added and, inside a chunk, the slots in address
+order, skipping free slots. That is the "storage order" operators observe when
+they iterate every vertex, edge or face. A new element takes the most recently
+freed slot that is still free: the free list is last-in, first-out. With no
+free slot, the pool appends a chunk and hands out its slots in address order.
+So on a mesh with no deletions, new elements come after every existing one in
+creation order, while a mesh with earlier deletions refills the vacated slots
+newest-freed first. One reset breaks the last-in rule: when the last element
+of a kind is freed, the pool drops every chunk but the first and rebuilds that
+chunk's free list in address order.
+
 A deliberate, important corollary: **adjacency is stored only as the three
 cycles, never as per-element neighbour arrays.** The implementation does not
 cache "the faces of this vertex" as a list; it walks the disk and radial cycles

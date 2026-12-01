@@ -1963,17 +1963,22 @@ Run iff `depth != 0.0` after the in-plane offset has finished. The pass:
    into both endpoint normals (this is essentially a per-vertex *area-less*
    normal averaging restricted to tagged faces).
 3. Normalises each endpoint's normal in place.
-4. Re-enables the tag bit on every vertex and edge of every input face
-   (boundary *and* interior vertices, this time).
+4. Clears the tag bit on every vertex of the mesh, then sets it on every
+   vertex and every edge of every input face, boundary and interior alike.
+   Edge tags are not cleared first, so an edge keeps any tag an earlier phase
+   gave it (§4.2 tags every seam edge). The tagged vertices form the
+   **region** that step 5 lifts and §8.1 relaxes over.
 5. For each tagged vertex, computes the depth offset:
 
    ```
    offset = depth
-          * (use_relative_offset ? avg_seam_edge_length_at(v) : 1.0)
-          * (use_even_offset     ? shell_factor_at(v)         : 1.0)
+          * (use_relative_offset ? length_scale_at(v) : 1.0)
+          * (use_even_offset     ? shell_factor_at(v) : 1.0)
    ```
 
    and writes `v.position + offset * v.normal` into a scratch buffer.
+   `length_scale_at(v)` is the vertex's seam-length average, or the relaxed
+   length for an interior vert (§8.1).
 6. After the whole pass has run, copies the scratch positions back to the
    verts. The two-pass shape exists because step 5's `shell_factor_at(v)`
    walks the verts' incident face *angles*, and updating positions in step
@@ -1996,87 +2001,220 @@ Run iff `depth != 0.0` after the in-plane offset has finished. The pass:
 
 ### 8.1 Average seam length, with topological fallback
 
-`avg_seam_edge_length_at(v)` is straightforward when `v` is touched by at
-least one seam edge: the average of the recorded pre-inset lengths of those
-seam edges (the per-edge `length` recorded in §4.2).
+`length_scale_at(v)` has two cases. For a vertex touched by at least one seam
+edge it is `avg_seam_edge_length_at(v)`, the mean of the pre-inset lengths
+(§4.2) of the seam edges around `v`, and nothing below changes it.
 
-The interesting case is *interior* tagged verts (no incident seam edge). In
-the in-plane phase those verts don't move and the question doesn't arise.
-In the depth phase they do, and they need a length scale to know how much
-depth to apply when `use_relative_offset` is on. The algorithm computes a
-*topological-distance-weighted average*: starting from every seam-touching
-vert with its own `avg_seam_edge_length_at(v)` already set, it walks
-outward through tagged edges, accumulating an averaged length at each
-interior vert by averaging the lengths at its already-resolved neighbours.
-Repeat until every tagged vert has a length. (This is BFS-style relaxation,
-each pass averaging-and-flagging-done.)
+An interior tagged vert has no incident seam edge. Its length scale is
+`relaxed_length(v)`, read from a relaxation over the whole tagged region that
+starts at the seam verts and spreads inward along region edges. The
+relaxation is built once, for the first interior vert that asks for it, and
+reused for the rest. It runs only when all three hold: `depth != 0`,
+`use_relative_offset` is on, and the region has an interior tagged vert.
+Without `use_relative_offset` an interior vert takes scale `1.0`.
 
-This fallback is only built lazily on the first interior vert that needs it
-and reused for the rest. The relaxation is therefore gated on all three of:
-`depth != 0`, `use_relative_offset` on, and at least one interior tagged vert
-with no incident seam edge. If any of those is false the BFS never runs (an
-interior vert without `use_relative_offset` takes scale `1.0`; a region with
-no interior verts never reaches the fallback at all).
+The relaxation finalises one vertex at a time. A finalised vertex adds its
+value into every region neighbour that is not yet final, and that includes
+neighbours waiting in the same wave. So the seam verts finish the relaxation
+with values mixed from their seam neighbours, not their own
+`avg_seam_edge_length_at`, and the mixed values are what reach the interior.
+The result depends on the order in which vertices join and leave the work
+list, so that order is part of the rule.
 
-### 8.1.1 What the BFS length actually multiplies
+Each region vertex carries a running `sum`, a `count`, and a state: unseen,
+pending or final. All start unseen.
 
-It is worth being precise about what the §8.1 length scale buys, because a
-fixture can satisfy every gate above and *still* show no visible difference
-from a trivial `scale = 1.0` fallback — which makes the BFS look untested
-when it is in fact running.
+1. **Seed.** Walk the mesh's edges in storage order
+   ([`../BMESH.md`](../BMESH.md) §3) and keep those that still carry a seam
+   index (§4.2). Both halves of a mixed seam carry it: `e_old` is the
+   original edge, and `e_new` was given the same index when the separation
+   created it (§4.4). A mesh-boundary seam carries it on the original edge
+   only, which is its `e_new`; the fabricated parallel `e_old` has none. For
+   each kept edge take its first endpoint, then its second. An endpoint that
+   is in the region (§8 step 4) and still unseen becomes pending with
+   `sum = avg_seam_edge_length_at(v)` and `count = 1`, and is appended to the
+   work list. After vertex separation an `e_old` touches only untagged-side
+   vertices, so it seeds nothing.
 
-The length the BFS computes is the `avg_seam_edge_length_at(v)` factor in
-step 5's `offset`. The *other* parts are `depth` (a constant), the optional
-`shell_factor_at(v)`, and the interior vert's `v.no`. As the step-5 note
-above spells out, an interior vert's `v.no` is **not** recomputed by the
-depth pass — it is the incoming, un-recomputed normal the vertex held
-coming in. So the interior vert's net displacement is exactly the step-5
-offset of §8:
+   An `e_new` has the same first and second endpoint as the original seam
+   edge. Edge separate creates it with the original's endpoint order, and
+   vertex separation replaces an endpoint in the slot it held
+   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.7).
+2. **Wave.** Visit the entries that are in the list when the wave starts,
+   from the last one to the first. For each entry `v`:
+   - remove `v` from the list by moving the list's current last entry into
+     its slot;
+   - set `value = sum / count` and mark `v` final;
+   - walk `v`'s disk cycle from its anchor edge
+     ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.1). For each
+     edge with its tag bit set whose other end `w` is in the region and not
+     final, add `value` to `w`'s `sum` and 1 to its `count`. If `w` was
+     unseen it becomes pending and is appended to the list.
+
+   Edge tags come from §8 step 4. A seam's `e_old` also keeps its §4.2 tag,
+   but its ends are outside the region. Entries appended during a wave are not visited in it. Every
+   slot below the current position still holds an entry of the current wave,
+   so the visit order within a wave is the exact reverse of the order the
+   entries were appended. The slot moves only reorder the next wave.
+3. **Repeat** waves until the list is empty.
+4. **Read.** `relaxed_length(v)` is `v`'s final value. A region vertex the
+   walk never reaches keeps `sum = 0` and reads `0`, so with
+   `use_relative_offset` on it does not move. That happens to a tagged
+   component with no seam edge, such as a closed shell whose faces are all in
+   the input.
+
+The edge storage order matters through step 1. A mixed seam's `e_new` is a
+new edge, so it takes a slot by the pool's allocation rule
+([`../BMESH.md`](../BMESH.md) §3): after every edge the mesh already had, in
+the order the seams were separated, unless earlier deletions left free slots.
+A mesh-boundary seam's `e_new` keeps the original edge's slot. The disk walk
+order in step 2 decides only the order in which a wave appends new entries.
+
+```rust
+#[derive(Clone, Copy)]
+enum Relax {
+    Unseen,
+    Pending { sum: f32, count: u32 },
+    Final(f32),
+}
+
+fn relaxed_lengths(mesh: &Mesh, region: &Region) -> HashMap<VertRef, f32> {
+    // Only region verts have an entry, so a missing entry means "outside".
+    let mut state: HashMap<VertRef, Relax> =
+        region.verts().map(|v| (v, Relax::Unseen)).collect();
+    let mut work: Vec<VertRef> = Vec::new();
+
+    for edge in mesh.edges_in_storage_order() {
+        if edge.seam_index().is_none() {
+            continue;
+        }
+        for v in [edge.first_vert(), edge.second_vert()] {
+            if matches!(state.get(&v), Some(Relax::Unseen)) {
+                let seed = Relax::Pending { sum: avg_seam_edge_length_at(v), count: 1 };
+                state.insert(v, seed);
+                work.push(v);
+            }
+        }
+    }
+
+    while !work.is_empty() {
+        let mut position = work.len();
+        while position > 0 {
+            position -= 1;
+            let v = work.swap_remove(position);
+            let Relax::Pending { sum, count } = state[&v] else { unreachable!() };
+            let value = sum / count as f32;
+            state.insert(v, Relax::Final(value));
+
+            for edge in mesh.disk_edges(v) {
+                if !edge.tag() {
+                    continue;
+                }
+                let w = edge.other_vert(v);
+                let updated = match state.get(&w) {
+                    None | Some(Relax::Final(_)) => continue,
+                    Some(Relax::Unseen) => {
+                        work.push(w);
+                        Relax::Pending { sum: value, count: 1 }
+                    }
+                    Some(&Relax::Pending { sum, count }) => {
+                        Relax::Pending { sum: sum + value, count: count + 1 }
+                    }
+                };
+                state.insert(w, updated);
+            }
+        }
+    }
+
+    state
+        .into_iter()
+        .map(|(v, s)| (v, if let Relax::Final(value) = s { value } else { 0.0 }))
+        .collect()
+}
+```
+
+### 8.1.1 What the relaxed length multiplies
+
+The relaxed length changes an interior vert's position only when the vert's
+incoming normal is non-zero, and it can be told apart from other ways of
+averaging only when the seam lengths vary.
+
+The relaxed length is the length factor in step 5's `offset`. The other
+factors are `depth`, the optional `shell_factor_at(v)`, and the interior
+vert's `v.no`. The depth pass does not recompute an interior vert's normal
+(the step-5 note above), so the interior vert moves to
 
 ```
 v.position + offset * v.no
   where offset = depth
-               * (use_relative_offset ? avg_seam_edge_length_at(v) : 1.0)
-               * (use_even_offset     ? shell_factor_at(v)         : 1.0)
+               * (use_relative_offset ? length_scale_at(v) : 1.0)
+               * (use_even_offset     ? shell_factor_at(v) : 1.0)
 ```
 
-(for an interior vert, `v.no` here is the un-recomputed incoming normal,
-not a freshly-averaged shell normal — see the step-5 note and §8.2.1).
+with `v.no` the normal the vertex carried into the operator (§8.2.1).
 
-If `v.no` is degenerate (zero-length, or never validly computed
-after the inset surgery rebuilt the local topology), the whole product is the
-zero vector regardless of how large or non-trivial `avg_seam_edge_length_at(v)`
-is, and the interior vert does not move. An A/B comparison then matches
-**trivially** — both a `scale = 1.0` and a `scale = avg_seam_edge_length_at(v)`
-implementation leave the vert at its original position, because both are
-multiplied into a zero direction.
+If `v.no` is the zero vector, for example on a mesh whose stored normals were
+never computed, the product is zero whatever the relaxed length is, and the
+interior vert stays put. An A/B comparison then matches for any length rule.
 
-Two implications for anyone trying to *discriminate* the BFS-length value
-(rather than merely exercise the code path):
+On a region whose seam edges all have one length `L`, every vertex relaxes
+to `L`. Any averaging rule gives the same result there, so such a region
+tests only that the scale is `L` rather than `1.0`, and only when `L ≠ 1`.
+Testing the relaxation itself needs seam edges of different lengths and a
+non-zero incoming normal at the interior vert, as in §8.1.2.
 
-- **A flat, uniform grid hides the BFS twice over.** Every seam edge has the
-  same length, so the BFS relaxes to that one length everywhere (no spatial
-  variation to detect), *and* the flat interior normal tends to leave the
-  vert lifting straight along `+normal` by an amount that is the same whether
-  the scale is `1.0` or the (uniform) edge length times a constant — the two
-  are indistinguishable up to the global `depth`.
-- **Even a curved, graded grid may not discriminate it** if the interior
-  vert's incoming normal is degenerate. The BFS length is genuinely
-  non-trivial there (varying seam-edge lengths give a real spatial blend),
-  but if it multiplies a near-zero normal the displacement is near-zero and
-  the canonical comparison cannot see the length. Discriminating the *value*
-  of `avg_seam_edge_length_at(v)` requires a configuration where the interior
-  vert carries a well-defined, non-degenerate normal into the depth pass
-  **and** the seam
-  edges have non-uniform lengths — a stronger fixture than merely "interior
-  vert present on a curved surface".
+### 8.1.2 Worked example — the graded dome
 
-The robust statement an A/B test can make today is therefore the weaker one:
-the §8.1 path *runs* on a region with a no-seam interior tagged vert under
-`depth != 0` + `use_relative_offset`, and the result matches the BMesh oracle
-(which, on the fixtures available, means both leave the interior vert governed
-by its incoming normal). Pinning the *length value* itself is the open
-follow-up and needs the stronger fixture described above.
+Fixture `domed_graded_grid_5x5`: a 5×5 vertex grid, vertex index
+`row * 5 + col`, with column and row coordinates `x, y ∈ {0, 1, 3, 6, 10}`
+and height `z = 2 − (x/5 − 1)² − (y/5 − 1)²`. Stored normals are current on
+entry. The input is the inner 2×2 block, faces 5, 6, 9 and 10, with
+`use_boundary`, `use_even_offset` and `use_relative_offset` on,
+`thickness = 0.12` and `depth = 0.25`.
+
+```
+ 16 ─── 17 ─── 18      y = 6
+  │      │      │
+ 11 ─── 12 ─── 13      y = 3
+  │      │      │
+  6 ───  7 ───  8      y = 1
+x = 1  x = 3  x = 6
+```
+
+Vertex 12 is the only interior vert. The eight ring edges are the seams. A
+ring edge spanning 1→3 in plan changes 0.48 in height and has length
+`a = √4.2304 ≈ 2.0567936`; one spanning 3→6 changes 0.12 in height and has
+length `b = √9.0144 ≈ 3.0023990`. With `m = (a + b)/2 ≈ 2.5295963`, the seam
+averages are `a` at vertex 6, `b` at vertex 18, and `m` at the other six.
+
+The fixture builds faces row by row and each face mints its closing edge
+first ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5), so the
+ring edges sit in storage as 7–6, 8–7, 6–11, 8–13, 11–16, 17–16, 13–18,
+18–17, first endpoint first. Every ring seam is mixed, so the `e_new` copies
+are appended in that order with the same endpoint order. Step 1 seeds
+7, 6, 8, 11, 13, 16, 17, 18, and the first wave visits them in reverse. In
+the table, `vN` is the final value of vertex `N`, meaning its region-side
+copy after vertex separation:
+
+| Visit | Vertex | `sum / count` | Value | Adds into |
+|---|---|---|---|---|
+| 1 | 18 | `b / 1` | 3.0023990 | 13, 17 |
+| 2 | 17 | `(m + v18) / 2` | 2.7659977 | 16, 12 (appended) |
+| 3 | 16 | `(m + v17) / 2` | 2.6477970 | 11 |
+| 4 | 13 | `(m + v18) / 2` | 2.7659977 | 8, 12 |
+| 5 | 11 | `(m + v16) / 2` | 2.5886967 | 6, 12 |
+| 6 | 8 | `(m + v13) / 2` | 2.6477970 | 7 |
+| 7 | 6 | `(a + v11) / 2` | 2.3227451 | 7 |
+| 8 | 7 | `(m + v8 + v6) / 3` | 2.5000461 | 12 |
+
+The second wave finalises vertex 12 at
+`(v17 + v13 + v11 + v7) / 4 ≈ 2.6551845`.
+
+The rest of the offset: vertex 12's incoming normal is
+`(−0.1352993, −0.1352993, 0.9815235)`, and its shell factor (§8.2) over the
+four inset faces is `≈ 1.0094093`. Vertex 12 therefore moves by
+`0.25 × 2.6551845 × 1.0094093 ≈ 0.670042` along its normal, from
+`(3, 3, 1.68)` to `≈ (2.909344, 2.909344, 2.337662)`.
 
 ### 8.2 `shell_factor_at(v)` — the depth analogue of `use_even_offset`
 
@@ -2288,8 +2426,8 @@ step 5's depth offset:
 
 ```
 offset = depth
-       * (use_relative_offset ? avg_seam_edge_length_at(v) : 1.0)
-       * (use_even_offset     ? shell_factor_at(v)         : 1.0)
+       * (use_relative_offset ? length_scale_at(v) : 1.0)
+       * (use_even_offset     ? shell_factor_at(v) : 1.0)
 ```
 
 and the vertex is moved to `v.position + offset * v.no`. Because the factor

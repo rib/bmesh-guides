@@ -2385,13 +2385,14 @@ is ≥ 2 (there is another loop to leave behind).
 the new edge `e_new` has a radial cycle of length 1 holding `l_sep`. `edge` and
 `e_new` are now two coincident edges between the same vertices. The shape of
 `l_sep`'s face is unchanged — only the edge under that one loop has a new
-identity.
+identity. `e_new`'s first and second endpoints are `edge`'s first and second
+endpoints, in that order.
 
 **Surgery.**
 
-1. Create `e_new` with the same two endpoint vertices as `edge` (intentionally
-   coincident — no deduplication); splice `e_new` into both endpoints' disk
-   cycles.
+1. Create `e_new` with `edge`'s first endpoint as its first and `edge`'s
+   second endpoint as its second (intentionally coincident — no
+   deduplication); splice `e_new` into both endpoints' disk cycles.
 2. Splice `l_sep` out of `edge`'s radial cycle by §6.5's **removal** rule (its
    radial shrinks by one; `edge`'s entry moves forward onto `l_sep`'s successor
    if and only if `l_sep` *was* `edge`'s entry, and stays put otherwise).
@@ -2504,7 +2505,8 @@ unchanged as a one-element list.
 
 **Postcondition / invariant.** `+k V`, where the disk holds `k + 1` fans. Each
 resulting vertex carries exactly one fan; the position and attributes of `v`
-are copied to every new vertex. **Which** fan is left on `v`, and where each
+are copied to every new vertex. A moved edge keeps its endpoint order: the new
+vertex sits in the first or second slot exactly where `v` sat. **Which** fan is left on `v`, and where each
 resulting vertex's **disk anchor** ends up, are fixed by the surgery below — they
 are not free (§8's carve-out): a later fan read (§6.5) resolves differently for
 each choice.
@@ -2581,7 +2583,9 @@ disk anchor goes when an edge is removed") drives which fan comes up next.
    attributes. Move the fan's edges in the **reverse of their discovery order** —
    that is, drain the ***recorded*** sequence from its end, **not** the frontier
    (which is empty by now, and whose push order is *not* the discovery order): for
-   each, remove its `v` endpoint from `v`'s disk and
+   each, remove its `v` endpoint from `v`'s disk, put `v_new` in the endpoint
+   slot `v` held (a moved edge whose first endpoint was `v` has `v_new` as its
+   first endpoint, and likewise for the second), and
    append it to `v_new`'s disk (§6.5's two disk rules apply verbatim — `v`'s anchor
    re-seats forward if the departing edge was the anchor; `v_new`'s anchor is set by
    the **first** edge to reach its empty disk and is not moved by the rest). For
