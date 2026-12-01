@@ -352,20 +352,23 @@ operator's central quality contract: two implementations agree on the merge
 ### 5.2 The pop-and-merge loop
 
 ```rust
-while let Some(e) = queue_pop_min(&mut queue) {
+while let Some((e, popped_key)) = queue.pop_min() {
     if let Some(quad) = try_join_pair(mesh, e) { // §5.3
-        mark_face_out(mesh, quad);               // §7 output selection
+        if !deselect_joined {
+            mark_face_out(mesh, quad);           // §7 output selection
+        }
         if topology_influence != 0.0 {
-            reprioritise_neighbours(&mut queue, quad); // §6
+            reprioritise_neighbours_of_quad(mesh, &mut queue, quad, popped_key, topology_influence); // §6.2
         }
     }
     // a failed merge is simply skipped — no retry, no error.
 }
 ```
 
-Each pop performs at most one JFKE. On success the new quad is recorded in the
-output slot and, when `topology_influence` is active, its neighbours are
-re-scored (§6). On failure the candidate is silently dropped.
+Each pop performs at most one merge. On success the new quad goes to the output
+slot unless `deselect_joined` is set (§7), and, when `topology_influence` is
+active, it re-scores its neighbours with the key it was popped with (§6.2). On
+failure the candidate is dropped. §9 has the whole operator.
 
 ### 5.3 Stale candidates: a triangle already consumed
 
@@ -394,6 +397,12 @@ family uses pairwise ([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §3.1,
 [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5) — join-triangles differs only in
 *which* edges it feeds the primitive (the gated, quality-ordered candidate set)
 and in restricting both inputs to triangles.
+
+For its first loop, winding, normal and per-face data, the merged quad follows
+the composed face join
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face join"),
+with the triangle holding the edge's radial-entry loop (`l` in §3.3) as its
+first face.
 
 Because both inputs are guaranteed manifold (§3.2 filter 1) and both are
 triangles, the merge produces a four-corner quad; the doubled-face outcome that
@@ -467,54 +476,137 @@ merge is still a gated, manifold tri-pair JFKE. The mechanism:
 
 ### 6.1 Seeding from pre-existing quads
 
-After the candidate queue is built, if `topology_influence` is active the
-operator iterates the input faces a second time looking for faces that are
-already **quads** (`face_len == 4`). For each such quad it computes the quad's
-own error (§5.1, scaled to over-prioritise it — a good existing quad is
-treated as near-perfect so it influences strongly) and then re-scores every
-mergeable candidate edge of its neighbouring triangles toward that quad's
-quality (§6.3).
+After the queue is built (§3.2), and only when `topology_influence` is non-zero
+and the queue holds at least one candidate, the operator walks the input
+`faces` slot once more, in slot order. Every face with four corners re-scores
+its neighbourhood (§6.2) with the seed error
+
+```text
+err_q = quad_error(quad corners, in its own cycle order) × (2 − topology_influence × 0.99)
+```
+
+`quad_error` is the §5.1 measure. `0.99` is the same constant that caps the
+multiplier in §6.3. The factor is `1.01` at influence 1, `0.515` at influence
+1.5 and `0.02` at influence 2.
+
+Below influence `1 / 0.99 ≈ 1.0101` the factor is above 1, so a pre-existing
+quad seeds with an error worse than its own shape. It can then only pull a
+candidate whose key is above that inflated error, because §6.3 skips a
+re-score whose `err_q` exceeds the candidate's key. At influence 2 a
+pre-existing quad seeds with 2% of its shape error. A quad with error 0 seeds
+with 0 at every influence.
+
+Only quads in the slot seed. A quad that borders the input triangles but was
+not passed in `faces` has no effect. Seeding runs before any merge, so each key
+it starts from is the §5.1 error, less any discount an earlier seed applied.
 
 ### 6.2 Re-scoring after each merge
 
-After every successful merge (§5.2), the freshly-created quad likewise
-re-scores its neighbouring candidate edges. This is what lets a good merge
-propagate: building one clean quad makes the candidate edges around it more
-attractive, so the merge front tends to extend a grid rather than scatter.
+After every successful merge (§5.2) the new quad re-scores its neighbourhood
+with `err_q` equal to the key its edge was popped with. That key is the edge's
+§5.1 error if nothing re-scored it, and its discounted key if something did.
+The new quad's error is not recomputed from its corners. A discount therefore
+carries forward: a candidate pulled down by a good quad builds a quad that
+pulls its own neighbours toward the same low key.
+
+**Neighbourhood.** A quad `Q`, seeded or freshly merged, re-scores these
+edges. Walk `Q`'s four edges from its first loop. A freshly merged quad's first
+loop is set by the face join that built it, whose first face is the triangle
+holding the merged edge's radial-entry loop (`l` in §3.3): the quad starts at
+the vertex of that triangle's first loop, or at the next loop's vertex when the
+first loop lies on the merged edge
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "The union's
+first loop and winding"). For each edge that is manifold with a triangle `T` on
+the far side, take `T`'s other two edges in this order: the edge of the loop
+before `T`'s loop on that `Q` edge, then the edge of the loop after it. Each of
+those that is manifold with a triangle on its own far side is a target, and the
+`Q` edge it was reached through is its **shared edge** for §6.3. One quad
+yields at most eight targets, re-scored in this order, which fixes the order of
+the heap updates (§5.5). A target that is not in the queue (never a candidate,
+gated out, or already popped) is skipped by §6.3.
+
+**Compounding.** The target list is not de-duplicated. An edge between two
+triangles that both touch `Q` (typical where a fan meets one of `Q`'s corners)
+is reached once through each triangle and re-scored twice, each time with its
+own shared edge. Every re-score, from the same quad or a later one, starts from the
+edge's current key, so discounts compound. Two re-scores against the same
+`err_q` with multipliers `m₁` and `m₂` leave
+`err_q + (err_e − err_q)(1 − m₁)(1 − m₂)`, in either order.
 
 ### 6.3 The influence formula
 
-For a neighbouring candidate edge whose current error is `err_e` and a
-good-quad neighbour with error `err_q < err_e`, the candidate's error is
-lowered toward `err_q` by an amount scaled by two factors:
+A target edge with current key `err_e` is re-scored by a quad `Q` with error
+`err_q` (§6.1 or §6.2) across shared edge `s`:
 
-- **Alignment** — how well the candidate's would-be quad lines up with the
-  neighbour quad once both are rotated into a common plane about their shared
-  edge. A candidate that continues the neighbour's grid direction aligns near
-  `1`; a diagonal or mismatched candidate aligns near `0`. (Rotating into a
-  common plane means a sharp but natural fold over an edge is *not* penalised —
-  only genuine grid misalignment is.)
-- **`topology_influence`** — the parameter itself (0–2). Higher values let the
-  neighbour pull harder; values above `1` can over-pull to counteract the
-  alignment penalty.
+1. If the edge is not in the queue, or `err_q > err_e`, nothing changes. Equal
+   errors also leave the key as it is.
+2. `a` is the alignment of `C`, the quad the target would build, against `Q`
+   across `s` (defined below). `a` lies in `[0, 1]`.
+3. `m = min(topology_influence × a, 0.99)`. The cap applies to the product, not
+   to the influence alone.
+4. The key becomes `err_e + (err_q − err_e) × m`, which is
+   `err_q + (err_e − err_q)(1 − m)`. The queue updates the edge's entry in
+   place. A lower key sifts up the heap the way a fresh push does (§5.5); an
+   unchanged key does not move.
 
-The combined multiplier is `topology_influence × alignment`, clamped so it
-never *raises* an error and never improves a candidate fully to the neighbour's
-error (a fixed cap below `1` keeps a sliver of the original error so the
-relative ordering among influenced candidates is preserved). The re-scored
-error is `err_e + (err_q − err_e) × multiplier` — since `err_q < err_e` the
-bracket is negative, so the candidate's error drops and it moves toward the
-front of the queue.
+At least 1% of the gap `err_e − err_q` always remains, so a re-scored key
+never reaches `err_q`. At influence 2 any `a ≥ 0.495` saturates the
+multiplier at `0.99`. Below saturation the discount scales linearly with both
+the influence and the alignment.
 
-A candidate that is not currently in the queue (already merged, gated out, or
-non-manifold) is not re-scored. A re-score that would *increase* error (the
-neighbour quad is actually worse than the candidate) is ignored.
+**Alignment.** `a` compares the edge directions of `Q` and `C` after `C` is
+unfolded into `Q`'s plane. Let `q₀ … q₃` be `Q`'s corners, listed from its
+first loop, and `c₀ … c₃` be `C`'s corners in §3.3 order.
 
-The whole re-prioritisation is an *order* heuristic — it changes which merges
-happen first, and therefore which candidates win contested triangles (§5.3),
-but it never enables a merge that a gate forbade or disables a merge a gate
-allowed. With `topology_influence == 0` none of §6 runs and the order is pure
-§5.1 quality.
+1. **Unfold.** Rotate `C` about the line through `s` by the angle that carries
+   `C`'s normal onto `Q`'s normal, both measured in the plane perpendicular to
+   that line. The endpoints of `s` stay where they are; `C`'s other two corners
+   move. Pointing the axis from either endpoint gives the same rotation, since
+   reversing the axis also reverses the measured angle. `C`'s normal is the unit
+   vector along `(c₀ − c₂) × (c₁ − c₃)`. Call the unfolded corners `c′ᵢ`.
+2. **Edge directions.** `q̂ᵢ = unit(qᵢ − qᵢ₊₁)` and `ĉᵢ = unit(c′ᵢ − c′ᵢ₊₁)`,
+   indices mod 4. `∠` is the unsigned angle between two unit vectors, in
+   `[0, π]`.
+3. **Score.**
+
+   ```text
+   D₀ = Σᵢ ∠(q̂ᵢ, ĉᵢ)
+   D₁ = Σᵢ ∠(q̂ᵢ, ĉᵢ₊₁)
+   a  = max(0, 1 − min(D₀, D₁, 4π − D₀, 4π − D₁) / π)
+   ```
+
+`a` is 1 when every edge of `C` is parallel to its partner in `Q`, and 0 once
+the edges are off by 45° on average.
+
+`4π − D₀` equals `Σᵢ ∠(q̂ᵢ, −ĉᵢ)`, and likewise for `D₁`. When `C` is a
+parallelogram, `−ĉᵢ = ĉᵢ₊₂`, so the four terms are the four cyclic pairings of
+the two edge lists and the starting corners do not matter. For other shapes
+they do: a trapezoid next to a congruent copy of itself scores 1 or 0
+depending on where `Q`'s list starts. `Q`'s list starts at its first loop (for
+a freshly merged quad, see §6.2) and `C`'s at §3.3's first corner.
+
+`Q`'s normal is its stored face normal, so the mesh's face normals must be
+current before the operator runs (the §4.3 fold gate reads them too). A freshly
+merged quad keeps the stored normal of the triangle that held the merged edge's
+radial-entry loop (`l` in §3.3). It is not recomputed, which matters only when
+the quad is not flat.
+
+Values on flat, consistently wound meshes, where the unfold angle is 0:
+
+| `Q` | `C` | `a` |
+|---|---|---|
+| parallelogram | same four edge directions as `Q` (the next cell of a parallelogram grid) | 1 |
+| square | 60°/120° parallelogram sharing one side with `Q`, its other pair of sides 30° off `Q`'s | 2/3 |
+| square | square turned 45° | 0 |
+
+Because of step 1, a fold about the shared edge alone leaves `a` unchanged.
+Only edge directions that disagree after unfolding lower `a`.
+
+The whole re-prioritisation is an ordering heuristic. It changes which merges
+happen first, and so which candidates win contested triangles (§5.3), but it
+never enables a merge that a gate forbade or disables a merge a gate allowed.
+With `topology_influence == 0` none of §6 runs and the order is pure §5.1
+quality.
 
 ### 6.4 When the influence is observable: a flipped contested winner
 
@@ -599,18 +691,34 @@ tiebreak happened to pick at influence 0.
 
 #### General note: overcoming a real error gap (mechanism 1)
 
-Mechanism (1) above is the *other* way the parameter flips a contested winner,
-and it carries a design constraint the equal-error fixture does not. Because the
-discount is capped short of fully matching the neighbour quad (§6.3), it can
-overcome a non-zero error gap only when the unaligned competitor is *merely
-better*, not perfect: against a zero-error competitor the aligned candidate can
-never win. A fixture built to pin *that* mechanism — an unequal-error flip —
-would therefore have to make the unaligned winner merely *better* (non-zero
-error) and the aligned loser *worse but grid-continuing*, with the gap small
-enough for the capped discount to bridge. The `contested_tri_topology_influence`
-fixture does **not** rely on this — its competitors are equal-error (gap = 0),
-so the constraint does not apply to it; the constraint is recorded here only so
-an implementor designing an unequal-error pin knows the bound.
+Mechanism (1) flips a contested winner across a non-zero error gap. Take an
+aligned candidate with §5.1 error `err_A`, re-scored once by a quad with error
+`err_q` at multiplier `m` (§6.3), and an unaligned rival with key `err_U` that
+nothing re-scores. The aligned candidate pops first, and wins the contested
+triangle, when
+
+```text
+err_q + (err_A − err_q)(1 − m) < err_U
+```
+
+A fixture for this mechanism makes the rival merely better than the aligned
+candidate, not perfect, and keeps the aligned candidate the only edge any quad
+re-scores. The A/B suite has three pairs of arms on two fixtures, each pair
+bracketing one quantity. Both fixtures contest an apex triangle `Ta` whose
+aligned partner `Tc` touches the influencing quad and whose rival partner `Tb`
+does not:
+
+| Fixture | Influencer, `err_q` | `err_A`, `a`, influence, `m` | Flips at `err_U` | Holds at `err_U` | Brackets |
+|---|---|---|---|---|---|
+| `contested_tri_beside_split_square` | square merged in-run, 0 | 1/3, 2/3, 2, 0.99 | 1/150 | 1/600 | cap in `(0.98, 0.995)` |
+| `contested_tri_beside_split_square` | square merged in-run, 0 | 1/3, 2/3, 1.2, 0.8 | 1/12 | 1/20 | `a` in `(0.625, 0.708)` at this pair |
+| `contested_tri_beside_sheared_quad` | pre-existing 60°/120° parallelogram, `1/3 × 0.515` | 1/3, 1, 1.5, 0.99 | 0.2 | 0.15 | seed factor at influence 1.5 in `(0.444, 0.596)`, given the cap |
+
+The rival is a right trapezoid whose two slanted corners are `φ` off a right
+angle, giving `err_U = φ / 180` for `φ` in degrees. On the first two rows the
+influencer is a square split by its diagonal, so it merges first with key 0,
+and no pre-existing quad takes part. On the third the parallelogram is passed
+in `faces`, and the aligned candidate continues its grid exactly.
 
 ---
 
@@ -685,10 +793,9 @@ and input mesh, the post-operator meshes are **isomorphic per
   while the influence-0 arm is not.
 
 - **Sub-face customdata identity.** Each merged quad inherits per-face / per-loop
-  customdata from the two source triangles via the JFKE customdata convention
-  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) — the first
-  loop's face wins the per-face data, and each surviving perimeter loop keeps
-  its own per-loop data. Pinning this requires per-face / per-loop customdata on
+  customdata from the two source triangles (§5.4): the triangle holding the
+  shared edge's radial-entry loop (`l` in §3.3) gives the per-face data, and
+  each surviving perimeter loop keeps its own per-loop data. Pinning this requires per-face / per-loop customdata on
   the source triangles and matching the merge order.
 
 Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
@@ -768,23 +875,26 @@ fn join_triangles(mesh: &mut Mesh, params: JoinTrianglesParams) {
     }
 
     // §6.1 — seed influence from pre-existing quads (only if active).
-    if params.topology_influence != 0.0 && !queue.is_empty() {
+    let influence = params.topology_influence;
+    if influence != 0.0 && !queue.is_empty() {
         for f in &params.faces {
             if face_len(mesh, f) == 4 {
-                reprioritise_neighbours_of_quad(&mut queue, f, params.topology_influence);
+                let seed_error = quad_error(face_corners(mesh, f)) * (2.0 - influence * 0.99);
+                reprioritise_neighbours_of_quad(mesh, &mut queue, f, seed_error, influence);
             }
         }
     }
 
     // §5.2 — greedy pop-and-merge.
-    while let Some(e) = queue.pop_min() {
+    while let Some((e, popped_key)) = queue.pop_min() {
         // §5.3 — decline if either side is no longer a triangle.
         if let Some(quad) = try_join_pair(mesh, e) {
             if !params.deselect_joined {
                 mark_face_out(mesh, quad); // §7
             }
-            if params.topology_influence != 0.0 {
-                reprioritise_neighbours_of_quad(&mut queue, quad, params.topology_influence);
+            if influence != 0.0 {
+                // §6.2 — the new quad passes on the key it was popped with.
+                reprioritise_neighbours_of_quad(mesh, &mut queue, quad, popped_key, influence);
             }
         }
     }
@@ -798,14 +908,14 @@ The single primitive this operator stands on:
 
 ```rust
 // §5.4 — join the two triangles on either side of a manifold edge into one
-// quad (JFKE). Returns the new quad, or None when either side is no longer a
-// triangle (the §5.3 stale-candidate guard).
+// quad, removing the edge. Returns the new quad, or None when either side is
+// no longer a triangle (the §5.3 stale-candidate guard).
 fn try_join_pair(mesh: &mut Mesh, e: EdgeRef) -> Option<FaceRef> {
     let (l_a, l_b) = (e.loop_a(), e.loop_a().radial_next());
     if face_len_of(l_a) != 3 || face_len_of(l_b) != 3 {
         return None;
     }
-    Some(join_face_kill_edge_pair(mesh, l_a, l_b)) // §8.4
+    Some(join_faces_pair(mesh, l_a, l_b)) // §5.4: first face is l_a's triangle
 }
 ```
 
@@ -813,7 +923,9 @@ The Euler-operator inventory:
 
 - **JFKE** (`BM_faces_join_pair`,
   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4) — the only
-  surgical primitive, applied once per successful merge.
+  surgical primitive, applied once per successful merge. The merged quad's
+  first loop, winding, normal and per-face data follow the composed face join
+  (§5.4).
 
 No SEMV, SFME, vertex-collapse, vertex-kill, or face-kill (beyond the one
 inside JFKE) is needed: join-triangles only ever *removes* edges by fusing

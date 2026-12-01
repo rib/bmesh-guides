@@ -2926,6 +2926,21 @@ is *not* JFKE. Callers wanting the reference's radial entries must not substitut
 one for the other: JFKE (§8.4) reuses a handle and moves **no** entry, while this
 constructs a union and moves **every** boundary entry.
 
+**The union's first loop and winding.** Walk `region[0]`'s loops from its first
+loop and stop at the first loop whose edge is a boundary edge of the region
+(used by exactly one loop of the region). The union's first loop sits at that
+loop's vertex, and the union winds the same way, so its second corner is the
+other end of that edge. For a two-triangle region this means: the union starts
+at the vertex of `region[0]`'s first loop, or at the next loop's vertex when
+the first loop lies on the shared edge. Operators that read a merged face's
+corners from its first loop depend on this (for example
+[`operators/JOIN_TRIANGLES.md`](operators/JOIN_TRIANGLES.md) §6.2).
+
+The pairwise form called with an edge's two loops takes the face of the first
+loop passed as `region[0]`. If the two faces wind against each other across the
+edge, it first reverses the second face (§8.6), so the union always winds as
+`region[0]` does.
+
 **Edge rotate.** Replace a manifold edge's diagonal by joining its two faces and
 re-splitting along the other diagonal — the **composed face join** (above), then
 SFME (§8.3).
