@@ -150,7 +150,8 @@ fn BM_vert_create(mesh: &mut Mesh, position: Vec3, template: Option<Vert>,
                   flags: CreateFlags) -> Vert;
 
 /// Create an edge between `v1` and `v2`. With `NO_DOUBLE` set, an existing
-/// edge between the two vertices is returned instead of a duplicate.
+/// edge between the two vertices is returned instead of a duplicate. Requires
+/// `v1 != v2` on both paths (see the distinct-endpoints note below).
 fn BM_edge_create(mesh: &mut Mesh, v1: Vert, v2: Vert, template: Option<Edge>,
                   flags: CreateFlags) -> Edge;
 
@@ -160,7 +161,8 @@ fn BM_face_create(mesh: &mut Mesh, verts: &[Vert], edges: &[Edge],
                   template: Option<Face>, flags: CreateFlags) -> Face;
 
 /// Create a face from vertices alone; missing edges are created (or reused with
-/// `NO_DOUBLE`) as needed.
+/// `NO_DOUBLE`) as needed. Each consecutive pair, including the closing pair
+/// `verts[n-1]`–`verts[0]`, must be two distinct vertices.
 fn BM_face_create_verts(mesh: &mut Mesh, verts: &[Vert], template: Option<Face>,
                         flags: CreateFlags, create_edges: bool) -> Face;
 
@@ -190,6 +192,18 @@ header flags and custom-data layers onto freshly created geometry; a
 compatibility layer must apply the same copy so attribute data is not lost.
 `CreateFlags` carries options such as "select the new element" and "do not
 duplicate an existing edge".
+
+**Porting note — an edge's endpoints are distinct.** `BM_edge_create`,
+`BM_edge_exists` (§6) and `BM_face_create_verts` require that the two vertices
+of every edge they create or look up differ. This includes the `NO_DOUBLE`
+lookup inside `BM_edge_create` and every consecutive pair of the vertex ring
+passed to `BM_face_create_verts`, the closing pair among them. The caller must
+guarantee it. Debug builds assert it; release builds skip the check, and none
+of these functions has a failure return for it. A release-build
+`BM_edge_create(v, v)` links the new edge into `v`'s disk twice through one link
+pair and corrupts the ring (`RADIAL_EDGE_STRUCTURE.md` §4.2). There is no BMesh
+result to match for this input, so a port should reject equal endpoints before
+creating anything.
 
 **Porting note — perimeter-edge creation order in `BM_face_create_verts`.**
 When `BM_face_create_verts` is asked to create the missing perimeter edges
@@ -265,10 +279,12 @@ fn bmesh_kernel_split_edge_make_vert(mesh: &mut Mesh, near_endpoint: Vert, e: Ed
     -> (Vert /* new vertex */, Edge /* new edge */);
 
 /// JEKV — inverse of SEMV. Remove degree-2 `v_kill` lying on `e_kill`, merging
-/// its two edges. Returns the surviving edge, or None if the merge is rejected
-/// (e.g. it would create a duplicate edge). `delete` controls whether the
-/// killed element is freed or just unlinked. `check_double` rejects the merge
-/// if it would produce a duplicate edge between the surviving endpoints.
+/// its two edges. Returns the surviving edge, or None if the merge is rejected:
+/// `v_kill` is not on `e_kill`, its degree is not 2, or both of its edges join
+/// the same vertex pair (the survivor would have one vertex at both ends).
+/// `delete` controls whether the killed element is freed or just unlinked.
+/// With `check_double` set, an existing edge between the surviving endpoints
+/// is spliced into the survivor; with it clear, the two stay as parallel edges.
 fn bmesh_kernel_join_edge_kill_vert(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
                                     delete: bool, check_double: bool)
     -> Option<Edge>;
@@ -525,6 +541,9 @@ fn BM_disk_dissolve(mesh: &mut Mesh, v: Vert) -> bool;
 /// separate.
 fn BM_edge_splice(mesh: &mut Mesh, e_dst: Edge, e_src: Edge) -> bool;
 /// Merge `v_src` onto `v_dst` (all of `v_src`'s edges move to `v_dst`).
+/// Returns false and changes nothing when `v_src == v_dst`. No edge may join
+/// the two vertices, because it would end with both endpoints on `v_dst`, and
+/// the two may not share a face. Debug builds assert both conditions.
 fn BM_vert_splice(mesh: &mut Mesh, v_dst: Vert, v_src: Vert) -> bool;
 
 /// High-level vertex separate: pull `v` apart so the faces reachable through
@@ -590,7 +609,7 @@ fn BM_vert_in_edge(e: Edge, v: Vert) -> bool;
 fn BM_verts_in_edge(v1: Vert, v2: Vert, e: Edge) -> bool;
 fn BM_edge_in_face(e: Edge, f: Face) -> bool;
 fn BM_vert_in_face(v: Vert, f: Face) -> bool;
-fn BM_edge_exists(v1: Vert, v2: Vert) -> Option<Edge>;     // the edge joining them, if any
+fn BM_edge_exists(v1: Vert, v2: Vert) -> Option<Edge>;     // the edge joining them, if any; requires v1 != v2
 fn BM_face_exists(verts: &[Vert]) -> Option<Face>;         // a face on exactly these verts
 ```
 

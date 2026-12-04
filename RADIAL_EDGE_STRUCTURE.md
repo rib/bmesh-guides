@@ -360,7 +360,8 @@ edges.*
 
 ```rust
 struct Edge {
-    /// The two endpoint vertices, in no particular order.
+    /// The two endpoint vertices, in no particular order. Always two distinct
+    /// vertices: a self-loop cannot be stored (see below).
     verts: [VertexRef; 2],
     /// Per-endpoint disk links: disk_links[i] threads verts[i]'s disk cycle —
     /// these are the per-edge links the disk cycle above walks.
@@ -374,6 +375,17 @@ struct Edge {
     radial_start: Option<LoopRef>,
 }
 ```
+
+An edge's endpoints are always two different vertices. A self-loop, an edge
+from `v` back to `v`, has no valid representation. The disk walk picks the link
+pair for vertex `v` by testing whether `v` is the edge's second endpoint: if so
+it uses `disk_links[1]`, otherwise `disk_links[0]`. A self-loop has to sit in
+`v`'s disk once per endpoint, but the test gives the same answer both times, so
+both insertions write `disk_links[1]` and `disk_links[0]` is never threaded. The
+second insertion overwrites the first and breaks the ring, and removing the edge
+later leaves the ring undefined. Edge creation therefore requires distinct
+endpoints ([`BMESH_API.md`](BMESH_API.md) §3), and operators that merge vertices
+delete or refuse an edge that would collapse onto one vertex (§11).
 
 A radial cycle is keyed on an **edge** and links together the loops that use it
 — exactly one loop for each face attached to the edge. The edge stores an entry
@@ -597,7 +609,7 @@ Operators that genuinely need connectivity compute it transiently and discard it
 The element shapes were introduced alongside their cycles in §4 — `Vertex` with
 the disk cycle, `Edge` with the radial cycle, `Face` with the loop cycle, and
 the connective `Loop` (plus the shared `Links` primitive). This section gives
-the one invariant that ties them together, and maps the terminology back to
+the invariants that tie them together, and maps the terminology back to
 Weiler's.
 
 ### 5.1 The core invariant
@@ -610,6 +622,14 @@ That is, a loop spans from its own vertex to the vertex of the next loop in the
 face, and its edge is exactly the edge between those two vertices. This single
 invariant ties the loop cycle, the vertex references, and the edges together;
 most structural bugs manifest as a violation of it.
+
+Every edge also joins two distinct vertices:
+
+> `edge.verts[0] != edge.verts[1]`.
+
+With the loop invariant, this means consecutive corners of a face always sit on
+different vertices. §4.2 explains why the disk cycle cannot hold an edge that
+breaks the rule.
 
 ### 5.2 Terminology map
 
@@ -1914,8 +1934,12 @@ fn join_edge_kill_vert(mesh: &mut Mesh, e_kill: EdgeRef, v_kill: VertexRef)
 ```
 
 **Preconditions.** `v_kill` is an endpoint of `e_kill`; `v_kill`'s disk cycle
-contains **exactly two** edges; and merging would not create a duplicate edge
-(the surviving edge must not already connect the two outer endpoints).
+contains **exactly two** edges; and those two edges do not join the same vertex
+pair. If they did, the surviving edge would end on `v_target` at both ends
+(§11, invariant 6), so JEKV returns None and changes nothing. An edge that already
+joins `v_target` and `v_old` does not block the merge; the `check_double`
+option of [`BMESH_API.md`](BMESH_API.md) §4 decides whether it is spliced into
+the survivor.
 
 **Postcondition / invariant.** `−1 V, −1 E`. Faces using the removed edge lose
 one corner each; the result is the topology before the corresponding SEMV.
@@ -3228,11 +3252,27 @@ A well-formed structure satisfies the following:
 5. **Disk cycles are closed and consistent for both endpoints.** For each edge,
    following the per-endpoint disk links returns to the entry edge, and both
    endpoints' `disk_start` (if set) actually lie on a real incident edge.
-6. **No dangling references.** Every `Ref` resolves to a live element; freed
+6. **Edge endpoints are distinct.** No edge has `verts[0] == verts[1]` (§5.1).
+7. **No dangling references.** Every `Ref` resolves to a live element; freed
    elements are unreferenced.
-7. **Degeneracy policy.** Whether faces with `len < 3` and wire/loose edges are
+8. **Degeneracy policy.** Whether faces with `len < 3` and wire/loose edges are
    permitted is an explicit choice; whichever is chosen, the validator should
    enforce it.
+
+Invariant 6 is not a policy choice. BMesh's whole-mesh validator reports an edge
+with equal endpoints as an error, and validating a face-list mesh before
+conversion removes such edges, so a converted mesh never contains one. Edge
+creation asserts the rule in debug builds only ([`BMESH_API.md`](BMESH_API.md)
+§3). Operators that move edge endpoints handle the would-be self-loop before
+any cycle surgery, and a port should do the same:
+
+- Weld deletes an edge whose two endpoints map to the same vertex
+  ([`operators/WELD_VERTS.md`](operators/WELD_VERTS.md) §5.1).
+- Vertex splice does nothing when asked to merge a vertex with itself, and
+  requires that no edge already joins the two vertices
+  ([`BMESH_API.md`](BMESH_API.md) §5).
+- JEKV returns None when both edges at the killed vertex join the same vertex
+  pair (§8.2).
 
 ---
 

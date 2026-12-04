@@ -401,9 +401,19 @@ governs only the caps.)
   no-op, not clamp up.
 
 - **`segments = 1` or `2` — degenerate.** The bare primitive does not clamp to a
-  minimum of `3`; low counts produce self-edges (`n = 1`) or doubled edges and
-  zero-area faces (`n = 2`). Accepted but ill-formed; the editor layer clamps,
-  the kernel does not.
+  minimum of `3`. The editor layer clamps; the kernel does not. At `n = 2` the
+  ring edges double up and the side faces have zero area. The result is
+  ill-formed but structurally valid.
+
+  At `n = 1` each ring is one vertex, so the side quad `(b_0, t_0, t_0, b_0)`
+  repeats its corners. Uncapped, BMesh closes the bottom ring with an edge from
+  `b_0` to itself. That edge breaks the distinct-endpoints rule
+  ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §5.1). A debug build
+  stops on the assert, and a release build leaves `b_0`'s disk cycle corrupt, so
+  the raw count `(V, E, F) = (2, 2, 1)` is not a result to reproduce. A port
+  should drop the repeated corners and build the wall as the 2-gon `(b_0, t_0)`
+  on the rung edge, giving `(2, 1, 1)`. Capped, BMesh already builds that 2-gon,
+  because the caps close the ring.
 
 - **`radius1 = 0` xor `radius2 = 0` — a true cone (apex collapse).** Exactly one
   ring collapses to a single apex vertex; the side wall on that end becomes
