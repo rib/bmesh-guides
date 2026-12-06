@@ -2183,67 +2183,118 @@ reference picked. See §6.5's discriminant and §9's "Face join" note.
 ### 8.5 Join Vert, Kill Edge (JVKE) — edge collapse
 
 **Purpose.** Collapse an edge by merging one endpoint onto the other. Unlike
-JEKV, this works for a vertex of any degree, and it may leave **degenerate**
-faces (fewer than three sides) that the caller is expected to clean up.
+JEKV, this works for a vertex of any degree. Faces that used the edge each lose
+a corner and may drop below three sides; an option removes those faces.
 
 ```rust
-/// Collapses `e_kill` by merging `v_kill` onto the edge's other endpoint.
-/// Returns the surviving vertex.
-fn join_vert_kill_edge(mesh: &mut Mesh, e_kill: EdgeRef, v_kill: VertexRef)
-    -> Option<VertexRef>;
+/// Collapses `e_kill` by merging `v_kill` onto the edge's other endpoint,
+/// `v_target`. Returns `v_target`.
+fn join_vert_kill_edge(mesh: &mut Mesh, e_kill: EdgeRef, v_kill: VertexRef,
+                       delete: bool, check_double: bool,
+                       kill_degenerate_faces: bool) -> VertexRef;
 ```
 
-**Preconditions.** `v_kill` is an endpoint of `e_kill`.
+`delete` frees `v_kill` at the end; with it clear, `v_kill` stays in the mesh
+with no edges, for the caller to free. `check_double` merges each edge moved
+onto `v_target` into an edge that already joins `v_target` to the same far
+vertex. `kill_degenerate_faces` removes the faces that drop below three sides.
+The edge-collapse wrapper always sets `check_double`
+([`BMESH_API.md`](BMESH_API.md) §5).
 
-**Postcondition / invariant.** `−1 V, −1 E` for the collapsed edge itself.
-Every face that used `e_kill` loses one corner; faces may become degenerate.
-All edges and loops that referenced `v_kill` now reference `v_target`.
+**Preconditions.** `v_kill` is an endpoint of `e_kill`, and no edge other than
+`e_kill` joins `v_kill` and `v_target`. The second condition rules out a
+parallel edge, which includes the other side of a 2-gon built on `e_kill`.
+BMesh does not check it in release builds. Step 3 below would give such an edge
+`v_target` at both ends, which the distinct-endpoints invariant forbids (§5.1,
+§11 invariant 6). Debug builds assert. In release builds the outcome depends
+on flags and disk order. With `check_double` clear, `v_target`'s disk cycle is
+left corrupted. With it set, the lookup asks for an edge from `v_target` to
+itself and returns `v_target`'s disk anchor. If that anchor is the parallel
+edge and the edge carries loops, splicing it into itself never terminates;
+otherwise the disk cycle is left corrupted. There is no BMesh result to match,
+so a port should reject this input before changing the mesh.
+
+When `e_kill` is `v_target`'s only edge, BMesh skips step 3 entirely. `v_kill`
+keeps its other edges, `v_target` is left isolated, and with `delete` set
+`v_kill` is freed while those edges still reference it. Do not reproduce this.
+
+**Postcondition / invariant.** `−1 V, −1 E` for the collapsed edge, a further
+`−1 E` for each edge merged in step 3.3, and `−1 F` for each face removed in
+step 4. Every face that used `e_kill` loses one corner. Every edge and loop
+that referenced `v_kill` now references `v_target`.
 
 **Surgery.**
 
-1. Let `v_target` be the other endpoint. For each loop on `e_kill`'s radial
-   cycle: redirect the neighbouring loop's vertex from `v_kill` to `v_target`,
-   splice the loop out of its face cycle, decrement `len`, and free the loop.
-2. Free `e_kill`.
-3. For every remaining edge incident to `v_kill`, re-point its `v_kill`
-   endpoint to `v_target`, updating both the disk cycles and the vertex
-   references on any loops along that edge.
-4. Free `v_kill`.
+1. Let `v_target` be the other endpoint of `e_kill`. For each loop on
+   `e_kill`'s radial cycle, in radial order:
+   - if the next loop of its face sits at `v_kill`, set that loop's vertex to
+     `v_target`;
+   - splice the loop out of its face cycle, moving the face head forward if the
+     loop was the head (§4.2);
+   - decrement the face's `len`, and with `kill_degenerate_faces` set, record
+     the face if `len` is now below 3;
+   - free the loop.
+2. Remove `e_kill` from both endpoints' disk cycles and free it.
+3. If `v_target` and `v_kill` both still have an edge, move `v_kill`'s edges
+   to `v_target` one at a time. Each round takes `v_kill`'s current disk anchor
+   `e`, with far endpoint `x`:
+   1. With `check_double` set, look up an edge `e_target` that already joins
+      `v_target` and `x`. The lookup runs before `e` moves, so it cannot
+      return `e`.
+   2. Re-point `e`'s `v_kill` endpoint to `v_target`: remove `e` from
+      `v_kill`'s disk cycle, append it to `v_target`'s (§6.5), and set every
+      loop on `e` that sat at `v_kill` to `v_target`.
+   3. If step 3.1 found `e_target`, splice `e` into it (§8.7, edge splice):
+      `e`'s loops move onto `e_target`'s radial cycle, and `e` is freed.
+      `e_target` keeps its own attributes and disk positions.
+
+   Removing the anchor re-seats it forward (§6.5), so the rounds visit
+   `v_kill`'s edges in disk order from its anchor after step 2.
+4. With `kill_degenerate_faces` set, kill every face recorded in step 1: the
+   face and its loops go, its edges stay. This runs after every move, so the
+   loops of a degenerate face already sit on the merged edges.
+5. With `delete` set, free `v_kill`.
+
+**Returns / identity.** Always returns `v_target`; there is no failure return.
+`e_kill`, the loops on it, every edge merged in step 3.3 and every face killed
+in step 4 are freed. `v_target` keeps its position and attributes: JVKE blends
+nothing.
 
 **Inverse.** No single inverse; collapse is generally lossy. (Its conceptual
 opposite is a vertex split followed by edge creation.)
 
-**Operator contract.** The kernel only removes `e_kill` and re-points
-`v_kill`'s connectivity; it does **not** by itself tidy up faces left with
-fewer than three sides. The mid-level wrappers add policy on top, and that
-policy changes the resulting mesh, so an A/B-equivalent implementation must
-match it:
+**Operator contract.** These rules change the resulting mesh, so an
+A/B-equivalent implementation must match them:
 
-- *Degenerate-face cleanup* — with the cleanup flag set, any face left with
-  fewer than three distinct corners (two collinear sides, or a doubled corner)
-  is removed after the collapse.
-- *Duplicate-face cleanup* — a face that, after the merge, has become identical
-  to an existing face (same loop set) is removed.
-- *Surviving-vertex attributes* — by convention the survivor blends the two
-  endpoints. The plain collapse keeps `v_target`'s values; the "collapse faces"
-  form takes an explicit factor `fac` and interpolates the survivor's position
-  and attributes between the endpoints by it.
+- The degenerate test is `len < 3` on a face that lost a corner in step 1.
+  Nothing else is tested. A face that keeps three or more corners stays even if
+  two of them now sit on `v_target`. That doubled corner arises when `v_kill`
+  and `v_target` were both corners of a face that did not use `e_kill`, and
+  JVKE leaves it in place.
+- Edge collapse never removes a face that has become a copy of another face.
+  Duplicate-face cleanup belongs to the vertex-collapse forms built on JEKV
+  ([`BMESH_API.md`](BMESH_API.md) §5).
+- With `kill_degenerate_faces` clear, faces with two sides or fewer remain for
+  the caller to remove.
 
 ```text
- before: collapse edge M–B          after: B merged onto M
+ before: collapse edge M–B            after: B merged onto M
          (merge B onto M)
 
-         T                                 T
-        / \                               /
-       /   \                             /      faces (M,B,T) and (M,B,U)
-      M ===== B                          M      each lose their M–B side and
-       \   /                             \      become degenerate (2-sided);
-        \ /                               \     the caller cleans them up.
-         U                                 U
+         T                                   T
+        / \                                 /
+       /   \                               /
+      M ===== B ---- R                    M ------------ R
+       \   /                               \
+        \ /                                 \
+         U                                   U
 ```
 
-*Join Vert, Kill Edge (JVKE): collapsing edge `M`–`B` merges `B` onto `M`;
-adjacent faces each lose a side.*
+*Join Vert, Kill Edge (JVKE): collapsing edge `M`–`B` merges `B` onto `M`,
+with `check_double` set. No edge `M`–`R` exists, so `B`–`R` moves to `M`
+unchanged. `M`–`T` and `M`–`U` exist, so `B`–`T` and `B`–`U` are spliced into
+them. Each triangle (M,B,T) and (M,B,U) is left as a 2-gon with both its loops
+on one edge, which `kill_degenerate_faces` removes.*
 
 ### 8.6 Loop reverse
 
@@ -3213,8 +3264,9 @@ operators therefore expose interpolation points:
 - **SFME** — the new face copies the source face's attributes; the new edge is
   a fresh interior edge (no source to inherit from); each new loop copies from
   the corresponding corner of the original face.
-- **JVKE / edge collapse** — the surviving vertex is typically blended from the
-  two merged endpoints.
+- **JVKE / edge collapse** — the surviving vertex keeps its own attributes;
+  JVKE blends nothing (§8.5). A caller that wants the survivor blended from the
+  two endpoints writes those values itself.
 - **Vertex/edge separate** — each duplicate copies its source element's
   attributes verbatim.
 
@@ -3273,6 +3325,8 @@ any cycle surgery, and a port should do the same:
   ([`BMESH_API.md`](BMESH_API.md) §5).
 - JEKV returns None when both edges at the killed vertex join the same vertex
   pair (§8.2).
+- Edge collapse requires that no edge other than the collapsed one joins its
+  two endpoints, and leaves that check to the caller (§8.5).
 
 ---
 

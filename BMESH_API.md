@@ -203,7 +203,8 @@ of these functions has a failure return for it. A release-build
 `BM_edge_create(v, v)` links the new edge into `v`'s disk twice through one link
 pair and corrupts the ring (`RADIAL_EDGE_STRUCTURE.md` §4.2). There is no BMesh
 result to match for this input, so a port should reject equal endpoints before
-creating anything.
+creating anything. Edge collapse carries the same requirement for the edges it
+moves (§4, JVKE porting note).
 
 **Porting note — perimeter-edge creation order in `BM_face_create_verts`.**
 When `BM_face_create_verts` is asked to create the missing perimeter edges
@@ -305,13 +306,21 @@ fn bmesh_kernel_join_face_kill_edge(mesh: &mut Mesh, f1: Face, f2: Face, e: Edge
     -> Option<Face>;
 
 /// JVKE — edge collapse. Merge `v_kill` (an endpoint of `e_kill`) onto the
-/// other endpoint. Works for any vertex degree and may leave degenerate faces
-/// (fewer than 3 sides) for the caller to clean up. Returns the surviving
-/// vertex.
+/// other endpoint, `v_target`, for any vertex degree. Always returns
+/// `v_target`; there is no failure return. `delete` frees `v_kill`; with it
+/// clear, `v_kill` is left with no edges. With `check_double` set, each edge
+/// moved from `v_kill` to `v_target` is spliced into an edge that already
+/// joins `v_target` to the same far vertex, and the moved edge is freed; with
+/// it clear, the two stay as parallel edges. `kill_degenerate_faces` kills,
+/// after every edge has moved, each face that dropped below 3 sides. Faces
+/// left with a doubled corner, and faces that duplicate another face, stay.
+/// Precondition, unchecked in release builds: no edge other than `e_kill`
+/// joins the two endpoints (see the porting notes below).
+/// See RADIAL_EDGE_STRUCTURE.md §8.5.
 fn bmesh_kernel_join_vert_kill_edge(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
                                     delete: bool, check_double: bool,
                                     kill_degenerate_faces: bool)
-    -> Option<Vert>;
+    -> Vert;
 
 /// Peel the single face corner `corner` away from the fan around its vertex,
 /// placing it on a freshly created vertex. Returns the new vertex.
@@ -342,6 +351,17 @@ fn bmesh_kernel_loop_reverse(mesh: &mut Mesh, f: Face);
 - The `delete` flag distinguishes "free the element now" from "unlink it but
   leave the handle valid for the caller to free later" — operators that batch
   deletions rely on the latter. A compatibility layer must offer both.
+- JVKE moves every remaining edge at `v_kill` onto `v_target`. A second edge
+  joining `v_kill` and `v_target`, such as the other side of a 2-gon on
+  `e_kill`, would end on `v_target` at both ends, which the distinct-endpoints
+  rule of §3 forbids. With `check_double` set, the lookup for that edge also
+  asks `BM_edge_exists` for an edge from `v_target` to itself. Debug builds
+  assert. In release builds the outcome depends on disk order: either
+  `v_target`'s disk cycle is left corrupted, or the parallel edge is spliced
+  into itself and the splice never terminates (`RADIAL_EDGE_STRUCTURE.md`
+  §8.5). There is no BMesh result to match, so a port should reject this
+  input before changing the mesh. `BM_edge_collapse` (§5) shares the
+  precondition.
 - Several kernels propagate custom data on creation sites (a new loop inherits
   from its neighbours; see §10). The split kernels are the ones that create
   loops, so the interpolation hooks fire there.
@@ -387,11 +407,15 @@ fn BM_face_split_n(mesh: &mut Mesh, f: Face, l_a: Loop, l_b: Loop,
                    positions: &[Vec3], template: Option<Edge>)
     -> Option<(Face /* new face */, Loop /* new-edge loop */)>;
 
-/// Collapse `e_kill` by merging `v_kill` onto its other endpoint. `delete`
-/// frees the killed geometry; `kill_degenerate_faces` removes faces that drop
-/// below three sides. Returns the surviving vertex. (Thin wrapper over JVKE.)
+/// Collapse `e_kill` by merging `v_kill` onto its other endpoint. A thin
+/// wrapper over JVKE (§4) with `check_double` hard-wired to true, so an edge
+/// moved onto the survivor is spliced into any edge already joining the same
+/// two vertices. `delete` and `kill_degenerate_faces` pass through unchanged.
+/// Always returns the surviving vertex. Never removes duplicate faces; the
+/// vert-collapse forms below do. Same precondition as JVKE, unchecked in
+/// release builds: no edge other than `e_kill` joins the two endpoints.
 fn BM_edge_collapse(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert, delete: bool,
-                    kill_degenerate_faces: bool) -> Option<Vert>;
+                    kill_degenerate_faces: bool) -> Vert;
 
 /// Collapse a degree-2 `v_kill` along `e_kill` (routes through JEKV). Returns
 /// the surviving edge. The `kill_*` flags clean up degenerate / duplicate
