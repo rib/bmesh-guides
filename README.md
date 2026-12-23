@@ -1327,7 +1327,7 @@ its Euler-operator core:
     hidden-skip / wire-edge / non-manifold / mixed-input edge cases.
 
 59. **[`EDGELOOP_FILL.md`](operators/EDGELOOP_FILL.md)** — the **edgeloop-fill**
-    operation: take a *set of edges* forming one or more simple closed loops and
+    operation: take a *buffer of edges* forming one or more simple closed loops and
     cap each loop with a **single n-gon** face. The §1.1 load-bearing fact is
     that this is **not** a triangulation — one face per loop, no interior edges
     or verts — so it does **not** consume the
@@ -1337,11 +1337,13 @@ its Euler-operator core:
     vertex-collection + `#verts == #edges` count gate, the §4 exactly-two-loop-
     edges-per-vertex valence gate (all-or-nothing rejection, the behavioural
     contrast with [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md)'s tolerant
-    region discovery), the §5 cycle walk + winding-from-radial-data face build
-    (free-loop winding is order-dependent; rim-of-a-hole winding is coherent),
-    the §6 already-faced idempotence skip, the §7 equivalence analysis (directly
-    isomorphism-comparable, orientation-tolerant for free loops), and the §8 edge
-    cases. Cross-links [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) for the
+    region discovery), the §5 cycle walk (started from each loop's earliest
+    buffer edge and steered by that edge's endpoint order and the start vertex's
+    disk order) and the per-loop winding vote read from each side's radial entry
+    (`with > against` reverses the walk; a tie, the free loop included, keeps
+    it), the §6 already-faced idempotence skip, the §7 edge cases, and the §8
+    equivalence analysis (directly isomorphism-comparable, winding compared for
+    every loop). Cross-links [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) for the
     general edge-net fill and [`MESH_COMPARISON.md`](MESH_COMPARISON.md) for the
     equivalence model.
 60. **[`GRID_FILL.md`](operators/GRID_FILL.md)** — the **grid-fill** operation:
@@ -1679,8 +1681,8 @@ its Euler-operator core:
     it (§10). Closes with
     the §11 edge-case taxonomy (0/1 vert, already-edged pair, single face,
     branched selection) and the §12 per-branch equivalence analysis (whole-mesh
-    canonical for the routing decision; winding-sensitive on free-net and
-    vert-cloud caps, orientation-tolerant on free edgeloop caps;
+    canonical for the routing decision; winding-sensitive on free-net,
+    vert-cloud and edgeloop caps;
     `mat_nr` / `use_smooth` by read-back). It **invents almost no geometry
     itself** — every fill delegates to an existing operator.
 

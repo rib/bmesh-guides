@@ -206,6 +206,24 @@ result to match for this input, so a port should reject equal endpoints before
 creating anything. Edge collapse carries the same requirement for the edges it
 moves (§4, JVKE porting note).
 
+**Porting note — an edge's endpoint order is stored and read.** An edge holds
+its endpoints as an ordered pair, `verts[0]` and `verts[1]` in
+[`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §4.2: its first and
+second endpoint. Creation sets the order:
+
+- `BM_edge_create(v1, v2)` stores `v1` first and `v2` second.
+- A `NO_DOUBLE` call that returns an existing edge leaves that edge's order as
+  it was, whichever way round the call named the pair.
+- `BM_face_create_verts` stores each perimeter edge it creates in ring
+  direction: the closing edge as `(v(n−1), v0)` and each opening edge as
+  `(v(i), v(i+1))`.
+
+`BM_edge_verts_swap` exchanges an edge's two endpoints. The order has no
+geometric meaning, but operators read it: a walk that starts at an edge's first
+endpoint starts at the other end when the same edge is stored the other way
+round ([`operators/EDGELOOP_FILL.md`](operators/EDGELOOP_FILL.md) §5.1). A port
+has to store endpoints in the order above to reproduce those results.
+
 **Porting note — perimeter-edge creation order in `BM_face_create_verts`.**
 When `BM_face_create_verts` is asked to create the missing perimeter edges
 (`create_edges = true`), the order in which it creates them is observable

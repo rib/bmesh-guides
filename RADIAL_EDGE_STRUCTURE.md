@@ -360,8 +360,10 @@ edges.*
 
 ```rust
 struct Edge {
-    /// The two endpoint vertices, in no particular order. Always two distinct
-    /// vertices: a self-loop cannot be stored (see below).
+    /// The two endpoint vertices, as an ordered pair: `verts[0]` is the edge's
+    /// first endpoint and `verts[1]` its second. Edge creation sets the order
+    /// (`BMESH_API.md` §3). It has no geometric meaning, but operators read it.
+    /// Always two distinct vertices: a self-loop cannot be stored (see below).
     verts: [VertexRef; 2],
     /// Per-endpoint disk links: disk_links[i] threads verts[i]'s disk cycle —
     /// these are the per-edge links the disk cycle above walks.

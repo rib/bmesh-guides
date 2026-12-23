@@ -1,11 +1,11 @@
 # Edgeloop Fill
 
 This document describes the **edgeloop-fill** operation: the "I have a closed
-loop of edges and I want one face spanning it" tool. The input is a *set of
+loop of edges and I want one face spanning it" tool. The input is a *buffer of
 edges* that forms one (or several) **simple closed loop(s)**; the operator
 orders each loop's vertices into a cycle and caps it with a **single n-gon
-face**. It creates no vertices and no edges — every face it makes reuses the
-loop's existing edges verbatim — and it performs no triangulation.
+face**. It creates no vertices and no edges — every face it makes is built on
+edges that already exist — and it performs no triangulation.
 
 It is the kernel behind the editor's "make face/edge" command (the *F* key)
 when the selection is already a closed ring of edges with no face inside. Where
@@ -42,11 +42,11 @@ circumcircle test; the operator just hands the ordered vertex cycle to the
 n-gon face constructor. See §1.1.
 
 The face-creation step builds a single n-gon over each loop's ordered vertex
-cycle. It reuses the loop's existing edges verbatim — it never creates an edge,
-which for this operator is guaranteed because every side of the n-gon is already
-an input loop edge. The operator itself fixes the new face's winding, deriving it
-by a majority vote over the loop's radial data and falling back to walk order for
-a free loop (§5).
+cycle. It never creates an edge: each side of the n-gon is an existing edge
+between two consecutive loop vertices, the input loop edge itself unless a
+parallel twin is found first (§5.2). The operator fixes the new face's winding
+itself: a walk orders the loop's vertices, and a vote over the faces already on
+those sides decides whether the n-gon runs in walk order or against it (§5).
 
 ---
 
@@ -57,7 +57,7 @@ knobs:
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `edges` | edge set | (required) | The loop edges to cap. Treated as an undirected set: the operator collects the loop's vertices from these edges and orders them by walking the cycle (§3, §5). To succeed, the set must form one or more *simple closed loops* — every vertex touched must carry **exactly two** of the input edges (§4). |
+| `edges` | edge buffer | (required) | The loop edges to cap. The operator collects the loops' vertices from these edges and orders each loop by walking it (§3, §5). To succeed, the edges must form one or more *simple closed loops* — every vertex touched must carry **exactly two** of the input edges (§4). Membership alone decides which loops are capped. The buffer's order feeds the walk: each loop is walked from its earliest buffer edge (§5.1). |
 | `mat_nr` | int | `0` | The material index stamped onto every face the operator creates. |
 | `use_smooth` | bool | `false` | When set, each created face is flagged smooth-shaded; otherwise it is flat. A per-face attribute only — it does not change topology. |
 
@@ -68,10 +68,12 @@ The operator emits one output buffer:
 | `faces.out` | face set | Every **new** face the operator created — one n-gon per closed loop. A loop whose face already existed (§6) contributes nothing to this slot. |
 
 There is **no `normal` parameter** (unlike triangle-fill): edgeloop-fill has no
-projection plane to choose, because it never triangulates. Winding is settled
-from the loop's existing radial data — or, for a free loop with no radial data,
-the walk order (see §5) — and the operator runs under the normals-recalc flag so
-each new face's normal vector is brought up to date as part of its commit pass (§5).
+projection plane to choose, because it never triangulates. Winding is settled by
+the walk and the vote of §5, which read the mesh's connectivity and the buffer's
+order and never a position. The operator carries the normals-recalc flag, so
+when it runs as the outermost operator each new face's stored normal is
+recomputed from that winding as the operator returns
+([`../BMESH.md`](../BMESH.md) §11.3).
 
 The operator carries the `NORMALS_CALC` and `SELECT_FLUSH` type flags.
 
@@ -106,29 +108,32 @@ The operator is purely **additive over a fixed vertex and edge set**:
 - **No vertex is created.** Every corner of every output face is an existing
   endpoint of an input edge.
 - **No edge is created.** The n-gon reuses existing edges only: each side of the
-  new face *must* already be a live edge (it is — it's an input loop edge). The
-  operator never adds a diagonal, because there is no triangulation. (If a
-  required edge were somehow absent the face construction would fail for that
-  loop; for well-formed loop input this never happens.)
+  new face is an existing edge between two consecutive loop vertices, the input
+  loop edge itself unless a parallel twin is found first (§5.2). The operator
+  never adds a diagonal, because there is no triangulation. (If a required edge
+  were somehow absent the face construction would fail for that loop; for
+  well-formed loop input this never happens.)
 - **One face is created per closed loop**, spanning that loop's full vertex
-  cycle, in a winding settled from the loop's radial data — or, for a free loop,
-  the walk order (§5) — stamped with `mat_nr` and optionally the smooth flag.
+  cycle, wound as §5 gives, stamped with `mat_nr` and optionally the smooth
+  flag.
 
-The radial-cycle consequence: each loop edge gains exactly **one** face on its
-radial cycle. An edge that previously bordered no face (a free wire loop) now
-borders one — it becomes a boundary edge of the new face. An edge that
-previously bordered exactly one face (the loop was the rim of a hole in an
-existing surface) now borders two — it becomes manifold, stitching the new face
-onto the surrounding surface.
+The radial-cycle consequence: each side of the cap gains exactly **one** face on
+its radial cycle. The side is the loop edge unless §5.2's lookup finds a parallel
+twin first, in which case the loop edge gains none. An edge that previously
+bordered no face (a free wire loop) now borders one — it becomes a boundary edge
+of the new face. An edge that previously bordered exactly one face (the loop was
+the rim of a hole in an existing surface) now borders two — it becomes manifold,
+stitching the new face onto the surrounding surface.
 
 ---
 
 ## 3. Collecting the loop vertices and the count check
 
-The operator first turns the undirected edge set into the vertex set it will
-order. It marks every input edge, then walks the edges accumulating each
-endpoint the first time it is seen, so each loop vertex is collected exactly
-once.
+The operator first turns the edge buffer into the vertex array it will order. It
+takes the buffer's edges in order, marks each one, and appends each endpoint the
+first time it is seen, the edge's first endpoint before its second. Each loop
+vertex is collected exactly once. The array keeps this order, and §5.1 takes its
+start vertices from it.
 
 A simple closed loop has **as many vertices as edges** (an `n`-edge cycle visits
 `n` vertices). The operator leans on this directly: it sizes its vertex array to
@@ -138,9 +143,9 @@ rejection.
 ```rust
 let edge_count = input_edges.len();
 let mut verts: Vec<VertKey> = Vec::with_capacity(edge_count);
-for e in input_edges {
+for e in input_edges {               // buffer order
     mark_edge(e);
-    for v in [e.a, e.b] {
+    for v in e.verts {               // first endpoint, then second
         if !is_marked(v) {
             if verts.len() == edge_count {
                 return Fail; // more distinct verts than edges — not closed loops
@@ -204,81 +209,232 @@ input; it demands clean closed loops and declines otherwise.
 
 ## 5. Ordering each loop into a vertex cycle and building the face
 
-With the valence guarantee in hand (exactly two loop edges per vertex), ordering
-a loop is an unambiguous walk: from any starting vertex, one of its two loop
-edges is "where we came from" and the other is "where we go next." The operator
-walks edge-to-edge, recording vertices in visitation order, until it returns to
-the start. Because the input may contain several disjoint loops, the walk is
-wrapped in an outer loop that restarts from any not-yet-consumed vertex until
-every collected vertex has been placed.
+Each loop is capped in three steps. A walk orders the loop's vertices (§5.1).
+The operator then looks for a face already on that cycle and skips the loop if
+it finds one (§6). Otherwise a vote decides whether the cap runs in walk order
+or against it, and one n-gon is built (§5.2). The new face is stamped with
+`mat_nr`, flagged smooth if `use_smooth` is set, and recorded in `faces.out`.
+
+The cap is a function of the mesh and the buffer. Besides its connectivity, the
+mesh supplies three stored orders: each edge's endpoint order, each vertex's
+disk cycle and each edge's radial entry. The buffer supplies its membership and,
+for each loop, which of the loop's edges it lists first.
+
+### 5.1 The walk
+
+The walk takes its start vertices from the vertex array of §3, which holds the
+loop vertices in the order the buffer first reaches them, an edge's first
+endpoint before its second. An edge's first endpoint is `verts[0]` of its stored
+pair ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2). Edge
+creation sets the pair's order ([`../BMESH_API.md`](../BMESH_API.md) §3).
+
+1. **Start.** Start at the first vertex of the array that no walk has visited
+   yet. That vertex is the first endpoint of the earliest buffer edge on a loop
+   not yet walked. Loops are therefore walked in the order of their earliest
+   buffer edges, and each walk starts at the first endpoint of its own loop's
+   earliest buffer edge.
+2. **Leave.** Scan the start vertex's disk cycle forward from its disk anchor
+   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.1) and leave
+   by the first loop edge the scan reaches. That edge need not be the buffer
+   edge that chose the start.
+3. **Continue.** At each later vertex, leave by the loop edge the walk did not
+   arrive on. Stop when the walk is back at the start.
+
+Write the vertices in visiting order as `w[0], w[1], …, w[n−1]`, with `w[0]` the
+start.
 
 ```rust
-let mut remaining = verts.clone();
-while let Some(start) = remaining.pop_unconsumed() {
-    let mut cycle: Vec<VertKey> = Vec::new();
+while let Some(start) = verts.iter().copied().find(|&v| !visited(v)) {
+    let mut w: Vec<VertKey> = Vec::new();
     let mut v = start;
-    let mut e_prev: Option<EdgeKey> = None;
+    let mut arrived_on: Option<EdgeKey> = None;
     loop {
-        // exactly two marked edges at v; take the one we didn't arrive on
-        let e_next = marked_edges_around(v)
-            .find(|&e| Some(e) != e_prev)
+        // Disk order from the anchor. At `start` both loop edges qualify and
+        // the one reached first scanning forward from the anchor is taken;
+        // elsewhere only one qualifies.
+        let leave = disk_edges(v)
+            .find(|&e| is_loop_edge(e) && Some(e) != arrived_on)
             .unwrap();
-        cycle.push(v);
-        mark_consumed(v);
-        v = e_next.other_vert(v);
-        e_prev = Some(e_next);
-        if v == start { break; }   // closed the cycle
+        w.push(v);
+        mark_visited(v);
+        v = leave.other_vert(v);
+        arrived_on = Some(leave);
+        if v == start { break; }
     }
-    build_face_for_cycle(&cycle);
+    cap_loop(&w);   // the §6 check, then the §5.2 vote and build
 }
 ```
 
-Once a loop's cycle is ordered, the operator builds its face as a single n-gon
-over that vertex cycle, observing two disciplines:
+Three inputs fix a loop's walk:
 
-1. **Reuse existing edges (never create one).** Each side of the n-gon is looked
-   up among live edges rather than created. For loop input every side already
-   exists as an input edge, so the lookup always succeeds and the new face's
-   perimeter *is* the loop.
-2. **Winding from radial data.** The operator tallies a winding vote across
-   the loop's edges: for each edge that **already borders a face**, it reads the
-   direction that existing face traverses the edge and votes for the *opposite*
-   direction (two coherent faces sharing a manifold edge traverse it in opposite
-   senses — see [`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §4 for the same coherence
-   rule, there done as an explicit post-vote). The majority wins, so:
-   - **Rim-of-a-hole loop** (some loop edge already borders a face): the new
-     n-gon is wound to agree with the surrounding surface — the patch comes out
-     with coherent normals automatically, as the face is built, with no
-     separate normal parameter.
-   - **Free wire loop** (no loop edge borders any face): every vote is a tie at
-     zero, so the winding falls back to the **walk order** — i.e. the
-     direction §5's traversal happened to take. The resulting winding is
-     therefore *not geometrically determined* for a free loop; it depends on
-     which loop edge the walk visited first. The `NORMALS_CALC` pass then
-     computes the face's normal *vector* from whatever winding resulted.
+- **The loop's earliest buffer edge.** It picks the start vertex.
+- **That edge's endpoint order.** The start is its first endpoint, so the same
+  edge stored the other way round starts the walk at its other end.
+- **The start vertex's disk order.** Of its two loop edges, the walk leaves by
+  the one reached first scanning forward from the anchor. In a disk cycle that
+  has only gained edges, that is the one attached to the vertex earlier
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5).
 
-The face is then stamped with `mat_nr`, flagged smooth if `use_smooth`, and
-recorded in `faces.out`.
+Nothing else about the buffer's order affects a cap's vertices. Permuting the
+buffer changes a loop's walk only by changing which of the loop's edges comes
+first. It can also change the order in which the loops are capped.
 
-The free-loop winding non-determinism is the one fact that governs A/B testing
-(§8): two faithful implementations may wind a free loop's n-gon oppositely and
-both be correct, so the comparison must be **orientation-tolerant** for free
-loops, while the rim-of-a-hole case has a determinate (coherent) winding that an
-orientation-sensitive comparison can pin.
+### 5.2 The winding vote
+
+Side `i` of the cap joins `w[i−1]` and `w[i]`, indices taken modulo `n`, so
+side 0 is the closing side `w[n−1]`–`w[0]`. Each side is the existing edge
+between its two vertices, found by lookup. No edge is created.
+
+The vote runs over the sides of one loop:
+
+1. A side with no face casts no vote.
+2. A side with one or more faces casts exactly one vote, read from its
+   radial-entry loop
+   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). If the
+   radial-entry loop's vertex is `w[i−1]`, its face runs the side in walk
+   direction: one vote `with`. Otherwise its vertex is `w[i]` and the vote is
+   `against`.
+3. Nothing else in the side's radial cycle is read. A side with one face is
+   voted by that face. A side with two or more is voted by the face holding the
+   radial entry alone, whichever way the others run.
+4. The tally belongs to the loop. When one call caps several loops, each loop
+   counts its own sides and no others. Loops share no vertex, so capping one
+   changes no radial entry another reads.
+
+The tally fixes the cap's vertices, listed here from its loop head
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4.2):
+
+| Tally | Cap, from its loop head | Walk order |
+|---|---|---|
+| `with > against` | `w[0], w[n−1], w[n−2], …, w[1]` | reversed |
+| `with < against` | `w[n−1], w[0], w[1], …, w[n−2]` | kept |
+| `with = against` | `w[n−1], w[0], w[1], …, w[n−2]` | kept: the tie rule |
+
+```rust
+let n = w.len();
+let (mut with, mut against) = (0, 0);
+for i in 0..n {
+    let (from, to) = (w[(i + n - 1) % n], w[i]);
+    if let Some(entry) = radial_entry(edge_between(from, to)) {
+        if entry.vert == from { with += 1 } else { against += 1 }
+    }
+}
+let cap: Vec<VertKey> = if with > against {
+    once(w[0]).chain(w[1..].iter().rev().copied()).collect()    // w[0], w[n-1], .., w[1]
+} else {
+    once(w[n - 1]).chain(w[..n - 1].iter().copied()).collect()  // w[n-1], w[0], .., w[n-2]
+};
+create_face(&cap);
+```
+
+Two consistently wound neighbours run their shared edge in opposite directions,
+so a `with` vote marks a side where a cap in walk order would clash with the
+face at the radial entry. The cap takes the direction that clashes with fewer of
+those faces, and keeps walk order on a tie.
+[`CONTEXTUAL_CREATE.md`](CONTEXTUAL_CREATE.md) §10.3 applies the same vote to
+its sorted ring.
+
+Three cases follow:
+
+- **Free loop.** No side has a face, so the tally is 0 to 0 and the tie rule
+  applies. The cap runs in walk direction, `w[0] → w[1]`, with its loop head at
+  `w[n−1]`. Its winding follows from §5.1 alone.
+- **Rim of a consistently wound surface.** Every side has one face and the votes
+  agree. A walk that runs the rim in the faces' direction scores `n` to 0 and is
+  reversed. A walk in the other direction scores 0 to `n` and is kept. Both give
+  the same cycle, each rim edge run opposite to its existing face, and they can
+  differ only in the loop head.
+- **Side with two or more faces.** The side's vote depends on which face holds
+  the radial entry. On an edge whose radial cycle has only gained loops, that is
+  the face attached last
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2).
+
+**Parallel edges.** The side lookup returns the loop edge whenever the mesh has
+one edge per vertex pair. Where a second edge joins `w[i−1]` and `w[i]`, the
+lookup steps through both vertices' disk cycles together from their anchors,
+testing `w[i−1]`'s edge before `w[i]`'s at each step, and takes the first edge
+that joins the pair. If that is the edge outside the buffer, the vote reads its
+radial entry and the cap is built on it.
+
+### 5.3 Worked examples
+
+In these examples `(a,b)` names an edge with `a` as its first endpoint, and
+`{a,b}` names the edge between `a` and `b` whichever way it is stored. Faces are
+built from their vertices in the order listed, which creates their missing edges
+in the order [`../BMESH_API.md`](../BMESH_API.md) §3 gives. Wire edges are
+created after the faces.
+
+**Free quad.** `Fixture::convex_edge_loop(4, 1.0)` has vertices 0 to 3
+counter-clockwise seen from `+z` and no faces. Its wire edges are created in the
+order `(0,1) (1,2) (2,3) (3,0)`. Vertex 0's disk order is therefore `(0,1)`,
+`(3,0)`, and each vertex `k > 0` has `(k−1,k)` before its other edge. No side
+votes, so every cap below keeps walk order.
+
+| Input | Start | Leaves by | `w` | Cap | Seen from `+z` |
+|---|---|---|---|---|---|
+| Buffer `(0,1) (1,2) (2,3) (3,0)` | 0 | `(0,1)` | 0, 1, 2, 3 | 3, 0, 1, 2 | counter-clockwise |
+| Buffer `(1,2) (2,3) (3,0) (0,1)` | 1 | `(0,1)` | 1, 0, 3, 2 | 2, 1, 0, 3 | clockwise |
+| First buffer, edge `(0,1)` created as `(1,0)` | 1 | `(1,0)` | 1, 0, 3, 2 | 2, 1, 0, 3 | clockwise |
+| First buffer, edge `(3,0)` created before the other three | 0 | `(3,0)` | 0, 3, 2, 1 | 1, 0, 3, 2 | clockwise |
+| Buffer `(0,1) (3,0) (2,3) (1,2)` | 0 | `(0,1)` | 0, 1, 2, 3 | 3, 0, 1, 2 | counter-clockwise |
+
+Rows 2 to 4 each change one input of §5.1 and reverse the cap. Row 5 permutes
+the buffer behind its first edge and changes nothing.
+
+**Rim of a hole.** `Fixture::grid_3x3_center_hole()` is a 3×3 grid of quads
+without its centre quad. Its 16 vertices are numbered `4y + x`, for `x` and `y`
+from 0 to 3. The quads are built row by row, each listed counter-clockwise from
+its lower-left vertex. The rim runs over vertices 5, 6, 10, 9, and the ring
+quads run its edges `6 → 5`, `5 → 9`, `9 → 10` and `10 → 6`. Rim edge `{5,6}`
+was created by the quad `1, 2, 6, 5` and is stored `(6,5)`; `{5,9}` was created
+by the quad `4, 5, 9, 8` and is stored `(5,9)`. The disk scans of vertex 6 and
+of vertex 5 both reach `{5,6}` before the vertex's other rim edge.
+
+| Buffer | Start | `w` | `with` | `against` | Cap |
+|---|---|---|---|---|---|
+| `{5,6} {6,10} {10,9} {9,5}` | 6 | 6, 5, 9, 10 | 4 | 0 | 6, 10, 9, 5 |
+| `{9,5} {10,9} {6,10} {5,6}` | 5 | 5, 6, 10, 9 | 0 | 4 | 9, 5, 6, 10 |
+
+The first walk runs with the ring quads and is reversed. The second runs against
+them and is kept. Both caps run `5 → 6 → 10 → 9`, counter-clockwise like the
+ring.
+
+**Tied vote.** A quad `0, 1, 2, 3` is built first, then a triangle `1, 4, 6`.
+Wire edges `(2,5)` and `(5,4)` close the edge loop over 1, 2, 5, 4. With `{1,2}`
+first in the buffer the walk starts at 1, the first endpoint the quad gave that
+edge. It leaves by `{1,2}`, which vertex 1's disk scan reaches before `{1,4}`,
+so `w = 1, 2, 5, 4`. Side 1 runs `1 → 2`. Its radial-entry loop is the quad's,
+at vertex 1, the side's `w[i−1]`: `with`. Side 0, the closing side, runs
+`4 → 1`. Its radial-entry loop is the triangle's, also at vertex 1, here the
+side's `w[i]`: `against`. One vote each is a tie, so the cap keeps walk order:
+`4, 1, 2, 5`.
+
+**Side with two faces.** Triangle `0, 1, 2` is built first, then triangle
+`1, 0, 3` on the same edge `{0,1}`. The second triangle's loop on that edge is
+the edge's radial-entry loop and runs it `1 → 0`. Wire edges `(4,1)` and
+`(0,4)`, created in that order, close the edge loop over 0, 1, 4. With `(4,1)`
+first in the buffer, `w = 4, 1, 0`. Side 2, `1 → 0`, is the only side with a
+face. Its radial-entry loop is at vertex 1, the side's `w[i−1]`, so the tally is
+`with` 1, `against` 0 and the cap is reversed: `4, 0, 1`. A count that passed
+over the shared edge (0 to 0), read the first triangle's loop on it instead
+(0 to 1) or counted both faces (1 to 1) would keep walk order and build
+`0, 4, 1`.
 
 ---
 
 ## 6. The `already-faced` skip
 
-Before constructing a loop's face the operator checks whether a face spanning
-*exactly* that vertex set already exists. If one does, the loop is left
-untouched — no duplicate face is made, and nothing is added to `faces.out` for
-it. This makes edgeloop-fill **idempotent**: running it twice on the same loop
-caps it the first time and is a no-op the second.
+After a loop's walk and before its vote, the operator looks for a face whose
+vertex cycle is the walk's, read in either direction. If one exists, the loop is
+left untouched: no vote is taken, no duplicate face is made, and nothing is
+added to `faces.out` for it. The answer does not depend on where the walk
+started or which way it ran. A face on the same vertices in another cyclic order
+does not count.
 
-This also means that, in a mixed selection where some loops are already capped
-and others are not, the operator fills only the open ones and silently skips the
-capped ones, in a single call.
+This makes edgeloop-fill **idempotent**: running it twice on the same loop caps
+it the first time and is a no-op the second. In a mixed selection where some
+loops are already capped and others are not, the operator fills the open ones
+and skips the capped ones in a single call.
 
 ---
 
@@ -293,14 +449,19 @@ capped ones, in a single call.
   meet has valence ≠ 2 and trips the §4 valence check → nothing is created.
   Edgeloop-fill never resolves branches (that is `edgenet_prepare`/`edgenet_fill`
   territory).
-- **Multiple disjoint closed loops.** Each loop is walked and capped
-  independently in one call (§5); the output is one n-gon per loop. This is why
-  the input is an edge *set*, not a single ordered loop.
+- **Multiple disjoint closed loops.** Each loop gets its own walk and its own
+  vote in one call (§5); the output is one n-gon per loop. The buffer may
+  interleave the loops' edges in any order.
 - **Already-faced loop.** The §6 skip leaves it untouched — no duplicate face,
   empty `faces.out` contribution. The operator is idempotent.
-- **Rim of an existing hole.** Some loop edge already borders a face, so the §5
-  winding vote fires and the new n-gon is wound coherently with the surrounding
-  surface, patching the hole with consistent normals.
+- **Free wire loop.** No side votes, so the cap keeps the walk order of §5.1
+  (§5.2).
+- **Rim of an existing hole.** Every rim edge has a face, so every side votes
+  (§5.2). On a consistently wound surface the votes agree and the n-gon is wound
+  consistently with the surface. Where the rim's faces disagree, the tally of
+  §5.2 decides.
+- **Loop edge with two or more faces.** It casts one vote, from its radial-entry
+  loop (§5.2). The n-gon becomes one more face on that edge.
 - **Non-planar closed loop.** Edgeloop-fill has no projection plane and does not
   require planarity: it caps any closed cycle with one n-gon regardless of how
   non-planar the vertices are. The resulting face is non-planar in 3D but
@@ -318,38 +479,47 @@ capped ones, in a single call.
 Unlike triangle-fill, edgeloop-fill is **directly isomorphism-comparable**: each
 loop yields exactly one n-gon over a fixed vertex/edge set, so there is no
 non-unique interior triangulation to defeat the comparison (§1.1). The contract
-is fully captured by ordinary canonical-form equivalence
-([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)), subject to the winding
-caveat of §5.
+is ordinary equivalence by isomorphism
+([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) together with each cap's
+winding and loop head, which that document's carve-out obliges to match.
 
 - The **vertex and edge sets are exactly comparable.** The operator creates
   neither, so the output verts/edges are precisely the input loop's — no drift.
 - The **face set is exactly comparable** by incidence: one n-gon per loop, its
   corners exactly the loop's vertices.
-- **Winding is comparable only for rim-of-a-hole loops.** A free wire loop's
-  n-gon winding is implementation-dependent (§5), so a free-loop A/B must use an
-  **orientation-tolerant** canonical form (the default topological-equivalence
-  gate, which treats a face and its reverse as equal). A rim-of-a-hole loop's
-  winding *is* determinate (coherent with the bordering surface), so that case
-  can — and should — be pinned **winding-sensitively** to confirm the coherence
-  vote landed the same way as BMesh.
+- **Winding is exactly comparable for every loop.** §5 gives each cap's
+  direction, for a free loop as for a rim. A test compares every face as a
+  vertex cycle taken up to rotation, never up to reflection.
+- **Both sides need the same inputs to §5.** An A/B test builds both meshes by
+  the same construction sequence, with the same faces and edges in the same
+  order and the same vertex order within each, and passes the loop edges in the
+  same order, because §5.1 and §5.2 read stored orders that construction sets.
+- **The loop head needs its own check.** A comparison that takes a face up to
+  rotation cannot tell which corner §5.2 makes the cap's first. A test that pins
+  the loop head reads the cap's vertex list.
 
-Strong cases to cover (built on fixtures from
-`bmesh-compat-tests/src/fixtures.rs`, adding new ones as needed):
+Cases to cover (on fixtures from `bmesh-compat-tests/src/fixtures.rs`, or on
+one-off shapes built in the test file):
 
-- **Convex free loop → single n-gon** (the canonical strict case): cap a convex
-  ring of `n` wire edges; assert one `n`-corner face, the `n` verts/edges
-  preserved, orientation-tolerant isomorphism. Pin at several `n`
-  (quad/pentagon/hexagon/…) to guard arity off-by-ones.
-- **Concave free loop → single concave n-gon**: same as above on a reflex-corner
-  ring; confirms there is no convexity assumption (the n-gon is built directly
-  from the cycle, concavities and all).
+- **Convex free loop → single n-gon**: cap a convex ring of `n` wire edges;
+  assert one `n`-corner face over the `n` existing verts and edges, wound as
+  §5.1 gives. Pin several `n` to guard arity off-by-ones.
+- **Concave free loop → single concave n-gon**: the same on a ring with a reflex
+  corner. The n-gon is built from the cycle with no convexity assumption.
+- **Free loop, presented differently**: one free loop capped once as a baseline
+  and once more for each of the three inputs of §5.1 changed alone. Each change
+  can turn the walk round; on §5.3's quad each one reverses the cap.
 - **Multiple disjoint loops in one call**: two separated rings; assert two
-  n-gons, one per loop, in a single invocation (the edge-set, not single-loop,
-  contract).
-- **Rim-of-a-hole loop (winding-sensitive)**: cap the open rim of an existing
-  surface and assert the new face's winding agrees with the bordering faces
-  (§5) — the coherence vote, pinned orientation-sensitively.
+  n-gons, one per loop. With a rim whose walk is reversed listed first and a
+  free loop second, the free loop's cap shows that each loop has its own tally:
+  a tally shared across the call would reverse it too.
+- **Rim of a hole, walk reversed and walk kept**: the same rim capped from two
+  buffers that start its walk in opposite directions, one scoring `with > against`
+  and one `with < against` (§5.3).
+- **Tied vote**: a loop with as many `with` votes as `against` votes, each from
+  a side with one face. The cap keeps walk order (§5.3).
+- **Side with two faces**: a loop through an edge two faces share, where the
+  radial-entry loop's single vote decides the cap (§5.3).
 - **`mat_nr` / `use_smooth`**: assert the created face carries the requested
   material index and smooth flag.
 - **Already-faced loop (idempotence)**: cap a loop that already has its face and
@@ -357,24 +527,57 @@ Strong cases to cover (built on fixtures from
 - **Open / branched / under-edged input (rejection)**: an open chain, a
   branch-point net, or a sub-3-edge set; assert nothing is created (§3, §4).
 
-### Self-test scaffold status
+### Test status
 
-Runnable A/B self-test scaffolds live in
-`bmesh-compat-tests/tests/op_edgeloop_fill.rs`. Each drives BMesh's `edgeloop_fill`
-through the `bms_edgeloop_fill` FFI shim twice — once as the oracle, once as a
-stand-in for the future `LoopMesh::edgeloop_fill` path inside a marked `STUB`
-block — and asserts the two canonical forms match (orientation-tolerant, per the
-free-loop winding caveat, **except** the rim-of-a-hole scaffold, which is
-winding-sensitive). When the loopmesh side lands, only the stub block of each is
-replaced. Scaffolds landed, covering:
+The A/B arms live in `bmesh-compat-tests/tests/op_edgeloop_fill.rs`. Each drives
+BMesh's `edgeloop_fill` through the `bms_edgeloop_fill` or
+`bms_edgeloop_fill_out` FFI shim as the oracle and `LoopMesh::edgeloop_fill` as
+the candidate, each on its own build of the same fixture.
 
-- the convex free-loop case at several arities — `edgeloop_fill_convex_quad_caps_to_single_ngon`,
-  `edgeloop_fill_convex_pentagon_caps_to_single_ngon`, and the canonical
-  `edgeloop_fill_convex_hexagon_caps_to_single_ngon`;
-- a concave free loop — `edgeloop_fill_concave_l_hexagon_caps_to_single_ngon`;
-- two disjoint loops in one call — `edgeloop_fill_two_disjoint_loops_cap_to_two_ngons`;
-- rejection of an open (non-closed) chain — `edgeloop_fill_open_chain_creates_nothing`;
-- and the **rim-of-a-hole** loop — `edgeloop_fill_rim_of_hole_caps_with_coherent_winding`
-  — which caps the open rim of an existing surface (a 3x3 face grid with the
-  centre cell omitted) and compares **winding-sensitively** to pin the §5
-  coherence vote, the one determinate-winding case.
+Ten arms pin the rules of §5 on the examples of §5.3. Each makes three checks:
+BMesh's cap, listed from its loop head, is the vertex list §5.2 gives; the two
+meshes are equal with winding compared; and loopmesh's cap, listed from its loop
+head, equals BMesh's.
+
+- **The walk (§5.1).** The five rows of §5.3's free-quad table, in order:
+  `edgeloop_fill_free_quad_baseline_walk`,
+  `edgeloop_fill_free_quad_first_buffer_edge_turns_walk`,
+  `edgeloop_fill_free_quad_endpoint_order_turns_walk`,
+  `edgeloop_fill_free_quad_disk_order_turns_walk` and
+  `edgeloop_fill_free_quad_later_buffer_order_leaves_walk`.
+- **The vote's outcomes (§5.2).** The two rows of §5.3's rim table:
+  `edgeloop_fill_rim_of_hole_walk_with_faces_reverses_walk_order`, scored 4 to 0
+  and reversed, and
+  `edgeloop_fill_rim_of_hole_walk_against_faces_keeps_walk_order`, scored 0 to 4
+  and kept.
+- **The tie rule (§5.2).** `edgeloop_fill_tied_vote_keeps_walk_order`, on
+  §5.3's tied vote.
+- **One vote per side, from its radial-entry loop (§5.2, rules 2 and 3).**
+  `edgeloop_fill_side_with_two_faces_votes_from_radial_entry`, on §5.3's side
+  with two faces.
+- **One tally per loop (§5.2, rule 4).**
+  `edgeloop_fill_two_loops_tally_votes_per_loop` caps §5.3's rim and a free
+  quad beside it in one call, the rim's edges first in the buffer. The rim
+  scores 4 to 0 and is reversed. The free quad scores 0 to 0 by its own tally
+  and is kept.
+
+The other arms:
+
+- The whole-mesh arms compare the two canonical forms with winding. They cover
+  the convex free loop at `n = 4, 5, 6`, a concave free loop, two disjoint loops
+  in one call, the already-faced quad and pentagon, and the open-chain,
+  branch-point and single-edge rejections.
+- `edgeloop_fill_rim_of_hole_caps_with_coherent_winding` caps the rim of
+  `Fixture::grid_3x3_center_hole` from the first buffer of §5.3's rim table on
+  both sides. It compares winding and signed face normals and checks BMesh's
+  cap from its loop head.
+- `edgeloop_fill_rim_of_hole_winding_independent_of_edge_order` passes BMesh
+  that first buffer and the candidate the second, and compares winding and
+  signed face normals. The two rows' caps differ only in the loop head, which
+  this arm does not compare.
+- The `faces.out` arms compare the faces the slot names by the positions of
+  their corners. That checks which faces the slot holds, not their direction.
+- The `mat_nr` and `use_smooth` arms read the stamp back from the cap on each
+  side.
+
+For the pass/fail state of each arm, consult the operator's matrix file.
