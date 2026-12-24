@@ -986,9 +986,8 @@ duplicate face.
 > The source-face *handle* that survives the operator (the contract in
 > §9.5) is the same handle whose identity is swapped into the last new
 > triangle's slot, which is also why the duplicate-list bookkeeping in
-> "What is not parity-relevant" below tracks that swap. §9.5 documents
-> the survival contract in full; this section's contract is only about
-> *which vertex-triples* are reported.
+> "Which handle is listed" below tracks that swap. §9.5 documents
+> the survival contract in full.
 
 **The detection check.** For each newly-created triangle face the
 operator walks the radial cycle of the new tri's **first loop's
@@ -1018,28 +1017,23 @@ triangulate wrapper deletes them by default; the per-face entry point
 hands the list back unchanged so callers can implement their own
 policy.
 
-**What is not parity-relevant.** The specific *handle* recorded as
-the duplicate — whether the freshly-created `f_new` is appended or
-the source face `f` is substituted in its place — is an operator
-bookkeeping detail. BMesh swaps the source face's identity into the
-last new triangle's slot for unrelated reasons (so the source face's
-attributes survive as one of the new tris), and the duplicate-list
-recording follows that swap. The *set of duplicate vertex-triples*
-reported must match for parity; which specific face handle within
-that triple's identity is named the "duplicate" is
-implementation-defined.
+**Which handle is listed.** Each entry is the handle that names the
+duplicate triangle after the call: the source face's handle when the
+duplicate is the last triangle in construction order (§9.5), and the
+new face's own handle otherwise. The face that was already in the mesh
+is never listed.
 
 ### 9.5 Source-face-handle survival and positional loop-customdata mapping
 
-Two further behaviours of the destructive operator are observable by a
+Three further behaviours of the destructive operator are observable by a
 caller but **invisible to a topology-only canonical comparison** (see
 [`MESH_COMPARISON.md`](MESH_COMPARISON.md)): the survival of the source
-face's *handle*, and the precise source corner each new triangle corner
-inherits its loop-level customdata from. Both are parity contracts a
-caller can depend on even though an isomorphism check over the resulting
-mesh cannot distinguish a conforming from a non-conforming
-implementation. They build directly on the §9.4 edge-reuse surgery;
-read that first.
+face's *handle*, the flags and data each output element takes, and the
+precise source corner each new triangle corner inherits its loop-level
+customdata from. All are parity contracts a caller can depend on even
+though an isomorphism check over the resulting mesh cannot distinguish a
+conforming from a non-conforming implementation. They build directly on
+the §9.4 edge-reuse surgery; read that first.
 
 #### Source-face-handle survival
 
@@ -1050,12 +1044,11 @@ refer to **one of the `n − 2` output triangles** — not a dead handle,
 not a handle aliased onto an unrelated face. The contract:
 
 - The source face handle remains live across the whole call.
-- After the call it identifies exactly one of the output triangles
-  (which one is unspecified; only that it is one of them).
-- All of the source face's per-face attributes (material index,
-  per-face flags, face-domain customdata) are present on whichever
-  output triangle the handle now names — the source face's identity,
-  not merely a fresh face that happens to share its data.
+- After the call it names the last triangle in construction order: the
+  second triple of §6.4 for a quad, and the last triple of the final
+  list (after beautify, when it runs) for an n-gon.
+- The triangle it names takes the same flags and data as the others ("Flags
+  and data on the output" below).
 
 The mechanism that satisfies this is **reuse of the source face as the
 final output triangle** rather than killing it and minting `n − 2`
@@ -1065,7 +1058,8 @@ all-new faces. Concretely, an implementation has two equivalent routes:
   then for the last triple rewrite the source face's own loop cycle in
   place so it becomes that triangle — discarding its old (longer) loop
   cycle and installing the three corners of the final triple. The
-  handle never changes; only the loops it owns do.
+  handle never changes; only the loops it owns do. This route must also
+  clear the source face's selection flag, which the other route drops.
 - *Build-all-then-swap.* Build all `n − 2` triangles as fresh faces,
   then move the last fresh triangle's data into the source face's slot
   (swap the source face's identity onto that triangle's topology) and
@@ -1090,12 +1084,57 @@ triangle fresh produces a canonically-identical mesh but **breaks every
 caller that retained the source key**: the key dangles or aliases.
 Reproducing BMesh's behaviour means the source key must survive.
 
-This contract refines §9.4's "What is not parity-relevant" note. That
-note correctly says *which face handle is named in the duplicate list*
-is implementation-defined; it does **not** license killing the source
-handle. The duplicate-naming freedom is about the out-list bookkeeping;
-the survival of the source handle as a live output triangle is a fixed
-contract.
+The duplicate list follows from this contract (§9.4, "Which handle is
+listed").
+
+#### Flags and data on the output
+
+The per-face call builds every triangle with the source face as its example
+([`BMESH.md`](BMESH.md) §13). All `n − 2` triangles come out alike, the one the
+surviving handle names included, and the quad and n-gon paths follow the same
+rule:
+
+| Element | Header flags | Layers and other data |
+|---|---|---|
+| each triangle | the source face's smooth, hidden and tag flags; never selected | the source face's face layers, material index and stored normal, not recomputed |
+| each corner | the source corner's flags except UV selection | the source corner's layers (next subsection); the multires layer is resampled ([`BMESH.md`](BMESH.md) §10.2) |
+| a diagonal the call creates | smooth set, all others clear, even when the face is hidden | layer defaults |
+| a diagonal that reuses an existing edge (§9.4), and every boundary edge | unchanged | unchanged |
+
+Operator flags ([`BMESH.md`](BMESH.md) §7) are not copied. The surviving handle
+keeps its own, and the new faces start with none.
+
+A selected face therefore becomes `n − 2` unselected triangles. This differs
+from a face split, where the source handle stays selected
+([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.3). The per-face call
+updates none of the mesh's selection records: the selected-face count still
+includes the source face, the selection history still lists its handle, and if
+it was the active face it still is.
+
+The call has a tagging option. With it set, the call also sets one of the
+general-purpose tags ([`BMESH.md`](BMESH.md) §6), called the general tag below,
+on the `n − 3` triangles other than the surviving one, and on every edge that
+had no face when its first triangle was attached. Those edges are the created
+diagonals and any reused wire edge. The surviving triangle has the tag only if
+the source face did.
+
+The `triangulate` operator applies the per-face call to its input faces, and
+differs in three ways:
+
+- **Tags.** It first clears the general tag on every face and edge of the mesh
+  and sets it on the input faces, then runs each per-face call with the tagging
+  option. On return the tagged faces are the output triangles plus any input
+  face that was already a triangle, and the tagged edges are those the option
+  tags. The caller's earlier values of the general tag on faces and edges are
+  lost. The other tags are not cleared.
+- **Stored normals.** As the outermost operator it refreshes them on return
+  ([`BMESH.md`](BMESH.md) §11.3).
+- **Selection.** As the outermost operator it ends with the framework's
+  selection flush ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9,
+  "Edge rotate", *Callers*), which also recounts the selection. In vertex select
+  mode a visible face whose vertices are all selected therefore ends as selected
+  triangles with selected diagonals. In edge mode an unselected diagonal leaves
+  its triangles unselected, and in face mode the triangles stay unselected.
 
 #### Positional loop-customdata source mapping
 

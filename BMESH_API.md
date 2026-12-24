@@ -312,7 +312,8 @@ fn bmesh_kernel_join_edge_kill_vert(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
 /// the new face and a loop of the new edge on the new face, or None when the
 /// preconditions fail (notably: the two corners are already adjacent on `f`'s
 /// loop cycle, so there is no diagonal to draw) — mesh untouched in that case.
-/// See RADIAL_EDGE_STRUCTURE.md §8.3.
+/// `BM_face_split_n` runs this surgery on adjacent corners when it has points
+/// to insert (§5). See RADIAL_EDGE_STRUCTURE.md §8.3.
 fn bmesh_kernel_split_face_make_edge(mesh: &mut Mesh, f: Face, l_a: Loop,
                                      l_b: Loop, no_double: bool)
     -> Option<(Face /* new face */, Loop /* new-edge loop */)>;
@@ -419,8 +420,13 @@ fn BM_face_split(mesh: &mut Mesh, f: Face, l_a: Loop, l_b: Loop,
     -> Option<(Face /* new face */, Loop /* new-edge loop */)>;
 
 /// Like BM_face_split but the new edge is itself subdivided by inserting
-/// vertices at the given coordinates. Same failure channel: None (mesh
-/// untouched) when `l_a` and `l_b` are adjacent corners of `f`.
+/// vertices at the given coordinates. Adjacent corners are refused (None, mesh
+/// untouched) only when `positions` is empty. With `n >= 1` points the split
+/// goes ahead: one result is bounded by the perimeter edge joining the two
+/// corners and the new path, and has `n + 2` corners. The other has all of
+/// `f`'s corners plus the `n` points, with the path in place of that edge. If
+/// `l_b` follows `l_a`, `f` becomes the `n + 2`-corner face; if `l_a` follows
+/// `l_b`, the new face does.
 fn BM_face_split_n(mesh: &mut Mesh, f: Face, l_a: Loop, l_b: Loop,
                    positions: &[Vec3], template: Option<Edge>)
     -> Option<(Face /* new face */, Loop /* new-edge loop */)>;

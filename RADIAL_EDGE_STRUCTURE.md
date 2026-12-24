@@ -2015,12 +2015,53 @@ face's **winding orientation** (the two new loops traverse `new_edge` in
 opposite directions), so face normals stay consistent — which is observable and
 therefore part of the contract.
 
-**Stored normal and per-face data.** `new_face` copies `face`'s per-face data
-and its stored normal; `face` keeps both. Neither half's normal is recomputed,
-so after splitting a face that does not lie in one plane both halves store the
-pre-split normal, which is neither half's geometric normal. An operator that
-splits faces and carries the framework's normals-refresh flag replaces these
-on return ([`BMESH.md`](BMESH.md) §11.3).
+**Data on the results.** `new_face` is created with `face` as its example
+([`BMESH.md`](BMESH.md) §13). The caller may pass an example edge for
+`new_edge`; without one it gets the defaults.
+
+| Element | Header flags | Layers and other data |
+|---|---|---|
+| `face` | unchanged, selection included | unchanged |
+| `new_face` | `face`'s smooth, hidden and tag flags; never selected | `face`'s face layers, material index and stored normal |
+| `new_edge`, no example | smooth set, all others clear | layer defaults |
+| `new_edge`, with an example | all of the example's except selection | the example's edge layers |
+| `l1`, `l2` | all clear | corner layers copied from `l_b` and `l_a` respectively, the original corners at the same vertices |
+
+Splitting a selected face therefore leaves `face` selected and `new_face`
+unselected. The split changes no selection count, does not touch the selection
+history, and leaves the active face where it was. Splitting a hidden face gives
+two hidden faces on either side of an edge that is not hidden, unless the
+example edge was. Operator flags ([`BMESH.md`](BMESH.md) §7) are not copied to
+any new element.
+
+Neither half's normal is recomputed, so after splitting a face that does not
+lie in one plane both halves store the pre-split normal, which is neither
+half's geometric normal. An operator that splits faces and carries the
+framework's normals-refresh flag replaces these on return
+([`BMESH.md`](BMESH.md) §11.3).
+
+**Wrappers.** BMesh's operators split faces through two wrappers around this
+operator ([`BMESH_API.md`](BMESH_API.md) §5). Both follow the table.
+
+- The *mid-level split* passes the example edge and the reuse flag (§8.3.1)
+  through. It adds only the resample of the multires displacement layer onto
+  both halves ([`BMESH.md`](BMESH.md) §10.2).
+- The *n-point split* takes an example edge but has no reuse flag. It splits
+  `new_edge` (§8.1) once per point, in order from `v_a` to `v_b`, so every
+  segment of the path has `new_edge`'s flags and layers. Each inserted vertex
+  copies `v_b`'s layers, stored normal and flags except selection. Its layers,
+  and those of its corner on each half, are then blended from the pre-split
+  face at the vertex's position ([`BMESH.md`](BMESH.md) §10.1). A layer type
+  that does not blend keeps its copy: `v_b`'s value on the vertex, `l_a`'s on
+  the corner in `new_face` and `l_b`'s on the corner in `face`. The exception is
+  the shape-key origin-index layer, which is reset on the inserted vertex
+  ([`BMESH.md`](BMESH.md) §10.3). The inserted corners' header flags are all
+  clear.
+
+  With at least one point it also accepts adjacent corners, which the
+  precondition above excludes. It runs the same surgery without that check, and
+  the half bounded by the shared perimeter edge has two corners until the first
+  point is inserted.
 
 **First loops.** Whichever half holds `face`'s pre-split first loop keeps it as
 its first loop. The other half's first loop depends on where that loop sat:
@@ -2098,7 +2139,9 @@ between `v_a` and `v_b` already exists. If one does, that edge is **adopted**
 as the splitting edge (the two new loops are spliced onto its radial cycle)
 instead of a fresh edge being created; if none exists, the behaviour is
 identical to the default. The reuse path is what keeps the operation from
-manufacturing parallel duplicate edges.
+manufacturing parallel duplicate edges. An adopted edge keeps its own flags and
+layers, and the example edge is ignored. The faces and corners take their data
+as in §8.3.
 
 Reuse has a second-order consequence the caller must be ready for. Adopting a
 pre-existing edge can produce a **duplicate face** — a sub-face whose corner
@@ -2107,9 +2150,13 @@ triangulate operator can reach by its own edge-reuse route; see
 [`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) §9.4). SFME
 itself does **not** detect or remove such duplicates — that is left to the
 caller, which inspects the resulting sub-faces after the split and kills any
-that duplicate an existing face. The default (non-reuse) path can never create
-a duplicate face, so a caller that never sets the flag never needs the
-cleanup.
+that duplicate an existing face.
+
+The default (non-reuse) path can create a duplicate face too. Split the quad
+`[0, 1, 2, 3]` from 0 to 2 beside an existing triangle `[0, 1, 2]`: the half
+`[0, 1, 2]` has the same corner set as that triangle. The split also adds a
+second edge `{0, 2}` parallel to the triangle's, so the two faces do not share
+that side.
 
 This variant is still a single SFME call — no second Euler operator is
 involved. The reuse flag changes only *which* edge the split is built around
@@ -3406,14 +3453,14 @@ vertices, creases on edges, material indices on faces, and *per-corner* data
 that element's attributes must be derived from the elements it came from. The
 operators therefore expose interpolation points:
 
-- **SEMV** — the new vertex interpolates from the two endpoints of the split
-  edge (typically linearly by the split parameter); the new edge copies the
-  split edge's attributes; each new loop interpolates from the two loops it was
-  inserted between in the face cycle.
-- **SFME** — the new face copies the source face's attributes; the new edge
-  takes the defaults unless the caller passes an example edge or the split
-  reuses an existing edge (§8.3.1), which keeps its own data; each new loop
-  copies from the corresponding corner of the original face.
+- **SEMV** — nothing is blended. The new vertex copies `tail`'s layers, stored
+  normal and flags except selection. The new edge copies the split edge's layers
+  and flags except selection. Each new loop copies the layers of the loop it is
+  inserted after, and its flags are clear. The mid-level edge split
+  ([`BMESH_API.md`](BMESH_API.md) §5) blends the vertex and loops afterwards, and
+  gives the new edge the split edge's selection flag as well.
+- **SFME** — nothing is blended. §8.3's table lists what the new face, edge and
+  loops copy, and §8.3.1 covers an adopted edge.
 - **JVKE / edge collapse** — the surviving vertex keeps its own attributes;
   JVKE blends nothing (§8.5). A caller that wants the survivor blended from the
   two endpoints writes those values itself.

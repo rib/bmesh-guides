@@ -50,7 +50,7 @@ can treat a vertex, edge, loop, or face uniformly. There are four properties:
 - **An index** — a dense integer position for addressing the element from side
   arrays and lookup tables (§5), meaningful only while indices are "clean".
 - **Flags** — persistent per-element state such as selection, hidden, smooth,
-  and three borrowable general-purpose tags (§6).
+  and two borrowable general-purpose tags (§6).
 - **Attributes** — a handle to the element's custom data (§9).
 
 Given any element, generic code can read its kind, index, flags, and attributes.
@@ -206,10 +206,10 @@ durable per-element state. Persistent flags:
   operators that delimit on seams or carry them onto new edges read it;
 - **smooth** — shading hint (on faces/edges); see the note below — this one is
   arguably redundant in a modern design;
-- **three general-purpose tags** — a small *fixed* set of exactly three generic
+- **two general-purpose tags** — a small *fixed* set of exactly two generic
   marker bits that algorithms may borrow for the duration of a pass (for
   example to mark visited or boundary elements without allocating a side set).
-  Three is enough for an algorithm to track a couple of independent properties
+  Two is enough for an algorithm to track a couple of independent properties
   at once; they carry no inherent meaning and each caller must clear them before
   relying on them;
 - an internal tag reserved for the implementation's own bookkeeping.
@@ -1900,7 +1900,7 @@ should provide:
 - **Dirty bit** — a flag marking cached/derived data (indices, tables, normals,
   tessellation) as stale and due for rebuild on next use.
 - **Persistent flag** — a durable per-element state bit (selected, hidden,
-  smooth, and three general-purpose tags), as opposed to a transient tool flag.
+  smooth, and two general-purpose tags), as opposed to a transient tool flag.
 - **Tool flag (operator flag)** — a transient, layered per-element scratch bit
   used by operators and discarded afterwards.
 - **Slot** — a typed input or output parameter of an operator (element buffer,

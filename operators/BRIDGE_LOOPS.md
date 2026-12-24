@@ -889,10 +889,10 @@ The first example above reports three faces and the edges `0–3`, `1–3`, `2�
 and `2–4`. Both slots are filled at the end of the call, once for all pairs, in
 storage order.
 
-- **Triangulate.** Both triangles copy the band face's customdata, material
-  index and flags (smooth included, selection excluded). Each corner copies the
-  band face's corner at the same vertex. A diagonal that did not exist before
-  gets default edge data.
+- **Triangulate.** The triangles, their corners and the diagonal take their
+  flags and data from the split quad as
+  [`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §9.5,
+  "Flags and data on the output", describes.
 - **Rotation.** The new edge, the two triangles and their corners take their
   data as [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
   rotate", describes. When neighbouring steps copied different faces (§6.2), a
