@@ -26,9 +26,8 @@ a strip or fan of edges and spin them all in one direction. Because the
 operator rotates a *region* of edges that may share faces, the order in
 which it spins them matters for the final topology — spinning edge A first
 can change which diagonal edge B would land on, or even make B ineligible.
-The operator's ordering rules (§4) are what make its result deterministic
-and "even" rather than dependent on the arbitrary order the edges happen to
-arrive in the input slot.
+The operator's ordering rules (§4) make the result "even" and limit how far it
+depends on the order of the input slot (§4.1, §5).
 
 ---
 
@@ -41,7 +40,7 @@ arrive in the input slot.
 
 The operator emits one output buffer:
 
-- `edges.out` — the set of edges that resulted from a **successful**
+- `edges.out` — the edges that resulted from a **successful**
   rotation. Each successful rotation kills the input edge and creates a new
   edge across the other diagonal
   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9), so the
@@ -92,10 +91,11 @@ diagonal of the union quad.
 For a **set** of edges, the operator applies this surgery once per eligible
 edge. The interesting structure is *between* the rotations:
 
-- **Disjoint case** (no two input edges share a face). Every rotation is
-  independent — rotating one edge cannot change the faces flanking another,
-  so eligibility is fixed up front and the order is irrelevant to the
-  result. The operator takes a single straight pass (§4.1).
+- **Disjoint case** (no two input edges share a face). Rotating one edge cannot
+  change the faces beside another, so the diagonal each edge would move to is
+  fixed up front. Whether it may move there can still depend on which edges
+  rotated before it. The operator takes a single straight pass in input order
+  (§4.1).
 
 - **Shared-face case** (two or more input edges flank the same face).
   Rotating one edge re-shapes a face that another input edge also borders,
@@ -373,8 +373,8 @@ does not by itself force the shared-face strategy.
 
 ### 4.1 The simple sweep (disjoint selection)
 
-When no two input edges share a face, the rotations are mutually
-independent, so the operator takes a single straight pass in input-slot
+When no two input edges share a face, no rotation changes the faces beside
+another input edge. The operator takes a single straight pass in input-slot
 order:
 
 ```rust
@@ -391,10 +391,15 @@ fn rotate_edges_simple(mesh: &mut Mesh, edges: &[EdgeRef], use_ccw: bool, guards
 }
 ```
 
-The order is irrelevant to the *result* here — because the rotations don't
-interact, any permutation of the input yields the same final mesh. The
-order only affects the (set-valued, order-insensitive) `edges.out`
-enumeration, which is not observable for parity (§6).
+The input order decides which storage slots the new edges and faces take, and
+with them the order of `edges.out` (§6). It can also decide which edges rotate.
+Each edge is tried once, against the edges present at that moment. An edge whose
+target diagonal is another input edge rotates only if that edge has rotated
+first, and of two edges with the same target diagonal at most one rotates.
+Example: the faces `[0, 1, 2]`, `[1, 0, 3]`, `[2, 3, 4]`, `[3, 2, 5]` with
+vertices 0 to 5 at `(−1, 0, 0)`, `(1, 0, 0)`, `(0, 1, 0)`, `(0, −1, 0)`,
+`(0, 0, 1)`, `(0, 0, −1)`. Passed as `{0, 1}`, `{2, 3}`, only `{2, 3}` rotates.
+Passed as `{2, 3}`, `{0, 1}`, both do.
 
 Note the eligibility test runs **twice** per edge in the straightforward
 implementation: once as the `is_rotatable` pre-check, once inside
@@ -418,14 +423,10 @@ The sweep has these ingredients:
   sentinel so it is never revisited (the rotation freed the old edge; the
   new edge is a different element).
 
-- **A cost function** that orders edges independently of input order.
-  The cost is derived purely from geometry — the operator uses **negative
-  squared edge length**, so that *longer* edges are processed first (the
-  min-heap pops the most-negative cost). Any order-independent key would do;
-  squared length is just cheap and stable. The point is that the sweep order
-  is a function of the *mesh*, not of the arbitrary input ordering — that is
-  what makes the result deterministic across callers that select the same
-  edges in different orders.
+- **A cost function**, the **negative squared edge length**, so that *longer*
+  edges are processed first (the min-heap pops the most-negative cost). The
+  sweep order is therefore a function of the *mesh*, except between edges of
+  equal length, where the order they enter the heap in counts (§5).
 
 - **A two-phase pass structure: boundaries first, then all.** The sweep
   runs in passes. The first pass considers only **region-boundary edges**
@@ -437,17 +438,20 @@ The sweep has these ingredients:
   pass rotates nothing (everything in it was ineligible), the operator
   advances to the next pass; when both passes are exhausted, the sweep ends.
 
-- **Re-evaluation on neighbour rotation.** This is the crux. When an edge
-  `e` rotates successfully, the operator looks at every edge bordering the
-  *new* edge's two faces (typically a handful). Any such neighbour that is
-  an input edge, is not already in the heap, and has not already rotated
-  (sentinel tag) is **re-tested**; if it now passes the eligibility check it
-  is inserted into the heap. This re-admits two kinds of edge with one test:
-  an edge that *failed* its earlier eligibility check (now enabled by the
-  neighbour's rotation — its second chance), and an edge that was eligible
-  but had been *drained from a previous pass's heap without rotating* (e.g.
-  popped, re-checked, and skipped) and so is no longer tracked. An edge
-  already in the heap, or already rotated, is left alone.
+- **Re-evaluation on neighbour rotation.** This is the crux. When an edge `e`
+  rotates successfully, the operator looks at every edge bordering the *new*
+  edge's two faces (typically a handful). Any such neighbour that is an input
+  edge, is not already in the heap, and has not already rotated (sentinel tag)
+  is **re-tested**; if it now passes the eligibility check it is inserted into
+  the heap. This re-admits two kinds of edge with one test: an edge that
+  *failed* its earlier eligibility check (now enabled by the neighbour's
+  rotation — its second chance), and an edge that was eligible but had been
+  *drained from a previous pass's heap without rotating* (e.g. popped,
+  re-checked, and skipped) and so is no longer tracked. An edge already in the
+  heap, or already rotated, is left alone. The neighbours are visited in a fixed
+  order: the new edge's faces in radial order from its entry, and in each face
+  the edges of the loops after the one on the new edge, going forward.
+  Neighbours that pass enter the heap in that order.
 
 A sketch of the heap sweep:
 
@@ -514,17 +518,17 @@ fn rotate_edges_shared(mesh: &mut Mesh, edges: &[EdgeRef], use_ccw: bool, guards
 
 **The boundary-pass cost remap, and the exact pop order it produces.**
 The boundary pass must produce a *specific*, reproducible pop order, because
-§5's claim — that the result is a function of the edge set, not of input
-order — rests on it, and the shared-face A/B rows can only match BMesh if
-both sides pop in the same sequence. The remap is the mechanism; the pop
-order is the contract. State the contract directly, as two invariants a
-parity implementation must satisfy:
+which diagonals the interacting edges land on depends on it, and the shared-face
+A/B rows can only match BMesh if both sides pop in the same sequence. The remap
+is the mechanism; the pop order is the contract. State the contract directly, as
+two invariants a parity implementation must satisfy:
 
 1. **Boundary seeds pop longest-first.** Among the boundary-pass seeds
    (the region-boundary edges of §4.3), the seed with the greatest squared
-   length pops first; ties break by any stable order-independent key (the
-   raw cost already supplies one — squared length is the same on both
-   sides). This anchors each run at the longest available boundary edge.
+   length pops first. Seeds of equal length enter the heap in input order, and
+   the heap of [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5.5.3 decides which of
+   them pops first. This anchors each run at the longest available boundary
+   edge.
 
 2. **A seeded run drains completely before the next seed pops.** Once a
    boundary seed pops and rotates, every edge admitted by the
@@ -624,11 +628,15 @@ was borderline before.
   inserted into the heap. The sweep pops `m` and rotates it. **Result: both
   rotated, regardless of input order.**
 
-The re-evaluation step is what recovers the edges that a single forward
-pass would have permanently skipped. The cost ordering is what makes the
-choice of *which* edge anchors the run deterministic. Together they give the
-operator its defining property: **the result is a function of the selected
-edge set and the direction flag, not of the order the edges were listed.**
+The re-evaluation step is what recovers the edges that a single forward pass
+would have permanently skipped. The cost ordering decides *which* edge anchors
+the run. When the input edges of a heap sweep all differ in length, the result
+therefore depends on the selected edge set and the direction flag, not on the
+order the edges were listed. Between edges of equal length, the order they enter
+the heap in decides which pops first ([`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md)
+§5.5.3). Edges seeded at the start of a pass enter in input order, so there the
+input order counts. Edges admitted by re-evaluation enter in the order of the
+walk in §4.2, whatever the input order.
 
 A parity implementation that skips the re-evaluation will under-rotate
 (leaving edges that should have spun); one that uses input order instead of
@@ -646,14 +654,12 @@ deletes the input edge
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
 rotate"), so the reported edges are never the input edges.
 
-For A/B comparison `edges.out` is a **set**, not an ordered list: two
-implementations may flag the same edges in different orders (the simple
-sweep flags in input order; the heap sweep flags in heap-pop order). The
-canonical topology comparison ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md))
-does not consult `edges.out` at all — it compares the resulting mesh — so the
-buffer's ordering is not an observable difference for parity. The buffer
-matters only to callers that consume the slot directly (e.g. the editor's
-selection-flush, which re-selects the rotated edges).
+The edges are listed in storage order ([`../BMESH.md`](../BMESH.md) §3),
+whichever sweep ran, not in the order they rotated. The slots they take are
+given in [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
+rotate", *Storage slots*. Example: on a mesh with no free edge slot, the
+disjoint edges `e0`, `e1`, `e2`, created and passed in that order, all rotate.
+`edges.out` lists the new edge of `e1`, then that of `e2`, then that of `e0`.
 
 ---
 
@@ -678,13 +684,14 @@ selection-flush, which re-selects the rotated edges).
   rotate", worked example). When the two faces have more than three sides, the
   values also land different diagonals.
 
-- **Multiple disjoint eligible edges.** Each rotates independently (§4.1).
-  Order-independent result; element counts unchanged; each edge on its other
-  diagonal.
+- **Multiple disjoint eligible edges.** Each is tried once, in input order
+  (§4.1). The order affects which of them rotate only when one's target diagonal
+  is another input edge or two have the same target. Element counts are
+  unchanged.
 
 - **Multiple eligible edges sharing a face.** The heap sweep (§4.2) with
-  re-evaluation. The result is order-independent (§5). This is the operator's
-  defining case.
+  re-evaluation. The input order matters only between edges of equal length
+  (§5). This is the operator's defining case.
 
 - **Mixed eligible / ineligible selection.** The eligible subset rotates;
   the ineligible edges are skipped (§3.1). `edges.out` carries only the
@@ -792,10 +799,6 @@ Two rotate-edges implementations are considered compatible if, for every
 `(edges, use_ccw)` tuple and every input mesh, the post-operator meshes are
 **isomorphic per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
-- **`edges.out` enumeration order.** Reported as a set (§6); the canonical
-  comparison ignores the buffer and compares the resulting mesh topology, so
-  its ordering is not observable for parity.
-
 - **Per-face customdata identity after each rotation.** The join-and-split pair
   assigns per-face / per-loop customdata to the re-split faces from the
   joined face; two implementations must follow the same single-edge-rotate
@@ -805,19 +808,22 @@ Two rotate-edges implementations are considered compatible if, for every
   source faces *and* matching the rotation order between implementations on
   the shared-face path.
 
-- **Rotation order on the shared-face path.** The heap sweep's order (§4.2)
-  is a function of geometry-derived cost, not input order, and it is pinned
-  concretely: both implementations must reproduce the two boundary-pass
-  invariants of §4.2 — **(1)** boundary seeds pop longest-first by squared
-  length, and **(2)** a seeded run drains completely (all re-evaluation-
-  enabled inward edges) before the next boundary seed pops. The cost key is
-  negative squared length (an order-independent geometric key); the exact
-  remap *band* the boundary pass uses to enforce invariant 2 is **not**
-  parity-observable (any band on the far side of the raw-cost range yields
-  the same pop order), but the two invariants themselves **are** — they
-  determine which diagonals the interacting edges land on. The *resulting
-  topology* is what the canonical comparison checks; reproducing the two
-  invariants is the means to it.
+- **Rotation order on the shared-face path.** The heap sweep's order (§4.2) is a
+  function of geometry-derived cost, and of input order only between equal costs
+  (§5). It is pinned concretely: both implementations must reproduce the two
+  boundary-pass invariants of §4.2 — **(1)** boundary seeds pop longest-first by
+  squared length, and **(2)** a seeded run drains completely (all
+  re-evaluation-enabled inward edges) before the next boundary seed pops. The
+  cost key is negative squared length (an order-independent geometric key); the
+  exact remap *band* the boundary pass uses to enforce invariant 2 is **not**
+  parity-observable (any band on the far side of the raw-cost range yields the
+  same pop order), but the two invariants themselves **are** — they determine
+  which diagonals the interacting edges land on. The *resulting topology* is
+  what the canonical comparison checks; reproducing the two invariants is the
+  means to it.
+
+The canonical comparison does not read `edges.out`. Compare the buffer
+separately, as an ordered list (§6).
 
 Strong A/B cases to cover (building on
 `bmesh-compat-tests/src/fixtures.rs`):
@@ -842,14 +848,15 @@ Strong A/B cases to cover (building on
 
 - **Multiple disjoint eligible edges.** Two well-separated shared diagonals
   (e.g. two `two_tris_shared_diagonal` patches, or two non-adjacent
-  diagonals in a larger grid) rotated in one call; pins the §4.1 simple
-  sweep — counts unchanged, each edge on its other diagonal,
-  order-independent.
+  diagonals in a larger grid) rotated in one call; pins the §4.1 simple sweep:
+  counts unchanged, each edge on its other diagonal, the same topology in either
+  input order. The example of §4.1 pins the opposite case, where the input order
+  decides which edges rotate.
 
 - **Multiple eligible edges sharing a face → heap sweep.** A grid where two
   selected edges flank a common face; pins the §4.2 sweep and the §5
-  re-evaluation. The defining shared-face case — the result must be
-  order-independent.
+  re-evaluation. The defining shared-face case. With edges of different lengths
+  the result must not depend on the input order.
 
 - **Same edge eligible alone but skipped in a region.** Run the same edge as
   a single-edge selection (rotates) and as part of a multi-edge selection on

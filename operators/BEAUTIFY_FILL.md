@@ -72,7 +72,7 @@ The operator emits one output buffer:
 
 | Output | Type | Contents |
 |---|---|---|
-| `geom.out` | mixed element set (edges ∪ faces) | Every edge that was **actually rotated**, plus the two faces flanking each such edge (the faces whose corner-set changed). An edge that was eligible but never beneficial to rotate is **not** reported; a patch that was already optimal yields an **empty** `geom.out` (§8). |
+| `geom.out` | mixed element set (edges ∪ faces) | Every edge that was **actually rotated**, plus the two faces flanking each such edge (the faces whose corner-set changed). An edge that was eligible but never beneficial to rotate is **not** reported; a patch that was already optimal yields an **empty** `geom.out` (§8). §7 gives the order. |
 
 There is no vertex slot and no new geometry of any kind: beautify-fill is a
 pure re-triangulation in place.
@@ -568,9 +568,18 @@ Because beautify-fill is a pure re-triangulation:
   changes; the count of interior edges is unchanged (each rotation removes one
   diagonal and adds one).
 
-`geom.out` reports the *touched* subset: every edge that was actually rotated
-and the two faces flanking each. An edge rotated twice (descent revisited it)
-appears once; the faces flanking it appear once each.
+`geom.out` lists the rotated edges first, then the faces on them, each kind in
+storage order ([`../BMESH.md`](../BMESH.md) §3), not in the order of the `edges`
+input or of the rotations. It holds what is in the mesh when the descent ends:
+
+- **Edges.** For each input edge that rotated at least once, the diagonal its last
+  rotation created. An edge that rotated twice appears once.
+- **Faces.** The two triangles on each of those diagonals. A triangle between two
+  of them appears once.
+
+The slots the new diagonals and the faces take are given in
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge rotate",
+*Storage slots*.
 
 ---
 

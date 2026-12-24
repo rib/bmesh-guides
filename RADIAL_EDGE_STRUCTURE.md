@@ -3091,6 +3091,32 @@ loop passed as `region[0]`. If the two faces wind against each other across the
 edge, it first reverses the second face (§8.6), so the union always winds as
 `region[0]` does.
 
+**Storage slots.** The union is allocated before any input is freed, so it never
+takes an input's slot, and the slots the inputs leave are free when the join
+returns ([`BMESH.md`](BMESH.md) §3, *Storage order*). The last slot freed is the
+next one taken. The inputs are freed in this order:
+
+- *Deleting.* The edges in `interior_edges_to_kill` are killed first, then the
+  vertices in `region_enclosed_verts`. One walk collects both: the faces in
+  `region` order, each from its first loop, and at each loop the edge that loop
+  lies on. At an edge with a buried end, `verts[0]` is tested before `verts[1]`.
+  Each edge and vertex is collected once, where the walk first meets it. Killing
+  a vertex kills the edges of its disk from the anchor on. Killing an edge frees
+  the faces still on it, in radial order from the entry.
+- *Non-deleting.* The inputs are freed in `region` order.
+
+For two faces with one shared edge and no third face on it, the deleting form
+therefore frees the face of that edge's radial-entry loop first and the other
+face second, whichever of them is `region[0]`. Reversing the second face does
+not change this, because a reversal leaves the entry on the same face (§8.6).
+For two faces that share several edges, the first edge killed decides, and it
+need not be the edge the caller joined across.
+
+When the join drops the union and returns a coincident face instead
+([`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.2), it frees
+the union's slot before any input's. An input that survives a deleting join
+keeps its slot. A failed join allocates and frees no face.
+
 **The union's stored normal.** The union copies `region[0]`'s stored normal
 along with the rest of its per-face data. The join does not compute a normal
 from the union's corners, in either delete mode, so the union's stored normal
@@ -3267,6 +3293,40 @@ Each half is listed from its first loop. In both rows, corners at 0 and 1 carry
 `t0`'s values and corners at 2 and 3 carry `t1`'s. `t0`'s corner at 2 and `t1`'s
 corner at 0 are gone. If `{0, 2}` was a selected sharp seam with crease 0.5,
 `{1, 3}` is an unselected sharp seam with crease 0.5.
+
+*Storage slots.* The face that keeps the union's handle takes the most recently
+freed face slot, or a new slot at the end when none is free. The join then frees
+`F_entry` and after it `F_other` ("Storage slots" under the face join), and the
+split puts the new face into `F_other`'s slot. `F_entry`'s slot is left as the
+most recently freed one, so the next rotation's union takes it. This holds for
+both values of `ccw` and for opposite-wound inputs. When the two faces share a
+second edge, the new face takes the slot of whichever face the join frees last,
+and the slot of the face freed first is left as the most recently freed one.
+
+Example: `t0` and `t1` above sit in slots 1 and 2, slot 0 holds another face and
+no slot is free. Rotate `{0, 2}` and then `{1, 3}`, both with `ccw` false:
+
+| After | slot 1 | slot 2 | slot 3 |
+|---|---|---|---|
+| start | `t0`, `[0, 1, 2]` | `t1`, `[0, 2, 3]`, holds the entry | not yet used |
+| first rotation | new, `[2, 3, 1]`, holds the entry | free | kept, `[3, 0, 1]` |
+| second rotation | free | kept, `[2, 3, 0]` | new, `[1, 2, 0]`, holds the entry |
+
+If slot 0 had been freed before the first call, everything in the slot 3 column
+would sit in slot 0 instead. With `ccw` true the first rotation fills the same
+slots, with the corners of the table above. Take the opposite-wound pair below,
+`t1 = [0, 3, 2]`, in the same slots. With `ccw` true the kept face, in slot 3,
+holds the new diagonal's entry, so a second rotation frees slot 3 first and puts
+its new face into slot 1.
+
+The new edge is allocated before `e` is killed, so `e`'s slot is free when the
+rotation returns. In a run of rotations on a mesh with no free edge slot, the
+first new edge goes to the end of the edges and each later one takes the slot of
+the edge rotated before it. Three cases differ. A join that also deletes a
+second shared edge leaves the slot of the edge it killed last as the most
+recently freed. A failed join frees no edge, and its wire edge keeps the slot it
+took. A rotation that reuses an edge under the splice check (below) allocates
+none.
 
 *Opposite-wound inputs.* The two faces wind against each other when both their
 loops on `e` start at the same vertex. The rotation goes ahead:
