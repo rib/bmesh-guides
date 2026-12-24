@@ -107,7 +107,7 @@ minimal-cycle fill** core plus one pre-pass and one post-pass:
 Holes-fill's wrapper is the same skeleton with steps (3)/(4) replaced by its
 `sides` deletion and its inherit-only attribute pass. The minimal-cycle core in
 [`HOLES_FILL.md`](HOLES_FILL.md) §4 (§4.1 fillable edges, §4.2 the two-front
-breadth-first walk, §4.3 the spans-distinct-faces gate, §4.4 overlap rejection,
+breadth-first walk, §4.3 the spans-distinct-faces gate, §4.4 the overlap test,
 §4.5 minimality refinement + termination, §4.6 cap build) is **identical** for
 edge-net fill and is not repeated here — read it there. Everything below
 documents only what edge-net fill adds or changes around that core.
@@ -146,7 +146,7 @@ The radial-cycle consequence mirrors holes-fill exactly
 enclosed cells goes from bordering zero faces to bordering two — it becomes a
 fully manifold interior edge of the filled region. A wire edge on the outer
 perimeter of the net gains its single cap and becomes a boundary edge. The same
-fillability / overlap-rejection bookkeeping that terminates holes-fill
+fillability and overlap-test bookkeeping that terminates holes-fill
 ([`HOLES_FILL.md`](HOLES_FILL.md) §4.5) terminates edge-net fill, since the core
 is identical.
 
@@ -173,9 +173,9 @@ and creates a face over it, until no fillable tagged edge remains. The search is
 two-front breadth-first walk of [`HOLES_FILL.md`](HOLES_FILL.md) §4.2; which edges
 are fillable is [`HOLES_FILL.md`](HOLES_FILL.md) §4.1; the spans-distinct-faces
 gate that refuses a cycle lying wholly inside one existing face is
-[`HOLES_FILL.md`](HOLES_FILL.md) §4.3; the overlap rejection that refuses a cap
-duplicating existing geometry is [`HOLES_FILL.md`](HOLES_FILL.md) §4.4; minimality
-refinement and termination are [`HOLES_FILL.md`](HOLES_FILL.md) §4.5; and the cap
+[`HOLES_FILL.md`](HOLES_FILL.md) §4.3; the overlap test, which can refuse a loop
+that contains every vertex of a face, is [`HOLES_FILL.md`](HOLES_FILL.md) §4.4;
+minimality refinement and termination are [`HOLES_FILL.md`](HOLES_FILL.md) §4.5; and the cap
 is built as a single n-gon over the discovered cycle by
 [`HOLES_FILL.md`](HOLES_FILL.md) §4.6.
 
@@ -196,9 +196,9 @@ that generality, not a change to the core:
 > net rather than several separated hole rims.
 
 The spans-distinct-faces gate ([`HOLES_FILL.md`](HOLES_FILL.md) §4.3) and the
-overlap rejection ([`HOLES_FILL.md`](HOLES_FILL.md) §4.4) still apply unchanged,
-so an edge net that strays into the interior of an existing face does not produce
-a spurious duplicate cap — the same protection holes-fill relies on.
+overlap test ([`HOLES_FILL.md`](HOLES_FILL.md) §4.4) apply unchanged. A refused
+loop gets no face. A capped loop gets the §5 stamp and takes part in the §6 flood like
+any other cap.
 
 ---
 
@@ -369,9 +369,11 @@ would delete at `sides = n − 1`, edge-net fill keeps.
 - **Under-edged input (fewer than three fillable edges).** Can close no cycle; the
   operator creates nothing.
 - **A selection straying into an existing face's interior.** The
-  spans-distinct-faces gate ([`HOLES_FILL.md`](HOLES_FILL.md) §4.3) and overlap
-  rejection ([`HOLES_FILL.md`](HOLES_FILL.md) §4.4) refuse a spurious duplicate
-  cap, exactly as in holes-fill.
+  spans-distinct-faces gate ([`HOLES_FILL.md`](HOLES_FILL.md) §4.3) and the overlap
+  test ([`HOLES_FILL.md`](HOLES_FILL.md) §4.4) decide exactly as in holes-fill.
+- **A loop that contains a smaller face.** Capped or refused by the scan of
+  [`HOLES_FILL.md`](HOLES_FILL.md) §4.4. In the worked example there, the free
+  hexagon cap of the first mesh carries the caller's `mat_nr` and `use_smooth`.
 - **Non-planar net.** Edge-net fill has no projection plane and does not require
   planarity: it caps any closed boundary cycle with one n-gon regardless of how
   non-planar the cell is. `NORMALS_CALC` computes a representative normal.

@@ -142,7 +142,7 @@ faces stops being *fillable*; for a hole in an existing surface that is what
 keeps its rim from being capped twice. A free-wire rim edge, by contrast, still
 borders only one face after its single cap and therefore stays fillable — so
 what stops *it* being re-capped is not loss of fillability but the overlap
-rejection (§4.4); see the termination argument in §4.5.
+test (§4.4); see the termination argument in §4.5.
 
 ---
 
@@ -202,7 +202,7 @@ which edges *remain in the net at all*, and it treats **failed** and
 
 So the net shrinks monotonically as failed seeds are pruned, while a cap's own
 edges remain available. There is **no global "each edge may be seeded only
-once" rule** — what stops a region being capped twice is the overlap rejection
+once" rule** — what stops a region being capped twice is the overlap test
 (§4.4), not a per-edge one-shot guard.
 
 This asymmetry carries the two properties the gate relies on. Failed-seed
@@ -250,7 +250,8 @@ ring processes its vertices newest first. To process a vertex `v`:
    - `w` already on `v`'s front: ignore the edge.
    - `w` on the opposite front: the edge is a possible **connecting edge**. It is
      accepted when the §4.3 gate passes (`v`'s or `w`'s flag is raised) and the
-     §4.4 overlap test passes. Acceptance ends the search at once.
+     §4.4 overlap test passes. Acceptance ends the search at once. After a refusal
+     the walk goes on to `v`'s next edge.
    - `w` not claimed in this attempt: claim it for `v`'s front, set its
      predecessor to `v`, record the edge's face, set its flag as above and push
      it onto the next ring's list.
@@ -394,15 +395,144 @@ net** (so the refusal cannot be undone by a later seeding). Implementing the
 gate as a property of the assembled whole-cycle edge set over-accepts on exactly
 the interior-edge-net configuration above, regardless of seed order.
 
-### 4.4 The overlap rejection
+### 4.4 The overlap test
 
-Even a cycle that passes the spans-distinct-faces gate must not duplicate
-geometry. Before a connecting edge is accepted, the candidate cycle is checked
-against the faces already present: if every vertex of some existing face also
-appears among the candidate cycle's vertices — so the new cap would lie directly
-over a region that face already covers — the candidate is refused and the search
-keeps looking for another connecting edge. This stops holes-fill from stacking a
-second face on top of a region that is already faced.
+A connecting edge that passes the gate of §4.3 is next tested against the faces
+already in the mesh, including caps built earlier in the same call. Call a face
+**contained** when every one of its vertices is a corner of the candidate loop.
+A contained face refuses the loop unless a face examined after it cancels the
+refusal. Only the last face examined counts.
+
+**Visit order.** Let `v` be the vertex being processed (§4.2) and `w` the other
+end of the connecting edge. The test visits the loop's corners in this order:
+
+1. from the root of `w`'s front along `w`'s half-path to `w`;
+2. from the root of `v`'s front along `v`'s half-path to `v`.
+
+`v` is therefore always last. This is not the corner order of §4.6, which depends
+on the connecting edge's endpoint order instead.
+
+**The scan.** The answer starts as accepted. At each corner, walk the corner's
+faces in loops-of-vert order
+([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5):
+
+- Skip a face with more corners than the loop. Skip a face that this test has
+  already found not contained.
+- If the face is contained, the answer becomes refused and the scan moves to the
+  next corner. The faces behind it at this corner are not examined here. A
+  contained face is never skipped, so it is examined again at each later corner
+  where the walk reaches it.
+- If the face is not contained, the answer becomes accepted and the walk goes on
+  to the corner's next face.
+
+The answer after the last corner decides. A corner with no face to examine leaves
+it unchanged. Hidden faces are examined like any other.
+
+```rust
+enum Verdict { Accepted, Refused }
+
+/// One corner's verdict, or `None` when it has no face to examine.
+fn corner_verdict(
+    corner: VertKey,
+    on_loop: &HashSet<VertKey>,
+    found_outside: &mut HashSet<FaceKey>,
+) -> Option<Verdict> {
+    let mut verdict = None;
+    for face in faces_in_fan_order(corner) {
+        if face_verts(face).all(|vertex| on_loop.contains(&vertex)) {
+            return Some(Verdict::Refused);
+        }
+        // `insert` is false for a face an earlier corner already examined.
+        if corner_count(face) <= on_loop.len() && found_outside.insert(face) {
+            verdict = Some(Verdict::Accepted);
+        }
+    }
+    verdict
+}
+
+fn overlap_verdict(visit: &[VertKey]) -> Verdict {
+    let on_loop = visit.iter().copied().collect();
+    let mut found_outside = HashSet::new();
+    visit
+        .iter()
+        .filter_map(|&corner| corner_verdict(corner, &on_loop, &mut found_outside))
+        .last()
+        .unwrap_or(Verdict::Accepted)
+}
+```
+
+The sketch tests containment before the two skips. The result is the same, because a
+skipped face is never contained. An implementation can skip first to save the test.
+
+An equivalent statement: take the last visited corner that has a contained face.
+The loop is accepted if and only if there is no such corner, or some corner
+visited after it has a face that is not larger than the loop and has not been
+examined yet. A face that also touches an earlier corner has been examined there,
+unless it stood behind a contained face in that corner's walk.
+
+Two results follow:
+
+- A contained face that has `v` as a corner always refuses. In particular, a loop
+  with exactly the vertices of an existing face is always refused.
+- The storage order of faces does not matter by itself. The order of the faces at
+  one corner does, and it follows from the disk and radial cycles.
+
+**Each connecting edge is tested from both ends.** A refused edge keeps its tag and
+the search goes on (§4.2). When the search first tests the edge `(v, w)`, `w` is
+claimed but not yet processed. If the search is still running when `w`'s turn comes,
+it finds the same edge again and tests the same loop with the two half-paths
+swapped, so that `w` is last. The loop is closed if either test accepts it. A budget
+(§4.5) can stop the search between the two tests. Each test starts afresh: nothing
+but the mesh carries over from an earlier test or an earlier loop.
+
+**Worked example.** Vertices `0` to `5` form a hexagon. The triangle `[0,2,4]` is
+built first, then a second triangle, the spur, on one hexagon corner and two new
+vertices `6` and `7`. The wire edges `(0,1) (1,2) (2,3) (3,4) (4,5) (5,0)` follow
+and are the selection. The seed is `(0,1)`, with near root `0` and far root `1`.
+The near front claims `5` and `4`, the far front `2` and `3`, and the connecting
+edge is `(3,4)`.
+
+```
+        2 ------- 1
+       /           \        near half-path:  0, 5, 4
+      3             0       far half-path:   1, 2, 3
+       \           /        (the triangle [0,2,4] and the spur are not drawn)
+        4 ------- 5
+```
+
+In the first mesh `5` has one onward edge, so chain continuation (§4.2) processes `4`
+before `3`. In the second, the spur's two edges at `5` also count as candidates, so `4`
+waits for the next ring and `3` comes first.
+
+| Spur | Processed vertex | Visit order | Last corner with a contained face | Corners after it | Result |
+|---|---|---|---|---|---|
+| `[3,6,7]` | `4` | 1, 2, 3, 0, 5, 4 | `4` | none | refused |
+| | `3` | 0, 5, 4, 1, 2, 3 | `2` | `3`, with the spur | accepted |
+| `[5,6,7]` | `3` | 0, 5, 4, 1, 2, 3 | `2` | `3`, no face | refused |
+| | `4` | 1, 2, 3, 0, 5, 4 | `4` | none | refused |
+
+The first mesh gets the cap `[0,5,4,3,2,1]` on top of the triangle. The second
+gets no cap: the scan examines the spur at `5`, then the triangle again at `4`.
+
+Two variations of the first mesh:
+
+- **A spur with seven corners.** It is larger than the loop and is skipped. With six
+  corners it still cancels the refusal.
+- **A face that touches two corners.** Replace the spur by the quad `[2,6,3,7]`, which
+  touches both `2` and `3`. Built after the triangle, it stands behind the triangle
+  at `2`, is first examined at `3`, and the loop is accepted. Built before the
+  triangle, it is examined at `2`, skipped at `3`, and the loop is refused.
+
+**After a refusal.** The seed's tag depends on how the search ends (§4.2):
+
+- **It runs out of vertices to process.** The seed is untagged (§4.1), and no later
+  search can close a loop through it.
+- **It accepts another loop, or stops on its budget.** The seed keeps its tag. A later
+  search can test the refused loop again, on the mesh as it is by then.
+
+Holes-fill and edge-net fill have no other way to cap a loop refused from both ends.
+Contextual create can still cap it through its loop fill
+([`CONTEXTUAL_CREATE.md`](CONTEXTUAL_CREATE.md) §8).
 
 ### 4.5 Minimality refinement, seed order and termination
 
@@ -450,19 +580,20 @@ actually bounds the loop is twofold:
    monotonically with every fruitless seed. (Note this is *not* a "seed each
    edge at most once" rule: a successful cap's rim edges stay tagged and may be
    re-queued — see point 2 for what stops them re-capping.)
-2. **The overlap rejection (§4.4) refuses the duplicate back-side cap.** A
+2. **The overlap test (§4.4) refuses the duplicate back-side cap.** A
    successful cap's rim edges stay tagged and fillable (a freshly-capped wire
    rim still borders only one face), so they *can* be re-queued as seeds. But a
    seed on the now-boundary rim that tries to close the *same* cycle from the
-   other side produces a candidate covering a region the just-created cap already
-   covers; §4.4 refuses it, and that now-failed seed is then pruned by point 1.
+   other side produces a candidate with exactly the just-created cap's vertices.
+   §4.4 always refuses such a loop, whatever other faces touch it, and that
+   now-failed seed is then pruned by point 1.
    No rim is capped twice even though its edges stay nominally fillable.
 
 Together these guarantee the fill halts and no hole is double-capped, for both
 the surface-hole and the free-wire-loop case: every seed attempt either creates
 one of finitely many caps or is removed from the net, and the net never grows.
 Because point 1 prunes rather than merely flagging, point 2 is doing real work —
-without the overlap rejection a re-queued rim edge could re-cap the back side; a
+without the overlap test a re-queued rim edge could re-cap the back side; a
 one-shot-seed guard would mask that bug instead of exposing it.
 
 ### 4.6 Building the cap face
@@ -695,16 +826,18 @@ rounding of zero, has no rule for its winding; see §5.1 step 3 there.
   loop (§4.5) re-queues rim edges so adjacent holes are found in turn.
 - **A selection that is exactly an existing face's own boundary.** Selecting all
   edges of an existing face (each bordering that one face, none wire) is refused:
-  the §4.3 gate keeps both fronts confined to that single face so neither flag
-  rises, and the §4.4 overlap rejection independently sees that the candidate
-  cycle's vertices are exactly the existing face's — both deciders agree, so no
-  duplicate cap is made.
+  the §4.3 gate keeps both fronts confined to that single face, so neither flag
+  rises. The §4.4 test would refuse it too, because the loop has exactly the
+  face's vertices.
+- **A loop that contains a smaller face.** The §4.4 test refuses it unless the last face
+  it examines is not contained in the loop. In that case the loop is capped over the
+  smaller face. §4.4 has a worked example of each result.
 - **A selection that includes interior edges of an existing face.** The
   spans-distinct-faces gate (§4.3) refuses to close a cycle that lies within a
-  single existing face, and the overlap rejection (§4.4) refuses a cap that would
-  duplicate existing geometry — so stray interior selections do not produce
-  spurious caps. For the half-path gate's harder case — a stray net whose *only*
-  wire or distinct-face edge is the meeting edge, e.g. an isolated quad plus a
+  single existing face, and the overlap test (§4.4) refuses a cap with exactly an
+  existing face's vertices. Neither compares positions, so a cap can still cover part
+  of a face that it does not contain. For the half-path gate's harder case — a stray
+  net whose *only* wire or distinct-face edge is the meeting edge, e.g. an isolated quad plus a
   wire diagonal selected as two perimeter edges and the diagonal — the refusal
   depends on **the gate together with BMesh's seed order and failed-seed
   net-removal**, not on the gate alone: seeding a perimeter edge first (as BMesh
@@ -766,6 +899,8 @@ Strong cases to cover (built on fixtures from
   a worked input.
 - **Multiple holes in one call.** A surface with two separate holes; assert two
   caps, one per hole, in a single invocation.
+- **A loop that contains a face.** The accepted and refused meshes of §4.4, which
+  differ in the spur's corner, its size, or the order two faces are built in.
 - **Under-edged / unclosable input (rejection).** A sub-3-edge set or an open
   chain; assert nothing is created.
 
@@ -803,13 +938,8 @@ cross-backend A/B arms (`tests/op_holes_fill.rs`): a **sub-3-edge set**
 (`holes_fill_sub_three_edge_set_creates_nothing`), an **open chain**
 (`holes_fill_open_chain_creates_nothing`), and a **face's own boundary**
 (`holes_fill_face_boundary_only_refused`, the clean §4.3-decider — both backends
-refuse) all pass cross-backend. The fourth sub-case — a **stray interior-edge
+refuse) all pass cross-backend. The fourth sub-case, a **stray interior-edge
 net inside a face** (`holes_fill_interior_wire_net_in_face_refused`, on
-`Fixture::quad_with_interior_wire_diagonal`) — is the §4.3 divergence the prose
-above documents: the BMesh oracle refuses the interior triangle (half-path gate),
-while `LoopMesh::holes_fill`'s whole-cycle gate over-accepts and caps it. That
-arm is `#[ignore]`d pending the half-path meeting-point gate in the loopmesh
-implementation (the gate is the deciding factor here, since the only wire edge is
-the connecting edge).
-</content>
-</invoke>
+`Fixture::quad_with_interior_wire_diagonal`), is also a cross-backend arm and is not
+ignored: both backends refuse the interior triangle, because the only wire edge is the
+connecting edge and neither half-path raises its flag (§4.3).

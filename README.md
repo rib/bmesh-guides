@@ -1395,7 +1395,7 @@ its Euler-operator core:
     the §1 slot set (`edges`, `sides`), the §3 boundary-net tagging, the §4
     two-front breadth-first minimal-cycle search (§4.1 fillable/"step-ok" edges,
     §4.2 the two-front walk and its exact visiting order, §4.3 the spans-distinct-faces gate,
-    §4.4 overlap rejection, §4.5 minimality refinement, seed order + termination, §4.6 cap
+    §4.4 overlap test, §4.5 minimality refinement, seed order + termination, §4.6 cap
     build and corner order), the §5 `sides`
     post-fill deletion (the "fill-then-delete" workaround and why it is
     observable), the §6 attribute inheritance + winding coherence

@@ -319,20 +319,43 @@ This branch caps loops that edge-net fill (§6) refuses. Edge-net fill cannot ca
 a loop when one of its edges already has two or more faces
 ([`HOLES_FILL.md`](HOLES_FILL.md) §4.1), when the loop fails the
 spans-distinct-faces gate (§4.3 there), or when the overlap test refuses it (§4.4
-there). [Edgeloop fill](EDGELOOP_FILL.md) applies none of these tests. Once its
-buffer passes the checks of §3 and §4 there, it skips a loop only when a face
-already has that vertex cycle (§6 there).
+there). When the test accepts a loop that contains a face, §6 caps it and this branch
+does not run.
+[Edgeloop fill](EDGELOOP_FILL.md) applies none of these tests. Once its buffer passes
+the checks of §3 and §4 there, it skips a loop only when a face already has that
+vertex cycle (§6 there).
+
+**Material and smooth flag.** This branch does not pass `mat_nr` or `use_smooth` on.
+Its caps have material `0` and are flat. Edgeloop fill runs no attribute flood, so
+this holds even when the loop borders a face with another material.
+
+When §7 merged no faces, a loop that §6 refuses is capped here only if two more
+conditions hold:
+
+- **§6 made no other face.** If it capped any other loop of the selection, the
+  operator has already returned and the refused loop stays open.
+- **Every vertex of the buffer's edges touches exactly two of them** (§4 there). One
+  dangling selected edge stops the branch. The selection then goes on to §10, which
+  caps the selected vertices if there are more than two, using `mat_nr` and
+  `use_smooth`.
 
 **Worked example.** Vertices 0 to 5 form a hexagon. The triangle `0, 2, 4` is
 built first, then the wire edges `(0,1) (1,2) (2,3) (3,4) (4,5) (5,0)`, each
 written with its first endpoint first. `geom` lists the six wire edges starting
-from `(1,2)`, with `(0,1)` last. Edge-net fill refuses the hexagon because it
-contains all three of the triangle's vertices ([`HOLES_FILL.md`](HOLES_FILL.md)
-§4.4). No wire edge has a face, so the loop is free. The buffer starts at
-`(0,1)`, so the walk starts at 0. It leaves by `(0,1)`, which was built before
-`(5,0)`, giving `0, 1, 2, 3, 4, 5` and the cap `5, 0, 1, 2, 3, 4`. A buffer in
-`geom`'s order would start at 1 and also leave by `(0,1)`, built before `(1,2)`.
-That walk is `1, 0, 5, 4, 3, 2` and the cap is the reverse, `2, 1, 0, 5, 4, 3`.
+from `(1,2)`, with `(0,1)` last. Edge-net fill refuses the hexagon: it contains all
+three of the triangle's vertices, and the mesh has no other face to cancel the
+refusal ([`HOLES_FILL.md`](HOLES_FILL.md) §4.4). No wire edge has a face, so the
+loop is free. The buffer starts at `(0,1)`, so the walk starts at 0. It leaves by
+`(0,1)`, which was built before `(5,0)`, giving `0, 1, 2, 3, 4, 5` and the cap
+`5, 0, 1, 2, 3, 4`. A buffer in `geom`'s order would start at 1 and also leave by
+`(0,1)`, built before `(1,2)`. That walk is `1, 0, 5, 4, 3, 2` and the cap is the
+reverse, `2, 1, 0, 5, 4, 3`.
+
+With `mat_nr = 7` and `use_smooth` set, the cap above still has material `0` and is
+flat. Add the triangle `3, 6, 7` after the first one and the overlap test accepts the
+hexagon ([`HOLES_FILL.md`](HOLES_FILL.md) §4.4). §6 then builds
+`0, 5, 4, 3, 2, 1` with material `7`, smooth. Put the added triangle at `5, 6, 7`
+instead and the hexagon is refused, so this branch caps it as before.
 
 ---
 
@@ -591,7 +614,8 @@ counter-clockwise neighbour, so the reference normal is `+Z`; either choice of
 - **Several edge-adjacent selected faces.** §7's dissolve merges each connected
   region into one face (see [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md)).
 - **An edge loop around existing geometry that edge-net fill cannot close.** §6
-  produces no face and falls through to §8's edgeloop fill, which caps it (§8).
+  produces no face and falls through to §8's edgeloop fill, which caps it with
+  material `0` and flat shading (§8).
 - **A branched edge selection (a vertex of selected-degree 3+).** §5's scan
   rejects the special-case closure; §6's edge-net prepare rejects the branch
   ([`EDGENET_PREPARE.md`](EDGENET_PREPARE.md) §3), so no bridging happens, and
