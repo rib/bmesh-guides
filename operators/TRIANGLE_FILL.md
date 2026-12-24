@@ -62,7 +62,7 @@ The operator emits one output buffer:
 
 | Output | Type | Contents |
 |---|---|---|
-| `geom.out` | mixed element set (edges ∪ faces) | The fill edges and fill faces of §5: what the operator created, plus any existing edge outside the input set, or existing triangle, that the fill used. Input edges are never listed. After a dissolve pass, the joined n-gon faces and the surviving fill edges are reported. |
+| `geom.out` | mixed element set (edges ∪ faces) | The fill edges and fill faces of §5: what the operator created, plus any existing triangle it used and any existing edge outside the input set that a fill face lies on. Input edges are never listed. After a dissolve pass, the joined n-gon faces and the surviving fill edges are reported. |
 
 There is no input-vertex slot: every vertex the fill touches is already an
 endpoint of an input edge. The operator **never creates a vertex** — it only
@@ -633,9 +633,10 @@ winding vote is taken. This vote runs **only** when the normal was *derived*
 The vote runs after the sweep, over every triangle it produced in the call, and
 before any face is built. For each triangle side, taken in the triangle's
 winding as the directed pair `a → b`, look up an existing edge between `a` and
-`b`. The side votes only if that edge exists, is in the input set, and is a
-boundary edge. A boundary edge outside the input set does not vote, even when a
-fill diagonal lands on it. The vote is:
+`b`, with `b` as `v1` ([`../BMESH_API.md`](../BMESH_API.md) §6). The side votes only
+if that edge exists, is in the input set, and is a boundary edge. A boundary edge
+outside the input set does not vote, even when a fill diagonal lands on it. The vote
+is:
 
 - `+1` when the edge's one existing face runs it `b → a`, opposite to the
   triangle. The two faces would have coherent normals.
@@ -694,23 +695,44 @@ the fill. A triple that names one vertex twice takes the sides given in §1.2.4,
 vertex at both ends", in step 1. For each triple:
 
 1. **Find or create its sides** in the order `c–a`, `a–b`, `b–c`. A side whose
-   two vertices already share an edge uses that edge. Otherwise a new edge is
-   created with its ends stored in that direction
-   ([`../BMESH_API.md`](../BMESH_API.md) §3).
+   two vertices already share an edge uses that edge. If there are several, it uses
+   the one `BM_edge_exists` returns with the side's first vertex as `v1`
+   ([`../BMESH_API.md`](../BMESH_API.md) §6). Otherwise a new edge is created with its
+   ends stored in that direction ([`../BMESH_API.md`](../BMESH_API.md) §3).
 2. **Find or create the face.** If a face on exactly these three vertices already
    exists, the operator uses it unchanged, with its own winding and data.
-   Otherwise it creates one whose first corner is `a`.
+   Otherwise it creates one on the sides of step 1, whose first corner is `a`.
 3. **Flag the face** as a fill face, whether it was created or found.
-4. **Flag each side that is not an input edge** as a fill edge, whether it was
-   created or found.
+4. **Flag each edge the face lies on that is not an input edge** as a fill edge,
+   whether it was created or found. Read the edges from the face. If two parallel
+   edges join a pair of its corners, a found face can lie on one of them while step 1
+   found the other. The edge step 1 found is then not flagged for this triangle.
 
 `geom.out` lists the fill edges, then the fill faces, each in storage order. The
 dissolve pass works on the fill edges (§7). An edge that was in the mesh but not
-in the input set is therefore reported, and can be dissolved, once a fill triangle
-uses it. Input edges are never fill edges.
+in the input set is therefore reported, and can be dissolved, once a fill face lies
+on it. Input edges are never fill edges.
 
-Two triangles that share a side share the edge object, so an interior diagonal
-has both on its radial cycle.
+Two triangles created on the same edge share the edge object, so an interior
+diagonal has both on its radial cycle. Two triangles that name a side in opposite
+directions can get different edges only if parallel edges already join its ends
+(step 1).
+
+**Example: two edges on one diagonal.** The rhombus `0 (0, 1)`, `1 (-3, 0)`,
+`2 (0, -1)`, `3 (3, 0)` is filled along `+Z`, which gives `3-0-1` and `2-3-1`. Two
+edges join 1 and 3: `P`, which step 1 finds from either end, and `Q`. The input is the
+four sides, and also `P` or `Q` where the table says so.
+
+| Faces before the call | Also in the input | Fill edges | With `use_beauty` (§6) | With `use_dissolve` (§7) |
+|---|---|---|---|---|
+| both on `Q` | none, or `P` | `Q` | `Q` is rotated to `0-2` | the faces join across `Q`; `P` stays |
+| both on `P` | none, or `Q` | `P` | `P` is rotated to `0-2` | the faces join across `P`; `Q` stays |
+| both on `Q` | `Q` | none | no change | no change |
+| both on `P` | `P` | none | no change | no change |
+| `0-1-3` on `Q`, no other | none | `P` and `Q`, one face each | no change | no change |
+
+The edge without a face is not a fill edge, so the dissolve pass does not kill it. In
+the last row the second triangle is created on `P`.
 
 ---
 
@@ -725,8 +747,10 @@ tag restriction. It does not run the per-polygon 2D pass that triangulate uses
 except the input edges, both in storage order ([`../BMESH.md`](../BMESH.md) §3).
 The order of the edges seeds the worklist, so it matters when costs tie. The order
 of the faces has no effect. An edge can rotate only if it has exactly two faces
-and both are fill faces. Any such edge outside the input set is a fill edge, so
-passing the fill edges alone, in storage order, gives the same result.
+and both are fill faces. §5 step 4 flags every edge of a fill face that is not an
+input edge, so passing the fill edges alone, in storage order, gives the same
+result. This needs the edges read from the faces: a list of the sides step 1 found
+can miss an edge that rotates.
 
 The pass reads the mesh as §5 left it:
 
@@ -885,9 +909,10 @@ fill faces the reader:
   input edge is a boundary edge) and the fill is oriented to match the existing
   surface, patching the hole with coherent normals.
 - **Interior diagonal already exists in the mesh.** The fill reuses the edge. If
-  it is not an input edge it becomes a fill edge like a new one, so it is listed
-  in `geom.out` and a dissolve pass can remove it (§5, §7). A diagonal that must
-  survive has to be in the input set.
+  a fill face lies on it and it is not an input edge, it is a fill edge like a new
+  one, so it is listed in `geom.out` and a dissolve pass can remove it (§5, §7). A
+  diagonal that must survive has to be in the input set. That does not protect a
+  second edge between the same two vertices (§5).
 - **`use_beauty` + `use_dissolve` together.** Beautify runs first. A fill that
   dissolves to one face has the same outline either way. Around a hole the result
   can differ, because beautify changes which edges there are and their storage
@@ -943,4 +968,9 @@ Inputs that separate the rules:
 - a level, an upright and a slanted collinear loop;
 - a rim of existing faces, for the vote of §4;
 - a diagonal already in the mesh, inside and outside the input set;
+- two parallel edges on a diagonal, with the faces already on either one, and with one
+  face there and the other to be created (§5);
+- two parallel edges that lookups in opposite directions tell apart: with no face on
+  them (§5 step 1), and with one of them in the input and bearing the only face that
+  votes (§4);
 - each holed input again with `use_dissolve`, with and without `use_beauty`.

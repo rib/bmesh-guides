@@ -90,8 +90,9 @@ impl Vert {
     fn position(&self) -> Vec3;       // coordinates
     fn normal(&self) -> Vec3;         // cached normal (derived data; BMESH.md §11)
     /// The vertex's stored disk-cycle entry — its *disk anchor* (BMesh: `v.e`).
-    /// NOT "any" edge: the earliest-attached surviving incident edge. None if
-    /// isolated. (RADIAL_EDGE_STRUCTURE.md §6.5.)
+    /// NOT "any" edge: normally the earliest-attached surviving incident edge
+    /// (§7, `EdgesOfVert`, gives the exceptions). None if isolated.
+    /// (RADIAL_EDGE_STRUCTURE.md §6.5.)
     fn any_edge(&self) -> Option<Edge>;
 }
 
@@ -663,6 +664,14 @@ fn BM_edge_exists(v1: Vert, v2: Vert) -> Option<Edge>;     // the edge joining t
 fn BM_face_exists(verts: &[Vert]) -> Option<Face>;         // a face on exactly these verts
 ```
 
+When several parallel edges join `v1` and `v2`, `BM_edge_exists` returns the one it
+meets first. It steps through both vertices' disk cycles together, each from its
+anchor, and tests `v1`'s edge before `v2`'s at every step. It stops when either cycle
+is back at its anchor. Edges join the end of a disk cycle, so this is the oldest of
+them unless an end of one was later moved to another vertex, or an anchor was set to
+another edge, as splitting a face along an edge net does. The two cycles can then
+meet the edges in different orders, and swapping `v1` and `v2` can change the result.
+
 **Counts:**
 
 ```rust
@@ -884,14 +893,18 @@ exact start point and step direction, so a port must reproduce them:
   direction. The anchor is seated when the vertex's first incident edge is
   attached and is not moved by later edge insertions (each new incident edge is
   spliced in *behind* it); when the anchor edge is **removed**, the anchor
-  re-seats forward onto its disk successor. So the anchor is always the
-  **earliest-attached surviving** incident edge, and the walk enumerates the
-  incident edges in attachment order restricted to the survivors — this is the
-  standing invariant of
-  [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §6.5, and it holds on a
-  mutated mesh, not merely a freshly built one. When several of a vertex's edges
-  are created together while building one face, the order among *those* edges is
-  the perimeter-edge creation order of `BM_face_create_verts` (§3, closing edge
+  re-seats forward onto its disk successor. While only these rules act, on a
+  mutated mesh too, the anchor is the **earliest-attached surviving** incident edge
+  and the walk visits the incident edges in attachment order
+  ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §6.5). Attachment order is
+  not always creation order: when a vertex splice or an edge collapse moves an edge's
+  end to another vertex, the edge joins the end of that vertex's cycle, however old
+  it is. Some operations also set an anchor directly. Those known are splitting a face
+  along an edge net, grid fill's search for its rails and the edge splits it makes on
+  a shorter side, and ungluing a single corner, which then moves that edge away. The
+  other edges keep their order, but the walk can then start at a later edge. When
+  several of a vertex's edges are created together while building one face, the order
+  among *those* edges is the perimeter-edge creation order of `BM_face_create_verts` (§3, closing edge
   first, then the opening sweep) — which fixes which of two adjacent perimeter
   edges becomes the anchor.
 - `FacesOfVert` / `LoopsOfVert` are derived from the same disk walk; their

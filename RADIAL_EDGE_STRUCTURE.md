@@ -1370,24 +1370,27 @@ alone (new edge to the back), the radial drags its entry onto the new loop — a
 that asymmetry is the whole reason "first-attached" is right for one and wrong for
 the other (§6.2's box).
 
-**Consequence — a disk read is a deletion, and the anchor is always the earliest
-surviving attachment.** Removal only re-links the departing edge's two disk
-neighbours to each other, so the survivors keep their relative cyclic order.
+**Consequence — a disk read is a deletion, and under these two rules the anchor is
+the earliest surviving attachment.** Removal only re-links the departing edge's two
+disk neighbours to each other, so the survivors keep their relative cyclic order.
 Writing `v`'s disk as its forward walk from the anchor, removing any edge yields
 that same walk **minus the removed edge** — nothing rotates, exactly as for the
 radial (Consequence 1 above). And because the disk's *append* never moves the
 anchor, one further property holds that has **no** radial counterpart:
 
-> **Disk invariant.** `v`'s anchor is always the **earliest-attached surviving
-> edge** of `v`'s disk, and the forward walk from it is attachment order restricted
-> to the survivors — for the whole life of the mesh, not merely on a pristine one.
+> **Disk invariant.** Under the append and removal rules, `v`'s anchor is the
+> **earliest-attached surviving edge** of `v`'s disk, and the forward walk from it is
+> attachment order restricted to the survivors, on a mutated mesh as on a pristine
+> one. The few operations that set an anchor directly
+> ([`BMESH_API.md`](BMESH_API.md) §7, `EdgesOfVert`) can start the walk at a later edge.
 
 Induct on it: an append adds the latest-attached edge at the back and leaves the
 anchor alone; removing a non-anchor edge leaves the earliest survivor unchanged;
-removing the anchor moves it forward onto the next-earliest survivor. This is the
-one place the "first-attached" phrasing may safely be *implemented* rather than
-merely hand-traced, and the single property that earns it is that **the disk's
-append does not drag the anchor**. Nothing else about the append distinguishes the
+removing the anchor moves it forward onto the next-earliest survivor. Under these two
+rules alone the "first-attached" phrasing is exact, and the single property that
+earns it is that **the disk's append does not drag the anchor**. A port should still
+store the anchor, because a few operations set it directly
+([`BMESH_API.md`](BMESH_API.md) §7). Nothing else about the append distinguishes the
 two cycles: cyclically, *both* appends perform the same splice — the new element
 lands at the back of the walk from the stored pointer. What differs is only which
 node the stored pointer then names: the radial moves its entry onto the new loop,
