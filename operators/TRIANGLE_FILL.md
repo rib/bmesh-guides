@@ -153,27 +153,32 @@ start, skipping `v`'s own edge and edges of other components. For each remaining
 edge, with stored ends `a` and `b` in that order, make these tests in turn. The
 first one that passes settles `v` and ends its walk.
 
-1. `v` is within `3e-5` of `a` on both axes, limits included. `v`'s own edge now
-   ends at `a` instead of `v`, `a`'s count goes up by one and `v`'s becomes 0.
+1. `|v - a| <= 3e-5` on each axis. `v`'s own edge now ends at `a` instead of `v`,
+   `a`'s count goes up by one and `v`'s becomes 0.
 2. The same test and change for `b`.
 3. `v` lies in the bounding box of `a` and `b`, borders included, and the squared
    distance from `a` to the infinite line through `b` and `v` is less than
    `(3e-5)²`. The edge becomes `v–b`, a new edge `a–v` of the same component goes
    to the end of the edge list, and `v`'s count becomes 3.
 
-For the distance in test 3, in single precision, let `u = v - b` and `h = a - b`.
-The nearest point on the line is `b + u * ((u · h) / (u · u))`, and the squared
-distance is that of `nearest - a`. It is measured from `a`, not from `v`. Measured
-from `v` to the edge, the limit is `3e-5 · |vb| / |ab|`, so it shrinks to nothing as `v`
-nears `b`. Components were numbered before the snap, so only a chain attached to
-a loop can snap onto it. An example is a chord that stops on the far side of its
-own loop. A chain that touches a loop it is not connected to is trimmed.
+All three tests run in single precision. The limit in test 3 is the `f32` product
+`3e-5 * 3e-5`, one unit in the last place below the `f32` nearest `9e-10`. For the
+distance, let `line = v - b` and `side = a - b`. The nearest point on the line is
+`b + line * ((line · side) / (line · line))`, and the squared distance is that of
+`nearest - a`. It is measured from `a`, not from `v`. Measured from `v` to the
+edge, the limit is `3e-5 · |vb| / |ab|`, so it shrinks to nothing as `v` nears
+`b`. Components were numbered before the snap, so only a chain attached to a loop
+can snap onto it. An example is a chord that stops on the far side of its own
+loop. A chain that touches a loop it is not connected to is trimmed.
 
 **Trim.** While some edge has an end with a count of 1, remove that edge and that
 end, and lower the other end's count by one. The order of removal does not change
 the result. A vertex that a snap left with a count of 0 is not removed. It has no
-edges, but it still belongs to its component in the next two steps. If no edge is
-left, the fill is empty.
+edges, but it still counts in its component's bounding box and in the region's
+vertex count, and `splice_vertex` (§1.2.4) can choose it. The splice raises its
+count to 1, so the `drop_leaves` that follows drops the new edge. The vertex keeps
+that count and its `held` mark, and is not chosen again. If no edge is left after
+the trim, the fill is empty.
 
 #### 1.2.3 Grouping components into regions
 
