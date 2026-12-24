@@ -50,7 +50,7 @@ The operator takes one element buffer and two boolean knobs:
 |---|---|---|---|
 | `faces` | face set | (required) | The **destination** faces — the faces to overwrite. The operator marks exactly these (§3) and floods inheritance into them from the surrounding unmarked faces. A destination face with no path to any unmarked face is left untouched and reported in `faces_fail.out` (§5). |
 | `use_normals` | bool | `false` | When set, make each resolved destination face's winding **coherent** with the unmarked neighbour it inherits from — flipping the face if the two traverse their shared edge in the same direction (§4.4). When clear, winding is left exactly as it was. |
-| `use_data` | bool | `false` | When set, copy the neighbour's **face-domain attributes** (material index, face custom-data, the smooth flag) and interpolate its **per-corner loop data** (UVs, vertex colours) across the shared edge (§4.5). When clear, no attribute is copied. |
+| `use_data` | bool | `false` | When set, copy the neighbour's **face-domain attributes** (material index, face custom-data, the smooth flag) and fill the **per-corner loop data** (UVs, vertex colours) by copying from unmarked faces across the destination's sides (§4.5). When clear, no attribute is copied. |
 
 The operator emits one output buffer:
 
@@ -146,8 +146,8 @@ every reachable destination face has been resolved.
 The walk is carried not on faces directly but on **loops** — a loop pins down
 both the destination face *and* the specific shared edge across which it touches
 a source, which is exactly the information the per-face resolution needs (§4.3,
-§4.4). It uses two queues, a *current* ring and a *next* ring, swapped each pass
-(the classic two-buffer BFS).
+§4.4). It uses two stacks, a *current* ring and a *next* ring, swapped each pass.
+Within a ring the loop pushed last is taken first.
 
 ### 4.1 Seeding the frontier
 
@@ -157,14 +157,20 @@ a loop qualifies when the radial cycle of its edge contains at least one
 *untagged* face. Such a loop sits on the boundary between the destination region
 and the surrounding surface — it is a place inheritance can flow.
 
+Visit the tagged faces in storage order ([`BMESH.md`](../BMESH.md) §3), not in the
+order the caller listed them, and each face's loops from its first loop onward.
+Because the ring is a stack, the first ring is processed backwards: of the
+destination faces that touch a source, the last in storage order resolves first,
+through its last qualifying loop.
+
 ```rust
 fn loop_touches_a_source(l: LoopKey) -> bool {
     // Walk the radial cycle of l's edge; qualify if any face there is untagged.
     radial_faces_around(l.edge).any(|f| !is_tagged(f))
 }
 
-for f in tagged_faces {
-    for l in face_loops(f) {
+for f in tagged_faces {                  // storage order
+    for l in face_loops(f) {             // from f's first loop
         if loop_touches_a_source(l) {
             push(current_ring, l);
         }
@@ -177,9 +183,9 @@ Two consequences worth stating:
 - **Boundary edges are never frontiers.** A boundary edge (radial count 1) has
   only the destination face itself in its radial cycle; there is no source
   across it, so its loop never seeds the frontier. Inheritance flows only across
-  **manifold edges whose far side is a source** — a destination face that
-  touches the rest of the mesh *only* across boundary or wire edges cannot
-  inherit and will fail (§5).
+  an edge that a source also borders, however many faces share that edge. A
+  destination face that touches the rest of the mesh *only* across boundary or wire
+  edges cannot inherit and will fail (§5).
 - **A fully-interior destination face is not seeded initially.** A destination
   face every one of whose neighbours is *also* a destination has no qualifying
   loop in this first pass; it is reached later, once one of its neighbours
@@ -187,17 +193,18 @@ Two consequences worth stating:
 
 ### 4.2 Ring propagation
 
-Process the current ring by popping loops one at a time. For a popped loop `l`,
-let `f = l.face`:
+Process the current ring by popping loops one at a time, last pushed first. For a
+popped loop `l`, let `f = l.face`:
 
 - If `f` is **already untagged**, it was resolved earlier this flood (a
   destination face can be reached from more than one direction); skip it.
 - Otherwise resolve `f`:
   1. **Clear `f`'s tag** — it is now done, and a source for its neighbours.
-  2. **Enqueue the next ring.** Walk the *other* loops of `f` (every loop except
-     `l`); for each, inspect the radial cycle of its edge and push any loop there
-     whose face is **still tagged**. Those are `f`'s still-unresolved neighbours,
-     now reachable because `f` just became a source.
+  2. **Enqueue the next ring.** Walk the *other* loops of `f`, from the loop after
+     `l` round to the loop before it; for each, walk the radial cycle of its edge,
+     starting from the loop after it on that cycle, and push every loop whose face
+     is **still tagged**. Those are `f`'s still-unresolved neighbours, now reachable
+     because `f` just became a source.
   3. **Copy from the source across `l`'s edge** (§4.3) — done *after* the
      enqueue step (see §4.6 for why the order matters).
 
@@ -210,7 +217,8 @@ while !current_ring.is_empty() {
         let f = l.face;
         if !is_tagged(f) { continue; }      // resolved already; skip
         clear_tag(f);                        // mark done + promote to source
-        for l_other in face_loops(f).filter(|x| *x != l) {
+        for l_other in face_loops_after(l) { // l.next round to l.prev
+            // l_other.radial_next onward
             for l_radial in radial_loops_around(l_other.edge) {
                 if l_radial != l_other && is_tagged(l_radial.face) {
                     push(next_ring, l_radial);
@@ -225,9 +233,12 @@ while !current_ring.is_empty() {
 
 Because the rings advance in lockstep, a destination face is resolved on the
 **first** ring at which any source becomes reachable — the shortest path from the
-surrounding surface. That is what makes the inheritance well-defined for a thick
-region: each interior face inherits (transitively) from the nearest boundary of
-the destination set, not from some arbitrary far face.
+surrounding surface. Each interior face takes its face data, through the faces
+between, from a nearest part of the surround. Among equally near sources, the stack
+order decides. An edge with three or more faces can break the nearest rule: the §4.3
+walk may stop at a face resolved earlier in the same ring, even where a surround face
+borders that edge too. The data can then come from one or more steps further away,
+because such detours add up from face to face.
 
 ### 4.3 Choosing the source per resolved face
 
@@ -289,58 +300,96 @@ fn make_coherent(f: FaceKey, l: LoopKey, l_src: LoopKey) {
 }
 ```
 
-Because the flip is decided against the *specific* source the face was reached
-through — and a thick region resolves outward-in from a determinate nearest
-source — the resulting winding of a destination face adjacent to a real surface
-is **determinate**: it does not depend on flood tie-breaks. This is what lets a
-surface-context A/B comparison be winding-sensitive (§8). The lone exception is a
-face with no source at all, which is never resolved and keeps its original
-winding (§5).
+The flip is decided against the source the face resolved through. When the region can
+be wound so that every edge its faces share, with each other and with the surround,
+is coherent, the flood gives that winding and the result does not depend on the flood
+order. Otherwise the result can depend on the §4.1 and §4.2 order, and on the radial
+order of §4.3 at an edge with three or more faces: for example when two surround faces
+disagree, or when two destinations and a surround face share one edge. A face with no
+source is never resolved and keeps its original winding (§5).
 
 ### 4.5 Custom-data inheritance (`use_data`)
 
-When `use_data` is set, two distinct copies happen at each resolved face, both
-sourced from the unmarked neighbour(s). They differ in an important way — face
-data propagates transitively into a thick region, loop data does **not**:
+When `use_data` is set, each destination face receives two copies at the moment it
+resolves, and is never written again. Both copy values verbatim; neither blends.
 
-- **Face-domain data (transitive).** The destination face takes the source
-  face's face-attribute record — the **material index**, the per-face custom-data
-  layers, and the **smooth flag** — as a straight per-face copy. The source is the
-  *first unmarked face* reached around the resolving edge's radial cycle (§4.3),
-  walking *past* any already-resolved destination faces. Because a resolved face
-  is unmarked (§3), an interior destination face copies its whole face record
-  from a nearer resolved neighbour, which itself copied from the surround — so
-  face data flows all the way to the centre of a thick region. A uniform surround
-  therefore yields a **uniformly** materialled/smooth region after the fill (§8).
-- **Loop-domain data (local, per-corner).** The destination face's per-corner
-  data (UVs, vertex colours, any loop layer) is filled **per corner** from the
-  *adjacent unmarked face at that corner*, across the shared edge. Only loops on
-  *unmarked* faces contribute — a corner whose only neighbours are still-marked
-  destination faces gets **nothing** and keeps its default.
+**Face-domain data.** The destination takes the whole face-attribute record of the
+source chosen in §4.3: the **material index**, the per-face custom-data layers, and
+the **smooth flag**. The source may be a destination resolved earlier, which already
+holds a copied record, so face data reaches every face the flood reaches.
 
-The loop-data rule is the subtle one, and it does **not** match the face-data
-rule's transitivity. A resolved face is unmarked and so *is* a valid loop-data
-source for the next ring — but only for the loop values it actually holds, and
-its **own interior corners** (those it could not fill, because *their* only
-neighbours were marked at the time) are still at default. So when a deeper face
-later copies across that shared corner, it copies the default. The upshot:
+**Loop-domain data.** The destination's corners are filled side by side, without
+reference to the §4.3 source. Walk the face's loops from its first loop, in the
+winding it had before any §4.4 flip. For each side:
 
-- A **single** destination face surrounded by real faces inherits loop data on
-  **every** corner (each corner has an unmarked neighbour) — the clean uniform
-  case (§8).
-- A **thick** destination region inherits loop data only in a **rim band** of
-  corners that touch the surround; corners buried in the region's interior stay
-  at default, because no data-carrying unmarked face is ever adjacent to them at
-  the moment they resolve. Face data (material/smooth) still reaches them, loop
-  data does not.
+1. Look at the **next loop on the side's radial cycle** after the destination's own.
+   If there is no other loop, or its face is still marked, this side supplies
+   nothing. The walk does not continue round the radial cycle to a later unmarked
+   face, as §4.3 does.
+2. Otherwise that face is the side's **donor**. Its two loops at the ends of the
+   shared edge supply the destination's two corners there, matched by vertex, so the
+   donor's winding does not matter. If the donor visits the vertex more than once,
+   the loop on the shared edge is the one used.
+3. Each of the two corners takes the donor corner's complete loop data, every layer
+   at once, unless an earlier side has already filled it.
 
-This is the same "interior loop-data does not flood transitively" limitation
-holes-fill tracks for a multi-cap hole ([`HOLES_FILL.md`](HOLES_FILL.md) §6.1's
-cap→cap loop-data transitivity gap): both stem from this operator copying loop
-data only from *currently-unmarked* immediate neighbours, never re-flooding a
-value a previous ring failed to fill. A test of a thick region must therefore pin
-loop data by **exact comparison of the actual (partial) pattern**, not by
-assuming uniform inheritance (§8).
+```rust
+fn fill_corners(f: FaceKey) {
+    let mut filled = HashSet::new();
+    for side in face_loops(f) {                  // from f's first loop
+        let across = side.radial_next;
+        if across == side || is_tagged(across.face) {
+            continue;                            // no donor across this side
+        }
+        for corner in [side, side.next] {
+            if filled.insert(corner) {
+                copy_loop_data(shared_edge_corner(across, corner.vert), corner);
+            }
+        }
+    }
+}
+```
+
+A corner lies on two sides: the **incoming** side, which ends at it, and the
+**outgoing** side, which starts at it. When both have a donor, the walk order picks
+one:
+
+- At the face's **first** corner, the outgoing side wins. The walk starts there and
+  reaches the incoming side last.
+- At **every other** corner, the incoming side wins.
+
+When one side has a donor, that side supplies the corner. When neither has, the
+corner keeps the data it had, which for a newly built face is the default.
+
+**Resolved destinations are donors.** A destination resolved earlier, in this ring or
+a previous one, is unmarked and donates whatever its corners hold at that moment. It
+ranks equally with a face of the original surround: on the winning side it beats a
+surround face on the other side. If its corner is still at default, the default is
+copied and the corner counts as filled.
+
+**Loop data stays at its vertex.** A donor corner supplies only a corner at the same
+vertex. Values can pass from face to face around a vertex, but never along an edge
+to another vertex. For a region of newly built faces this gives three cases:
+
+- **No surround face borders a destination across an edge at the vertex.** Every
+  destination corner there stays at default, whatever the order.
+- **The corner has a surround donor across one of its sides.** It takes that donor's
+  value unless a resolved destination on the other side wins. That destination's
+  corner may itself be at default, and the default is then what the corner gets.
+- **Only destinations border the corner, but others at the same vertex touch the
+  surround.** It gets a value only if the neighbour that supplies it resolved earlier
+  and already held one. Otherwise it stays at default, because its face is not
+  revisited.
+
+In a 3×3 block selected inside a larger quad grid, the four vertices in the block's
+interior fall in the first case. Every corner at them stays at default, including all
+four corners of the centre face, while the material and smooth flag reach all nine
+faces.
+
+**The result depends on the order of the faces and of their loops.** The §4.1 and
+§4.2 stack order decides which neighbours are donors when a face resolves. The face's
+first loop decides which side wins its first corner.
+[`HOLES_FILL.md`](HOLES_FILL.md) §6.1 works through a case where both matter.
 
 ### 4.6 Why the copy is done after the enqueue
 
@@ -353,12 +402,11 @@ orientation, and the flip afterwards cannot perturb which neighbours were
 scheduled. A faithful implementation must enqueue first and mutate second; doing
 the flip first can drop or double-schedule a neighbour.
 
-Likewise, within the copy itself the **data copy precedes the winding flip**: the
-loop data is assigned relative to the source's corners in the pre-flip
-orientation, and the flip then reorients the face as a whole. The observable
-contract is simply that a face resolved with both flags ends up *both* coherently
-wound *and* carrying the inherited data; the interleaving above is how that is
-achieved without the flip scrambling the corner assignment.
+The data copy also precedes the winding flip, so the §4.5 walk starts from the
+face's first loop and runs in its original winding. The flip leaves each loop at its
+vertex with the data it was given. It changes which corner follows which, not the
+value at any vertex. Multires displacement grids are the exception: the flip remaps
+each one to the new winding ([`REVERSE_FACES.md`](REVERSE_FACES.md) §3.3).
 
 ---
 
@@ -369,8 +417,8 @@ reached — no source was adjacent to it directly or transitively. The operator
 counts how many destination faces it resolved; if that count is less than the
 input face count, it gathers the still-tagged faces into `faces_fail.out`.
 
-A destination face fails when it has no path of shared manifold edges to any
-unmarked face. The reachable triggers:
+A destination face fails when it has no path of shared edges to any unmarked face.
+The reachable triggers:
 
 - **The whole connected component is selected.** If every face of a connected
   surface is a destination, there is no unmarked face anywhere in it to inherit
@@ -417,8 +465,9 @@ happened to already match (§8).
 - **A single destination face touching a source.** Resolved in the first ring;
   inherits directly. The minimal success case.
 - **A thick destination region.** Boundary faces resolve first, then their
-  interior neighbours transitively, ring by ring (§4.2). Every face inherits
-  from the nearest surrounding source.
+  interior neighbours transitively, ring by ring (§4.2). Every face takes its face
+  data from a nearest source, with the §4.2 exception at edges of three or more faces;
+  corner data follows §4.5.
 - **Whole-component selection / isolated island.** No source reachable; every
   such face fails into `faces_fail.out`, unchanged (§5).
 - **Disconnected destination regions.** Each connected destination region floods
@@ -429,7 +478,8 @@ happened to already match (§8).
   edges are never frontiers (§4.1), so such a face cannot inherit and fails.
 - **Non-manifold shared edge.** When a destination face's resolving edge borders
   several sources, the first source reached around the radial cycle is used
-  (§4.3); the result is radial-order sensitive there.
+  (§4.3); the result is radial-order sensitive there. Corner data is stricter: only
+  the next loop on the radial cycle can donate (§4.5).
 - **Both flags off.** The flood runs as a reachability classifier only; nothing
   is copied but `faces_fail.out` is still correct (§1.1, §6).
 
@@ -442,9 +492,9 @@ sees **nothing** this operator does — it is the wrong yardstick here. The
 behaviour lives entirely on the **attribute and winding axes**, and the test
 strictness must match:
 
-- **Winding (`use_normals`).** A destination face adjacent to a real surface has
-  a *determinate* coherent winding after resolution (§4.4), so the
-  `use_normals` cases are pinned **winding-sensitively** with signed normals
+- **Winding (`use_normals`).** In a region that can be wound coherently with its
+  surround, every resolved face's winding is fixed whatever the flood order (§4.4),
+  so the `use_normals` cases are pinned **winding-sensitively** with signed normals
   (faces compared up to rotation only, the face normal compared signed) — the
   same strictness holes-fill uses for a surface hole
   ([`HOLES_FILL.md`](HOLES_FILL.md) §8). The `use_normals = false` contrast on
@@ -478,9 +528,11 @@ Strong cases to cover (building on fixtures in
 - **Transitive flood into a thick region.** A larger grid with an interior block
   selected; assert the innermost destination face — reachable only transitively —
   inherits the **face data** (material / smooth uniform across the whole region,
-  §4.5). Its interior **loop** corners stay at default (loop data is local, not
-  transitive), so the loop axis is pinned by an *exact* layer-aware comparison of
-  the resulting partial pattern, **not** by a uniform-UV assertion.
+  §4.5). Corners at vertices no surround face touches stay at default, so compare the
+  loop layer exactly rather than asserting a uniform UV.
+- **Corner tie-breaks.** Give every surround corner a distinct loop value, so the
+  result shows which side supplied each destination corner. A uniform surround cannot
+  show it. [`HOLES_FILL.md`](HOLES_FILL.md) §6.1 has a worked input.
 - **Disjoint destination regions flood independently.** A grid with two separate
   destination blocks that share no edge, each surrounded by sources carrying a
   *different* attribute value; assert each block inherits from its own surround

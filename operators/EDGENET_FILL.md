@@ -249,18 +249,21 @@ are enabled, exactly as in holes-fill.
 
 For each new cap that touches an existing face — directly, or transitively
 through other new caps — the flood copies the existing face's **material index,
-smooth bit, and face-domain custom-data**, plus its **per-corner loop data**
-(UVs, colours) across the shared boundary, and flips the cap if needed for
-coherent winding ([`HOLES_FILL.md`](HOLES_FILL.md) §6.2).
+smooth bit, and face-domain custom-data**, and flips the cap if needed for
+coherent winding ([`HOLES_FILL.md`](HOLES_FILL.md) §6.2). The cap's **per-corner loop
+data** (UVs, colours) is filled corner by corner from the faces across its sides
+([`FACE_ATTRIBUTE_FILL.md`](FACE_ATTRIBUTE_FILL.md) §4.5); a corner no donor reaches
+stays at default.
 
 The key interaction to internalise: the face-attribute copy carries the
 **material index and the smooth bit** as well as custom-data. So for a cap the
 flood reaches, the surrounding surface's material and smooth state **overwrite**
 the `mat_nr` / `use_smooth` values the §5 stamp just wrote. The observable rule:
 
-- **A cap that reaches an existing surface inherits the surface's material /
-  smooth / loop-data and coherent winding** — and the caller's `mat_nr` /
-  `use_smooth` are *not* observable on it (they were stamped, then overwritten).
+- **A cap that reaches an existing surface inherits the surface's material, smooth
+  flag and coherent winding**, and its corners are filled as described above. The
+  caller's `mat_nr` / `use_smooth` are *not* observable on it (they were stamped,
+  then overwritten).
   This is exactly holes-fill's behaviour ([`HOLES_FILL.md`](HOLES_FILL.md) §6.1).
 - **A cap in a fully free / isolated net** (no existing face anywhere the flood
   can reach from it) is **never visited by the flood**, so it keeps the §5 stamp:

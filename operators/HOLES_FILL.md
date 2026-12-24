@@ -61,9 +61,10 @@ The operator emits one output buffer:
 There is **no `normal` parameter** and no `mat_nr` / `use_smooth` knob: holes-fill
 does not let the caller choose orientation or material. Instead it *inherits* both
 from the surrounding surface — winding is made coherent with, and material / UV /
-smooth attributes are copied from, an adjacent pre-existing face (§6). Only a hole
-with no adjacent existing face (a free wire loop) has no surface to inherit from;
-its winding is set by a recalculate-face-normals pass over such caps (§6.3).
+smooth attributes are copied from, an adjacent face, either pre-existing or a cap
+resolved earlier (§6). Only a cap with no chain of shared edges to an existing face
+(such as the cap of a free wire loop) has no surface to inherit from; its winding is
+set by a recalculate-face-normals pass over such caps (§6.3).
 
 The operator carries the `NORMALS_CALC` and `SELECT_FLUSH` type flags.
 
@@ -131,7 +132,7 @@ The operator is **additive over a fixed vertex set**, then selectively
   boundary cycle (§4), then — if `sides != 0` and the cap is too large — deleted
   again (§5).
 - **Surviving caps inherit attributes and winding** from an adjacent existing
-  face (§6).
+  face or an earlier-resolved cap (§6).
 
 The radial-cycle consequence mirrors the other fills: each rim edge that
 previously bordered exactly one face (the rim of a hole in an existing surface)
@@ -555,44 +556,95 @@ removes it — the clean contrast that pins this parameter (§8).
 
 ## 6. Phase 4 — attribute inheritance and winding coherence
 
-After the surviving caps are settled, holes-fill copies the *surrounding*
-surface's attributes into them and makes their winding coherent. This is run as a
-flood-fill over the new faces, pulling data across each shared edge from an
-adjacent **existing** (untagged-as-new) face. Two independent things are
-inherited, both enabled for holes-fill:
+Holes-fill then runs [face-attribute-fill](FACE_ATTRIBUTE_FILL.md) once, with the
+surviving caps as its destination faces and both `use_data` and `use_normals` set.
+Caps deleted by §5 take no part. Every other face of the mesh is a source from the
+start, and each cap becomes a source as soon as it resolves, so a cap can inherit from
+an existing face or from another cap.
 
 ### 6.1 Custom-data inheritance (`use_data`)
 
-For each new cap adjacent to an existing face, the cap inherits the existing
-face's **face attributes** (material index, smooth flag, face-domain custom-data)
-and its **loop attributes** (per-corner data such as UVs and vertex colours,
-copied across the shared boundary). The flood propagates outward, so a cluster of
-several caps filling one large multi-loop hole all end up carrying the
-surrounding surface's attributes, inherited transitively from the first cap that
-touched existing geometry.
+**Face attributes** (material index, smooth flag, face-domain custom-data) come from
+one source face per cap and pass from cap to cap. Every cap the flood reaches carries
+a record that originated on the surrounding surface.
 
-This is why holes-fill needs no `mat_nr` / `use_smooth` knob: the patch is made
-to *match its surroundings* rather than take caller-specified values.
+**Loop attributes** (UVs, vertex colours) are copied corner by corner under
+[`FACE_ATTRIBUTE_FILL.md`](FACE_ATTRIBUTE_FILL.md) §4.5. For caps this means:
+
+- **A side has at most one donor.** A cap is built only across edges that border at
+  most one face (§4.1), so each of its sides has at most one other face: an existing
+  face or another cap. A cap that has not resolved yet donates nothing.
+- **The first corner**, where the outgoing side wins, is corner 0 of §4.6.
+- **At a vertex inside the hole**, where only caps meet, every corner stays at default.
+
+**Cap order.** All caps that border an existing face are in the first ring, and they
+resolve in reverse storage order ([`BMESH.md`](../BMESH.md) §3). When no face has been
+deleted from the mesh before the call, that is the reverse of the order in which §4.5
+built them. Each resolves through its last side, in §4.6 corner order, that borders an
+existing face. That side also picks the face whose face attributes it copies. Caps
+that touch only other caps follow in later rings.
+
+The example below caps a pentagonal hole, split by two wire edges, with three
+triangles. Vertices `0`–`4` are the rim, and `5`–`9` are the tips of five existing
+triangles, one across each rim edge:
+
+```
+   S0 = [1,0,5]   S1 = [2,1,6]   S2 = [3,2,7]   S3 = [4,3,8]   S4 = [0,4,9]
+   then wire edges (0,2) and (0,3)
+
+                3
+              / | \
+         S3 /   |   \ S2         rim edges:   S0 across 0-1, S1 across 1-2,
+          /     |     \                       S2 across 2-3, S3 across 3-4,
+        4   C   |  B   2                      S4 across 4-0
+          \     |   .' /
+        S4 \    | .'  /          wire edges:  0-2 between A and B,
+             \  |' A / S1                     0-3 between B and C
+                0 - 1
+                 S0
+```
+
+The faces are built in the order listed, each creating its missing edges closing edge
+first, and the wire edges follow with `0` as their first endpoint. All five rim edges
+and both wire edges are selected. The fill builds `A = [1,2,0]`, `B = [2,3,0]` and
+`C = [3,4,0]`, in that order, so they resolve `C`, `B`, `A`. Write `Sk@v` for the loop
+data of face `Sk` at vertex `v`:
+
+| Cap | Face data from | First corner | Second corner | Third corner |
+|---|---|---|---|---|
+| `C` | `S4` | `3`: `S3@3` | `4`: `S3@4` | `0`: `S4@0` |
+| `B` | `S2` | `2`: `S2@2` | `3`: `S2@3` | `0`: `S4@0`, from `C` |
+| `A` | `S0` | `1`: `S1@1` | `2`: `S1@2` | `0`: `S4@0`, from `B` |
+
+- **`C` at `4`** lies between `S3` and `S4`. The incoming side `3-4` wins.
+- **`A` at `1`** lies between `S0` and `S1`. It is the first corner, so the outgoing
+  side `1-2` wins.
+- **`B` at `0`** lies between two caps. `C` has resolved and `A` has not, so `C`
+  supplies it.
+- **`A` at `0`** lies between `B` and `S0`. The incoming side is `2-0`, so `B` supplies
+  it, with the value `B` took from `C`. `S0` gives `A` its face data but no corner data.
+
+Holes-fill has no `mat_nr` or `use_smooth` parameter because each cap takes these
+values from its surroundings.
 
 ### 6.2 Winding coherence (`use_normals`)
 
 Two faces sharing a manifold edge have coherent normals exactly when they
 traverse that shared edge in **opposite** directions (the same coherence rule as
 [`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §4 and [`EDGELOOP_FILL.md`](EDGELOOP_FILL.md)
-§5). For each cap adjacent to an existing face, the operator compares the
-direction the cap traverses the shared edge against the direction the existing
-face traverses it; if they agree (same direction → incoherent), the cap is
-**flipped** so the patched surface comes out with consistent normals.
+§5). For each cap it resolves, the flood compares the direction the cap traverses the
+shared edge with the direction its source face does. The source is an existing face or
+a cap resolved earlier. If they agree, the cap is **flipped**.
 
 ```
-   existing surface traverses the shared edge  1 -> 0.
+   the source face traverses the shared edge  1 -> 0.
 
    cap traverses 0 -> 1 (opposite)  -> coherent  -> keep
    cap traverses 1 -> 0 (same)      -> incoherent -> flip the cap
 ```
 
 For a cap that the flood reaches, this coherence pass overrides the §4.6 corner
-order: the cap ends up wound to match the surface it borders.
+order: the cap ends up wound to match its source face.
 
 ### 6.3 Caps the flood never reaches
 
@@ -710,6 +762,8 @@ Strong cases to cover (built on fixtures from
   a non-default material / smooth flag / UV layer; assert the cap inherited it
   (§6.1) — read back the cap's slot explicitly if the canonical form is
   topology-only.
+- **Several caps in one hole.** Give every surround corner a distinct value; §6.1 has
+  a worked input.
 - **Multiple holes in one call.** A surface with two separate holes; assert two
   caps, one per hole, in a single invocation.
 - **Under-edged / unclosable input (rejection).** A sub-3-edge set or an open
