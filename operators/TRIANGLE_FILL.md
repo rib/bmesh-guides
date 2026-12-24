@@ -279,10 +279,35 @@ is a guard: some crossing nets, and many upright collinear loops (§8), would ne
 finish without it. It also cuts short some that would. Later regions are still swept.
 
 `close(l, r)` adds the edge `l–r`, `l` stored first, to the fan it belongs to and
-raises both counts by one. If that fan already has an edge with the same lower
-end, nothing is added and the counts stay as they were. In a plain region the
-existing edge between `l` and `r`, input or added, is then retired, if there is
-one.
+raises both counts by one. If it is a duplicate there, nothing is added and the
+counts stay as they were. In a plain region a duplicate also retires the edge
+already there between `l` and `r`, input or added, if there is one. When `l` and `r`
+share a 2D position, the fan can hold both an edge stored `l–r` and one stored
+`r–l`, because duplicates are judged by lower end alone. The leftmost of the two is
+then retired. An edge stored `r–l` does not by itself make `l–r` a duplicate: `l–r`
+is added and nothing is retired.
+
+**One vertex at both ends.** Two edges of a fan can have the same lower end when
+several vertices share the apex's position. `close` can then add an edge to the fan
+being swept, and it does not mark the lower end `held`. A later splice can go to
+that vertex, and a splice is not checked for duplicates. If the two edges become
+`left` and `right`, `l` and `r` are one vertex. The fan does not end there. The
+rules above apply unchanged: the candidate is spliced or emitted as `[l, apex, l]`,
+and `close(l, l)` adds an edge from `l` to itself, which raises `l`'s count by two,
+unless it is a duplicate. For example, the loop `0 1 2 3 4` with vertex 0 at
+`(1, 0)`, 1 at `(1, 1)` and the other three at `(1, 2)` gives
+`(1,2,3) (4,3,1) (1,3,1)`.
+
+No valid face has the corners `[l, apex, l]`, but BMesh builds one in §5. Two of its
+sides are the edge between `l` and the apex. The third is `l`'s anchor edge
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5, "The disk's
+anchor edge"), whatever its other end. In the vote of §4 the first two sides cancel.
+The third votes if the anchor edge is a boundary input edge: `+1` when the existing
+face runs that edge away from `l`, `-1` when it runs it towards `l`. In §7 every use
+of an edge by this face counts as a face. In the example, `1–3` therefore has four
+and stays under `use_dissolve`; without the malformed face, `(1,2,3)` and `(4,3,1)`
+join into a quad. An implementation that leaves the face out must still sweep as if
+it had been emitted, or later triangles can differ.
 
 **Interior test.** `splice_vertex` looks for vertices inside the triangle. A
 vertex `s` is tested only if it comes after the apex in vertex order, is not
@@ -660,7 +685,8 @@ so the seed is not always the first visited corner.
 The triangles become faces in the order the sweep emitted them, region by region
 (§1.2.3, §1.2.4), after the vote of §4. A triangle is a triple `(a, b, c)`:
 left lower end, apex, right lower end, or left, right, apex when the vote flipped
-the fill. For each one:
+the fill. A triple that names one vertex twice takes the sides given in §1.2.4, "One
+vertex at both ends", in step 1. For each triple:
 
 1. **Find or create its sides** in the order `c–a`, `a–b`, `b–c`. A side whose
    two vertices already share an edge uses that edge. Otherwise a new edge is
@@ -826,7 +852,8 @@ fill faces the reader:
 
   The fill is empty when no edge is left after the trim or a vertex has 252 or more
   input edges (§1.2.2). It can also be empty when vertices of a loop share a 2D
-  position.
+  position. Such vertices can also give a triangle with one vertex at both ends
+  (§1.2.4).
 - **Loop is the rim of an existing hole.** The winding vote (§4) fires (some
   input edge is a boundary edge) and the fill is oriented to match the existing
   surface, patching the hole with coherent normals.
@@ -847,7 +874,7 @@ The fill is deterministic, and every choice in it follows a rule above. Compare
 whole meshes: after a raw, beautified or dissolved fill, the result should be
 isomorphic to BMesh's ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)).
 
-Two things can still separate two correct implementations:
+Three things can still separate two correct implementations:
 
 - **Rounding.** On a tilted plane, vertices that are level in exact arithmetic are
   ordered by the last bits of their 2D positions, and a vertex on a triangle's
@@ -856,6 +883,9 @@ Two things can still separate two correct implementations:
 - **Sort ties.** Two sorts depend on the C library when keys are exactly equal:
   the corner sort of §3.2, and the vertex order of §1.2.4 for vertices at one 2D
   position. This guide gives the stable order.
+- **A triangle with one vertex at both ends.** BMesh builds a malformed face from it
+  (§1.2.4). Whole meshes then differ if the other side leaves it out, so compare the
+  sweep's triangles instead.
 
 Four comparisons, by what each needs:
 
