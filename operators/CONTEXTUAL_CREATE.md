@@ -131,6 +131,11 @@ The counts are of the **selection only** — an edge that happens to be incident
 to two selected verts is *not* counted unless it, too, is in `geom`. This
 matters for the §5 predicate, which compares `totv` against `tote` directly.
 
+`geom` must list each element at most once. The operator counts entries and does
+not check for repeats, so a repeated one is outside its contract. Given one
+vertex twice, for example, §4 would join a vertex with no edges to itself, and
+for any other vertex would report an edge it already has.
+
 **Sub-operator buffers.** Each sub-operator's buffer is gathered from the mesh
 just before that sub-operator runs. It holds every edge flagged `NEW` (for §7,
 every face flagged `NEW`) in storage order ([`BMESH.md`](../BMESH.md) §3), not in
