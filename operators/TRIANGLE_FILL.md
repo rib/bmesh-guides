@@ -716,21 +716,43 @@ has both on its radial cycle.
 
 ## 6. The `use_beauty` pass
 
-When `use_beauty` is set, after the raw fill is built the operator runs the
-[beautify-fill operator](BEAUTIFY_FILL.md) with the AREA metric and no tag
-restriction. Its `faces` are the fill faces and its `edges` are all the mesh's
-edges except the input edges, both in storage order
-([`../BMESH.md`](../BMESH.md) §3). Only an edge between two fill triangles can
-rotate. For each such edge beautify considers rotating it: the edge `{a,c}` shared
-by triangles `(a,b,c)` and `(a,c,d)` can be replaced by the *other* diagonal
-`{b,d}` of the quad `a,b,c,d`. The rotation is taken when it improves the AREA
-metric, [`BEAUTIFY_FILL.md`](BEAUTIFY_FILL.md) §4.2, and the pass repeats until
-no rotation improves the fill.
+When `use_beauty` is set, the operator builds the whole raw fill (§5) and then runs
+the [beautify-fill operator](BEAUTIFY_FILL.md) on it, with the AREA metric and no
+tag restriction. It does not run the per-polygon 2D pass that triangulate uses
+([`BEAUTIFY_FILL.md`](BEAUTIFY_FILL.md) §1.1).
 
-The effect is purely a re-triangulation of the *interior*: the boundary edges
-and the vertex set are untouched; only which interior diagonals are present
-changes. Every rotated edge and the faces beside it become fill edges and fill
-faces (§5), so a dissolve pass sees the beautified edges.
+**Input.** `faces` holds the fill faces and `edges` holds all the mesh's edges
+except the input edges, both in storage order ([`../BMESH.md`](../BMESH.md) §3).
+The order of the edges seeds the worklist, so it matters when costs tie. The order
+of the faces has no effect. An edge can rotate only if it has exactly two faces
+and both are fill faces. Any such edge outside the input set is a fill edge, so
+passing the fill edges alone, in storage order, gives the same result.
+
+The pass reads the mesh as §5 left it:
+
+- The faces have their final winding, after any vote of §4. Each face that §5 created
+  took the radial entry of its three edges when it was built
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2), so an edge's
+  entry is on whichever of its created faces was built last. An edge whose two faces
+  were both found keeps the entry it had. The entry loop runs the way its face winds.
+  It decides which corner is `v2` in the cost
+  ([`BEAUTIFY_FILL.md`](BEAUTIFY_FILL.md) §2) and which face the rotation takes first.
+- Edges and faces that §5 found take part like created ones. A found face keeps
+  its own winding. A rotation can remove a found edge or face, and what the new
+  ones copy from it follows
+  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge rotate".
+
+**Rotation.** The edge `{a,c}` shared by triangles `(a,b,c)` and `(a,c,d)` can be
+replaced by the other diagonal `{b,d}` of the quad `a,b,c,d`. The rotation is taken
+when it improves the AREA metric ([`BEAUTIFY_FILL.md`](BEAUTIFY_FILL.md) §4.2) and
+no edge joins `b` and `d` yet. The order of the rotations and the end of the pass
+follow [`BEAUTIFY_FILL.md`](BEAUTIFY_FILL.md) §5.
+
+**Result.** The input edges and the vertex set are untouched. Every new diagonal
+becomes a fill edge, and the two faces beside it become fill faces. The edges and
+faces that rotations removed drop out, and the rest stay as §5 flagged them. A
+dissolve pass works on the result, and `geom.out` lists what is left in the storage
+order at the end of the call.
 
 The detailed edge-rotation rule and quality measure are the beautify operator's
 own contract; this operator simply invokes it over the fill region. The key
@@ -743,12 +765,12 @@ from-scratch constrained-Delaunay solver would.
 
 ## 7. The `use_dissolve` pass
 
-`use_dissolve` joins faces across the fill edges of §5. It runs after beautify
-when both flags are set.
+`use_dissolve` joins faces across the fill edges (§5, and §6 after a beautify
+pass). It runs after beautify when both flags are set.
 
-Walk the mesh's edges once, in storage order
-([`../BMESH.md`](../BMESH.md) §3). At each fill edge, count the faces it has at
-that moment, faces outside the fill included:
+Walk the mesh's edges once, in the storage order ([`../BMESH.md`](../BMESH.md) §3)
+they have after any rotations. At each fill edge, count the faces it has at that
+moment, faces outside the fill included:
 
 - **Two.** Join them with the pairwise, non-deleting face join
   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face join"),
@@ -775,9 +797,9 @@ as a face already in the mesh, both faces stay.
 
 **Order.** The order decides which edges survive around a hole. On a mesh with no
 free edge slots, the edges the call creates follow all older ones, in the order of
-§5. Beautify changes that: a rotation creates the new edge before it removes the
-old one, so the first rotated edge goes to the end and each later one takes the
-slot the rotation before it freed.
+§5. Each beautify rotation puts its new edge in another slot than the edge it
+replaces ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
+rotate", *Storage slots*).
 
 **Example.** In the fill of §1.2.4 the fill edges in storage order are
 `pC, Ap, Bp, rC, Bq, Br`:
@@ -884,7 +906,10 @@ Three things can still separate two correct implementations:
 - **Rounding.** On a tilted plane, vertices that are level in exact arithmetic are
   ordered by the last bits of their 2D positions, and a vertex on a triangle's
   border falls on either side. The arithmetic as §3.4 and §1.2.4 give it reproduces
-  both.
+  both. With `use_beauty`, the last bits of the cost also choose between diagonals
+  that tie, which is common when a ring's corners lie on one circle.
+  [`BEAUTIFY_FILL.md`](BEAUTIFY_FILL.md) §2 and §4.2 give the corner order and the
+  arithmetic.
 - **Sort ties.** Two sorts depend on the C library when keys are exactly equal:
   the corner sort of §3.2, and the vertex order of §1.2.4 for vertices at one 2D
   position. This guide gives the stable order.

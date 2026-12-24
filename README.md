@@ -1370,17 +1370,16 @@ its Euler-operator core:
     visited-state guard** that prevents cycling — deterministic for a fixed
     input + metric, but a local (not global) optimum. The chapter develops the
     §1 slot set (`faces`, `edges`, `use_restrict_tag`, `method`) and §1.1
-    relationship to loopmesh's existing per-polygon beauty pass (shared AREA
-    kernel; the standalone op adds the ANGLE metric, the live-mesh edge-rotation
-    driver, and the cycle guard), the §2 quad/diagonal structural picture, the
+    comparison with the per-polygon 2D beauty pass (which operators run which, and
+    how the two differ), the §2 quad/diagonal structural picture, the
     §3 edge-eligibility gates, the §4 beauty cost metric (§4.1 ANGLE dihedral,
     §4.2 AREA area-over-perimeter), the §5 convergence loop (worklist +
     visited-state cycle prevention + bounded local re-score), the §6
     constraint-edge protection (by omission / `use_restrict_tag` / structural
     gates), the §7 invariant output picture, the §8 edge cases, and the §9
     equivalence analysis. Reuses the edge-rotate surgery of
-    [`ROTATE_EDGES.md`](operators/ROTATE_EDGES.md) §2 and is the standalone form
-    of [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) §6's `use_beauty` pass.
+    [`ROTATE_EDGES.md`](operators/ROTATE_EDGES.md) §2. It is the pass that
+    [`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md) §6 runs under `use_beauty`.
 62. **[`HOLES_FILL.md`](operators/HOLES_FILL.md)** — the **holes-fill** operation:
     take a *set of boundary edges*, discover the minimal closed cycles they bound,
     and cap each discovered hole with a **single n-gon**, then filter by perimeter

@@ -3,17 +3,16 @@
 This document describes the **beautify-fill** operation: given an existing
 patch of triangles, **rotate its interior diagonals** to a better-shaped (more
 Delaunay-like) triangulation, and keep rotating until no rotation improves the
-patch any further. It creates **no** vertices, edges, or faces and deletes
-none either — the vertex set, the patch boundary, and the triangle *count* are
-all invariant. The only thing that changes is *which* interior diagonal is
-present at each shared edge.
+patch any further. The vertices, the patch boundary, and the number of edges and
+triangles stay the same. Each rotation replaces one interior edge and the two
+triangles on it.
 
-It is the standalone form of the same "beautify pass" that
-[`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §6 runs (under `use_beauty`) and that the
-triangulate operator's Beauty methods run on a freshly-cut n-gon. Where those
-callers beautify a triangulation they *just produced*, beautify-fill beautifies
-an *arbitrary* triangle set the caller hands it on the live mesh, flipping only
-the edges the caller declares rotatable.
+It works on any triangle set the caller names in the live mesh, and rotates only
+the edges the caller lists. Two operators run it on faces they have just built:
+triangle-fill under `use_beauty` ([`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §6) and
+bridge-loops between loops of unequal length
+([`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §7). The BEAUTY method that triangulate has
+for n-gons is another pass, which works on triangle indices in 2D (§1.1).
 
 ```
    input: a strip of two triangles with a "wrong" diagonal
@@ -34,9 +33,10 @@ the edges the caller declares rotatable.
    prefers the other diagonal                             triangles (a,b,c)(a,c,d)
 ```
 
-(The corners `a, b, c, d` in this figure correspond to `v1, v2, v3, v4` in §2's
-vertex naming — `a↔v1`, `b↔v2`, `c↔v3`, `d↔v4` — so the "wrong" shared edge
-`b-d` here is the current diagonal `v2-v4` there.)
+(When the radial entry of `b-d` is in `(a,b,d)` and that face winds `a → b → d`, the
+corners `a, b, c, d` in this figure correspond to `v1, v2, v3, v4` in §2's vertex
+naming — `a↔v1`, `b↔v2`, `c↔v3`, `d↔v4` — so the "wrong" shared edge `b-d` here is
+the current diagonal `v2-v4` there.)
 
 The single most important fact about this operator, and the one a faithful
 port must reproduce exactly, is in **§4**: the rotation is a *greedy local
@@ -66,7 +66,7 @@ knobs:
 | `faces` | face set | (required) | The triangle patch to beautify. Only faces that are triangles participate; any non-triangle in the set is **ignored** (it is silently dropped from consideration — §3). A face being in this set is what makes its shared edges *eligible* to rotate. |
 | `edges` | edge set | (required) | The edges that are **allowed** to rotate. An edge rotates only if it is in this set *and* passes the §3 eligibility gates. Any edge **omitted** from this set is a **constraint edge** — it is never rotated, regardless of how beneficial a rotation would be. This is the operator's protection mechanism (§6). |
 | `use_restrict_tag` | bool | `false` | When set, an edge rotates only when its two **opposite corner vertices** (the apexes of the two flanking triangles, §2) differ in their tag state — one tagged, one not. Every rotation then creates an edge from a tagged vertex to an untagged one (§6.2). |
-| `method` | int enum | `AREA` (0) | Which beauty metric decides a rotation: `AREA` (0) — an area-over-perimeter ratio test on the projected quad (§4.2); `ANGLE` (1) — a dihedral-angle test between the two triangles' normals (§4.1). The slot has **no initialiser**, so an unset `method` zero-inits to `AREA` (0); `ANGLE` is the explicit opt-in. (The in-tree triangulate caller invokes beautify-fill without setting `method`, so it runs the AREA metric — consistent with the AREA-only per-polygon path of §1.1. Bridge-loops passes `ANGLE` for its unequal-length bands, [`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §7.) The two can pick different diagonals (§4.1). |
+| `method` | int enum | `AREA` (0) | Which beauty metric decides a rotation: `AREA` (0) — an area-over-perimeter ratio test on the projected quad (§4.2); `ANGLE` (1) — a dihedral-angle test between the two triangles' normals (§4.1). The slot has **no initialiser**, so an unset `method` zero-inits to `AREA` (0); `ANGLE` is the explicit opt-in. (Triangle-fill leaves `method` unset, so its `use_beauty` pass runs AREA. Bridge-loops passes `ANGLE` for its unequal-length bands, [`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §7.) The two can pick different diagonals (§4.1). |
 
 The operator emits one output buffer:
 
@@ -74,33 +74,54 @@ The operator emits one output buffer:
 |---|---|---|
 | `geom.out` | mixed element set (edges ∪ faces) | Every edge that was **actually rotated**, plus the two faces flanking each such edge (the faces whose corner-set changed). An edge that was eligible but never beneficial to rotate is **not** reported; a patch that was already optimal yields an **empty** `geom.out` (§8). §7 gives the order. |
 
-There is no vertex slot and no new geometry of any kind: beautify-fill is a
-pure re-triangulation in place.
+There is no vertex slot, because no vertex is created or removed.
 
 ### 1.1 Relationship to the per-polygon beauty pass
 
-loopmesh already carries a beauty pass for the *triangle-fill / triangulate*
-callers: the 2D, single-simple-polygon `beautify_polygon` /
-`beautify_polygon_protected` over a coordinate array and a triangle-index array.
-The standalone `beautify_fill` operator is a **superset** of that machinery, and
-the two share exactly one thing — the **AREA cost metric** — while differing in
-several load-bearing ways:
+BMesh has two beauty passes. This operator rotates edges of the mesh. The
+per-polygon pass
+([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §8)
+improves the triangulation of a single face while it is still a list of corner
+indices in 2D.
 
-| | Per-polygon beauty pass (triangle-fill `use_beauty`) | Standalone `beautify_fill` operator |
+| Caller | Pass |
+|---|---|
+| `triangle_fill` with `use_beauty` ([`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §6) | `beautify_fill`, AREA, no tag restriction |
+| `bridge_loops` on loops of unequal length ([`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §7) | `beautify_fill`, ANGLE, with the tag restriction |
+| `triangulate` with `ngon_method` BEAUTY, the default | per-polygon |
+| `connect_verts_concave` on each concave face ([`CONNECT_VERTS_CONCAVE.md`](CONNECT_VERTS_CONCAVE.md) §4.1) | per-polygon |
+| the `_beauty` tessellation entry point, which creates no faces | per-polygon |
+
+No other BMesh operator runs either pass. The per-polygon callers use theirs on
+faces of five or more corners. For a face of four they choose between its two
+diagonals once, with no descent.
+
+Both passes rotate the cheapest edge first, and AREA scores the same way in both
+(§4.2). They differ in the rest:
+
+| | Per-polygon pass | `beautify_fill` |
 |---|---|---|
-| Domain | One simple polygon, given as a 2D coordinate array + triangle indices | An arbitrary triangle patch on the **live mesh**, given as face + edge sets |
-| Rotation | Index swap in a private half-edge array (no mesh touched until commit) | `BM_edge_rotate` directly on the live radial cycles (§3) |
-| Metric | AREA only, computed once in a fixed 2D frame | AREA **or** ANGLE (§4); the 3D quad is re-projected per edge for AREA |
-| Cycle guard | **No per-edge visited-state set** — working in one fixed 2D frame lets it skip the per-edge state set (the real saving). It is *not* strictly monotone, so it still suppresses near-tie ping-pong, but with a small area-scaled negative-cost epsilon rather than a state set | **Required** — per-edge re-projection (AREA) and the dihedral metric (ANGLE) are not globally monotone, so a per-edge **visited-state set** is needed to stop ping-ponging (§5.2) |
-| Holes | None — boundary is the single index cycle | The patch may be any face set; "boundary" is *whatever is not in the `edges` rotatable set* (§6) |
+| Input | the 2D corners of one polygon without holes, and its triangles as index triples | sets of faces and edges in the mesh |
+| Rotation | rewrites the triples; `triangulate` and `connect_verts_concave` build faces from the final ones | an edge rotate per step, which replaces the edge and both faces (§2) |
+| What may rotate | every interior diagonal | listed edges that pass §3 |
+| Metric | AREA | AREA or ANGLE (§4) |
+| 2D frame | one for the polygon, from the face's stored normal | a new one each time a quad is scored with AREA (§4.2) |
+| Both apexes on the same side of the current diagonal in 2D | always rotates, if the candidate is valid | never rotates under AREA (§4.2) |
+| Candidate diagonal already an edge of the mesh | not checked | refused (§3 gate 4) |
+| Cost that puts an edge in the worklist | any negative cost at the first scoring; after that, below `-1e-6 * max(A, 1)` | any negative cost |
+| Guard against cycles | the threshold in the row above | the visited states of §5.2 |
+| Re-scored edge still in the worklist | removed if its new cost misses the threshold; otherwise keeps its node, which moves only if the cost changed | always removed, then inserted as a new node if §5.2 allows it and its new cost is negative (§5.3) |
 
-The practical consequence for a loopmesh port: the AREA cost kernel is already
-written (`beautify_quad_cost` / `beautify_quad_cost_2d` / `_ex`), and can be
-reused verbatim. What beautify-fill adds is (a) the **ANGLE** metric (§4.1),
-(b) the live-mesh edge-rotation driver in place of the half-edge array, and
-(c) the **visited-state cycle guard** (§5.2), which on the live mesh replaces
-the cheaper fixed-frame cost-epsilon the 2D pass relies on to avoid
-ping-ponging.
+`A` is the mean area of four triangles: the quad's two current ones and its two
+candidates. The threshold stops two nearly equal diagonals from replacing each
+other forever through rounding.
+
+Neither metric compares how the two faces wind in the mesh. Two triangles wound
+against each other are scored like any other pair, and can rotate (§2).
+
+One pass cannot stand in for the other. Where both choose the same diagonals, the
+edges and faces can still end in different storage slots, and a dissolve that follows
+can then leave other n-gons ([`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §7).
 
 ---
 
@@ -126,6 +147,14 @@ document:
               v3                       candidate diagonal: v1-v3
                                        candidate triangles: (v1,v2,v3) and (v1,v3,v4)
 ```
+
+The radial entry of `e` ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+§6.2) decides which corner gets which name. The entry loop runs from `v2` to `v4`,
+and `v1` is the apex of its face. `v3` is the apex of the other face. Both metrics
+use these names, read from the radial entry as it stands each time the edge is
+scored. When the two triangles wind consistently, starting from the other loop would
+swap `v1` with `v3` and `v2` with `v4`. In exact arithmetic the cost stays the same,
+but it can round differently and settle a tie the other way.
 
 Rotating `e` replaces the diagonal `v2-v4` with `v1-v3`: the two triangles
 `(v1,v2,v4)` and `(v2,v3,v4)` become `(v1,v2,v3)` and `(v1,v3,v4)`. The four
@@ -153,6 +182,12 @@ with every stored normal in the mesh recomputed. Run nested, as inside
 triangle-fill's `use_beauty` pass, it gets no refresh, and the rotated
 triangles keep the stored normals §9 gives them until an outer operator
 carrying the flag returns.
+
+At the start of every call, even one that rotates nothing, the operator clears one
+of the two general-purpose tags ([`../BMESH.md`](../BMESH.md) §6) on every edge of
+the mesh, listed or not. It is the tag `use_restrict_tag` reads on vertices (§6.2).
+The operator does not restore the edge tags, and it does not clear the tags of
+vertices or faces.
 
 ---
 
@@ -227,9 +262,7 @@ quantities — the ANGLE metric *minimises* a dihedral angle, so its cost is
 `angle_after − angle_before` (§4.1), while the AREA metric *maximises* an
 area-over-perimeter ratio, so its cost is `fac_before − fac_after` (§4.2). Do
 not assume a unified "after − before" formula — that ordering is correct only
-for ANGLE; the per-metric ordering is given in §4.1 and §4.2. The corner
-geometry is read off the rotated edge's two radial loops, so the quad
-orientation is intrinsic to the mesh, not supplied by the caller.
+for ANGLE; the per-metric ordering is given in §4.1 and §4.2.
 
 ### 4.1 The ANGLE metric (opt-in)
 
@@ -289,11 +322,10 @@ Two cases depend on this form:
 
 ### 4.2 The AREA metric (default)
 
-The AREA metric is the same kernel the per-polygon beauty pass uses (§1.1;
-loopmesh `beautify_quad_cost` / `beautify_quad_cost_2d_ex`). It works in 2D, so
-it first **projects** the quad onto a plane, then scores each diagonal by an
-**area-over-perimeter ratio** summed across that diagonal's two corner
-triangles.
+The AREA metric works in 2D. It first **projects** the quad onto a plane, then
+scores each diagonal by an **area-over-perimeter ratio** summed across that
+diagonal's two corner triangles. The per-polygon pass scores the same way, in the
+polygon's one 2D frame, without the sign check below or the degenerate lock (§1.1).
 
 **Projection.** Derive a plane normal from the two *current-diagonal* corner
 triangles' cross products (their unnormalised sum), and project all four corners
@@ -433,12 +465,11 @@ all, and `geom.out` comes back empty).
 
 A diagonal can be rotated, then a neighbouring rotation can change the local
 geometry so the *original* diagonal again looks beneficial, and the descent
-could ping-pong between the two states forever. The per-polygon 2D pass avoids
-this more cheaply — a single fixed 2D frame plus a small area-scaled
-negative-cost epsilon suppresses near-tie ping-pong without any per-edge state
-set — but the live-mesh operator needs the explicit guard: per-edge
-re-projection (AREA) and the dihedral metric (ANGLE) are not globally monotone,
-so the cost-epsilon trick alone does not bound the descent.
+could ping-pong between the two states forever. A cost threshold like the
+per-polygon pass's (§1.1) would not rule that out here. AREA scores each quad in
+its own plane. ANGLE scores the fold across one edge, while the rotation also
+changes the folds across the quad's four sides. Neither gives a total over the
+patch that falls with every rotation.
 
 The guard is a **per-edge set of states the edge has rotated into**. A state is
 the edge's *combinatorial signature*: the unordered pair of its two endpoint
@@ -521,12 +552,9 @@ caller typically uses them.
 
 The caller decides exactly which edges may rotate by what it puts in the `edges`
 buffer. Any edge left out is a **constraint edge** and is never touched. This is
-how the triangulate / triangle-fill callers protect the *original boundary* of a
-fill while beautifying only the interior diagonals: they pass the patch's new
-faces in `faces` and pass the **complement of the boundary** in `edges` (every
-edge *except* the marked constraint edges). The boundary edges, being absent
-from `edges`, are immovable; only the freshly-created interior diagonals are
-eligible.
+how triangle-fill protects its input edges ([`TRIANGLE_FILL.md`](TRIANGLE_FILL.md)
+§6). It passes the fill faces in `faces` and every edge of the mesh except the
+input edges in `edges`. An input edge between two fill triangles therefore stays.
 
 ### 6.2 The `use_restrict_tag` restriction
 
@@ -549,9 +577,7 @@ vertex, never join two vertices of the same loop.
 Even for an edge in the `edges` set, the §3 gates 2–5 act as constraints: a
 non-manifold edge, an edge bordering a non-triangle or non-patch face, an edge
 whose rotation would duplicate an existing edge, and an edge whose rotation
-would flip a face are all left in place. A loopmesh port must treat all three
-mechanisms as the *combined* definition of "rotatable" — there is no separate
-constraint list to consult.
+would flip a face are all left in place.
 
 ---
 
@@ -672,23 +698,5 @@ This drives the test strategy, cleanest first:
    either, so use several sizes and starting corners. The 24 integer points on
    `x² + y² = 325` give exact ties.
 
-### Oracle availability
-
-Running BMesh's `beautify_fill` BMOP as an A/B oracle uses two FFI shims: a
-plain `bms_beautify_fill` (face set + rotatable-edge set + `use_restrict_tag` +
-`method`), and a capturing `bms_beautify_fill_out` variant that additionally
-copies the `geom.out` touched set (rotated edges + their flanking faces) into a
-caller buffer. The capturing variant doubles as a size probe — called with a
-zero-capacity buffer it returns the total `geom.out` element count without
-writing, which is what the already-optimal no-op test uses to assert an empty
-touched set. Both forward `method` directly (`0` = AREA, `1` = ANGLE, §1/§4).
-
-Strategy 1 (the already-optimal empty-`geom.out` no-op) and strategy 2 (the
-single-rotation isomorphism on an irregular strip) are the landed runnable
-self-test scaffolds: each runs the BMesh path twice — once as the oracle, once
-inside a marked `STUB` block standing in for the future `LoopMesh::beautify_fill`
-— and asserts the two canonical forms match. They are strict and need no new
-comparison infrastructure. Each scaffold passes `method` explicitly so it pins a
-known metric rather than relying on the default. When the loopmesh side lands,
-the stub block is swapped for the `LoopMesh::beautify_fill` call shown in its
-`Replacement (when ready):` comment.
+`bms_beautify_fill` runs BMesh's operator, and `bms_beautify_fill_out` also returns
+`geom.out`.
