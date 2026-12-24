@@ -103,8 +103,9 @@ The operator's footprint depends entirely on which branch fires:
   vert, or a single face that dissolves to nothing — leaves the mesh unchanged
   (§11).
 
-Because the branches are mutually exclusive by the return-or-fall-through
-structure, at most one kind of footprint occurs per call.
+At most one branch per call creates or merges faces. Edges that §5 or edge-net
+prepare (§6) added on the way stay in the mesh, whichever branch finishes and
+even if none makes a face.
 
 ---
 
@@ -113,8 +114,7 @@ structure, at most one kind of footprint occurs per call.
 Before any routing, the operator walks `geom` once, tags each element with an
 internal `NEW` flag, and tallies `totv`, `tote`, `totf` — the number of
 selected verts, edges, and faces respectively. Every downstream guard is a
-predicate over that triple; the `NEW` flag is what the sub-operators are handed
-(e.g. edge-net fill is run over "the `NEW`-flagged edges").
+predicate over that triple.
 
 ```rust
 let (mut totv, mut tote, mut totf) = (0, 0, 0);
@@ -130,6 +130,13 @@ for el in geom {
 The counts are of the **selection only** — an edge that happens to be incident
 to two selected verts is *not* counted unless it, too, is in `geom`. This
 matters for the §5 predicate, which compares `totv` against `tote` directly.
+
+**Sub-operator buffers.** Each sub-operator's buffer is gathered from the mesh
+just before that sub-operator runs. It holds every edge flagged `NEW` (for §7,
+every face flagged `NEW`) in storage order ([`BMESH.md`](../BMESH.md) §3), not in
+the order `geom` lists them. Edges added by §5 and by edge-net prepare are
+flagged `NEW` too, and each is listed at its place in storage. A new edge that
+refills a freed slot can therefore come before the selected edges.
 
 ---
 
@@ -224,19 +231,25 @@ edges §5 may have just added).
 
 **Action, two delegated steps:**
 
-1. Run [edge-net prepare](EDGENET_PREPARE.md) over the `NEW`-flagged edges,
-   gathered in mesh edge order (that is prepare's input order, which picks its
-   chain seeds and so its bridge direction, §4 and §5 there). This
-   bridges the free endpoints of one or two open chains with connecting edges,
-   turning an almost-closed net into a closed one; a branched net is left
-   unchanged (that operator's §3 rejection). Every edge prepare reports in its
-   `edges.out` is folded back into the `NEW` set so the fill sees it.
+1. Run [edge-net prepare](EDGENET_PREPARE.md) over the `NEW`-flagged edges.
+   Their order (§3) picks prepare's chain seeds, and so which chain is chain one
+   and, for a chain of two or more edges, where it starts and ends. That sets
+   each bridge's direction. It can also change how two chains are paired,
+   unless their four ends are the corners of a flat convex quad with each
+   chain's two ends next to each other. With three or more open chains it
+   picks which two are bridged (§4 and §5 there). Prepare bridges the free
+   endpoints of one or two open chains with connecting edges, turning an
+   almost-closed net into a closed one; a branched net is left unchanged (that
+   operator's §3 rejection). Every edge prepare reports in its `edges.out` is
+   folded back into the `NEW` set so the fill sees it. No edge leaves the set,
+   so a net that prepare rejects still goes to the fill.
 2. Run [edge-net fill](EDGENET_FILL.md) over the (now possibly larger) `NEW`
    edge set, passing the caller's `mat_nr` and `use_smooth` and an effectively
    unbounded `sides` limit (so the inert-`sides` behaviour of
    [`EDGENET_FILL.md`](EDGENET_FILL.md) §6.3 never trims anything). The fill
    discovers the minimal closed cycles the net bounds and caps each with one
-   n-gon.
+   n-gon. It uses its buffer only as a set; its seeds follow the order of
+   [`HOLES_FILL.md`](HOLES_FILL.md) §4.5.
 
 If the fill produced **any** face, copy its `faces.out` to the operator's own
 `faces.out` and **return**. If it produced none (the net closed no cycle), fall
@@ -266,6 +279,14 @@ If dissolve reports a non-empty `region.out` (it merged at least one connected
 region into a larger face), copy that to `faces.out` and **return**. Otherwise
 fall through to §8.
 
+The buffer order (§3) makes each region's earliest face in storage order the
+first face of its merge. The merged face copies that face's material and other
+per-face data. It takes its winding and loop head from the first boundary edge
+of that face, or of the next face in the region's order that has one
+([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.2). If a face already has the
+merged cycle, that face is kept instead, with its own data, winding and loop
+head (§4.2 there).
+
 The deliberate subtlety: dissolve is run **even on a single selected face**.
 A single face has no edge-adjacent selected neighbour to merge with, so
 dissolve produces nothing and this branch falls through — which is the intended
@@ -278,20 +299,35 @@ face from the face's own verts. See §11.
 
 ## 8. Branch 5 — edgeloop fill
 
-**Precondition:** `tote > 2` — more than two selected edges. (Reached only if
-neither §6 nor §7 returned.)
+**Precondition:** `tote > 2` — more than two selected edges, counting the two
+§5 adds but not prepare's bridges. (Reached only if neither §6 nor §7 returned.)
+Two selected edges that prepare closed into a triangle are not capped here.
 
 **Action:** run [edgeloop fill](EDGELOOP_FILL.md) over the `NEW`-flagged edges;
 if it produced any face, copy `faces.out` and **return**; otherwise fall through
-to §10.
+to §10. The buffer (§3) includes the edges §5 and prepare added, so a chain they
+closed is capped as a loop. Its order picks where each loop's walk starts
+([`EDGELOOP_FILL.md`](EDGELOOP_FILL.md) §5.1). That decides the winding of a free
+loop or a tied vote, and can change the loop head of any cap.
 
-This branch is a **fallback for the case edge-net fill (§6) fails on**. Edge-net
-fill discovers cycles by a two-front minimal-cycle walk and can fail to close a
-loop that lies *around* existing geometry (where the fronts get blocked by
-already-faced edges); the stricter "order this closed loop and cap it"
-[edgeloop fill](EDGELOOP_FILL.md) succeeds there. In the common case — a caller
-filling empty space — §6 already handled it and this branch never fires, which
-is why it sits after the edge-net path despite both being edge-driven.
+This branch caps loops that edge-net fill (§6) refuses. Edge-net fill cannot cap
+a loop when one of its edges already has two or more faces
+([`HOLES_FILL.md`](HOLES_FILL.md) §4.1), when the loop fails the
+spans-distinct-faces gate (§4.3 there), or when the overlap test refuses it (§4.4
+there). [Edgeloop fill](EDGELOOP_FILL.md) applies none of these tests. Once its
+buffer passes the checks of §3 and §4 there, it skips a loop only when a face
+already has that vertex cycle (§6 there).
+
+**Worked example.** Vertices 0 to 5 form a hexagon. The triangle `0, 2, 4` is
+built first, then the wire edges `(0,1) (1,2) (2,3) (3,4) (4,5) (5,0)`, each
+written with its first endpoint first. `geom` lists the six wire edges starting
+from `(1,2)`, with `(0,1)` last. Edge-net fill refuses the hexagon because it
+contains all three of the triangle's vertices ([`HOLES_FILL.md`](HOLES_FILL.md)
+§4.4). No wire edge has a face, so the loop is free. The buffer starts at
+`(0,1)`, so the walk starts at 0. It leaves by `(0,1)`, which was built before
+`(5,0)`, giving `0, 1, 2, 3, 4, 5` and the cap `5, 0, 1, 2, 3, 4`. A buffer in
+`geom`'s order would start at 1 and also leave by `(0,1)`, built before `(1,2)`.
+That walk is `1, 0, 5, 4, 3, 2` and the cap is the reverse, `2, 1, 0, 5, 4, 3`.
 
 ---
 

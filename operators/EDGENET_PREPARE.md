@@ -239,22 +239,21 @@ joining its two free endpoints, turning the path into a loop. A chain of exactly
 
 ### 5.2 Two chains — two connecting edges, bowtie-avoided
 
-Two surviving chains — chain one with free ends `a, b`, chain two with free ends
-`c, d` — are joined into a single closed loop by **two** new edges. There are two
-ways to pair the ends across the gap: `{a–c, b–d}` or `{a–d, b–c}`. One of these
-threads the two chains into a clean ring; the other crosses them into a
-self-intersecting **bowtie**. Prepare picks the clean pairing by a small
-geometric test on the four endpoint positions:
+Two surviving chains are joined into a single closed loop by **two** new edges.
+Let chain one run from its start `a` to its end `b`, and chain two from its start
+`c` to its end `d`. There are two ways to pair the ends: `{a–c, b–d}`, start to
+start, or `{a–d, b–c}`, start to end. Prepare compares the quads the two pairings
+close, and splits both along the diagonal that leaves `a`:
 
-- Consider the quadrilateral on the four endpoints. Each candidate pairing
-  corresponds to closing that quad with one of its two diagonals, splitting it
-  into a pair of triangles.
-- For each candidate, measure how **consistently wound** its two triangles are by
-  taking the **dot product of the two triangles' normals** — close to `+1` for a
-  near-planar, non-crossing quad; small or negative when the quad folds or
-  crosses on itself (the bowtie).
-- Keep the pairing whose triangle pair has the **larger** normal dot (the more
-  coplanar, non-crossing closure); discard the bowtie pairing.
+- `{a–c, b–d}` closes the quad `a, b, d, c`, split along `a–d` into the triangles
+  `a, b, d` and `a, d, c`.
+- `{a–d, b–c}` closes the quad `a, b, c, d`, split along `a–c` into the triangles
+  `a, b, c` and `a, c, d`.
+
+For each quad, take the dot product of its two triangles' unit normals. It is
+`+1` when the quad is flat and both triangles turn the same way, and lower when
+the quad folds or crosses itself in a **bowtie**. The pairing with the larger dot
+product wins. A tie keeps `{a–c, b–d}`.
 
 ```
    ends a,b (chain 1) and c,d (chain 2). Two ways to close, each adding
@@ -283,10 +282,13 @@ geometric test on the four endpoint positions:
 ```
 
 Having chosen the pairing, the operator creates the two connecting edges between
-the matched endpoints. The choice is a **deterministic function of the four
-endpoint positions**, so the resulting edge set is determinate (§8) — there is no
-walk-order or floating tie that makes the *topology* of the result ambiguous,
-short of an exactly-degenerate symmetric configuration where the two dots tie.
+the matched endpoints. Because both diagonals leave `a`, the pairing can depend on
+which chain is chain one and which end it starts from, and on a tie also on where
+chain two starts. The order of the `edges` slot decides which chain is chain one
+and where a chain of two or more edges starts (§4); a one-edge chain starts at
+its edge's first endpoint. None of this can change the pairing when the four ends
+are the corners of a flat convex quad with each chain's two ends next to each
+other, as in the diagram.
 
 ### 5.3 The no-duplicate guarantee
 
@@ -344,11 +346,12 @@ directly:
   required — the new edges are simply present.
 - **No face, so no winding axis on prepare's own output.** The canonical form
   compares edges as unordered vertex pairs, so the two-chain pairing (§5.2) is
-  observable as *which vertex pairs* gained an edge. That pairing is determinate
-  from positions and is compared **value-sensitively** (the exact endpoint pairs
-  must match). The bridges' endpoint order (§5) is not visible to that
-  comparison, but it fixes the winding of a cap a later fill builds across the
-  bridge, so a prepare-then-fill comparison observes it.
+  observable as *which vertex pairs* gained an edge. That pairing follows
+  from the four end positions and the chains' order and starts (§5.2), and is
+  compared **value-sensitively** (the exact endpoint pairs must match). The
+  bridges' endpoint order (§5) is not visible to that comparison, but it fixes the
+  winding of a cap a later fill builds across the bridge, so a prepare-then-fill
+  comparison observes it.
 - **No-op cases are gate-visible too.** A rejected branch net (§3), a lone single
   edge (§7), an already-closed loop (§4), or a third chain (§7) all leave the edge
   set unchanged — which the canonical form sees as "identical mesh," i.e. a

@@ -140,7 +140,7 @@ the mesh unchanged) rather than a partial result:
 ### 3.2 Seed edge and vertex order
 
 Discovery visits the tagged edges in the mesh's edge storage order
-([`../BMESH.md`](../BMESH.md) §1, *Storage order*). The order of the `edges`
+([`../BMESH.md`](../BMESH.md) §3, *Storage order*). The order of the `edges`
 slot plays no part; the slot only says which edges are tagged. The first tagged
 edge not yet claimed by a loop becomes the **seed** of a new loop. Each loop's
 seed is therefore its earliest edge in storage order, and the loops enter the
@@ -745,7 +745,7 @@ bands and of the surrounding mesh are not part of it.
    they are. If a split recreates a triangle the mesh already had, both copies
    stay.
 
-   The quads are split in face storage order ([`../BMESH.md`](../BMESH.md) §1),
+   The quads are split in face storage order ([`../BMESH.md`](../BMESH.md) §3),
    not in step order. The two differ when a step reused an older quad or when a
    new face filled a freed slot. The order does not change any quad's diagonal.
    It decides two things:

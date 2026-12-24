@@ -179,9 +179,12 @@ across the whole mesh — see §6).
 
 For regions of two or more faces, the walker emits the full set of
 visited faces and the operator passes them as one batch to
-`BM_faces_join`. The traversal order within a region is the walker's
-arbitrary BFS / DFS order; the order is irrelevant because the merge
-primitive consumes them as an unordered set.
+`BM_faces_join`. The region is listed breadth-first from its seed, the
+region's first face in the `faces` slot. Each face visits its edges from
+its loop head, and each crossable edge (§3.3) appends the face across it
+if that face is not yet listed. The order matters: the first face
+supplies the union's per-face data, and the first boundary edge met
+supplies its winding and loop head (§4.1.2).
 
 ### 3.3 The crossability predicate, in full
 
@@ -447,15 +450,19 @@ The primitive does exactly four things, in this order:
    one set of vertices (`kill_verts`) — by the rule in §4.1.3. This
    step *decides* what dies; nothing has been modified yet.
 2. **Construct** the union face: a brand-new face whose corner cycle is
-   the boundary-edge set chained into a simple cycle, wound consistently
-   with the input faces. The union is a *fresh* face, not a recycled
-   input handle. Its per-face attributes are seeded from the **first
-   input face** in the order passed to the call. Its per-corner
-   attributes are transferred from the source loop found on each
-   boundary edge's radial (§4.1.5 covers the winding-alignment rule that
-   picks the right source corner). If the boundary cannot be chained
-   into a simple cycle, the primitive fails here (§4.3) and nothing has
-   been modified.
+   the boundary-edge set chained into a simple cycle. Take the input
+   faces in order, each from its loop head: the first boundary edge met
+   is the union's first side, run in that face's direction, and the
+   union's loop head is the corner where that side starts. Where input
+   faces are wound opposite ways, the union takes that face's winding.
+   The union is a *fresh* face, not a recycled input handle. Its
+   per-face attributes are seeded from the **first input face** in
+   the order passed to the call. Its per-corner attributes are
+   transferred from the source loop found on each boundary edge's
+   radial (§4.1.5 covers the winding-alignment rule that picks the
+   right source corner). If the boundary cannot be chained into a
+   simple cycle, the primitive fails here (§4.3) and nothing has been
+   modified.
 3. **Kill every edge in `kill_edges`.** An edge kill takes with it
    *every face on that edge's radial cycle*. This is the cascade that
    deletes input faces.
@@ -673,13 +680,15 @@ along its endpoint pair `(v0, v1)`. There are exactly two cases:
   reconciled, but it can also arise post-edit (e.g. after a
   reverse-face operation on one of the two).
 
-The merged face's winding is *determined by the boundary cycle*
-(§4.1's construct step) — it doesn't depend on the source faces'
-windings at the interior edges, because the interior edges are not part
-of the merged face's boundary. So the merged face is always
-well-oriented regardless of which case obtains.
+The merged face takes its winding from the first boundary edge the
+construct step meets (§4.1.2), not from the interior edges. If every
+interior edge is the opposite-direction case, all the input faces share
+that winding. Across a same-direction edge the two faces are wound
+opposite ways, so the merged face cannot run with both. On a boundary
+edge where it runs against the input face, it clashes with any neighbour
+outside the region that the input face agreed with.
 
-What *does* depend on the case is **how the construct step's per-loop
+The case also decides **how the construct step's per-loop
 attribute transfer aligns each merged-face boundary loop with its source
 loop**.
 For each boundary loop `l_new` of the merged face on some boundary
@@ -1977,7 +1986,7 @@ Cases worth calling out:
 
 - **Customdata identity on the merged face.** The merged face inherits
   the per-face customdata of the *first input face in the region's
-  walker-emit order*. The walker emits faces in BFS / DFS order from
+  walker-emit order*. The walker emits faces in breadth-first order from
   the seed; the seed is the first input face that hasn't yet been
   visited by another region's walk. So in practice the first face in
   the operator's input slot order that belongs to each region wins
@@ -2112,7 +2121,7 @@ primitives this operator stands on. Their conceptual shapes:
 ```rust
 // §3 — island walker: visit-set seeded at `seed`; step across edges
 // whose radial cycle has exactly two faces, both of which are FACE_MARK
-// tagged. Yields the visit set in BFS / DFS order. Returns a region of
+// tagged. Yields the visit set in breadth-first order. Returns a region of
 // size 1 (just the seed) when no qualifying step exists from the seed.
 fn walk_island_manifold(mesh: &Mesh, seed: FaceRef) -> Vec<FaceRef> { ... }
 
@@ -2412,7 +2421,7 @@ meshes are **isomorphic per
 - **Customdata identity on each merged face.** The first face in the
   region's walker-emit order wins per `BM_faces_join`'s many-input
   convention (§4.1). Two implementations must walk each region in
-  matching order — the BFS / DFS seed and step order is what
+  matching order — the breadth-first seed and step order is what
   determines "first". For practical A/B testing this means: pass the
   input face set in matching order, and ensure both walkers' seed
   selection (typically "first unvisited input face") follows the same
