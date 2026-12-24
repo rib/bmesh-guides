@@ -146,6 +146,12 @@ Both steps use a count per vertex: the number of input edges that end at it. If
 any vertex has 252 or more input edges, the call fills nothing. That is a fixed
 limit with no geometric meaning.
 
+A count is an unsigned 8-bit number, here and in the sweep (§1.2.4). Raising 255
+gives 0 and lowering 0 gives 255. The limit is tested once, on the input edges
+alone, so snaps and the sweep's own edges can still take a count past 255. The tests
+below read the wrapped number, except where "A count of 1 with 257 edges" says
+otherwise.
+
 **Snap.** Visit the vertices in visit order. When a vertex `v` has a count of 1
 at that moment, first store its own edge with `v` as the second end. The edge
 stays that way round even if `v` does not snap. Then walk the edge list from its
@@ -173,12 +179,23 @@ loop. A chain that touches a loop it is not connected to is trimmed.
 
 **Trim.** While some edge has an end with a count of 1, remove that edge and that
 end, and lower the other end's count by one. The order of removal does not change
-the result. A vertex that a snap left with a count of 0 is not removed. It has no
-edges, but it still counts in its component's bounding box and in the region's
-vertex count, and `splice_vertex` (§1.2.4) can choose it. The splice raises its
-count to 1, so the `drop_leaves` that follows drops the new edge. The vertex keeps
-that count and its `held` mark, and is not chosen again. If no edge is left after
-the trim, the fill is empty.
+the result, unless a count reads 1 at a vertex with more edges left. A vertex with
+256 edges reads 0 and is not trimmed. A loose end that a snap left with a count of 0
+is not removed either. It has no edges, but it still counts in its component's
+bounding box and in the region's vertex count, and `splice_vertex` (§1.2.4) can
+choose it. The splice raises its count to 1, so the `drop_leaves` that follows drops
+the new edge. The vertex keeps that count and its `held` mark, and is not chosen
+again. If no edge is left after the trim, the fill is empty.
+
+**A count of 1 with 257 edges.** Snaps can give a vertex 257 edges, or 513, and its
+count then reads 1. If the snap visits the vertex at that moment, or the trim finds it
+so, at once or after removing dangling chains, BMesh takes it for a loose end. The
+snap can then move one of its edges to another vertex. The trim removes its edges one
+after another, and the order and direction of the edge list decide which ones go. The
+trim can also corrupt BMesh's vertex list, and the call may then never return. A port
+should not reproduce this. To avoid it, keep the counts of the snap and the trim in a
+wider integer, and reduce them modulo 256 once the trim is done. That changes no other
+fill. In the sweep a wrapped 1 acts as any other 1.
 
 #### 1.2.3 Grouping components into regions
 
@@ -230,24 +247,29 @@ edge out changes no count.
 
 **State.** The sweep keeps:
 
-- the count of each vertex, continuing from the trim;
+- the count of each vertex, continuing from the trim and still modulo 256;
 - a `held` mark on each vertex, clear at the start, which hides the vertex from
   the interior test;
 - for each edge, whether it is an input edge (a snap's new edge included) or was
   added by the sweep;
 - whether the region is plain. It is plain when no vertex had a count above 2
-  after the trim. A region with a junction is not plain.
+  after the trim. A region with a junction is not plain, but a vertex whose 256 or
+  258 edges read 0 or 2 does not count as a junction.
 
 Two actions take an edge out of its fan. To retire it, lower the counts of both
 ends by one. To drop it, lower only the counts that are above 1, and leave the
-`held` marks alone. `drop_leaves(fan)` goes through the fan once from left to right
-and drops each edge that has an end with a count of 1 at that moment.
+`held` marks alone. `drop_leaves(fan, is_leaf)` goes through the fan once from left
+to right and drops each edge that has an end whose count passes `is_leaf` at that
+moment. Before a fan is swept, only a count of 1 passes. After each step 0 passes
+too. An edge can have an end with a count of 0 only when that count has wrapped. If a
+splice raises the apex to 256 edges, for example, the drop that follows empties the
+fan.
 
 **The sweep.** Visit the fans in vertex order:
 
 ```rust
 for fan in fans_in_vertex_order {
-    drop_leaves(fan);
+    drop_leaves(fan, |count| count == 1);
     for edge in fan { held[edge.lower] = true; }
     while fan.len() >= 2 {
         if triangles.len() == 2 * region_vertex_count { return triangles; }
@@ -269,7 +291,7 @@ for fan in fans_in_vertex_order {
             }
             close(l, r);
         }
-        drop_leaves(fan);
+        drop_leaves(fan, |count| count <= 1);
     }
     if fan.len() == 1 {
         let last = fan[0];
@@ -877,6 +899,12 @@ fill faces the reader:
   (§1.2.4, "What stays empty"). A loop inside the hole is filled again.
 - **A junction in the input.** When three or more input edges meet at a vertex, as
   a chord makes them do, every hole of that region can be filled too (§1.2.4).
+- **More than 255 edges at a vertex.** Its count wraps (§1.2.2), which changes the
+  fill. Take 123 triangles that share only a hub, and five more whose last side stops
+  within the snap distance of it. The hub has 251 input edges and 256 after the snap.
+  It reads 0, the region counts as plain, and the fill is the 128 triangles. Below 256
+  the hub is a junction, and gaps between the triangles are filled too. The sweep's own
+  edges can wrap a count without any loose end.
 - **Non-planar input loop.** The fill is computed in the projection plane (§3),
   so a strongly non-planar loop is filled "as seen from" the derived normal. The
   triangulation is valid in projection; the 3D triangles inherit the input
@@ -926,7 +954,7 @@ The fill is deterministic, and every choice in it follows a rule above. Compare
 whole meshes: after a raw, beautified or dissolved fill, the result should be
 isomorphic to BMesh's ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)).
 
-Three things can still separate two correct implementations:
+Four things can still separate two correct implementations:
 
 - **Rounding.** On a tilted plane, vertices that are level in exact arithmetic are
   ordered by the last bits of their 2D positions, and a vertex on a triangle's
@@ -941,6 +969,9 @@ Three things can still separate two correct implementations:
 - **A triangle with one vertex at both ends.** BMesh builds a malformed face from it
   (§1.2.4). Whole meshes then differ if the other side leaves it out, so compare the
   sweep's triangles instead.
+- **A count of 1 at a vertex with 257 edges.** BMesh takes such a vertex for a loose
+  end, and a port that follows §1.2.2 does not. Leave these inputs out of a
+  comparison, because BMesh may never return on them.
 
 Four comparisons, by what each needs:
 
@@ -964,6 +995,8 @@ Inputs that separate the rules:
 - one hole, several holes, a three-sided hole, and a loop inside a hole;
 - two loops side by side with overlapping boxes, whose gap must stay empty;
 - a hole in a region with a chord, which is filled;
+- a vertex whose count passes 255 through snaps, through closing edges and through
+  splices, each beside an input that stops at 255 or below (§1.2.2);
 - a loop on a tilted plane with vertices that are level or nearly so;
 - a level, an upright and a slanted collinear loop;
 - a rim of existing faces, for the vote of §4;
