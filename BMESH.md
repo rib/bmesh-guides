@@ -1351,9 +1351,10 @@ routine is *not* a naive divide-by-length; it guards the small-magnitude case
 explicitly:
 
 ```rust
-// Normalise `v` in place, returning the pre-normalisation length.
 // `v` is the unnormalised normal vector; its squared length (derived
 // below via `v.dot(v)`) is what gets tested against the threshold.
+// The routine also hands back the length `len`, or 0.0 from the fallback.
+// Callers that test it say so; this sketch returns only the vector.
 fn normalize_or_zero(v: Vec3) -> Vec3 {
     let len_sq = v.dot(v);              // squared length
     if len_sq > 1.0e-35 {              // threshold is on the SQUARED length
@@ -1373,7 +1374,14 @@ The exact rule an implementor must reproduce:
   only for a vector that is genuinely (near-)zero or contains a `NaN` component
   (a `NaN` fails the `> 1.0e-35` test and so takes the fallback branch too). It
   is *not* a "this face is nearly flat" tolerance — a face with any measurable
-  area passes it and is normalised normally.
+  area passes it, and is normalised normally unless the squared length overflows.
+
+- **Overflow.** A vector longer than about `1.84e19` has a squared length that
+  overflows `f32` to infinity. That passes the test, and dividing by the infinite
+  length turns every finite component into zero. The vector is `(0, 0, 0)`, as in
+  the fallback below, but the returned length is infinity. A caller that tests
+  the length treats the two cases differently
+  ([`operators/BRIDGE_LOOPS.md`](operators/BRIDGE_LOOPS.md) §5.2).
 
 - **Fallback value — direction and magnitude.** When the test fails, the normal
   is set to the **all-zero vector `(0, 0, 0)`**. There is **no fixed-axis

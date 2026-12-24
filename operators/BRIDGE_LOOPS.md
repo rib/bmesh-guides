@@ -406,8 +406,15 @@ the band into an hourglass. To detect this, the operator forms each loop's
 `between_loops_dir` from each by taking `(d × between_loops_dir) ×
 between_loops_dir`. That vector is the perpendicular part of `d`, negated and
 scaled by `|between_loops_dir|²`; both loops get the same negation and scale,
-so the sign of their dot product is unchanged. If the dot product of the two
-projected vectors is negative, B is flipped.
+so in exact arithmetic the sign of their dot product is unchanged. If the dot
+product of the two projected vectors is negative, B is flipped.
+
+The test runs in `f32` with `between_loops_dir` unnormalized, and its products
+can overflow once `|d_A| · |d_B| · |between_loops_dir|⁴` passes about `3.4e38`,
+which is near `2.6e6` when the three lengths are equal. If the products for two
+axes overflow with opposite signs, the dot product is NaN, the comparison is
+false, and B is not flipped. With `d_A = (s, s, 0)`, `d_B = (−s, s/2, 0)` and the
+loops `s` apart along z, B is flipped at `s = 1e6` and not at `s = 1e7`.
 
 If either projected vector is exactly the zero vector (all three components
 zero, no tolerance), the operator compares the unprojected `d` vectors
@@ -422,9 +429,11 @@ Each loop gets a normal. The rule depends on the path:
   ([`../BMESH.md`](../BMESH.md) §11.1.3) of its vertex list in its current
   order, including the tail-to-head pair. It follows the walk direction by
   the right-hand rule, so reversing the list negates it.
-- **Open path.** Let `axis = normalize(between_loops_dir)`, or the zero vector
-  when `between_loops_dir` is zero. Sum one term per consecutive vertex pair of
-  the cyclic list, including tail to head:
+- **Open path.** Let `axis` be `between_loops_dir` normalized as in
+  [`../BMESH.md`](../BMESH.md) §11.1.4. It is the zero vector when the two
+  centres coincide, and also when both centres are finite but more than about
+  `1.84e19` apart, where the squared distance overflows. Sum one term per
+  consecutive vertex pair of the cyclic list, including tail to head:
 
   ```rust
   // For each consecutive pair (p_prev, p_curr), tail -> head included:
@@ -437,16 +446,31 @@ Each loop gets a normal. The rule depends on the path:
   depend on the loop's walk direction, and the sum's dot product with `axis`
   is never negative.
 
-Either sum is normalized as in [`../BMESH.md`](../BMESH.md) §11.1.4, which
-yields the zero vector when the squared length is at most `1e-35`. If the
-length before normalizing is below `1e-10`, the normal's `z` component is then
-set to `1`. The result is `(0, 0, 1)` when §11.1.4 produced the zero vector,
-and otherwise `(n_x, n_y, 1)`, which is not unit length. This fallback is the
-one exception to the sign rule above. An open loop whose every segment,
-including tail to head, lies along `axis` has a zero sum and gets `(0, 0, 1)`.
-Two 2-vertex chains lying along the z axis, one above the other, both fall
-back this way; with `between_loops_dir = (0, 0, −2)` both dot products are
-`−2`.
+Either sum is normalized as in [`../BMESH.md`](../BMESH.md) §11.1.4, in `f32`.
+If the length that step returns is below `1e-10`, the normal's `z` component is
+then set to `1`. The test reads the returned length, not the normalized vector,
+and the two disagree when the squared length overflows:
+
+| Squared length of the sum | Returned length | Normal |
+|---|---|---|
+| at most `1e-35` | `0` | `(0, 0, 1)` |
+| above `1e-35`, length below `1e-10` | the length | `(n_x, n_y, 1)`, not unit length |
+| finite, length at least `1e-10` | the length | the unit vector |
+| overflows to infinity | infinity | `(0, 0, 0)`; `z` is not set |
+
+The last row applies when the sum is longer than about `1.84e19`. A planar
+ring's sum is twice its area, so a square ring overflows once its side passes
+about `3.04e9`. A 2-vertex chain across `axis` has a sum of length `2 L²` and
+overflows at the same length `L`. In far larger loops the sum itself overflows.
+A sum with a NaN component returns length `0` and gives `(0, 0, 1)`. One with an
+infinite component and no NaN returns infinity and gives NaN in that component,
+and every comparison below is false for a NaN.
+
+This `z = 1` fallback is the one exception to the sign rule above. An open loop
+whose every segment, including tail to head, lies along `axis` has a zero sum
+and gets `(0, 0, 1)`. Two 2-vertex chains lying along the z axis, one above the
+other, both fall back this way; with `between_loops_dir = (0, 0, −2)` both dot
+products are `−2`.
 
 The operator then records `dot_a = normal(A) · between_loops_dir` and
 `dot_b = normal(B) · between_loops_dir`, with `between_loops_dir`
@@ -456,7 +480,9 @@ section, and §5.3 reuses them. With `eps = 1e-5`:
 - **No-depth case.** If `|between_loops_dir|² < eps`, or both `|dot_a| < eps`
   and `|dot_b| < eps`, there is no usable axis between the loops. Two coplanar
   concentric rings fall in this case. The operator only makes the normals
-  agree: if `normal(A) · normal(B) < 0`, B is flipped.
+  agree: if `normal(A) · normal(B) < 0`, B is flipped. Two loops whose normals
+  both overflowed to `(0, 0, 0)` also land here, even when they are far apart.
+  If either normal is `(0, 0, 0)` the product is zero and B is not flipped.
 - **General case.** Otherwise, if exactly one of `dot_a` and `dot_b` is
   negative, B is flipped.
 
@@ -635,20 +661,33 @@ along `t × between_loops_dir`. The list directions after
 §5.1–§5.3 therefore fix the winding of the whole band. The result per kind of
 pair:
 
-- **Open path, general case, neither loop lying along the axis.** When no
-  loop takes §5.2's `(0, 0, 1)` fallback, neither §5.2's general test nor
-  §5.3's outward test can fire (§5.2, last paragraph). On a mesh with no faces
-  the vote does not run, so A keeps the direction it was discovered in
-  (§3.2), and §5.1 sets B to match. A loop lying along `between_loops_dir`
-  takes the fallback, and then the outward test can flip both loops.
-- **Closed path, general case.** §5.2 and §5.3's outward test leave both
-  ring normals with a positive dot product with `between_loops_dir`, whatever
-  the discovery directions were. Each ring then runs counter-clockwise about
-  `between_loops_dir`, and the band faces point out of the tube.
-- **No-depth case.** §5.2 makes B agree with A. When the two centres are
-  exactly equal, `between_loops_dir` is zero, the outward test sees a zero
-  product, and A's discovery direction decides the winding. When the centres
-  differ only by rounding, the outward test reads the sign of that rounding.
+- **Open path, neither loop lying along the axis, in the general case or with a
+  normal overflowed to `(0, 0, 0)`.** When no loop takes §5.2's `(0, 0, 1)`
+  fallback, neither §5.2's general test nor §5.3's outward test can fire (§5.2,
+  last paragraph). On a mesh with no faces the vote does not run, so A keeps the
+  direction it was discovered in (§3.2), and §5.1 sets B to match unless its dot
+  product is NaN. Two overflowed normals put the pair in the no-depth case
+  instead, with the same result: a zero normal gives no negative product, so
+  neither §5.2 nor the outward test flips a loop. A loop lying along
+  `between_loops_dir` takes the fallback, and then the outward test can flip both
+  loops.
+- **Closed path, general case, neither normal overflowed.** §5.2 and §5.3's
+  outward test leave both ring normals with a positive dot product with
+  `between_loops_dir`, whatever the discovery directions were. Each ring then
+  runs counter-clockwise about `between_loops_dir`, and the band faces point out
+  of the tube.
+- **Closed path, a normal overflowed to `(0, 0, 0)` (§5.2).** In the general case
+  that ring keeps its discovery direction, whether it is A or B, and the other
+  ring still ends counter-clockwise about `between_loops_dir`. In the no-depth
+  case §5.2 flips nothing. The outward test then flips both rings if the other
+  ring's normal has a negative dot product with `between_loops_dir`; otherwise
+  both keep their discovery directions. Nothing makes the two directions agree,
+  so the band can come out twisted. The last example below shows this.
+- **No-depth case, neither normal overflowed.** §5.2 makes B agree with A. When
+  the two centres are exactly equal, `between_loops_dir` is zero, the outward
+  test sees a zero product, and A's discovery direction decides the winding.
+  When the centres differ only by rounding, the outward test reads the sign of
+  that rounding.
 - **Any pair on a mesh with faces.** The vote of §5.3 can override the above,
   including on later pairs of a chain that see the bands built earlier (§4.3).
 
@@ -689,6 +728,25 @@ has edges created `(4,5)`, `(5,6)`, `(6,7)`, `(7,4)`.
 4. §5.4 rotates B to `[4, 5, 6, 7]` (total rung length `4√2`).
 5. The first quad is `(4, 5, 3, 0)`, counter-clockwise seen from `+z`. All
    four band faces face `+z`.
+
+Worked example, overflowing rings on a mesh with no faces. Ring 0–3 is the
+square `(0,0,0)`, `(s,0,0)`, `(s,s,0)`, `(0,s,0)`, and ring 4–7 is the same
+square at `z = s`. Creating a ring's edges as `(0,1)`, `(1,2)`, `(2,3)`, `(3,0)`
+gives the list `[0, 3, 2, 1]`, clockwise seen from `+z`; creating them as
+`(3,2)`, `(2,1)`, `(1,0)`, `(0,3)` gives `[3, 0, 1, 2]`, counter-clockwise. Ring
+4–7 works the same way. Ring 0–3's edges are created first, so A is ring 0–3,
+and `between_loops_dir` points along `−z`.
+
+- At `s = 1e9` both normals are unit vectors. All four combinations of creation
+  order give the same tube, facing outward, with the face `(0, 1, 5, 4)`.
+- At `s = 4e9` both normals are `(0, 0, 0)` and no loop is flipped. Two clockwise
+  lists give that same outward tube. Two counter-clockwise lists give the tube
+  facing inward, with the face `(4, 5, 1, 0)`.
+- If only one ring is counter-clockwise at `s = 4e9`, the band is twisted. Two
+  offsets of §5.4 tie for the smallest total, and the earlier one wins. With only
+  ring 4–7 counter-clockwise the rungs are 0–4, 1–7, 2–6 and 3–5, and one face is
+  `(0, 1, 7, 4)`. With only ring 0–3 counter-clockwise they are 0–6, 1–5, 2–4 and
+  3–7, and one face is `(0, 3, 7, 6)`.
 
 ---
 
@@ -1240,6 +1298,18 @@ an A/B comparison against BMesh's `bridge_loops`.
 - **Direction-reversed open loops.** Two open loops discovered running in
   opposite directions; without §5.1's flip the band would twist into an
   hourglass. Pins that the direction reconciliation fires.
+
+- **Open loops whose direction test overflows.** §5.1's pair at `s = 1e6` and
+  `s = 1e7`. B is flipped only at the smaller size. Pins that §5.1 runs in `f32`
+  on the unnormalized `between_loops_dir`, and that a NaN dot product flips
+  nothing.
+
+- **Loops whose normal overflows.** §5.7's last example at `s = 1e9` and
+  `s = 4e9`, with each creation order. Add a pair where only one ring overflows,
+  and two open 2-vertex chains of length `4e9` one above the other. Pins that
+  §5.2 tests the returned length, not the normalized vector. Put the second loop
+  at positive `z`: with `between_loops_dir` along `+z`, a normal wrongly set to
+  `(0, 0, 1)` flips neither loop when both overflow, and the band matches anyway.
 
 - **A branch vertex in the selection.** The ring with a tail and the figure
   8 of §3.4, beside enough other loops to pass §3.1, in several storage orders.

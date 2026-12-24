@@ -292,7 +292,10 @@ angles are zero, so no edge rotates.
 A negative return means the candidate diagonal gives a *smaller* dihedral angle
 — an improvement — so the descent will consider rotating. If either candidate
 triangle is degenerate (zero-area, hence a zero-length normal), the metric
-returns the "never rotate" sentinel so the descent leaves the edge alone.
+returns the "never rotate" sentinel so the descent leaves the edge alone. The
+test reads the length that normalizing returns. A triangle whose normal
+overflowed (§11.1.4 of [`../BMESH.md`](../BMESH.md)) returns infinity and is not
+rejected, though its normal is `(0, 0, 0)`.
 
 Normals are normalised as in [`../BMESH.md`](../BMESH.md) §11.1.4, so a
 zero-area triangle gives the zero vector. The angle is measured from the chord
