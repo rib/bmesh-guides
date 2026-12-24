@@ -740,8 +740,26 @@ bands and of the surrounding mesh are not part of it.
    takes the diagonal `v_b_next – v_a`. Triangles from padding steps are left as
    they are. If a split recreates a triangle the mesh already had, both copies
    stay.
+
+   The quads are split in face storage order ([`../BMESH.md`](../BMESH.md) §1),
+   not in step order. The two differ when a step reused an older quad or when a
+   new face filled a freed slot. The order does not change any quad's diagonal.
+   It decides two things:
+
+   - **The radial entry of a rung.** A split attaches new triangles to the quad's
+     edges. A rung between two quads therefore has its entry on a triangle of the
+     quad split later. A rung between a quad and a padding triangle has it on the
+     quad's triangle, whichever step came first. If the rung rotates, the face
+     on its entry at that moment supplies the material and customdata of both
+     new triangles (BEAUTIFY_FILL.md §2).
+   - **The order in which new diagonals are created**, and so their place in the
+     edge storage order that seeds step 3. That affects the result only when two
+     rotations cost exactly the same.
 2. **Tag the sides.** Clear the tag on every vertex of A, then set it on every
-   vertex of B. A vertex on both loops ends up tagged.
+   vertex of B. A vertex on both loops ends up tagged. The operator does not
+   restore the tags. After it returns, each vertex of an unequal pair still has
+   the tag its last such pair gave it, and the caller's earlier value is lost.
+   Other vertices keep the tag they had.
 3. **Beautify.** Run beautify-fill ([`BEAUTIFY_FILL.md`](BEAUTIFY_FILL.md))
    once, over the whole band:
 
