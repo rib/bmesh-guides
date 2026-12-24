@@ -703,10 +703,14 @@ own corners.
 
 **Copying face data.** The example face is the face of `l_a`, or the face of
 `l_b` when `l_a` has no source. The band face copies its customdata, material
-index and flags, smooth included and selection excluded. This applies to reused
-faces too, unless the example is the reused face itself. With no example, a
-created face gets default customdata, material 0 and flat shading, and a reused
-face is unchanged.
+index, stored normal and every flag except selection: a created face starts
+unselected, and a reused face keeps its own selection, whatever the example's
+is. No later step decides anything by the copied normal, and the refresh on
+return ([`../BMESH.md`](../BMESH.md) §11.3) replaces it. The operator then sets
+the general tag on every band face, whatever the example's was. The copy applies
+to reused faces too, unless the example is the reused face itself. With no
+example, a created face gets default customdata, material 0 and flat shading, and
+a reused face is unchanged.
 
 Because A comes first, a source found through a vertex on A outranks a face on
 B's edge. Take a wire loop A with no faces at its vertices, and a B whose every
