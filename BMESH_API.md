@@ -451,8 +451,10 @@ fn BM_vert_collapse_faces(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert, t: f32,
 
 /// Rotate the interior edge `e`: remove it and re-create the diagonal between
 /// the opposite corners of the two faces it joins. `counter_clockwise` chooses
-/// the rotation direction; `checks` enables validity / degeneracy / "beauty"
-/// guards. Returns the rotated edge, or None if a guard rejects the rotation.
+/// the rotation direction. `checks` is any set of exists, splice, degenerate
+/// and beauty; a shape test runs whatever it holds. The new edge copies `e`'s
+/// customdata and non-select flags. Returns the new edge, or None if a check
+/// refuses or the face join fails. Rules: `RADIAL_EDGE_STRUCTURE.md` §9.
 fn BM_edge_rotate(mesh: &mut Mesh, e: Edge, counter_clockwise: bool,
                   checks: RotateFlags) -> Option<Edge>;
 

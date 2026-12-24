@@ -141,27 +141,18 @@ gain the new diagonal in their disk cycles. Beautify-fill never invents this
 surgery — it only *decides* which eligible edges to put through it, and in what
 order.
 
-Beautify-fill always rotates with `ccw` false. The face on the rotated edge's
-radial-entry loop is therefore the join's first face `J`
-([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
-rotate"). Both new triangles take `J`'s face customdata, material index and
-stored normal. The element flags (smooth, hidden, select) go back per input:
-the new triangle on the new diagonal's radial-entry loop gets `J`'s, and the
-triangle keeping the joined face's handle gets the other face's. With `ccw`
-true the other face would be `J`, so the new triangles' first loops, per-face
-data and flags would differ.
-
-Corner data stays with its vertex. Each apex keeps the corner it had, copied to
-both new triangles. Each endpoint of the rotated edge had one corner per old
-triangle, and one of the two survives. For two triangles wound the same way it
-is the corner whose outgoing edge, in its own triangle, is a side of the quad
-rather than the rotated edge.
+Beautify-fill always rotates with `ccw` false and the exists check alone. The
+face on the rotated edge's radial-entry loop is therefore the join's first face
+`J`. What the new edge, the two triangles and their corners take from the old
+ones, and how two triangles wound against each other rotate, is
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge rotate".
 
 The operator carries the framework's normals-refresh flag
 ([`../BMESH.md`](../BMESH.md) §11.3). Run as the outermost operator, it returns
 with every stored normal in the mesh recomputed. Run nested, as inside
 triangle-fill's `use_beauty` pass, it gets no refresh, and the rotated
-triangles keep `J`'s normal until an outer operator carrying the flag returns.
+triangles keep the stored normals §9 gives them until an outer operator
+carrying the flag returns.
 
 ---
 

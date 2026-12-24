@@ -751,7 +751,8 @@ bands and of the surrounding mesh are not part of it.
      quad split later. A rung between a quad and a padding triangle has it on the
      quad's triangle, whichever step came first. If the rung rotates, the face
      on its entry at that moment supplies the material and customdata of both
-     new triangles (BEAUTIFY_FILL.md §2).
+     new triangles ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+     §9, "Edge rotate").
    - **The order in which new diagonals are created**, and so their place in the
      edge storage order that seeds step 3. That affects the result only when two
      rotations cost exactly the same.
@@ -892,10 +893,12 @@ storage order.
   index and flags (smooth included, selection excluded). Each corner copies the
   band face's corner at the same vertex. A diagonal that did not exist before
   gets default edge data.
-- **Rotation.** The two triangles take their data as BEAUTIFY_FILL.md §2
-  describes. When neighbouring steps copied different faces (§6.2), a rotated
-  triangle can carry the material of the step next to it. The new edge copies
-  the rotated edge's customdata and flags, selection excluded.
+- **Rotation.** The new edge, the two triangles and their corners take their
+  data as [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
+  rotate", describes. When neighbouring steps copied different faces (§6.2), a
+  rotated triangle can carry the material of the step next to it. A rung or
+  diagonal that existed before the call passes its own data to its replacement.
+  The others have only default data to pass on.
 
 ---
 

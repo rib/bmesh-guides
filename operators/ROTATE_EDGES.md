@@ -43,8 +43,8 @@ The operator emits one output buffer:
 
 - `edges.out` — the set of edges that resulted from a **successful**
   rotation. Each successful rotation kills the input edge and creates a new
-  edge across the other diagonal (the primitive "dissolves then re-creates"
-  — [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9), so the
+  edge across the other diagonal
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9), so the
   reported edge is the *new* edge, never the input edge. Edges that were
   skipped as ineligible (§3) contribute nothing to `edges.out`. See §6.
 
@@ -105,8 +105,15 @@ edge. The interesting structure is *between* the rotations:
   re-evaluates an edge that was previously ineligible after each of its
   neighbours rotates.
 
+What the new edge, the two faces and their corners inherit, and how a pair of
+faces wound against each other is handled, is
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge rotate".
+
 The element-count delta of a *single* successful rotation is **zero across
-the board**: `0 V, 0 E, 0 F`. The edge is killed and one new edge is
+the board**: `0 V, 0 E, 0 F`, except when the two faces share a second edge
+that the join also deletes
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Failed
+join*). The edge is killed and one new edge is
 created (net `0 E`); the two faces are re-split (net `0 F`); no vertex is
 touched. So a rotate-edges call over `k` successfully-rotated edges leaves
 `V`, `E`, `F` all unchanged — only *incidence* changes (which corners each
@@ -126,7 +133,11 @@ Before (and during) the sweep, each candidate edge is tested for
    boundary edge (radial 1), a wire edge (radial 0), or a non-manifold edge
    (radial ≥ 3) cannot be rotated: there is no well-defined "other
    diagonal" of a quad that doesn't exist. Ineligible edges of this kind
-   are silently skipped.
+   are silently skipped. The two faces must also continue to different corners
+   at each endpoint of the edge, the shape test of
+   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9
+   (*Refusals*). Their winding does not matter: two faces wound against each
+   other are eligible.
 
 2. **The target diagonal does not already exist** — the corner pair the
    rotation would connect (`(a, c)` in the §2 picture) must not *already* be
@@ -160,6 +171,11 @@ and dissolve families use ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §8,
 [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.3): the operator does the
 eligible subset and leaves the rest alone.
 
+An eligible edge can still fail inside the primitive, when its two faces also
+meet away from it. That leaves a wire edge behind
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Failed
+join*). `edges.out` does not list that wire edge.
+
 ### 3.2 The check-flag set is chosen by selection size
 
 The operator picks the guard set (§3 conditions 2 and 3) based on whether
@@ -187,13 +203,13 @@ on. A parity implementation must replicate the dispatch exactly, or the
 multi-edge cases diverge on tight/folded geometry.
 
 The remaining two guards the single-edge primitive offers — the **beauty**
-guard (skip a rotation that worsens triangle quality) and the **splice**
-guard (merge onto a coincident edge instead of declining) — are **never
-enabled** by this operator, at either selection size. The guard set is
-exactly `{exists}` or `{exists, degenerate}` and nothing else; beauty and
-splice belong to other callers of the primitive (the triangulate beautify
-pass uses the beauty heuristic — §11) and to the `use_merge` option this
-operator does not expose (§1).
+guard (skip unless the edge is strictly longer than the new diagonal) and the
+**splice** guard (merge onto a coincident edge instead of declining) — are
+**never enabled** by this operator, at either selection size. The guard set is
+exactly `{exists}` or `{exists, degenerate}` and nothing else. No operator in
+these guides enables beauty or splice. Beautify-fill scores its candidates with
+its own metric before it calls the primitive
+([`BEAUTIFY_FILL.md`](BEAUTIFY_FILL.md) §4).
 
 ### 3.3 The degenerate predicate — the corner-orientation test
 
@@ -201,10 +217,9 @@ The "degenerate" guard of §3 condition 3 is a single geometric test applied
 to the **candidate post-rotation edge** before it is committed. It answers
 one question: *would re-chording the union quad onto the other diagonal turn
 either re-split face inside-out (or paper-thin)?* If so, the rotation is
-declined. The test is fully local — it reads only the four corners of the
-union quad — and it is **3-D**, not a 2-D signed-area test, so it stays
-correct on a folded (non-planar) quad where projecting to a plane would lose
-the sign.
+declined. The test is local. It reads the edge's two endpoints, the two arrival
+corners and one further corner beside each. It works in 3-D, so it stays correct
+on a folded quad where projecting to a plane would lose the sign.
 
 Recall the §2 labelling: the current edge `e = {b, d}` is the diagonal
 shared by faces `f_a` and `f_b`; the candidate rotation moves it to the other
@@ -219,29 +234,25 @@ scale-independent. Two vectors are shared by both arms, so name them once:
 
 - `dir_old` = direction along the *old* diagonal, `b → d` (the edge `e`
   being rotated away).
-- `dir_new` = direction along the *new* diagonal, the candidate edge `{a, c}`.
+- `dir_new` = direction along the *new* diagonal, `a → c`.
 
-Each arrival corner reads two leaving corners — and they are *different*
-leaving corners for the old and new orientation. The two leaving corners are
-just the two endpoints of the rotated edge `e`, namely `b` and `d`; what is
-fixed per arrival corner is *which* of them each arm uses. For arrival
-corner `a`:
+Each arrival corner reads its two neighbours in its **original** face. Take
+`b` as `e`'s endpoint `entry_start` and `d` as `entry_end`
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9), so `a` is the
+primitive's `a` and `c` is its `b`. For arrival corner `a`:
 
-> Let `b_a` be the leaving corner that sits in `a`'s **original** face beside
-> the loop the primitive entered from (`a`'s "old" partner), and let `d_a` be
-> the **other** endpoint of `e` (`a`'s "new" partner) — the corner the
-> *post-rotation* face leaves at `a`.
+> `b_a`, the "old" partner, is `b`, the endpoint of `e` that `a` sits beside.
+> `d_a`, the "new" partner, is `a`'s neighbour on the other side.
 
-For the two-triangle union `(a, b, c, d)` of §2 these are simply the two
-`e`-endpoints `b` and `d`, with the §9 direction/ccw contract
-([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9) fixing which
-endpoint plays `b_a` (old) and which plays `d_a` (new). That contract — not
-the geometry — is what removes all ambiguity on a non-symmetric or
-n-gon-flanked union: it pins, per arrival corner, the original face and the
-loop traversal, hence which endpoint is the old partner and which is the new.
+At `c` the old partner `b_c` is `d`, and `d_c` is `c`'s neighbour on the other
+side from `d`. When both faces are triangles, `d_a = d` and `d_c = b`. On a
+larger face the new partner is a corner that is not on `e` at all: rotating
+`{1, 2}` between quads `[0, 1, 2, 3]` and `[1, 4, 5, 2]`, with `a = 5` beside
+vertex 2, gives `b_a = 2` and `d_a = 4`.
+
 Write `step_a` for the **new** partner's direction *into* `a`, i.e. `d_a → a`
-(the edge the post-rotation face brings to `a`). Define `b_c`, `d_c`, and
-`step_c = d_c → c` symmetrically at the far arrival corner `c`.
+(the edge the post-rotation face brings to `a`). Define `step_c = d_c → c` the
+same way at the far arrival corner `c`.
 
 The guard runs **two checks at the arrival corners**, and rejects if *any* of
 them trips:
@@ -275,44 +286,27 @@ them trips:
   *finer* than any whole-face "do the two faces wind oppositely" check — see
   the bow-tie note below.
 
-- **(ii) Thinness (the collinear / grazing zero-area sliver check).**
-  Independently of (i), reject if the new diagonal would lie almost *along*
-  the post-rotation edge `step_a` (`step_c`) the new face brings to an arrival
-  corner, so that corner collapses to a near-straight sliver of vanishing
-  area. The sanctioned realization is the **two-sided** collinearity test:
-  reject at an arrival corner when `|dir_new · step_a| ≥ 0.999` (and
-  symmetrically `|dir_new · step_c| ≥ 0.999` at the far corner) — i.e. the new
-  diagonal is nearly collinear with the post-rotation edge *in either
-  direction*. A practical tolerance is a direction-cosine magnitude of about
-  `0.999` (roughly 2.5° of separation either side of straight).
+- **(ii) Thinness.** Independently of (i), reject if the angle between the new
+  diagonal and the edge to the new partner is close to zero at an arrival
+  corner: at `a`, the angle between `a → c` and `a → d_a`; at `c`, the angle
+  between `c → a` and `c → d_c`. The threshold is a cosine above `0.999`, about
+  2.56°. In the vectors above, reject if `dir_new · step_a < −0.999` or if
+  `dir_new · step_c > 0.999`.
 
-  Use the **absolute value**, not a one-sided `≈ +1` clause. A near-collinear
-  sliver can present at *either* polarity, depending on which corner of the
-  rotated edge is the grazing vertex: when the new diagonal points the *same*
-  way as `step` the corner grazes at ~0° (`dir_new · step ≈ +1`), and when it
-  points the *opposite* way it grazes at ~180° (`dir_new · step ≈ −1`). The
-  ~180° case is real, not hypothetical — a zero-area re-split triangle whose
-  collinear vertex is an *original* edge endpoint (rather than the new partner)
-  presents precisely as a ~180° sliver. A literal one-sided `≈ +1` clause
-  catches only the ~0° polarity and silently passes the ~180° one, leaving a
-  genuine zero-area triangle un-rejected. Taking the magnitude subsumes both
-  polarities in a single comparison and catches every collinear sliver.
+  The test is one-sided. An angle close to 180° at an arrival corner passes it,
+  and so does a narrow angle at a corner the test does not read, such as the one
+  at `a` between `a → c` and `a → b_a`. Example: the triangles `[b, c, d]` and
+  `[a, b, d]`, the second holding the radial entry of `{b, d}`, at
+  `a = (0, 0)`, `b = (0.8, −0.028)`, `c = (1, 0)`, `d = (−1, 0.04)` in one
+  plane. With `use_ccw` false, the angle at `a` to `d` is 177.7°, the angle at
+  `c` to `b` is 8.0°, and no turn reverses, so the edge rotates. Comparing
+  `|dir_new · step_a|` with `0.999` instead would refuse it. With `use_ccw` true
+  the arrival corners trade roles: the point `c` is now the corner beside
+  `entry_start`. The test reads the angle at `c` to `d`, 1.1°, and at `a` to
+  `b`, 2.0°. Either one refuses.
 
-  The exact tolerance — and the choice to fold both polarities into one
-  absolute-value test — is **not parity-observable**. Only arm (i)'s
-  corner-flip verdict is pinned against BMesh (§10); arm (ii) governs only the
-  near-collinear sliver band, which sits below the canonical-form position
-  quantum ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)) and so cannot
-  distinguish the two forms. The two-sided form is therefore a sound
-  *conservative* realization: it declines slightly *more* near-collinear
-  slivers than a one-sided clause would, never *fewer*, and only ever on
-  sub-2.5° slivers — so it stays inside BMesh's behaviour on every
-  parity-observable case while rejecting the degenerate results the one-sided
-  form misses. (Arm (ii)'s "zero-area sliver" nickname names only *this* arm —
-  it is **not** a claim that the whole degenerate predicate reduces to a
-  zero-area test; arm (i) does the orientation work and is what bites on the
-  non-zero-area folds.) This is the arm that catches the *collinear / grazing*
-  zero-area results, at either polarity.
+  Directions of zero length normalise to the zero vector here, so they trip
+  neither arm.
 
 Together the two arms are the **whole** of the degenerate predicate — there is
 no separate "bow-tie" arm to bolt on. **Arm (i) subsumes the naive
@@ -333,8 +327,8 @@ wrong:
   corner's turn reverses but the two re-split faces still wind the *same* way
   — caught by (i), and **missed** by any opposite-winding / bow-tie test; this
   is the case that proves arm (i) is finer (§10); and
-- a **collinear / grazing zero-area** result, where the new diagonal grazes
-  an edge — caught by (ii).
+- a **sliver** at an arrival corner, where the new diagonal runs almost along
+  the edge to that corner's new partner — caught by (ii).
 
 The predicate is **orientation-only**; it does **not** consult triangle
 quality, edge length, or the dihedral magnitude (those belong to the
@@ -647,11 +641,10 @@ from BMesh on any selection where the rotations interact.
 
 The operator reports into `edges.out` exactly the **new edges produced by
 successful rotations** — one entry per edge that actually spun. Skipped
-(ineligible) edges contribute nothing. Because each rotation kills the input
-edge and creates a fresh one
-([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "this works
-by dissolving the edge then re-creating it"), the reported edges are never
-the input edges — the input edge handles are dangling after their rotation.
+(ineligible) edges contribute nothing. Each rotation creates a new edge and
+deletes the input edge
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
+rotate"), so the reported edges are never the input edges.
 
 For A/B comparison `edges.out` is a **set**, not an ordered list: two
 implementations may flag the same edges in different orders (the simple
@@ -925,9 +918,5 @@ operator level.
 
 - **Triangulate's beautify pass**
   ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md))
-  also rotates edges (each recorded beautify swap is a single-edge rotation),
-  but it is driven by a *geometric* quality heuristic over a freshly
-  triangulated face, not by a user selection. Triangulate replays its swaps
-  via the single-edge primitive directly; it does not use the rotate-edges
-  operator's set-handling layer. The two share the primitive, not the
-  selection logic.
+  improves diagonals too, but on triangle indices, before any triangle exists
+  in the mesh. It never calls the single-edge primitive.
