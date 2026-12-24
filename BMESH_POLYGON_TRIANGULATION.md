@@ -301,8 +301,9 @@ use the same comparison sense.
 
 The destructive (operator) path supports the same quad case as
 render-time but with a five-way policy enum picked by the user. Four
-of the five policies are geometric heuristics; the fifth (BEAUTY) is
-the same flip-aware logic as §5 plus a refinement.
+of the five policies are geometric heuristics; the fifth (BEAUTY) tests
+both diagonals for a flip, where §5 tests only 0–2, then compares their
+cost (§6.3).
 
 ### 6.1 The five policies
 
@@ -316,7 +317,7 @@ verts `v0, v2`) and 1–3 (split through verts `v1, v3`).
 | **ALTERNATE** | Always split on diagonal 1–3. |
 | **SHORTEDGE** | Split on the *shorter* diagonal (compare squared lengths). |
 | **LONGEDGE**  | Split on the *longer* diagonal. |
-| **BEAUTY**    | Flip-aware: pick whichever diagonal does not produce a flipped triangle; if both are valid, pick the one the rotate-beautify cost function prefers. |
+| **BEAUTY**    | Flip-aware: pick whichever diagonal does not produce a flipped triangle; if both are valid, pick the one the rotate-beautify cost function prefers; if both flip, split on 0–2 (§6.3). |
 
 FIXED and ALTERNATE are "user knows best" choices for code that wants
 deterministic patterning across a mesh (e.g. modelling roof tiles).
@@ -367,8 +368,9 @@ flip_flag = is_quad_flip(v0, v1, v2, v3)
 
 The decision tree:
 
-- If bit 0 is set (0–2 flips), split on 1–3. Done.
-- Else if bit 1 is set (1–3 flips), split on 0–2. Done.
+- If bit 1 is set (1–3 flips), split on 0–2. Done. This includes a quad where
+  both diagonals flip.
+- Else if bit 0 is set (0–2 flips), split on 1–3. Done.
 - Else neither flips — both diagonals produce valid (non-flipped)
   triangulations. Pick the one with lower **rotate-beautify cost**
   (see §8 — the cost computed by the same edge-swap scoring rule that

@@ -48,13 +48,12 @@ operators respectively.
 
 | Output | Type | Contents |
 |---|---|---|
-| `faces.out` | face set | The new band faces created by the operator (§6) — including any faces produced by the §7 refinement pass. Empty when `use_merge` is set (no faces are created; the loops are welded). |
-| `edges.out` | edge set | The new **rung** edges of the band — the edges running *between* the two loops, but **not** the loop edges themselves (which already existed). Computed by tagging every edge of every band face, then un-tagging the edges that lie along either input loop (§6.3). Empty when `use_merge` is set. |
+| `faces.out` | face set | Every face of every band: the faces §6 created or reused, or on an unequal pair all the triangles that §7 leaves in their place. Empty when `use_merge` is set (no faces are created; the loops are welded). |
+| `edges.out` | edge set | Every edge of a band face that does not lie along either loop: the **rungs**, plus the diagonals of an unequal pair's triangles (§6.3, §7.4). Empty when `use_merge` is set. |
 
 There is no geometry solve beyond the alignment heuristics; the band faces
 are planar-agnostic (they simply connect existing vertex positions). New
-band faces inherit per-face and per-loop customdata from the loop side they
-border (§6.2). The merge mode interpolates vertex positions and vertex
+band faces copy per-face and per-loop customdata from existing faces (§6.2). The merge mode interpolates vertex positions and vertex
 customdata by `merge_factor` (§8).
 
 ---
@@ -420,14 +419,30 @@ band's winding.
 
 If A is strictly longer than B (more vertices), the band walk needs a B
 vertex for every A vertex. The operator makes a working copy of B and
-**expands** it to A's length by inserting repeated vertices — the extra
-steps reuse an existing B vertex, so those steps of the band collapse a quad
-into a **triangle** (two of its corners coincide; §6.1). This coarse,
-triangle-padded band is then refined by the §7 triangulate + beautify pass
-so the extra geometry is distributed evenly rather than bunched at the
-padding points. (The copy is freed after the pair is bridged; the original
-B loop keeps its length for any further pairing, along with any flips §5.1–§5.3
-made, §4.3.)
+**expands** it to A's length by repeating vertices. A step between two copies
+of the same B vertex builds a **triangle** instead of a quad (§6.1). The
+finished band then goes through the §7 refinement. (The copy is freed after the
+pair is bridged; the original B loop keeps its length for any further pairing,
+along with any flips §5.1–§5.3 made, §4.3.)
+
+Each repeat goes next to its original, so the list order of B is unchanged.
+The placement has two stages:
+
+1. While twice the current length is less than `len(A)`, repeat every entry
+   once: `[b0, b1, b2]` becomes `[b0, b0, b1, b1, b2, b2]`.
+2. Let `s` be the length now and `d = len(A) − s` the entries still missing.
+   Repeat the entries at positions `ceil((2k + 1) · s / (2d)) − 1` for
+   `k = 0 .. d − 1`. Positions count from 0 in the list stage 1 left.
+
+| `len(B)` → `len(A)` | Padded B |
+|---|---|
+| 2 → 3 | `b0 b0 b1` |
+| 3 → 4 | `b0 b1 b1 b2` |
+| 3 → 5 | `b0 b0 b1 b2 b2` |
+| 3 → 10 | `b0 b0 b0 b1 b1 b1 b1 b2 b2 b2` |
+
+The placement decides which A edges get triangles. §7.2 says when the
+refinement leaves them in place.
 
 ### 5.6 Twist offset (closed path)
 
@@ -589,20 +604,33 @@ fn build_band(mesh, loop_a, loop_b, is_closed) -> Vec<Face> {
         let (v_a, v_a_next) = (a.vert, a_next.vert);
         let (v_b, v_b_next) = (b.vert, b_next.vert);
 
-        // Grab loop-customdata sources from the existing faces on the
-        // loop edges *before* creating the new face (§6.2).
-        let (l_a, l_a_next) = source_loops_on_edge(mesh, v_a, v_a_next);
-        let (l_b, l_b_next) = source_loops_on_edge(mesh, v_b, v_b_next);
+        // Find the source corners *before* creating the new face (§6.2).
+        let (l_a, l_a_next) = source_corners(mesh, v_a, v_a_next);
+        let (l_b, l_b_next) = if v_b != v_b_next {
+            source_corners(mesh, v_b, v_b_next)
+        } else {
+            let corner = first_corner_at(mesh, v_b);
+            (corner, corner)
+        };
+        let example_face = l_a.or(l_b).map(|corner| mesh[corner].face);
 
-        let face = if v_b != v_b_next {
+        // The sources are listed in the same order as the vertices.
+        let (verts, sources) = if v_b != v_b_next {
             // Normal quad step.
-            create_or_reuse_quad(mesh, [v_b, v_b_next, v_a_next, v_a])
+            (vec![v_b, v_b_next, v_a_next, v_a], vec![l_b, l_b_next, l_a_next, l_a])
         } else {
             // Padding step (§5.5): B vertex repeated -> triangle.
-            create_or_reuse_tri(mesh, [v_b, v_a_next, v_a])
+            (vec![v_b, v_a_next, v_a], vec![l_b, l_a_next, l_a])
         };
-        copy_loop_and_face_customdata(mesh, face, l_a, l_a_next, l_b, l_b_next);
-        faces.push(face);
+        let shares_vertex = has_repeated_vertex(&verts); // duplicate-vertex guard
+        if !shares_vertex {
+            let face = match face_on(mesh, &verts) {
+                Some(existing) => existing, // corners stay as they are
+                None => create_face_with_corners(mesh, &verts, &sources),
+            };
+            copy_face_data(mesh, example_face, face); // no-op for None or itself
+            faces.push(face);
+        }
 
         if a_next == loop_a.first() { break; }  // closed: wrapped
         (a, b) = (a_next, b_next);
@@ -614,9 +642,11 @@ fn build_band(mesh, loop_a, loop_b, is_closed) -> Vec<Face> {
 Two structural details:
 
 - **Already-existing face guard.** Before creating each band face the
-  operator checks whether a face on exactly those vertices already exists
-  (the loops might already be partially bridged, or share geometry). If so
-  it reuses that face rather than creating a duplicate.
+  operator checks whether a face with the same vertices in the same cyclic
+  order, in either direction, already exists (the loops might already be
+  partially bridged, or share geometry). If so it reuses that face rather than
+  creating a duplicate. A face that visits them in another order is not reused.
+  The reused face still takes new face data (§6.2).
 - **Duplicate-vertex guard.** If the four (or three) corner vertices are not
   all distinct — for instance the two loops share a vertex, so `v_b` equals
   `v_a` or `v_a_next` — the step is skipped (no face), because a face with a
@@ -640,51 +670,214 @@ is worked through in §5.7.
 
 ### 6.2 Customdata on the band faces
 
-The new band faces are not interpolated — each band face borders one edge of
-A and one edge of B, and it copies its per-loop customdata **verbatim** from
-the loops of the existing faces on those two edges (the four corner loops of
-a quad copy from `l_b`, `l_b_next`, `l_a_next`, `l_a` respectively). The
-per-face customdata is copied from whichever loop side furnished an example
-face (A's edge preferred, else B's). The contract is a copy, not a blend, so
-the band faces' UVs / colours pick up the surrounding faces' values along
-their shared edges — only pinned where the canonical form captures the
-relevant layer kind.
+Band faces copy their data and never interpolate it. Before creating a step's
+face, the operator looks up a source corner for each end of the A edge (`l_a` at
+`v_a`, `l_a_next` at `v_a_next`) and of the B edge (`l_b`, `l_b_next`). It sees
+the mesh as the earlier steps left it.
+
+**Finding the source corners.** For the two ends of a loop edge:
+
+1. **The edge has a face.** Take the face on the edge's radial entry. Its
+   corners at the two ends are the two sources. The entry is the face attached
+   last unless a removal has moved it
+   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5), so in a
+   chain a middle loop's edge gives the face the previous pair created there.
+2. **The edge has no face.** Look up each end alone with `first_corner_at`. Walk
+   the vertex's edges in disk order from the disk anchor and stop at the first
+   edge that has a face. The source is the corner at this vertex of the face on
+   that edge's radial entry. A vertex with no face gives no source.
+3. **Only one end has a source.** The other end uses the same corner, although
+   it belongs to a different vertex.
+
+A padding step has no B edge. It looks up its repeated vertex with
+`first_corner_at`, even when B's edges have faces, and uses the result as both
+`l_b` and `l_b_next`.
+
+`first_corner_at` accepts any face at the vertex. That can be a face that borders
+neither loop, or a band face built by an earlier step.
+
+**Copying corners.** A created quad copies `l_b`, `l_b_next`, `l_a_next`, `l_a`
+to its corners in face order. A created triangle copies `l_b`, `l_a_next`, `l_a`.
+A corner without a source keeps the default corner data. A reused face keeps its
+own corners.
+
+**Copying face data.** The example face is the face of `l_a`, or the face of
+`l_b` when `l_a` has no source. The band face copies its customdata, material
+index and flags, smooth included and selection excluded. This applies to reused
+faces too, unless the example is the reused face itself. With no example, a
+created face gets default customdata, material 0 and flat shading, and a reused
+face is unchanged.
+
+Because A comes first, a source found through a vertex on A outranks a face on
+B's edge. Take a wire loop A with no faces at its vertices, and a B whose every
+edge has a face. Step 0 finds nothing on A and copies its face data from B's
+face. From step 1 on, `v_a` is a corner of the previous band face, so that face
+is the example. The whole band ends up with the material of the B face used at
+step 0.
 
 ### 6.3 The `edges.out` rung set
 
-The operator reports the band's **rung** edges — the new edges running
-between the loops — but not the loop edges (which pre-existed). It computes
-this by tagging *every* edge of every band face into `edges.out`, then
-walking both loops and **un-tagging** each loop edge. What remains is
-exactly the cross edges. The set is order-insensitive; it matters only to a
-caller consuming the slot (e.g. to re-select the new geometry).
+The operator marks every edge of every band face, then walks both loops and
+unmarks each loop edge. `edges.out` is what remains. On an equal-length pair
+these are the rungs. On an unequal pair they are the rungs and diagonals of the
+refined band (§7.4). A rung that existed before the call is included, because
+the marking does not ask whether an edge is new.
 
 ---
 
 ## 7. Mismatched-length refinement
 
-When the two loops have different vertex counts, the §6 band is built with
-triangle padding (§5.5/§6.1) bunched wherever the longer loop has extra
-edges, which looks lumpy. The operator post-processes the just-built band to
-even it out:
+A pair whose loops had different vertex counts before padding gets its band
+refined as soon as it is built, before the operator moves to the next pair.
+Equal-length pairs keep their quads and skip this section. The refinement works
+on the pair's band faces together, reused faces (§6) included. Faces of earlier
+bands and of the surrounding mesh are not part of it.
 
-1. **Triangulate** every band face (the quads and triangles are all
-   triangulated, with face normals computed first so the triangulation is
-   well-oriented). This turns the band into a triangle mesh.
-2. **Beautify-fill** the triangulated band: the beautify pass rotates
-   interior diagonals to improve triangle quality, *restricted* so an edge
-   rotation may only connect vertices on the **same** loop side (each loop's
-   vertices are tagged with which side they came from, and the beautify
-   restriction honours that tag). This redistributes the triangulation so
-   the extra geometry from the longer loop is spread evenly across the band
-   rather than concentrated at the padding points.
+1. **Triangulate.** Split every band quad with the BEAUTY quad policy
+   ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md)
+   §6.3). Each quad is split alone: the flip test first, then area over
+   perimeter. A quad created by §6 has its first loop at `v_b`, so an exact tie
+   takes the diagonal `v_b_next – v_a`. Triangles from padding steps are left as
+   they are. If a split recreates a triangle the mesh already had, both copies
+   stay.
+2. **Tag the sides.** Clear the tag on every vertex of A, then set it on every
+   vertex of B. A vertex on both loops ends up tagged.
+3. **Beautify.** Run beautify-fill ([`BEAUTIFY_FILL.md`](BEAUTIFY_FILL.md))
+   once, over the whole band:
 
-The refinement runs only on the unequal-length path; equal-length bridges
-emit clean quads (§6) and skip it. Both the triangulate and beautify faces
-are folded into `faces.out`, and their edges into `edges.out`. The
-refinement is delegated to the **triangulate** and **beautify-fill**
-operators ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md)
-covers the triangulate kernel and the beautify diagonal-swap pass).
+   | Input | Value |
+   |---|---|
+   | `faces` | every triangle of this pair's band |
+   | `edges` | every edge of the mesh, in storage order |
+   | `use_restrict_tag` | `true` |
+   | `method` | `ANGLE` |
+
+An edge is a candidate only when its two faces are both in `faces`
+(BEAUTIFY_FILL.md §3), which leaves the edges between two band triangles. Those
+include the rungs between neighbouring steps as well as the diagonals from step
+1, so a rotation can produce an edge that no split of a single quad could. A
+loop edge borders at most one triangle of the band and never rotates.
+
+The band stays triangulated. No later step joins triangles back into quads.
+
+### 7.1 What the tag restriction allows
+
+After step 1 every band triangle has one loop edge, on A or on B, and its third
+vertex on the other loop. Every edge between two band triangles therefore joins
+an A vertex to a B vertex. Its two apexes are the far ends of the neighbouring
+loop edges, and the restriction compares their tags (BEAUTIFY_FILL.md §6.2):
+
+| The two triangles' loop edges | Apexes | Rotation |
+|---|---|---|
+| both on A | both on A | blocked; the new edge would join two A vertices |
+| both on B | both on B | blocked; the new edge would join two B vertices |
+| one on A, one on B | one on each loop | allowed; the new edge joins A to B |
+
+An allowed rotation leaves one triangle on the same A edge and one on the same
+B edge, and swaps their order along the band. Every triangle keeps one loop
+edge, so the table holds for the whole descent and the band never gains an edge
+between two vertices of the same loop.
+
+### 7.2 What the ANGLE metric changes
+
+ANGLE compares the fold across the current edge with the fold across its
+replacement, and rotates only for a strictly smaller fold (BEAUTIFY_FILL.md
+§4.1). On a flat band with no overlapping and no zero-area triangles both folds
+are zero, so nothing rotates: the result is the padding of §5.5 plus the quad
+splits of step 1, whatever the two lengths are. Normals that round differently
+can leave a tiny non-zero cost on a flat band; coordinates whose normals come out
+exact avoid this. Beautify can change a band whose loops do not lie in one plane,
+or a flat band with overlapping or zero-area triangles.
+
+Worked example, a rung that rotates. Loop A has edges created `(0,1)`, `(1,2)`
+and loop B has the edge `(3,4)`, on a mesh with no faces:
+
+| Vertex | Position |
+|---|---|
+| 0 | `(0, 0, 0)` |
+| 1 | `(1, 0, 0)` |
+| 2 | `(3, 0, 1)` |
+| 3 | `(2, 1, 0)` |
+| 4 | `(4, 1, 0)` |
+
+1. Discovery gives A = `[2, 1, 0]` and B = `[4, 3]`, and no flip fires. The
+   padded B is `[4, 4, 3]`.
+2. The walk builds the triangle `(4, 1, 2)` and the quad `(4, 3, 0, 1)`. The
+   quad splits along `1–3`.
+3. Rung `1–4` has apexes 2 (on A) and 3 (on B), so it may rotate. The fold
+   across it is about 57.7°. Across `2–3` it would be 30°. The cost is negative
+   and the rung rotates. Diagonal `1–3` lies between coplanar triangles, costs
+   zero, and stays.
+4. The rotation re-scores `1–3`. Its apexes are now 0 and 2, both on A, so it
+   is blocked and the pass ends.
+
+```
+   after triangulation            after beautify        (not to scale)
+
+   3-----------4                  3-----------4
+   |\        / |                  |\ \        |
+   | \      /  |                  | \   \     |
+   |  \    /   |                  |  \     \  |
+   |   \  /    |                  |   \      \|
+   0----1------2                  0----1------2
+```
+
+The result is `{0,1,3}`, `{1,2,3}`, `{2,3,4}`. Triangulating each face without
+the beautify step gives `{0,1,3}`, `{1,3,4}`, `{1,2,4}`.
+
+Worked example, a rung the restriction blocks. The edges are the same and the
+positions are:
+
+| Vertex | Position |
+|---|---|
+| 0 | `(−1, 0, 0)` |
+| 1 | `(0, −2, 0)` |
+| 2 | `(1, 0, 1)` |
+| 3 | `(−1, 2, 0)` |
+| 4 | `(0, 2, 0)` |
+
+The lists and the padding are as before, and the quad `(4, 3, 0, 1)` splits
+along `0–4`. Rung `1–4` has a fold of 45°, and `0–2` would lower it to about
+25.2°. Its apexes 0 and 2 are both on A, so it stays. Diagonal `0–4` may rotate
+but costs zero. The result is `{0,3,4}`, `{0,1,4}`, `{1,2,4}`. With
+`use_restrict_tag` clear, the pass would replace `1–4` with the chord `0–2` and
+give `{0,3,4}`, `{0,1,2}`, `{0,2,4}`.
+
+### 7.3 Pairs, chains, twist and merge
+
+The refinement runs once per unequal pair, in chain, cyclic and pair mode alike.
+Each run clears the face tags first, so its `faces` holds only its own band. In
+a chain the next pair sees the refined triangles, not the coarse band: they are
+the existing faces that its winding vote (§5.3) and customdata copy (§6.2) read.
+
+On the closed path the padded B is rotated (§5.4) and twisted (§5.6) before the
+band is built. The refinement then applies to that band by the same rules. The
+merge path never reaches it, since unequal lengths cancel (§3.1).
+
+### 7.4 Outputs and element data
+
+`faces.out` holds every triangle of the refined band, whether or not it
+rotated. `edges.out` holds every edge of those triangles that is not a loop
+edge, following §6.3; an edge that was rotated away is gone and its replacement
+is listed. For loops of `k` and `m` vertices, when no step was skipped:
+
+| Pair | Triangles in `faces.out` | Edges in `edges.out` |
+|---|---|---|
+| open path | `k + m − 2` | `k + m − 1` |
+| closed path | `k + m` | `k + m` |
+
+The first example above reports three faces and the edges `0–3`, `1–3`, `2–3`
+and `2–4`. Both slots are filled at the end of the call, once for all pairs, in
+storage order.
+
+- **Triangulate.** Both triangles copy the band face's customdata, material
+  index and flags (smooth included, selection excluded). Each corner copies the
+  band face's corner at the same vertex. A diagonal that did not exist before
+  gets default edge data.
+- **Rotation.** The two triangles take their data as BEAUTIFY_FILL.md §2
+  describes. When neighbouring steps copied different faces (§6.2), a rotated
+  triangle can carry the material of the step next to it. The new edge copies
+  the rotated edge's customdata and flags, selection excluded.
 
 ---
 
@@ -731,10 +924,10 @@ an A/B comparison against BMesh's `bridge_loops`.
 
 - **Two loops with mismatched vertex counts.** A `k`-vertex loop bridged to
   an `m`-vertex loop (`k > m`); the band is padded with triangles (§5.5/§6.1)
-  then refined (§7). Pins the triangulate + beautify refinement path. The
-  exact triangulation is governed by the beautify heuristic, so the parity
-  pin is the *topology after refinement* (face/edge counts and incidence),
-  not a specific diagonal.
+  then refined (§7). Where nothing rotates (§7.2) the band pins the padding and
+  the quad splits only. To pin the beautify step, use loops that do not lie in
+  one plane, such as the two worked examples in §7.2. Compare the triangles, and
+  both output slots.
 
 - **`use_merge` on two equal-length open loops.** The two loops are welded
   vertex-for-vertex; element counts *decrease*; no band faces. Pins the §8
@@ -806,14 +999,12 @@ contract:
   `interp(A, B, merge_factor)` — an exact lerp, compared within the
   canonical-form position quantum.
 - **Attributes** — band-face per-loop / per-face customdata is copied
-  verbatim from the bordering existing faces (§6.2); merge-path vertex
+  verbatim from the sources of §6.2; merge-path vertex
   customdata is blended by `merge_factor` — both only pinned where the
   canonical form captures the relevant layer kind.
-- **Refinement topology** — for the mismatched-length path, the triangulated
-  + beautified band's topology is observable; the specific interior
-  diagonals follow the beautify heuristic
-  ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md)),
-  which both implementations must share to match.
+- **Refinement topology** — for the mismatched-length path, the diagonals of
+  the refined band are observable. They follow from the padding (§5.5), the quad
+  split and the restricted ANGLE pass (§7).
 
 What is **not** observable and must not be asserted: the iteration order of
 `faces.out` / `edges.out`, the exact element indices of the new geometry,
@@ -862,8 +1053,9 @@ term the (cutoff-bounded) closed-loop rotation search.
 
 - **Triangulate + beautify-fill**
   ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md))
-  is the engine under the §7 refinement. Bridge-loops shares the beautify
-  diagonal-swap heuristic, here restricted to same-loop-side diagonals.
+  and [`BEAUTIFY_FILL.md`](BEAUTIFY_FILL.md) are the engines under the §7
+  refinement. Bridge-loops runs beautify-fill with the ANGLE metric and the tag
+  restriction, so every rotated edge still joins one loop to the other (§7.1).
 
 - **Extrude** ([`EXTRUDE.md`](EXTRUDE.md)) builds side walls between a
   selection and its duplicate; bridge-loops builds a band between two

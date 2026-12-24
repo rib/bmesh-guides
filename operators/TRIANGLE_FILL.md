@@ -714,10 +714,9 @@ operator tracked in the [Fill operators](https://github.com/kurn-app/bmesh-parit
 overview). Beautify walks the fill's interior edges and, for each manifold interior edge
 shared by two fill triangles, considers **rotating** it: the edge `{a,c}` shared
 by triangles `(a,b,c)` and `(a,c,d)` can be replaced by the *other* diagonal
-`{b,d}` of the quad `a,b,c,d`. The rotation is taken when it improves a local
-triangle-quality measure (an angle / circumcircle criterion that drives the
-fill toward a Delaunay-like triangulation), and the pass repeats until no
-rotation improves the fill.
+`{b,d}` of the quad `a,b,c,d`. The rotation is taken when it improves the AREA
+metric, [`BEAUTIFY_FILL.md`](BEAUTIFY_FILL.md) §4.2, and the pass repeats until
+no rotation improves the fill.
 
 The effect is purely a re-triangulation of the *interior*: the boundary edges
 and the vertex set are untouched; only which interior diagonals are present

@@ -30,7 +30,7 @@ the edges the caller declares rotatable.
         d                                      d
 
    shared edge b-d gives long, thin triangles            shared edge a-c gives
-   (a,b,d) and (b,c,d); the dihedral / area metric        fatter, better-shaped
+   (a,b,d) and (b,c,d); the AREA metric                   fatter, better-shaped
    prefers the other diagonal                             triangles (a,b,c)(a,c,d)
 ```
 
@@ -65,8 +65,8 @@ knobs:
 |---|---|---|---|
 | `faces` | face set | (required) | The triangle patch to beautify. Only faces that are triangles participate; any non-triangle in the set is **ignored** (it is silently dropped from consideration — §3). A face being in this set is what makes its shared edges *eligible* to rotate. |
 | `edges` | edge set | (required) | The edges that are **allowed** to rotate. An edge rotates only if it is in this set *and* passes the §3 eligibility gates. Any edge **omitted** from this set is a **constraint edge** — it is never rotated, regardless of how beneficial a rotation would be. This is the operator's protection mechanism (§6). |
-| `use_restrict_tag` | bool | `false` | When set, an edge rotates only when its two **opposite corner vertices** (the apexes of the two flanking triangles, §2) differ in their tag state — one tagged, one not. This confines rotation to the seam between a tagged and an untagged region (§6.2). |
-| `method` | int enum | `AREA` (0) | Which beauty metric decides a rotation: `AREA` (0) — an area-over-perimeter ratio test on the projected quad (§4.2); `ANGLE` (1) — a dihedral-angle test between the two triangles' normals (§4.1). The slot has **no initialiser**, so an unset `method` zero-inits to `AREA` (0); `ANGLE` is the explicit opt-in. (The in-tree triangulate caller invokes beautify-fill without setting `method`, so it runs the AREA metric — consistent with the AREA-only per-polygon path of §1.1.) The two metrics agree on most configurations but can disagree on the borderline ones. |
+| `use_restrict_tag` | bool | `false` | When set, an edge rotates only when its two **opposite corner vertices** (the apexes of the two flanking triangles, §2) differ in their tag state — one tagged, one not. Every rotation then creates an edge from a tagged vertex to an untagged one (§6.2). |
+| `method` | int enum | `AREA` (0) | Which beauty metric decides a rotation: `AREA` (0) — an area-over-perimeter ratio test on the projected quad (§4.2); `ANGLE` (1) — a dihedral-angle test between the two triangles' normals (§4.1). The slot has **no initialiser**, so an unset `method` zero-inits to `AREA` (0); `ANGLE` is the explicit opt-in. (The in-tree triangulate caller invokes beautify-fill without setting `method`, so it runs the AREA metric — consistent with the AREA-only per-polygon path of §1.1. Bridge-loops passes `ANGLE` for its unequal-length bands, [`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §7.) The two can pick different diagonals (§4.1). |
 
 The operator emits one output buffer:
 
@@ -151,6 +151,12 @@ triangle keeping the joined face's handle gets the other face's. With `ccw`
 true the other face would be `J`, so the new triangles' first loops, per-face
 data and flags would differ.
 
+Corner data stays with its vertex. Each apex keeps the corner it had, copied to
+both new triangles. Each endpoint of the rotated edge had one corner per old
+triangle, and one of the two survives. For two triangles wound the same way it
+is the corner whose outgoing edge, in its own triangle, is a side of the quad
+rather than the rotated edge.
+
 The operator carries the framework's normals-refresh flag
 ([`../BMESH.md`](../BMESH.md) §11.3). Run as the outermost operator, it returns
 with every stored normal in the mesh recomputed. Run nested, as inside
@@ -161,9 +167,18 @@ triangles keep `J`'s normal until an outer operator carrying the flag returns.
 
 ## 3. Edge eligibility
 
-An edge is a rotation candidate only if **all** of the following hold. The
-gates are checked up-front (to seed the worklist) and re-checked implicitly each
-time the rotate primitive is asked to fire.
+An edge rotates only if **all** of the following hold. They are not all checked
+at the same time:
+
+- Gates 1–3 are checked once, before the first rotation, along with one
+  shape test: the edge's two apexes must be different vertices
+  (`BM_edge_rotate_check`, [`../BMESH_API.md`](../BMESH_API.md) §5;
+  [`ROTATE_EDGES.md`](ROTATE_EDGES.md) §3). The edges that pass form the
+  **candidate list**, in the order of the `edges` slot. The list is fixed from
+  then on. A rotated edge's replacement takes over its place.
+- Gates 5 and 6 are part of the cost (§4). They are evaluated when the worklist
+  is seeded and again at every re-score (§5.3), against the current apexes.
+- Gate 4 is checked only when an edge is popped from the worklist.
 
 1. **In the `edges` input set.** Constraint edges (everything not in `edges`)
    are excluded outright (§6).
@@ -176,13 +191,12 @@ time the rotate primitive is asked to fire.
    set. An edge between a patch triangle and an outside face — or between a
    patch triangle and a patch *quad* — is not rotated. This is what keeps
    beautify-fill confined to the triangle patch the caller named.
-4. **Rotation is geometrically legal** — the edge-rotate validity guard
-   (`BM_edge_rotate_check`, [`../BMESH_API.md`](../BMESH_API.md) §5;
-   [`ROTATE_EDGES.md`](ROTATE_EDGES.md) §3). The decisive sub-check for
-   beautify-fill is the **no-double guard**: if the candidate diagonal `v1-v3`
-   already exists as an edge in the mesh, rotating would create a duplicate edge,
-   so the rotation is refused (the primitive is invoked with its
-   "check-exists" flag).
+4. **The candidate diagonal does not exist yet.** If an edge `v1-v3` is already
+   in the mesh, the rotate primitive refuses (it is invoked with its
+   "check-exists" flag). The existing edge does not keep the candidate out of the
+   worklist. If a rotation elsewhere removes that edge before the candidate is
+   popped, the candidate rotates. A refused edge leaves the worklist and returns
+   only if a neighbour's rotation re-scores it (§5.3).
 5. **Not degenerate-flipping** — beautify-fill always sets a **degenerate-lock**
    flag, but it is the **cost metric** (§4), not the rotate primitive, that
    consumes it. A rotation that would flip a face's orientation (turn the quad
@@ -230,8 +244,9 @@ orientation is intrinsic to the mesh, not supplied by the caller.
 
 The ANGLE metric measures the **dihedral angle** between the two flanking
 triangles — the angle between their face normals — and prefers the diagonal
-that makes the pair *flatter* (smaller dihedral angle), which on a planar patch
-is the more Delaunay-like, fatter-triangle choice.
+that makes the pair *flatter* (smaller dihedral angle). It does not look at
+triangle shape. On a planar patch with no folded and no zero-area triangles both
+angles are zero, so no edge rotates.
 
 ```
    cost_angle(v1, v2, v3, v4):
@@ -251,12 +266,35 @@ is the more Delaunay-like, fatter-triangle choice.
 ```
 
 A negative return means the candidate diagonal gives a *smaller* dihedral angle
-(flatter, fatter triangles) — an improvement — so the descent will consider
-rotating. If either candidate triangle is degenerate (zero-area, hence a
-zero-length normal), the metric returns the "never rotate" sentinel so the
-descent leaves the edge alone. Note the metric only guards the *candidate*
-state for degeneracy here; the *current* state's degeneracy is handled by the
-§3 eligibility guard before the metric is ever called.
+— an improvement — so the descent will consider rotating. If either candidate
+triangle is degenerate (zero-area, hence a zero-length normal), the metric
+returns the "never rotate" sentinel so the descent leaves the edge alone.
+
+Normals are normalised as in [`../BMESH.md`](../BMESH.md) §11.1.4, so a
+zero-area triangle gives the zero vector. The angle is measured from the chord
+between the two unit normals, not from the arccosine of their dot product:
+
+```rust
+fn angle_between(a: Vec3, b: Vec3) -> f32 {
+    // asin's argument is clamped to [-1, 1]
+    if a.dot(b) >= 0.0 {
+        2.0 * ((a - b).length() / 2.0).asin()
+    } else {
+        PI - 2.0 * ((a + b).length() / 2.0).asin()
+    }
+}
+```
+
+Two cases depend on this form:
+
+- **Flat or nearly flat pairs.** Two identical normals give exactly zero, even
+  when rounding left them slightly off unit length. An arccosine gives about
+  `5e-4` for such a pair and rounds away folds smaller than about `3e-4` radians.
+  Either error can change the sign of a cost near zero.
+- **A zero-area current triangle.** The metric does not reject it, and no gate
+  in §3 does either. Its zero normal against a unit normal has a chord of length
+  1, which reads as 60° (`π/3`). Two zero normals read as 0. The edge rotates
+  when the candidate fold is smaller than that reading.
 
 ### 4.2 The AREA metric (default)
 
@@ -322,11 +360,11 @@ equilateral).
        return fac_before − fac_after
 ```
 
-The two metrics typically agree, but on borderline (near-co-circular) quads the
-choice of `method` can flip which diagonal wins, so a parity-faithful port must
-honour the `method` parameter rather than picking one metric. The areas in the
-AREA metric are doubled signed areas throughout — since only *ratios* are
-compared, the factor of two is harmless and the kernel never bothers halving.
+The two metrics measure different things, fold and shape, so the choice of
+`method` can flip which diagonal wins. A port must honour the `method` parameter
+rather than picking one metric. The areas in the AREA metric are doubled signed
+areas throughout — since only *ratios* are compared, the factor of two is
+harmless and the kernel never bothers halving.
 
 ---
 
@@ -347,20 +385,19 @@ beauty metric of §4 and the visited-state guard of §5.2.
        worklist := empty min-heap keyed by cost                 # most-negative first
        state[e] := empty set, for each eligible edge e          # §5.2 visited states
 
-       # seed
-       for e in rotatable_edges that pass §3 gates 1-6:
-           c := cost(e, method)                                 # §4
+       # seed, in the order of the candidate list
+       for e in rotatable_edges that pass §3 gates 1-3:
+           c := cost(e, method, restrict_tag)                   # §4, gates 5-6
            if c < 0:                                            # only improvements
                worklist.insert(e, c)
 
        # descend
        while worklist not empty:
            e := worklist.pop_min()                              # greediest improvement
-           left := current_state(e)                             # state we are about to leave (§5.2)
            e' := rotate(e)                                      # §2 surgery; may be refused
-           if e' is None:                                       # guard refused (§3 gate 4/5)
+           if e' is None:                                       # guard refused (§3 gate 4)
                continue
-           state[e'].insert(left)                               # record the just-left state (§5.2)
+           state[e'] := state[e] + current_state(e')            # record the state entered (§5.2)
            mark e' and its two faces as output (geom.out)       # §1
            for n in the four boundary edges of e''s flanking quad:
                rescore(n)                                       # §5.3
@@ -384,17 +421,15 @@ set — but the live-mesh operator needs the explicit guard: per-edge
 re-projection (AREA) and the dihedral metric (ANGLE) are not globally monotone,
 so the cost-epsilon trick alone does not bound the descent.
 
-The guard is a **per-edge set of previously-occupied states**. A state is the
-edge's *combinatorial signature*: the unordered pair of its two endpoint
+The guard is a **per-edge set of states the edge has rotated into**. A state is
+the edge's *combinatorial signature*: the unordered pair of its two endpoint
 vertices together with the unordered pair of its two opposite-corner (apex)
 vertices — `({v2,v4}, {v1,v3})` in the §2 layout. After a successful rotation,
-the signature the edge *just left* — its state immediately **before** that
-rotation — is added to its set. Before re-admitting an edge to
-the worklist (§5.3), the descent computes what the edge's signature *would
-become if rotated* (which is the same pair with the endpoint-pair and apex-pair
-roles swapped) and **refuses** to enqueue it if that target signature is already
-in the set — the descent occupied that state before, left it, and must not
-return to it.
+the new edge's signature is added to the set, and the set carries over from the
+old edge to the new one. Before re-admitting an edge to the worklist (§5.3), the
+descent computes what the edge's signature would become if rotated (the same two
+pairs with their roles swapped). If the set already holds that signature, the
+edge is not enqueued.
 
 ```rust
 // signature of edge e in its CURRENT state
@@ -408,31 +443,28 @@ fn rotated_state(e) -> EdgeState {
     EdgeState { endpoints: sorted(v1, v3), apexes: sorted(v2, v4) }
 }
 
-// record step (on a successful rotation, §5.1): remember the state the edge is
-// leaving — its signature *before* this rotation. That just-left state is
-// exactly the state the edge would rotate back into next.
-let left = current_state(e);   // captured before the rotation fires
-rotate(e);
-state[e].insert(left);
+// record step, after a successful rotation (§5.1)
+let new_edge = rotate(e);
+state[new_edge] = take(state[e]);
+state[new_edge].insert(current_state(new_edge));
 
-// re-admission guard (used in rescore, §5.3): refuse to rotate when doing so
-// would land the edge back in a state it has already occupied and left.
+// re-admission guard (used in the re-score, §5.3)
 if state[e].contains(rotated_state(e)) {
-    // rotating now would re-enter a state we previously left — do not return
     skip;
 }
 ```
 
-Recording the just-left (pre-rotation) state on every rotation is
-sufficient to break cycles: a rotation that would re-enter any state the edge
-has already occupied and left is refused, so the descent is monotone *over the
-finite set of per-edge states* and must terminate. In particular this forbids
-the immediate ping-pong — the instant an edge rotates out of a state, that
-state is in its set, and the edge's would-rotate-back target *is* that state,
-so the back-rotation is refused on the very next visit. The vertex identities used in the
-signature are the elements' stable indices, so a port needs an up-to-date
-element-index table over the patch's vertices before the descent (the BMESH
-[`../BMESH.md`](../BMESH.md) index/dirty-bit model).
+The state an edge starts in is never recorded, because no rotation led to it.
+An edge can therefore rotate back into its starting state once, if its
+neighbours' rotations bring back the same four corners and the cost is negative. The
+state it leaves is not recorded at that point either; it is already in the set
+if a rotation led to it.
+
+An edge enters each state at most once and there are finitely many states, so
+the descent terminates. The vertex identities in the signature are the
+elements' indices, so a port needs an up-to-date index over the patch's vertices
+before the descent (the [`../BMESH.md`](../BMESH.md) index/dirty-bit model), or
+any other stable vertex identity.
 
 ### 5.3 Local re-scoring after a rotation
 
@@ -442,8 +474,7 @@ flanking quad (`v1-v2`, `v2-v3`, `v3-v4`, `v4-v1` in §2). After each successful
 rotation, the descent **re-scores exactly those four edges** (no others can have
 changed) and updates their heap entries:
 
-- If a re-scored edge is not in the rotatable set, skip it (it was never a
-  candidate).
+- If a re-scored edge is not in the candidate list (§3), skip it.
 - If rotating it would re-enter a visited state (§5.2), remove it from the heap
   and do not re-add it.
 - Otherwise recompute its cost; if now negative, (re)insert/update it in the
@@ -451,9 +482,10 @@ changed) and updates their heap entries:
 
 This bounded re-score (four edges per rotation) is what keeps the descent cheap
 — it never rescans the whole patch — and matches the heap-sweep discipline of
-[`ROTATE_EDGES.md`](ROTATE_EDGES.md) §4.2. The rotated edge itself is also a
-candidate for future rotation, but only subject to its own visited-state guard,
-which is what stops it bouncing straight back.
+[`ROTATE_EDGES.md`](ROTATE_EDGES.md) §4.2. The rotated edge is not re-scored by
+its own rotation. It returns to the worklist only when a later rotation changes
+one of its two triangles, and then only if §5.2 allows it and its new cost is
+negative.
 
 ---
 
@@ -475,16 +507,20 @@ edge *except* the marked constraint edges). The boundary edges, being absent
 from `edges`, are immovable; only the freshly-created interior diagonals are
 eligible.
 
-### 6.2 The `use_restrict_tag` seam restriction
+### 6.2 The `use_restrict_tag` restriction
 
 When `use_restrict_tag` is set, an otherwise-eligible edge rotates only if its
 two **opposite corner** vertices (`v1` and `v3`, the apexes) differ in their tag
-state — exactly one of them tagged. This restricts rotation to edges that
-straddle the seam between a tagged region and an untagged one, leaving rotations
-*within* either region alone. (A caller that bridges two regions and only wants
-the join seam re-triangulated uses this.) The check is part of the metric's
+state — exactly one of them tagged. The new edge joins the two apexes, so every
+rotation produces an edge from a tagged vertex to an untagged one. An edge
+between two tagged or two untagged vertices is never created. The tags of the
+rotated edge's own endpoints are not tested. The check is part of the metric's
 front-gate: when both apexes share a tag state, the metric returns the "never
 rotate" sentinel so the edge never enters the worklist.
+
+Bridge-loops uses this on a band between two loops, with one loop's vertices
+tagged. Rotated edges keep spanning the band and never join two vertices of the
+same loop. [`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §7.1 works through the cases.
 
 ### 6.3 The structural gates as implicit constraints
 
@@ -543,9 +579,9 @@ appears once; the faces flanking it appear once each.
   the mesh, the rotate primitive's no-double guard refuses the rotation (§3 gate
   4); the edge is silently left as-is. This can happen when the two opposite
   corners are already joined by an unrelated edge.
-- **`method` disagreement on borderline quads.** On a near-co-circular quad the
-  AREA and ANGLE metrics can pick opposite diagonals; the output depends on
-  `method`. Neither is "wrong" — both are valid local optima.
+- **`method` disagreement.** AREA scores triangle shape and ANGLE scores the
+  fold (§4.1), so they can pick opposite diagonals and the output depends on
+  `method`.
 - **Greedy, not global.** The descent is a hill-climb: it reaches *a* local
   minimum of the chosen metric, not necessarily the global Delaunay optimum. On
   configurations with several competing rotations the *order* in which the heap
@@ -607,10 +643,8 @@ This drives the test strategy, cleanest first:
    though the rotation would improve the patch). The two outputs must differ;
    the protected run must equal the input. This pins §6.1.
 
-5. **`method` axis.** The same near-co-circular patch under `method = ANGLE`
-   and `method = AREA`; pins that the operator honours the metric selector
-   (the two may agree, in which case use a patch engineered so they diverge to
-   pin the distinction).
+5. **`method` axis.** A flat patch with a long shared diagonal: AREA rotates it,
+   ANGLE does not (§4.1).
 
 ### Oracle availability
 
