@@ -1227,22 +1227,18 @@ its Euler-operator core:
 
 53. **[`TRIANGLE_FILL.md`](operators/TRIANGLE_FILL.md)** — the **triangle
     fill** operation: take a *set of boundary edges*, discover the closed
-    regions they enclose, and span those regions with triangles. The §1.1
-    load-bearing fact is the fill engine is a **scanline sweep**, *not* a
+    regions they enclose, and span those regions with triangles. The fill
+    engine is a **scanline sweep** (§1.2.4, with a worked example), *not* a
     constrained-Delaunay triangulation — it does **not** consume the
     [CDT prerequisite](../bmesh-parity/prerequisites/constrained_delaunay.md);
     Delaunay-ness only enters via the optional `use_beauty` post-pass. The
     chapter develops the §1 parameter set (`edges`, `normal`, `use_beauty`,
-    `use_dissolve`), the §3 robust fill-normal derivation, the §4
+    `use_dissolve`), the §3 fill-normal derivation and 2D frame, the §4
     winding-from-boundary vote (rim-of-a-hole case), the §5 per-triangle
     no-double face surgery, the §6 beautify edge-rotation post-pass, the §7
     `use_dissolve` join-to-n-gon post-pass, the §8 edge cases (open net,
-    multi-loop annulus, non-planar, degenerate), and the §9 equivalence
-    analysis — why the default fill is **not** naively isomorphism-comparable
-    (non-unique interior triangulation) and the three comparison strategies,
-    the cleanest being `use_dissolve = true` whole-mesh isomorphism. Cross-links
-    [`CONVEX_HULL.md`](operators/CONVEX_HULL.md) for the parallel
-    non-uniqueness argument and [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)
+    multi-loop annulus, non-planar, degenerate), and §9, how to compare a fill
+    with BMesh's. Cross-links [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)
     §9 for the composed face join the dissolve post-pass uses.
 
 54. **[`SOLIDIFY.md`](operators/SOLIDIFY.md)** — the **solidify face region**

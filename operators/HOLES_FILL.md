@@ -73,8 +73,8 @@ The operator carries the `NORMALS_CALC` and `SELECT_FLUSH` type flags.
 This is the load-bearing classification fact. Holes-fill produces, per discovered
 hole, **one face with as many corners as the hole's boundary cycle has
 vertices**. It introduces no interior edge and no interior vertex inside a hole,
-so there is no triangulation to compute, no "any valid triangulation"
-non-uniqueness (contrast [`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §1.1 / §9), and no
+so there is no triangulation to compute, no choice of diagonals
+(contrast [`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §1.2.4), and no
 circumcircle or Delaunay question of any kind. The fill engine is a graph search
 over the tagged boundary edges (§4), not a geometric triangulator.
 

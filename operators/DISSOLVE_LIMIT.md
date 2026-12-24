@@ -609,6 +609,8 @@ of its own, with:
 - `remove(node)` — swap the node up to the root along its parent chain
   unconditionally, then hoist the array's tail into the root and sift
   down, descending only into a *strictly* cheaper child (ties stay).
+  When both children are cheaper than the node, it swaps with the
+  cheaper one, or with the left one if they are equal.
 - `update(node, cost)` — sift up when strictly cheaper, sift down when
   strictly costlier, do nothing when equal.
 - `peek_root()` — for the §5.2 / §6.2 step-1 gate.

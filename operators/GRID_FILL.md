@@ -71,8 +71,8 @@ The operator carries the `NORMALS_CALC` and `SELECT_FLUSH` type flags.
 
 This is the load-bearing classification fact. Grid-fill produces a **regular
 array of quads** whose interior vertices are computed by interpolation from the
-boundary. It introduces no triangulation, no "any valid triangulation"
-non-uniqueness (contrast [`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §1.1 / §9), and
+boundary. It introduces no triangulation, no choice of diagonals
+(contrast [`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §1.2.4), and
 no circumcircle or Delaunay question of any kind.
 
 **Consequence for the CDT prerequisite.** The

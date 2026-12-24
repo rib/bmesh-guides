@@ -310,6 +310,24 @@ sum `fac_after`. The cost is `fac_before − fac_after` — negative when the
 candidate's triangles have the better area-to-perimeter shape (fatter, more
 equilateral).
 
+**Arithmetic.** All of it is single precision, without fused multiply-add.
+
+- The cross product of a 3D triangle `(a, b, c)` is `(a - b) × (b - c)`. The normal
+  sum `n` adds that of `(v2, v3, v4)` and that of `(v2, v4, v1)`. It counts as
+  zero-length when its squared length is `1e-35` or less.
+- The frame is that of [`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §3.4 for the
+  sum, normalised as there, with `m = n` instead of `m = -n`.
+- The doubled area of a 2D triangle is
+  `(a.x - b.x) * (b.y - c.y) + (a.y - b.y) * (c.x - b.x)`. An area of exactly 0 has
+  positive winding. An area is tiny when its magnitude is `1e-12` or less.
+- A perimeter adds the two quad sides first, in the order `v1 → v2 → v3 → v4 → v1`
+  passes them, and the diagonal last.
+
+**Sign check.** Before the guards below, divide the doubled areas of the two current
+triangles by `|n|` and take the sign of each, with values from `-1e-5` to `1e-5`
+counting as 0. If the two signs add to zero, because they are opposite or both 0,
+return the "never rotate" sentinel.
+
 **Degeneracy guards** (applied in the 2D frame, in this order):
 - If the **candidate** diagonal's two corner triangles disagree on signed
   winding (the quad is non-convex along `v1-v3`), or either is below a tiny
@@ -329,7 +347,11 @@ equilateral).
    cost_area(v1, v2, v3, v4):
        n := project_normal_from_current(v2, v3, v4, v1)   # unnormalised sum
        if |n| == 0: return SENTINEL_NEVER
-       (p1, p2, p3, p4) := project_onto_plane(n, v1, v2, v3, v4)
+       (p1, p2, p3, p4) := project_onto_plane(normalise(n), v1, v2, v3, v4)
+
+       # 0. The current triangles must not face opposite ways or both be flat.
+       if sign(area(p2,p3,p4) / |n|) + sign(area(p2,p4,p1) / |n|) == 0:
+           return SENTINEL_NEVER
 
        # 1. CANDIDATE diagonal p1-p3 must be a valid convex split — checked
        #    FIRST, so a degenerate / flipped candidate vetoes with NEVER before
@@ -396,7 +418,13 @@ beauty metric of §4 and the visited-state guard of §5.2.
 
 The heap is keyed so the **most beneficial** (most-negative-cost) rotation
 fires first; this is the greedy choice that makes the result deterministic for a
-given input + metric. Only edges with a *negative* cost are ever in the heap, so
+given input + metric. Regular shapes give many equal costs, and their order is
+that of the heap in [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5.5.3: an insert
+climbs past equal costs, and a pop moves the last node to the root, where it stays
+above equal children. When both children are cheaper than the node, it swaps with
+the cheaper one, or with the left one if they are equal.
+
+Only edges with a *negative* cost are ever in the heap, so
 the loop terminates the moment no rotation improves anything (the "already
 optimal" fast exit — an already-optimal patch never enters the loop body at
 all, and `geom.out` comes back empty).
@@ -463,13 +491,15 @@ A rotation changes the shapes of the two flanking triangles, which changes the
 beauty cost of their *other four edges* — the four boundary edges of the
 flanking quad (`v1-v2`, `v2-v3`, `v3-v4`, `v4-v1` in §2). After each successful
 rotation, the descent **re-scores exactly those four edges** (no others can have
-changed) and updates their heap entries:
+changed) and updates their heap entries. The order matters when costs tie. Start
+from the new diagonal's radial-entry loop and take the next edge of its triangle,
+then the previous one; then do the same from the diagonal's other loop. For each:
 
 - If a re-scored edge is not in the candidate list (§3), skip it.
 - If rotating it would re-enter a visited state (§5.2), remove it from the heap
   and do not re-add it.
-- Otherwise recompute its cost; if now negative, (re)insert/update it in the
-  heap at the new cost; if non-negative, remove it from the heap.
+- Otherwise remove it from the heap and recompute its cost. If the cost is
+  negative, insert it again as a new node, even when the cost has not changed.
 
 This bounded re-score (four edges per rotation) is what keeps the descent cheap
 — it never rescans the whole patch — and matches the heap-sweep discipline of
@@ -587,23 +617,14 @@ appears once; the faces flanking it appear once each.
 
 ## 9. Equivalence and testing
 
-Beautify-fill's comparability against BMesh has the same shape as the
-triangle-fill beauty pass ([`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §9), because
-they share the metric and the non-uniqueness:
+Compare whole meshes. The rules of §4 and §5, equal costs included, decide which
+diagonals result, so the output should be isomorphic to BMesh's on regular patches
+as well as irregular ones. Only rounding in the costs can separate two correct
+implementations. These parts also compare on their own:
 
-- The **vertex set is exactly comparable** — no vertex is created or moved.
-- The **patch boundary is exactly comparable** — boundary / constraint edges
-  survive verbatim.
-- The **triangle count and face-corner histogram are exactly comparable** —
-  every rotation is triangle-count-preserving, so the patch stays all-triangles
-  with the same face count.
-- The **interior diagonal set is comparable *only* when the beauty optimum is
-  unambiguous.** On an **irregular (non-co-circular)** patch the Delaunay-like
-  optimum is unique, both greedy descents converge to the *same* triangulation,
-  and the result is **isomorphism-comparable**. On a **regular / co-circular**
-  patch (a patch already locally optimal, or one with a tie between diagonals)
-  the descent's choice can differ between implementations, and only the
-  invariants (vertex set, boundary, count, χ) are comparable — not isomorphism.
+- **The vertex set.** No vertex is created or moved.
+- **The patch boundary.** Boundary and constraint edges survive as they were.
+- **The triangle count and face-corner histogram.** Every rotation keeps the count.
 
 This drives the test strategy, cleanest first:
 
@@ -617,16 +638,14 @@ This drives the test strategy, cleanest first:
 2. **Sub-optimal irregular patch — isomorphism after one rotation.** A
    two-triangle strip whose shared diagonal is the *wrong* (long, thin) one on
    an irregular quad where the better diagonal is unambiguous (§4): one rotation
-   flips it, and the beautified result is isomorphism-comparable (both sides
-   reach the identical triangulation). This is the discriminating non-vacuity
+   flips it, and both sides reach the same triangulation. This is the discriminating non-vacuity
    pin — a regression that *fails* to rotate would leave the long diagonal and
    diverge.
 
 3. **Larger irregular fan / strip — isomorphism at convergence.** A patch of
    several triangles with an unambiguous Delaunay optimum (an irregular convex
    ring fan-triangulated from one corner, so several interior diagonals are
-   sub-optimal): the descent converges to the unique optimum on both sides;
-   isomorphism-comparable. Pins the worklist ordering and local re-scoring.
+   sub-optimal): both sides reach the same triangulation. Pins the worklist ordering and local re-scoring.
 
 4. **Constraint-edge protection — contrast pair.** The same sub-optimal patch
    run twice: once with the beneficial edge **in** `edges` (it rotates) and once
@@ -636,6 +655,12 @@ This drives the test strategy, cleanest first:
 
 5. **`method` axis.** A flat patch with a long shared diagonal: AREA rotates it,
    ANGLE does not (§4.1).
+
+6. **Regular patch, whole mesh.** A regular ring of eight or more vertices,
+   triangulated from one corner. Some costs are equal, so this tests the heap's
+   order and the re-scoring order of §5.3. A small ring often hides a mistake in
+   either, so use several sizes and starting corners. The 24 integer points on
+   `x² + y² = 325` give exact ties.
 
 ### Oracle availability
 
