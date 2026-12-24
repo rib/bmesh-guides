@@ -535,6 +535,14 @@ Cases worth calling out because they are easy to get wrong:
   and the surviving-edge sets differ in kind (a closed ring on `1` vs the open
   set `{2,3},{3,4},{4,2}` whose `{4,2}` betrays the chain-flatten).
 
+- **A vertex mapped to itself (`v → v`).** `v` is a key, so §3.1 marks it for
+  deletion, and being its own target does not save it. Every edge and face at
+  `v` after the rewrite goes with it in §6, including those moved there from
+  another source. Their other vertices stay, unless they are keys too. An entry
+  like this is not the same as leaving `v` out of the map. Bridge-loops builds
+  one when its two loops share a vertex that falls on the same rung
+  ([`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §8.2).
+
 - **Both endpoints of an edge welded together** (`{v1, v2}` with `v1 → v2`, or
   both `v1 → t` and `v2 → t`). The edge collapses to zero length: §5.1 marks it
   collapse-and-delete, it contributes no corner to any rebuilt face, and it is

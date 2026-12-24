@@ -42,7 +42,7 @@ operators respectively.
 | `edges` | edge set | (required) | The selected edges. They are flooded into edge loops (§3); the operator needs at least two loops to do anything. |
 | `use_pairs` | bool | `false` | Grouping mode. When clear, the loops form one chain and each consecutive pair is bridged (and optionally the last-to-first pair if `use_cyclic`). When set, the loops are bridged **two at a time** as disjoint pairs — loop 0 with loop 1, loop 2 with loop 3, and so on — and the count must be even (§4.1). |
 | `use_cyclic` | bool | `false` | When set (and `use_pairs` is clear, and there are more than two loops), the chain is closed: after bridging loop `n−1` to loop `n`, the operator also bridges the last loop back to the first, so a stack of loops becomes a closed tube. Forced off whenever `use_merge` is set (§8). |
-| `use_merge` | bool | `false` | When set, the operator does **not** build a band of faces — it **welds** the two loops together vertex-for-vertex (§8), collapsing the pair into a single loop. Requires every loop to have the *same* edge count (§4.1). |
+| `use_merge` | bool | `false` | When set, the operator does **not** build a band of faces — it **welds** the two loops together vertex-for-vertex (§8), collapsing the pair into a single loop. Requires every loop to have the same number of vertices (§3.1). |
 | `merge_factor` | float | `0.5` | Only consulted when `use_merge` is set. The interpolation fraction along each weld pair: `0.0` snaps the merged vertex onto loop A's position, `1.0` onto loop B's, `0.5` to the midpoint (§8). Customdata is blended by the same fraction. |
 | `twist_offset` | int | `0` | Only consulted for **closed** loop pairs, and only when non-zero. After the lowest-distance rotation (§5.4) aligns the two rings into `A_i → B_i`, a non-zero `twist_offset = t` re-shifts the rung correspondence to `A_i → B_{(i − t − 1) mod n}` (floored modulo, `n` = loop length), spiralling the band; `t = 0` leaves §5.4 untouched. The sign and the one-time `−1` reference correction are load-bearing — see §5.6. Lets the caller correct or introduce a deliberate twist. |
 
@@ -106,26 +106,30 @@ vertices — see §8.)
 
 ## 3. Loop discovery
 
-The operator first tags every input edge, then floods the tagged edges into
-**edge loops**: maximal chains of edges connected end-to-end through shared
-vertices, where each interior vertex has exactly two tagged edges. A loop is
-either **open** (a chain with two distinct endpoints, each a vertex with one
-tagged edge) or **closed** (a ring, every vertex with exactly two tagged
-edges). Each discovered loop records its ordered vertex sequence (§3.2) and a
-cached **centre** (§3.3), used by the alignment (§5) and ordering (§4.3)
-heuristics.
+The operator first tags every input edge, then walks the tagged edges into
+**edge loops**. A loop is either **open** (a chain with two distinct endpoints)
+or **closed** (a ring). Each discovered loop records its ordered vertex sequence
+(§3.2) and a cached **centre** (§3.3), used by the alignment (§5) and ordering
+(§4.3) heuristics.
 
-A vertex with three or more tagged edges is a branch point and breaks the
-flood — the loops on either side of it become separate loops. The operator
-makes no attempt to resolve branches; it is the caller's responsibility to
-select a clean set of loops.
+When no vertex has more than two input edges, the loops are the connected chains
+and rings of the selection, and every input edge lies in exactly one of them.
+
+A vertex with three or more input edges is a **branch vertex**. A walk that
+finds more than one way on at a vertex discards the whole loop it was building.
+The edges it crossed on the way are used up. The other edges at the branch
+vertex stay available, and a later walk can still build a loop from them. What
+survives depends on the edge storage order and on the stored vertex order of
+each seed. §3.2 gives the rule and §3.4 works through examples.
 
 After discovery the operator validates (§3.1) and groups (§4).
 
 ### 3.1 Validation
 
 Three checks gate the operator, each an immediate cancel (a no-op leaving
-the mesh unchanged) rather than a partial result:
+the mesh unchanged) rather than a partial result. They see only the loops that
+discovery kept. A discarded loop is not an error, is not counted, and its length
+is not compared:
 
 - **Fewer than two loops.** Bridging needs two loops to span. One loop (or
   none) cancels.
@@ -133,18 +137,18 @@ the mesh unchanged) rather than a partial result:
   time, so an odd count leaves one loop unpaired — the operator cancels
   rather than silently dropping it.
 - **`use_merge` with unequal loop lengths.** The merge mode welds loops
-  vertex-for-vertex (§8), which requires every loop to have the same edge
-  count. A length mismatch cancels. (Note this is *stricter* than the
-  face-building path, which tolerates unequal lengths and pads — §5.5.)
+  vertex-for-vertex (§8), so every loop must have the same number of vertices.
+  Edges are not compared: a ring of four vertices and an open chain of four
+  vertices pass, though they have four and three edges. A mismatch cancels. The
+  face-building path tolerates unequal lengths and pads (§5.5).
 
 ### 3.2 Seed edge and vertex order
 
 Discovery visits the tagged edges in the mesh's edge storage order
 ([`../BMESH.md`](../BMESH.md) §3, *Storage order*). The order of the `edges`
-slot plays no part; the slot only says which edges are tagged. The first tagged
-edge not yet claimed by a loop becomes the **seed** of a new loop. Each loop's
-seed is therefore its earliest edge in storage order, and the loops enter the
-loop list in the storage order of their seeds.
+slot plays no part; the slot only says which edges are tagged. An edge that is
+still tagged when its turn comes becomes the **seed** of a new loop. The loops
+that are kept enter the loop list in the storage order of their seeds.
 
 Name the seed's endpoints `s0` and `s1` in the edge's stored order, `verts[0]`
 then `verts[1]` ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
@@ -156,16 +160,45 @@ vertex list is built by two walks along tagged edges:
 2. Start at `s0` and walk away from `s1`, appending each vertex at the
    back.
 
+Two pieces of state last for the whole discovery: the edge tags, and a
+**listed** mark on every vertex that any walk has put in a list. A walk whose
+start vertex is already listed adds nothing, and the other walk runs as usual.
+Only the start vertex is tested this way: a walk that arrives at a vertex listed
+by an earlier loop still adds it to its own list.
+
+At each vertex, the start included, the walk adds the vertex to the list, marks
+it listed, and counts the tagged edges there. The count leaves out any edge that
+leads back to the vertex the walk came from; at `s1` that is `s0`, and at `s0`
+it is `s1`. The edges counted are the **ways on**.
+
+| Ways on | What the walk does |
+|---|---|
+| none | It ends. The vertex is an end of an open loop. |
+| one | It untags that edge and crosses it. If the far end is the vertex this walk started from, the loop is closed and the walk ends. Otherwise the walk goes on from the far end. |
+| two or more | The loop is discarded, and all of these edges stay tagged. If this was walk 1, walk 2 does not run. |
+
+A loop that ends with fewer than two vertices in its list is discarded too. The
+list is empty when both of the seed's endpoints were already listed.
+
+Discarding a loop undoes nothing: the edges its walks crossed stay untagged and
+its vertices stay listed. The seed is untagged only when a walk crosses it to
+close a ring. In every other case it stays tagged, whether the loop is kept or
+not. It cannot seed again, but later walks count it and can cross it.
+
+The rest of this section describes a selection with no branch vertex. `s1` is
+then never listed when walk 1 starts, and each loop's seed is its earliest edge
+in storage order.
+
 The finished list crosses the seed edge from `s1` to `s0`. For an open chain,
 the head is the endpoint reached from `s1`'s side and the tail is the endpoint
 reached from `s0`'s side. Since `s1` always comes before `s0`, the head is
 never `s0`: when `s0` is a free end of the chain, it is the tail.
 
 For a closed ring, walk 1 goes all the way round and reaches `s0` last. The
-next step would return to `s1`, which closes the ring, and walk 2 adds
-nothing. The list starts at `s0`, continues to `s0`'s other neighbour (the one
-that is not `s1`), and ends at `s1`. The wrap step from tail to head is the
-seed edge, crossed `s1 → s0`.
+next step crosses the seed back to `s1`, which closes the ring, and walk 2 adds
+nothing because `s0` is listed. The list starts at `s0`, continues to `s0`'s
+other neighbour (the one that is not `s1`), and ends at `s1`. The wrap step from
+tail to head is the seed edge, crossed `s1 → s0`.
 
 ```
    open chain, edges created (0,1), (1,2), (2,3); seed (0,1): s0 = 0, s1 = 1
@@ -197,6 +230,82 @@ weights of the head and the tail. The centre does not depend on walk
 direction or on which vertex a ring starts at. The operator computes every
 centre once, right after discovery, and reuses it for the loop ordering (§4.3)
 and for every pair the loop takes part in (§5).
+
+### 3.4 Selections with a branch vertex
+
+Take a ring `b, p, q, r` with a tail from `b`. The tail is one edge `b–t`, or two
+edges `b–t` and `t–u`. Vertex `b` has three input edges. The table lists the
+edges in storage order, each written `(verts[0], verts[1])`:
+
+```
+   q --- p
+   |     |
+   r --- b --- t --- u
+```
+
+| Edges in storage order | Loops kept |
+|---|---|
+| `(b,p) (p,q) (q,r) (r,b) (b,t)` | none |
+| `(b,t) (b,p) (p,q) (q,r) (r,b)` | none |
+| `(p,q) (q,r) (r,b) (b,p) (b,t)` | open `[q, p]` |
+| `(b,p) (p,q) (q,r) (r,b) (b,t) (t,u)` | open `[u, t]` |
+| `(b,t) (t,u) (b,p) (p,q) (q,r) (r,b)` | none |
+| `(t,u) (b,t) (b,p) (p,q) (q,r) (r,b)` | closed `[b, r, q, p]` |
+
+The stored vertex order matters as well. With `(q,p)` in place of `(p,q)`, the
+third row keeps open `[t, b, r, q, p]`.
+
+The third row as listed, step by step:
+
+1. Seed `(p,q)`. Walk 1 crosses `q–r` and `r–b`. At `b` it finds two ways on,
+   `b–p` and `b–t`, so the loop is discarded. `q`, `r` and `b` are listed. `p`
+   is not, because walk 2 did not run. The seed stays tagged.
+2. Seed `(b,p)`. Walk 1 starts at `p` and finds one way on, the first seed. It
+   crosses to `q` and ends there. Walk 2 adds nothing, because `b` is listed.
+   The kept list `[q, p]` does not contain this loop's own seed edge `b–p`.
+3. Seed `(b,t)`. `b` is listed and `t` has no way on, so the list is `[t]` and
+   the loop is discarded.
+
+In the last row the tail's far edge `(t,u)` goes first. It crosses `t–b` before
+its loop is discarded at `b`. That leaves `b` with only its two ring edges, and
+the ring is found whole.
+
+A figure 8, two rings through one vertex, follows the same rule. With rings
+`c, p, q` and `c, r, s`, the storage order `(c,p) (p,q) (q,c) (c,r) (r,s) (s,c)`
+keeps nothing. The order `(p,q) (r,s) (c,p) (q,c) (c,r) (s,c)` keeps the open
+loops `[q, p]` and `[s, r]`.
+
+When walk 1 is skipped because `s1` is listed, an open loop's list starts at
+`s0`, so `s0` can be the head. A ring's list is the same whichever walk builds
+it.
+
+Two kept loops can share a vertex. The edges
+`(y,x) (x,b) (b,t) (t,u) (w,z) (b,w)`, in that storage order, keep the open loops
+`[u, t]` and `[z, w, b, t]`:
+
+```
+   y --- x --- b --- t --- u
+               |
+               w --- z
+```
+
+1. Seed `(y,x)` crosses `x–b` and is discarded at `b`.
+2. Seed `(b,t)` skips `b`, which is listed, and walks from `t`. It keeps
+   `[u, t]`, and the seed `b–t` stays tagged.
+3. Seed `(w,z)` walks `z`, then `w`, `b`. At `b` the only way on is that old
+   seed, so the walk crosses it to `t`, where no tagged edge is left.
+
+Two kept loops share at most one vertex, and no vertex is shared by three. Once
+a loop is kept, the only edges still tagged at any of its vertices are its seed
+and any edges parallel to the seed: every other edge there was crossed, or the
+walk would have found a second way on. A ring has crossed its seed too, so no
+later walk reaches it. In an open loop, a later walk can arrive only by crossing
+the seed, from an endpoint whose own walk was skipped because it was already
+listed. If the seed has a parallel edge, that walk finds two ways on and is
+discarded. Otherwise it arrives at the other endpoint, which is an end of the
+kept loop. No tagged edge is left there, so the later loop ends there as well,
+and no third loop can reach it. §6, §7.5 and §8.2 say what the band and the weld
+do with the shared vertex.
 
 ---
 
@@ -647,11 +756,11 @@ Two structural details:
   partially bridged, or share geometry). If so it reuses that face rather than
   creating a duplicate. A face that visits them in another order is not reused.
   The reused face still takes new face data (§6.2).
-- **Duplicate-vertex guard.** If the four (or three) corner vertices are not
-  all distinct — for instance the two loops share a vertex, so `v_b` equals
+- **Duplicate-vertex guard.** If the four (or three) corner vertices are not all
+  distinct — for instance the two loops share a vertex (§3.4), so `v_b` equals
   `v_a` or `v_a_next` — the step is skipped (no face), because a face with a
-  repeated corner is degenerate. This is a defensive guard for selections
-  where the loops touch.
+  repeated corner is degenerate. This is a defensive guard for selections where
+  the loops touch.
 
 ### 6.1 Quad vs triangle steps
 
@@ -779,14 +888,16 @@ An edge is a candidate only when its two faces are both in `faces`
 (BEAUTIFY_FILL.md §3), which leaves the edges between two band triangles. Those
 include the rungs between neighbouring steps as well as the diagonals from step
 1, so a rotation can produce an edge that no split of a single quad could. A
-loop edge borders at most one triangle of the band and never rotates.
+loop edge never rotates. When the loops share no vertex, it borders at most one
+triangle of the band; §7.5 covers loops that share one.
 
 The band stays triangulated. No later step joins triangles back into quads.
 
 ### 7.1 What the tag restriction allows
 
-After step 1 every band triangle has one loop edge, on A or on B, and its third
-vertex on the other loop. Every edge between two band triangles therefore joins
+This section is about loops that share no vertex; §7.5 covers the others. After
+step 1 every band triangle has one loop edge, on A or on B, and its third vertex
+on the other loop. Every edge between two band triangles therefore joins
 an A vertex to a B vertex. Its two apexes are the far ends of the neighbouring
 loop edges, and the restriction compares their tags (BEAUTIFY_FILL.md §6.2):
 
@@ -879,10 +990,11 @@ merge path never reaches it, since unequal lengths cancel (§3.1).
 
 ### 7.4 Outputs and element data
 
-`faces.out` holds every triangle of the refined band, whether or not it
-rotated. `edges.out` holds every edge of those triangles that is not a loop
-edge, following §6.3; an edge that was rotated away is gone and its replacement
-is listed. For loops of `k` and `m` vertices, when no step was skipped:
+`faces.out` holds every triangle of the refined band, whether or not it rotated.
+`edges.out` holds every edge of those triangles that is not a loop edge,
+following §6.3; an edge that was rotated away is gone and its replacement is
+listed. For loops of `k` and `m` vertices that share no vertex (§7.5), when no
+step was skipped:
 
 | Pair | Triangles in `faces.out` | Edges in `edges.out` |
 |---|---|---|
@@ -904,6 +1016,63 @@ storage order.
   diagonal that existed before the call passes its own data to its replacement.
   The others have only default data to pass on.
 
+### 7.5 Loops that share a vertex
+
+The two loops of an unequal pair can share an end vertex `v` (§3.4). What
+changes from §7.1 and §7.4 depends on where `v` falls once the lists are flipped
+and padded:
+
+- **`v` on the same rung of both lists.** The one step at that rung is skipped
+  (§6). `faces.out` holds one triangle fewer than §7.4's count if that step
+  repeats a B vertex, and two fewer otherwise. `edges.out` holds `k + m − 3`
+  edges in both cases. The neighbouring rung can fall on A's edge at `v`. That
+  edge still borders one band triangle, which then has two loop edges.
+- **`v` on different rungs.** No step is skipped, and `faces.out` holds
+  `k + m − 2` triangles. A rung or a quad's diagonal can fall on a loop edge at
+  `v`. That edge then borders two or three band triangles, one triangle can have
+  two loop edges, and `edges.out` is one shorter than §7.4's count for each rung
+  or diagonal that falls on a loop edge.
+
+In both cases:
+
+- A quad that splits along a loop edge at `v` reuses that edge and does not
+  create a second one
+  ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md)
+  §9.4). One of its halves can then have the same three vertices as a padding
+  triangle. Both stay (step 1).
+- `v` ends up tagged, because step 2 tags B last. It counts as a vertex of B. A
+  rotation can therefore join `v` to another vertex of A.
+- Loop edges still never rotate. B's edge at `v` can lie between two band
+  triangles, but both apexes are then untagged vertices of A, and the
+  restriction blocks it. An edge with three faces is not a candidate.
+
+Worked example, the shared pair of §3.4 on a mesh with no faces. The edges are
+`(y,x) (x,b) (b,t) (t,u) (w,z) (b,w)` in storage order:
+
+| Vertex | Position | Vertex | Position |
+|---|---|---|---|
+| y | `(1, −8, 0)` | u | `(2, 0, 0)` |
+| x | `(1, −5, 0)` | w | `(1, −1, 0)` |
+| b | `(6, −1, 0)` | z | `(−4, −1, 0)` |
+| t | `(0, 0, 0)` | | |
+
+1. A is `[z, w, b, t]`. B is found as `[u, t]`, flips to `[t, u]` and pads to
+   `[t, t, u, u]`.
+2. The walk builds the triangle `(t, w, z)`, the quad `(t, u, b, w)` and the
+   triangle `(u, t, b)`. The quad splits along `u–w`.
+3. Loop edge `t–u` borders `(t, u, w)` and `(u, t, b)`. Its apexes `w` and `b`
+   are both on A, so it stays. The triangle `(u, t, b)` has two loop edges,
+   `t–u` and `b–t`.
+4. Nothing rotates. Rung `u–b` has a fold of 180°, but `t–w` in its place would
+   have the same fold, so the cost is zero. `faces.out` holds four triangles.
+   `edges.out` holds four edges, `t–z`, `t–w`, `u–b` and `u–w`, where two loops
+   of these lengths that share no vertex give five.
+
+With `b`, `u`, `w` and `z` at `(1, −2, 0)`, `(4, 0, 0)`, `(−3, −2, 0)` and
+`(−6, −2, 0)` instead, the quad splits along the loop edge `b–t`. That edge
+borders three triangles, `{t, u, b}` appears twice in `faces.out`, and
+`edges.out` holds only `t–z`, `t–w` and `u–b`.
+
 ---
 
 ## 8. The merge mode (`use_merge`)
@@ -919,7 +1088,7 @@ the removed side**, B survives. Before welding, each B vertex's position
 is moved along the A→B segment by `merge_factor` (`interp(A_i, B_i,
 merge_factor)`) and its vertex customdata is blended from A by the same
 fraction, so the merged loop sits at the chosen point between the two inputs.
-The accumulated vertex→vertex map is then handed to the **weld-verts**
+The pair's vertex→vertex map is then handed to the **weld-verts**
 operator ([`WELD_VERTS.md`](WELD_VERTS.md)), which removes the A vertices,
 rewires their incident edges and faces onto the surviving B vertices, and
 cleans up any edges or faces that collapse.
@@ -929,6 +1098,91 @@ down, not up — and produces no `faces.out` / `edges.out` (no band geometry
 is created). It is the "zip two loops shut" operation, the inverse in spirit
 of a band-building bridge. Because it requires equal loop lengths (§3.1) it
 has no padding or refinement path.
+
+### 8.1 One weld per pair
+
+Each pair is welded before the next pair is aligned, and its map holds only that
+pair's vertices. With three loops `[L0, L1, L2]` in list order (§4.3):
+
+1. Pair `(L0, L1)` moves `L1`'s vertices and welds `L0` onto them. `L0` is gone.
+2. Pair `(L1, L2)` reads `L1` where the first pair left it: its moved positions,
+   and its list with any flip or rotation (§4.3). The centres are still the ones
+   computed at discovery (§3.3). This pair moves `L2`'s vertices and welds `L1`
+   onto them.
+
+In chain mode only the last loop in the list survives. In pair mode the second
+loop of each pair does.
+
+Unless two loops share a vertex (§8.2), no vertex is both a key and a value of
+the same map. A face on `L0` is rebuilt by the first weld and again by the
+second, and it survives. Putting both pairs into one map would chain it,
+`L0 → L1 → L2`, and lose that face ([`WELD_VERTS.md`](WELD_VERTS.md) §7).
+
+Worked example. Three rows of vertices at `x = 0, 1, 2` lie at `y = 0`, `1` and
+`2`, created and joined by edges in that order. A quad stands on the first row,
+with its fourth vertex at `(1, 0, 5)`. The input is the six row edges; the
+quad's other two edges are not in it. `merge_factor` is `0.25`. The list order
+is `y = 0, 1, 2`. The first pair leaves the middle row at `y = 0.25`, and the
+second leaves the last row at `0.25 + 0.25 · (2 − 0.25) = 0.6875`. The result
+has four vertices, four edges and the quad, now standing on the row at
+`y = 0.6875`. One weld with all six map entries leaves the same vertex and edge
+counts and no face.
+
+### 8.2 Loops that share a vertex
+
+Two kept loops can share one vertex `v`, an end of both (§3.4). When they form a
+pair, the result depends on the rungs `v` falls on:
+
+- **The same rung.** `v` is mapped to itself and is deleted, along with every
+  edge and face still on it ([`WELD_VERTS.md`](WELD_VERTS.md) §7). That includes
+  faces that touch neither loop anywhere else.
+- **Different rungs.** `v` is the target of one entry and the key of another.
+  The map is chained, and [`WELD_VERTS.md`](WELD_VERTS.md) §7 describes the
+  outcome. Rungs are processed from the head of the lists, moving B's vertex at
+  each one, so a later rung that reads `v` as its A vertex reads the moved
+  position.
+
+Example of the first case, with `merge_factor = 0.5`. The edges, in storage
+order, are `(0,1) (1,2) (2,3) (3,4) (4,7) (7,8) (5,6) (2,5)`:
+
+| Vertex | Position | Vertex | Position |
+|---|---|---|---|
+| 0 | `(−2, 0, 0)` | 5 | `(1, −1, 0)` |
+| 1 | `(−1, 0, 0)` | 6 | `(2, −1, 0)` |
+| 2 | `(0, 0, 0)` | 7 | `(3, 1, 0)` |
+| 3 | `(1, 1, 0)` | 8 | `(4, 1, 0)` |
+| 4 | `(2, 1, 0)` | | |
+
+Discovery keeps `[8, 7, 4, 3]` and `[6, 5, 2, 3]`. The map is `8 → 6`, `7 → 5`,
+`4 → 2`, `3 → 3`. Vertices 0, 1, 2, 5 and 6 remain, with the edges `0–1`, `1–2`,
+`2–5` and `5–6`.
+
+Example of the second case, with the same edges and `merge_factor`:
+
+| Vertex | Position | Vertex | Position |
+|---|---|---|---|
+| 0 | `(4, −8, 0)` | 5 | `(−4, −4, 0)` |
+| 1 | `(2, −6, 0)` | 6 | `(−4, 0, 0)` |
+| 2 | `(0, −4, 0)` | 7 | `(4, 0, 0)` |
+| 3 | `(0, 0, 0)` | 8 | `(6, 0, 0)` |
+| 4 | `(2, 0, 0)` | | |
+
+§5.1 flips the second loop to `[3, 2, 5, 6]`, so the map is `8 → 3`, `7 → 2`,
+`4 → 5`, `3 → 6`. The first rung moves vertex 3 to `(3, 0, 0)`, and the last
+rung reads it there and moves vertex 6 to `(−0.5, 0, 0)`. Vertices 0, 1, 2, 5
+and 6 remain. The edges are `0–1`, `1–2`, `2–5`, `5–6`, and `2–6`, which is
+`2–3` carried on to vertex 6.
+
+A later pair that uses a removed vertex has no defined result. The first pair to
+contain `v` in its A loop removes it. If the other loop that contains `v` takes
+part in a later pair, that pair reads a removed vertex. BMesh does not check for
+this. It reads whatever the freed element holds, and the same input can give
+different meshes from one run to the next. An implementation has no result to
+match here and only has to stay safe. For each shared vertex: in chain mode this
+happens unless the two sharing loops are the last two in the list, and in pair
+mode it happens when `v` lies in the first loop of one pair and in either loop
+of a later pair. A selection with no branch vertex never reaches it, because its
+loops share no vertex.
 
 ---
 
@@ -987,6 +1241,31 @@ an A/B comparison against BMesh's `bridge_loops`.
   opposite directions; without §5.1's flip the band would twist into an
   hourglass. Pins that the direction reconciliation fires.
 
+- **A branch vertex in the selection.** The ring with a tail and the figure
+  8 of §3.4, beside enough other loops to pass §3.1, in several storage orders.
+  Pins which loops are discarded, and that the edges left at the branch can still
+  form a loop.
+
+- **Two loops that share a vertex.** §8.2's first example, built and merged, with
+  and without an unrelated face on the shared vertex. The build skips the step at
+  that vertex and leaves the face alone. The merge deletes the vertex and the
+  face.
+
+- **Unequal loops that share a vertex.** §7.5's two examples, plus a pair with
+  the shared vertex on one rung. Compare both output slots. Pins the doubled
+  triangle and the shorter `edges.out`.
+
+- **`use_merge` with the shared vertex on different rungs.** §8.2's second
+  example. Pins the moved position that the last rung reads, and the edge `2–6`.
+
+- **A star that cancels.** Edges `(0,1) (2,3) (0,4) (0,5)` with vertex 0 at the
+  origin and the others at `(10,0,0)`, `(0,1,0)`, `(8,1,0)`, `(−1,0,0)`,
+  `(0,−1,0)`. Every loop seeded at vertex 0 is discarded and one loop is left, so
+  the call cancels with fewer than two loops, with or without `use_merge`.
+
+- **`use_merge` on three loops with a face on the first.** Pins the weld per pair
+  (§8.1): the face survives.
+
 - **Fewer than two loops / odd count under `use_pairs` / unequal lengths
   under `use_merge`.** Each is a cancel — a complete no-op leaving the mesh
   unchanged (§3.1). Pins the validation gates.
@@ -1006,8 +1285,9 @@ The headline pins worth A/B-comparing as the operator's spine:
 
 Two bridge-loops implementations are compatible if, for every selection,
 parameter tuple, and input mesh, the post-operator meshes are **isomorphic**
-per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md). The observable
-contract:
+per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md). The one exception is a
+merge in which a later pair uses a removed vertex (§8.2), which has no defined
+result. The observable contract:
 
 - **Topology** — the band faces (quads, with triangles where the loops
   differ in length) and their rung edges. For closed loops, the rung
@@ -1043,7 +1323,8 @@ diagonals, and the tie-break is not part of the contract).
 
 For a loop pair of lengths `k` (longer) and `m`:
 
-- Loop discovery: O(selected edges) — one flood.
+- Loop discovery: O(selected edges), plus one scan of a vertex's edges each
+  time a walk visits it.
 - Loop ordering (more than two loops): O(loops² ) centre-distance comparisons
   in the simple realization (loops are few).
 - Per-pair alignment: O(`k`) for the direction / normal / winding passes; the

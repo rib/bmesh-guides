@@ -540,8 +540,9 @@ front-gate: when both apexes share a tag state, the metric returns the "never
 rotate" sentinel so the edge never enters the worklist.
 
 Bridge-loops uses this on a band between two loops, with one loop's vertices
-tagged. Rotated edges keep spanning the band and never join two vertices of the
-same loop. [`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §7.1 works through the cases.
+tagged. Rotated edges keep spanning the band and, when the loops share no
+vertex, never join two vertices of the same loop.
+[`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §7.1 and §7.5 work through the cases.
 
 ### 6.3 The structural gates as implicit constraints
 

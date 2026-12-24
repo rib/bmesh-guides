@@ -598,8 +598,9 @@ its Euler-operator core:
 31. **[`BRIDGE_LOOPS.md`](operators/BRIDGE_LOOPS.md)** — the **bridge-loops**
     operator: stitch two (or more) selected edge loops together with a strip
     of quads, sewing open chains or closed rings into one connected surface.
-    Covers the loop discovery flood and validation (≥ 2 loops, even count
-    under `use_pairs`, equal lengths under `use_merge`), the chain-vs-pairs
+    Covers loop discovery, including which loops a branch vertex discards,
+    and validation (≥ 2 loops, even count under `use_pairs`, equal lengths
+    under `use_merge`), the chain-vs-pairs
     grouping and proximity ordering with `use_cyclic` chain-closure, and the
     pairwise alignment heuristics that are the operator's heart — open-loop
     direction reconciliation (with the loops-aligned-to-`between_loops_dir`
