@@ -297,13 +297,18 @@ test reads the length that normalizing returns. A triangle whose normal
 overflowed (§11.1.4 of [`../BMESH.md`](../BMESH.md)) returns infinity and is not
 rejected, though its normal is `(0, 0, 0)`.
 
+If a raw normal has an infinite component and no NaN, normalizing returns
+infinity and gives NaN in that component. The clamp below leaves a NaN as it is,
+so the cost is NaN. A NaN is not below zero, so the edge does not enter the
+worklist (§5.1, §5.3). This needs sides of roughly `1e19` or more.
+
 Normals are normalised as in [`../BMESH.md`](../BMESH.md) §11.1.4, so a
 zero-area triangle gives the zero vector. The angle is measured from the chord
 between the two unit normals, not from the arccosine of their dot product:
 
 ```rust
 fn angle_between(a: Vec3, b: Vec3) -> f32 {
-    // asin's argument is clamped to [-1, 1]
+    // asin's argument is clamped to [-1, 1]; a NaN stays NaN
     if a.dot(b) >= 0.0 {
         2.0 * ((a - b).length() / 2.0).asin()
     } else {
