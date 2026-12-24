@@ -132,26 +132,24 @@ chosen so that the resulting `M` has positive determinant (a right-handed
 frame). The net effect is a mirror reflection of the projection that the
 non-negated form would produce.
 
-This is the only documented choice in BMesh that affects the *orientation*
-of the 2D polygon. The ear-clipping kernel (§7) accepts a "winding sign"
-hint that tells it whether the input polygon is wound clockwise or
-counter-clockwise in its 2D embedding. With the negated projection,
-BMesh's CCW-in-3D faces project to **clockwise** polygons in the 2D plane
-— and BMesh passes the corresponding `coords_sign = 1` hint to the
-kernel, which then walks the polygon in reverse so its internal
-right-handed ear detection still works.
+The frame decides which way the 2D polygon turns. A face's cycle runs
+counter-clockwise seen from the tip of its normal, so the negated frame
+projects it to a clockwise polygon. BMesh passes the matching winding hint,
+`+1`, to the ear-clipping kernel (§7.1), which then walks the polygon forward,
+in cycle order. The triangles come out in the face's own winding.
 
-A parity-seeking implementation must reproduce this choice: use the same "negate
-the normal" projection plus the matching winding hint. Picking the non-negated
-projection plus a different hint produces an identical *set* of triangles but in
-opposite winding, and is observable through downstream normal calculations on
-the emitted triangles.
+A parity implementation must feed the kernel a clockwise polygon with hint
+`+1`. The non-negated frame with its own matching hint, `-1`, gives a valid
+triangulation, but every triangle faces against the normal and the diagonals
+can differ, because the kernel walks the cycle backwards (§7.1).
 
-The beauty entry point for render-time tessellation (the `_beauty`
-variant) uses the **non-negated** projection. This is internal to how
-the beautify scoring rule (§8) computes signed areas, and produces no
-visible difference in the final triangle set — both variants feed the
-same kernel, only the intermediate 2D coordinates differ.
+Both render-time entry points, default and `_beauty`, use the negated frame
+and hint `+1` for faces of five or more corners. In triangulation, the
+non-negated frame appears only where a quad's two diagonals are scored with the
+cost rule of §8.2: `_beauty` builds it from the stored normal, and the
+operator's BEAUTY policy from the fresh normal of §8.6. That rule compares the
+signs of areas with each other and otherwise uses magnitudes, so mirroring the
+quad does not change its result.
 
 > Implementation aside: BMesh expresses the basis construction via an
 > `ortho_basis_v3v3_v3` helper that picks two orthonormal vectors
@@ -416,50 +414,93 @@ specific shape BMesh uses.
 The kernel takes:
 
 - a buffer of 2D coordinates, one per polygon vertex, in cycle order;
-- a winding-sign hint (`+1` for CW, `-1` for CCW, `0` for "compute it");
+- a winding hint: `+1` for a clockwise polygon, `-1` for a counter-clockwise
+  one, `0` to have the kernel compute it;
 - a destination buffer for `n - 2` index triples.
 
 The triples it writes are **indices into the input coordinate array**.
 The caller, having stored a parallel `BMLoop *` array indexed the same
 way as the coords, can then look up each tri's three loops directly.
 
-The winding-sign hint exists because BMesh's negated projection (§3.1)
-flips the polygon's winding deterministically — and BMesh always passes
-`+1` from both contexts, telling the kernel to walk the polygon in
-*reverse* of its cycle order. A parity implementation that produces a
-non-flipped projection must instead pass `-1` (or compute), and the
-output indices will be in CCW polygon order. The triangles emitted
-are the same set; the difference is purely in which numeric index
-labels which vertex.
+Clockwise and counter-clockwise here, and through §7, are as seen in a 2D frame
+with `x` to the right and `y` up.
 
-When the caller passes `0` ("compute it") the kernel detects winding
-itself from the shoelace-style signed-area sum of the 2D polygon
-boundary: walk consecutive vertex pairs `(a, b)`, accumulate
-`(b.x - a.x) * (b.y + a.y)`, and treat a non-positive sum as CW
-(hint `+1`) and a positive sum as CCW (hint `-1`). The boundary value
-`sum == 0` (a perfectly degenerate polygon with zero signed area)
-falls into the CW bucket so the algorithm still has a direction to
-walk in. Ear-clipping's degenerate fallbacks (§7.5) handle the
-geometry from there.
+The hint selects the order in which the kernel walks the coordinates:
 
-Internally the kernel realises the chosen winding by walking its
-doubly-linked list of polygon nodes with `coord_idx = i` when the
-hint is CW and `coord_idx = n - 1 - i` when the hint is CCW; the
-linked-list neighbour pointers are CW from the algorithm's
-perspective regardless. This indirection is how the kernel processes
-a CCW polygon by walking the cycle in reverse without rebuilding the
-coordinate buffer.
+| Hint | Input polygon | Coordinate at list position `i` | Walk |
+|---|---|---|---|
+| `+1` | clockwise | `i` | cycle order |
+| `-1` | counter-clockwise | `n - 1 - i` | reverse cycle order |
+
+With the right hint the walk always runs clockwise, which is the direction the
+corner test of §7.2 expects. The kernel does not check the hint. A wrong one
+makes the walk counter-clockwise, and every convex corner then tests reflex and
+every reflex corner convex. A convex polygon still gets a valid
+triangulation from the fallback of §7.5; a concave one can get overlapping
+triangles that leave its outline.
+
+For hint `0` the kernel sums over every consecutive pair `(a, b)` of the
+polygon, including the closing pair from the last vertex to the first:
+
+```
+sum = Σ (a.x - b.x) * (a.y + b.y)
+
+hint = +1   if sum <= 0
+hint = -1   if sum >  0
+```
+
+The sum is twice the signed area: positive for a counter-clockwise polygon,
+negative for a clockwise one. A zero sum counts as clockwise, so a polygon with
+no area is walked in cycle order.
+
+BMesh never passes `0`. Its render-time and operator paths all pass `+1`
+with the negated projection (§3.1). Hint `0` serves callers elsewhere in
+Blender whose 2D polygons can turn either way.
+
+The two walks can choose different ears. They start at opposite ends of the
+coordinate buffer and advance in opposite directions, and §7.4 makes the choice
+of ear depend on both. On a convex quad, hint `+1` clips vertex 0 first and
+leaves the diagonal 1–3. The same quad mirrored and passed with hint `-1` clips
+vertex 3 first and leaves the diagonal 0–2. The two walks are sure to give the
+same set of triangles only when the polygon has a single valid triangulation,
+as a triangle does.
+
+**Worked example.** Take the L-shaped polygon with vertices 0 to 5 at `(0,0)`,
+`(2,0)`, `(2,1)`, `(1,1)`, `(1,2)`, `(0,2)`:
+
+```
+  5 ─── 4
+  │     │
+  │     3 ─── 2
+  │           │
+  0 ───────── 1
+```
+
+| Pair | `(a.x - b.x) * (a.y + b.y)` |
+|---|---|
+| 0 → 1 | `-2 * 0 = 0` |
+| 1 → 2 | `0 * 1 = 0` |
+| 2 → 3 | `1 * 2 = 2` |
+| 3 → 4 | `0 * 3 = 0` |
+| 4 → 5 | `1 * 4 = 4` |
+| 5 → 0 | `0 * 2 = 0` |
+
+The sum is 6, twice the area of 3, so the polygon is counter-clockwise. The
+hint is `-1` and the walk visits 5, 4, 3, 2, 1, 0. In that order vertex 3 has
+previous vertex 4 and next vertex 2. The corner `(1,2)`, `(1,1)`, `(2,1)` turns
+counter-clockwise, so vertex 3 is reflex. The other five corners turn clockwise
+and are convex.
 
 ### 7.2 The ear-clip loop
 
 Conceptually the algorithm maintains a **circular doubly-linked list**
 of polygon vertices, initially containing all `n`, and in each step:
 
-1. Find an **ear**: a vertex `v[i]` whose adjacent edges form a
-   *convex* corner (turning the right way for the polygon's winding)
-   *and* whose triangle `(v[i-1], v[i], v[i+1])` contains no other
-   polygon vertex in its interior.
-2. Emit the index triple `(i-1, i, i+1)` to the output.
+1. Find an **ear**: a vertex `v[i]`, with `i` its position in the walk of
+   §7.1, whose corner turns clockwise in walk order *and* whose triangle
+   `(v[i-1], v[i], v[i+1])` contains no other polygon vertex.
+2. Emit the coordinate indices of `v[i-1]`, `v[i]` and `v[i+1]`, in that
+   order.
 3. Remove `v[i]` from the linked list. Its neighbours are now
    adjacent to each other.
 
@@ -468,7 +509,8 @@ stop. Total triples emitted: `n - 2`.
 
 The convexity test classifies each vertex as `CONVEX`, `TANGENTIAL`
 (degenerate / collinear), or `CONCAVE` (reflex). It uses the **signed
-2D area** of the corner triangle:
+2D area** of the corner triangle, taken as positive when the triangle is
+clockwise:
 
 ```
 sign(area2d_signed(v[i-1], v[i], v[i+1]))
@@ -477,10 +519,21 @@ sign(area2d_signed(v[i-1], v[i], v[i+1]))
    < 0  → CONCAVE
 ```
 
-A reflex vertex can never be an ear (its corner triangle lies outside
-the polygon and contains the whole interior). A tangential vertex is
-a borderline case — its triangle has zero area — and is treated
-specially below.
+This is the opposite sign to the usual counter-clockwise-positive area, and to
+the sum of §7.1. In coordinates, for a corner `(a, b, c)`:
+
+```
+area2d_signed(a, b, c) = ((b.x - c.x) * (a.y - c.y) - (a.x - c.x) * (b.y - c.y)) / 2
+```
+
+Only the sign matters, so the halving can be dropped. At vertex 3 of the §7.1
+example the corner `(1,2)`, `(1,1)`, `(2,1)` gives `-1/2`: `CONCAVE`. The
+inclusion test of §7.3 uses the same function.
+
+A reflex vertex is not an ear, because its corner triangle lies outside the
+polygon at that corner; only the last-resort pick of §7.5 clips one. A
+tangential vertex is a borderline case, since its triangle has zero area, and
+is treated specially below.
 
 ### 7.3 The point-in-triangle test
 
@@ -491,14 +544,14 @@ candidate vertex `e` with triangle `(v_prev, v_curr, v_next)`:
 For each other polygon vertex `v` whose classification is **not
 CONVEX** (reflex or tangential): check whether `v` lies inside the
 triangle by testing the three signed areas
-`sign(area2d(v_prev, v_curr, v))`, `sign(area2d(v_curr, v_next, v))`,
-`sign(area2d(v_next, v_prev, v))`. If all three are non-CONCAVE (i.e.
+`sign(area2d_signed(v_prev, v_curr, v))`,
+`sign(area2d_signed(v_curr, v_next, v))`,
+`sign(area2d_signed(v_next, v_prev, v))`. If all three are non-CONCAVE (i.e.
 `>= 0`), `v` is in the triangle (closed test, including the edges)
 and the ear is rejected.
 
-The "ignore convex vertices when testing for inclusion" optimisation
-is significant: in a convex polygon every vertex is convex, so no
-inclusion test is ever needed and the algorithm degenerates to a fan.
+In a convex polygon every vertex is convex, so no inclusion test is needed and
+each search accepts the vertex it starts from.
 In a polygon with a small number of reflex vertices, the inclusion
 test is `O(reflex_count)` per ear candidate rather than `O(n)`.
 
@@ -518,24 +571,33 @@ answer for each candidate ear, the emitted triples are identical.
 
 ### 7.4 Ear-tip selection order
 
-A naive ear-clipping algorithm restarts the ear search at the first
-polygon vertex on every iteration, which produces a **fan
-triangulation** for any convex polygon — all triangles share `v[0]` as
-a common vertex. Fans are correct but produce very thin slivers if
-`v[0]` happens to be a sharp corner.
+A naive ear-clipping algorithm restarts the ear search at the first remaining
+list position after every clip. On a convex polygon every vertex is an ear, so
+each clip takes that first vertex and every triangle shares the last list
+position, `v[n-1]`: coordinate `n - 1` under hint `+1`, coordinate `0` under
+hint `-1`. The result is a **fan triangulation**. It is valid, but on a polygon
+with many corners most of its triangles are thin.
 
 BMesh deliberately avoids this with two refinements:
 
-- **Advance the search start.** After clipping ear `i`, the next ear
-  search begins at `v[i+1]` (or `v[i-1]` in sweep mode — see below),
-  not at `v[0]`. This makes ears get clipped roughly evenly around the
-  polygon rather than chained off a single vertex.
+- **Advance the search start.** The first search starts at list position 0 and
+  sweeps forward (next-ward). After each clip, the next search starts at the
+  clipped ear's next-but-one neighbour in the sweep direction: `v[i+2]` when
+  sweeping forward, `v[i-2]` when sweeping in reverse, counted in the list as it
+  was before the clip. Skipping the adjacent vertex spreads the ears around the
+  polygon instead of chaining them off a single vertex.
 
-- **Alternating sweep.** The search direction alternates between
-  forward (next-ward) and reverse (prev-ward) on successive iterations,
-  conditional on the next-in-direction vertex being a viable candidate.
-  This further evens out the triangulation, particularly on polygons
-  with one or two awkward concave corners.
+- **Reverse at a non-convex start.** After a clip, the kernel recomputes the
+  class of each of the ear's two neighbours that is not already `CONVEX`; a
+  `CONVEX` neighbour keeps its class. It then looks at the start vertex chosen
+  above. If that vertex is `CONVEX`, the search starts there and the direction
+  stays the same. If it is `TANGENTIAL` or `CONCAVE`, the start moves one step
+  further in the current direction and the direction then reverses for the next
+  search.
+
+In the L of §7.1, whose walk is 5, 4, 3, 2, 1, 0, the first clip takes vertex 5.
+The next-but-one vertex is 3, which is reflex, so the start moves on to vertex 2
+and the sweep reverses. Vertex 2 is the second ear.
 
 These refinements only affect *which* ear gets clipped when multiple
 ears are simultaneously valid. The set of legal triangulations is
@@ -601,12 +663,35 @@ Quads never reach this path; their split (§5, §6) reads no normal.
 
 ### 7.6 Output winding
 
-Each emitted triple is `(prev_index, ear_index, next_index)` — in the
-order the linked list neighbours appear at the moment of clipping.
-For BMesh's CW-in-2D embedding (the negated projection plus winding
-hint `+1`) this produces triangles whose 2D signed area is positive,
-which when un-projected back to 3D matches the face's normal
-direction.
+Each clipped ear is written as `(prev_index, ear_index, next_index)`, its
+neighbours taken in walk order at the moment of clipping. The last three
+vertices are written in walk order too, starting from the first list position
+not yet clipped. The kernel never reorders a triple to suit the input, so on a
+simple polygon with the right hint every triangle with area is clockwise in
+2D, whichever way the input turned:
+
+| Input polygon | Hint | Walk | Triangles in 2D | Against the input cycle |
+|---|---|---|---|---|
+| clockwise | `+1`, or `0` | cycle order | clockwise | same winding |
+| counter-clockwise | `-1`, or `0` | reversed | clockwise | opposite winding |
+
+The L of §7.1 takes the second row. Its walk is 5, 4, 3, 2, 1, 0, and the kernel
+writes `(0, 5, 4)`, `(3, 2, 1)`, `(0, 4, 3)` and `(3, 1, 0)`. All four are
+clockwise. Their areas are 1, 1/2, 1/2 and 1, which sum to the L's area of 3,
+and none covers the notch.
+
+A 3-vertex polygon skips the ear search and the corner test, but not the choice
+of walk. It gives `(0, 1, 2)` for hint `+1` and `(2, 1, 0)` for hint `-1`. For
+hint `0` it gives `(2, 1, 0)` when counter-clockwise, and `(0, 1, 2)` when
+clockwise or without area. BMesh's own 3-corner faces take the fast path of §4
+and never reach the kernel.
+
+A BMesh face with a correct stored normal is always in the first row (§7.5
+covers a zero normal). The negated projection makes the polygon clockwise, and
+clockwise in that frame is counter-clockwise about the face normal, so the
+triangles face the way the face does. A caller that passes a counter-clockwise
+polygon, by hint or by detection, must reverse each triple to get the input's
+winding back.
 
 A parity implementation must reproduce this ordering convention.
 Re-ordering the triple per emit (e.g. `(ear, prev, next)`) preserves
