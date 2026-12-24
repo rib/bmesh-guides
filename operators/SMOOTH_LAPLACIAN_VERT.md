@@ -1157,5 +1157,3 @@ topology+position pin.
   **assembly** half (weights, areas, boundary, λ) the prerequisite flags as the
   place parity is actually decided; the prerequisite owns the solver-adoption
   half.
-</content>
-</invoke>

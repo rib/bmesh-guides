@@ -553,5 +553,3 @@ the post-operator meshes are **isomorphic per
   into an n-gon for the `cap_tris = false` path (§3) — the one place
   create-circle performs Euler surgery beyond bare creation, distinguishing it
   from create-grid and create-cube, which only *create* faces.
-</content>
-</invoke>

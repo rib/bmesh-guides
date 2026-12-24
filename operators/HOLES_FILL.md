@@ -399,9 +399,9 @@ the interior-edge-net configuration above, regardless of seed order.
 
 A connecting edge that passes the gate of §4.3 is next tested against the faces
 already in the mesh, including caps built earlier in the same call. Call a face
-**contained** when every one of its vertices is a corner of the candidate loop.
-A contained face refuses the loop unless a face examined after it cancels the
-refusal. Only the last face examined counts.
+**contained** when it has no more corners than the candidate loop and every one of
+its vertices is on the loop. A contained face refuses the loop unless a face examined
+after it cancels the refusal. Only the last face examined counts.
 
 **Visit order.** Let `v` be the vertex being processed (§4.2) and `w` the other
 end of the connecting edge. The test visits the loop's corners in this order:
@@ -438,12 +438,13 @@ fn corner_verdict(
     found_outside: &mut HashSet<FaceKey>,
 ) -> Option<Verdict> {
     let mut verdict = None;
-    for face in faces_in_fan_order(corner) {
+    let fits = |face: &FaceKey| corner_count(*face) <= on_loop.len();
+    for face in faces_in_fan_order(corner).filter(fits) {
         if face_verts(face).all(|vertex| on_loop.contains(&vertex)) {
             return Some(Verdict::Refused);
         }
         // `insert` is false for a face an earlier corner already examined.
-        if corner_count(face) <= on_loop.len() && found_outside.insert(face) {
+        if found_outside.insert(face) {
             verdict = Some(Verdict::Accepted);
         }
     }
@@ -461,8 +462,11 @@ fn overlap_verdict(visit: &[VertKey]) -> Verdict {
 }
 ```
 
-The sketch tests containment before the two skips. The result is the same, because a
-skipped face is never contained. An implementation can skip first to save the test.
+The size test must come before the vertex test. A face that touches a vertex twice can
+have more corners than the loop and still have every vertex on it: `[0,1,2,0,3,4]` has
+six corners, all on the five-corner loop `0, 1, 2, 3, 4`. It is skipped and does not
+refuse the loop. The `found_outside` check can come before or after the vertex test,
+because no face in that set is contained.
 
 An equivalent statement: take the last visited corner that has a contained face.
 The loop is accepted if and only if there is no such corner, or some corner
@@ -473,7 +477,8 @@ unless it stood behind a contained face in that corner's walk.
 Two results follow:
 
 - A contained face that has `v` as a corner always refuses. In particular, a loop
-  with exactly the vertices of an existing face is always refused.
+  with exactly the vertices of an existing face that touches each of them once is
+  always refused.
 - The storage order of faces does not matter by itself. The order of the faces at
   one corner does, and it follows from the disk and radial cycles.
 
@@ -827,18 +832,19 @@ rounding of zero, has no rule for its winding; see §5.1 step 3 there.
 - **A selection that is exactly an existing face's own boundary.** Selecting all
   edges of an existing face (each bordering that one face, none wire) is refused:
   the §4.3 gate keeps both fronts confined to that single face, so neither flag
-  rises. The §4.4 test would refuse it too, because the loop has exactly the
-  face's vertices.
+  rises. If the face touches each of its vertices once, the §4.4 test would refuse
+  the loop too, because it has exactly the face's vertices.
 - **A loop that contains a smaller face.** The §4.4 test refuses it unless the last face
   it examines is not contained in the loop. In that case the loop is capped over the
   smaller face. §4.4 has a worked example of each result.
 - **A selection that includes interior edges of an existing face.** The
   spans-distinct-faces gate (§4.3) refuses to close a cycle that lies within a
-  single existing face, and the overlap test (§4.4) refuses a cap with exactly an
-  existing face's vertices. Neither compares positions, so a cap can still cover part
-  of a face that it does not contain. For the half-path gate's harder case — a stray
-  net whose *only* wire or distinct-face edge is the meeting edge, e.g. an isolated quad plus a
-  wire diagonal selected as two perimeter edges and the diagonal — the refusal
+  single existing face, and the overlap test (§4.4) refuses a cap with exactly the
+  vertices of an existing face that touches each of them once. Neither compares
+  positions, so a cap can still cover part of a face that it does not contain. For the
+  half-path gate's harder case — a stray net whose *only* wire or distinct-face edge
+  is the meeting edge, e.g. an isolated quad plus a wire diagonal selected as two
+  perimeter edges and the diagonal — the refusal
   depends on **the gate together with BMesh's seed order and failed-seed
   net-removal**, not on the gate alone: seeding a perimeter edge first (as BMesh
   does) leaves the wire as the bare connecting edge, so both flags stay low and

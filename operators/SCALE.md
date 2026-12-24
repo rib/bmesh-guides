@@ -349,5 +349,3 @@ recentre of its own; any recentre is encoded in `space`, passed through unchange
   no face. Scale sits in the family as the one position-only operator whose own
   matrix can be a reflection (negative factor) or a collapse (zero factor),
   distinguishing it from the rigid translate and rotate.
-</content>
-</invoke>

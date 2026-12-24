@@ -1053,5 +1053,3 @@ re-implementation should cover:
 - **Mixed selection embedded in a larger mesh.** Pins the non-input-neighbour
   safety: interior input elements leaned on by non-input geometry must *not* be
   tagged unused.
-</content>
-</invoke>

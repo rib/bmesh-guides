@@ -669,5 +669,3 @@ centre is killed, but the **open** end's fan centre survives and joins
   and cap faces; the **edge-collapse** Euler operation performs the apex
   collapse (§2.3) and **dissolve-faces** turns a fan cap into an n-gon (§3) —
   the two places create-cone performs Euler surgery beyond bare creation.
-</content>
-</invoke>
