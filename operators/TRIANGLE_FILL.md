@@ -103,8 +103,8 @@ differ from a true CDT on co-circular configurations.
 
 **Consequence for the CDT prerequisite.** The
 [CDT prerequisite](https://github.com/kurn-app/bmesh-parity/blob/main/prerequisites/constrained_delaunay.md)
-listed triangle-fill as its "clearest case" with an explicit hedge. The hedge
-resolves to: **triangle-fill does not consume the `CdtProvider`.** A loopmesh
+listed triangle-fill as its "clearest case" with an explicit hedge.
+Triangle-fill does not use a CDT. A loopmesh
 triangle-fill that is faithful to BMesh's *output* is built on a sweep fill +
 optional beautify, not on `spade`. The CDT remains the right tool for the
 operators whose contract is a Delaunay triangulation of a constrained region.

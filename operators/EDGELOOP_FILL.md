@@ -88,8 +88,8 @@ Delaunay question of any kind.
 
 **Consequence for the CDT prerequisite.** The
 [FOLLOWUPS "Fill family ↔ CDT"](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) breakdown listed
-edgeloop-fill among the "likely CDT consumers." That guess resolves to **no:
-edgeloop-fill does not consume the `CdtProvider`.** It is the *cheapest* member
+edgeloop-fill among the "likely CDT consumers." Edgeloop-fill does not use a
+CDT. It is the *cheapest* member
 of the fill family — strictly an ordering pass plus one n-gon construction. A
 loopmesh implementation needs only a cycle walk and the n-gon face builder; it
 must not reach for a triangulation library. (The CDT remains relevant only to

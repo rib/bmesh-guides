@@ -80,8 +80,8 @@ over the tagged boundary edges (§4), not a geometric triangulator.
 
 **Consequence for the CDT prerequisite.** The
 [FOLLOWUPS "Fill family ↔ CDT"](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) breakdown listed
-holes-fill among the "likely CDT consumers." That guess resolves to **no:
-holes-fill does not consume the `CdtProvider`.** It belongs with
+holes-fill among the "likely CDT consumers." Holes-fill does not use a CDT. It
+belongs with
 [`edgeloop_fill`](EDGELOOP_FILL.md) on the *non-triangulating* side of the fill
 family: its output is a single n-gon per hole, not a triangle soup. A loopmesh
 implementation needs the shared edgenet minimal-cycle search plus an n-gon face

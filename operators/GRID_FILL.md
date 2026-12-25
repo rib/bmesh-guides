@@ -77,8 +77,8 @@ no circumcircle or Delaunay question of any kind.
 
 **Consequence for the CDT prerequisite.** The
 [FOLLOWUPS "Fill family ↔ CDT"](https://github.com/kurn-app/bmesh-parity/blob/main/FOLLOWUPS.md) breakdown listed
-grid-fill among the fill operators to classify. That resolves to **no: grid-fill
-does not consume the `CdtProvider`.** A loopmesh implementation needs an edge-loop
+grid-fill among the fill operators to classify. Grid-fill does not use a CDT.
+A loopmesh implementation needs an edge-loop
 walk, a rail-discovery path search, an interior-vertex interpolation, and a quad
 constructor; it must not reach for a triangulation library. The CDT remains
 relevant only to fill operators whose contract is genuinely "Delaunay
