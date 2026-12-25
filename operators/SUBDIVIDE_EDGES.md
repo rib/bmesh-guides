@@ -83,7 +83,7 @@ plus a per-face pattern dispatcher.
 | `use_grid_fill` | bool | `false` (BMOP) / on for standard subdivide | Drives the **all-edges-cut** patterns: the §5.4 quad plus-split and the §6.3 tri 1-to-4 split. With the flag **on**, the four-edge quad fill is the one-inner-vert "plus" at `cuts = 1` and the regular `(N+1) × (N+1)` grid at `cuts = N` (§9.5.1); with it **off**, the fully-cut face is not filled at all at any `cuts` — it stands as a flat-cornered n-gon. Part of the core (the §5.4 / §6.3 patterns this guide develops). |
 | `use_single_edge` | bool | `false` (BMOP) / on for standard subdivide | Drives the **one-edge-cut** patterns (§5.1 / §6.1): at `cuts = 1` a quad with one cut edge re-splits into three fragments, a triangle into two (at `cuts = N` both fan deeper — §9.5.3.1 / §9.5.3.2, and the quad's fragment count is **not** `N + 1`). With it off, the one-edge case is left as a dangling-midpoint n-gon. Only quads and triangles have a one-edge pattern at all; a one-edge n-gon is never re-split (§4.3). Part of the core (the §5.1 / §6.1 patterns this guide develops). |
 | `use_only_quads` | bool | `false` | Only re-split quad faces; skip triangles and n-gons. Used by loop-cut. Separate parity row (§9.3). |
-| `use_sphere` | bool | `false` | Project each new midpoint onto the unit sphere (for spherical primitive construction). Separate parity row (§9.4). |
+| `use_sphere` | bool | `false` | Project every vert the operator makes, and both ends of every input edge, onto the sphere of radius `smooth` about the origin (for spherical primitive construction). Separate parity row (§9.4). |
 | `use_smooth_even` | bool | `false` | Maintain an even offset when smoothing (§9.1). No effect when `smooth = 0`. |
 
 The operator emits three output buffers. Each is the set of elements
@@ -441,10 +441,10 @@ equal segments by inserting `N` evenly-spaced verts. The cut at index
 measured from the edge's first endpoint `v_a` (the cut parameter is
 **directional**, exactly as in §3.2). So for `N = 2` the two midpoints
 sit at `t = 1/3` and `t = 2/3`; for `N = 3` at `1/4, 2/4, 3/4`; and so
-on. Each new vert's position is the chord lerp
-`(1 - t_i)·v_a.co + t_i·v_b.co` (the smooth / fractal parameters then
-displace it off the chord per §9, but at their defaults it stays on the
-straight segment).
+on. Each new vert lies on the chord at `t_i`, up to rounding. It is computed as
+`p + (v_b.co − p)·f_i` from the position `p` of the vert before it, with `f_i` as
+below (the smooth / fractal parameters then displace it off the chord per §9, but
+at their defaults it stays on the straight segment).
 
 ```
    before:   v_a ------------------------------ v_b      (edge e)
@@ -1215,6 +1215,12 @@ quad's per-face CD verbatim (§7.2 one-source copy); the new interior
 edges and their loops take copied/default attributes the way any
 face-split's new edge does.
 
+**At `cuts = N`.** This covers INNERVERT only. Write `c_i` for the inner vert on
+the edge from cut `i` of `v0–v1` to cut `N + 1 − i` of `v1–v2`. For `i` from `N`
+down to 1, connect the two cuts, first-named on `v0–v1`, and cut that edge at its
+middle to make `c_i`. If `i < N`, then connect `c_{i+1} — c_i`. After the last,
+connect `c_1 — v3`.
+
 #### 5.2.3 Adjacent edges, `PATH`
 
 A two-cut chain with no inner vert. It lays the same `m01` → `m12`
@@ -1427,8 +1433,8 @@ For `cuts = 1`, this single-inner-vert plus is the pattern `use_grid_fill`
 produces; the same flag produces a genuinely finer `(N+1) × (N+1)` grid for
 `cuts ≥ 2` (§9.5.1), by the same shape — lay the bars, subdivide each, then zip
 the lattice. With the flag off, the fully-cut quad is not filled at any `cuts` —
-it is left as a flat-cornered n-gon. The inner vert `c` lands at the average of
-the quad's four corners. The
+it is left as a flat-cornered n-gon. With the placement options of §9 off, the
+inner vert `c` lands at the average of the quad's four corners. The
 A/B scaffold for the `quad`-all-four-edges case pins this plus-split (1
 quad → 2×2 grid, +5 V, 4 faces) directly against the BMOP (§8).
 
@@ -3174,6 +3180,93 @@ the core this guide develops. They are surveyed here so an implementor
 knows what the full operator surface looks like, and each is tracked as a
 separate parity row.
 
+### 9.0 Which verts `smooth`, `fractal` and `use_sphere` move
+
+The operator makes every new vert by cutting an edge: an input edge in pass two,
+or an edge a pattern has just laid in pass three (§5.2.2, §5.4, §9.5.1, §9.5.2).
+All three options are applied by one placement routine. It runs once for each new
+vert and once more for each end of each input edge. A vert is displaced from the
+two ends of the edge it is cut into, its *reference ends*:
+
+| Vert | Reference ends `a`, `b` | Parameter `t` |
+|---|---|---|
+| Cut `i` of an input edge (§3.3) | the edge's first and second stored endpoints | `i/(N+1)` |
+| End of an input edge | the same two endpoints | `0` for the first, `1` for the second |
+| Quad node `g[i][j]` (§9.5.1; at `N = 1` the centre `c` of §5.4) | the ends of bar `i`, `g[i][0]` and `g[i][N+1]` | `j/(N+1)` |
+| Triangle node `t[i][j]` (§9.5.2) | the ends of bar `i`, `t[i][0]` and `t[i][i]` | `j/i` |
+| INNERVERT's `c` (§5.2.2) | `m01` and `m12` | `1/2` |
+| Corner on no input edge | – | not moved |
+
+At `cuts = N`, INNERVERT makes `N` inner verts (§5.2.2). Each is cut once into the
+middle of its own edge and follows the row for `c`, with that edge's ends.
+
+<!-- By reading, not yet run on BMesh: the paragraph on §3.2's override. -->
+
+A cut placed by §3.2's override has `t = 0`, whatever the override. Its chord
+position is still the override's, so `fractal` and `use_sphere` work from there.
+With `smooth` it lands on the edge's first endpoint, up to rounding. It takes that
+endpoint's normal, renormalised.
+
+```rust
+struct ReferenceEnd { co: Vec3, no: Vec3 }
+
+/// `chord` is where §3 puts the vert. For an end of an input edge it is the
+/// vert's own input position.
+fn placed_position(chord: Vec3, t: f32, a: ReferenceEnd, b: ReferenceEnd) -> Vec3 {
+    let mut position = chord;
+    if use_sphere {
+        position = chord * (smooth / length(chord));             // §9.4.1
+    } else if smooth != 0.0 {
+        position = smooth_position(a, b, t);                     // §9.1.2, §9.1.3
+    }
+    if fractal != 0.0 {
+        // §9.2.3: adds three components one after another.
+        position = add_jitter(position, chord, distance(a.co, b.co), a.no, b.no);
+    }
+    position
+}
+```
+
+The order of operations matters under `fractal` (§9.2.5). In §9, `lerp(a, b, t)` is
+`(1 − t)·a + t·b`, and `normalize(v)` multiplies `v` by `1/length(v)`, or gives the
+zero vector when the squared length is `1e-35` or less. A chord position is
+computed differently: cut `i` lies at `p + (b − p)·f_i`, where `p` is the chord
+position of the cut before it (`a` for the first) and `f_i` is §3.3's factor.
+
+**Writes are deferred.** The routine reads the verts' positions and writes its
+result to a separate store.
+
+1. During pass two every position read is an input position or a chord position
+   between input positions. The end of several input edges is written once for
+   each of them, and the last write wins: that of the last such edge in mesh edge
+   order (§3).
+2. After the last input edge is cut, the stored positions of all verts are copied
+   to the mesh together.
+3. In pass three the ends of a bar, or of INNERVERT's corner cut, are rim verts at
+   their *displaced* positions. The chord positions of the verts cut into it run
+   between those, by the repeated lerp of §3.3. The routine displaces these new
+   verts from there. It does not move the rim verts again.
+4. After the last face, the stored positions are copied once more.
+
+A fill therefore displaces an interior vert twice over: its chord follows the
+displaced rim, and it is then displaced from that chord. Blending the face's
+corners and then displacing the blend gives other positions. On a unit quad whose
+neighbour across one side is folded up by 60°, with current vertex normals, one
+cut with `smooth = 1` puts the centre 0.134 below the quad's plane, while the blend
+of the corners stays in it.
+
+**Normals.** The routine reads the normals stored on the reference ends. An input
+vert has the normal the caller left on it ([`../BMESH.md`](../BMESH.md) §11.3). A
+new vert is given one as soon as it is placed:
+
+```rust
+new_vert.no = normalize(lerp(a.no, b.no, t)); // the zero vector if the lerp is zero
+```
+
+This is the normal a bar reads at its ends in pass three. It is not recomputed
+from the displaced positions or from any face. The operator recalculates all
+normals only when it returns.
+
 ### 9.1 `smooth` / `smooth_falloff` / `use_smooth_even`
 
 After a midpoint is placed on its chord by §3, the `smooth` offset pushes
@@ -3188,16 +3281,17 @@ diverge and the offset is identically zero.
 
 This section is a **placement rule** layered on top of §3, not a change
 to the per-face dispatch: it alters *only* where each inserted midpoint
-lands. Every topology rule of §3–§7 (which edges are cut, which faces
-re-split, fragment counts) is unchanged. The §3 chord position is the
-`smooth = 0` instance of the rule below; the whole offset scales linearly
-in `smooth`, so `smooth = 0` recovers the flat midpoint exactly.
+lands. §9.0 lists the verts it is applied to. Every topology rule of §3–§7 (which
+edges are cut, which faces re-split, fragment counts) is unchanged. The §3 chord
+position is the `smooth = 0` instance of the rule below; the whole offset scales
+linearly in `smooth`, so `smooth = 0` recovers the flat midpoint exactly.
 
 #### 9.1.1 Inputs the placement reads
 
-For a midpoint inserted on edge `e = {v_a, v_b}` at cut parameter
-`t = perc` (the §3.2 / §3.3 directional parameter, `0.5` for a single
-centre cut, `i/(N+1)` for the multi-cut runs):
+The routine places a vert cut into an edge with ends `v_a` and `v_b` at parameter
+`t`. These come from the §9.0 table: for a rim vert the input edge's endpoints, for an interior
+vert the ends of its bar, at their displaced positions and with the normals given
+them in pass two.
 
 - `co_a = v_a.co`, `co_b = v_b.co` — the endpoint positions. The flat
   chord position is `co_flat = lerp(co_a, co_b, t)` (the §3 midpoint).
@@ -3239,12 +3333,9 @@ strip), the arc straightens into the chord and there is no bow.
 
 Reproducing the bulge to floating-point parity needs the arc's geometry
 pinned exactly: it is a true circular arc with a definite centre and a
-radius that varies along it, **not** "lerp along the chord, then push out
-along the average normal." The rest of this subsection derives that arc
-from its defining conditions and states the interpolation rule and the
-degeneracy fallbacks. The pseudocode is illustrative geometry, with
-descriptive names; the identifier choices and step ordering here are the
-guide's, not anyone's source layout.
+radius, **not** "lerp along the chord, then push out along the average
+normal." The rest of this subsection derives that arc from its defining
+conditions and states the interpolation rule and the degeneracy fallbacks.
 
 ##### Geometry of the single arc
 
@@ -3263,15 +3354,15 @@ chord and to the "up" that both endpoint normals share, so spinning a
 radius in this plane sweeps the arc from one endpoint to the other.
 
 The arc's **centre** is the point equidistant from the two endpoints whose
-radius to each end is perpendicular to that end's respected normal — that
+radius to each end runs along that end's respected normal — that
 is what makes the arc tangent to the surface there. Within the arc plane
 this is two linear constraints, one per endpoint: the centre lies on the
 line through `start` along the in-plane part of `normal_at_start`, and on
 the line through `end` along the in-plane part of `normal_at_end`. A third
 constraint pins the result into the arc plane itself. Solving the three
-together gives the centre; any reasonable formulation that enforces these
-three conditions lands the same point. One direct way is to intersect
-three planes:
+together gives the centre. The conditions fix the point, but the order of
+operations fixes its last bits, which `fractal` magnifies (§9.2.5). Evaluate it in
+single precision as written:
 
 ```rust
 fn arc_point(start, normal_at_start, end, normal_at_end, chord_dir, t) -> Vec3 {
@@ -3284,33 +3375,34 @@ fn arc_point(start, normal_at_start, end, normal_at_end, chord_dir, t) -> Vec3 {
     }
     let arc_plane_normal = normalize(arc_plane_normal);
 
-    // Centre = equidistant point whose radius is perpendicular to each
-    // endpoint normal, confined to the arc plane. Express each condition
-    // as a plane the centre must lie on, then intersect:
-    //   - radius at `start` ⊥ normal_at_start  (in-plane part of that normal)
-    //   - radius at `end`   ⊥ normal_at_end    (in-plane part of that normal)
+    // Centre = the point where three planes meet. Each plane is held as its
+    // normal and an offset:
+    //   - centre lies on the line through `start` along normal_at_start
+    //   - centre lies on the line through `end` along normal_at_end
     //   - centre lies in the arc plane itself.
-    let in_plane_start = project_out(cross(arc_plane_normal, normal_at_start),
-                                     arc_plane_normal);
-    let in_plane_end   = project_out(cross(arc_plane_normal, normal_at_end),
-                                     arc_plane_normal);
-    let arc_center = match intersect_three_planes(
-        plane_through(start, in_plane_start),
-        plane_through(end,   in_plane_end),
-        plane_through(start, arc_plane_normal),
-    ) {
-        Some(c) => c,
-        // Near-parallel constraints: no finite centre, treat as straight.
-        None => return lerp(start, end, t),
-    };
+    let plane_start = cross(arc_plane_normal, normal_at_start); // already in the arc plane
+    let plane_end = cross(arc_plane_normal, normal_at_end);
+    let offset_start = -dot(plane_start, start);
+    let offset_end = -dot(plane_end, end);
+    let offset_arc = -dot(arc_plane_normal, end);
+    let (p, q, r) = (plane_start, plane_end, arc_plane_normal);
+    let det = p.x * (q.y * r.z - q.z * r.y)
+            - q.x * (p.y * r.z - p.z * r.y)
+            + r.x * (p.y * q.z - p.z * q.y);
+    if det == 0.0 {
+        return lerp(start, end, t); // exactly zero, no tolerance
+    }
+    let arc_center = (cross(r, q) * offset_start
+                    + cross(p, r) * offset_end
+                    + cross(q, p) * offset_arc) * (1.0 / det);
 
     // Two radius vectors out of the centre, one to each endpoint.
     let radius_vec_start = start - arc_center;
     let radius_vec_end   = end   - arc_center;
     let radius_at_start = length(radius_vec_start);
     let radius_at_end   = length(radius_vec_end);
-    let unit_radius_start = radius_vec_start / radius_at_start;
-    let unit_radius_end   = radius_vec_end   / radius_at_end;
+    let unit_radius_start = normalize(radius_vec_start);
+    let unit_radius_end   = normalize(radius_vec_end);
 
     // Sweep DIRECTION by great-arc interpolation; blend RADIUS LINEARLY.
     match slerp_unit(unit_radius_start, unit_radius_end, t) {
@@ -3322,21 +3414,35 @@ fn arc_point(start, normal_at_start, end, normal_at_end, chord_dir, t) -> Vec3 {
 }
 ```
 
-Either constraint endpoint anchors the in-plane confinement equally well;
-what matters is that all three conditions hold simultaneously. The two
-specifics that are easy to get wrong:
+Three details are easy to get wrong:
 
-- **The radius varies — `lerp(radius_at_start, radius_at_end, t)`, never a
-  constant.** Only the radius *direction* follows the great-arc sweep; its
-  *length* is the straight linear blend of the two endpoint radii. On an
-  asymmetric crease the two radii differ, and holding the radius fixed
-  moves the midpoint off where BMesh places it.
+- **The radius is `lerp(radius_at_start, radius_at_end, t)`.** The two radii of a
+  one-sided arc are equal except for rounding.
 - **The chord direction is `normalize(start − end)`** — start minus end —
   and that one sign convention has to flow through every step. It sets the
-  sign of `arc_plane_normal`, which the in-plane projections and the plane
-  that pins the arc plane all share; flipping it for some steps but not
-  others computes a different centre. Keep the single `start − end`
-  convention everywhere.
+  sign of `arc_plane_normal`, which all three planes share; flipping it for
+  some steps but not others computes a different centre. Keep the single
+  `start − end` convention everywhere.
+- **A small arc is laid straight.** With `c` the dot product of the two unit
+  radius vectors and `θ = acos(c)`, the sweep is
+
+  ```rust
+  let (w_start, w_end) = if c.abs() < 1.0 - 1.0e-4 {
+      (((1.0 - t) * theta).sin() / theta.sin(), (t * theta).sin() / theta.sin())
+  } else {
+      (1.0 - t, t)
+  };
+  let swept_direction = unit_radius_start * w_start + unit_radius_end * w_end;
+  ```
+
+  and is not renormalised. It has no unique direction when `c < −1 + f32::EPSILON`.
+  Below `θ ≈ 0.0141` the linear weights apply, and since the two radii of a
+  one-sided arc are equal, the point lands on the chord. `θ` is twice the angle by
+  which the endpoint's normal leans out of the plane perpendicular to the chord,
+  so a lean under about 0.0071 radians (0.4°) gives no bow. A sweep that
+  renormalises, or keeps the sines down to a smaller angle, moves `co_curved` off
+  the chord by up to about 0.0018 of the edge's length there, which a centre cut
+  doubles (§9.1.3).
 
 ##### Why a dual blend, and which normal each arc respects
 
@@ -3382,7 +3488,7 @@ let co_curved = lerp(toward_start, toward_end, t);
 ```
 
 `reflect(n, chord_dir)` is the ordinary reflection of `n` in the plane
-whose normal is `chord_dir`, i.e. `n − 2·(n·chord_dir)·chord_dir`. Note
+whose normal is `chord_dir`, computed as `n − chord_dir·(2·(n·chord_dir))`. Note
 this means the `average_normal` each `arc_point` call forms (§9.1.2 above)
 is *not* the average of the two distinct endpoint normals — within a single
 call it averages one endpoint's normal with that **same** normal's
@@ -3451,12 +3557,12 @@ let co_final = lerp(co_flat, co_curved, factor);
 
    | `smooth_falloff` | Shape of `falloff_curve(val)` | Effect on the bulge |
    |---|---|---|
-   | `SMOOTH` (default) | smoothstep `3v² − 2v³` | gentle S-curve taper |
+   | `SMOOTH` (default) | smoothstep `3v² − 2v³`, evaluated as `3.0*v*v - 2.0*v*v*v` | gentle S-curve taper |
    | `SPHERE` | `sqrt(2v − v²)` | rounder, fuller near the ends |
    | `ROOT` | `sqrt(v)` | fast rise, full early |
    | `SHARP` | `v²` | slow rise, pinched |
    | `LINEAR` | bypassed — `factor` held at `1.0` | uniform full offset, no taper |
-   | `INVERSE_SQUARE` | `v·(2 − v)` | similar to SPHERE, slightly fuller |
+   | `INVERSE_SQUARE` | `v·(2 − v)` | less full than SPHERE for `0 < v < 1`: `0.889` against `0.943` at `v = 2/3` |
 
    `LINEAR` is special-cased *before* the curve: it pins `factor = 1.0`
    outright, skipping the tent entirely, so every midpoint (centre or
@@ -3472,7 +3578,9 @@ let co_final = lerp(co_flat, co_curved, factor);
 2. **Even-offset shell factor** (`use_smooth_even`). When set, `factor`
    is multiplied by a **shell factor** derived from the two endpoint
    normals — the reciprocal of how much the averaged endpoint normal
-   foreshortens, i.e. `1 / cos(half-angle between no_a and no_b)`. This
+   foreshortens, i.e. `1 / cos(half-angle between no_a and no_b)`. It is computed
+   as `1 / |dot(no_a, normalize(no_a + no_b))|`, or `1` when that dot product is
+   below `1e-8` in magnitude. This
    compensates for uneven edge geometry so the bulge stays a consistent
    *height* rather than a consistent *fraction* across edges of differing
    crease angle. At a flat edge (parallel normals) the shell factor is
@@ -3502,9 +3610,8 @@ factor *= smooth;                            // step 3 (master gain)
 let co_final = lerp(co_flat, co_curved, factor);
 ```
 
-The inserted midpoint's **vertex normal** is itself the lerp of the
-endpoint normals at `t`, renormalised — so a chain of smoothed cuts keeps
-plausible normals for any downstream pass.
+The new vert's own normal is the renormalised lerp of the endpoint normals at `t`
+(§9.0). An interior vert's bar reads it.
 
 #### 9.1.4 What `smooth` does *not* touch
 
@@ -3514,13 +3621,12 @@ plausible normals for any downstream pass.
 - **Attribute interpolation.** Per-vert / per-loop CD is still the §7.2
   along-edge lerp at `t`; the smooth offset is a *position* displacement
   only and does not re-weight customdata.
-- **Original corners.** Only the newly inserted midpoints (and, for the
-  four-edge quad, the inner vert) move; pre-existing corners keep their
-  positions. The inner vert's `smooth` displacement is its own §5.4/§7.2
-  centroid-blend placement, *not* part of the per-midpoint curved offset
-  described here. (`use_sphere`, §9.4, is a separate, independently-gated
-  option — it projects verts onto a sphere and is orthogonal to the
-  `smooth` offset; neither implies the other.)
+- **Input verts.** The routine runs on the ends of the input edges too (§9.0), at
+  `t = 0` and `t = 1`, where the arc passes through the end itself. They keep
+  their positions up to float rounding, which can reach a few 1e-5 on an arc of
+  large radius.
+
+Interior verts of a filled face do move, by the same rule as rim verts.
 
 #### 9.1.5 A/B-pinning notes
 
@@ -3536,18 +3642,14 @@ quantised position.
 The one cross-backend subtlety is the **vertex-normal convention**: the
 bulge direction is read from `no_a`, `no_b`, so a backend whose
 vertex-normal weighting differs from BMesh's will bow midpoints in a
-slightly different direction even with identical positions. This row
-**pins BMesh's convention exactly**, because the A/B oracle recomputes
-per-vertex normals across the whole mesh before the BMOP and the bulge is
-a direct function of those normals.
+slightly different direction even with identical positions.
 
 **The pinned convention: angle-weighted vertex normals.** BMesh computes
 each vertex normal as the sum of its incident face normals, weighted by
 the **interior corner angle** the vertex subtends in each face, then
-renormalised. This is the Thürmer–Wüthrich (angle-weighted) scheme. It is
-**not** area-weighted (the loopmesh side currently guesses area-weighted —
-that guess must change to match), **not** an unweighted face-normal sum,
-and **not** a plain count average. Precisely, for a vertex `v`:
+renormalised. This is the Thürmer–Wüthrich (angle-weighted) scheme. It is not
+area-weighted, not an unweighted sum of face normals, and not a plain average.
+Precisely, for a vertex `v`:
 
 ```rust
 let mut n = Vec3::ZERO;
@@ -3596,16 +3698,10 @@ position mismatch — no canonical-form extension is needed for this row
 the §9.1.3 even-offset shell factor, both of which read `no_a`/`no_b`; so
 pinning the convention here pins it for those rows too.)
 
-**FFI status — the position axis is now pinned.** The offset reads the
-cut edge's endpoint **vertex** normals (the endpoint vertex normal
-`v_a.no` / `v_b.no`). The test harness populates those by recomputing
-per-vertex normals across the whole mesh *before* the subdivide BMOP, so
-the curved target is real rather than the degenerate zero-normal collapse
-onto the chord. With divergent endpoint normals a non-zero `smooth`
-therefore produces an **observable** displacement, and the
-position-bucketing canonical form catches it directly.
+The operator reads stored normals (§9.0), so the A/B tests refresh every vertex
+normal on both sides before it runs.
 
-The runnable self-test scaffolds in
+The tests in
 `bmesh-compat-tests/tests/op_subdivide_edges.rs` pin three things:
 
 - `subdivide_edges_quad_smooth_displaces_midpoint` — the **displaced
@@ -3626,15 +3722,11 @@ The runnable self-test scaffolds in
   blocks/contrast on the non-parallel fold edge, where the shell factor is
   `> 1` and so the flag moves the midpoint further than the flag-off run.
 
-Each scaffold's candidate side is a runnable STUB (the BMesh BMOP run a
-second time, standing in for the future
-`LoopMesh::subdivide_edges(.., smooth = ..)` call) and will become a real
-cross-backend position A/B test the moment the loopmesh smooth path
-lands — provided the loopmesh side shares BMesh's vertex-normal
-convention (above). The two FFI hooks these scaffolds stand on are the
-extended `subdivide_edges` shim (which now takes `smooth_falloff` and
-`use_smooth_even` alongside `smooth`) and a per-vertex-normals-update
-shim invoked before the BMOP.
+These compare loopmesh with BMesh on one rim cut. The
+`subdivide_edges_*_smooth_moves_*` tests do so for the interior verts of a filled
+quad and triangle and for INNERVERT's `c`, and
+`subdivide_edges_smooth_keeps_a_nearly_flat_edge_straight` for the small-arc rule
+of §9.1.2.
 
 ### 9.2 `fractal` / `along_normal` / `seed`
 
@@ -3649,19 +3741,20 @@ Like §9.1's `smooth` and §9.4's `use_sphere`, this is a **placement rule
 layered on top of §3** — it changes *only where the inserted verts land*,
 never the per-face dispatch. Every topology rule of §3–§7 and the §9.5
 lattices is unchanged; a `fractal` subdivide produces the *same fragment
-set* as the chord-only core, with the inserted verts displaced. So like
+set* as the chord-only core, with the inserted verts and the ends of the cut
+edges displaced (§9.0). So like
 those rows it is observable as a **position-axis** difference, caught by
 the position-bucketing canonical form (`MESH_COMPARISON.md`) with no
 canonical-form extension needed.
 
 The defining property — and what makes this row A/B-pinnable despite the
-randomness — is that the displacement is a **deterministic function of
-`seed` and each vert's position**, *not* a running RNG stream consumed one
-draw per vert. The `seed` feeds the RNG exactly **once**, to derive a
+randomness — is that the displacement is a deterministic function of `seed`, the
+vert's chord position and its reference ends (§9.0), *not* a running RNG stream
+consumed one draw per vert. The `seed` feeds the RNG exactly **once**, to derive a
 single fixed 3-vector offset; every per-vert displacement is then a
-deterministic noise sample at the vert's (offset) position. So two runs
-with the same `seed` produce bit-identical displacements regardless of how
-many verts are inserted or the order they are visited. This is the whole
+deterministic noise sample at the vert's (offset) chord position. Two runs on the
+same mesh with the same `seed` therefore give identical displacements. No random
+state passes from one vert to the next. This is the whole
 reason a fixed-seed run can be A/B-pinned (§9.2.5).
 
 #### 9.2.1 Seeding: the RNG is consumed exactly three times
@@ -3840,53 +3933,33 @@ displacement needs the doubled 512.
 
 #### 9.2.3 The per-vert displacement
 
-The displacement routine runs **once per vert per cut edge**, and it is
-applied to **two distinct populations** (§9.2.3.3 pins which verts and the
-shared-endpoint rule):
+§9.0 lists the verts this is applied to: every vert the operator makes, on the rim
+and inside a filled face, and both ends of every input edge. For each, let `co_a`,
+`co_b` and `no_a`, `no_b` be the positions and stored normals of its reference
+ends, and `chord` its chord position. The displacement is built from a turbulence
+noise sample at `chord` and is added to the position §9.1 or §9.4 gives (§9.2.6).
 
-1. **Each inserted midpoint** of the cut edge (the common case below), and
-2. **both pre-existing endpoint verts** `v_a`, `v_b` of the cut edge — the
-   original corners are jittered too, not just the new midpoints.
-
-For each such vert `v` — after §9.1/§9.4 placement has already set its
-position `co` (the chord midpoint, the smoothed point, or the sphere point;
-see §9.2.6 for the ordering) — the displacement is built from a
-**turbulence noise** sample evaluated at the vert's offset, scaled
-position. Let the cut edge be `{v_a, v_b}` with current positions
-`co_a`, `co_b` and vertex normals `no_a`, `no_b`.
-
-> **Deferred write (load-bearing for the shared-endpoint rule, §9.2.3.3).**
-> The routine does **not** mutate `v.co` in place. It reads `v.co` (the
-> *pre-subdivide* position — for a midpoint, the §3/§9.1/§9.4 placement;
-> for an endpoint, its original position) to build the noise sample, and
-> writes the displaced result into a **scratch position store** keyed by
-> vert. Only after every cut edge has been processed is the scratch store
-> copied back into `v.co` for the whole mesh. So throughout the edge-split pass
-> noise sample point reads the *unchanged* position, never a position a
-> previous edge already displaced — see §9.2.3.3 for why this makes the
-> shared-endpoint case an overwrite, not an accumulation.
-
-**1. Magnitude scale.** The displacement scales with the cut edge's
-*length*, so the jitter is proportional to local feature size (a short
-edge jitters less than a long one):
+**1. Magnitude scale.** The displacement scales with the distance between the
+reference ends, so the jitter is proportional to local feature size (a short
+edge jitters less than a long one). For an interior vert that is the length of its
+whole bar, between its displaced ends:
 
 ```rust
 let edge_len = length(co_a - co_b);
 let fac = fractal * edge_len;
 ```
 
-**2. Sample point.** Shift the vert's position by the per-operator
+**2. Sample point.** Shift the vert's chord position by the per-operator
 `fractal_offset` and scale the whole thing by `10.0` (a fixed frequency
 constant — larger means higher-frequency noise):
 
 ```rust
-let sample = (co + fractal_offset) * 10.0;   // co is the vert's current position
+let sample = (chord + fractal_offset) * 10.0;
 ```
 
-Because `fractal_offset` is a per-operator constant (§9.2.1), `sample` is
-a pure function of the vert position — so every inserted vert at the same
-position gets the same displacement, and the same seed always samples the
-same noise field.
+The sample point is the chord position also when `smooth` or `use_sphere` has
+moved the vert off it. Because `fractal_offset` is a per-operator constant
+(§9.2.1), the same seed always samples the same noise field.
 
 **3. Three noise components.** Draw three scalar noise values from a
 **turbulence** function at three coordinate permutations of `sample`,
@@ -4104,8 +4177,9 @@ The exact conventions, each load-bearing:
 With §9.2.2.1's table, §9.2.3.1's single-octave noise, and this octave
 summation, the three `tvec` components of §9.2.3 step 3 are pure
 deterministic float arithmetic — no remaining unspecified pieces — and a
-backend that reproduces them lands every inserted vert in the same `1e-5`
-position bucket as BMesh (the bit-exact tier of §9.2.5).
+backend that reproduces them lands every rim vert in the same `1e-5`
+position bucket as BMesh (the bit-exact tier of §9.2.5; §9.2.5 covers interior
+verts).
 
 **4. Displacement basis.** The three components are applied along a frame
 derived from the **average of the two endpoint vertex normals**. The frame
@@ -4117,8 +4191,8 @@ let normal = 0.5 * (no_a + no_b);            // NOT renormalised — see note
 let (base1, base2) = tangent_frame(normal);  // §9.2.3.4 — see length caveat
 
 co += normal * tvec[0];
-co += base1  * tvec[1] * (1.0 - along_normal);
-co += base2  * tvec[2] * (1.0 - along_normal);
+co += base1  * (tvec[1] * (1.0 - along_normal));
+co += base2  * (tvec[2] * (1.0 - along_normal));
 ```
 
 Three parity-critical subtleties in the basis:
@@ -4149,14 +4223,13 @@ Three parity-critical subtleties in the basis:
   basis construction — only the normal-direction term survives, and the
   endpoint-displacement rule of §9.2.3.3 is what that arm pins.
 
-##### 9.2.3.3 Which verts get displaced (endpoints as well as midpoints)
+##### 9.2.3.3 The ends of an input edge
 
-The displacement of §9.2.3 is applied to **every vert of every cut edge**,
-which is *two* populations, not one:
+The interior verts of a filled face follow §9.0 without further rules. On an input
+edge the displacement of §9.2.3 is applied to two populations:
 
 1. **Each inserted midpoint** of the cut edge — the obvious case, displaced
-   as it is created (the noise sample reads the midpoint's freshly-placed
-   §3/§9.1/§9.4 position).
+   as it is created (the noise sample reads its chord position).
 2. **Both pre-existing endpoint verts** `v_a`, `v_b` of the cut edge — the
    original corners the cut edge connects. After all of the edge's midpoints
    are placed, the routine is invoked **once more on `v_a` and once more on
@@ -4195,7 +4268,7 @@ with these bindings:
   the edge parameter it sits at — `v_a` at factor `0`, `v_b` at factor
   `1.0` — but in the `fractal`-only configuration this factor is **inert**:
   the §9.2.3 displacement does not read it at all (only the §9.1 smooth
-  branch does, via `perc`). So for a fractal-only run the `0` / `1.0`
+  branch does). So for a fractal-only run the `0` / `1.0`
   endpoint factor changes nothing; it matters only when `smooth ≠ 0` is also
   active (§9.2.6), where the endpoint's smoothed position would be its own
   input position anyway (`perc = 0`/`1.0` ⇒ no off-chord smoothing of the
@@ -4205,10 +4278,10 @@ with these bindings:
 typically an endpoint of *several* cut edges at once (e.g. every edge of a
 fully-cut quad shares its four corners with two cut edges each). The
 displacement is **not summed** across those edges. Because the routine
-writes to the deferred scratch store (the note in §9.2.3) and always reads
+writes to the deferred store of §9.0 and always reads
 the corner's *unchanged* input `v.co` for the noise sample, each cut edge
 that touches the corner **recomputes the corner's displaced position from
-scratch and overwrites the scratch slot**. The result is therefore the
+scratch and overwrites the stored position**. The result is therefore the
 displacement contributed by the last cut edge at that corner in the mesh's edge
 iteration order, the order the edges are cut in (§3). It is a single application,
 not a running sum, and the order of the caller's list does not matter.
@@ -4262,12 +4335,12 @@ fn tangent_frame(normal: [f32; 3]) -> ([f32; 3], [f32; 3]) {
         // First tangent: the unit in-plane perpendicular to the projection.
         let in_plane_perp = [ny * inv_xy_len, -nx * inv_xy_len, 0.0];
 
-        // Second tangent: the substituted closed form of `normal × base1`.
+        // Second tangent: `normal × base1`, from the finished base1.
         // Length is |normal| (not unit) — see the caveat below.
         let lifted_perp = [
-            nx * nz * inv_xy_len,
-            ny * nz * inv_xy_len,
-            -xy_proj_sq.sqrt(),
+            -nz * in_plane_perp[1],
+            nz * in_plane_perp[0],
+            nx * in_plane_perp[1] - ny * in_plane_perp[0],
         ];
 
         (in_plane_perp, lifted_perp)
@@ -4296,7 +4369,8 @@ Pin every detail of this, in order:
 - **`base2 = (nx·nz·d, ny·nz·d, −√f)`** — the closed form of the cross
   product `normal × base1`. Its length is `|normal|`, **not** `1` —
   `base2` is unit *only* when `|normal| = 1` (a flat edge). This is the
-  §9.2.3-step-4 caveat: do not re-normalise `base2`.
+  §9.2.3-step-4 caveat: do not re-normalise `base2`. The code above computes it
+  from `base1`, which rounds differently from the closed form.
 - **The degenerate branch** fires when the xy-projection all but vanishes
   (`f ≤ f32::EPSILON`), i.e. `normal` points essentially along ±z. There
   `base1 = (±1, 0, 0)` with the sign taken from `nz` (`−1` if `nz < 0`, else
@@ -4345,8 +4419,8 @@ and the three knobs — the RNG is consumed once up front (§9.2.1), never per
 vert. So a fixed-`seed` `fractal` subdivide is **reproducible**: two runs
 of the *same* backend with the same `seed`, `fractal`, and `along_normal`
 land every displaced vert in the same position bucket. Recall (§9.2.3.3)
-that the displaced verts are **both** the inserted midpoints **and** the
-cut edge's two original endpoints — a bit-exact port must displace the
+that the displaced verts include the cut edges' original endpoints as well as every
+inserted vert — a bit-exact port must displace the
 corners too, or the canonical form diverges on the corner positions even
 when every midpoint matches. This reproducibility is what licenses a
 fixed-`seed` cross-backend *position* comparison: with the same `seed`,
@@ -4385,83 +4459,43 @@ Cross-backend parity has two tiers:
   constrains the displacement to the normal direction) rather than exact
   positions.
 
-Four A/B tests in
-`bmesh-compat-tests/tests/op_subdivide_edges.rs` exercise the operator on the
-flat `Fixture::quad` (the jitter is observable on flat geometry — the noise
-displaces midpoints regardless of normals; only the normal-direction
-*magnitude* depends on the normals). The flat axis-aligned quad is a
-deliberate simplification of two §9.2.3 subtleties: its `+z` averaged
-normal lands in the degenerate `tangent_frame` branch (§9.2.3.4), so the
-tangent frame is exactly `base1 = (1,0,0)`, `base2 = (0,1,0)`; and its four
-corners join only equal-length, equal-normal cut edges, so the
-shared-endpoint last-writer rule (§9.2.3.3) collapses to an
-order-independent single application. A folded or unequal-length fixture
-would exercise both subtleties.
+**Rounding inside a fill.** An interior vert samples the noise at a chord position
+that depends on displaced rim positions. The noise is steep: its 16 octaves each
+add a slope of the same size, so a last-bit difference at the rim grows by one or
+two orders of magnitude in the interior. With `smooth` as well, evaluating the arc
+centre of §9.1.2 in another order of operations moved the rim by up to 7e-5 and
+some interior verts by up to 0.04 in random runs. Compare fixtures whose arcs are
+well conditioned (a fold of tens of degrees), or allow for this.
 
-The loopmesh `fractal` path has now landed, so the four tests are real
-LoopMesh-vs-BMesh A/B tests rather than self-test scaffolds. One passes
-cross-backend; the other three are kept as **runnable `#[ignore]`d A/B
-tests** that exercise the live endpoint-displacement divergence
-(§9.2.3.3) on demand (`cargo test -- --ignored`):
-
-- `subdivide_edges_quad_fractal_zero_keeps_chord_midpoint` — the
-  `fractal = 0` contrast, **passing cross-backend**: with no displacement the
-  loopmesh and BMesh canonical forms match bucket-for-bucket.
-- `subdivide_edges_quad_fractal_displaces_midpoint` — the **displaced
-  position** (`#[ignore]`d). Cuts an edge with `fractal = 1.0`, `seed = 1`;
-  asserts the result is *not* equal to the `fractal = 0` core (the midpoint
-  moved off the chord) and that element counts are unchanged (the §9.2
-  topology-invariance contract). It diverges cross-backend because loopmesh
-  does not yet displace the cut edge's two **endpoints** (§9.2.3.3) — the
-  inserted-midpoint position is bit-exact, but the corner verts differ.
-- `subdivide_edges_quad_fractal_seed_determinism` — the **reproducibility**
-  pin (§9.2.1, `#[ignore]`d): structured as a bit-exact cross-backend
-  position comparison at a fixed seed. It is subject to the same
-  endpoint-displacement divergence; loopmesh's own same-seed reproducibility
-  is independently pinned by in-crate `--lib` tests and is not in question.
-- `subdivide_edges_quad_fractal_along_normal_constrains_displacement` —
-  the `along_normal` axis (§9.2.4, `#[ignore]`d): a run with
-  `along_normal = 1.0` (normal only) differs from a run with
-  `along_normal = 0.0` (free 3-D). This arm is **frame-independent**
-  (§9.2.3.4) — at `along_normal = 1` the tangential terms vanish — so its
-  cross-backend divergence is driven *purely* by the §9.2.3.3 endpoint
-  displacement (the corners' normal-direction jitter), not by the tangent
-  basis; it is the cleanest isolation of the endpoint-displacement gap.
-
-These three `#[ignore]`d tests run un-ignored and green the moment the
-loopmesh side adds the §9.2.3.3 endpoint displacement under the last-writer
-overwrite rule. The FFI hooks they stand on are the `fractal`,
-`along_normal`, and `seed` parameters already threaded through the
-`subdivide_edges` shim, with `bms_mesh_vert_normals_update` run before the
-BMOP so both backends see real `+z` normals.
+The A/B tests in `bmesh-compat-tests/tests/op_subdivide_edges.rs` cover a rim cut
+on the flat `Fixture::quad` (`subdivide_edges_quad_fractal_*`), where the `+z`
+normals take the degenerate branch of §9.2.3.4, and filled faces and INNERVERT on
+a 60° fold (`subdivide_edges_*_fractal_moves_*`), where the normals diverge.
 
 #### 9.2.6 Ordering with `smooth` and `use_sphere`
 
-`fractal` is the **last** placement step. The operator first computes the
-vert's base position by one of the three mutually-exclusive branches of
-§9.4.3 — `use_sphere` (radial snap), else `smooth ≠ 0` (the §9.1 curved
-offset), else the plain §3 chord position — and *then*, if `fractal ≠ 0`,
-adds the §9.2.3 displacement on top of whatever that branch produced. So:
+`fractal` is the last placement step. The base position comes from one of the three
+branches of §9.4.3: `use_sphere` (radial snap), else `smooth ≠ 0` (the §9.1
+offset), else the plain chord position. If `fractal ≠ 0`, the §9.2.3 displacement
+is then added to it. So:
 
-- `fractal` alone roughens the chord midpoints (the common case).
-- `smooth` + `fractal` roughens the smoothed (off-chord) points.
-- `use_sphere` + `fractal` roughens the projected sphere points — a
-  *roughened dome*. `use_sphere` and `fractal` are **not** mutually
-  exclusive (only `use_sphere` and the §9.1 `smooth` offset are, §9.4.3);
-  the radial snap runs first, the noise displaces off the sphere after.
+- `fractal` alone roughens the chord positions.
+- `smooth` with `fractal` roughens the smoothed positions.
+- `use_sphere` with `fractal` roughens the sphere positions, which leave the sphere
+  again.
 
-Because the displacement reads the vert's *current* position as the noise
-sample point (§9.2.3 step 2), the jitter pattern shifts when `smooth` or
-`use_sphere` move the base position — the same seed produces a different
-absolute displacement under different base placements, though it stays
-deterministic for a fixed configuration.
+The noise is sampled at the chord position in all three cases, never at the base
+position. On an input edge the chord positions do not depend on `smooth` or
+`use_sphere`, so each rim vert and each edge end gets the same displacement vector
+whichever branch placed it. Inside a filled face the options do change the
+displacement, because the bar's ends and the chord between them have moved.
 
 ### 9.3 Corner strategies (`quad_corner_type`, `use_only_quads`)
 
 The pattern gates `use_grid_fill` (§5.4 / §6.3 all-edges) and
 `use_single_edge` (§5.1 / §6.1 one-edge) are **part of the core** — the
 standard subdivide drives them on, and the §5 / §6 patterns are written for
-that configuration. What remains deferred here:
+that configuration. The remaining cases:
 
 - **`quad_corner_type` default strategy** (`STRAIGHT_CUT`) for the
   quad-two-adjacent case is **part of the core** and fully specified in
@@ -4471,7 +4505,7 @@ that configuration. What remains deferred here:
   that *declines* the adjacent case (inserting the two midpoints but
   laying no cut) diverges from BMesh at default params.
 - **`quad_corner_type` non-default strategies** (`INNERVERT` / `PATH` /
-  `FAN`) for the quad-two-adjacent case are now **fully distilled** in
+  `FAN`) for the quad-two-adjacent case are specified in
   §5.2.2 (`INNERVERT`), §5.2.3 (`PATH`), and §5.2.4 (`FAN`) — each with
   its surgery order, fragment rings, and V/E/F deltas (INNERVERT
   V 7 / E 9 / F 3 with an inner vert; PATH and FAN both V 6 / E 8 / F 3
@@ -4479,12 +4513,8 @@ that configuration. What remains deferred here:
   far corner `v3`, differing only in interior geometry: `PATH` chains the
   corner cut with a `v0–v2` second cut, `FAN` spokes both midpoints to
   `v3`, `INNERVERT` drops a vert on the corner cut and spokes it to `v3`.
-  Each is pinned by a runnable self-test scaffold in
-  `bmesh-compat-tests/tests/op_subdivide_edges.rs`
-  (`subdivide_edges_quad_two_adjacent_edges_innervert` / `_path` / `_fan`)
-  driving the BMesh BMOP with the strategy's `quad_corner_type` integer;
-  the loopmesh dispatch for these strategies (and a `SubdivideParams`
-  corner-type setter) is the remaining implementation work.
+  The tests `subdivide_edges_quad_two_adjacent_edges_innervert`, `_path` and `_fan`
+  cover them at one cut.
 - **`use_only_quads`** — restricts the per-face re-split to quad faces,
   skipping triangles and n-gons; used by loop-cut. **Specified at
   `cuts = 1` below; the multi-cut interaction is deferred to §9.5.**
@@ -4524,10 +4554,10 @@ that configuration. What remains deferred here:
 `use_sphere` re-purposes the operator into the **dome / to-sphere** builder
 that the spherical primitive constructors lean on: rather than leave each
 newly-cut vert on its chord, it **projects that vert radially onto a
-sphere** centred at the mesh origin. Feed it a coarse polygonal cage whose
-corners already sit on (or near) that sphere, subdivide every edge, and the
-inserted verts bulge outward to the sphere surface — turning a coarse cage
-into a finer dome. It is the placement rule behind "subdivide a cube into a
+sphere** centred at the mesh origin, and the ends of the cut edges with it.
+Feed it a coarse polygonal cage whose corners already sit on (or near) that
+sphere, subdivide every edge, and the inserted verts bulge outward to the
+sphere surface — turning a coarse cage into a finer dome. It is the placement rule behind "subdivide a cube into a
 sphere" and the recursive UV-/ico-sphere refinements.
 
 Like §9.1's `smooth`, this is a **placement rule layered on top of §3** —
@@ -4535,7 +4565,8 @@ it changes *only where the inserted verts land*, never the per-face
 dispatch. Every topology rule of §3–§7 (which edges are cut, which faces
 re-split, fragment counts, the §9.5 multi-cut lattices) is unchanged; a
 `use_sphere` subdivide produces the *same fragment set* as the chord-only
-core, with the inserted verts moved onto the sphere.
+core, with the inserted verts and the ends of the cut edges moved onto the
+sphere.
 
 #### 9.4.1 The projection
 
@@ -4546,13 +4577,13 @@ is overloaded here: in the §9.1 path it is the off-chord offset gain, but
 under `use_sphere` the §9.1 path is *not run* (see §9.4.3) and `smooth`
 instead supplies the target radius.
 
-For each inserted vert at chord position `co_chord` (the §3 midpoint, or a
-§9.5 interior lattice node — whatever placement the edge-split and re-split
-passes already gave it), the projected position is
+For each vert of the §9.0 table at chord position `co_chord` (for an interior
+vert, between the projected ends of its bar; for the end of an input edge, its own
+position), the projected position is
 
 ```rust
 let radius = smooth;                 // the `smooth` parameter, reused as radius
-let co_sphere = normalize(co_chord) * radius;
+let co_sphere = co_chord * (radius / length(co_chord)); // one division, then one multiplication
 ```
 
 i.e. keep the vert's **direction from the origin** and reset its **distance
@@ -4562,31 +4593,27 @@ origin through its final sphere point lands exactly right; one that sits
 inside the sphere is pushed out along its own radial, and one outside is
 pulled in. This is a pure radial snap — no normal, no tangent, no arc.
 
-A degeneracy: a vert whose chord position is **at the origin** has no
-defined radial direction (`normalize` of the zero vector). The projection
-of such a vert is undefined / unstable, so A/B fixtures must avoid placing a
-cut vert exactly at the origin (keep the origin off every cut edge's chord
-and off every interior lattice node). Cages whose corners straddle the
+A chord position at the origin has no direction. When its squared length is
+`1e-35` or less, the vert is placed at the origin. Cages whose corners straddle the
 origin symmetrically (a cube centred on the origin) are fine in practice
 because no *edge midpoint* of such a cage lands on the centre.
 
 #### 9.4.2 Which verts move (and the radius=`smooth` overload)
 
-Only the verts the operator **creates** are projected — the same set §9.1's
-offset touches:
+Every vert of the §9.0 table is projected:
 
-- every **edge midpoint** inserted by §3 / §3.3 (single- and multi-cut), and
-- every **interior lattice / inner vert** introduced by a §5.4 / §9.5 fill.
+- every rim cut vert, single- and multi-cut,
+- every interior vert of a filled face and INNERVERT's `c`, and
+- both ends of every input edge.
 
-**Pre-existing corners are never moved.** So a cage whose corners are
-already on the sphere of radius `smooth` keeps those corners put and only
-the inserted verts snap outward — exactly the "refine the cage, keep the
-hull" behaviour the primitive constructors want. If the cage corners are
-*not* on that sphere, they stay off it (only the new verts are on it),
-which is why the constructors build the initial cage on the sphere first.
+A corner on no input edge stays where it is. An input corner on the sphere of
+radius `smooth` is projected onto itself, so a cage built on the sphere, as the
+primitive constructors build it, keeps its corners. A corner off the sphere moves
+onto it: with `smooth = 1.5`, a cut edge's end at `(1.3, 1.2, 1.0)` goes to
+`(0.960, 0.886, 0.738)`.
 
 The `smooth`-as-radius overload has a sharp consequence: `use_sphere` with
-`smooth = 0` collapses **every inserted vert onto the origin** (radius
+`smooth = 0` collapses every vert in that list onto the origin (radius
 zero), which is almost never wanted. The meaningful invocation always
 passes a non-zero `smooth` equal to the intended sphere radius (`1.0` for a
 unit sphere). This contrasts the §9.1 path, where `smooth = 0` is the
@@ -4615,35 +4642,30 @@ taken in this order:
 The `fractal` displacement (§9.2), if enabled, is applied **after**
 whichever of the three placements above ran — including after the sphere
 projection — so `use_sphere` + `fractal` produces a roughened sphere (the
-radial snap first, then the noise displacement on top). `use_sphere` and
+radial snap first, then the noise displacement on top, sampled at the chord
+position, §9.2.6). `use_sphere` and
 `fractal` are therefore *not* mutually exclusive; only `use_sphere` and the
 §9.1 `smooth` offset are.
 
 #### 9.4.4 Single-cut vs multi-cut
 
-The projection is per-inserted-vert and shape-agnostic, so it composes with
-`cuts` exactly as the chord placement does:
+The projection composes with `cuts` as §9.0 describes:
 
-- **Single cut (`cuts = 1`).** The one midpoint per cut edge is snapped to
-  the sphere; the §5 / §6 re-split then connects it as usual. A fully-cut
-  quad's §5.4 inner vert is also snapped (its chord position is the quad
-  centroid, which it is projected outward from).
-- **Multi-cut (`cuts = N`).** Each of the `N` rim midpoints per edge
-  (§3.3) is snapped, and each §9.5 interior lattice node (the `N²`
-  bilinear quad-grid verts, the `(N−1)N/2` barycentric tri-lattice verts)
-  is snapped from its lattice chord position. The result is a denser dome:
-  cutting every edge of a cube cage at `cuts = N` with `use_sphere` and
-  `smooth = 1` gives an `(N+1)×(N+1)`-per-face spherical grid. The crack-
-  free shared-edge contract (§2 / §9.5.4) is preserved — a shared edge's
-  midpoints are created once and each is snapped once, so both incident
-  faces' domes meet exactly on the sphere.
+- **Single cut (`cuts = 1`).** The midpoint and both ends of each input edge are
+  projected. The §5 / §6 re-split then connects the midpoints as usual. A fully cut
+  quad's inner vert starts at the middle of the bar between two projected rim verts
+  and is projected from there, not from the quad's centroid.
+- **Multi-cut (`cuts = N`).** Each of the `N` rim cuts per edge is projected from
+  its chord position between the input ends. Each interior node is projected from
+  its chord position on its bar, between two projected rim verts. That is not the
+  projection of the bilinear or barycentric blend of the corners, except where the
+  cage is symmetric enough for both to lie on one ray.
 
-Because the inserted verts move onto the sphere while the original corners
-do not, the canonical comparison (§8) sees a `use_sphere` run as the
-*same topology* as the chord-only run with the inserted verts in *different
-position buckets* — exactly the position-axis signature §9.1 has, and
-caught the same way by the position-bucketing canonical form (no canonical-
-form extension needed; contrast the §7.2 UV row).
+A shared edge's cut verts are made once and projected once, so the domes of its
+two faces meet on the sphere (§2 / §9.5.4).
+
+The canonical comparison (§8) sees a `use_sphere` run as the same topology as the
+chord-only run with verts in different position buckets.
 
 #### 9.4.5 A/B-pinning notes
 
@@ -4652,12 +4674,12 @@ position and the scalar radius — no RNG, no normals (contrast §9.1, whose
 bulge direction reads the endpoint vertex normals and so depends on the
 vertex-normal convention of §9.1.5). So a `use_sphere` subdivide is
 bit-stable up to the canonical position quantum, and two backends that
-share the "normalise-then-scale-by-`smooth`, origin-centred" rule land every
-inserted vert in the same bucket. There is **no** vertex-normal-convention
+share the "normalise-then-scale-by-`smooth`, origin-centred" rule and the order of
+§9.0 land every vert in the same bucket. There is **no** vertex-normal-convention
 subtlety to reconcile here, which makes `use_sphere` a *cleaner* position
 pin than `smooth`.
 
-The runnable self-test scaffolds in
+The tests in
 `bmesh-compat-tests/tests/op_subdivide_edges.rs` pin:
 
 - `subdivide_edges_quad_use_sphere_projects_midpoint` — the **projected
@@ -4673,14 +4695,9 @@ The runnable self-test scaffolds in
   case at the same radius, exercising the §5.4 inner vert's projection
   alongside the four rim midpoints.
 
-Each scaffold's candidate side is a runnable STUB (the BMesh BMOP run a
-second time, standing in for the future
-`LoopMesh::subdivide_edges(.., use_sphere = true)` call) and becomes a real
-cross-backend position A/B test the moment the loopmesh `use_sphere` path
-lands. The FFI hook these scaffolds stand on is the `subdivide_edges` shim's
-trailing `use_sphere` bool. (`use_sphere` is orthogonal to the `smooth`
-offset, §9.1.4 — neither implies the other; the placement order is
-§9.4.3.)
+The cages of these tests have their corners on the sphere, so they do not show the
+projection of the edge ends. `subdivide_edges_quad_cuts{1,2}_use_sphere_projects_the_edge_ends`
+use a cage whose corners are off it.
 
 ### 9.5 Multi-cut (`cuts ≥ 2`)
 
@@ -4808,6 +4825,10 @@ layer can differ from that blend, because every cut rounds. Take corner values
 ```
 
 One bilinear blend gives 36 at `g[1][3]`.
+
+**Positions.** With `smooth`, `fractal` and `use_sphere` off, an interior node lies
+at the bilinear blend of the corner positions, up to float rounding. With any of
+them on it is placed from the ends of its bar as §9.0 gives.
 
 **The cell that keeps the source face's handle** is the one at `c2`, the corner
 opposite `c0`, at every `N`. A connect leaves the carrier's handle on the side
@@ -4939,6 +4960,10 @@ loop order, at `N = 2`:
 ```
 
 One barycentric blend gives 27 at `t[2][1]`.
+
+**Positions.** With `smooth`, `fractal` and `use_sphere` off, an interior node lies
+at the barycentric blend of the corner positions, up to float rounding. With any of
+them on it is placed from the ends of its bar as §9.0 gives.
 
 **The cell that keeps the source face's handle** is the one at `c0`, the
 pattern's first corner, at every `N`. Each bar takes the `c2` side off as a new

@@ -361,7 +361,7 @@ its Euler-operator core:
     count is left flat, so there is *no* generic n-gon fan), the
     crack-free shared-edge behaviour, and the
     linear-along-edge attribute interpolation at the new midpoints
-    (centroid blend at the four-edge quad's inner vert). Develops the
+    (and along the bar at a filled face's interior verts). Develops the
     **core uniform single-cut** form (`cuts = 1`, no smooth, no fractal,
     `STRAIGHT_CUT` corners) in full, distils the multi-cut (§9.5),
     `quad_corner_type` strategies (§5.2.2–§5.2.4), `use_only_quads` (§9.3),
@@ -369,8 +369,8 @@ its Euler-operator core:
     normal-guided spherical arc, the falloff/shell/`smooth` magnitude
     assembly, and the six `smooth_falloff` curves), and the **`use_sphere`
     to-sphere / dome projection** (§9.4 — the origin-centred radial snap of
-    each inserted cut vert onto a sphere of radius `smooth`, mutually
-    exclusive with the §9.1 offset), and surveys the remaining deferred
+    every new vert and both ends of every cut edge onto a sphere of radius
+    `smooth`, mutually exclusive with the §9.1 offset), and surveys the remaining deferred
     parameters (`fractal` / output slots).
     Composes the split-edge-make-vert and split-face-make-edge Euler
     operators ([`../RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)

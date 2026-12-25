@@ -178,10 +178,11 @@ fill** with **spherical projection**:
 - **Spherical projection.** Every newly created vertex (edge cut points and
   interior grid points alike) is **pushed out onto the sphere of radius `radius`**
   — its direction from the origin is kept and its distance is set to `radius`. The
-  original 12 base vertices already lie at radius `radius`, so after projection
-  **all** vertices of the refined mesh lie exactly on that sphere (verified
-  empirically: at `subdivisions = 3`, every vertex's distance from the origin
-  equals `radius` to within float tolerance). The projection is what turns the
+  original 12 base vertices already lie at radius `radius` and are projected onto
+  it again, so after projection **all** vertices of the refined mesh lie exactly
+  on that sphere (verified empirically: at `subdivisions = 3`, every vertex's
+  distance from the origin equals `radius` to within float tolerance). The
+  projection is what turns the
   flat triangular grids into the curved geodesic dome; without it the result would
   be a faceted "subdivided icosahedron" with flat faces rather than a sphere.
 
