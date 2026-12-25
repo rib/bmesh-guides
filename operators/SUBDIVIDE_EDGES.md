@@ -72,7 +72,8 @@ plus a per-face pattern dispatcher.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `edges` | edge set | (required) | The edges to cut. Each is split into `cuts + 1` equal segments. An edge listed twice is cut once, and the order of the list has no effect (§3). An edge **not** in this set is never cut, but a face *bordered* by a cut edge is still re-split (§4). |
+| `edges` | edge set | (required) | The edges to cut. Each is split into `cuts + 1` equal segments, unless `edge_percents` places its cut. An edge listed twice is cut once, and the order of the list has no effect (§3). An edge **not** in this set is never cut, but a face *bordered* by a cut edge is still re-split (§4). |
+| `edge_percents` | map from edge to float | empty | The position of the cut along individual edges (§3.2). Read only at `cuts = 1`. |
 | `cuts` | int | `1` | Number of midpoint verts to insert per edge. `cuts = 1` is the core single-midpoint case (the bulk of this guide). `cuts = N` inserts `N` evenly-spaced verts at `t = i/(N+1)` (§3.3) and the per-face patterns generalise to `(N+1) × (N+1)` lattices; that generalisation is now fully distilled in §9.5. |
 | `smooth` | float | `0.0` | Catmull–Clark smoothing offset (§9.1). At `0.0` (the core) midpoints land exactly on the straight segment between the edge's endpoints. |
 | `smooth_falloff` | enum | `SMOOTH` | The falloff curve applied to the `smooth` offset (§9.1). No effect when `smooth = 0`. |
@@ -358,8 +359,8 @@ For `cuts = 1`, each input edge `e = {v_a, v_b}` is split once:
    after:    v_a ----- m ------ v_b        (edges e and e_new)
 ```
 
-A new vert `m` is inserted at the geometric midpoint
-`0.5·(v_a.co + v_b.co)`. The original edge `e` is retained as one half; a
+A new vert `m` is inserted at the position §3.2 gives, the midpoint by
+default. The original edge `e` is retained as one half; a
 new edge `e_new` is created for the other half. The split-edge-make-vert
 Euler operator does this while **preserving every radial cycle**: each loop
 of each face that used `e` is duplicated so the face now has both halves in
@@ -409,19 +410,54 @@ runs on the post-cut ring.
 
 ### 3.2 Where the midpoint lands (the cut position)
 
-For the core, the cut position is the exact parametric midpoint
-`t = 0.5`. The operator also supports an optional **per-edge
-cut-parameter override** — a fractional-position value supplied
-per input edge — that places the single cut at an arbitrary
-`t ∈ (0, 1)` along the edge; when absent (the common case) `t = 0.5`.
-The `smooth` / `fractal` parameters then *displace* the midpoint off
-the straight segment (§9), but at their `0.0` defaults the midpoint
-stays exactly on the chord.
+A single cut lands at `t = 1/2` unless the `edge_percents` map gives its edge
+another `t`. The position is measured from the edge's first stored endpoint `v_a`,
+whichever way a face runs along the edge:
 
-The cut position is **directional**: `t` is measured from the edge's
-first endpoint. For an A/B comparison this matters only when the
-per-edge cut-parameter override is non-trivial; at `t = 0.5` the
-midpoint is the same regardless of endpoint order.
+```rust
+// Single precision. The product is rounded before the sum.
+m.co = v_a.co + (v_b.co - v_a.co) * t;
+```
+
+- The map is read only at `cuts = 1`. At any other count the cuts are evenly spaced
+  (§3.3), as if the map were empty.
+- An edge in `edges` with no entry is cut at `1/2`. An entry for an edge not in
+  `edges` does nothing.
+- Each edge has at most one entry. BMesh defines no result for an edge entered twice.
+- An edge listed twice in `edges` is cut once (§3), at its position.
+
+The operator does not clamp or reject `t`, so an implementation has to reproduce the
+results at 0, at 1 and outside that range:
+
+| `t` | Position of `m` | Vertex layers | Corner layers, in each face on the edge |
+|---|---|---|---|
+| `0 < t < 1` | between the ends | blended, `(1 − t)·a + t·b` | blended, `(1 − t)·a + t·b` |
+| `0` | on `v_a`; the piece `v_a–m` has zero length | copied from `v_a` | blended at weights 1 and 0 |
+| `1` | on `v_b`, up to rounding; the piece `m–v_b` has zero length | copied from `v_b` | blended at weights 0 and 1 |
+| `t < 0` | on the edge's line, beyond `v_a` | copied from `v_a` | blended, `t` negative |
+| `t > 1` | on the edge's line, beyond `v_b` | copied from `v_b` | blended, `1 − t` negative |
+
+`a` is the value at `v_a` and `b` the value at `v_b`: of the two verts, or of the
+face's own two corners there. The weights, the products and the sum are in single
+precision, which decides ties in a 32-bit integer layer
+([`../BMESH.md`](../BMESH.md) §10.1.4). The copies take every layer as stored. A
+blend at weights 1 and 0 does not: it rounds an integer above `2^24`.
+
+Outside `0..1` the corner blend extrapolates. On an edge from `x = 0` to `x = 4` with
+the integers 10 and 20 at its ends, on the verts and on the corners, `t = 1.5` puts
+`m` at `x = 6` with 20 on the vert and 25 on the corner. A byte colour is clamped to
+0–255 after the blend. A boolean is true exactly when an end with a positive weight is
+true. For `0 < t < 1` that is either end, on the vert and on the corner.
+
+A layer without interpolation, such as a string or an 8-bit integer, follows
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1. The vert holds
+`v_a`'s value for `t < 1` and `v_b`'s for `t ≥ 1`. The new corner holds the value of
+the corner before it in its face at every `t`.
+
+The position changes no topology. Every face is re-split as it is at `t = 1/2`,
+zero-length pieces included, and the output slots hold the corresponding elements.
+`smooth` and `fractal` treat a cut with an entry differently from one without, even at
+`t = 1/2` (§9.0).
 
 ### 3.3 N>1 cuts (the multi-cut per-edge split)
 
@@ -2894,7 +2930,8 @@ Two kinds of new vert get attributes:
 
 - **Edge midpoint `m`** (every cut). Its per-vert customdata is the
   **linear blend** of the edge's two endpoints at the cut parameter `t`
-  (so `0.5·a + 0.5·b` for the core midpoint). With several cuts the blend is
+  (so `0.5·a + 0.5·b` for the core midpoint). §3.2 gives the result when a
+  caller's `t` is 0, 1 or outside that range. With several cuts the blend is
   repeated cut by cut, as §3.3 gives, and a layer that rounds can differ from
   one lerp at `t`. Each **loop** that gains
   `m` as a corner gets per-loop customdata (UVs, vertex colours)
@@ -3343,7 +3380,7 @@ two ends of the edge it is cut into, its *reference ends*:
 
 | Vert | Reference ends `a`, `b` | Parameter `t` |
 |---|---|---|
-| Cut `i` of an input edge (§3.3) | the edge's first and second stored endpoints | `i/(N+1)` |
+| Cut `i` of an input edge (§3.3) | the edge's first and second stored endpoints | `i/(N+1)`, or `0` if §3.2's map placed the cut |
 | End of an input edge | the same two endpoints | `0` for the first, `1` for the second |
 | Quad node `g[i][j]` (§9.5.1; at `N = 1` the centre `c` of §5.4) | the ends of bar `i`, `g[i][0]` and `g[i][N+1]` | `j/(N+1)` |
 | Triangle node `t[i][j]` (§9.5.2) | the ends of bar `i`, `t[i][0]` and `t[i][i]` | `j/i` |
@@ -3354,12 +3391,20 @@ At `cuts = N`, INNERVERT makes `N` inner verts (§9.5.3.6). Each is cut once int
 middle of its own edge and follows the row for `c`, with that edge's ends. PATH and
 FAN make no vert in pass three.
 
-<!-- By reading, not yet run on BMesh: the paragraph on §3.2's override. -->
+A cut placed by §3.2's `edge_percents` map has `t = 0` here, whatever its entry and
+even when that is `1/2`. Its chord position is still the one the entry gives:
 
-A cut placed by §3.2's override has `t = 0`, whatever the override. Its chord
-position is still the override's, so `fractal` and `use_sphere` work from there.
-With `smooth` it lands on the edge's first endpoint, up to rounding. It takes that
-endpoint's normal, renormalised.
+- With `smooth` and no `use_sphere`, the vert lands on the edge's first endpoint, up to
+  rounding, at every falloff. Without `fractal`, the entry then decides only the layers.
+- With `use_sphere`, it is projected from the entry's chord position. Without
+  `fractal`, an entry of `1/2` gives the same result as no entry.
+- With `fractal`, it moves as an evenly spaced cut at the same chord position would.
+  With `smooth` as well and no `use_sphere`, the displacement sampled at the entry's
+  chord position is added to the first endpoint.
+- Its normal is the first endpoint's, renormalised. A bar that ends at the vert reads
+  that normal. An entry of `1/2` can therefore move an interior vert under `fractal`,
+  with or without `use_sphere`. Under `smooth` without `use_sphere` it also moves the
+  rim vert itself.
 
 ```rust
 struct ReferenceEnd { co: Vec3, no: Vec3 }
@@ -3439,6 +3484,12 @@ lands. §9.0 lists the verts it is applied to. Every topology rule of §3–§7 
 edges are cut, which faces re-split, fragment counts) is unchanged. The §3 chord
 position is the `smooth = 0` instance of the rule below; the whole offset scales
 linearly in `smooth`, so `smooth = 0` recovers the flat midpoint exactly.
+
+A cut placed by `edge_percents` is the exception. Its `t` here is 0 (§9.0), so
+`co_flat` is the first endpoint, and any non-zero `smooth` puts the vert there, up to
+rounding, on flat geometry and with zero stored normals too. At `smooth = 0`
+this step is skipped, and the vert keeps §3.2's position. "The chord" and "the §3
+midpoint" below mean a cut without an entry.
 
 #### 9.1.1 Inputs the placement reads
 
