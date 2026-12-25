@@ -39,11 +39,12 @@ implies and runs one merge per island.
 | `faces` | face set | (required) | The input faces. Each is processed independently in island-walk order. |
 | `use_verts` | bool | `false` | Post-pass: after the per-region merges have run, collapse every vertex that **was not an edge-pair before the operator started but is one now**. Inverse of "the surrounding edges were inserted as part of the same edit"; cross-link [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §3 row 3 and [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §5 for the same surgical primitive used in different driving contexts. |
 
-The operator emits one output buffer: `region.out`, the set of merged
-faces produced by the per-region `BM_faces_join` calls (one entry per
-*successful* merge; failed regions contribute nothing). The output
-buffer is used by BMesh's selection-flush framework and may be ignored
-by downstream consumers of the topology alone.
+The operator emits one output buffer, `region.out`: the faces that the
+successful merges end on. That is the union or, where the union has a
+double, the adopted face (§4.2). Each face is listed once, though several
+regions can end on it (§3). Failed regions contribute nothing. The buffer
+is used by BMesh's selection-flush framework and may be ignored by
+downstream consumers of the topology alone.
 
 Note what is **not** here, by contrast with dissolve-edges:
 
@@ -150,17 +151,37 @@ edges. The walker is the same primitive BMesh uses internally for
 selection-style island detection — its operation is:
 
 > Starting from a seed input face, visit every face reachable by stepping
-> across an edge **exactly two of whose radial-cycle faces are in the
-> input set** (regardless of how many other faces sit on that edge's
-> radial cycle).
+> across an edge that input faces use exactly twice (regardless of how
+> many other faces sit on that edge's radial cycle).
 
-The predicate is *input-set membership counted on the radial cycle*, not
-total radial-cycle length — see §3.3 for the full statement and the
-worked book-spine example. The predicate is the same one the per-region
-merge primitive (§4.3) defends against on the failure side: the
-walker's "count exactly 2" filter is precisely what keeps the merge
-primitive from ever being handed a region whose interior includes >2
-input-faces sharing a single edge.
+The predicate counts the loops of input faces on the radial cycle, not
+the cycle's total length — see §3.3 for the full statement and the
+worked book-spine example. The walk never crosses an edge with three or
+more input uses, but a region can still contain one, and its join is then
+declined (§4.3).
+
+Every region is found before the first join. The regions are then joined
+in the order they were found, which is the order of their first faces in
+the `faces` slot. Finding a region after an earlier one has been joined
+can give a different mesh, because the join takes input faces off their
+edges. Take three quad pages on a spine, with a flap on page 0's outer
+edge, and dissolve all four faces. The spine has three input faces, so
+only page 0 and the flap merge, and three faces are left. After that join
+the spine has two input faces, and a new walk would merge pages 1 and 2
+across it.
+
+The stored regions stay valid while the joins run. No face is in two
+regions, and a join removes only edges and vertices whose every face is in
+its own region (§4.1.3). It deletes no face of another region and changes
+no corner, winding or loop head there. It does change which other faces
+sit on a later region's edges: input faces that die leave them, and a new
+union arrives unless a double is adopted (§4.2). So apply §4.1.3's tests when a region is joined, not when it is
+found.
+
+The order shows when several regions have the same perimeter. If no face
+with that perimeter exists yet, the first successful join's union stays,
+with that region's face data and winding, and each later region adopts it
+as its double (§4.2). If one exists, every region adopts it.
 
 ### 3.1 Single-face regions
 
@@ -191,20 +212,25 @@ supplies its winding and loop head (§4.1.2).
 The walker's step rule, stated as the implementor would write it:
 
 > **Crossability is defined on the pair `(edge, input-set)`, not on
-> `edge` alone.** An edge `e` is crossable iff **exactly two** of the
-> faces on `e`'s radial cycle belong to the input set, regardless of
-> the radial cycle's total length.
+> `edge` alone.** An edge `e` is crossable iff exactly two of the loops
+> on `e`'s radial cycle belong to input faces, regardless of the radial
+> cycle's total length.
 
-Equivalently: count how many faces on `e`'s radial cycle are
-FACE_MARK-tagged (where FACE_MARK is the per-face tag set on every
-input face before the walk begins). The walker steps across `e` iff
-that count is exactly 2.
+To test this, mark every input face before the walk begins, and count the
+loops on `e`'s radial cycle whose face is marked.
+
+Loops and faces give the same count unless a face uses `e` twice, as when
+its boundary runs along `e` and straight back. That face counts twice. If
+one other input face is on `e`, the count is 3 and `e` is not crossed. If
+none is, the count is 2 but there is no face to step to. Counting faces
+instead would cross in the first case, and the join would then decline the
+whole region (§4.3), including faces that merge without that step.
 
 The "exactly 2" gate subsumes both the manifold case and the
 "two-of-three" non-manifold case under a single rule, and excludes the
 "all-three" non-manifold case:
 
-| Radial cycle length | Input faces on radial | Crossable? |
+| Radial cycle length | Input-face loops on radial | Crossable? |
 |---|---|---|
 | 2 (manifold) | 2 (both input) | yes |
 | 2 (manifold) | 1 (one input, one not) | no — the lone input face is on a boundary |
@@ -220,12 +246,8 @@ The "exactly 2" predicate is the right number because **the walker is
 looking for a pair of faces to merge across the edge**. The per-region
 merge primitive (§4.3) cannot merge three input faces across a single
 shared edge (its **over-shared** defensive reject fires immediately), so
-the walker pre-filters: any edge that has more than two input faces on its
-radial would, if crossed, end up handed to the merge primitive as
-part of a region whose interior contains an unmergeable spine. The
-walker's "count exactly 2" rule keeps such spines off-limits as
-region-internal edges in the first place, partitioning the input into
-sub-regions that the merge primitive can each handle.
+the walker does not cross such an edge. The join can still fail, for such
+an edge in the region or for the region's boundary (§4.3).
 
 #### 3.3.1 The book-spine example
 
@@ -284,26 +306,23 @@ drawing below is the view **down the hinge**, flattened onto the page:
 ```
 
 The case labels below read off this one picture: which of the three
-pages carry the FACE_MARK tag decides whether the hinge edge is
-crossable (count the *tagged* pages on the radial), and the surviving
-page (if any) is what keeps the hinge edge — and its endpoints `v0`,
-`v1` — alive after a merge.
+pages are input decides whether the hinge edge is crossable (count the
+input pages on the radial), and the surviving page (if any) is what keeps
+the hinge edge — and its endpoints `v0`, `v1` — alive after a merge.
 
-Case A — **all three triangles** in the input set (`f0`, `f1`, `f2` all
-FACE_MARK-tagged). Crossability of `e_spine`: 3 of its 3 radial faces
-are FACE_MARK-tagged → count is 3 → **not crossable**. From `f0`'s
-seed, the walker tries to step across `e_spine` and fails (and across
-`f0`'s other two edges, which are boundary edges with radial-1 cycles —
-those have at most 1 input face on them, also not 2). `f0` becomes a
-singleton region, skipped per §3.1. The walker then seeds `f1`,
+Case A — **all three triangles** in the input set. Crossability of
+`e_spine`: 3 of its 3 radial faces are input → count is 3 → **not
+crossable**. From `f0`'s seed, the walker tries to step across `e_spine`
+and fails (and across `f0`'s other two edges, which are boundary edges
+with radial-1 cycles — those have at most 1 input face on them, also not
+2). `f0` becomes a singleton region, skipped per §3.1. The walker then seeds `f1`,
 yields singleton, skips; seeds `f2`, yields singleton, skips. No merge.
 Mesh unchanged.
 
 Case B — **two of the three triangles** in the input set
-(`f0`, `f1` FACE_MARK-tagged; `f2` not). Crossability of `e_spine`: 2
-of its 3 radial faces are FACE_MARK-tagged → count is 2 → **crossable**.
-From `f0`'s seed, the walker steps across `e_spine` to `f1`. The
-region is `{f0, f1}`.
+(`f0` and `f1`; not `f2`). Crossability of `e_spine`: 2 of its 3 radial
+faces are input → count is 2 → **crossable**. From `f0`'s seed, the walker
+steps across `e_spine` to `f1`. The region is `{f0, f1}`.
 
 This is the case where the folklore reading of the merge primitive is
 most spectacularly wrong, so trace it against §4.1.3 rather than
@@ -345,10 +364,9 @@ for the operator — is entirely the work of §5's cleanup delete, and it
 is the reason §5 exists. Do not attribute the face removal to the join.
 
 Case C — **one of the three triangles** in the input set (`f0` only).
-Crossability of `e_spine`: 1 of its 3 radial faces is FACE_MARK-tagged
+Crossability of `e_spine`: 1 of its 3 radial faces is input
 → count is 1 → not crossable. `f0`'s other two edges are also not
-crossable (their radials are radial-1; even if `f0` is FACE_MARK,
-that's only 1 input face on the radial, not 2). `f0` is a singleton
+crossable (only `f0` is on them). `f0` is a singleton
 region, skipped. Mesh unchanged.
 
 #### 3.3.2 Reading the predicate against §4
@@ -356,24 +374,20 @@ region, skipped. Mesh unchanged.
 The predicate's "exactly 2" rule is **the walker's contract with the
 merge primitive**: every edge the walker crosses becomes an **interior
 edge** of the emitted region in the merge primitive's own classification
-(§4.1.1) — exactly two input faces on its radial — and the region
-contains no **over-shared** edge at all. The merge primitive's §4.3
-defensive reject (over-shared → fail) therefore never fires through the
-walker; it is a backstop for callers that bypass the walker (e.g. a
-direct call to the many-input merge with a hand-built face array). In
-the BMOP-wrapped flow that reject is dead code on the success path.
-What matters is what the primitive does with the region's **interior**
-edges, and that is the three-way collection rule of §4.1.3, which turns
-on the edge's *total* radial cycle length and on whether either endpoint
-is region-enclosed.
+(§4.1.1). The rule covers only
+the edges the walker crosses. A region can also contain an over-shared
+edge that was not crossed, and the join then declines it (§4.3).
+Otherwise, what matters is what the primitive does with the region's
+**interior** edges, and that is the three-way collection rule of §4.1.3,
+which turns on the edge's *total* radial cycle length and on whether
+either endpoint is region-enclosed.
 
-Note carefully what the walker's contract does **not** promise. It
-guarantees the merge primitive never sees an over-shared edge, so the
-primitive never *fails*. It does **not** guarantee that every face in
-the emitted region gets consumed by the join: a region whose faces are
-strung together through keep-alive chords is perfectly admissible to the
-walker, and the join will leave some of those faces alive (§4.1.4). The
-walker admits such regions; §5 is what cleans up after them.
+The walker's contract does not promise that the join succeeds. Nor does it
+promise that a successful join consumes every face in the emitted region:
+a region whose faces are strung together through keep-alive chords is
+perfectly admissible to the walker, and the join will leave some of those
+faces alive (§4.1.4). The walker admits such regions; §5 is what cleans up
+after them.
 
 This shared-edge-count rule replaces the older "non-manifold edges are
 not crossed" framing (used elsewhere in the dissolve family —
@@ -385,13 +399,12 @@ provide exactly two consumers for the merge*.
 
 ### 3.4 The walker's edge mask
 
-The walker is initialised with a face-mask (FACE_MARK, set on every
-input face) but **no edge mask** — every edge is a candidate to cross,
-subject only to the "must have exactly two faces both of which are
-FACE_MARK-tagged" rule above. This means the operator does not consult
-edge tags, edge attributes, or boundary status when partitioning; only
-face-membership in the input set and the radial cycle of the edge being
-crossed.
+The walker is initialised with a face-mask (the mark on every input face)
+but **no edge mask** — every edge is a candidate to cross,
+subject only to §3.3's count of input-face loops. This means the operator
+does not consult edge tags, edge attributes, or boundary status when
+partitioning; only face-membership in the input set and the radial cycle
+of the edge being crossed.
 
 ---
 
@@ -420,18 +433,16 @@ full region as input. This is a different primitive from the per-edge
 #### 4.1.1 The three edge classes
 
 Every edge of every input face is classified by its **region count** —
-the number of faces on that edge's radial cycle that are **in the input
-set**. This is *input-set membership counted on the radial cycle*, never
-total radial-cycle length; §3.3's walker counts the same thing. Three
+the number of loops on that edge's radial cycle whose faces are in the
+region. §3.3's walker counts the same way, over the whole input. Three
 classes exhaust the possibilities (an edge of an input face has at least
-one input face on its radial by construction, so a region count of zero
-cannot arise):
+one such loop by construction, so a region count of zero cannot arise):
 
 | Class | Region count | Role |
 |---|---|---|
-| **boundary edge** | exactly one input face on the radial | goes on the union face's perimeter |
-| **interior edge** | exactly two input faces on the radial | a candidate for deletion — routed by §4.1.3 |
-| **over-shared edge** | three or more input faces on the radial | the primitive **declines the merge** (§4.3) |
+| **boundary edge** | 1 | goes on the union face's perimeter |
+| **interior edge** | 2 | a candidate for deletion — routed by §4.1.3 |
+| **over-shared edge** | 3 or more | the primitive **declines the merge** (§4.3) |
 
 Note that an edge's class says nothing about its *total* radial cycle
 length. A boundary edge may be non-manifold (one input face plus several
@@ -439,8 +450,9 @@ out-of-region faces); an interior edge may be non-manifold too, and
 whether it is decides its fate in §4.1.3.
 
 Throughout this document, "region count" always means the count above.
-The **total face count** of an edge — how many faces are on its radial
-cycle *at all*, in the region or not — is always named as such.
+The **total face count** of an edge is the number of loops on its radial
+cycle, in the region or not. Both counts take a face twice if it uses the
+edge twice. Elsewhere "two input faces on an edge" means two such uses.
 
 #### 4.1.2 The four steps
 
@@ -523,9 +535,8 @@ make the rule coherent:
   region-enclosed vertex `v`. By the predicate, `e` has at least two
   faces and *every* face on its radial is in the input set — so `e`'s
   region count equals its total face count. That count cannot be ≥ 3
-  (that would make `e` an over-shared edge, which the region cannot
-  contain — the walker never crosses one and the primitive declines
-  outright on one, §4.1.1). So it is exactly 2: `e` is an interior edge
+  (that would make `e` an over-shared edge, which a region that joins
+  cannot contain — the primitive declines outright on one, §4.1.1). So it is exactly 2: `e` is an interior edge
   whose total face count is 2 — the genuinely manifold kind. **A disk
   edge of a buried vertex is therefore never a boundary edge and never a
   keep-alive edge.** This is what licenses the "kill the vertex *instead
@@ -1114,7 +1125,7 @@ The four combinations, all reachable. **Read the table under its
 precondition:**
 
 > **The double column is conditional on a double existing at all.** A
-> "double" is a pre-existing face whose corner cycle coincides with the
+> "double" is a pre-existing face whose edge cycle coincides with the
 > union's boundary (§4.2), and on the overwhelming majority of inputs
 > there is **no such face**. When there is none, the *report* and *reuse*
 > forms do **exactly the same thing** — both return the fresh union, and
@@ -1169,7 +1180,7 @@ Four things to hold on to:
    face, the primitive would return a dangling handle. It cannot, in
    either mode, and both proofs come off the same premise:
 
-   > The union's corner cycle **is** the region's boundary-edge set, so a
+   > The union's edge cycle **is** the region's boundary-edge set, so a
    > face coincident with it has *every* edge on the region's boundary —
    > i.e. **no interior edge at all** (§4.1.1).
 
@@ -1189,15 +1200,9 @@ Four things to hold on to:
      boundary edge. The double therefore has no collected vertex on it
      either. Neither cascade can reach it.
 
-   Both readings of "the double's edges are the region's boundary edges"
-   assume the corner cycles coincide **as edge sets**, which is what the
-   §4.2 check tests: it matches the pre-existing face's *corner cycle*
-   against the union's, and two faces on the same corner cycle traverse
-   the same vertex pairs — so they carry the same edges, provided the mesh
-   holds no parallel edge (a second, distinct edge on the same vertex
-   pair) that one of them could be seated on instead. In a mesh that does
-   carry one, the coincidence test can match a face whose edge set differs
-   from the union's, and the derivation above does not cover it.
+   Both proofs rest on §4.2's check comparing edges. Where the mesh has two
+   edges between the same two vertices, a face that uses the other one is
+   not a double.
 
    Note the `delete = false` half additionally leans on the region being
    **connected through its interior edges** — which is exactly the
@@ -1218,13 +1223,14 @@ Four things to hold on to:
 
 ### 4.2 The "double face" check
 
-After `BM_faces_join` constructs the merged face, it scans the mesh for
-a pre-existing face whose corner cycle is identical to the merged face's
-boundary. If one exists, the merged face is a **double** — a face that
-duplicates an already-present face's topology. This handles the corner
-case where the input region wraps around an existing face — e.g. a "fin"
-geometry where the union of the input faces' boundaries happens to
-coincide with a third unrelated face's perimeter.
+After `BM_faces_join` constructs the merged face, it looks for a
+pre-existing face with the same edges in the same cyclic order, in either
+direction. Matching vertices are not enough. If one exists, the merged
+face is a **double** — a face that duplicates an already-present face's
+topology. This handles the corner case where the input region wraps
+around an existing face — e.g. a "fin" geometry where the union of the
+input faces' boundaries happens to coincide with a third unrelated face's
+perimeter.
 
 **Who resolves the double depends on how the primitive is called.** The
 many-input join takes an optional out-parameter for reporting a double,
@@ -1261,26 +1267,19 @@ they do.
 `BM_faces_join` returns the merged face on success and a null sentinel
 on failure. Failure modes the operator must handle:
 
-- **An over-shared edge (§4.1.1).** When any edge of any input face
-  has a **region count** of three or more — i.e. three or more input
-  faces all share that edge — the primitive declines immediately. The
-  test is on the **region count**, not on the edge's total face count:
-  an edge with a radial cycle of length 5 whose region count is 2 (only
-  two of those five faces are in the input set) is an ordinary
-  **interior** edge, and the join **succeeds** on it (§4.1.3's
-  keep-alive case — which, note, is a success that deletes nothing and
-  consumes neither face). The reject fires only when the input set
-  itself contributes more than two faces to one edge's radial.
+- **An over-shared edge (§4.1.1).** When any edge of any input face has a
+  region count of three or more, the primitive declines immediately. The
+  total face count does not matter: an edge with a radial cycle of length
+  5 and a region count of 2 is an ordinary interior edge (§4.1.3's
+  keep-alive case).
 
-  In the BMOP-wrapped form, this case is **never reached on the
-  success path** — the region walker (§3.3) pre-filters: an edge with
-  three or more input faces on its radial is not crossed (the predicate
-  requires exactly 2, not more), so input faces sharing such an edge get
-  partitioned into separate regions and the merge primitive sees each
-  sub-region with no over-shared edge anywhere. The primitive's own
-  over-shared reject is a defensive backstop for callers that bypass the
-  walker (e.g. direct many-input merge from external code with a
-  hand-built face array spanning a non-manifold spine).
+  The operator reaches this case too. The region walker (§3.3) does not
+  cross an edge with three or more input uses, but it can reach the faces
+  on that edge by other edges. Take three quad pages on a spine, bridge
+  pages 0 and 1 with a quad and pages 1 and 2 with a triangle, and
+  dissolve all five faces. The walk goes round by the bridges and puts all
+  five in one region. The spine has three uses in it, so the join is
+  declined, the mesh is unchanged, and `region.out` is empty.
 - **Boundary that fails to chain into a simple cycle.** The merged
   face's perimeter is computed from the input's boundary edges (every
   edge with exactly one input face). When those boundary edges cannot
@@ -1410,21 +1409,40 @@ nothing left to delete. The pass exists for exactly one purpose:
 > non-manifold edges and which therefore sat on no collected edge and no
 > collected vertex.
 
-The mechanism. A per-face flag (FACE_ORIG) is set on every input face
-during region walking. It is then cleared on:
+The mechanism. When a region of two or more faces is found, each of its
+faces gets a cleanup flag. All flags are therefore set before the first
+join (§3). A region of one is never flagged, so the cleanup cannot delete
+it. The flag is then cleared on:
 
-- the union face of each *successful* merge (so the merge result is
-  never deleted), and
+- the result of each *successful* merge, which is the union or the
+  adopted double (§4.2). This is only a safeguard, since a result never
+  has the flag, as shown below;
 - **every** input face of each *failed* merge (so a failed region's
   faces survive intact, per §4.3).
 
 Every input face that is still flagged and still alive when the regions
 are done is, by construction, a §4.1.4 survivor. A single `delete`
-sub-operator scoped to the FACE_ORIG-flagged faces removes them, and the
+sub-operator scoped to the flagged faces removes them, and the
 context it is invoked with is the **faces** context
 ([`DELETE.md`](DELETE.md) §4) — *not* a faces-only kill.
 
-That choice is load-bearing and §5.2 derives why. The short version:
+A union has no flag because it is made after the flags are set. An adopted
+double has none either, so adopting it takes nothing from a later region.
+It is one of three things:
+
+- a face outside the input, which is never flagged;
+- an earlier region's union;
+- an input face that is a region of one. It is not in the region that
+  adopts it, because every face of a region has an interior edge and a
+  double has none (§4.1.7, point 3). So each of its edges is used once by
+  that region and once by the double. With only those two input uses the
+  walk would have crossed the edge and put the double in the region. Every
+  edge therefore has a third input use, and none is crossed. For example,
+  let two triangles tile a square, a quad cover it, and a further triangle
+  stand on each side, all of them input. The two triangles merge and adopt
+  the quad, and five faces are left.
+
+§5.2 derives why the delete needs the faces context. The short version:
 the faces context kills the flagged faces **and sweeps every edge and
 vert those faces solely owned** — i.e. every edge left with no surviving
 face on it, and every vert left with no surviving edge. A faces-only
@@ -1454,8 +1472,7 @@ mesh to the face count the naive arithmetic predicted. This is why the
 operator's observable face delta obeys `−(n − 1)` per region even though
 the primitive underneath it does not.
 
-The cleanup does *not* run a garbage-collect sweep of the `VERT_ISGC` /
-`EDGE_ISGC` style that dissolve-verts and dissolve-edges use, because
+The cleanup does *not* run a garbage-collect sweep of the kind that dissolve-verts and dissolve-edges use, because
 `BM_faces_join` has already handled the interior edges and the
 region-enclosed verts itself (§4.1.3). The dissolve-faces operator does
 not flag its own GC bits.
@@ -1492,19 +1509,16 @@ keep-alive rule spares a chord because faces *outside the region* still
 use it. But "out of region" is a statement relative to **the one region
 the join was called for** — the join sees only the faces it was handed
 (§3.3.2), so an out-of-region face is simply a face not in *that* batch.
-It is emphatically **not** a promise that the face is outside the
-*operator's input*. A single `dissolve_faces` call partitions its input
-into several regions (§3), and the walker's "exactly two input faces on
-the radial" gate (§3.3) will happily refuse to cross a chord that *four*
-input faces sit on — **splitting those four faces across two regions,
-each of which then classifies the chord as keep-alive on the strength of
-the other region's faces.**
+It is not a promise that the face is outside the *operator's input*.
 
-Run both regions and the mutual guarantee evaporates: each region's join
-spares the chord because of the other's faces, and each region's join
-(or §5's mop-up) then kills those faces. Nobody is left on the chord.
-The keep-alive rule is *locally* sound in every region and *globally*
-leaves an orphan.
+Take a chord that four input faces use and no others. The walker does not
+cross it (§3.3), which can split those faces across two regions, two in
+each. The first join spares the chord because the second region's faces
+are on it. What the second join does depends on what the first left there.
+If the first region has no survivor on the chord, the second join finds
+only its own two faces and collects the edge, or an endpoint that is now
+region-enclosed (§4.1.3). If a survivor remains, the second join spares
+the chord too, and the mop-up then removes the last faces on it.
 
 **The counterexample, worked.** Two fans meeting on a radial-4 chord
 (11 V, 16 E, 6 F — the `two_fans_sharing_radial4_chord` fixture):
@@ -1586,13 +1600,8 @@ Two corollaries worth keeping:
   faces — B's own — at which point B classifies it as a *manifold*
   interior edge and collects it into `kill_edges` (§4.1.3, first branch).
   It then dies through the join rather than the sweep, and B's cascade
-  runs through it. On this fixture the final **face** count happens to
-  agree either way; the intermediate classification does not, and neither
-  does the union perimeter in the general case (a region whose only
-  interior edge is such a chord would go from "keep-alive, survivor" to
-  "manifold, consumed"). Deferring the mop-up until every region is done
-  is not a tidiness preference — it is what keeps the keep-alive
-  classification stable across regions.
+  runs through it. Run the mop-up after every region is joined, so that a
+  survivor still counts when a later region tests the edge.
 - **A survivor's deletion can orphan a vertex too**, by the same route:
   if *every* edge of some vertex is swept along with the survivor, the
   vertex goes with them. Nothing in this fixture triggers it (`c` and `a`
@@ -1762,7 +1771,7 @@ point of this section.
 Notation: `n` = region size; `i_total` = **all** interior edges of the
 region (§4.1.1: exactly two input faces on the radial); `i_kept` =
 interior edges that are **kept alive** (an out-of-region face is also on
-them — §4.1.3, collected into *nothing*); `m` = region-enclosed verts
+them when the region is joined — §4.1.3, collected into *nothing*); `m` = region-enclosed verts
 (collected into `kill_verts`); `s` = **survivors** — input faces
 incident to no collected edge and no collected vertex (§4.1.4).
 
@@ -1795,15 +1804,14 @@ always sum across regions.** Every row below is stated for one region in
 isolation, which is exact whenever the regions of a call touch no common
 element. They can touch one: a keep-alive edge is spared by the join on
 the strength of faces *outside that region*, and those faces may belong
-to **another region of the same call** (§5.2). When the last face ever
-to sit on such an edge is killed — by another region's join, or by §5's
-mop-up of a survivor — the mop-up's **faces**-context delete
-([`DELETE.md`](DELETE.md) §4.2) sweeps the now-faceless edge, and its
-endpoints too if they lose every edge. So the whole-call edge delta is
+to **another region of the same call** (§5.2). When the mop-up kills the
+last face on such an edge, a survivor, its **faces**-context delete
+([`DELETE.md`](DELETE.md) §4.2) sweeps the edge, and its endpoints too if
+they lose every edge. So the whole-call edge delta is
 
 ```
   sum over regions of −(i_total − i_kept)      (the per-region rows)
-  − (keep-alive edges left with zero faces once every region is done)
+  − (keep-alive edges that the mop-up leaves with no faces)
 ```
 
 and the second term is zero on every fixture where no two regions share
@@ -1818,8 +1826,8 @@ kills, plus the shared chord swept at the end).
 | Multi-face manifold region (`i_kept == 0`, so `s == 0`) | `BM_faces_join` once. Every input face has a manifold interior edge or a region-enclosed vert, so the cascade takes all of them. | `−(n−1) F, −(i_total − i_kept) E, −m V` — here that is simply `−i_total E`. | Same. §5's delete finds nothing to do and is skipped. |
 | Multi-face region with keep-alive interior edges, but every input face still has *some* manifold interior edge or region-enclosed vert (`i_kept > 0`, `s == 0`) | `BM_faces_join` once; the `i_kept` edges are left untouched. | `−(n−1) F, −(i_total − i_kept) E, −m V`. The `i_kept` edges survive, keeping their out-of-region radial loops. | Same. §5 skipped. |
 | **Multi-face region with `s > 0` survivors** — some input face's *only* interior edges are keep-alive, and it has no region-enclosed vert | `BM_faces_join` once. The union is constructed over the whole region's boundary, but the cascade never reaches the `s` survivor faces. | `−(n−1) + s` **F**, `−(i_total − i_kept) E, −m V`. The union **overlaps** the `s` survivors. When `s == n` (every interior edge is keep-alive and no vert is enclosed) this is `+1 F, 0 E, 0 V` and the join deletes *nothing*. | `−(n−1) F, −(i_total − i_kept) E, −m V` — §5's delete removes the `s` survivors, restoring the naive arithmetic. **This row is the only place the two columns differ, and it is where a pairwise-splice implementation diverges from the reference.** The edge term assumes the survivor's keep-alive edges still carry an out-of-region face once *every* region is done; when they do not, the **faces**-context delete sweeps them as well (§5.2) and the whole-call edge delta drops further. |
-| Multi-face region, join fails (an over-shared edge reaches the defensive backstop, the boundary cannot chain into a simple cycle, or the union would need a hole) | `BM_faces_join` returns null having modified nothing (§4.3). | No change. | No change — the input faces survive; §5's flag is cleared for them. |
-| Multi-face region, double face produced | Join succeeds; the union duplicates an existing face's corner cycle (§4.2). | With the report-the-double calling form (the one the operator and the shim use): **both** the union and the pre-existing face are alive. | `−n F, −(i_total − i_kept) E, −m V`. The operator kills the fresh union and adopts the pre-existing face as the `region.out` result. |
+| Multi-face region, join fails (it has an over-shared edge, its boundary cannot chain into a simple cycle, or the union would need a hole) | `BM_faces_join` returns null having modified nothing (§4.3). | No change. | No change — the input faces survive; §5's flag is cleared for them. |
+| Multi-face region, double face produced | Join succeeds; the union has the edge cycle of an existing face (§4.2). | With the report-the-double calling form (the one the operator and the shim use): **both** the union and the pre-existing face are alive. | `−n F, −(i_total − i_kept) E, −m V`. The operator kills the fresh union and adopts the pre-existing face as the `region.out` result. |
 
 With `use_verts = true`, every row above is additionally subject to the
 post-pass collapses (§6): every vert that was not-edge-pair pre-merge
@@ -1829,7 +1837,8 @@ shape and may be zero (e.g. a single shared-edge merge has no such verts
 under normal grid topology) or many (e.g. dissolving a row of quads
 across a strip will leave one such vert at each end of the row).
 
-For multi-region input, every row is applied per region independently.
+For multi-region input, apply the rows in the order the regions are
+joined (§3).
 
 ---
 
@@ -1865,9 +1874,8 @@ Cases worth calling out:
   consumes all three at once and produces a single merged face with
   `n_a + n_b + n_c − 4` corners.
 
-- **Disjoint input regions.** Each is walked and merged independently
-  in input-iteration order. The `region.out` buffer accumulates one
-  entry per successful merge; failed regions contribute nothing.
+- **Disjoint input regions.** All are found first, then merged in the
+  order of their first faces in the input (§3).
 
 - **L-shaped region** (three quads arranged in an L). All three quads
   share edges pairwise (the corner quad shares one edge with each of
@@ -1889,17 +1897,17 @@ Cases worth calling out:
   (total radial ≥ 3). Whether the walker crosses such an edge depends on
   the **input-set count**, not the radial length (§3.3) — so this bullet
   splits:
-  - If no edge of the face has exactly 2 input faces on its radial, the
+  - If no edge of the face has exactly 2 input uses (§3.3), the
     walker cannot step anywhere from it, the face is a singleton region,
     and it is skipped per §3.1. Nothing is merged.
-  - If some edge *does* have exactly 2 input faces on its radial, the
+  - If some edge *does* have exactly 2 input uses, by two faces, the
     walker **does** cross it and the face joins a region — and if that
     is the face's only interior edge, it becomes precisely the §4.1.4
     survivor. Do not assume "all-non-manifold face ⇒ singleton".
 
 - **Three or more faces all sharing one edge, all in the input set**
   (a non-manifold "book spine"; e.g. three triangles all incident at
-  edge `{v0, v1}`, all three FACE_MARK-tagged). The walker (§3.3) does
+  edge `{v0, v1}`). The walker (§3.3) does
   not cross the spine edge because its input-set count on the radial
   is 3, not 2. Each triangle becomes its own singleton region, skipped
   per §3.1. The mesh is unchanged. Even if a caller bypasses the
@@ -1909,7 +1917,7 @@ Cases worth calling out:
 
 - **Two of three (or more) faces sharing a non-manifold edge in the
   input set** — e.g. the three-triangle book-spine fixture above with
-  only two of the three triangles FACE_MARK-tagged. The walker (§3.3)
+  only two of the three triangles input. The walker (§3.3)
   *does* cross the spine because its input-set count on the radial is
   exactly 2, so the region is `{f0, f1}`. But the merge primitive does
   **not** consume them: the spine is the region's only interior edge and
@@ -1941,19 +1949,14 @@ Cases worth calling out:
   precisely why this divergence hides from `dissolve_faces`-level tests
   and must be pinned at the primitive's own surface (§5.1).
 
-- **Two regions of the same call sharing one keep-alive chord.** The
-  chord carries four input faces, so the walker's "exactly 2" gate
-  (§3.3) refuses to cross it and the four faces land in two separate
-  regions. Each region's join then spares the chord as keep-alive
-  (§4.1.3) *on the strength of the other region's faces* — and each
-  region's join proceeds to kill those faces. Once §5's mop-up removes
-  the last survivor, the chord carries **zero** faces, and the mop-up's
-  **faces**-context delete ([`DELETE.md`](DELETE.md) §4.2) **sweeps the
-  chord** rather than leaving it as a wire edge. This is the only shape
-  in which the operator deletes an edge that no region's join collected,
-  and it is the reason the mop-up is a single pass *after* every region
-  rather than a per-region one. §5.2 works it in full: `11 V, 16 E, 6 F
-  → 11 V, 13 E, 3 F`.
+- **Two regions of the same call sharing one chord.** Four input faces use
+  the chord, so the walker does not cross it (§3.3), and two of them are in
+  each region. If the first region's join leaves a survivor on the chord,
+  the second join spares the chord too, and the mop-up's **faces**-context
+  delete ([`DELETE.md`](DELETE.md) §4.2) **sweeps** it with the last
+  survivor. If not, the second join removes the chord itself. The
+  mop-up deletes only edges that every join spared. §5.2 works the first
+  case in full: `11 V, 16 E, 6 F → 11 V, 13 E, 3 F`.
 
 - **`use_verts = true` on a fixture where no vert changes status.**
   The pass runs but collapses nothing. The result is identical to
@@ -2023,9 +2026,10 @@ fn dissolve_faces(mesh: &mut Mesh, params: DissolveFacesParams) {
 
     // §3 — set the input face tag, then walk to partition into regions.
     for &f in &input {
-        mark_face_input(mesh, f); // FACE_MARK | FACE_TAG-equivalent
+        mark_face_input(mesh, f); // input, and not yet visited
     }
 
+    // Every region is found, and its faces flagged, before the first join.
     let mut regions: Vec<Vec<FaceRef>> = Vec::new();
     for &seed in &input {
         if !is_face_tagged_unvisited(mesh, seed) {
@@ -2037,13 +2041,13 @@ fn dissolve_faces(mesh: &mut Mesh, params: DissolveFacesParams) {
             continue;
         }
         for &f in &region {
-            untag_face_unvisited(mesh, f); // FACE_TAG off so we don't re-seed it
-            mark_face_orig(mesh, f);       // FACE_ORIG: candidate for cleanup-delete
+            untag_face_unvisited(mesh, f); // so we don't re-seed it
+            mark_face_for_cleanup(mesh, f); // §5
         }
         regions.push(region);
     }
 
-    // §4 — per-region many-input merge.
+    // §4 — per-region many-input merge, in the order the regions were found.
     //
     // §5's survivor DETECTOR rides along: track the face count the naive
     // "n in, 1 out" arithmetic predicts. Any EXCESS over it once every
@@ -2066,19 +2070,19 @@ fn dissolve_faces(mesh: &mut Mesh, params: DissolveFacesParams) {
                     }
                     None => union,
                 };
-                unmark_face_orig(mesh, surviving); // protect the result from cleanup-delete
-                emit_to_region_out(mesh, surviving);
+                unmark_face_for_cleanup(mesh, surviving); // a safeguard (§5)
+                emit_to_region_out(mesh, surviving); // once, if an earlier region gave it too
             }
             Err(_) => {
                 // §4.3 — leave the region's input faces intact.
                 for &f in region {
-                    unmark_face_orig(mesh, f); // protect from cleanup-delete
+                    unmark_face_for_cleanup(mesh, f); // protect from cleanup-delete
                 }
             }
         }
     }
 
-    // §5 — cleanup: delete the still-FACE_ORIG-flagged faces. On most
+    // §5 — cleanup: delete the faces still flagged for cleanup. On most
     // inputs this set is EMPTY — the join's cascade already took every
     // input face, the count lands on the prediction, and the delete is
     // never invoked. What survives flagged here is exactly the §4.1.4
@@ -2098,7 +2102,7 @@ fn dissolve_faces(mesh: &mut Mesh, params: DissolveFacesParams) {
     // above would change how later regions classify a shared keep-alive
     // edge (§5.2, first corollary).
     if face_count(mesh) > expected_faces {
-        delete_faces_flagged_face_orig_faces_context(mesh);
+        delete_faces_flagged_for_cleanup(mesh, DeleteContext::Faces);
     }
 
     // §6.1 sub-phase 1 — post-merge edge-pair collapse.
@@ -2119,10 +2123,11 @@ The two helpers — `walk_island_manifold` and `faces_join` — are the
 primitives this operator stands on. Their conceptual shapes:
 
 ```rust
-// §3 — island walker: visit-set seeded at `seed`; step across edges
-// whose radial cycle has exactly two faces, both of which are FACE_MARK
-// tagged. Yields the visit set in breadth-first order. Returns a region of
-// size 1 (just the seed) when no qualifying step exists from the seed.
+// §3 — island walker: visit-set seeded at `seed`; step across edges with
+// exactly two loops of input faces on the radial cycle, however many other
+// loops are there (§3.3). Yields the visit set in breadth-first
+// order. Returns a region of size 1 (just the seed) when no qualifying step
+// exists from the seed.
 fn walk_island_manifold(mesh: &Mesh, seed: FaceRef) -> Vec<FaceRef> { ... }
 
 // §4 — many-input face merge. Returns Ok with the FRESHLY CONSTRUCTED
@@ -2148,13 +2153,13 @@ enum RegionEdgeClass { Boundary, Interior, OverShared } // §4.1.1
 fn classify_region_edge(mesh: &Mesh, e: EdgeRef, in_region: &FaceSet)
     -> RegionEdgeClass
 {
-    // The REGION COUNT: input-set faces on e's radial, never the radial's
-    // total length (§3.3, §4.1.1). An edge of an input face always has at
+    // The REGION COUNT: loops of region faces on e's radial, never the
+    // radial's total length (§4.1.1). An edge of an input face always has at
     // least one, so `Boundary` is the floor.
-    let region_faces = count_region_faces_on_radial(mesh, e, in_region);
-    if region_faces >= 3 {
+    let region_loops = count_region_loops_on_radial(mesh, e, in_region);
+    if region_loops >= 3 {
         RegionEdgeClass::OverShared
-    } else if region_faces == 2 {
+    } else if region_loops == 2 {
         RegionEdgeClass::Interior
     } else {
         RegionEdgeClass::Boundary
@@ -2219,13 +2224,13 @@ fn faces_join(mesh: &mut Mesh, region: &[FaceRef],
         .ok_or(JoinError::BoundaryWillNotChain)?;
 
     // §4.2 / §4.1.7 — the double check. Note this is NOT a third mode: the
-    // question is only "is there a pre-existing face on this very corner
+    // question is only "is there a pre-existing face on this very edge
     // cycle", and WHO RESOLVES IT is decided by the calling form. Answer
     // three things at once, because they move together: what the caller
     // gets back, what it is told, and whether the union we just minted has
     // a future. With NO double the two calling forms coincide entirely —
     // both keep the union — which is why this is a match on the PAIR.
-    let double = find_face_with_same_corner_cycle(mesh, union);
+    let double = find_face_with_same_edge_cycle(mesh, union);
 
     let (result, reported_double, union_survives) = match (double, report_double) {
         // Report form: the caller resolves the overlap, so both faces stay.
@@ -2389,8 +2394,8 @@ into `R` regions with total source corner count `C_total`:
   by the walker once; each edge of each input face is inspected at
   least once.
 - Per-region merges (§4): O(`C_total`) cumulative.
-- Cleanup-delete (§5): O(`F`) — `delete` iterates the FACE_ORIG-flagged
-  set, which is bounded by the input size.
+- Cleanup-delete (§5): O(`F`) — `delete` iterates the flagged set,
+  which is bounded by the input size.
 - The `use_verts = true` post-collapse (§6.1 sub-phase 1): O(`V_mesh`)
   for the iteration, plus O(per-collapse surgery) per actual collapse.
 
@@ -2426,11 +2431,8 @@ meshes are **isomorphic per
   input face set in matching order, and ensure both walkers' seed
   selection (typically "first unvisited input face") follows the same
   iteration order.
-- **`region.out` enumeration order.** The output buffer tracks per-merge
-  successful results in walker-completion order. Implementations that
-  re-order the input internally will emit `region.out` in a different
-  order; the canonical comparison treats this buffer as set-equality,
-  not list-equality.
+- **`region.out` order.** The buffer is filled once, at the end of the
+  operator, in the mesh's face order. Compare it as a set.
 - **Iteration order of the `use_verts` post-pass.** Sub-phase 1 walks
   the mesh's vert table in mesh-iteration order and collapses in-loop;
   each collapse modifies the surrounding topology. For most inputs this
