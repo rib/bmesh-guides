@@ -1869,7 +1869,9 @@ the freshly created edge spanning `v_new`–`tail`. The endpoint handles `tail`
 and `v_far` are unchanged. Every face that used `edge` keeps the same face
 handle and gains exactly one corner at `v_new`; any loop a caller held on `edge`
 remains a valid loop (now carrying `edge` or `e_new` according to the side
-rule). Radial count is preserved on both `edge` and `e_new`.
+rule). Each of those faces keeps its first loop: `v_new`'s loop goes in after an
+existing one and is never first. Radial count is preserved on both `edge` and
+`e_new`.
 
 **Cycle entries the split leaves behind (the fan-order contract).** §6.5 pins the
 loops-of-vert fan order — disk-major from the vertex's *disk anchor*, radial-minor
