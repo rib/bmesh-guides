@@ -3123,6 +3123,17 @@ When the join drops the union and returns a coincident face instead
 the union's slot before any input's. An input that survives a deleting join
 keeps its slot. A failed join allocates and frees no face.
 
+**The union's header flags.** The union takes every header flag of `region[0]`
+except its two selection bits, the face's own and the separate UV one. Smooth,
+hidden and the tags are copied, and the union is created with both selection
+bits clear even when every input face was selected
+([`BMESH.md`](BMESH.md) §13). The other input faces' flags are not read. The
+n-input and pairwise forms do the same. In the double case below, the face
+returned keeps its own flags, selection included. Every operator in the table
+below carries the framework's selection flush, which can change the union's
+selection after an outermost run in vertex or edge select mode (*Callers* under
+"Edge rotate" below).
+
 **The union's stored normal.** The union copies `region[0]`'s stored normal
 along with the rest of its per-face data. The join does not compute a normal
 from the union's corners, in either delete mode, so the union's stored normal
