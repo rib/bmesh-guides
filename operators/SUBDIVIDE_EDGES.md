@@ -246,8 +246,8 @@ fires, §5.2.1):
 This is the row that discriminates the fallback from a template. Under a
 *template* strategy (INNERVERT / PATH / FAN, §5.2.2–§5.2.4) the same
 fixture and the same two cut edges yield `geom_inner.out` with **zero**
-edges; under `STRAIGHT_CUT` — the default, which installs no template —
-the connect is inner. An implementation that treats `STRAIGHT_CUT` as
+edges, at every cut count (§9.5.3.6). Under `STRAIGHT_CUT`, the default, which
+installs no template, the connect is inner. An implementation that treats `STRAIGHT_CUT` as
 "just another corner template" gets the topology right and this slot
 wrong.
 
@@ -405,12 +405,10 @@ runs on the post-cut ring.
 > output slot (§1) — and pass **three** mints inner verts of its own (§5.2.2's and
 > §5.4's `c`) that carry that bit too. So "has the inner mark" is **not** the same
 > predicate as "is a pass-two cut vert". Maintain the latter separately (the set of
-> verts §3 minted, or a tag applied only in pass two). Two consumers need the
-> narrow predicate and get the wrong answer from the broad one: §7.0.3's
-> **cut-vert census** (whose whole job is to notice a pass-three `c` that has
-> re-inflated a carved face's ring) and, on a carved face, §7.1's run-finding. The
-> narrow predicate agrees with the reference everywhere the reference is
-> well-defined, and is strictly safer where it is not.
+> verts §3 minted, or a tag applied only in pass two). §7.1's run-finding uses the
+> narrow predicate. On a face no earlier connect has altered the two agree. On an
+> altered one they can differ, and the narrow predicate there is this guide's
+> choice.
 
 ### 3.2 Where the midpoint lands (the cut position)
 
@@ -582,7 +580,7 @@ Read the table below as the template key, and §4.3 as the rest of the rule:
 | Triangle | 3 | inner triangle (4-way split) | §6.3 |
 | Quad | 1 | connect midpoint → **both** far corners (3 fragments) | §5.1 |
 | Quad | 2 (opposite edges) | *no template* → generic two-edge strip | §5.2 / §7.1 |
-| Quad | 2 (adjacent edges) | INNERVERT / PATH / FAN template; under `STRAIGHT_CUT`, *no template* → generic two-edge strip | §5.2 / §5.2.1 |
+| Quad | 2 (adjacent edges) | INNERVERT / PATH / FAN template; under `STRAIGHT_CUT`, *no template* → generic two-edge strip | §5.2 / §5.2.1 / §9.5.3.6 |
 | Quad | 3 | template: middle-run fan + strip pass (the three midpoints connect pairwise at `cuts = 1`) | §5.3 / §9.5.3.4 |
 | Quad | 4 | one inner vert, "plus" 4-way split | §5.4 |
 | n-gon | 2 | *no template* → generic two-edge strip | §7.1 |
@@ -764,7 +762,7 @@ one/two/three", read the box.
 > | **face** handle | the face itself (it may *shrink* before its turn — §7.0.3(b)) | pass three |
 > | **pre-cut corner count** | the ring length the face had *now*, before any cut (4 or 3 for a template face — the template's own size; any `n ≥ 3` for a fallback face) | the abandonment gate (§7.0.3, §7.1) |
 > | **cut count** | how many of the face's ring edges are input edges — the ***true*** count (the popcount of the pre-cut cut-edge mask; the flat-corner guard of §4.3.1 does **not** alter it, see below) | the fallback (§7.1), to zip its two runs |
-> | **anchor corner** (§4.2) | the corner the matched rotation starts at — ***template faces only***; a fallback face matched no rotation and has **no** anchor (§7.1 finds its runs from the cut-vert tags instead) | pass three's ring re-derivation, **and** the abandonment gate's anchor-membership clause (§7.0.3) — which is *load-bearing*, not a redundant cross-check |
+> | **anchor corner** (§4.2) | the corner the matched rotation starts at — ***template faces only***; a fallback face matched no rotation and has **no** anchor (§7.1 finds its runs from the cut-vert tags instead) | pass three's ring re-derivation (§7.0.3) |
 >
 > The pattern's **pair list is not stored** (§7.0.3 — this is the whole point).
 > The `geom.out` **re-split mark** is stamped here, on every recorded face,
@@ -1030,7 +1028,10 @@ over an isolated quad (4 V / 4 E / 1 F) are:
 | `INNERVERT` | yes (`c`) | 4-gon + quad + quad | +3 | +5 | +2 | 7 / 9 / 3 |
 
 `STRAIGHT_CUT` is detailed in §5.2.1, the three non-default strategies in
-§5.2.2 (`INNERVERT`), §5.2.3 (`PATH`), and §5.2.4 (`FAN`).
+§5.2.2 (`INNERVERT`), §5.2.3 (`PATH`), and §5.2.4 (`FAN`). Those sections
+describe one cut. §9.5.3.6 gives the three non-default strategies at any number
+of cuts, with their creation order and the piece that keeps the source face's
+handle.
 
 #### 5.2.1 Adjacent edges, `STRAIGHT_CUT` (the default, implementable)
 
@@ -1172,10 +1173,9 @@ corner cut has already carved the hexagon in two):
 Step 2 is an edge split executed **in pass three**, so — exactly as in §5.4 —
 this template can *raise* the corner count of any face sitting on the `m01–m12`
 edge, including a **pending recorded neighbour** that step 1's connect had just
-carved (§7.0.1's carrier search is not restricted to this quad). That is the
-counter-example to "corner counts only fall in pass three", and the reason
-§7.0.3's abandonment gate needs its anchor and census clauses, not just its
-length clause.
+carved (§7.0.1's carrier search is not restricted to this quad). That neighbour can
+get its old corner count back, and its own pattern then runs on the altered rim
+(§7.0.3).
 
 ```
    before (post-§3 hexagon):        after INNERVERT:
@@ -1217,12 +1217,6 @@ therefore copies `m01`
 Each fragment inherits the original quad's per-face CD verbatim (§7.2 one-source copy); the new interior
 edges and their loops take copied/default attributes the way any
 face-split's new edge does.
-
-**At `cuts = N`.** This covers INNERVERT only. Write `c_i` for the inner vert on
-the edge from cut `i` of `v0–v1` to cut `N + 1 − i` of `v1–v2`. For `i` from `N`
-down to 1, connect the two cuts, first-named on `v0–v1`, and cut that edge at its
-middle, measured from the cut on `v0–v1`, to make `c_i`. If `i < N`, then connect
-`c_{i+1} — c_i`. After the last, connect `c_1 — v3`.
 
 #### 5.2.3 Adjacent edges, `PATH`
 
@@ -1429,8 +1423,7 @@ a flat corner to *every* face on the `m01–m23` bar — and if step 1's carrier
 not a fragment of this quad but a **pending recorded neighbour** (§7.0.1's search
 ranges over the whole mesh), one of those faces is that neighbour, whose ring the
 step-1 connect had just *carved*. Corner counts therefore do **not** only fall
-during pass three, which is why §7.0.3's abandonment gate cannot be a corner-count
-test alone. §5.2.2 has the identical shape.
+during pass three. §5.2.2 has the same step, and §7.0.3 gives the consequence.
 
 For `cuts = 1`, this single-inner-vert plus is the pattern `use_grid_fill`
 produces; the same flag produces a genuinely finer `(N+1) × (N+1)` grid for
@@ -1922,8 +1915,21 @@ treated there as a "cannot happen" — but the shipped behaviour is the
 well-defined drop above, and the case *does* happen on ordinary manifold
 input, so the drop is what a parity implementation must reproduce.) The one-edge
 fans, the `PATH` and `FAN` strategies and the three-edge quad ignore a refused
-connect. The fills are covered in §9.5.1 and §9.5.2. If INNERVERT's corner cut is
-refused, lay neither `c` nor its spoke; the reference has no defined result there.
+connect. The fills are covered in §9.5.1 and §9.5.2.
+
+`INNERVERT` treats its three connects differently (names as in §9.5.3.6):
+
+| Refused connect | What BMesh does |
+|---|---|
+| `c_{i+1} — c_i` | Skips it. `c_i` is the inner vert the next connect starts from, and the pattern goes on. |
+| `c_1 — v3` | Skips it. This is the last connect. |
+| `p_i — q_{N+1−i}` | Crashes: it goes on to cut the edge that was not laid. |
+
+These come from runs on two faces that share two edges (§7.0.3 lists them). A refused
+`c_{i+1} — c_i` occurred in 911 runs, and in 591 of them ending the pattern there
+would have given another mesh. `p_i — q_{N+1−i}` was refused in 538 runs, all of which
+crashed, so there is no result to match. This guide's choice for that case is to end
+the pattern: make no `c_i` and lay nothing more.
 
 **Worked witness — the smallest one.** A quad `(v0, v1, v2, v3)` and a
 triangle `(v1, v0, v2)` sharing the two edges `{v0,v1}` and `{v1,v2}` (the
@@ -2057,10 +2063,11 @@ face-split retains the parent face on the side running from the connect's
 victim face does not disappear — it *shrinks*, becoming one fragment of
 itself, while its other fragment is a new face. The pending record still
 points at it, but the ring it points at is no longer the ring the pattern was
-matched against, and the anchor corner may not even be on it any more.
+matched against, and the anchor corner may not even be on it any more. Its corner
+count decides what happens next.
 
 > **Abandonment.** When a face's template is applied, re-derive its corner ring
-> as described above and check it against the ring the pattern was matched for.
+> as described above and compare its corner count with the one pass two left.
 > Take the two quantities pass one recorded for the face (§4.4): its **pre-cut
 > corner count** `pre_len` — which for a template face is just the template's own
 > size, 4 for every quad template of §5 and 3 for every triangle template of §6 —
@@ -2074,75 +2081,71 @@ matched against, and the anchor corner may not even be on it any more.
 > (each of the face's `cut_count` cut edges contributed `cuts` fresh rim
 > corners in pass two).
 >
-> The template lays **nothing at all** — it is abandoned wholesale, never
-> partially applied — unless **all three** of the following hold. Each is
-> load-bearing; none of them subsumes the others (see "Why all three" below).
->
-> 1. **Length.** The face's actual corner count is exactly `expected_len`.
-> 2. **Anchor membership.** The recorded **anchor corner** is still a corner of
->    the face. (Template faces only; a fallback face has no anchor — §7.1.)
-> 3. **Cut-vert census.** The ring carries exactly `cuts × cut_count` **pass-two
->    cut verts** — the midpoints §3 minted — and no others. (The strict form,
->    which an implementation may as well check since it already has the ring: the
->    cut verts occur in `cut_count` contiguous runs of `cuts`, and rotating the
->    ring so the corner *after* the anchor is index 0 reproduces the cut-edge
->    mask the pattern matched. Any mismatch → abandon.)
+> - **Equal to `expected_len`:** run the pattern on the ring as it is now, even if an
+>   earlier face's connects have changed which verts are on it. Index 0 is the corner
+>   after the anchor. If the anchor is no longer on the ring, index 0 is the face's
+>   first corner ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3).
+> - **Fewer:** lay **nothing at all**. The template is abandoned wholesale, never
+>   partially applied. This half of the rule is this guide's choice, not BMesh's.
 >
 > Use the face's **true** cut-edge count in `expected_len` — the number of its ring
 > edges that are input edges — and *not* a count the flat-corner guard may have
 > zeroed; see §4.4's trap box. The guard changes which faces are *recorded*, never
 > how many corners the cuts actually added.
->
-> **Census tag hazard.** The census in (3) must key on "was this vert minted by
-> **pass two**", *not* on the "inner / newly created" mark of §3.1. The two are
-> the same bit in the reference, but pass three mints inner verts of its own —
-> §5.2.2's and §5.4's `c` — and they carry that same mark (§1). A census that
-> keys on the mark counts `c` as a cut vert and mis-passes exactly the case (3)
-> exists to catch. Keep a **pass-two-only** cut-vert set (or tag) distinct from
-> the output-slot inner mark; it agrees with the reference everywhere the
-> reference is well-defined, and it is the only thing that makes the census sound.
 
-**Why all three — the count test is *not* sufficient on its own.** An earlier
-version of this section argued it was, on the grounds that corner counts only
-ever *fall* during pass three (a face-split of an `n`-ring along a diagonal
-yields fragments of `k + 1` and `n − k + 1` corners, `2 ≤ k ≤ n − 2`, both
-strictly less than `n`), so a carved face could never climb back to
-`expected_len`. **That argument is wrong**, and the premise it rests on — "all
-the edge splits are done in pass two" — is false for two templates:
+**What BMesh does.** It has no test for an altered face. It copies the face's corners
+into a table, starting after the anchor, and runs the pattern on the table's entries.
+The table is not cleared between faces. When the ring has `expected_len` corners the
+pattern reads only those, and the result is defined. When the ring is shorter, the
+pattern's last indices read whatever an earlier face left in the table.
 
-- **§5.2.2 (`INNERVERT`)** splits the `m01–m12` edge *its own first connect just
-  laid*, in pass three, to give birth to `c`;
-- **§5.4 (`quad_four_cut`)** does the same to the `m01–m23` bar.
+**A carved face can get its corner count back.** A face-split leaves a face with fewer
+corners, but an edge split adds a corner to every face on the edge. `INNERVERT` cuts
+the edge it has just laid (§5.2.2). If that edge was laid across a pending neighbour,
+the neighbour loses the shared corner `v1` and gains `c` in its place.
 
-An edge split adds a flat corner to **every** face in that edge's radial cycle.
-So pass three has a corner-count-**raising** mutation in it, and there is a
-channel back to `expected_len`:
+Take the two quads `A = (v0, v1, v2, v3)` and `B = (v1, v0, v4, v2)`, built in that
+order. Cut both shared edges under `INNERVERT` at `N = 2`. Name the cuts as `A` runs:
+`p_1, p_2` on `v0–v1` and `q_1, q_2` on `v1–v2`.
+
+1. `B` is applied first. Its first connect `q_1 — p_2` is held by both octagons, and
+   the tie goes to `A`. That takes `v1` off `A`. The cut at `b_2` brings `A` back to
+   eight corners: `(v0, p_1, p_2, b_2, q_1, q_2, v2, v3)`.
+2. `B` joins `q_2 — p_1` across itself and cuts that edge at `b_1`. No face holds both
+   `b_2` and `b_1`, so that connect is refused (§7.0.2). `b_1 — v4` is laid.
+3. `A` has the expected eight corners, so its pattern runs. It joins `p_2 — q_1`, cut
+   at `a_2`, and `p_1 — q_2`, cut at `a_1`. The first lands on the piece step 1 took
+   off `A`, the second on `B`'s piece at `v1`. `a_2 — a_1` and `a_1 — v3` are refused.
+
+The result is **V 13 / E 19 / F 7**:
 
 ```text
-   victim face, pending, at expected_len = n
-     ├─ carved by an earlier-applied face's connect  →  n − 1 corners
-     └─ that connect's edge is then edge-split (§5.2.2 / §5.4 step 2)
-        and the victim is one of the two faces on it →  n corners again
+   {v0, p_1, p_2, b_2, q_1, q_2, v2, v3}      A's handle
+   {v1, p_2, p_1, a_1, q_2, q_1}
+   {v1, q_1, a_2, p_2}      {p_2, a_2, q_1, b_2}      {p_1, b_1, q_2, a_1}
+   {v0, v4, b_1, p_1}       {v2, q_2, b_1, v4}
 ```
 
-A victim retained at `n − 1` and re-inflated by `c` lands **exactly back on
-`expected_len`**, passes a length-only gate, and runs its pattern against a ring
-it was never matched for. No fixture in §8 reaches the state — the retained arc
-is too short in the natural pillow shapes, and the victim abandons on length
-anyway — so this is **latent, not live**. But it is not excluded by any theorem,
-and a "provably sufficient" count test is exactly the sort of claim an
-implementer leans on to *skip* the other checks. Don't: the anchor clause is
-**load-bearing**, not belt-and-braces, and the census is what closes the
-re-inflation channel that the anchor clause alone may not (a re-inflated victim
-can perfectly well still carry its anchor corner — the retention rule keeps the
-side running from the connect's first endpoint forward to its second, and the
-anchor may sit on it).
+Abandoning `A` would give V 11 / E 15 / F 5. The same two quads give V 9 / E 12 / F 4
+at one cut and V 17 / E 27 / F 11 at three.
 
-Code the gate as stated: **length AND anchor membership AND cut-vert census**,
-abandon on any failure. It is three cheap tests over a ring you have already
-re-derived, and it is the only formulation that is *sound* — never abandons an
-uncarved face — as well as *safe* — never runs a pattern against a ring the
-dispatcher did not match.
+**The runs.** 24 080 runs on two quads, or a quad and a triangle, that share two
+edges: one to three cuts, every corner type, both face orders and windings, all first
+corners, and in part of them other edges cut too. Every run that ended matches the
+description above. The comparison accepted either of two tied carriers, so it does not
+test §7.0.1's tie-break.
+
+| Corner count at the face's turn | Runs | BMesh |
+|---|---|---|
+| back at `expected_len`, face with a template | 842 | ran the pattern in every one |
+| back at `expected_len`, face on the strip (§7.1) | 120 | laid nothing, as the strip's own test (§7.1.1) gives |
+| fewer | 6946 | laid nothing in 2778, laid other connects in 2728, crashed or did not return in 1440 |
+| more | 0 | – |
+
+The 842 are the second of two quads under `INNERVERT` (832, at one, two and three
+cuts), and a fully cut triangle after an `INNERVERT` quad (10, at one cut). In three of
+the ten the anchor was off the ring. No fill (§5.4, §6.3, §9.5.1, §9.5.2) gave an
+altered neighbour its corner count back, also with quads that share opposite edges.
 
 This is also why the **snapshot** implementation diverges: it would replay a pair
 list whose endpoints belong to a ring that no longer exists, laying connects
@@ -2259,46 +2262,21 @@ forward-apply-order error of (a), whose fragments are different again
 wrong but **do not identify which rule is wrong**. The fragment-set assertion is
 the load-bearing one; see §8.
 
-**Honesty about the source of this rule.** The abandonment clause is the
-*well-defined* statement of the behaviour, not a guard the reference
-implementation writes explicitly. What it actually does is re-derive the ring
-from the shrunken face and index into it with the pattern's original indices —
-which, for a carved-away face, address corners the ring no longer has. On the
-fixtures pinned in §8 the outcome is nevertheless *nothing laid*. That does not
-hold in general. When a face is carved by a neighbour that shares two of its cut
-edges, the pattern's indices can reach verts left in the table by an earlier
-face, and the reference then lays connects between them, crashes or does not
-return. Such a case has no result to match, so abandon the face there too. Resist the neat-sounding argument that a carved face is
-*bound* to lay nothing because "the survivor is a triangle and every pair of a
-triangle's corners is adjacent, so §7.0.2 drops it": the reference does **not**
-draw its pairs from the surviving fragment's corner set in the first place — it
-indexes the shrunken ring with the *original* pattern's indices, which is a
-different thing entirely, and the triangle argument therefore proves nothing
-about what it reads. Where the two could conceivably part company is a
-carved-away face whose surviving fragment is still large enough to have a
-diagonal of its own; there the reference implementation's behaviour is an
-artifact of its own execution, not a specification, and abandonment is the
-right thing to implement. Treat any A/B divergence found in that corner as a
-finding about the reference, not a bug in the rule — and do **not** take the
-triangle argument as licence to *skip* the gate on the grounds that §7.0.2 would
-drop everything anyway. It is the gate that makes the behaviour well-defined;
-nothing else does. (Concretely, the reference rotates the *current* ring to the
-recorded anchor vert and indexes it with the pattern's original indices — and
-when the anchor is no longer on the ring it silently rotates to index 0 instead
-of failing. That is not a specification; it is an execution artifact of a
-routine that never expected to be asked. The three-part gate is what we specify
-in its place.)
+**Why abandon a shorter face.** On the one-cut fixture above BMesh also lays nothing.
+In general its result depends on what an earlier face left in the table: it can join
+those verts, crash, or not return. That is no result to match, so this guide abandons
+the face. An A/B difference on a face with fewer corners than `expected_len` is a
+finding about the reference, not a bug in the rule. Do not skip the test on the grounds
+that every pair of a triangle's corners is adjacent and would be refused anyway: BMesh
+does not take its pairs from the ring that is left.
 
 **What an implementation must therefore not do** (each of these produces a
 different mesh on one of the two witnesses above):
 
 - Snapshot a face's pair list once the cuts are in, instead of re-deriving it
   per face at apply time (§7.0.3's "snapshot" implementation).
-- Gate abandonment on the corner count **alone**, dropping the anchor-membership
-  or cut-vert-census clauses as "redundant" — §5.2.2's and §5.4's pass-three edge
-  splits can re-inflate a carved victim's ring back onto `expected_len`.
-- Run the cut-vert census against the *output* inner mark rather than a
-  pass-two-only cut-vert predicate (§3.1's box).
+- Abandon a face that has its expected corner count because a vert made in pass three
+  is on its ring, or because its anchor is not.
 - Restrict the carrier search to the face being re-split.
 - Yield each face twice from the carrier fan (once per incident edge) instead of
   once at its corner edge, or start the fan's group sequence at the seed edge
@@ -2381,11 +2359,10 @@ template's connect and be carved down before its own turn comes. A fallback face
 that has been carved no longer has the ring the dispatcher matched, and the
 cut-vert runs it goes looking for are no longer where it expects them.
 
-> **Rule.** Re-derive the face's corner ring at apply time and apply the **same
-> abandonment gate** as §7.0.3, minus the clause a fallback record cannot serve:
-> if the ring is no longer `pre_len + cuts × cut_count` corners, **or** it does not
-> carry exactly `cuts × cut_count` pass-two cut verts in two contiguous runs of
-> `cuts`, lay **nothing**.
+> **Rule.** Re-derive the face's corner ring at apply time and compare its corner
+> count as in §7.0.3. If the ring is no longer `pre_len + cuts × cut_count`
+> corners, **or** it does not carry exactly `cuts × cut_count` pass-two cut verts
+> in two contiguous runs of `cuts`, lay **nothing**.
 >
 > `pre_len` here is the face's **pre-cut corner count** — an arbitrary `n ≥ 3`
 > for a fallback face, and *not* recoverable from anything else the record holds
@@ -2398,24 +2375,14 @@ cut-vert runs it goes looking for are no longer where it expects them.
 > The other thing a fallback record does *not* have is an **anchor corner**: no
 > rotation matched, so none was stored (§4.4). That is why the fallback locates
 > its two cut-vert runs on the re-derived ring rather than by rotating to an
-> anchor — and it is also why the **anchor-membership** clause of §7.0.3's gate
-> simply does not apply on this path. Length and the **cut-vert census** carry it
-> alone here, which is the other reason to keep the census: it is the fallback's
-> only structural check, and it is the check the run-finding walk implicitly
-> assumes. Locate the runs with the **pass-two** cut-vert predicate, not the
+> anchor. Locate the runs with the **pass-two** cut-vert predicate, not the
 > output inner mark (§3.1's box) — on a carved fallback face those differ.
 
-Be aware of what that rule is and is not. It is the *well-defined* behaviour, on
-the same footing as §7.0.3's abandonment clause: the reference implementation
-carries **no** such guard on this path (it re-reads the ring and hunts for the
-first cut-vert run, and its own debug build asserts that a run exists), so its
-behaviour on a carved fallback face is an artifact of its execution rather than a
-specification. No fixture in §8 reaches the state — it needs an earlier-applied
-template whose connect's smallest carrier is the *fallback* face — but nothing
-rules it out either, and "the reference would read a ring it does not expect" is
-not a behaviour worth reproducing. Implement the abandonment test; treat any A/B
-divergence found in that corner as a finding about the reference, exactly as
-§7.0.3 says.
+Both conditions are this guide's choice. BMesh has no test here either. It re-reads
+the ring and looks for the first run, and it counts a vert made in pass three as a cut
+vert. In §7.0.3's runs a strip face with fewer corners could crash BMesh. The 120 strip
+faces that had their corner count back do not test the second condition: BMesh laid
+nothing on them, and neither does this rule.
 
 At `cuts = 1` this degenerates to the single connect the two-edge cases
 describe — the two-opposite-edge quad's straight loop cut (§5.2), the
@@ -3169,6 +3136,19 @@ outcome either way.
   no odd/even asymmetry — the contrast that isolates the quad fan's
   asymmetry as a property of the *fan*, not of multi-cut generally.
 
+- **Corner types at two or more cuts (§9.5.3.6).** `irregular_quad` with two
+  adjacent edges cut, under each non-default `quad_corner_type`. The shape arms
+  (`subdivide_edges_quad_corner_*_joins_*`) and the arms
+  `subdivide_edges_quad_corner_*_multicut_at_every_vert` first check an edge that
+  only their type lays: `c_2–c_1` for INNERVERT, `v0–v2` for PATH, `p_N–v3` for FAN.
+  The second group puts the shared corner at each vert, with both windings and both
+  edge orders, at two to four cuts.
+
+- **An altered face with its corner count back (§7.0.3).**
+  `quad_quad_shared_two_edges`, both shared edges cut under INNERVERT →
+  **V 13 / E 19 / F 7** at two cuts and **V 17 / E 27 / F 11** at three. An
+  implementation that abandons the first quad gives V 11 / E 15 / F 5 at two.
+
 - **Crack-free shared edge at odd `cuts` (§9.5.4).** `two_quads_shared_edge`
   with the shared edge cut at `cuts = 3` → **V 9 / E 18 / F 10**: both
   faces take the 5-triangle odd fan off the same shared run, and the median
@@ -3200,8 +3180,9 @@ two ends of the edge it is cut into, its *reference ends*:
 | INNERVERT's `c` (§5.2.2) | `m01` and `m12` | `1/2` |
 | Corner on no input edge | – | not moved |
 
-At `cuts = N`, INNERVERT makes `N` inner verts (§5.2.2). Each is cut once into the
-middle of its own edge and follows the row for `c`, with that edge's ends.
+At `cuts = N`, INNERVERT makes `N` inner verts (§9.5.3.6). Each is cut once into the
+middle of its own edge and follows the row for `c`, with that edge's ends. PATH and
+FAN make no vert in pass three.
 
 <!-- By reading, not yet run on BMesh: the paragraph on §3.2's override. -->
 
@@ -4517,10 +4498,11 @@ that configuration. The remaining cases:
   corner cut with a `v0–v2` second cut, `FAN` spokes both midpoints to
   `v3`, `INNERVERT` drops a vert on the corner cut and spokes it to `v3`.
   The tests `subdivide_edges_quad_two_adjacent_edges_innervert`, `_path` and `_fan`
-  cover them at one cut.
+  cover them at one cut. §9.5.3.6 gives them at any number of cuts.
 - **`use_only_quads`** — restricts the per-face re-split to quad faces,
-  skipping triangles and n-gons; used by loop-cut. **Specified at
-  `cuts = 1` below; the multi-cut interaction is deferred to §9.5.**
+  skipping triangles and n-gons; used by loop-cut. The rule is the same at every
+  cut count. The gate reads a face's corner count before any edge is cut, so a
+  quad stays a quad however many cuts its edges get.
 
   The gate sits in front of the per-face dispatch (§4 / §5 / §6), *not*
   in front of the per-edge midpoint insertion (§3). The two passes are
@@ -4718,7 +4700,8 @@ rules below.
 The element deltas pinned below are the **observed** standard-subdivide
 BMOP outcomes (`use_grid_fill` / `use_single_edge` on,
 `quad_corner_type = STRAIGHT_CUT`), and are what the A/B scaffolds in
-`bmesh-compat-tests/tests/op_subdivide_edges.rs` assert cross-backend.
+`bmesh-compat-tests/tests/op_subdivide_edges.rs` assert cross-backend. §9.5.3.6 is the
+exception: it sets each corner type in turn.
 
 #### 9.5.1 Fully-cut quad — the `(N+1) × (N+1)` grid
 
@@ -5000,7 +4983,7 @@ The single-cut partial-cut patterns (§5.1 one-edge quad, §5.2 two-edge
 quad, §5.3 three-edge quad, §6.1 one-edge tri, §6.2 two-edge tri)
 generalise the same way: the cut edge's `N` midpoints fan or strip into
 the interior rather than the single midpoint. But **the two fans differ**,
-and the difference is the whole content of this section: the one-edge
+and §9.5.3.1 and §9.5.3.2 turn on the difference: the one-edge
 *triangle* fan has a single hub, while the one-edge *quad* fan has **two**
 hubs and a tie-break at the middle of the run.
 
@@ -5232,9 +5215,11 @@ carries **one** face for the re-split triangle.
 A face with exactly **two** cut edges and no dedicated template (§4.3) —
 the two-opposite-edge quad, the `STRAIGHT_CUT` two-adjacent-edge quad, the
 two-edge triangle, an n-gon with two cut edges — is re-split by the
-**generic strip** (§7.1): the two runs of `N` cut verts are zipped together
-(first-of-one to last-of-the-other, walking inward) and joined by exactly
-`N` connecting cuts, yielding exactly **`N + 1` fragments** for every `N`.
+**generic strip** (§7.1). A quad with two adjacent cut edges under INNERVERT, PATH
+or FAN has a template at every `N` and never reaches the strip (§9.5.3.6). The
+strip zips the two runs of `N` cut verts together (first-of-one to
+last-of-the-other, walking inward) and joins them by exactly `N` connecting cuts,
+yielding exactly **`N + 1` fragments** for every `N`.
 No hub, no tie-break, no odd/even asymmetry.
 
 The one thing that can take that count away is §7.1.1's dropped-connect
@@ -5441,6 +5426,207 @@ all: it stands as a flat-cornered `(4 + N)`-gon (at `N = 3`: **V 7 / E 7 / F 1**
 and the un-filled n-gon (§5.4). At `cuts ≥ 2` it selects between the regular
 `(N+1) × (N+1)` grid (§9.5.1, flag on) and the un-filled n-gon (flag off). The
 scaffolds drive it on (standard subdivide).
+
+##### 9.5.3.6 Two-adjacent-edge quad — `INNERVERT`, `PATH` and `FAN`
+
+These three corner types (§5.2) use one template each at every cut count. The rules
+below hold for `N ≥ 1`; §5.2.2 to §5.2.4 are the case `N = 1`.
+
+Label the quad `v0, v1, v2, v3` in loop order with the shared corner at `v1`, so the
+cut edges are `v0–v1` and `v1–v2`. Only one rotation of the corners puts the two cut
+edges there. The labels therefore depend neither on the face's first corner nor on
+the order in which the caller lists the edges. Number the cuts in the face's loop
+order, whichever way the edges are stored:
+
+- `p_1 … p_N` on `v0–v1`, from `v0` to `v1`;
+- `q_1 … q_N` on `v1–v2`, from `v1` to `v2`.
+
+`INNERVERT` and `PATH` join `p_i` to `q_{N+1−i}`. The pair `p_N — q_1` is nearest the
+shared corner and `p_1 — q_N` is farthest from it.
+
+```rust
+match quad_corner_type {
+    InnerVert => {
+        for i in (1..=n).rev() {
+            let across = connect(p[i], q[n + 1 - i]);
+            c[i] = cut_edge(across, p[i], 1); // at its middle; §3.3, with v_a = p[i]
+            if i < n {
+                connect(c[i + 1], c[i]);
+            }
+        }
+        connect(c[1], v3);
+    }
+    Path => {
+        for i in 1..=n {
+            connect(p[i], q[n + 1 - i]);
+        }
+        connect(v0, v2);
+    }
+    Fan => {
+        for i in 1..=n {
+            connect(p[i], v3);
+            connect(q[n + 1 - i], v3);
+        }
+    }
+}
+```
+
+Each connect is targeted per §7.0, first-named vert first. `INNERVERT` starts with
+the pair nearest the shared corner, and `PATH` with the pair farthest from it.
+`INNERVERT` cuts each edge before it lays the next one.
+
+`INNERVERT` at `N = 2`. The connects run in the order `p_2 — q_1`, `p_1 — q_2`,
+`c_2 — c_1`, `c_1 — v3`:
+
+```text
+  v3-----------------------------------v2
+   |  \                                |
+   |     \                             |
+   |        \                          |
+   |           \                       q2
+   |              \                 /  |
+   |                 \           /     |
+   |                    \     /        |
+   |                       c1          q1
+   |                    /     \     /  |
+   |                 /           c2    |
+   |              /           /        |
+  v0-----------p1----------p2----------v1
+```
+
+`PATH` at `N = 2`, in the order `p_1 — q_2`, `p_2 — q_1`, `v0 — v2`:
+
+```text
+  v3-----------------------------------v2
+   |                                /  |
+   |                             /     |
+   |                          /        |
+   |                       /           q2
+   |                    /           /  |
+   |                 /           /     |
+   |              /           /        |
+   |           /           /           q1
+   |        /           /           /  |
+   |     /           /           /     |
+   |  /           /           /        |
+  v0-----------p1----------p2----------v1
+```
+
+`FAN` at `N = 2`, in the order `p_1 — v3`, `q_2 — v3`, `p_2 — v3`, `q_1 — v3`:
+
+```text
+  v3-----------------------------v2
+   |\\ \ . . .                   |
+   | \\    \   . . . .           |
+   | \  \     \        . . . .   |
+   |  \   \       \            . q2
+   |   \   \          \          |
+   |    \    \           \       |
+   |     \     \             \   |
+   |      \     \                q1
+   |       \      \              |
+   |       \        \            |
+   |        \        \           |
+  v0---------p1--------p2--------v1
+```
+
+**Counts**, for a lone quad (4 V / 4 E / 1 F). `STRAIGHT_CUT` is the strip of
+§9.5.3.3, listed for contrast.
+
+| Type | Verts | Edges | Faces | `N = 2` | `N = 3` | `N = 4` |
+|---|---|---|---|---|---|---|
+| `INNERVERT` | `4 + 3N` | `4 + 5N` | `2N + 1` | 10 / 14 / 5 | 13 / 19 / 7 | 16 / 24 / 9 |
+| `PATH` | `4 + 2N` | `5 + 3N` | `N + 2` | 8 / 11 / 4 | 10 / 14 / 5 | 12 / 17 / 6 |
+| `FAN` | `4 + 2N` | `4 + 4N` | `2N + 1` | 8 / 12 / 5 | 10 / 16 / 7 | 12 / 20 / 9 |
+| `STRAIGHT_CUT` | `4 + 2N` | `4 + 3N` | `N + 1` | 8 / 10 / 3 | 10 / 13 / 4 | 12 / 16 / 5 |
+
+**Creation order.** The source face and the rim already exist when the template
+starts (§3.3). The tables list what each step creates, and each new face by the
+corners it ends with. Rows run in creation order, with `i` counting as in the code.
+
+`INNERVERT` creates the verts `c_N` down to `c_1`. Steps 1 to 3 repeat for each `i`:
+
+| Step | Edges, with stored endpoint order | Face |
+|---|---|---|
+| 1. connect `p_i — q_{N+1−i}` | one, which step 2 leaves as `c_i–q_{N+1−i}` | `{c_{i−1}, c_i, q_{N+1−i}, q_{N+2−i}}` if `i > 1`, and `{v3, c_1, q_N, v2}` if `i = 1` |
+| 2. cut it at `c_i` | `p_i–c_i` | – |
+| 3. connect `c_{i+1} — c_i`, if `i < N` | `c_{i+1}–c_i` | `{p_i, p_{i+1}, c_{i+1}, c_i}` |
+| last: connect `c_1 — v3` | `c_1–v3` | `{v0, p_1, c_1, v3}` |
+
+`PATH`:
+
+| Step | Edge | Face |
+|---|---|---|
+| connect `p_i — q_{N+1−i}` | `p_i–q_{N+1−i}` | `{v0, p_1, q_N, v2}` if `i = 1`, and `{p_{i−1}, p_i, q_{N+1−i}, q_{N+2−i}}` if `i > 1` |
+| last: connect `v0 — v2` | `v0–v2` | `{v0, v2, v3}` |
+
+`FAN` repeats both steps for each `i`:
+
+| Step | Edge | Face |
+|---|---|---|
+| 1. connect `p_i — v3` | `p_i–v3` | `{v3, v0, p_1}` if `i = 1`, and `{v3, p_{i−1}, p_i}` if `i > 1` |
+| 2. connect `q_{N+1−i} — v3` | `q_{N+1−i}–v3` | `{v3, q_{N−i}, q_{N+1−i}}` if `i < N`, and `{v3, p_N, v1, q_1}` if `i = N` |
+
+**The piece that keeps the source face's handle.** A connect leaves the carrier's
+handle on the side that runs forward from the first-named vert (§7.0.1).
+
+| Type | Piece |
+|---|---|
+| `INNERVERT` | `{p_N, v1, q_1, c_N}`, at the shared corner |
+| `PATH` | `{p_N, v1, q_1}`, at the shared corner |
+| `FAN` | `{v3, q_N, v2}`, on the uncut edge that follows the second cut edge in loop order |
+
+Winding the face the other way swaps the roles of the two cut edges, so `FAN` then
+leaves the handle on the other uncut edge.
+
+**Vertex and corner data.** `PATH` and `FAN` create no vert, and their connects copy
+corner data ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3).
+Every piece holds at each vert the value the face had there after pass two.
+
+`INNERVERT`'s `c_i` is a one-cut blend, with factor `1/2`, of the values already
+stored at `p_i` and `q_{N+1−i}`. A layer that rounds therefore rounds again. Take corner
+values 4, 27 and 15 at `v0`, `v1` and `v2`, both edges stored in loop order, and
+`N = 2`:
+
+```text
+   v0–v1, cut from v0:   4 | 12  20 | 27      p_1 = 12, p_2 = 20
+   v1–v2, cut from v1:  27 | 23  19 | 15      q_1 = 23, q_2 = 19
+   c_2 = (20 + 23)/2 → 22        c_1 = (12 + 19)/2 → 16
+```
+
+One blend of the three source corners gives 15 at `c_1`.
+
+`p_i` is the end the cut is measured from, so a layer that does not interpolate
+copies as follows ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+§10.1):
+
+- The vertex `c_i` holds `p_i`'s value. That is the value of the first stored
+  endpoint of the edge `v0–v1` (§3.3), which can be `v0` or `v1`.
+- A corner at `c_i` holds the face's value at `v1` in the pieces between
+  `p_i–c_i–q_{N+1−i}` and the shared corner. It holds the face's value at `v0` in
+  the pieces on the other side. Stored edge direction does not matter here.
+
+**Positions.** `c_i` lies midway between `p_i` and `q_{N+1−i}`. With `smooth`,
+`fractal` or `use_sphere` on, those two verts are its reference ends (§9.0), at their
+displaced positions and with the normals stored on them. Displacing from the other end
+gives the same place up to rounding, because `t = 1/2`.
+
+**Output slots (§1).** As at one cut, no connect and no piece is marked inner:
+
+| Type | `geom_split.out` | `geom_inner.out` | `geom.out` |
+|---|---|---|---|
+| `INNERVERT` | `2N` verts, `2N + 2` edges | `3N` verts | `3N` verts, `2N + 2` edges, 1 face |
+| `PATH`, `FAN` | `2N` verts, `2N + 2` edges | `2N` verts | `2N` verts, `2N + 2` edges, 1 face |
+
+The one face is the source face.
+
+**`use_only_quads`** does not change the result on the quad. The gate reads the
+corner count before the cuts (§9.3). A triangle or n-gon across one of the cut edges
+keeps its `N` new corners and is not re-split.
+
+**Neighbours that hold both ends.** The counts and orders above hold when every connect
+lands on a piece of this face. A connect can land on a neighbour instead (§7.0.1), and
+one can be refused (§7.0.2). §7.0.3 works an example with both.
 
 #### 9.5.4 Crack-free shared multi-cut and the whole-mesh case
 

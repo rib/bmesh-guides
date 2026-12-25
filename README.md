@@ -364,7 +364,8 @@ its Euler-operator core:
     (and along the bar at a filled face's interior verts). Develops the
     **core uniform single-cut** form (`cuts = 1`, no smooth, no fractal,
     `STRAIGHT_CUT` corners) in full, distils the multi-cut (§9.5),
-    `quad_corner_type` strategies (§5.2.2–§5.2.4), `use_only_quads` (§9.3),
+    `quad_corner_type` strategies (§5.2.2–§5.2.4, and §9.5.3.6 at any cut
+    count), `use_only_quads` (§9.3),
     the **`smooth` off-chord offset placement** (§9.1 — the
     normal-guided spherical arc, the falloff/shell/`smooth` magnitude
     assembly, and the six `smooth_falloff` curves), and the **`use_sphere`
