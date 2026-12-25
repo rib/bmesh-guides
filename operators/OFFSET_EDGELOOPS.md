@@ -476,6 +476,25 @@ between). Because the operator is topology-only and places verts coincident, the
 attribute result is the natural "duplicate the selection vert's attributes onto
 its rail vert" — there is no displacement-driven re-interpolation.
 
+A layer whose type does not interpolate is copied instead, and the two kinds of
+new vert copy from different places:
+
+- **Transverse-split vert (§3.3).** The vert copies the selection vert it lies on.
+  The split is measured from the transverse edge's far endpoint, so this is the
+  `t >= 1` case of
+  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1. Each new
+  corner copies the corner before it in its own face. In a face that runs along
+  the edge away from the selection vert, that is the corner at the selection vert.
+  In a face that runs toward it, it is the corner at the edge's far endpoint.
+- **Interior rail vert (§3.4, Case B).** The n-point face split inserts these, and
+  each one copies the vert the split ends at, `l.next.v`. That is the
+  transverse-split vert on the mixed vert `l.v`, so every interior rail vert of
+  the chain holds `l.v`'s value, not the value of the run vert it lies on. In each
+  of the two faces its corner copies the corner at the end of the rail where that
+  face's run along the rail starts. Layers that interpolate are blended again from
+  the face as it was before the split, at the run vert's position
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3, *Wrappers*).
+
 As elsewhere, an A/B test that decorates the fixture with a UV (or other CD)
 layer only pins the interpolation axis if
 [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)'s canonical form (i.e.

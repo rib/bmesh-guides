@@ -318,8 +318,9 @@ by linear interpolation along the edge:
 
 ```rust
 // Conceptual. The crossing parameter `t` is where the signed distance is 0
-// along the segment a -> b; both endpoints are on opposite sides, so `t`
-// lies strictly in (0, 1) and the denominator is non-zero.
+// along the segment a -> b; both endpoints are on opposite sides, so the
+// denominator is non-zero and `t` lies in [0, 1]. It is 0 or 1 when an endpoint
+// is exactly on the plane, or so close to it that the quotient rounds there.
 fn crossing_point(a: Vec3, b: Vec3, plane_co: Vec3, plane_no: Vec3) -> Vec3 {
     let da = (a - plane_co).dot(plane_no);
     let db = (b - plane_co).dot(plane_no);
@@ -330,10 +331,14 @@ fn crossing_point(a: Vec3, b: Vec3, plane_co: Vec3, plane_no: Vec3) -> Vec3 {
 
 The new vert is inserted into the edge by an edge-split (edge-make-vert), so the
 edge becomes two edges meeting at the cut vert; the cut vert is classified
-on-plane and joins the seam. Per-vert and per-edge attributes are interpolated
-at the crossing parameter `t` exactly as a midpoint edge-split interpolates
-([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §7 covers the linear-interpolation
-contract; bisect uses `t` rather than `0.5`).
+on-plane and joins the seam. The split is measured from the edge's first stored
+endpoint, which is `a` above, whichever side of the plane it is on. Per-vert and
+per-loop attributes are interpolated at the crossing parameter `t` exactly as a
+midpoint edge-split interpolates ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §7
+covers the linear-interpolation contract; bisect uses `t` rather than `0.5`), and
+the new edge copies the split edge's. A layer whose type does not interpolate is
+copied. The cut vert takes `a`'s value, unless `t` is 1 or rounds to 1, where it
+takes `b`'s ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1).
 
 An edge with **one on-plane endpoint** is *not* cut: it already meets the seam
 at that endpoint. An edge with **both** endpoints on-plane lies *in* the plane

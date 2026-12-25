@@ -2959,7 +2959,8 @@ fn edge_split_at(mesh: &mut Mesh, e: EdgeRef, near: VertexRef, t: f32) -> Vertex
     let far = other_endpoint(mesh, e, near);
     let (v_new, _e_new) = split_edge_make_vert(mesh, e, near);
     mesh[v_new].position = lerp(mesh[near].position, mesh[far].position, t);
-    // (attribute interpolation hooks fire here — see Section 10)
+    // (attribute interpolation hooks fire here — see Section 10; a layer that does
+    // not interpolate keeps a copy, Section 10.1)
     v_new
 }
 ```
@@ -3521,7 +3522,8 @@ operators therefore expose interpolation points:
   and flags except selection. Each new loop copies the layers of the loop it is
   inserted after, and its flags are clear. The mid-level edge split
   ([`BMESH_API.md`](BMESH_API.md) §5) blends the vertex and loops afterwards, and
-  gives the new edge the split edge's selection flag as well.
+  gives the new edge the split edge's selection flag as well. §10.1 gives the
+  result in a layer that does not interpolate.
 - **SFME** — nothing is blended. §8.3's table lists what the new face, edge and
   loops copy, and §8.3.1 covers an adopted edge.
 - **JVKE / edge collapse** — the surviving vertex keeps its own attributes;
@@ -3544,6 +3546,63 @@ statement.
 > policy for indices / ids. There is no such policy: an id-like layer either
 > blends numerically (the 32-bit integer family) or is not written at all. See the
 > retraction in [`BMESH.md`](BMESH.md) §10.1.4.
+
+### 10.1 Edge split: layers that do not interpolate
+
+SEMV (§8.1) copies every layer, whatever its type. An edge split at a factor `t`
+(§9) then blends the layers whose type defines an interpolation, and the rest
+keep the copy. Only the new vertex at `t >= 1` differs:
+
+| New element | SEMV alone | Split, `t < 1` | Split, `t >= 1` |
+|---|---|---|---|
+| Vertex | `tail` | `near` | `far` |
+| Corner, in each face on the edge | the corner before it | the corner before it | the corner before it |
+| Edge | the split edge | the split edge | the split edge |
+
+`near` is the endpoint `t` is measured from, and `far` is the other one.
+
+- **Vertex.** The copy comes from the end the caller names, however close the cut
+  lies to the other end. A cut at `t = 0.75` from `A` copies `A`. The same point
+  cut at `t = 0.25` from `B` copies `B`. At `t >= 1` the vertex blend copies all
+  of `far`'s layers instead of blending
+  ([`BMESH.md`](BMESH.md) §10.4.2), so these layers take `far`'s value too.
+- **Corner.** The corner before the new one, in its own face's loop order, sits on
+  the endpoint where that face's run along the edge starts. A face that runs from
+  `near` to `far` copies its corner at `near`, and a face that runs from `far` to
+  `near` copies its corner at `far`. The choice depends on neither `t` nor the
+  named end, and the rule is the same for any number of faces. Only the vertex
+  blend switches to a copy at `t >= 1`. The corner blend does not, so the new
+  corner still holds the value of the corner before it.
+- **Edge.** The copy covers every layer, including those that interpolate. The
+  split edge and every existing corner keep their values.
+
+For example, edge `A–B` has face `F` running from `A` to `B` and face `G` running
+from `B` to `A`. A string layer holds the name of each vertex and corner:
+
+```text
+ split                       new vertex   F's new corner   G's new corner
+ t = 0.25 from A             "A"          "F at A"         "G at B"
+ t = 0.25 from B             "B"          "F at A"         "G at B"
+ t = 1    from A             "B"          "F at A"         "G at B"
+```
+
+Repeated cuts that each start from the vertex just placed carry one value along
+the edge. Every new vertex holds the value of the first `near`, and every new
+corner of a face holds the value of the corner its run starts from.
+
+The attribute types that never interpolate are the string, the 8-bit integer, the
+two-component 16-bit and 32-bit integers, and the 4×4 matrix. Every other
+attribute type does ([`BMESH.md`](BMESH.md) §10.1.4), byte colours included, and
+so do deform weights ([`BMESH.md`](BMESH.md) §10.4.3). The shape-key origin index
+does not interpolate, but creating a vertex resets it
+([`BMESH.md`](BMESH.md) §10.3). The new vertex therefore holds the reset value
+after SEMV and for `0 < t < 1`. At `t <= 0` and `t >= 1` the copy of the endpoint
+overwrites it with that endpoint's index.
+
+The multires displacement layer does not interpolate either, but the table covers
+it only for SEMV alone. The split at a factor resamples it afterwards on every
+corner of every face on the edge, existing corners included
+([`BMESH.md`](BMESH.md) §10.2).
 
 ---
 

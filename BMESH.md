@@ -408,10 +408,12 @@ Each layer *type* supplies a small set of behaviours:
 
 The implementation calls these at element-creation sites in the Euler operators:
 
-- **Split edge, make vert** — the new vertex's data is interpolated from the
-  edge's two endpoints by the split parameter; the new edge copies the split
-  edge's data; each new loop is interpolated from the two loops it was spliced
-  between in the face cycle.
+- **Split edge, make vert** — the new vertex, edge and loops copy an existing
+  element. A split at a factor then interpolates the new vertex from the edge's
+  two endpoints, and each new loop from the two loops it was spliced between in
+  the face cycle. A layer whose type does not interpolate keeps the copy, and
+  [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §10.1 says which element
+  it copies.
 - **Split face, make edge** — the new face copies the source face's data; each
   new loop copies the corresponding corner of the original face; the fresh
   interior edge takes default values.
@@ -710,7 +712,8 @@ not vary smoothly with the type's width or its arithmetic. Four cases:
   a boolean flag touched by any contributing source spreads.
 - **Layers whose type defines *no* interpolation** (string layers, opaque
   per-element ids, the 8-bit integer and integer-vector property layers above, the
-  multires displacement layer of §10.2, the shape-key origin-index layer). The
+  4×4 matrix property layer, the multires displacement layer of §10.2, the
+  shape-key origin-index layer). The
   blend **does not touch them**: it neither synthesises a value nor copies one from
   a source corner. Whatever the destination element's block already held survives.
   Under a plain default-initialised mint that means the layer defaults (§13); under
@@ -730,10 +733,12 @@ with an upper clamp and no normalisation (§10.4.3).
 > the 32-bit integer property layer, which genuinely blends and rounds as above, and
 > it is wrong in the *opposite* direction for the 8-bit and vector integer types,
 > which are not merely "nearest" but are not written *at all*. There is no
-> nearest-source policy anywhere in this taxonomy. Where a source value does appear
-> unchanged at the destination it is because of an *identity* — an exact
-> short-circuit (§10.1.3), or a blend over sources that all agree, up to single
-> precision — not because anything picked a winner.
+> nearest-source policy anywhere in this taxonomy. A source value appears unchanged
+> at the destination for one of three reasons: an exact short-circuit (§10.1.3), a
+> blend over sources that all agree, up to single precision, or the copy made when
+> the element was created, which a layer without interpolation keeps
+> ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §10.1 gives it for the
+> edge split). The blend itself never picks a winner.
 
 Because the weight vector is computed once per query point, the per-loop layers
 and the per-vertex layers of the same query corner are blended by the *identical*
@@ -783,7 +788,10 @@ interior resample, but operating on whole displacement grids rather than scalar
 corner attributes. A reversed-winding operation additionally *re-orients* each
 grid so the stored detail still lines up with the surface after the flip (the
 `flip_multires` control in [`operators/REVERSE_FACES.md`](operators/REVERSE_FACES.md)
-§3.3 governs exactly this). Operators that compose these hooks include poke
+§3.3 governs exactly this). The edge split at a factor
+([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9) runs the hook on every
+face on the edge, so every operator that cuts edges that way composes it. Others
+include poke
 ([`operators/POKE.md`](operators/POKE.md) §6.4), inset region, extrude face
 region, triangulate, and the reverse/recalc-normals family.
 

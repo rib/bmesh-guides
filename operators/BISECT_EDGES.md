@@ -161,7 +161,7 @@ tagging because no inner geometry is created.)
 
 For `cuts = N`, an input edge is split into `N + 1` equal segments by inserting
 `N` evenly-spaced verts at `t_i = i/(N+1)` (`i = 1..N`), measured from the
-edge's first endpoint. Each new vert lands on the chord at
+edge's first stored endpoint `v_a`. Each new vert lands on the chord at
 `(1 − t_i)·v_a.co + t_i·v_b.co`. This is precisely the multi-cut per-edge split
 of [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3, invoked once per named edge.
 All `N` midpoints sit as flat corners on every incident face's rim; none is connected
@@ -253,6 +253,10 @@ so no per-face customdata is ever copied or interpolated — every existing face
 keeps its attributes verbatim, and the only interpolated elements are the midpoint
 verts and their loops. A halved edge's per-edge customdata is copied from the
 edge it was split from, exactly as in subdivide-edges.
+
+A layer whose type does not interpolate is copied
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1). Every cut is
+measured from the `v_a` side, so all `N` cut verts hold `v_a`'s value.
 
 As with subdivide-edges (§8 of that guide), an A/B test that decorates the
 fixture with a UV (or other CD) layer only pins the interpolation axis if

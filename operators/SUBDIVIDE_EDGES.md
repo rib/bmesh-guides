@@ -502,10 +502,9 @@ once in each face on the edge, on that face's own two corners. Both start at the
 edge's first stored endpoint `v_a`, also in a face whose loop runs from `v_b` to
 `v_a`.
 
-A layer whose type does not interpolate ([`../BMESH.md`](../BMESH.md) §10.1.4)
-keeps the copy the edge split made. A cut vert holds `v_a`'s value. A new corner
-holds the value of the corner before it in its own face's loop order, so two
-faces that run along the edge in opposite directions copy from opposite ends.
+A layer whose type does not interpolate is copied by each cut
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1). With every
+cut measured from the `v_a` side, all `N` cut verts hold `v_a`'s value.
 
 The ordering of the `N` midpoints along the edge is the load-bearing
 input to the per-face multi-cut re-split (§9.5): the patterns walk each
@@ -1210,16 +1209,20 @@ Attribute interpolation. The two rim midpoints follow the ordinary §7.2
 two-source-linear rule. The inner vert `c` is the §7.2 *two-source*
 blend of the `m01–m12` edge's endpoints at `t = 0.5` (i.e. the average
 of `m01` and `m12`), the rule §5.4's inner vert follows on its own bar.
-Each fragment inherits the original
-quad's per-face CD verbatim (§7.2 one-source copy); the new interior
+That cut is measured from `m01`, the midpoint just before the shared corner
+in the face's loop order, whichever corner the loop starts at and whatever
+order the edges are given in. In a layer whose type does not interpolate `c`
+therefore copies `m01`
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1).
+Each fragment inherits the original quad's per-face CD verbatim (§7.2 one-source copy); the new interior
 edges and their loops take copied/default attributes the way any
 face-split's new edge does.
 
 **At `cuts = N`.** This covers INNERVERT only. Write `c_i` for the inner vert on
 the edge from cut `i` of `v0–v1` to cut `N + 1 − i` of `v1–v2`. For `i` from `N`
 down to 1, connect the two cuts, first-named on `v0–v1`, and cut that edge at its
-middle to make `c_i`. If `i < N`, then connect `c_{i+1} — c_i`. After the last,
-connect `c_1 — v3`.
+middle, measured from the cut on `v0–v1`, to make `c_i`. If `i < N`, then connect
+`c_{i+1} — c_i`. After the last, connect `c_1 — v3`.
 
 #### 5.2.3 Adjacent edges, `PATH`
 

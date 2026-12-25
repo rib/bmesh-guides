@@ -395,7 +395,8 @@ the previous corner vertex than to the next corner vertex. The surgery:
   The split inserts a new vert on the outgoing edge at the same distance
   from the corner vertex as the previous corner vertex is — i.e. it
   equalises the corner's two incident edge lengths in the post-split
-  topology.
+  topology. In a layer whose type does not interpolate it copies the corner
+  vertex ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1).
 - The new vert becomes **the corner's next corner vertex for the
   diagonal split that follows** (the split is engineered so the new vert
   lands at exactly the right position). Note this is an artefact of
@@ -417,10 +418,11 @@ straight edge replacing the ear.
 #### 6.2.3 `len_next < len_prev` (outgoing edge shorter)
 
 Symmetric to §6.2.2 but with the roles of the previous and next corner
-vertices swapped. The shorter side is the incoming edge:
+vertices swapped. The shorter side is the outgoing edge:
 
 - Split the incoming edge at fractional length `len_next / len_prev`
-  measured from the corner vertex.
+  measured from the corner vertex. The new vert copies the corner vertex's
+  non-interpolating layers, as in §6.2.2.
 - Split the face along the diagonal joining the previous corner vertex
   to the next corner vertex (with the previous corner vertex now being
   the newly-inserted vert).

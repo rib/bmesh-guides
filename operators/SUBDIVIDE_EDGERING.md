@@ -227,7 +227,9 @@ shared vert, not duplicated per quad.
 The midpoint's attributes (per-vert customdata, and the per-loop
 customdata of every loop that gains it as a corner) are the linear blend
 of the rung's two endpoints at `t = 0.5`, the same two-source-linear rule
-`subdivide_edges` uses ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §7.2).
+`subdivide_edges` uses ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §7.2). The cut
+is measured from the rung's second stored endpoint, which decides what a layer
+that does not interpolate holds (§6.1.1).
 
 ---
 
@@ -355,10 +357,10 @@ of §6.2 / §6.3.
 #### 6.1.1 Phase one — multi-cut each rung
 
 Each rung `e_i = {a_i, b_i}` is split into `N + 1` equal segments by
-inserting `N` evenly-spaced verts, exactly the directional multi-cut
-[`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3 documents. The cut at
-index `j` (`j = 1 .. N`) lands at parameter `t_j = j / (N + 1)` measured
-from the rung's first endpoint:
+inserting `N` evenly-spaced verts, at the positions
+[`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3 gives. The vert with
+index `j` (`j = 1 .. N`) lies at parameter `t_j = j / (N + 1)` from
+`a_i`:
 
 ```
    rung e_i, N = 2:   a_i ---- m_i^1 ---- m_i^2 ---- b_i    (3 segments)
@@ -368,16 +370,27 @@ from the rung's first endpoint:
                            t=1/4   t=2/4  t=3/4
 ```
 
-This reuses the split-edge-make-vert Euler operator `N` times per rung
-(or the multi-vert form in one call), and like §3 every radial cycle is
-preserved: both quads bordering an interior rung gain the same `N`
-midpoints as flat (180°) rim corners, so the band stays crack-free
+The operator makes the cuts with the multi-cut split of
+[`../BMESH_API.md`](../BMESH_API.md) §5, which starts from the other end than
+subdivide-edges does. The first cut is measured from the rung's second stored
+endpoint, at `1 / (N + 1)`, and each later cut from the vert just placed. The end
+is the stored one, whichever rail it lies on, and it shows in two places:
+
+- **A layer that does not interpolate** holds the second stored endpoint's value
+  on all `N` cut verts
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1).
+- **A layer that rounds** rounds at every cut, starting from that end. A rung
+  stored from 28 to 47 and cut twice holds 35 and 41 in a 32-bit integer layer.
+  Subdivide-edges gives 34 and 41
+  ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3).
+
+Like §3, every radial cycle is preserved: both quads bordering an interior
+rung gain the same `N` midpoints as flat (180°) rim corners, so the band stays crack-free
 (each `m_i^j` is one shared vert, not duplicated per quad — the §2 / §3
 shared-midpoint argument applies unchanged).
 
-**The directional parameter is the load-bearing detail.** The `N`
-midpoints on rung `e_i` are produced *in order* along the rung, indexed
-`j = 1 .. N` from endpoint `a_i` toward `b_i`. The fill in §6.1.2
+The `N` midpoints on rung `e_i` are indexed `j = 1 .. N` from endpoint
+`a_i` toward `b_i`, whichever end the cuts started from. The fill in §6.1.2
 connects each rung's `j`-th midpoint to the *next* rung's `j`-th
 midpoint, so the `j` index must line up across adjacent rungs. This is
 the same per-edge segment-order bookkeeping
@@ -499,22 +512,30 @@ Again `N` times the §4.1 closed deltas. For a closed `k = 4` band
 
 #### 6.1.4 Placement (`interp_mode = LINEAR`)
 
-Generalising §5. For LINEAR placement each cut vert `m_i^j` lands at the
+Generalising §5. For LINEAR placement each cut vert `m_i^j` lies at the
 straight chord point `(1 - t_j)·a_i.co + t_j·b_i.co` with
-`t_j = j / (N + 1)` — the `N` evenly-spaced interior points of rung
-`e_i`'s chord. So the `j`-th cut ring is the locus of the `t_j`-points
-across all rungs: a polyline (or closed loop) sitting `t_j` of the way
-across the strip, parallel to the two rails. The midpoint attributes
-(per-vert customdata and the per-loop customdata of every loop that
-gains `m_i^j` as a corner) are the two-source-linear blend of the rung's
-endpoints at `t_j`, the same rule §3 / §5 use at `t = 0.5`. Because each
-position is a single lerp at a rational `t_j`, the LINEAR `cuts = N`
-result is bit-stable up to the canonical position quantum, exactly as
-the core (§5) is; the `smooth` / profile bulge (§6.3) and the non-linear
-interp modes (§6.2) are what introduce the displacement that needs
-tolerances — and the `N`-row band is where that bulge does its most
-visible work, bowing the intermediate rings outward into a rounded
-cross-section.
+`t_j = j / (N + 1)`, up to float rounding: the `N` evenly-spaced interior
+points of rung `e_i`'s chord. The positions are placed one after another, by
+the cuts of §6.1.1. With `s` and `f` the rung's second and first stored
+endpoints:
+
+```text
+   p_0 = s.co
+   p_k = p_{k-1} + (f.co - p_{k-1})·g_k      g_k = 1 / (N + 2 - k),  k = 1 .. N
+```
+
+`p_k` is the `k`-th vert counted from `s`. So the `j`-th cut ring is the
+locus of the `t_j`-points across all rungs: a polyline (or closed loop) sitting `t_j` of the way
+across the strip, parallel to the two rails. Vertex and corner layers are
+blended cut by cut from the rung's second stored endpoint, as §6.1.1 gives.
+A float layer gets the blend of the rung's endpoints at `t_j`, up to float
+rounding. A layer that rounds can differ from it. A single lerp at `t_j`
+gives the same LINEAR `cuts = N` positions up to the canonical position
+quantum, but not always bit for bit when `N > 1`. The `smooth` / profile
+bulge (§6.3) and the non-linear interp modes (§6.2) are what introduce the
+displacement that needs tolerances — and the `N`-row band is where that bulge
+does its most visible work, bowing the intermediate rings outward into a
+rounded cross-section.
 
 ### 6.2 `interp_mode` — LINEAR vs PATH vs SURFACE
 

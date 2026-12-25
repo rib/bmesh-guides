@@ -322,6 +322,11 @@ within tolerance of zero (a degenerate near-on-plane edge) the midpoint
 (`t = 0.5`) is used. The split places the new vert exactly at this point so
 that the subsequent connect-verts chord runs straight along the route.
 
+`p` is the edge's first stored endpoint, whichever way the route runs, and the
+split is measured from it. In a layer whose type does not interpolate the new vert
+therefore copies `p`, unless `t` is 1 or rounds to 1, where it copies `q`
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1).
+
 After this walk, the two input verts *A* and *B* are explicitly added to the
 route-vert set as well (they are always endpoints of the cut, whether or not
 the chain recorded them as interior links).
