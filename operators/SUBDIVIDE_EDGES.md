@@ -400,15 +400,11 @@ use that tag — it runs before the cuts exist and keys on the *input edge
 set* instead; the tag is read by the §7.1 fallback, which locates its cut-vert
 runs on the post-cut ring.
 
-> **Keep two notions apart, even though the reference conflates them.** The
-> reference stamps this tag with the *same bit* it uses for the `geom_inner.out`
-> output slot (§1) — and pass **three** mints inner verts of its own (§5.2.2's and
-> §5.4's `c`) that carry that bit too. So "has the inner mark" is **not** the same
-> predicate as "is a pass-two cut vert". Maintain the latter separately (the set of
-> verts §3 minted, or a tag applied only in pass two). §7.1's run-finding uses the
-> narrow predicate. On a face no earlier connect has altered the two agree. On an
-> altered one they can differ, and the narrow predicate there is this guide's
-> choice.
+> **The tag goes on every vert the call makes.** A fill makes verts in pass three
+> (§5.2.2's and §5.4's `c`, and the interior verts of §9.5.1 and §9.5.2), and they
+> carry the same tag. It is the inner mark of §1, and §7.1 reads it to find the two
+> runs. Such a vert can land on the rim of a strip face still waiting, where it counts
+> as a cut vert.
 
 ### 3.2 Where the midpoint lands (the cut position)
 
@@ -670,7 +666,9 @@ its *fragment shapes* depend on the rim, so A/B fixtures still prefer the
 dedicated-pattern shapes for shape-sensitive assertions (§8). The precondition
 is judged **per connect**, so the general count is `cuts + 1 − dropped`, and a
 **partially stripped** face is a real outcome (§7.1.3) — do not read "the
-fallback fired" as "the face has `cuts + 1` fragments". (The two side-conditions
+fallback fired" as "the face has `cuts + 1` fragments". These counts are for a rim
+no earlier fill has altered. On an altered one the search of §7.1 decides which
+pairs there are. (The two side-conditions
 are independent and both must clear *on this path*: the flat-corner guard below
 decides whether a **template-less** face reaches the fallback at all, and the
 §7.1.1 precondition decides, connect by connect, whether the cuts it would then
@@ -722,10 +720,8 @@ Three properties of the guard that matter for parity:
   specifically "don't lay a generic strip across a straight corner". This is
   pinned, not theoretical: a flat-cornered quad with its two flanking edges
   cut under `INNERVERT` re-splits and emits its interior vert exactly as an
-  unflattened one does (§8's `flat_corner_quad` INNERVERT case). Two knock-on
-  rules follow and are easy to get wrong in opposite directions — the guard
-  must not suppress such a face's **re-split mark** (§1, §4.4), and its zeroed
-  cut count must not be fed to `expected_len` (§4.4's trap box).
+  unflattened one does (§8's `flat_corner_quad` INNERVERT case). The guard must
+  not suppress such a face's **re-split mark** either (§1, §4.4).
 - **`|cos θ|`, not `cos θ`.** Because the sign is taken away, the guard
   catches both the **straight** corner (interior angle ~180°, the two cut
   edges continue each other) and the **spike** corner (interior angle ~0°,
@@ -754,14 +750,13 @@ one/two/three", read the box.
 > **Pass one — dispatch scan (§4.1–§4.3).** Walk the mesh's faces **in mesh
 > face order**, *before any edge is cut*. Match each face against its
 > **pre-cut** ring (§4.1, §4.2). For every face the dispatcher **records**,
-> store **five** things:
+> store **four** things:
 >
 > | Stored | Meaning | Read back by |
 > |---|---|---|
 > | **pattern** | the matched template, or "none — fallback" | pass three's dispatch |
 > | **face** handle | the face itself (it may *shrink* before its turn — §7.0.3(b)) | pass three |
-> | **pre-cut corner count** | the ring length the face had *now*, before any cut (4 or 3 for a template face — the template's own size; any `n ≥ 3` for a fallback face) | `expected_len` (§7.0.3), which the strip tests (§7.1) |
-> | **cut count** | how many of the face's ring edges are input edges — the ***true*** count (the popcount of the pre-cut cut-edge mask; the flat-corner guard of §4.3.1 does **not** alter it, see below) | the fallback (§7.1), to zip its two runs |
+> | **cut count** | how many of the face's ring edges are input edges — the ***true*** count (the popcount of the pre-cut cut-edge mask; the flat-corner guard of §4.3.1 does **not** alter it, see below) | the fallback (§7.1), which runs when it is 2 |
 > | **anchor corner** (§4.2) | the corner the matched rotation starts at — ***template faces only***; a fallback face matched no rotation and has **no** anchor (§7.1 finds its runs from the cut-vert tags instead) | pass three's ring re-derivation (§7.0.3) |
 >
 > The pattern's **pair list is not stored** (§7.0.3 — this is the whole point).
@@ -782,9 +777,8 @@ one/two/three", read the box.
 >
 > With that split, each consumer reads exactly one quantity and there is nothing
 > to reconcile: **record decision** → guard-adjusted count (here, and nowhere
-> else); **fallback zip** (§7.1) → the recorded count, which on a fallback face
-> that actually zips is 2 by construction; **abandonment `expected_len`**
-> (§7.0.3) → the true cut-edge count; **template dispatch** (§4.1) → the mask.
+> else); **fallback** (§7.1) → the recorded count, 2 on every face it
+> re-splits; **template dispatch** (§4.1) → the mask.
 >
 > **Pass two — edge splits (§3).** Every input edge is cut; every midpoint is
 > inserted. Faces are untouched apart from gaining flat rim corners.
@@ -794,20 +788,11 @@ one/two/three", read the box.
 > one's pattern against the ring that exists *at that moment*, re-derived from
 > the anchor (§7.0.3).
 
-> **Trap — for implementers who mirror the reference's storage.** The rule above
-> keeps the guard's zero out of storage, which removes the hazard entirely. The
-> reference implementation does **not**: it zeroes the *stored* dispatch count in
-> place, and a template face the guard fired on is nonetheless recorded (above) —
-> so in that shape a face's recorded cut count can be **0 while two of its edges
-> really are cut**. Storing the adjusted count is *behaviourally identical*, but
-> only because the zero is never consumed on a path a guard-hit face can reach
-> (the fallback, §7.1, is that path's sole reader, and a guard-hit face never
-> reaches it). It becomes a live bug the moment the stored count is fed to
-> `expected_len` (§7.0.3), which multiplies `cuts` by the number of the face's cut
-> edges and wants the **true** count, a topological quantity the guard cannot change.
-> An implementation that tests a template face's rim against a length worked out
-> from the zero gets the wrong answer for a flat-cornered quad under INNERVERT /
-> PATH / FAN, which §4.3.1 says re-splits normally.
+> **If you store the zeroed count.** The reference does, so a template face the guard
+> fired on is recorded with a count of 0 while two of its edges are cut. The output is
+> the same, because only the fallback reads the stored count and such a face never
+> reaches it. Do not work out the length of a rim from a zeroed count: `expected_len`
+> (§7.0.3) needs the true one.
 
 Two things about this sequence are observable and two are not:
 
@@ -2016,10 +2001,9 @@ from **when** and **against what** the pair list is produced. §4.4's three
 passes are the whole story, and the split between them matters:
 
 1. **Pass one — dispatch scan.** Walk the mesh's faces once, *before* any edge
-   is cut, and for each face the dispatcher records, store the five things §4.4
-   lists: the matched **pattern**, the **face** itself, its **pre-cut corner
-   count**, its **cut count**, and — for a template face — an **anchor corner**,
-   the corner the matched rotation starts at (§4.2), which is a *pre-cut* rim
+   is cut, and for each face the dispatcher records, store the four things §4.4
+   lists: the matched **pattern**, the **face** itself, its **cut count**, and —
+   for a template face — an **anchor corner**, the corner the matched rotation starts at (§4.2), which is a *pre-cut* rim
    corner, chosen so that it survives the §3 edge splits intact. (A fallback
    face has no anchor; §7.1.) The pair list is **not** recorded here. (It
    *could* not be: the pairs name midpoints, and at this moment no midpoint
@@ -2129,8 +2113,8 @@ missing position reads whatever an earlier face left there. The result can join 
 verts, crash, or not return, so there is nothing to match. An A/B difference is a finding
 about the reference only when a position is missing. On any other altered rim of a
 template face it is a bug in the implementation. The exceptions are the refusals of
-§7.0.2, §9.5.1 and §9.5.2 for which BMesh has no defined result. For a strip face see
-§7.1, whose rule differs from BMesh on a shorter rim.
+§7.0.2, §9.5.1 and §9.5.2 for which BMesh has no defined result. A strip face has
+its own rule (§7.1).
 
 **A carved face can get its corner count back.** A face-split leaves a face with fewer
 corners, but an edge split adds a corner to every face on the edge. `INNERVERT` cuts
@@ -2199,10 +2183,10 @@ counts below take the carrier §7.0.1 gives.
 | Rim at the face's turn | Runs | BMesh |
 |---|---|---|
 | back at `expected_len`, template | 842 | ran the pattern in every one |
-| back at `expected_len`, strip (§7.1) | 120 | laid nothing, as the strip's own test (§7.1.1) gives |
+| back at `expected_len`, strip (§7.1) | 120 | laid nothing: §7.1.1 dropped every pair |
 | shorter, every position used is there | 682 | ran the pattern in 488: 377 three-edge quads, 66 `FAN`, 45 `INNERVERT`. Crashed in 194, all triangle fills |
 | shorter, a position missing | 3879 | laid nothing in 1063, laid other connects in 2036, crashed or did not return in 780 |
-| shorter, strip | 2351 | laid nothing in 1715, laid connects in 204, crashed in 432 |
+| shorter, strip (§7.1) | 2351 | laid nothing in 1715, laid connects in 204, crashed in 432 |
 | longer | 0 | – |
 
 The 842 are the second of two quads under `INNERVERT` (832, at one, two and three
@@ -2407,45 +2391,137 @@ the remaining pairs are no longer on it. If you would rather not depend on
 the retention rule at all, the convention-free phrasing is: *each connect
 lands on whichever fragment still carries both of its endpoints, which is
 always the inner band* — the outside-in pairing is what guarantees such a
-fragment exists and is unique, and no search is needed to find it.
+fragment exists and is unique, and no search is needed to find it. This holds on a rim
+no earlier fill has altered. On an altered one a pair can have left the parent (step 5
+below).
 
 The reason the distinction from §7.0 matters at all: the fallback substitutes
 its own precondition, below, for the §7.0 no-op-when-absent rule. An
 implementation that routes the fallback through §7.0 will silently lose the
 precondition and lay a connect BMesh drops.
 
-**A strip face can be altered too.** The fallback is scheduled in the same recorded
-pass as the templates, it shares the reverse apply order, it re-reads its parent's loop
-cycle at apply time, and §7.0.1's carrier search ranges over the *whole mesh*. A
-fallback face can therefore be carved by an earlier template's connect before its own
-turn comes. §7.0.3's table has no positions for it, so it gets its own test.
+**Finding the runs.** The strip takes its turn in the same reverse order as the
+templates, so an earlier template's connect can have altered its face (§7.0.1). BMesh
+does not test for that. It searches the rim as it now is, and the same search serves
+every strip face. Read the rim in loop order from the face's first corner and number the
+`L` corners 0 to `L − 1`. A **cut vert** is any vert this call has made, in pass two or
+by an earlier fill (§3.1). `N` is `cuts`.
 
-> **Rule.** Re-derive the face's corner ring at apply time. If it does not have
-> `expected_len` corners (§7.0.3), `pre_len + cuts × cut_count`, **or** it does not
-> carry exactly `cuts × cut_count` pass-two cut verts in two contiguous runs of
-> `cuts`, lay **nothing**.
+> **Rule.**
 >
-> `pre_len` here is the face's **pre-cut corner count** — an arbitrary `n ≥ 3`
-> for a fallback face, and *not* recoverable from anything else the record holds
-> (there is no template whose size could stand in for it, and by apply time the
-> ring may already have changed). It is one of the five things pass one records
-> precisely so this test can be run (§4.4). `cut_count` is 2 by construction here
-> — the fallback fires nowhere else (§4.3) — so in practice the test reads
-> `pre_len + 2·cuts`.
+> 1. **First run.** `a` is the lowest position that holds a cut vert and whose
+>    predecessor does not. The predecessor of position 0 is `L − 1`.
+> 2. **Second run.** Look at position `(a + N + 1) mod L`. If it holds a cut vert, that
+>    position is `b`, even when its predecessor is a cut vert too. Otherwise step forward
+>    from it, round the end of the rim, to the first cut vert whose predecessor is not
+>    one. That is `b`, and it can be `a` again.
+> 3. **Pairs.** For `i` from 1 to `N`, pair `i` joins position `(a + i − 1) mod L` to
+>    position `b + N − i`. Only the first of the two goes round the end. Do not check
+>    again what is there: a pair can name an original corner, or one corner twice.
+> 4. **Drop.** Test each pair with §7.1.1.
+> 5. **Lay.** Take the pairs that are left in order. Split the parent face from the
+>    pair's first corner to its second. Skip a pair when either corner is no longer on
+>    the parent or the two are now neighbours on it, and go on with the next.
 >
-> The other thing a fallback record does *not* have is an **anchor corner**: no
-> rotation matched, so none was stored (§4.4). That is why the fallback locates
-> its two cut-vert runs on the re-derived ring rather than by rotating to an
-> anchor. Locate the runs with the **pass-two** cut-vert predicate, not the
-> output inner mark (§3.1's box) — on a carved fallback face those differ.
+> Two cases read position `L`, one past the end:
+>
+> - **`b + N = L + 1`.** The second position of pair 1 is `L`.
+> - **Step 1 finds no position**, because every corner is a cut vert or none is. Take
+>   `a = L`, so the first position of pair 1 is `L`. `b` is `(N + 1) mod L` when every
+>   corner is a cut vert, and `N mod L` when none is.
+>
+> In either case, or both at once, look at the strip faces that had their turn earlier in
+> this call. If one of them then had more than `L` corners, leave out pair 1 and take
+> pairs 2 to `N` by steps 3 to 5. If none had, lay nothing on the face.
+>
+> When `b + N > L + 1`, lay nothing on the face, whatever came before.
 
-Both conditions are this guide's choice, and the first one is not parity. BMesh has no
-test here either. It searches whatever rim is left for the two runs, and it counts a
-vert made in pass three as a cut vert. On a shorter rim that search can have a defined
-result: of the 2351 such runs in §7.0.3, 1919 ended, and BMesh laid connects in 204 of
-those. This guide does not yet describe the search on an altered rim, so the rule above
-gives another mesh there. The 120 strip faces that had their corner count back do not
-test the second condition: BMesh laid nothing on them, and neither does this rule.
+There is no other test. The rim's length is not compared with anything, a vert made in
+pass three does not stop the strip, and a strip face has no anchor to look for (§4.4).
+
+A strip face **has its turn** when pass three reaches it with no template and a cut count
+of 2. Keep the largest `L` of those turns. It is taken before the search, so a strip face
+counts even when nothing is laid on it. A template face does not count, nor does a face
+with another cut count, nor one that pass one did not record (`use_only_quads`, §9.3; the
+flat-corner guard, §4.3.1).
+
+On a rim no fill has altered, position 0 is an original corner, because an edge split
+leaves a face's first corner alone. The search then finds the runs of the two cut edges
+and `b + N ≤ L`, so the pairs are the ones at the top of this section. A face split can
+move the first corner ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+§8.3). Position 0 can then hold a cut vert and a run can go round the end of the rim.
+
+**Where BMesh has no defined result.** BMesh keeps the rim in a table that it refills for
+each strip face and does not clear. A longer strip face earlier in the call has left one
+of its own corners at position `L`. BMesh never joins a corner of another face, so pair 1
+is not laid and the rest go on.
+
+| Case | What BMesh reads | Result |
+|---|---|---|
+| `b + N = L + 1`, a longer strip face earlier in the call | that face's corner | defined |
+| `b + N = L + 1`, no longer strip face before | an entry this call has not written | none: crashed in every run |
+| no first run, a longer strip face earlier in the call | that face's corner | defined. No run reached a rim with no cut vert at all, so its `b` is from the source alone |
+| no first run, no longer strip face before | an entry this call has not written | none: crashed in every run |
+| `b + N > L + 1` | past the end, then before the start of the table | none: crashed or did not return |
+| a pair that names one corner twice, survives step 4, and is still on the parent at its turn | the same corner for both ends | none: did not return |
+
+In the rows with no result this guide's choice is to lay nothing on the face. In the last
+row it is to leave out that pair and go on. At one cut `b + N` cannot pass `L`.
+
+**Worked example.** Take the triangle `F = (v0, v1, v2)` and the quad
+`G = (v0, v1, v2, v3)`, built in that order. Cut `v0–v1`, `v1–v2` and `v3–v0`. Name the
+cuts `p_1 … p_N` from `v0` to `v1` and `q_1 … q_N` from `v1` to `v2`. `G` takes the
+three-edge template and goes first. Its connects cut the corner at `v1` off `F`, so `F`
+is left with one run of cut verts.
+
+At two cuts `F` is `(v0, p_1, p_2, q_1, q_2, v2)`:
+
+```text
+   position    0     1     2     3     4     5         L = 6, N = 2
+   corner      v0    p_1   p_2   q_1   q_2   v2
+                     a                 b               a + N + 1 = 4, a cut vert
+
+   pair 1      1 and 5     p_1 — v2      laid
+   pair 2      2 and 4     p_2 — q_2     laid
+```
+
+`b` is the end of the run and not its start, so pair 1 ends on the corner `v2`. The
+result is **V 10 / E 17 / F 8**, with `F` cut into `{v0, p_1, v2}`,
+`{p_1, p_2, q_2, v2}` and `{p_2, q_1, q_2}`. Skipping `F` gives E 15 / F 6.
+
+At three cuts `F` is `(v0, p_1, p_2, q_2, q_3, v2)`, three corners short:
+
+```text
+   position    0     1     2     3     4     5         L = 6, N = 3
+   corner      v0    p_1   p_2   q_2   q_3   v2
+                     a, b                              a + N + 1 = 5 holds v2, and the
+                                                       walk 5, 0, 1 comes back to a
+   pair 1      1 and 3     p_1 — q_2     laid
+   pair 2      2 and 2     p_2 — p_2     dropped: pieces of G hold p_2 (§7.1.1)
+   pair 3      3 and 1     q_2 — p_1     skipped: pair 1 has made them neighbours
+```
+
+The result is **V 13 / E 21 / F 9**, against E 20 / F 8 without the strip.
+
+**The runs.** The rule gives BMesh's verts, edges with their stored ends, and faces, all
+in stored order, on every run below that ended.
+
+| Inputs | Runs with a strip on an altered rim | Ended | of these, BMesh laid an edge | Crashed |
+|---|---|---|---|---|
+| the 24 080 of §7.0.3, strip face of three or four corners | 2471 | 2039 | 204 | 432 |
+| 24 000 more, a strip face of five to eight corners beside one to three other faces, one to four cuts | 2232 | 1407 | 819 | 825 |
+
+Pair 1 was left out for `b + N = L + 1` in 121 runs of the second set. In 2162 of its 2232
+runs the altered strip face began with five or more corners.
+
+The rule also gives BMesh's result on every one of 83 inputs that leave a rim of cut verts
+alone after a longer strip face. BMesh laid an edge in 10. One of that kind has the faces
+`(v2, v1, v0)`, `(v2, v0, v1, v3)`, `(v2, v4, v1, v0)` and a hexagon `(v5 … v10)`, built
+in that order, with `v0–v1`, `v2–v0`, `v5–v6` and `v8–v9` cut twice under `INNERVERT`.
+The hexagon goes first, with ten corners. The two quads then leave the triangle four, all
+cut verts. So `L = 4`, `N = 2`, `a = 4` and `b = 3`. Pair 1 is left out and pair 2 joins
+positions 1 and 3. The result is **V 23 / E 33 / F 12**, against E 32 / F 11 with nothing
+laid.
 
 At `cuts = 1` this degenerates to the single connect the two-edge cases
 describe — the two-opposite-edge quad's straight loop cut (§5.2), the
@@ -2465,7 +2541,8 @@ distinction earned its own subsection.
 > (§7.0.3(a) fixes that order) and *before* this face has been split at all.
 >
 > The connect `a_i — b_{N+1−i}` is laid **iff no face other than the one being
-> re-split currently carries both of its endpoints as corners.**
+> re-split currently carries both of its endpoints as corners** and, on an altered rim,
+> step 5 of §7.1 does not skip it.
 >
 > - "Carries" is plain **corner membership** — the two verts need not be
 >   adjacent on that other face, and its size, winding, and cut status are all
@@ -2482,8 +2559,12 @@ distinction earned its own subsection.
 >
 >   which is **any** value from `1` (all dropped) to `N + 1` (none dropped),
 >   *including everything between*. A **partially stripped** face is a
->   reachable, ordinary outcome. Do not model the rule as an all-or-nothing
->   per-face verdict; see §7.1.2 and §7.1.3.
+>   reachable, ordinary outcome. On a rim an earlier fill has altered, the pairs
+>   §7.1 leaves out or skips count as dropped too. Do not model the rule as an
+>   all-or-nothing per-face verdict; see §7.1.2 and §7.1.3.
+
+The same test takes a pair that names one corner twice (§7.1): any other face at that
+vert drops it.
 
 Note what the query is *over*: **verts**, not edges. Ask it of the two
 endpoint verts' incident faces. It is tempting to phrase it over the two cut
@@ -2497,8 +2578,8 @@ Implementable shape:
 
 ```rust
 // At apply time, on the fallback face `f`, whose N pairs have just been
-// resolved against `f`'s re-derived corner ring (§7.1's abandonment gate).
-for (cut_vert, partner) in pairs {              // outside-in: a_1↔b_N, a_2↔b_{N-1}, …
+// found on `f`'s rim as it now is (§7.1's search).
+for (cut_vert, partner) in pairs {              // in order: a_1↔b_N, a_2↔b_{N-1}, …
     // The query is re-run here, *after* this face's own earlier face_splits.
     // That is reading (b); the box above states reading (a) — a snapshot taken
     // on arrival, before any of `f`'s own splits. The two are provably
@@ -2509,6 +2590,9 @@ for (cut_vert, partner) in pairs {              // outside-in: a_1↔b_N, a_2↔
 
     if co_occupied {
         continue;                               // dropped: no edge, fragments merge
+    }
+    if !can_split(f, cut_vert, partner) {       // an earlier pair moved one off `f`, or
+        continue;                               // made them neighbours (§7.1, step 5)
     }
     let new_edge = mesh.face_split(f, loop_of(f, cut_vert), loop_of(f, partner));
     mark_inner(new_edge);                       // §1 rule 3
@@ -2736,6 +2820,14 @@ is more natural without an A/B risk:
 > have to carry `a_j`. But its `a`-run members all have index `≤ i < j`. It
 > cannot. Hence every query returns the same answer under (a) and (b). ∎
 
+The proof reads `a_i` and `b_i` as two separate runs. On an altered rim (§7.1) they can
+overlap, and the choice still cannot be seen. A fragment minted by pair `i` shares only
+that pair's two verts with the parent. If it holds both ends of a later pair, then either
+an end has left the parent, or the later pair is pair `i` reversed and its ends are now
+neighbours. Reading (b) drops such a pair and reading (a) skips it at step 5. A pair that
+names one corner twice never shares that corner with a laid pair, because the two positions
+of every pair have the same sum modulo `L`.
+
 The retained parent is not a counterexample: it *does* carry every remaining
 pair, but it is "the face being re-split" and the rule excludes it by name —
 which is precisely why §7.1's parent-handle convention (above) and this rule are
@@ -2776,7 +2868,7 @@ practical consequences:
   few places the operator is not creation-order-blind, and A/B fixtures for it
   must pin the creation order explicitly.
 - **Nothing about the verdict may be carried on the pass-one face record.** The
-  five things pass one records (§4.4) are all functions of the input, and this
+  four things pass one records (§4.4) are all functions of the input, and this
   is not one of them. Contrast the flat-corner guard (§4.3.1), which *is* a
   function of the input geometry and *must* be decided in pass one, because by
   apply time the cut edges whose angle it measures no longer exist. Two
@@ -3022,8 +3114,7 @@ outcome either way.
   arm implementations break: it catches anyone who models the guard as a
   face-level "collinear cut edges ⇒ skip this face" veto (they get V 6 / E 6 / F 1
   here), and — because the face is recorded — anyone who lets the guard suppress
-  the `geom.out` re-split mark (§1) or feed a zeroed cut count into
-  `expected_len` (§4.4). Read the two bullets as one pin with two arms: the
+  the `geom.out` re-split mark (§1). Read the two bullets as one pin with two arms: the
   guard's reach is exactly the *fallback*, no wider.
 
   **Expect coincident geometry here — it is not a bug.** Because the corner at
@@ -3216,6 +3307,13 @@ outcome either way.
   and `(v4, v2, v1, v0)`, with `v0–v1`, `v1–v2` and `v0–v4` cut once under FAN →
   **V 8 / E 13 / F 6**. Skipping the first quad gives E 12 / F 5, and finding its
   verts by name gives E 14 / F 7.
+
+- **The strip on an altered rim (§7.1).** `quad_triangle_shared_two_edges` with the
+  triangle `(v0, v1, v2)` first and `v0–v1`, `v1–v2`, `v3–v0` cut →
+  **V 10 / E 17 / F 8** at two cuts and **V 13 / E 21 / F 9** at three. Skipping the
+  triangle gives E 15 / F 6 and E 20 / F 8. The other
+  `subdivide_edges_strip_cuts*` arms cover a pentagon, verts made in pass three, a rim
+  whose pairs are all dropped, and a first pair off the rim.
 
 - **Crack-free shared edge at odd `cuts` (§9.5.4).** `two_quads_shared_edge`
   with the shared edge cut at `cuts = 3` → **V 9 / E 18 / F 10**: both
@@ -4581,7 +4679,9 @@ that configuration. The remaining cases:
   that face is dropped from re-split dispatch and left as a flat-cornered
   n-gon: the §3 midpoint(s) dangle as 180° corners on its rim, exactly
   the same "midpoint inserted, no interior connection" outcome as a
-  gate-off face (the §1 pattern-gating note). A touched *quad* still
+  gate-off face (the §1 pattern-gating note). Unlike a gate-off face it is
+  skipped before the record decision of §4.4, so pass one does not record it
+  and it gets no re-split mark. A touched *quad* still
   re-splits by its normal §5 pattern (§5.1 one-edge, §5.2 two-edge,
   §5.4 four-edge).
 
@@ -5286,15 +5386,16 @@ last-of-the-other, walking inward) and joins them by exactly `N` connecting cuts
 yielding exactly **`N + 1` fragments** for every `N`.
 No hub, no tie-break, no odd/even asymmetry.
 
-The one thing that can take that count away is §7.1.1's dropped-connect
-precondition: each of the `N` pairs is dropped, independently, if **any face
-other than the one being re-split carries both its endpoints at the moment the
-face is reached**. The face then comes out with `N + 1 − dropped` fragments —
+On a rim no earlier fill has altered, the one thing that can take that count away is
+§7.1.1's dropped-connect precondition: each of the `N` pairs is dropped, independently,
+if **any face other than the one being re-split carries both its endpoints at the moment
+the face is reached**. The face then comes out with `N + 1 − dropped` fragments —
 anywhere from `1` (every connect dropped, the face left un-split) to `N + 1`,
 **including the values between**: a partially stripped face is a real,
 reachable outcome (§7.1.3), and the verdict is a live-mesh query, not a
 property of the input topology (§7.1.2). Reachable on ordinary manifold input
-in every one of those forms — see §7.1.1–§7.1.3.
+in every one of those forms — see §7.1.1–§7.1.3. If an earlier fill has altered the rim,
+§7.1's search says which pairs are laid.
 
 Pinned standard-subdivide outcomes: two-opposite-edge quad at `N = 2`
 **V 8 / E 10 / F 3**, at `N = 3` **V 10 / E 13 / F 4**; two-adjacent-edge
