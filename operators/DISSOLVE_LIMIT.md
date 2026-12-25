@@ -368,8 +368,14 @@ The pass loops:
    changed since the cost was computed (a previous merge may have
    demoted `e` from manifold to non-manifold, or vice versa).
 3. **Attempt the merge.** Call `BM_faces_join_pair(bm, e.l,
-   e.l.radial_next, delete=false, double_out=none)`. The merge produces a
-   new face `f_new` on success or `null` on failure.
+   e.l.radial_next, delete=false, double_out=none)`. It returns the merged
+   face `f_new` on success or `null` on failure.
+
+   `f_new` can be a face that was already in the mesh. The call passes no
+   double out-parameter, so if the union duplicates another face, the join
+   kills the union and returns that face
+   ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2). Step 4 treats it like a
+   new face: its normal is recomputed and it is put in `region.out`.
 
    The **non-deleting** mode
    ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.6) is deliberate, and
@@ -1348,8 +1354,10 @@ The Euler-operator inventory the algorithm uses (per
   the vert-pass collapses in §6.2 and the §7 sweep.
 - **Edge kill** / **vert kill** — for the §5.4 cleanup.
 
-No SEMV, no SFME (no `use_face_split` pre-pass), no loop-reverse,
-no edge-separate, no vertex-separate. The operator's surgery
+No SEMV, no SFME (no `use_face_split` pre-pass), no edge-separate, no
+vertex-separate. The only loop-reverse is the one inside the pairwise join,
+for two faces that run the same way along the edge
+([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.5). The operator's surgery
 primitives are a strict subset of dissolve-edges'.
 
 ---

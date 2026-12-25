@@ -970,17 +970,10 @@ fan out of pairwise joins for the manifold-interior case — but out of a
 *differently ordered* sequence of them (§6.7), which is why "both are
 pairwise" is not enough to conclude the two agree.
 
-The set-input operator's choice of `BM_faces_join_pair` per edge is a
-performance trade-off: the per-pair form is O(1) on the join itself
-(plus O(per-face perimeter) for the loop-cycle splice), where the
-many-input form scans the full union perimeter once per call to detect
-duplicates. For a vert with `k` edges where most pairs are clean, the
-`k` join-pair calls are cheaper than one `BM_faces_join` call. (The
-trade reverses at high valence, where the many-input form's single
-perimeter scan would amortise better than `k` incremental splices — but
-BMesh's observable behaviour today is pair-by-pair at every valence, and
-that is what a parity implementation must reproduce, because the two
-forms differ in donor, not just in cost.)
+The pairwise form calls the many-input join with two faces
+([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.5). A compatible implementation
+must reproduce the pair-by-pair schedule at every valence, because it decides
+which face is the donor.
 
 The two approaches produce the same canonical **topology** after the
 operator finishes: the same merged face with the same boundary loop
@@ -1038,8 +1031,8 @@ this section is shared by *both* of BMesh's vert-collapse primitives —
 `BM_vert_collapse_edge` (phase 4 here) and `BM_vert_collapse_faces`
 (see [`../BMESH_API.md`](../BMESH_API.md)).** Both expose the same pair
 of reaping flags (`kill_degenerate_faces` / `kill_duplicate_faces`),
-and both enact the identical 2-gon-reap-and-duplicate-splice behaviour
-described below when those flags are set. The two functions differ only
+and both apply the two face kills described below when those flags are set.
+Both also splice a duplicate edge, whatever the flags say. The two functions differ only
 in *what else* they do around the collapse (`BM_vert_collapse_faces`
 interpolates along a parameter `t` and runs a join-then-split so it can
 weld coincident faces); the degenerate-reaping endgame is the same.
@@ -1111,19 +1104,36 @@ operation, before the primitive returns:
 - The collapse leaves the two surviving sides of the would-be 2-gon
   spanning the *same* vertex pair (`v_target – v_old`). One of them is
   the re-pointed `e_old`; the other is the triangle's third edge
-  `e_third`, which already connected `v_target – v_old`. These are now a
-  **duplicate edge pair**. The primitive's **kill-duplicate** behaviour (also enabled by
-  the dissolve family) splices them into a single edge: the duplicate's
-  loops migrate onto the survivor and the now-empty duplicate is killed.
+  `e_third`, which already connected `v_target – v_old`. The collapse splices
+  them into a single edge: `e_third`'s loops move onto `e_old`, and the empty
+  `e_third` is killed. The splice does not depend on the kill flags. It
+  happens before the face kills, and wherever an edge already joins
+  `v_target` and `v_old`, whether or not a face went degenerate.
 
 So the net result of collapsing a triangle corner is that the triangle
 *vanishes entirely* — face, the collapsed vert, the collapsed edge, and
 the redundant duplicate edge are all gone — leaving a single edge
 between the two surviving neighbours.
 
+**The duplicate-face kill.** With **kill-duplicate-faces** enabled (the
+dissolve family always enables it too), the collapse then tests every face
+that it shortened and that still has 3 or more sides. If the face has a double
+by the test of [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2, it is killed and
+the double stays. The test runs after the splice, because until then the two
+faces are on different edges between `v_target` and `v_old`. Faces are tested
+one at a time, in the reverse of the order in which the radial walk from
+`e_kill`'s entry meets them. If two shortened faces are each other's double,
+the first one tested is killed and the other stays.
+
+For example, a quad `v_target, v, v_old, w` lies next to a triangle
+`v_target, v_old, w`, sharing the edges from `w`. Collapsing `v` shortens the
+quad to a triangle and splices its new edge onto the triangle's third one. The
+two triangles now have the same edges, so the shortened one is killed.
+
 #### V/E/F deltas
 
-Two cases, both for a single edge-collapse:
+Two cases, both for a single edge-collapse that finds no other edge between
+`v_target` and `v_old` than the triangle's own:
 
 | Collapse target | Face side count before | V | E | F |
 |---|---|---|---|---|
@@ -1134,7 +1144,9 @@ The 4+-sided case is the "normal" collapse: the vert and one edge go,
 the face merely loses a corner (`n → n−1`, still valid), no face is
 reaped. This is the row already summarised in §7 for the edge-pair
 class. The triangle-corner case loses an **extra** edge (the duplicate
-spliced away) and an **extra** face (the reaped 2-gon).
+spliced away) and an **extra** face (the reaped 2-gon). In the first row, an
+edge that already joins `v_target` and `v_old` costs one more edge, and each
+shortened face killed as a duplicate costs one more face.
 
 Concretely, collapsing the lone interior corner of an isolated triangle
 (`V=3, E=3, F=1`) yields `V=2, E=1, F=0`: a single edge between the two
@@ -1508,9 +1520,12 @@ has a different reaction to a `v` that is not 2-valence:
   Euler operator's precondition *is* 2-valence, and it **refuses** (does
   nothing, reports failure) on anything else.
   - `R = 2` → `v` is 2-valence → it fires. `v` dies, `base` and `keep`
-    fuse into one edge, the single surviving face loses a corner. The
-    surviving edge carries one face, so step 3's join does not fire.
-    **Clean dissolve, returns true.**
+    fuse into one edge, the single surviving face loses a corner. If no
+    edge joined their far endpoints before, the surviving edge carries one
+    face and step 3's join does not fire. Otherwise the two edges are
+    spliced, the shortened face is killed if it now duplicates another
+    (§6.6), and step 3 joins across the edge if it still has two faces.
+    `v` is gone either way. **Returns true**, unless that last join fails.
   - `R = 1` with `base` the boundary one → `v` is 3-valence → it refuses.
     **Returns false, having already merged the fan down to two faces.**
 - **`base` interior** (`R = 0`, or `R = 1` with `keep` the boundary one) →
@@ -1791,7 +1806,9 @@ cleanly under *both* of the build orders that occur in practice:
 > spoke is the only thing the scan joins, `v` is then genuinely 2-valence,
 > the collapse takes the plain route, and the surviving edge carries **one**
 > face so there is **no final join**. **Donor = the interior spoke's radial
-> entry**, i.e. the single join's donor.
+> entry**, i.e. the single join's donor. (If an edge already joined the two
+> outer neighbours of `v`, the surviving edge can carry other faces and a
+> final join can fire: see the `R = 2` case above.)
 >
 > **(ii) Anchor is the interior spoke → there is no keep spoke at all.**
 > Every other spoke shares a face with the anchor, so the keep search comes
@@ -1979,7 +1996,8 @@ The branch is:
     shape (see the box above); that the two surviving spokes happen to be
     boundary edges here is a *consequence* of the shape, not the reason
     for the route. `v` dies, its two boundary spokes fuse into one, and
-    the merged face simply **loses a corner**. And by §6.7's own corner
+    the merged face simply **loses a corner**. It is killed only if it then
+    duplicates another face (§6.6). And by §6.7's own corner
     formula the merged face has `Σᵢ nᵢ − 2(k−1) = Σᵢ nᵢ − 2` corners —
     **≥ 4** for any two faces — so it can never bottom out. Two triangles
     merge to a quad and the collapse leaves a triangle; two quads merge to
@@ -2012,7 +2030,7 @@ of an input vert `v`:
 | Edge-pair on a face boundary, face has 4+ sides | Phase 4 edge collapse (§6.6). | `−1 V, −1 E`. The face on either side loses one corner; no face is reaped. |
 | Edge-pair on a face boundary, face is a triangle | Phase 4 edge collapse (§6.6) with degenerate-face reaping. | `−1 V, −2 E, −1 F`. The triangle is pushed to a 2-gon and reaped; the redundant duplicate edge is spliced away. |
 | Manifold interior fan, `k` faces (no boundary edge) | Phase 3 `k×BM_faces_join_pair`. | `−1 V, −k E, −(k−1) F`. The `k` faces merge into one. |
-| Manifold **boundary** fan, `k` faces (2 boundary spokes, `k−1` interior spokes) | Phase 3 `(k−1)×BM_faces_join_pair` then phase 4 edge collapse (§6.6). | **Always** `−1 V, −k E, −(k−1) F`. Breakdown: the joins remove the `k−1` interior spokes (`−(k−1) E`) and merge `k → 1` face (`−(k−1) F`); the collapse then removes `v` (`−1 V`) and merges its two boundary spokes into a single edge (`−1 E`, total `−k E`), with the merged face merely losing a corner. **No face is ever reaped on this row** — the collapse's degenerate branch is *unreachable* here, because the merged face has `Σᵢ nᵢ − 2(k−1) ≥ 3k − 2k + 2 = k + 2 ≥ 4` corners for any `k ≥ 2` (and a `k = 1` "fan" is the edge-pair class, two rows up). A triangle can only be pushed to a 2-gon by *this* operator on the edge-pair rows, where the collapse meets an original face rather than a merged one. |
+| Manifold **boundary** fan, `k` faces (2 boundary spokes, `k−1` interior spokes) | Phase 3 `(k−1)×BM_faces_join_pair` then phase 4 edge collapse (§6.6). | `−1 V, −k E, −(k−1) F`. Breakdown: the joins remove the `k−1` interior spokes (`−(k−1) E`) and merge `k → 1` face (`−(k−1) F`); the collapse then removes `v` (`−1 V`) and merges its two boundary spokes into a single edge (`−1 E`, total `−k E`), with the merged face merely losing a corner. If an edge already joins the far ends of the two boundary spokes, the splice removes one more edge, and if the shortened face then duplicates another it is killed, one more face (§6.6). No face goes below 3 sides on this row, because the merged face has `Σᵢ nᵢ − 2(k−1) ≥ 3k − 2k + 2 = k + 2 ≥ 4` corners for any `k ≥ 2` (and a `k = 1` "fan" is the edge-pair class, two rows up). A triangle can only be pushed to a 2-gon by *this* operator on the edge-pair rows, where the collapse meets an original face rather than a merged one. |
 | Multi-fan / non-manifold (bowtie, T-junction, ≥3 boundary spokes) | None — neither phase 3 nor phase 4 fires (§3, §6.3–6.4). | Mesh unchanged; the input vert survives. |
 
 The two edge-pair rows are the same surgery (§6.6) — they differ only in
@@ -2457,46 +2475,24 @@ Cases worth calling out because they're easy to get wrong:
   never demoted to an edge-pair and phase 4 skips it. The mesh is left
   unchanged.
 
-- **An input vert whose fan walk closes early because of a
-  customdata-only "doubled face".** The join **reports the unmergeable
-  coincident face back to its caller** through the optional
-  double out-parameter (see `BM_faces_join`'s signature in
-  [`../BMESH_API.md`](../BMESH_API.md) §5, and the fork it documents)
-  and leaves that duplicate in place while killing the joined face; the
-  operator's flag-based cleanup keeps the duplicate live. In the
-  unlikely event this triggers, the
-  merged-face count is one *less* than the per-class table predicts.
-  This is a corner case the canonical comparison tolerates as long as
-  both A/B implementations behave the same way.
+- **A fan whose outline is already a face of the mesh.** On an interior fan the
+  last join of phase 3 builds that outline. Phase 3 passes no double
+  out-parameter (§6.3), so the join adopts the existing face: it kills the
+  union it built and returns the other face
+  ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2). On a boundary fan the merged
+  face still has `v` as a corner, so no face outside the fan duplicates it yet.
+  The phase 4 collapse takes that corner off, and the duplicate-face kill
+  removes the merged face (§6.6). Either way the existing face stays, and the
+  mesh ends with one face fewer than the per-class table predicts.
 
-  > **This "doubled face kept" behaviour is specific to *this*
-  > operator's set-input path, and does not generalise to every caller
-  > that dissolves a vert.** It is a property of the BMOP's flag-based
-  > cleanup: phase 3 joins fan faces pairwise via
-  > `BM_faces_join_pair`, and when a join would coincide with an
-  > existing face the duplicate is *retained* rather than reaped. Other
-  > dissolve-family entry points reach a *different* endgame on the same
-  > degeneracy. In particular, the **single-vert helper**
-  > `BM_vert_dissolve` → `BM_disk_dissolve` (which the *unsubdivide*
-  > operator composes on, not this BMOP) finishes a degenerating fan
-  > through `BM_vert_collapse_faces` with **degenerate-face reaping and
-  > duplicate-edge splicing enabled** — so a triangle corner it collapses
-  > is **reaped to nothing** (§6.6 — its reaping contract is a property
-  > of the shared `kill_degenerate_faces` / `kill_duplicate_faces` flags
-  > exposed by *both* collapse primitives, so it governs
-  > `BM_vert_collapse_faces` here exactly as it governs the phase-4
-  > `BM_vert_collapse_edge` named in §6.6), and the fan closes onto a
-  > single clean face with *no* surviving doubled face. So the rule above is
-  > **distinguished, not contradicted, by the reaping contract of §6.6**:
-  > the "keep the doubled face" outcome is the set-input BMOP's
-  > flag-cleanup behaviour, while "reap the degenerate corner" is the
-  > collapse primitive's behaviour that every `BM_vert_collapse_faces`
-  > caller (including the single-vert helper and the cascade collapses of
-  > §12) gets. They differ because they run *different surgery code on a
-  > degenerating fan*, not because the §6.6 contract is wrong. When you
-  > need the "single clean face" endgame (e.g. matching the unsubdivide
-  > oracle's converged counts), route the removal through the
-  > reaping-enabled collapse, not the BMOP's keep-the-duplicate join.
+  The single-vert helper `BM_vert_dissolve` → `BM_disk_dissolve` (§6.7), which
+  [`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) uses, gives the same result on a boundary
+  fan that it dissolves, and on an interior fan of three triangles. There too
+  its collapse takes `v` off the merged face and kills it as a duplicate. On an
+  interior fan of four or more faces the helper's joins build the outline
+  itself. They have the double reported and ignore the report, so both faces
+  stay. A later set-input dissolve of a vertex that has only those two faces
+  collapses it, which kills one of the two.
 
 - **Input vert whose customdata is non-trivial.** The vert's customdata
   is not interpolated onto any survivor — `v` is killed and its
@@ -2611,10 +2607,10 @@ fn dissolve_verts(mesh: &mut Mesh, params: DissolveVertsParams) {
         // becomes a 2-valence edge-pair only after phase 3 fuses its one
         // interior spoke, so it qualifies here despite carrying no flag.
         if is_edge_pair(mesh, v) {
-            // §6.6 — collapse with degenerate-face reaping and
-            // duplicate-edge splicing both enabled. A triangle corner
-            // collapse reaps the resulting 2-gon and merges the
-            // duplicate edge; a 4+-gon corner collapse just loses a side.
+            // §6.6 — collapse with both face kills enabled. A triangle
+            // corner collapse reaps the resulting 2-gon and merges the
+            // duplicate edge; a 4+-gon corner collapse loses a side, and
+            // the face is killed if it then duplicates another.
             let _ = vert_collapse_edge(
                 mesh,
                 first_edge(mesh, v),
@@ -2697,46 +2693,54 @@ The Euler-operator inventory the algorithm conceptually uses (per
   join-edge-kill-vert of
   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.2 — not
   the general JVKE of §8.5) — for the
-  edge-pair branch of phase 4. Its degenerate-face-reaping and
-  duplicate-edge-splice contract is §6.6; reaping a 2-gon internally
+  edge-pair branch of phase 4. Its contract for degenerate faces,
+  duplicate edges and duplicate faces is §6.6; reaping a 2-gon internally
   uses **face kill** and **edge splice**, but these are subsumed by the
   collapse primitive and are not invoked directly by the operator.
 - **Vertex kill** / **edge kill** — for the wire-edge and isolated-vert
   garbage collection in phases 1 and 4.
 
-No SEMV, no loop-reverse, no edge-separate, no vertex-separate calls are
-needed. The operator is built entirely from the four primitives above.
+No SEMV, no edge-separate, no vertex-separate calls are needed. The only
+loop-reverse is the one inside the pairwise join, for two faces that run the
+same way along the spoke ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.5).
+The operator is built entirely from the four primitives above.
 
 ---
 
 ## 10. Complexity
 
 For a single input vert `v` with `k` incident edges and corner-count
-sum `C = sum(n_i)` across the `k` incident faces, the per-vert cost is:
+sum `C = sum(n_i)` across the `k` incident faces, the per-vert cost is as
+follows. The bounds take the valence of the surrounding verts as constant,
+because a join also walks the disks of the verts on the two faces.
 
 - Phase 1 (mark + wire-edge sweep): O(C + k).
 - Phase 2 (edge-pair test): O(k).
-- Phase 3 (k face joins): each `BM_faces_join_pair` is O(perimeter of
-  the *current* merged face), which grows from O(n_0) to O(C). The
-  total over the k joins is O(C).
+- Phase 3 (up to `k` face joins): each `BM_faces_join_pair` walks both faces
+  and builds a new union, so it is O(perimeter of the *current* merged face).
+  That perimeter grows from O(n_0) to O(C), and every join walks it again. The
+  total over the joins is O(k · C) in the worst case. A fan of `k` triangles
+  reaches it, at O(k²).
 - Phase 4 (per-vert participation in the GC sweeps): O(1) for the
   collapse branch, amortised O(1) for the per-edge / per-vert
   sweeps when factored across the whole operator's input.
 
-Per-vert: O(C).
+Per-vert: O(k · C) in the worst case, which is O(C) where `k` is bounded.
 
 For the operator as a whole over a `verts` input of size `V` with total
 corner-count `C_total` across all incident faces:
 
 - The four phases each scan the input once: O(V) outer iteration.
-- The cumulative work across all per-vert calls: O(C_total).
+- The joins: O(J · C_total) in the worst case, for `J` joins over all the
+  input verts. Where input verts share faces, a later vert's joins walk a face
+  that earlier ones have already grown. If no two input verts share a face and
+  their valence is bounded, the joins total O(C_total).
 - The two pre-passes are also O(C_total) when active.
-- The post-pass garbage collects are O(mesh size) — the wire-edge
-  sweep walks every edge with a GC bit, the isolated-vert sweep walks
-  every vert with a GC bit, and both sets are bounded by the union of
-  the input verts' incident topology.
+- The post-pass garbage collects are O(mesh size). The wire-edge sweep
+  walks every edge of the mesh and the isolated-vert sweep every vert,
+  testing the GC bit on each.
 
-Total: O(C_total + V), linear in the topology touched by the input.
+Total: O(J · C_total + V + mesh size) in the worst case.
 
 No persistent allocations are introduced — the only working memory is
 the input vert array, the GC bit set (a transient tool-flag layer), and

@@ -33,34 +33,29 @@ other vertex. The actual per-vertex surgery is a fan-merge — but it is
 **not** the set-input *dissolve-verts* BMOP path. It is the
 **single-vertex dissolve helper** `BM_vert_dissolve` (which routes a
 manifold-interior or boundary fan through `BM_disk_dissolve`), applied
-once per chosen vertex (§5.1). This distinction is load-bearing — see the
-warning below — because the two paths handle a collapsed triangle corner
-differently, and that difference is exactly what lands unsubdivide on the
-oracle's converged counts (§7.1, §7.2). So unsubdivide is a *composition*
+once per chosen vertex (§5.1). The helper finishes one vertex before the next
+one is tested, and it has its own donor rule (see below).
+So unsubdivide is a *composition*
 of a parity-selection pass (which verts to remove) over the
 **single-vert** dissolve helper (how to remove each one).
 
 > **The surgery is the single-vert helper, not the dissolve-verts
-> BMOP.** It is tempting to compose unsubdivide on the
-> [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) set-input operator's phase-3
-> `BM_faces_join_pair` fan-merge, because both "remove a vert and weld
-> the surrounding fan." They are **not** interchangeable here. The
-> set-input BMOP joins fan faces pairwise and, on a customdata-only
-> coincident face, *keeps the doubled face live* (its flag-based cleanup
-> does not reap the coincident face the join reports back as unmergeable
-> — [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §8, the doubled-face
-> bullet). Unsubdivide instead calls `BM_vert_dissolve` →
-> `BM_disk_dissolve`, which joins the fan and then **re-splits and
-> reaps** (`BM_vert_collapse_faces` with join-then-split, and a final
-> boundary-tee edge-collapse that *reaps any triangle it pushes below 3
-> sides* — the degenerate-face/duplicate-edge reaping contract of
-> [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6). An implementation that
-> composes unsubdivide on the BMOP join-pair path *without* the §6.6
-> reaping will stall one removal short of the oracle — leaving a
-> doubled / 2-gon degenerate where the oracle reaches a single clean
-> face. The `triangulated_fan(4)` → 3/3/1 and `mixed_ngon_patch`
-> iterations-2 → 4/4/1 pins (§7.1, §7.2) are exactly the cases that
-> expose this; both are reached **only** through the reaping helper path.
+> BMOP.** Both remove a vert and weld the fan around it, and both collapse
+> under the contract of [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6, which
+> kills a face pushed below 3 sides and a shortened face that duplicates
+> another. They differ in schedule. The set-input operator runs each phase over
+> all its verts before the next phase ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md)
+> §6). The helper finishes one vert, collapse included, so unsubdivide can test
+> the next one against the mesh that results (§5.1).
+>
+> They also differ on an interior fan of four faces whose outline is already a
+> face of the mesh. The set-input joins adopt that face and leave one, while the
+> helper leaves both. On the other two fans that unsubdivide dissolves, both
+> paths leave one face ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §8).
+>
+> An implementation that omits the duplicate-face kill leaves extra faces where
+> the oracle reaches a single clean one. The `triangulated_fan(4)` → 3/3/1 and
+> `mixed_ngon_patch` iterations-2 → 4/4/1 pins (§7.1, §7.2) expose this.
 >
 > The two paths also disagree on **which source face's per-face
 > customdata the merged face inherits**, because they schedule their
@@ -85,8 +80,8 @@ edge-collapse-with-reaping primitive `BM_vert_collapse_faces`
 final collapse relies on), plus the face-split `BM_face_split` used by the
 n-gon pre-pass. The dissolve *family*'s shared fan-walk concept
 ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §2 / §6) is still the right
-mental model for *which* faces fuse; only the doubled-face / triangle-
-corner endgame differs. For the disk-cycle walk that classifies the
+mental model for *which* faces fuse; the schedule, the donor and the
+treatment of a double differ. For the disk-cycle walk that classifies the
 topology around a vertex, see
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §4 / §6.
 
@@ -419,10 +414,11 @@ For one *removed* vert `v`, **re-confirm its shape (§3) against the live
 topology and skip `v` entirely if it no longer matches** — this is the
 odd-cycle pruning gate of §4.4, and it must run on the mesh as it stands
 *after* the preceding removals in this pass, not on the topology the
-colouring saw. Concretely, the gate is the **same predicate as the §3
-eligibility test, re-evaluated on the current mesh**: it recounts `v`'s
-incident edges by radial class (boundary / manifold / wire) and accepts
-only the four §3 shapes, *and* re-checks the already-bounds-a-face guard.
+colouring saw. The gate recounts `v`'s incident edges by radial class
+(boundary / manifold / wire) and accepts only the four §3 shapes. It does
+**not** repeat §3's already-bounds-a-face test. A vert whose neighbours have
+come to bound a face during the pass is still dissolved, and the examples of
+§5.1.1 depend on that.
 A vert whose fan has been altered by an earlier dissolve (a neighbour
 removed, two of its faces merged) is silently left in place. On a
 bipartite component this gate never fires; on an odd-cycle component it is
@@ -442,14 +438,17 @@ matches, dissolve it:
   result is re-split / reaped so no degenerate face survives*. For an
   interior cross / tri-fan this consumes every spoke and `v` with them;
   for a **boundary tee** the join consumes the one interior spoke and a
-  final edge-collapse removes `v`. That final collapse runs through
-  `BM_vert_collapse_faces` with **degenerate-face reaping and
-  duplicate-edge splicing enabled** — so when the corner it removes sits
-  on a triangle, the triangle is pushed to a 2-gon and **reaped to
-  nothing**, exactly per [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6.
-  This reaping is the step the set-input BMOP path does **not** perform,
-  and it is what closes a degenerating fan onto a single clean face rather
-  than a doubled / 2-gon remnant (§5.1.1).
+  final edge-collapse removes `v`. After the pre-pass every face at `v` is a
+  triangle, so the collapse of [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6
+  acts as follows:
+
+  - On a tee, the join makes a quad and the collapse shortens it to a
+    triangle. If that triangle duplicates another face, it is killed.
+  - On a tri-fan, one join makes a quad and leaves the third triangle. The
+    collapse shortens the quad to a triangle and the third triangle to a
+    2-gon, which is killed. The new triangle is killed too if it duplicates
+    another face.
+  - A cross is merged and re-split without that collapse, so neither kill runs.
 
 - **Wire pair** (`v` has two wire edges, no faces). Collapse the two wire
   edges into one ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
@@ -482,14 +481,18 @@ single interior spoke**:
 
 - anchor on a boundary spoke → the keep search reserves the *other* boundary
   spoke (`R = 2`), the fan's one interior spoke is the only join the scan
-  makes, and the collapse's plain route removes the vert; the surviving edge
-  carries one face, so there is no final join;
+  makes, and the collapse's plain route removes the vert. The surviving edge
+  carries one face, so there is no final join, unless an edge already joined
+  the tee's two outer neighbours (see below);
 - anchor on the interior spoke → *no* keep spoke exists at all, so the
   helper takes its no-keep / low-valence branch: one join across the anchor,
   then the collapse.
 
-Either way the donor is that single join's, so a tee's attribute rule is
-unambiguous. And that covers every tee unsubdivide produces: **§3's**
+Either way the donor is that single join's. The exception is a tee whose two
+outer neighbours were already joined by an edge. The collapse splices the two
+edges, and with a boundary anchor the helper then joins across the edge if two
+faces are left on it. The donor of that join is the face on the edge's radial
+entry. The second step of §7.2 is an example. And that covers every tee unsubdivide produces: **§3's**
 eligibility table *defines* a boundary tee as 2 boundary spokes + 1 interior
 spoke, i.e. exactly a two-face fan.
 
@@ -504,24 +507,19 @@ interpolation — the surviving `o` corners keep their exact coordinates.
 
 ### 5.1.1 Why the single-vert helper, and the degenerating-fan endgame
 
-The choice of `BM_vert_dissolve` over the set-input dissolve-verts BMOP is
-not cosmetic; it changes the converged result on any fan that *degenerates
-to a single face* over a removal sequence. The two paths agree as long as
-each removal merges a fan whose merged face stays a valid (≥3-side) face.
-They **diverge** the moment a removal's final collapse lands on a
-**triangle corner** — i.e. when the running fan has already collapsed to
-a triangle and the next eligible removal would take one of its corners:
+Unsubdivide tests a vert against the live mesh and then removes it completely,
+its collapse included, before it tests the next one (§5.1). The set-input
+dissolve-verts operator joins around all its verts first and collapses
+afterwards ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6), so it has no finished
+mesh to test between two verts.
 
-- The **set-input BMOP** would (in the coincident-doubled-face corner)
-  keep a doubled face live and stop short — leaving a `V−1 / E / F`-style
-  remnant with a redundant coincident face
-  ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §8). It does **not** reap the
-  degenerate face.
-- The **single-vert helper** routes the boundary-tee collapse through
-  `BM_vert_collapse_faces` with reaping enabled, so the triangle corner
-  is collapsed to a 2-gon and **reaped to nothing** — the duplicate edge
-  is spliced away and the fan closes onto a single clean face
-  ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6).
+Over a removal sequence a fan can shrink until a tee's outer neighbours are
+already joined by an edge. The tee's merged quad then shortens to a triangle
+that can have the same edges as a face already there, and the collapse's
+duplicate-face kill removes it
+([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6). The set-input operator's
+collapse has the same kill enabled, so it is needed on either path and does not
+separate them.
 
 The `triangulated_fan(4)` whole-mesh step is the minimal worked example,
 and it is **measured against the `bms_unsubdivide` oracle** — not derived
@@ -536,9 +534,9 @@ observed sequence is:
    remove r0 :  -1 V / -2 E / -1 F  ->  4 V / 6 E / 3 F  (3-triangle fan,
                                                           NO doubled face)
    remove r1 :  -1 V / -3 E / -2 F  ->  3 V / 3 E / 1 F  (single triangle;
-                                                          this removal's
-                                                          collapse reaps a
-                                                          triangle corner)
+                                                          the collapsed
+                                                          face duplicates it
+                                                          and is killed)
    r2 (gate)  :  rejected — live shape is now a lone triangle corner
                  (2 boundary edges only), matching no §3 shape; kept
    r3 (gate)  :  rejected for the same reason; kept
@@ -549,16 +547,17 @@ verts (`r2`, `r3`) are kept by the live-revalidation gate. The result is
 **3 V / 3 E / 1 F**, a single clean triangle (face-arity sum, i.e. total
 loop count, is exactly 3 — there is **no** coincident doubled face and no
 surviving 2-gon at any point in the sequence). The intermediate after
-`r0` is a clean 3-triangle fan (4 V / 6 E / 3 F, loop sum 9); the `r1`
-removal is the triangle-corner collapse whose **reaping** drops the extra
-edge and face to land on the lone triangle. An implementation that omits
-the reaping stalls at 3 V / 4 E / 2 F (a doubled coincident triangle), the
-exact failure the §6.6 reaping contract exists to prevent.
+`r0` is a clean 3-triangle fan (4 V / 6 E / 3 F, loop sum 9).
 
-The same endgame drives the `mixed_ngon_patch` second step to its single
-quad (§7.2): the five-triangle fan that step 1 produces degenerates, over
-step 2's removals, to one face, and the final collapses reap their
-triangle corners rather than leaving doubled faces.
+Removing `r1` joins its two triangles to the quad `r1, r2, c, r3`, where `c` is
+the centre. The collapse of `r1` shortens the quad to `r2, c, r3` and splices
+its new edge onto the existing edge between `r2` and `r3`. The remaining
+triangle has the same three edges, so the shortened face is killed. No face
+goes below 3 sides. An implementation that omits the duplicate-face kill ends
+at 3 V / 3 E / 2 F, with two coincident triangles.
+
+The same kill takes the `mixed_ngon_patch` second step to its single quad
+(§7.2).
 
 ### 5.2 Element-count delta (core, one step, measured)
 
@@ -717,11 +716,10 @@ and the second is the one that actually drives the measured counts:
       resolves it: walking the four marked rim verts in order, the first two
       (`r0`, `r1`) dissolve and the remaining two no longer match a
       boundary-tee against the now-collapsed fan, so they are skipped and
-      survive. The `r1` removal is a **triangle-corner collapse** whose
-      single-vert-helper reaping (§5.1.1, [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md)
-      §6.6) drops the fan onto a single clean triangle — *not* a doubled
-      face — which is the step that actually lands the oracle's 3/3/1 (see
-      the per-removal trace in §5.1.1). The center is *kept* throughout
+      survive. The `r1` removal shortens its merged face onto the remaining
+      triangle, and the duplicate-face kill
+      ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6) removes it, which gives
+      the oracle's 3/3/1 (see the per-removal trace in §5.1.1). The center is *kept* throughout
       because it was the seed, never a marked rim vert. The achieved removed
       set is therefore **two adjacent rim verts**, and the two surviving rim
       verts are also adjacent — the odd-cycle outcome §4.4 describes.
@@ -776,11 +774,9 @@ an independent removed set: the `s = 4` eligible subgraph is the
 non-bipartite wheel `W₄`, so by §4.4 the colouring over-marks the whole
 rim and the dissolve pass's live re-validation prunes it down to the two
 consecutive rim verts (`r0`, `r1`) that can be removed before the fan
-degrades (the surviving two rim verts are likewise adjacent). The second
-of those two removals (`r1`) is a triangle-corner collapse whose
-single-vert-helper **reaping** (§5.1.1) is what closes the fan onto the
-lone triangle rather than stalling on a doubled face — the per-removal
-V/E/F trace is pinned in §5.1.1. The center is held *kept* because it is
+degrades (the surviving two rim verts are likewise adjacent). In the second
+of those two removals (`r1`) the duplicate-face kill leaves the lone triangle
+rather than two coincident ones. §5.1.1 has the per-removal V/E/F trace. The center is held *kept* because it is
 the seed, not because of any clean parity. For larger `s` the center is **ineligible** (its
 spoke count exceeds the four-edge cap, §3), so it never enters the fill at
 all; the rim ring alone is two-coloured (and, for odd `s`, pruned at
@@ -925,20 +921,29 @@ Whole mesh tagged:
 At `iterations = 1` the operator removes **exactly three verts** —
 oracle-verified, these are `v2`, the hub `v4`, and `v7` — and the six
 survivors are `v0, v1, v3, v5, v6, v8`. The welded neighbourhood is
-**re-triangulated**: the pentagon and quads are absorbed into a fan of
-five triangles by the §5.1 pre-pass cuts, so the histogram flips from
+**re-triangulated**: the §5.1 pre-pass cuts and the welds turn the pentagon
+and quads into triangles. Four of the five resulting triangles surround `v5`
+(`[1, 8, 5]`, `[1, 5, 3]`, `[3, 5, 6]`, `[5, 8, 6]`), and the fifth is
+`[0, 1, 3]`. So the histogram flips from
 `{tri:2, quad:2, pent:1}` to `{tri:5}` even though the face *count* is
 unchanged at 5. (The eligible subgraph here is again non-bipartite, so the
 §4.4 over-mark-then-prune behaviour applies; the three removals are the
 maximal set the dissolve pass achieves over this adjacency.)
 
-The **second step** then coarsens that five-triangle fan down to a single
-quad and the operator converges. This is the same degenerating-fan endgame
-as the fan case (§5.1.1): over step 2's removals the five-triangle fan
-collapses to one face, and the final per-vert collapses **reap their
-triangle corners** rather than leaving doubled faces — which is the only
-way the step reaches the oracle's clean single quad rather than stalling
-one removal short. Measured against the `bms_unsubdivide` oracle, the
+The **second step** then coarsens those five triangles to a single quad and the
+operator converges. The fill keeps `v5` and marks its eligible neighbours `v6`
+and `v8`, both boundary tees:
+
+- Removing `v6` leaves the triangle `[3, 5, 8]` in place of its two faces:
+  5 V / 8 E / 4 F.
+- Removing `v8` shortens its merged face to `[1, 5, 3]` and splices the new edge
+  onto the existing edge between `v1` and `v3`. The triangle `[1, 5, 3]` is
+  already there, so the shortened face is killed (§5.1.1). The spliced edge
+  still has two faces, `[0, 1, 3]` and `[1, 5, 3]`, and the helper's final join
+  merges them into the quad `[0, 1, 5, 3]`: 4 V / 4 E / 1 F.
+
+This trace is worked by hand and agrees with the measured counts. Measured
+against the `bms_unsubdivide` oracle, the
 full two-step convergence on the whole patch is:
 
 ```
@@ -948,13 +953,10 @@ full two-step convergence on the whole patch is:
 ```
 
 The `iterations = 2` end state is **4 V / 4 E / 1 F with total loop count
-4** — one clean quad, no coincident doubled face and no surviving 2-gon at
-any intermediate point. An implementation that composes the per-vert
-removal on the dissolve-verts BMOP join-pair path *without* the §6.6
-reaping (§5.1.1) stalls step 2 one removal short — at 5 V with a doubled
-face — instead of reaching the single quad. Reaching 4/4/1 requires the
-single-vert-helper reaping path, exactly as the `triangulated_fan(4)` case
-requires it to reach 3/3/1.
+4**: one clean quad, no coincident faces and no surviving 2-gon. An
+implementation that omits the duplicate-face kill cannot reach it. The
+shortened face stays as a third face on the edge between `v1` and `v3`, so the
+final join leaves more than one face.
 
 Tagging only a sub-region (e.g. the two interior verts
 `v4`,`v5`) restricts the coarsening to that neighbourhood — measured

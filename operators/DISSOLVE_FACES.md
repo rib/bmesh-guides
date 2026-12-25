@@ -412,9 +412,7 @@ of the edge being crossed.
 
 For each multi-face region (§3.2), the operator calls the **many-input**
 `BM_faces_join` (see [`../BMESH_API.md`](../BMESH_API.md) §5) with the
-full region as input. This is a different primitive from the per-edge
-`BM_faces_join_pair` used by dissolve-edges and dissolve-verts — see
-§4.5 for the comparison.
+full region as input. The pairwise form calls it with two faces (§4.5).
 
 ### 4.1 What `BM_faces_join` does, conceptually
 
@@ -1174,44 +1172,33 @@ Four things to hold on to:
    vice versa.** In particular the *reuse* form does not imply any extra
    deletion beyond killing the union it built, and `delete = false` does
    not stop the reuse form from adopting the pre-existing face.
-3. **An adopted double is never destroyed by the same call that returns
-   it.** Both *reuse* cells hand back a **pre-existing** face and then run
-   a deletion pass over the region. If that pass could reach the adopted
-   face, the primitive would return a dangling handle. It cannot, in
-   either mode, and both proofs come off the same premise:
+3. **The call does not delete the double it finds, if the region is
+   connected through its interior edges.** The deletion runs after the
+   search, so a double it could reach would be returned or reported dead.
+   It cannot reach one, because of this:
 
    > The union's edge cycle **is** the region's boundary-edge set, so a
-   > face coincident with it has *every* edge on the region's boundary —
-   > i.e. **no interior edge at all** (§4.1.1).
+   > double has *every* edge on the region's boundary, i.e. **no interior
+   > edge at all** (§4.1.1).
 
-   - **`delete = false` / reuse.** The deletion is a by-name kill of the
-     input array, so the question is whether the double can be *in* the
-     array. A face with no interior edge shares no mergeable edge with any
-     other input face, so it can never have been walked into the region
-     (§3.3). Result and victims are disjoint.
-   - **`delete = true` / reuse.** The deletion is the two cascades, so the
-     question is whether the double can be *incident to a collected
-     element* — which needs saying just as much, because a cascade reaches
-     faces the array never named. It cannot: a **collected edge** is an
-     interior edge (§4.1.3), and the double has none, so no collected edge
-     is on it; and a **collected vertex** is region-enclosed, meaning its
-     entire disk is interior edges — so a region-enclosed vertex has **no
-     boundary edge in its disk**, while every edge of the double *is* a
-     boundary edge. The double therefore has no collected vertex on it
-     either. Neither cascade can reach it.
+   This holds because the search compares edges (§4.2). A face with the
+   union's vertices but another edge between two of them can have an
+   interior edge.
 
-   Both proofs rest on §4.2's check comparing edges. Where the mesh has two
-   edges between the same two vertices, a face that uses the other one is
-   not a double.
+   - **`delete = true`.** The deletion is the two cascades, and neither
+     reaches the double. A collected edge is an interior edge (§4.1.3), and
+     the double has none. A collected vertex is region-enclosed, so it has
+     no boundary edge, and every edge of the double is a boundary edge. This
+     half does not need the region to be connected.
+   - **`delete = false`.** The deletion kills the input array by name, so
+     the double must not be in the array. In a connected region of two or
+     more faces each face has an interior edge, so none is the double.
 
-   Note the `delete = false` half additionally leans on the region being
-   **connected through its interior edges** — which is exactly the
-   walker's contract (§3.2, §3.3.2) and what the primitive's own
-   documented input is. A caller that hand-builds an array outside that
-   contract (a disconnected batch, say) is not owed *that* half; the
-   walker's partition is what earns it. The `delete = true` half needs no
-   such assumption — it is a statement about incidence, not about
-   membership.
+   The walker's regions are always connected this way (§3.2), and so are the
+   two faces of a pairwise join. A caller that passes other faces loses the
+   second half. §4.2 has an example in which an input quad is the double. With
+   `delete = true` the quad stays. With `delete = false` it is killed by name,
+   so the *reuse* form returns a deleted face and the *report* form reports one.
 
 4. **An implementation therefore needs both axes to be expressible.** The
    `delete` axis is naturally a parameter; the double axis is naturally
@@ -1223,14 +1210,49 @@ Four things to hold on to:
 
 ### 4.2 The "double face" check
 
-After `BM_faces_join` constructs the merged face, it looks for a
-pre-existing face with the same edges in the same cyclic order, in either
-direction. Matching vertices are not enough. If one exists, the merged
-face is a **double** — a face that duplicates an already-present face's
-topology. This handles the corner case where the input region wraps
-around an existing face — e.g. a "fin" geometry where the union of the
-input faces' boundaries happens to coincide with a third unrelated face's
-perimeter.
+After `BM_faces_join` constructs the union, it looks for another face that
+duplicates it, called the union's **double**. A double has the union's edges
+in the same cyclic order, in either direction, and so the same number of
+corners. Its winding, attributes and flags do not matter.
+
+Matching vertices are not enough. Where two edges join one pair of vertices,
+a face that uses the other edge is no double. For example, two triangles tile
+the square 0-1-2-3, and a quad outside the region uses the sides {0,1}, {1,2}
+and {3,0} and a second edge between 2 and 3. Joining the triangles leaves two
+faces, the union and the quad.
+
+**Which faces are looked at, and in what order.** A double is on every side of
+the union, so the search looks only at the faces on the union's first side
+(§4.1.2, step 2). It starts after the union's own loop there and follows the
+radial cycle forward once round. A face with another number of corners is
+passed over. For the rest, the loop on the first side gives the direction: if
+it starts at the same vertex as the union's loop, both faces are followed
+forward, otherwise one is followed backward. The edges are compared in step
+until two differ. The first face whose edges all match is the double, and the
+search stops there.
+
+The union's loop was appended last, so it is the side's radial entry, and the
+loop after it is the one that followed the previous entry
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5). If the
+side has only ever been appended to, the faces are met in the order they were
+attached, and the earliest attached double wins. Removing the entry or
+splitting the edge can change that. Attach quads A and B to the union's first side, then a triangle
+of the region, then one more face, and delete that last face. The entry moves
+on to A, the union goes in after A, and the search meets B first.
+
+**The region's own faces are not left out.** The search runs before any
+deletion, so the search still meets them. In a region connected through its
+interior edges none of them can match (§4.1.7, point 3). A face of the region
+can still have the union's vertices. Take a quad with a second edge between two of its corners, and two
+triangles that fill the gap between the two edges around a centre vertex. The
+three faces join to a face with the quad's vertices, but the quad's own edge
+there is interior, so the quad is no double. A search that compares vertices
+can take it, and step 3 then deletes it.
+
+In a region that is not connected, an input face can be the double. Join a
+quad with a closed tetrahedron elsewhere in the mesh. Every edge of the
+tetrahedron is interior, so the boundary is the quad's four edges and the quad
+is the union's double. §4.1.7, point 3, says when the join then deletes it.
 
 **Who resolves the double depends on how the primitive is called.** The
 many-input join takes an optional out-parameter for reporting a double,
@@ -1366,28 +1388,28 @@ to also trigger one of those underlying conditions.
 
 ### 4.5 Why `BM_faces_join` and not `BM_faces_join_pair`
 
-Dissolve-edges (`DISSOLVE_EDGES.md` §6.4) calls `BM_faces_join_pair`
-once per input edge — pairwise. Dissolve-verts
-(`DISSOLVE_VERTS.md` §6.3) does the same, once per spoke around the
-input vert. Both could in principle have called `BM_faces_join` with all
-their per-region inputs at once and got the same final mesh; the
-choice of pairwise call was a per-edge complexity tradeoff (`O(per-pair
-perimeter)` per call, with `k` calls; the union-perimeter cost
-amortises to the same `O(total perimeter)` regardless).
+`BM_faces_join_pair` is a thin form of the same join. It takes the two loops of
+one edge and passes their faces to `BM_faces_join`, the first loop's face
+first. So it looks for a double (§4.2), fails on the same inputs (§4.3), and
+takes the same `delete` and double parameters (§4.1.7). The union copies the
+per-face attributes of the first loop's face, which is the many-input join's
+rule for the first face in the list.
 
-Dissolve-faces, by contrast, has no per-edge iteration to run — its
-input is *regions*, not edges, and the natural primitive is the
-whole-region merge. The many-input call also handles the double-face
-detection (§4.2) and the partial-region failure modes (§4.3) in one
-shot, which the pairwise form does not do. So the choice here is the
-opposite of dissolve-edges': use the many-input primitive precisely
-because there's no per-edge intermediate state to maintain.
+The pairwise form adds one step. If the two loops run along the edge in the
+same direction, it first reverses the second loop's face
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.6). The
+reversal does not negate the face's stored normal, and it is not undone if the
+join then fails. After a failed join that normal points against the face's new
+winding until it is recomputed.
 
-The two primitives produce the same canonical merged mesh on inputs
-where both succeed; their difference is in *how* they handle failure
-and in *which* face's customdata survives (the first face in the list
-for the many-input form; the first-passed loop's face for the pairwise
-form — see [`../BMESH_API.md`](../BMESH_API.md) §5).
+Dissolve-edges ([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §6.4),
+dissolve-verts ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3) and
+dissolve-limit ([`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5.2) work edge by
+edge, so they call the pairwise form, once per edge. They omit the double
+out-parameter, so the join adopts a double: dissolve the diagonal of a square
+that a quad also covers, and only that quad is left. Dissolve-faces works on
+regions, which can have any number of faces, so it passes each one to the
+many-input join.
 
 ---
 
@@ -2230,6 +2252,7 @@ fn faces_join(mesh: &mut Mesh, region: &[FaceRef],
     // gets back, what it is told, and whether the union we just minted has
     // a future. With NO double the two calling forms coincide entirely —
     // both keep the union — which is why this is a match on the PAIR.
+    // The search follows the radial cycle of the union's first side (§4.2).
     let double = find_face_with_same_edge_cycle(mesh, union);
 
     let (result, reported_double, union_survives) = match (double, report_double) {
@@ -2271,7 +2294,7 @@ fn faces_join(mesh: &mut Mesh, region: &[FaceRef],
     // classification collected standing, as wire edges and wire verts (disks
     // intact). Note an ADOPTED `result` survives either pass: a face coincident
     // with the union has no interior edge, so it is in no kill-set's incidence
-    // and cannot be in the region array either (§4.1.7 point 3).
+    // and cannot be in the array of a connected region (§4.1.7 point 3).
     //
     // `region` must hold DISTINCT faces (§4.1.6): the by-name arm would
     // otherwise kill a repeated entry twice.

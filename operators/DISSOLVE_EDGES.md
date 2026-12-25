@@ -1238,8 +1238,9 @@ The Euler-operator inventory the algorithm uses (per
 - **Vertex kill** / **edge kill** — for the GC sweeps at the start of
   phase 5.
 
-No SEMV, no loop-reverse, no edge-separate, no vertex-separate calls
-are needed.
+No SEMV, no edge-separate, no vertex-separate calls are needed. The only
+loop-reverse is the one inside the pairwise join, for two faces that run the
+same way along the edge ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.5).
 
 ---
 

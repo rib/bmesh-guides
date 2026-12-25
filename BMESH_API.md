@@ -476,12 +476,13 @@ fn BM_edge_rotate(mesh: &mut Mesh, e: Edge, counter_clockwise: bool,
 /// is killed in either `delete` mode, and the input face itself is handed back.
 /// Only arrays of two or more reach the classify / construct / kill body.
 ///
-/// Double report: if the constructed union duplicates a pre-existing face's
-/// corner cycle, the primitive **forks** on `double_out`. Passed `None`, it
-/// resolves the duplicate itself — the fresh union is killed and the
-/// pre-existing face is adopted (and reused, which also suppresses the
-/// per-corner attribute transfer onto it). Passed `Some(&mut _)`, both faces
-/// stay alive and the duplicate is reported back for the caller to resolve.
+/// Double report: if the constructed union has the same edges as another face,
+/// in the same cyclic order in either direction, the primitive **forks** on
+/// `double_out`. Passed `None`, it resolves the duplicate itself — the fresh
+/// union is killed and the pre-existing face is adopted (and reused, which
+/// also suppresses the per-corner attribute transfer onto it). Passed
+/// `Some(&mut _)`, both faces stay alive and the duplicate is reported back
+/// for the caller to resolve.
 /// **With no duplicate present — the common case — the two forms coincide**:
 /// both return the fresh union. See
 /// [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.2.
@@ -540,7 +541,9 @@ fn BM_faces_join(mesh: &mut Mesh, faces: &[Face], delete: bool,
 /// attached") (see
 /// [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.3). It
 /// carries the same two axes as the many-input form — `delete`, and the
-/// optional `double_out` fork — with the same meanings. All three of
+/// optional `double_out` fork — with the same meanings. If the two loops run
+/// along the edge in the same direction, `l_b`'s face is reversed first
+/// ([`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.5). All three of
 /// dissolve-edges (§6.4), dissolve-verts (§6.3) and dissolve-limit (§5.2)
 /// reach it as `delete = false` with no `double_out`; their own GC sweeps
 /// remove the wire geometry the call leaves behind.

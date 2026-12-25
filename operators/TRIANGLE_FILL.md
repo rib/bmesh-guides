@@ -838,7 +838,7 @@ its faces. Its fill edges are killed if the walk has yet to reach them. Its inpu
 edges stay as wire edges, and the vertices along it stay too.
 
 If both faces run the edge in the same direction, the join first reverses the
-second face. A refused join leaves it reversed. If the union has the same vertices
+second face. A refused join leaves it reversed. If the union has the same edges
 as a face already in the mesh, both faces stay.
 
 **Order.** The order decides which edges survive around a hole. On a mesh with no
