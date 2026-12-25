@@ -170,30 +170,31 @@ worked cardinalities in §1.1 pin them.
 > mark is applied in the **dispatch scan** (§4.4, pass one), the moment the
 > face is *recorded*, and no later pass ever takes it off. It therefore says
 > "the dispatcher recorded this face", **not** "this face was actually
-> re-split". Four consequences, all observable in a pinned slot:
+> re-split". Five consequences, all observable in a pinned slot:
 >
 > - A face whose template is later **abandoned** (§7.0.3) keeps its mark, even
 >   though it lays nothing.
 > - A fallback face whose connects are **all dropped** by the §7.1.1
 >   precondition keeps its mark, even though it stays whole.
-> - A **template-less face with `cut_count` ∉ {2}** — the pentagon with one cut
->   edge of §4.3 — is *recorded* (any non-zero cut count is recorded) and so is
->   **marked**, even though the apply pass finds no pattern for it and leaves it
->   flat. "Marked" and "re-split" genuinely come apart here.
-> - The only thing that keeps the mark off a cut face is the **flat-corner
->   guard** (§4.3.1) — and it does so *only on a face no template claimed*. The
->   guard zeroes the face's cut **count** before the record decision, and the
->   fallback's record decision is the one that reads that count; so a
->   guard-zeroed, template-less face is never recorded, hence never marked. A
->   guard-zeroed face that **did** match a template is recorded and marked
+> - A **template-less face with `cut_count` ∉ {2}** — the pentagon with one cut edge
+>   of §4.3 — is *recorded* (with `use_only_quads` off, any non-zero cut count is
+>   recorded) and so is **marked**, even though the apply pass finds no pattern for
+>   it and leaves it flat. "Marked" and "re-split" genuinely come apart here.
+> - The **flat-corner guard** (§4.3.1) keeps the mark off a cut face *only if no
+>   template claimed it*. The guard zeroes the face's cut **count** before the
+>   record decision, and the fallback's record decision is the one that reads that
+>   count; so a guard-zeroed, template-less face is never recorded, hence never
+>   marked. A guard-zeroed face that **did** match a template is recorded and marked
 >   exactly as usual, because template matching keys on the face's cut-edge
->   **mask**, which the guard does not touch (§4.3.1, "it only bites the
->   fallback"). Do not read the guard as a blanket "collinear cut edges ⇒ no
->   mark".
+>   **mask**, which the guard does not touch (§4.3.1, "it only bites the fallback").
+>   Do not read the guard as a blanket "collinear cut edges ⇒ no mark".
+> - With `use_only_quads` on, a face that did not have four corners before the
+>   cuts is never recorded, so it is never marked, whatever its cut count (§9.3).
 >
 > An implementation that makes the mark conditional on "at least one connect
 > landed" diverges on each of the first three; one that lets the guard suppress a
-> *template* face's mark diverges on the fourth.
+> *template* face's mark diverges on the fourth; one that records a face before
+> testing `use_only_quads` diverges on the fifth.
 
 Like the dissolve family's `region.out`, these are operator-framework
 plumbing for selection flush; downstream consumers may treat them as
@@ -533,7 +534,8 @@ recorded faces are re-split (pass three, in the reverse of the recorded order).
 subdivide has both on, so the dispatch table below is its actual behaviour.
 With a gating flag off, the corresponding case is instead left as a
 flat-cornered n-gon (the midpoint is inserted by §3 but not connected into
-the interior).
+the interior). That face is still recorded (§4.4). One that `use_only_quads`
+skips is not (§9.3).
 
 ### 4.1 Counting a face's cut edges
 
@@ -644,16 +646,15 @@ dedicated patterns (`STRAIGHT_CUT` is exactly this: it is the *absence* of
 a corner template, §5.2.1). For those the operator has **one** fallback,
 and it is narrow:
 
-> **The fallback fires iff `cut_count = 2` *and* the flat-corner guard
-> passes.** A template-less face with exactly two cut edges is re-split by
-> the **generic two-edge strip** (§7.1) — the two runs of cut verts are
-> zipped and joined with `cuts` connecting cuts — **unless** its two cut
-> edges *share a corner* and are **collinear** at that corner, in which
-> case the face is not re-split either. A template-less face with any
-> *other* cut count — one, three, four, … — is **not re-split at all**.
-> Its cut verts were already inserted on the rim by §3; a face the
-> fallback declines simply keeps them as flat (180°) corners and stays a
-> single (larger) n-gon.
+> **On a face `use_only_quads` does not skip (§9.3), the fallback fires iff
+> `cut_count = 2` *and* the flat-corner guard passes.** A template-less face with
+> exactly two cut edges is re-split by the **generic two-edge strip** (§7.1) — the
+> two runs of cut verts are zipped and joined with `cuts` connecting cuts —
+> **unless** its two cut edges *share a corner* and are **collinear** at that
+> corner, in which case the face is not re-split either. A template-less face with
+> any *other* cut count — one, three, four, … — is **not re-split at all**. Its cut
+> verts were already inserted on the rim by §3; a face the fallback declines simply
+> keeps them as flat (180°) corners and stays a single (larger) n-gon.
 
 So "generic connect" is not a universal safety net. A pentagon with one cut
 edge, or with three, comes out of the operator as a single flat-cornered
@@ -747,10 +748,11 @@ This is the pass numbering the rest of the guide uses. Nothing else in the
 guide numbers passes; where an older reading of the operator would say "phase
 one/two/three", read the box.
 
-> **Pass one — dispatch scan (§4.1–§4.3).** Walk the mesh's faces **in mesh
-> face order**, *before any edge is cut*. Match each face against its
-> **pre-cut** ring (§4.1, §4.2). For every face the dispatcher **records**,
-> store **four** things:
+> **Pass one — dispatch scan (§4.1–§4.3).** Walk the mesh's faces **in mesh face
+> order**, *before any edge is cut*. With `use_only_quads` on, first skip every face
+> that does not have four corners, before counting its cut edges, applying the guard
+> or matching a template (§9.3). Match each other face against its **pre-cut** ring
+> (§4.1, §4.2). For every face the dispatcher **records**, store **four** things:
 >
 > | Stored | Meaning | Read back by |
 > |---|---|---|
@@ -763,22 +765,23 @@ one/two/three", read the box.
 > The `geom.out` **re-split mark** is stamped here, on every recorded face,
 > and never revoked (§1).
 >
-> **A face is recorded iff a template matched it, *or* — no template having
-> matched — its cut count is non-zero *after the flat-corner guard (§4.3.1) has
-> had its say*.** The guard's zero is an input to the record **decision**, not a
-> stored value: **store the *true* count** (the table above), and let the guard
-> speak only here. The guard gates the **fallback** record only — template
-> matching keys on the cut-edge *mask*, which the guard does not touch, so a
-> template-matched face is recorded and marked even when the guard fired on it
-> (§4.3.1). Note also that the fallback record's condition is merely "non-zero",
-> not "= 2": a face no pattern claims and the fallback then *declines* is still
-> recorded and marked — a one-cut pentagon is recorded, marked, and does nothing
-> in pass three (§4.3).
+> **A face is recorded iff `use_only_quads` did not skip it and either a template
+> matched it, *or* — no template having matched — its cut count is non-zero *after
+> the flat-corner guard (§4.3.1) has had its say*.** The guard's zero is an input to
+> the record **decision**, not a stored value: **store the *true* count** (the table
+> above), and let the guard speak only here. The guard gates the **fallback** record
+> only — template matching keys on the cut-edge *mask*, which the guard does not
+> touch, so a template-matched face is recorded and marked even when the guard fired
+> on it (§4.3.1). Note also that the fallback record's condition is merely
+> "non-zero", not "= 2": a face no pattern claims and the fallback then *declines*
+> is still recorded and marked — with `use_only_quads` off, a one-cut pentagon is
+> recorded, marked, and does nothing in pass three (§4.3).
 >
 > With that split, each consumer reads exactly one quantity and there is nothing
-> to reconcile: **record decision** → guard-adjusted count (here, and nowhere
-> else); **fallback** (§7.1) → the recorded count, 2 on every face it
-> re-splits; **template dispatch** (§4.1) → the mask.
+> to reconcile: **record decision**, after the `use_only_quads` test →
+> guard-adjusted count (here, and nowhere else); **fallback** (§7.1) → the
+> recorded count, 2 on every face it re-splits; **template dispatch** (§4.1) →
+> the mask.
 >
 > **Pass two — edge splits (§3).** Every input edge is cut; every midpoint is
 > inserted. Faces are untouched apart from gaining flat rim corners.
@@ -797,8 +800,9 @@ one/two/three", read the box.
 Two things about this sequence are observable and two are not:
 
 - **Not observable:** whether you fuse passes one and two. The dispatch key is
-  a function of the input edge set and the pre-cut vertex positions only
-  (§4.1, §4.3.1), so matching before or after the cuts yields the same records.
+  a function of the input edge set and the pre-cut corner counts and vertex
+  positions only (§4.1, §4.3.1), so matching before or after the cuts yields the
+  same records.
 - **Not observable:** the pass-one *scan* order in isolation. It matters only
   through the reversal below.
 - **Observable:** that pass three is the **reverse** of pass one. One face's
@@ -4692,10 +4696,17 @@ that configuration. The remaining cases:
   `use_only_quads` on, the quad side re-splits (its §5.1 one-edge
   pattern fires off the shared midpoint) while the non-quad side is left
   flat — the midpoint sits as a 180° corner on the non-quad's rim, raising
-  its corner count by one but not splitting it. With `use_only_quads`
-  **off** (the default), both faces re-split off the shared midpoint
-  (§5.1 / §6.1), so the two configurations produce distinct topology on
-  the non-quad side: this is the contrast that makes the gate observable.
+  its corner count by one but not splitting it.
+
+  With `use_only_quads` **off** (the default), what changes depends on the
+  non-quad:
+
+  - A triangle re-splits off the shared midpoint (§6.1, with `use_single_edge`
+    on), so the mesh differs. So does a triangle or n-gon with two cut edges
+    that the fallback splits (§7.1).
+  - An n-gon with one cut edge, or with three or more, stays flat either way
+    (§4.3). The mesh is the same and only `geom.out` differs: it lists the n-gon
+    with the option off and leaves it out with it on.
 - The **`use_grid_fill` fill shape for `cuts ≥ 2`**: with the flag on, the
   fully-cut quad's fill deepens from the `cuts = 1` one-inner-vert plus to
   the regular `(N+1) × (N+1)` grid (§9.5.1). With it off, the fully-cut
@@ -5875,7 +5886,7 @@ reverse and performs a bounded local search per connect. What it does avoid is
 any *global* search, heap, or fixed-point iteration — which is why it is still
 cheap enough to drive interactive loop-cut and primitive construction.
 
-Persistent allocations: the record stack pass one builds (one entry per touched
+Persistent allocations: the record stack pass one builds (one entry per recorded
 face — a LIFO, since pass three consumes it in reverse), the per-face vert
 tables the multi-cut patterns build (for `cuts ≥ 2`), and the output buffers.
 For the `cuts = 1` core the per-face working set is a handful of vert handles.
