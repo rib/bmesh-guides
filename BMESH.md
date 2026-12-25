@@ -679,13 +679,18 @@ not vary smoothly with the type's width or its arithmetic. Four cases:
   values. This is the case the mean-value weights are designed for and the one
   parity tests exercise.
 - **The 32-bit integer property layer** *does* define an interpolation, and it
-  **blends**. It is *not* a copy/nearest layer. The weighted sum is accumulated in
-  **floating point** over the same `n` weights, and the result is then rounded
-  **half away from zero** (`0.5 → 1`, `−0.5 → −1`) — *not* round-half-to-even, and
-  *not* truncation. So sources `100` and `104` at weights `(0.875, 0.125)` give
+  **blends**. It is *not* a copy/nearest layer. Each source is converted to single
+  precision, multiplied by its single-precision weight and added to a
+  single-precision sum. The sum is then rounded **half away from zero**
+  (`0.5 → 1`, `−0.5 → −1`) — *not* round-half-to-even, and *not* truncation. So
+  sources `100` and `104` at weights `(0.875, 0.125)` give
   `round(100.5) = 101`, while `100` and `101` at the same weights give
   `round(100.125) = 100`. "Copy the dominant source corner" would give `100` in
-  both cases and is wrong.
+  both cases and is wrong. The precision decides ties. Sources `3` and `0` at the
+  single-precision weights nearest `5/6` and `1/6` sum to `2.5` and give `3`; a
+  double-precision sum with the same weights gives `2`. Above `2^24` the
+  conversion rounds too: a blend of sources that all hold `16777217` gives
+  `16777216`.
 
   **This does not generalise across the integer family.** The narrower and
   vector-valued integer types — the **8-bit** integer property layer and the
@@ -727,8 +732,8 @@ with an upper clamp and no normalisation (§10.4.3).
 > which are not merely "nearest" but are not written *at all*. There is no
 > nearest-source policy anywhere in this taxonomy. Where a source value does appear
 > unchanged at the destination it is because of an *identity* — an exact
-> short-circuit (§10.1.3), or a blend over sources that all agree — not because
-> anything picked a winner.
+> short-circuit (§10.1.3), or a blend over sources that all agree, up to single
+> precision — not because anything picked a winner.
 
 Because the weight vector is computed once per query point, the per-loop layers
 and the per-vertex layers of the same query corner are blended by the *identical*

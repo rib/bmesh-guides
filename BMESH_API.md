@@ -402,7 +402,9 @@ fn BM_edge_split(mesh: &mut Mesh, e: Edge, v: Vert, t: f32)
     -> (Vert /* new vertex */, Edge /* new edge */);
 
 /// Split `e` into `cuts + 1` segments with evenly spaced new vertices.
-/// Returns the new vertices in order along the edge.
+/// Returns the new vertices in order along the edge. Cuts from the second
+/// stored endpoint, so the vertices are created in the reverse of the returned
+/// order.
 fn BM_edge_split_n(mesh: &mut Mesh, e: Edge, cuts: usize)
     -> Vec<Vert>;
 

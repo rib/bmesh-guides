@@ -61,11 +61,9 @@ Catmull–Clark step would make on a fully-selected mesh.
 
 For the per-edge midpoint kernel split this operator leans on, see
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8 (the
-split-edge-make-vert Euler operator, `bmesh_kernel_split_edge_make_vert`,
-exposed for refinement as `BM_edge_split` / `BM_edge_split_n`). For the
-per-face connecting split, see the face-split Euler operator
-(`BM_face_split`, the split-face-make-edge / SFME form) in the same
-section. This operator is a *composition* of those two Euler operators
+split-edge-make-vert Euler operator). For the per-face connecting split, see the
+face-split Euler operator (`BM_face_split`, the split-face-make-edge / SFME form)
+in the same section. This operator is a *composition* of those two Euler operators
 plus a per-face pattern dispatcher.
 
 ---
@@ -74,7 +72,7 @@ plus a per-face pattern dispatcher.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `edges` | edge set | (required) | The edges to cut. Each is split into `cuts + 1` equal segments. An edge **not** in this set is never cut, but a face *bordered* by a cut edge is still re-split (§4). |
+| `edges` | edge set | (required) | The edges to cut. Each is split into `cuts + 1` equal segments. An edge listed twice is cut once, and the order of the list has no effect (§3). An edge **not** in this set is never cut, but a face *bordered* by a cut edge is still re-split (§4). |
 | `cuts` | int | `1` | Number of midpoint verts to insert per edge. `cuts = 1` is the core single-midpoint case (the bulk of this guide). `cuts = N` inserts `N` evenly-spaced verts at `t = i/(N+1)` (§3.3) and the per-face patterns generalise to `(N+1) × (N+1)` lattices; that generalisation is now fully distilled in §9.5. |
 | `smooth` | float | `0.0` | Catmull–Clark smoothing offset (§9.1). At `0.0` (the core) midpoints land exactly on the straight segment between the edge's endpoints. |
 | `smooth_falloff` | enum | `SMOOTH` | The falloff curve applied to the `smooth` offset (§9.1). No effect when `smooth = 0`. |
@@ -337,6 +335,11 @@ The operator walks the `edges` input and splits each one. This pass is pure
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8
 split-edge-make-vert: it does not look at faces at all.
 
+The listed edges are first gathered into a set, so an edge listed twice is cut
+once and its faces match their patterns as usual. The set is cut in the mesh's
+edge iteration order, whatever order the caller lists the edges in. That order
+fixes the creation order of the cut verts and of the edge pieces.
+
 It is called *pass two* because the per-face **dispatch scan** (§4.4, pass
 one) runs **before** it, against each face's pre-cut ring; the re-split
 (pass three) runs after. §4.4 gives the full three-pass sequence and says
@@ -453,15 +456,21 @@ straight segment).
                    t=1/4  t=2/4  t=3/4
 ```
 
-The kernel split is the same split-edge-make-vert Euler operator as the
-single-cut case (§3.1), invoked `N` times along `e` (equivalently the
-multi-vert split-edge form, `BM_edge_split_n`, which inserts all `N`
-verts in one call). As in §3.1, **every radial cycle is preserved**:
-each loop of each face incident to `e` is duplicated `N` times so the
-face's loop cycle now reads `... v_a → m1 → m2 → ... → mN → v_b ...`,
-with all `N` midpoints sitting as flat (180°) corners on the rim until
-the re-split pass (§4.4) re-splits the face. All `N` midpoints are **tagged**
-as inner / newly created (§3.1) so the re-split pass can find them.
+The kernel split is the split-edge-make-vert operator of §3.1, invoked `N`
+times. Each cut targets the first stored endpoint of the retained edge, which
+after the first cut is the vert just placed. The new edges are created in the
+order `v_a–m1`, `m1–m2`, and so on, and the original edge ends up as the last
+piece, `mN–v_b`. Each piece stores its endpoints in the order written here. The
+multi-cut split listed in [`../BMESH_API.md`](../BMESH_API.md) §5 is not a
+substitute: it cuts from the second endpoint, so it creates the verts in the
+opposite order and rounds integer layers from the other end.
+
+As in §3.1, **every radial cycle is preserved**: each loop of each face
+incident to `e` is duplicated `N` times so the face's loop cycle now reads
+`... v_a → m1 → m2 → ... → mN → v_b ...`, with all `N` midpoints sitting as flat
+(180°) corners on the rim until the re-split pass (§4.4) re-splits the face. All
+`N` midpoints are **tagged** as inner / newly created (§3.1) so the re-split pass
+can find them.
 
 Because the midpoint insertion is purely per-edge and shared-midpoint
 (§2), a cut **interior** edge gets its `N` midpoints **once**, seen by
@@ -469,6 +478,34 @@ both incident faces' loop cycles — so a multi-cut of a shared edge is
 crack-free for the same reason the single-cut is (each midpoint vert is
 a single shared element, not duplicated per face). This is what lets a
 fully-multi-cut grid stay welded (§9.5).
+
+**Customdata at the `N` cut verts.** Cut `i` blends the value at the vert placed
+just before it (`v_a` for the first cut) with the value at `v_b`:
+
+```text
+   x_0 = value at v_a
+   x_i = (1 - f_i)·x_{i-1} + f_i·(value at v_b)      f_i = 1 / (N + 2 - i)
+```
+
+`f_i`, `1 - f_i` and the sum are all computed in single precision, which decides
+ties in a layer that rounds ([`../BMESH.md`](../BMESH.md) §10.1.4).
+
+A float layer gets the lerp at `t_i`, up to float rounding. A layer that rounds
+(32-bit integers, [`../BMESH.md`](../BMESH.md) §10.1.4, and byte colours) rounds
+at every cut, and the next cut reads the rounded value. A byte colour rounds each
+channel to the nearest integer, halves up, and clamps to 0–255. With `v_a = 28`,
+`v_b = 47` and `N = 2` the cuts hold 34 and 41. Cutting the same edge from the
+other end gives 41 and 35, so the vert nearer 28 would hold 35.
+
+Vertex layers follow this rule on the edge's endpoints. Corner layers follow it
+once in each face on the edge, on that face's own two corners. Both start at the
+edge's first stored endpoint `v_a`, also in a face whose loop runs from `v_b` to
+`v_a`.
+
+A layer whose type does not interpolate ([`../BMESH.md`](../BMESH.md) §10.1.4)
+keeps the copy the edge split made. A cut vert holds `v_a`'s value. A new corner
+holds the value of the corner before it in its own face's loop order, so two
+faces that run along the edge in opposite directions copy from opposite ends.
 
 The ordering of the `N` midpoints along the edge is the load-bearing
 input to the per-face multi-cut re-split (§9.5): the patterns walk each
@@ -593,10 +630,11 @@ particular cyclic index. It rotates a canonical pattern template around
 the face's loop cycle until the template's "this edge is cut / this edge
 is not" mask lines up with the face's actual cut mask. The matched
 rotation supplies the **start corner** the pattern's surgery is phrased
-relative to. Two implementations that walk the loop cycle in the same
-direction and match the same rotation produce identical fragments; the
-canonical comparison (§8) is tolerant of the residual face-identity
-reshuffling either way.
+relative to. Rotations are tried in loop order, starting with the pattern's first
+corner on the face's first corner. The first match is taken. Two implementations
+that walk the loop cycle in the same direction and match the same rotation
+produce identical fragments; the canonical comparison (§8) is tolerant of the
+residual face-identity reshuffling either way.
 
 That start corner is also the pattern's **anchor**: it is a rim corner of the
 *pre-cut* face (an endpoint of the matched cut edge), so it survives §3's
@@ -809,9 +847,9 @@ connect**, laid one after another. The pairs are named against the face's
 *pre-split* corner ring, but by the time the second or third pair is laid
 the original face has already been carved into fragments — so "connect
 `a` to `b`" does not mean "split *the face*". §7.0 states the targeting
-rule that makes the pair lists well-defined (and order-insensitive); it is
-normative for every **template** below, and the pseudocode in §9.5 leans on
-it directly. It is *not* the rule the **fallback** uses — §5.2.1 and §6.2
+rule that makes the pair lists well-defined once the pairs are laid in the order
+given; it is normative for every **template** below, and the pseudocode in §9.5
+leans on it directly. It is *not* the rule the **fallback** uses — §5.2.1 and §6.2
 are the fallback wearing a template's clothes, and §7.1 explains why they
 bypass §7.0 and what they substitute for it.
 
@@ -1072,8 +1110,7 @@ contributes `+1E / +1F`.
 Attribute interpolation. The two rim midpoints `m01`, `m12` follow the
 ordinary §7.2 two-source-linear rule — each is the `t = 0.5` blend of its
 own cut edge's endpoints (per-vert CD), and its per-loop CD is the
-along-that-edge lerp. There is **no inner vert**, so the §5.4 polygon-wide
-centroid blend does not arise here. The triangle and pentagon fragments
+along-that-edge lerp. There is no inner vert. The triangle and pentagon fragments
 each inherit the original quad's per-face CD verbatim (the §7.2
 one-source-per-fragment copy, like [`DUPLICATE.md`](DUPLICATE.md) §4); the
 connecting edge `m01–m12` and its two loops take default / copied
@@ -1172,9 +1209,8 @@ strategy with `ΔV = +3` — the extra vert is `c`.
 Attribute interpolation. The two rim midpoints follow the ordinary §7.2
 two-source-linear rule. The inner vert `c` is the §7.2 *two-source*
 blend of the `m01–m12` edge's endpoints at `t = 0.5` (i.e. the average
-of `m01` and `m12`) — **not** the polygon-wide centroid blend of §5.4's
-four-edge inner vert, because `c` is born from a single interior
-edge-split, not a face-wide fill. Each fragment inherits the original
+of `m01` and `m12`), the rule §5.4's inner vert follows on its own bar.
+Each fragment inherits the original
 quad's per-face CD verbatim (§7.2 one-source copy); the new interior
 edges and their loops take copied/default attributes the way any
 face-split's new edge does.
@@ -1226,7 +1262,7 @@ same V/E/F triple but differ in fragment shape and in which corners the
 second cut touches.
 
 Attribute interpolation. Both rim midpoints follow the §7.2 two-source
-rule; there is no inner vert, so no face-wide blend arises. Each
+rule; there is no inner vert. Each
 fragment copies the original quad's per-face CD (§7.2).
 
 #### 5.2.4 Adjacent edges, `FAN`
@@ -1279,7 +1315,7 @@ new edges both terminate at `v3` (a degree-4 fan hub), whereas PATH's
 two cuts chain `m01–m12` then `v0–v2`.
 
 Attribute interpolation. Both rim midpoints follow the §7.2 two-source
-rule; no inner vert, so no face-wide blend. Each fragment copies the
+rule; there is no inner vert. Each fragment copies the
 original quad's per-face CD (§7.2). The far corner `v3` keeps its
 original attributes (it is an original corner, not a new vert) but
 becomes a degree-4 hub after the fan.
@@ -1366,12 +1402,13 @@ remaining two connects hang off it. In order:
 
 Each connect is targeted per §7.0, and the endpoint order within each pair is
 normative (§7.0.1) — note that `c` is named **first** in step 3 and **second** in
-step 4. Step 2 is why `c` is inner-marked by the ordinary rule (it is created on
-the §3 midpoint-insertion path, not by the fill as such) and why its attributes
-are a *two-source* blend along the `m01–m23` bar; §7.2's "centroid of the face's
-corners" is the same value only because the bar's own endpoints are already the
-midpoints of two opposite edges. Implement step 2 as an edge split, not as a
-centroid vert dropped into the middle of a face.
+step 4. Step 2 creates `c` on the §3 midpoint-insertion path, so `c` is
+inner-marked by the ordinary rule. Its vertex and corner layers are the
+two-source blend of `m01` and `m23` (§7.2). For a float layer that equals the
+average of the four corners, up to float rounding. An integer layer rounds twice,
+at the rim cuts and again at `c`: corners `0, 1, 0, 0` give rim values
+`m01 = 1` and `m23 = 0`, so `c` holds 1, where one average of the four corners
+would give 0. Implement step 2 as an edge split.
 
 Steps 3 and 4 are also where this pattern is exposed to §7.0's hazards: they name
 `c`, a vert that did not exist when the pattern was matched, and their carriers
@@ -1390,8 +1427,8 @@ For `cuts = 1`, this single-inner-vert plus is the pattern `use_grid_fill`
 produces; the same flag produces a genuinely finer `(N+1) × (N+1)` grid for
 `cuts ≥ 2` (§9.5.1), by the same shape — lay the bars, subdivide each, then zip
 the lattice. With the flag off, the fully-cut quad is not filled at any `cuts` —
-it is left as a flat-cornered n-gon. The inner vert `c` lands at the quad's
-centroid; its attributes are interpolated from the four corners (§7.2). The
+it is left as a flat-cornered n-gon. The inner vert `c` lands at the average of
+the quad's four corners. The
 A/B scaffold for the `quad`-all-four-edges case pins this plus-split (1
 quad → 2×2 grid, +5 V, 4 faces) directly against the BMOP (§8).
 
@@ -1399,8 +1436,9 @@ quad → 2×2 grid, +5 V, 4 faces) directly against the BMOP (§8).
 **does** mark its interior geometry inner: the inner vert(s) `c`, every
 interior connecting edge, and every new fragment **face** are stamped
 inner, so they all land in `geom_inner.out` (alongside the rim midpoints,
-which are inner for every pattern). One fragment keeps the original face's
-identity and is *not* re-stamped, so `geom_inner.out`'s face count is one
+which are inner for every pattern). The cell at `v2`, the corner opposite the
+pattern's first corner `v0`, keeps the original face's handle and is not
+re-stamped, so `geom_inner.out`'s face count is one
 short of the total fragment count; the missing face re-enters `geom.out`
 through the per-face re-split mark. For `cuts = N` the fill subdivides its
 plus-edges into the `(N+1) × (N+1)` lattice (§9.5.1) and marks **all** of
@@ -1558,7 +1596,9 @@ each targeted per §7.0 (and, per §7.0.1, each named first-endpoint-first — t
 order within a pair is normative). The second and third in particular land on
 the regions the earlier connects left behind, not on the original triangle: by
 the time `m12 — m01` is laid, no face with all three midpoints on its rim
-exists any more.
+exists any more. If the first connect is refused, the other two are not laid
+(§9.5.2).
+
 This is the triangle analogue of the quad four-edge case but produces a
 *flat* 4-way split with no inner vert (the centre triangle's corners are
 the three midpoints). The A/B scaffold for the `tri`-all-three-edges case
@@ -1569,8 +1609,8 @@ BMOP (§8).
 that marks its interior geometry inner: the three connecting edges and the
 new fragment **faces** are stamped inner, so they enter `geom_inner.out`
 (the three rim midpoints are inner as always; there is no interior vert at
-`cuts = 1`). As in §5.4, one fragment keeps the original face's identity
-and is not re-stamped, so the missing face re-enters `geom.out` via the
+`cuts = 1`). The corner triangle at `v0`, the pattern's first corner, keeps the
+original face's handle and is not re-stamped, so the missing face re-enters `geom.out` via the
 per-face re-split mark. For `cuts = N` the fill builds the triangular
 lattice (§9.5.2) and marks all its interior verts/edges/faces inner.
 
@@ -1871,8 +1911,10 @@ return an error here, and must **not** mint the 2-gon. (Blender's own debug
 builds do trip an internal consistency check on the adjacent case — it is
 treated there as a "cannot happen" — but the shipped behaviour is the
 well-defined drop above, and the case *does* happen on ordinary manifold
-input, so the drop is what a parity implementation must reproduce. Every
-caller in the operator is written to tolerate a connect returning nothing.)
+input, so the drop is what a parity implementation must reproduce.) The one-edge
+fans, the `PATH` and `FAN` strategies and the three-edge quad ignore a refused
+connect. The fills are covered in §9.5.1 and §9.5.2. If INNERVERT's corner cut is
+refused, lay neither `c` nor its spoke; the reference has no defined result there.
 
 **Worked witness — the smallest one.** A quad `(v0, v1, v2, v3)` and a
 triangle `(v1, v0, v2)` sharing the two edges `{v0,v1}` and `{v1,v2}` (the
@@ -2212,10 +2254,12 @@ the load-bearing one; see §8.
 *well-defined* statement of the behaviour, not a guard the reference
 implementation writes explicitly. What it actually does is re-derive the ring
 from the shrunken face and index into it with the pattern's original indices —
-which, for a carved-away face, address corners the ring no longer has. On every
-configuration reachable here the outcome is nevertheless *nothing laid*, and the
-agreement is **empirical** — it is what the oracle does, on the fixtures pinned
-in §8, not a theorem. Resist the neat-sounding argument that a carved face is
+which, for a carved-away face, address corners the ring no longer has. On the
+fixtures pinned in §8 the outcome is nevertheless *nothing laid*. That does not
+hold in general. When a face is carved by a neighbour that shares two of its cut
+edges, the pattern's indices can reach verts left in the table by an earlier
+face, and the reference then lays connects between them, crashes or does not
+return. Such a case has no result to match, so abandon the face there too. Resist the neat-sounding argument that a carved face is
 *bound* to lay nothing because "the survivor is a triangle and every pair of a
 triangle's corners is adjacent, so §7.0.2 drops it": the reference does **not**
 draw its pairs from the surviving fragment's corner set in the first place — it
@@ -2293,9 +2337,9 @@ and shares their reverse apply order, §7.0.3(a). Like a template, it does not
 resolve its pairs ahead of its own turn — not in the dispatch scan, where the
 cut verts do not yet exist, and not in a snapshot taken once the cuts are in.)
 
-That is sound, but only under a convention worth stating, because the guide
-elsewhere warns you *not* to rely on which fragment keeps a parent's handle
-(§8's fragment-face identity reshuffling; §9.5.3.1). The two conditions are:
+That is sound, but only under a convention worth stating, because the canonical
+comparison does not check which fragment keeps the handle (§8). The two
+conditions are:
 
 1. Split-face-make-edge **retains the input face handle on the side carrying
    the boundary from `l_a` forward to `l_b`**
@@ -2715,7 +2759,9 @@ Two kinds of new vert get attributes:
 
 - **Edge midpoint `m`** (every cut). Its per-vert customdata is the
   **linear blend** of the edge's two endpoints at the cut parameter `t`
-  (so `0.5·a + 0.5·b` for the core midpoint). Each **loop** that gains
+  (so `0.5·a + 0.5·b` for the core midpoint). With several cuts the blend is
+  repeated cut by cut, as §3.3 gives, and a layer that rounds can differ from
+  one lerp at `t`. Each **loop** that gains
   `m` as a corner gets per-loop customdata (UVs, vertex colours)
   linearly interpolated *along that loop's edge* — i.e. blended between
   the two loops of the face that flanked the cut edge, at the same `t`.
@@ -2727,11 +2773,17 @@ Two kinds of new vert get attributes:
   of the edge endpoints' UVs — *subject to the canonical form actually
   comparing the UV axis* (§8).
 
-- **Inner vert `c`** (four-edge quad, §5.4). Its per-vert customdata is
-  the blend of the **face's** corner verts (the centroid blend, equal
-  weights for a quad). Its loop customdata is the per-corner average of
-  the face's loops. This is the one place subdivide does a polygon-wide
-  (rather than along-one-edge) blend.
+- **Interior vert** (§5.2.2, §5.4, §9.5.1, §9.5.2). It is made by cutting an
+  edge the re-split has just laid, so it follows the same two-source rule along
+  that edge, for vertex layers and for the corner layers of both faces on the
+  edge. Its sources are the values already on the edge's two ends. At a rim cut
+  vert those are blended values, and in an integer or byte-colour layer they are
+  already rounded. No interior vert is blended from the face's corners in one
+  step.
+
+A connect gives each of the two faces a copy of the corner data at both of its
+ends. In a layer that interpolates, every cell around an interior vert therefore
+holds the same corner value there.
 
 No new edge or face introduces attributes of its own beyond what it
 inherits: a split fragment's per-face customdata is **copied** from the
@@ -2750,12 +2802,13 @@ Two subdivide-edges implementations are compatible if, for every
 **isomorphic per
 [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
-- **Fragment-face identity reshuffling.** Which fragment of a re-split
-  face keeps the "original" face's identity, and the iteration order of
-  the output buffers, depend on loop-cycle start corner and split order.
-  The canonical comparison is tolerant of face/edge identity reshuffling;
-  what is pinned is the *set* of fragments (their corner rings) and the
-  midpoint/inner vert positions.
+- **Fragment-face identity.** The canonical comparison ignores which fragment
+  of a re-split face keeps the original face's handle, and the order of the
+  output buffers. It compares the set of fragments (their corner rings) and the
+  midpoint and inner vert positions. The kept fragment is still determined by
+  the face's first corner and the split order, and a caller can see it: it is
+  the fragment missing from a grid fill's `geom_inner.out`, and the one that
+  stays selected. §9.5.1 and §9.5.2 name it for the fully cut faces.
 
 - **Pattern rotation tiebreak.** When a face's cut mask is symmetric (e.g.
   a quad with two opposite edges cut — two rotations match), the chosen
@@ -2763,7 +2816,9 @@ Two subdivide-edges implementations are compatible if, for every
   resulting topology, because the two rotations produce congruent
   fragments. A/B fixtures should avoid configurations whose distinct
   rotations produce *non-congruent* fragments unless both sides' rotation
-  direction is known to match.
+  direction is known to match. On a fully cut face every rotation matches, and
+  the choice decides the kept handle, the creation order and the values in
+  integer layers. Use §4.2's order there.
 
 - **Floating-point determinism on midpoint positions.** Midpoints are a
   single lerp at `t = 0.5`; for the core (no smooth, no fractal) the
@@ -2854,7 +2909,8 @@ outcome either way.
 
 - **Quad with a UV layer, all four edges cut.** Pins the §7.2 linear
   midpoint UV interpolation (each rim midpoint's UV is the average of its
-  edge's two corners; the §5.4 inner vert's UV is the face-corner average)
+  edge's two corners; the §5.4 inner vert's UV is the average of the two rim
+  midpoints its bar joins)
   — *subject to the canonical-form coverage note above*.
 
 - **Multi-cut (`cuts ≥ 2`), the canonical lattice cases (§9.5).** Drive
@@ -2868,6 +2924,12 @@ outcome either way.
     `cuts = 3` → **V 15 / E 30 / F 16** (three interior verts).
   - One-edge quad / triangle at `cuts = 2` (§9.5.3 fans):
     **V 6 / E 8 / F 3** and **V 5 / E 7 / F 3**.
+  - Corner data and the kept handle of a fully cut face (§9.5.1, §9.5.2):
+    decorate a quad and a triangle with a UV and an integer corner layer, and
+    pick integers for which one blend of the source corners gives another
+    answer. Corners `4, 27, 15, 54` on the quad and `24, 10, 48` on the
+    triangle do so at `cuts = 2` and `cuts = 3`. Rotate the face's first corner
+    to test the kept handle.
   - Shared interior edge of two quads at `cuts = 2` (§9.5.4 crack-free):
     `two_quads_shared_edge`, shared edge, **V 8 / E 13 / F 6**.
 
@@ -4147,8 +4209,9 @@ writes to the deferred scratch store (the note in §9.2.3) and always reads
 the corner's *unchanged* input `v.co` for the noise sample, each cut edge
 that touches the corner **recomputes the corner's displaced position from
 scratch and overwrites the scratch slot**. The result is therefore the
-displacement contributed by the **last cut edge in the input edge list that
-is incident to that corner** — a single application, not a running sum.
+displacement contributed by the last cut edge at that corner in the mesh's edge
+iteration order, the order the edges are cut in (§3). It is a single application,
+not a running sum, and the order of the caller's list does not matter.
 
 Two consequences an implementor must reproduce for bit parity:
 
@@ -4160,17 +4223,12 @@ Two consequences an implementor must reproduce for bit parity:
   endpoint normal). So the surviving displacement is `tvec`-from-the-corner
   scaled by the **last incident edge's** length and projected onto the
   **last incident edge's** frame.
-- Consequently the **order of the input edge list is observable** at shared
-  corners whenever the incident cut edges differ in length or in averaged
-  normal. Two backends that present the cut edges in the same order land the
-  corner identically; a backend that reorders the edge set may land a shared
-  corner on a different (but equally valid) last-writer displacement. On a
-  flat, equal-length fixture (e.g. the axis-aligned unit `Fixture::quad`)
-  every incident edge has the same length and the same `+z` averaged normal,
-  so the last-writer ambiguity collapses and the corner is order-independent
-  — which is why the flat-quad scaffolds are stable regardless of edge
-  order. The order-sensitivity only surfaces on a fixture whose shared
-  corner joins cut edges of differing length or differing averaged normal.
+- The mesh's edge order is therefore observable at a shared corner whenever its
+  cut edges differ in length or in averaged normal. On a `2 × 1` rectangle whose
+  edges are stored `3–0`, `0–1`, `1–2`, `2–3`, vert 0 moves by the long edge
+  `0–1`, twice as far as the short edge `3–0` alone would move it, even when the
+  caller lists `0–1` first. On a flat square every edge has the same length and
+  averaged normal, so the choice of edge changes nothing.
 
 ##### 9.2.3.4 The exact tangent basis (`tangent_frame`)
 
@@ -4692,14 +4750,93 @@ same shared-midpoint contract as §2 but with `N` welds instead of one.
 Subdividing every edge of a quad mesh at `cuts = N` therefore yields a
 uniformly `N`-times-finer quad grid.
 
-**Attribute interpolation.** Each rim midpoint is the §7.2 two-source
-lerp of its edge's endpoints, now at `t = i/(N+1)` rather than `0.5`.
-Each interior lattice vert is a **bilinear** blend of the quad's four
-corners at its `(u, v)` grid coordinates (`u = col/(N+1)`,
-`v = row/(N+1)`) — the multi-cut generalisation of the §5.4 single inner
-vert's equal-weight centroid (which is the bilinear blend at the centre
-`(0.5, 0.5)`). Per-loop CD follows the same bilinear rule across the
-face's corner loops.
+**Construction.** The fill is a sequence of connects and edge cuts. That sequence
+decides the integer values, the kept handle and the creation order below.
+
+Let `c0` be the pattern's first corner and `c1`, `c2`, `c3` the other corners in
+loop order. Every edge is cut, so the first rotation tried matches (§4.2) and
+`c0` is the face's first corner. Name the grid nodes `g[i][j]` with
+`0 ≤ i, j ≤ N + 1`: `i` counts from the side `c3–c0` to the side `c1–c2`, and `j`
+counts from the side `c0–c1` to the side `c2–c3`.
+
+```text
+   N = 2:
+
+   c3 ------ g[1][3] -- g[2][3] ------ c2        c0 = g[0][0]
+   |            |          |            |        c1 = g[3][0]
+   g[0][2] - g[1][2] -- g[2][2] - g[3][2]        c2 = g[3][3]
+   |            |          |            |        c3 = g[0][3]
+   g[0][1] - g[1][1] -- g[2][1] - g[3][1]
+   |            |          |            |        bar i runs upward,
+   c0 ------ g[1][0] -- g[2][0] ------ c1        g[i][0] to g[i][3]
+```
+
+```rust
+// Bars, from the side c0–c1 to the side c2–c3.
+for i in 1..=n {
+    let bar = connect(g[i][0], g[i][n + 1]);
+    g[i][1..=n] = cut_edge(bar, g[i][0], n); // §3.3, with v_a = g[i][0]
+}
+// Cross edges, one column of cells at a time.
+for i in 1..=n + 1 {
+    for j in 1..=n {
+        connect(g[i][j], g[i - 1][j]);
+    }
+}
+```
+
+Each connect is targeted per §7.0, first-named vert first. Bar `i` is cut before
+bar `i + 1` is laid. At `N = 1` this is the §5.4 pair list.
+
+**Corner and vertex data.** A cell corner at a source corner keeps the source
+corner's value. A rim node gets the §3.3 blend of the two source corners on its
+side, measured from that edge's first stored endpoint. An interior node `g[i][j]`
+gets the §3.3 blend along bar `i`, with `g[i][0]` as `v_a` and `g[i][N+1]` as
+`v_b`. In a layer that interpolates, all four cells around an interior node hold
+the same value there. Vertex layers follow the same rule.
+
+For a float layer the result is the bilinear blend of the four corners at
+`u = i/(N+1)`, `v = j/(N+1)`, up to float rounding. An integer or byte-colour
+layer can differ from that blend, because every cut rounds. Take corner values
+`4, 27, 15, 54` for `c0..c3`, with each side's edge stored in loop order, at
+`N = 3`:
+
+```text
+   side c0–c1, cut from c0:   4 | 10  16  22 | 27      g[1][0] = 10
+   side c2–c3, cut from c2:  15 | 25  35  45 | 54      g[1][4] = 45
+   bar 1, cut from g[1][0]:  10 | 19  28  37 | 45      g[1][3] = 37
+```
+
+One bilinear blend gives 36 at `g[1][3]`.
+
+**The cell that keeps the source face's handle** is the one at `c2`, the corner
+opposite `c0`, at every `N`. A connect leaves the carrier's handle on the side
+that runs forward from the first-named vert (§7.0.1). Each bar therefore takes
+the `c0` side off as a new face, and each cross edge takes off the cell nearer
+the side `c0–c1`. The other `(N+1)² − 1` cells are new faces. They are the ones
+in `geom_inner.out`, and they are not selected when the source face was.
+
+**Refused connects.** The kept cell and the creation order below hold when every
+connect lands on a fragment of this face (§7.0). A refused cross edge is skipped.
+If a bar is refused, it is not cut and the next bar is laid; skip the cross edges
+that name its missing nodes. The reference has no defined result for that last
+case.
+
+**Creation order.** The source face and the rim already exist when the fill
+starts: the rim was made in pass two (§3). The fill then creates:
+
+- **Verts:** bar by bar, `g[i][1]` to `g[i][N]`.
+- **Edges:** for each bar, the connect's edge and then `N` more. The connect's
+  edge ends up as the last piece, `g[i][N]–g[i][N+1]`. The others are
+  `g[i][0]–g[i][1]` up to `g[i][N−1]–g[i][N]`. The cross edges follow in loop
+  order. Each edge stores its endpoints in the order written here, a cross edge
+  as `g[i][j]–g[i−1][j]`.
+- **Faces:** one per bar, which ends up as the cell between bars `i − 1` and `i`
+  on the side `c2–c3`, with the side `c3–c0` as bar 0. Then one per cross edge:
+  the cell with corners `g[i−1][j−1]`, `g[i][j−1]`, `g[i][j]` and `g[i−1][j]`.
+
+When several faces are filled, each fill finishes before the next begins, in the
+last-recorded-first order of §4.4.
 
 #### 9.5.2 Fully-cut triangle — the `(N+1)²`-cell tri lattice
 
@@ -4748,12 +4885,86 @@ node count. `N = 1`: `3 + 3 + 0 = 6`; `N = 2`: `3 + 6 + 1 = 10`;
 At `N = 1` the interior count is 0 — recovering §6.3's no-inner-vert
 1-to-4 split — so this rule's interior verts first appear at `N = 2`.
 
-**Attribute interpolation.** Each rim midpoint is the §7.2 two-source
-lerp at `t = i/(N+1)`. Each interior lattice vert is the
-**barycentric** blend of the three triangle corners at its lattice
-barycentric coordinates — the natural extension of §7.2's face-wide
-blend to a tri lattice (the `N = 1` case has no interior vert, so this
-rule first bites at `N = 2`).
+**Construction.** Let `c0` be the pattern's first corner, which is the face's
+first corner as in §9.5.1, and `c1`, `c2` the other two in loop order. Name the
+lattice nodes `t[i][j]` with `0 ≤ i ≤ N + 1` and `0 ≤ j ≤ i`. Row 0 is `c2`, row
+`N + 1` is the side `c0–c1`, and `j` counts from the side `c2–c0` to the side
+`c1–c2`.
+
+```text
+   N = 2:
+                      t[0][0]                       c0 = t[3][0]
+                     /       \                      c1 = t[3][3]
+                 t[1][0] -- t[1][1]                 c2 = t[0][0]
+                /       \  /       \
+            t[2][0] -- t[2][1] -- t[2][2]           bar i runs along row i,
+           /       \  /       \  /       \          t[i][0] to t[i][i]
+       t[3][0] -- t[3][1] -- t[3][2] -- t[3][3]
+```
+
+```rust
+// Bars, parallel to the side c0–c1, starting next to c2.
+for i in 1..=n {
+    let bar = connect(t[i][0], t[i][i]);
+    t[i][1..i] = cut_edge(bar, t[i][0], i - 1); // §3.3, with v_a = t[i][0]
+}
+// Two connects per piece of bar i, zigzagging along the strip below it.
+for i in 1..=n {
+    for j in 0..i {
+        connect(t[i][j], t[i + 1][j + 1]);
+        connect(t[i][j + 1], t[i + 1][j + 1]);
+    }
+}
+```
+
+Bar `i` is cut `i − 1` times, not `N` times, so bar 1 is not cut. At `N = 1` this
+is the §6.3 pair list.
+
+**Corner and vertex data.** The rule is §9.5.1's. Source corners keep their
+values, a rim node is the §3.3 blend along its side from that edge's first stored
+endpoint, and an interior node is the §3.3 blend along its bar, from `t[i][0]`
+to `t[i][i]` with `i − 1` cuts. In a layer that interpolates, all six cells
+around an interior node hold the same value there.
+
+For a float layer that is the barycentric blend of the three corners, up to
+float rounding, with weights `(i − j)/(N+1)` for `c0`, `j/(N+1)` for `c1` and
+`(N + 1 − i)/(N+1)` for `c2`. An integer or byte-colour layer can differ from
+it. Take corner values `24, 10, 48` for `c0..c2`, with each side's edge stored in
+loop order, at `N = 2`:
+
+```text
+   side c2–c0, cut from c2:  48 | 40  32 | 24      t[2][0] = 32
+   side c1–c2, cut from c1:  10 | 23  36 | 48      t[2][2] = 23
+   bar 2, cut from t[2][0]:  32 | 28 | 23          t[2][1] = 28
+```
+
+One barycentric blend gives 27 at `t[2][1]`.
+
+**The cell that keeps the source face's handle** is the one at `c0`, the
+pattern's first corner, at every `N`. Each bar takes the `c2` side off as a new
+face, which leaves the handle on the strip along `c0–c1`. The first connect in
+that strip leaves it on the triangle at `c0`. The quad keeps its handle at the
+opposite corner instead (§9.5.1). The other cells are new faces, in
+`geom_inner.out` and not selected.
+
+**Refused connects.** As in §9.5.1, the kept cell and the creation order hold when
+every connect lands on a fragment of this face. If a bar is refused, the fill
+stops there and keeps the bars already laid, with their cuts. No zigzag edge is
+laid. This applies at `N = 1` too, where a refused first bar leaves the triangle
+whole. If a zigzag connect is refused, skip it; the reference has no defined
+result for that case.
+
+**Creation order**, after the source face's handle and the rim:
+
+- **Verts:** bar by bar, `t[i][1]` to `t[i][i−1]`.
+- **Edges:** for each bar, the connect's edge, which ends up as the last piece
+  `t[i][i−1]–t[i][i]`, and then `t[i][0]–t[i][1]` up to `t[i][i−2]–t[i][i−1]`.
+  The zigzag edges follow in loop order. Each edge stores its endpoints in the
+  order written here, a zigzag edge with its bar `i` vert first.
+- **Faces:** one per bar, which ends up as the triangle `t[i−1][0]`, `t[i][0]`,
+  `t[i][1]`. Then two per pass of the inner zigzag loop: first the triangle
+  `t[i][j]`, `t[i][j+1]`, `t[i+1][j+1]`, then the triangle `t[i][j+1]`,
+  `t[i+1][j+1]`, `t[i+1][j+2]`.
 
 #### 9.5.3 Partially-cut faces — fans and mixed strips
 
@@ -4878,11 +5089,12 @@ plus the median triangle. That is `1 + 1 + 1 + 1 + 1 = 5`, matching the `F = 5`
 row below. (Reading the pair rows as a *partition* of the cut verts is the
 mistake that yields 4 and loses the median triangle.)
 
-**Which fragment keeps the parent face's handle** is *not* pinned: the fan is
-laid by successive face-splits, so the original face survives as exactly one of
-the fragments (nothing is killed and rebuilt), but *which* one depends on
-split order. Treat it as the §8 fragment-identity reshuffle, and never key an
-assertion on it.
+**Which fragment keeps the parent face's handle** follows from the split order.
+Each connect names its cut vert first, so the handle stays on the side toward
+`v1` and ends on the corner triangle `{m_N, v1, v2}`. An odd `N`'s median lays its
+`v3` connect before its `v2` connect, so the median triangle comes off as a new
+face too. This holds when every connect lands on a fragment of this face (§7.0).
+The canonical comparison ignores the handle (§8).
 
 **Output-slot note (§1).** The fan is a corner-cut pattern, not a grid fill:
 it marks **nothing** inner. Its connecting edges — *including the median's
@@ -5197,14 +5409,10 @@ and it is important not to lump them together:
 With `use_single_edge` **off**, the one-edge quad at `cuts = N` is not fanned at
 all: it stands as a flat-cornered `(4 + N)`-gon (at `N = 3`: **V 7 / E 7 / F 1**).
 
-**`use_grid_fill` grid-vs-fan at `cuts ≥ 2`.** This is the one place the
-multi-cut behaviour *qualitatively* differs from single-cut. At
-`cuts = 1` the four-edge quad fill is a single inner-vert "plus" no
-matter how `use_grid_fill` reads (§5.4 note). At `cuts ≥ 2` the flag
-genuinely selects between the regular `(N+1) × (N+1)` **grid** fill
-(§9.5.1, flag on) and the flat un-filled n-gon (flag off), so the §9.5.1
-grid is specifically the `use_grid_fill`-on outcome. The scaffolds drive it
-on (standard subdivide).
+**`use_grid_fill`.** At `cuts = 1` the flag selects between the inner-vert plus
+and the un-filled n-gon (§5.4). At `cuts ≥ 2` it selects between the regular
+`(N+1) × (N+1)` grid (§9.5.1, flag on) and the un-filled n-gon (flag off). The
+scaffolds drive it on (standard subdivide).
 
 #### 9.5.4 Crack-free shared multi-cut and the whole-mesh case
 
@@ -5212,7 +5420,10 @@ The §2 / §9.5.1 shared-midpoint contract makes multi-cut compose at
 mesh scale exactly like single-cut: cutting a shared interior edge at
 `cuts = N` inserts its `N` midpoints once, both incident faces re-split
 off the same shared run, and the two re-splits meet crack-free along the
-`N` welds. Pinned outcome for two quads sharing an edge, that shared edge
+`N` welds. Corner layers stay separate across the shared edge: each face blends
+its rim and interior corners from its own source corners, so a UV seam on the
+edge is still a seam at every cut vert. Pinned outcome for two quads sharing an
+edge, that shared edge
 cut at `N = 2` (single-edge re-split on each quad off the shared
 2-midpoint run): **V 8 / E 13 / F 6** (6 corners + 2 shared midpoints;
 each quad → 3 fragments per §9.5.3.1's even-`N` row).
@@ -5252,8 +5463,8 @@ perimeter `P`, with the passes numbered per §4.4:
   disk-walk-and-ring-test shape as the carrier scan. Asymptotically the fallback
   is therefore in the same class as a template; it is cheaper only by the
   constant factor of the minimisation.
-- **Attribute interpolation:** O(1) per new vert (a two-source or
-  face-wide lerp), O(loops) per re-split face for the per-loop blends.
+- **Attribute interpolation:** one two-source blend per new vert, and one per
+  corner created by an edge cut. A connect copies its corner data.
 
 Total: O(`E · cuts + P + connects · fan · ring`), which on ordinary manifold
 input is linear in the size of the cut region. Note what the shape of the

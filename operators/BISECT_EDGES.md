@@ -1,7 +1,7 @@
 # Bisect edges
 
 This document describes the **bisect-edges** operation: BMesh's "split each
-named edge at evenly-spaced points, and *only* that" tool. Hand it a set of
+named edge at evenly-spaced points, and *only* that" tool. Hand it a list of
 edges and a cut count, and it inserts `cuts` evenly-spaced midpoint verts on
 each named edge — and stops there. Every face that bordered a cut edge is left
 as an `(n + cuts)`-gon with the fresh midpoints sitting as flat (180°) corners
@@ -28,11 +28,9 @@ faces.
 
 For the per-edge kernel split this operator is built from, see
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8 (the
-split-edge-make-vert Euler operator, `bmesh_kernel_split_edge_make_vert`,
-exposed for refinement as `BM_edge_split` / `BM_edge_split_n`). The midpoint
-placement, attribute interpolation, and shared-midpoint (crack-free) properties
-are all inherited verbatim from [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3 /
-§3.3 / §7.2 and are cross-referenced rather than restated here.
+split-edge-make-vert Euler operator). The midpoint placement, attribute
+interpolation, and shared-midpoint (crack-free) properties are all inherited
+verbatim from [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3 / §3.3 / §7.2 and are cross-referenced rather than restated here.
 
 ---
 
@@ -40,7 +38,7 @@ are all inherited verbatim from [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3 /
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `edges` | edge set | (required) | The edges to bisect. Each is split into `cuts + 1` equal segments by inserting `cuts` evenly-spaced midpoint verts. An edge **not** in this set is never cut, and — unlike subdivide-edges — a face bordered by a cut edge is **not** re-split either (§3). |
+| `edges` | edge list | (required) | The edges to bisect. Each is split into `cuts + 1` equal segments by inserting `cuts` evenly-spaced midpoint verts. An edge **not** in this list is never cut, and — unlike subdivide-edges — a face bordered by a cut edge is **not** re-split either (§3). |
 | `cuts` | int | `1` | Number of midpoint verts to insert per edge. `cuts = 1` inserts a single midpoint at the parametric centre `t = 0.5`; `cuts = N` inserts `N` evenly-spaced verts at `t = i/(N+1)` (`i = 1..N`), exactly as [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3. |
 | `edge_percents` | per-edge float map | empty | An optional **per-edge cut-position override**, keyed by edge. When an edge appears in this map **and `cuts = 1`**, its single midpoint lands at the mapped parameter `t ∈ (0, 1)` (measured from the edge's first endpoint) instead of at `t = 0.5`. The override is **directional** (it is read from the edge's first endpoint) and is **ignored when `cuts ≠ 1`**: with more than one cut, every edge falls back to the even `t = i/(N+1)` placement. An edge absent from the map keeps the default midpoint. This is the §3.2 cut-parameter override of [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md), surfaced as a first-class slot. |
 
@@ -137,6 +135,11 @@ The operator is a single forward pass over the `edges` input. For each named
 edge it performs the per-edge multi-cut split and tags the new geometry; it
 never looks at faces.
 
+Unlike subdivide-edges ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3), it uses
+the list as given. Edges are cut in list order, which fixes the creation order.
+An edge listed twice is split again: the second pass cuts the piece that kept the
+original handle, the one at the edge's second endpoint.
+
 ### 3.1 The single-cut split (`cuts = 1`)
 
 Each input edge `e = {v_a, v_b}` is split once. A new vert `m` is inserted at
@@ -160,9 +163,8 @@ For `cuts = N`, an input edge is split into `N + 1` equal segments by inserting
 `N` evenly-spaced verts at `t_i = i/(N+1)` (`i = 1..N`), measured from the
 edge's first endpoint. Each new vert lands on the chord at
 `(1 − t_i)·v_a.co + t_i·v_b.co`. This is precisely the multi-cut per-edge split
-of [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3 (equivalently the multi-vert
-split-edge form `BM_edge_split_n`), invoked once per named edge. All `N`
-midpoints sit as flat corners on every incident face's rim; none is connected
+of [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §3.3, invoked once per named edge.
+All `N` midpoints sit as flat corners on every incident face's rim; none is connected
 into any interior. As noted in §1, the `edge_percents` override is **ignored**
 when `N ≠ 1` — multi-cut always uses the even spacing.
 
@@ -179,7 +181,7 @@ per-face pass and keeps §3.
 
 ## 4. Postcondition and element deltas
 
-After bisecting a set of edges at `cuts = N`:
+After bisecting a list of edges at `cuts = N`:
 
 - **Verts:** `+N` per cut edge — one new midpoint vert per cut. A cut edge
   shared by several faces still contributes only its `N` verts once (§2).
@@ -192,7 +194,7 @@ After bisecting a set of edges at `cuts = N`:
 
 For an isolated quad (4 V / 4 E / 1 F):
 
-| Cut set | `cuts` | ΔV | ΔE | ΔF | V / E / F |
+| Cut edges | `cuts` | ΔV | ΔE | ΔF | V / E / F |
 |---|---|---|---|---|---|
 | one edge | 1 | +1 | +1 | 0 | 5 / 5 / 1 (a pentagon) |
 | two adjacent edges | 1 | +2 | +2 | 0 | 6 / 6 / 1 (a hexagon) |
@@ -215,7 +217,7 @@ split-face-make-edge calls, `ΔF = 0` always.
 
 ## 5. Degenerate and edge cases
 
-- **Empty edge set.** Nothing is cut; the mesh is returned unchanged and
+- **Empty edge list.** Nothing is cut; the mesh is returned unchanged and
   `geom_split.out` is empty. (A null edge buffer with length 0 is the same.)
 - **A wire edge** (an edge with no incident faces). It is split exactly like a
   faced edge — a midpoint is inserted and the wire becomes two collinear wire
@@ -246,10 +248,9 @@ linear blend of the edge's two endpoints at the cut parameter `t` (so
 `0.5·a + 0.5·b` for the default midpoint, or the `t`-weighted blend under an
 `edge_percents` override), and each loop that gains `m` as a corner takes
 per-loop customdata (UVs, vertex colours) linearly interpolated along that
-loop's edge at the same `t`. Because bisect-edges creates **no** inner vert and
-**no** new face, the §7.2 polygon-wide centroid blend never arises and no
-per-face customdata is ever copied or interpolated — every existing face keeps
-its attributes verbatim, and the only interpolated elements are the midpoint
+loop's edge at the same `t`. Bisect-edges creates no inner vert and no new face,
+so no per-face customdata is ever copied or interpolated — every existing face
+keeps its attributes verbatim, and the only interpolated elements are the midpoint
 verts and their loops. A halved edge's per-edge customdata is copied from the
 edge it was split from, exactly as in subdivide-edges.
 
@@ -364,7 +365,7 @@ For an input of `E` cut edges at `cuts = N`:
   O(`E · N`) — linear in the number of cuts alone.
 
 No search, no heap, no fixed-point iteration: a single forward pass over the
-edge set. Persistent allocations are just the output buffer.
+edge list. Persistent allocations are just the output buffer.
 
 ---
 
