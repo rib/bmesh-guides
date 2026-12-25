@@ -611,10 +611,10 @@ did. Phase five builds a face spanning this rectangle.
 ### 6.1 Vert ordering
 
 The four-vertex array is assembled in a winding-preserving order, with two
-slots for the new (tagged) edge's verts in the order the seam loop sees them
-and up to two slots for the old (untagged) edge's verts in the *opposite*
-order. If `v1_new == v1_old`, that vertex is contributed only once; same
-for `v2`. The resulting face is therefore a *triangle* if exactly one
+slots for the new (tagged) edge's verts in the reverse of the order the seam
+loop sees them and up to two slots for the old (untagged) edge's verts in the
+*opposite* order to those. If `v1_new == v1_old`, that vertex is contributed
+only once; same for `v2`. The resulting face is therefore a *triangle* if exactly one
 endpoint coincides, a *quad* if neither does, and *degenerate* (only two
 distinct verts) if both coincide — in which case the wall face cannot be
 built and that seam edge contributes no wall (this happens only in
@@ -643,159 +643,82 @@ to name them by which seam edge they sit on:
   that stayed put (or, for a mesh-boundary seam, the fabricated parallel
   edge).
 
-The pairing rule is the subtle part, and it is **not** the
-"near-from-tagged, far-from-untagged" gradient an attribute-transparency
-intuition suggests. The wall draws *all four* loops' customdata from the
-**tagged inset face only** — the untagged neighbour never contributes. The
-two sides differ only in *which snapshot in time* of the inset face they
-read:
+All of the wall's loops take their customdata from the **tagged inset face**. The
+untagged neighbour never contributes. Each loop of a wall quad copies the
+inset-face corner at its own end of the seam edge (§6.2.1; §6.2.2 gives the
+triangle), and the two sides differ in when they read it:
 
-- **Near loops** copy from the inset face's loops in their *current* state
-  — i.e. after the phase-four re-interpolation (§7) has already rebaked
-  them at the moved corner positions.
-- **Far loops** copy from the inset face's loops as they were *before* the
-  offset moved them — the per-corner customdata blocks recorded in the
-  §4.5 snapshot.
+- **Near loops** copy the inset face's loops in their *current* state, after the
+  phase-four re-interpolation (§7) has rebaked them at the moved positions.
+- **Far loops** copy the inset face's loops as they were *before* the offset. With
+  `use_interpolate` on, that is the corner's block in the §4.5 snapshot. With it
+  off there is no snapshot and no rebake, so the live loop still holds the same
+  block and the far loop copies it from there.
 
-What remains is *which* inset-face loop feeds each wall corner. This is the
-part a prior implementation got wrong, by encoding it as an absolute
-"same-side vs. swapped-corner" rule and then discovering the rule appeared
-to flip between grid-shaped and fan-shaped boundaries (see §6.2.1). There is
-**one** topology-independent rule, and it is stated in terms of a radial
-walk, never in terms of "same side" or a corner-index swap. The two
-appearances are *corollaries* of it.
+**The far fill copies the whole corner.** It is not a blend at weight 1, and the
+difference shows most plainly in two kinds of layer
+([`../BMESH.md`](../BMESH.md) §10.1.4):
 
-#### The one rule — both near loops are anchored by a radial step across `e_new`
+- A 32-bit integer layer holds the source corner's pre-offset value as stored:
+  `16777217` stays `16777217`, where a blend at weight 1 gives `16777216`.
+- A layer whose type does not interpolate, such as a string or an 8-bit integer,
+  holds the source corner's value and not the type's default. §7 never writes such
+  a layer, so the near loops hold that same value.
 
-Locate the inset-face loop that feeds a wall loop by the **radial cycle of
-the near edge `e_new`**, never by matching vertex positions or wall-corner
-indices:
+Both points hold with `use_interpolate` on and off, and no other parameter changes
+the fill. On a quad wall, the §6.3 merge reads the far loops in its gate and writes
+only loops at the moved corner.
 
-1. The wall's two **near loops** sit on `e_new`. `e_new` is radial-manifold
-   here: the wall is on one side and the **inset face** is on the other (the
-   inset face is the only other face on `e_new` after the seam separation of
-   §4.4). For each near loop, take the **radial-other loop on `e_new`** — the
-   loop on the inset face that shares `e_new`. This is the single primitive
-   the whole rule rests on: a one-step radial hop across `e_new`, the
-   "[other loop](../BMESH_API.md)" of the near loop on its own edge. By the
-   contract of that hop (it returns the radial-adjacent loop re-anchored to
-   the *same* vertex as the loop it started from), the inset-face loop it
-   lands on is anchored at the **same corner vertex** as the near loop. Call
-   these two inset-face loops the **near sources**: near-source-1 for near
-   loop 1, near-source-2 for near loop 2.
+The near fill is a copy too, but of a loop that §7 has already blended. With
+`use_interpolate` on, a near loop therefore holds any rounding that blend made.
 
-2. Each **near loop** copies its near source directly: near loop *k* ←
-   near-source-*k*. Because the radial hop re-anchors to the same vertex, a
-   near loop and its source share the corner vertex, so the near side of the
-   wall is always "same vertex." There is no swap on the near side.
+#### 6.2.1 The source corner of each loop
 
-3. Each **far loop** copies the near source belonging to the **other** wall
-   end — far loop 1 ← near-source-2, far loop 2 ← near-source-1 — read from
-   the §4.5 snapshot rather than live. The cross is not an independent
-   decision: it is forced by the wall's loop-cycle winding. Because the wall
-   is assembled with its `e_old` (far) verts in the *opposite* order to its
-   `e_new` (near) verts (§6.1), the far loop sitting *across the wall* from
-   near loop 1 — the far loop at the wall's *opposite* corner from near loop
-   1 — is the one that lines up, in the wall's own loop cycle, to receive
-   near-source-1. Equivalently: traverse the wall's loop cycle; the far loop
-   two steps along from a near loop is the one that pairs with that near
-   loop's source. The "cross" is therefore a *winding* fact about the wall
-   quad (the §6.1 opposite-order assembly), not a geometric "swap to the
-   opposite vertex." This is also why the near side does **not** cross even
-   though it uses the same [other-loop](../BMESH_API.md) hop across `e_new`:
-   the hop re-anchors to the near loop's own vertex (step 1), and the near
-   loops are assembled in seam-loop order, so near stays straight while far
-   crosses.
+Let the seam loop run from `P` to `Q` along the inset face. After separation each
+split end has a moved copy, on `e_new`, and an original copy, on `e_old`.
 
-The non-interpolate path (`use_interpolate == false`, no snapshot taken) is
-the same three steps with the live loops standing in for the snapshot on the
-far side: near loop *k* ← live near-source-*k*, far loop *k* ← live
-near-source-of-the-other-end. With no rebake the live and snapshot values
-coincide, so the wall is uniform per corner — but the **source-loop
-correspondence is identical** to the interpolate path, which is why a fixture
-that gives every inset-face corner a *distinct* value (rather than a uniform
-one) pins the same correspondence on either path.
-
-> **Why "radial hop across `e_new`," not "the inset-face loop at the same
-> position"?** Both descriptions land on the same loop *for a grid*, which is
-> exactly the trap. The radial hop is defined by connectivity and is stable
-> under any boundary winding; "the inset-face loop at the same world position"
-> happens to agree on a convex right-angled boundary but is undefined the
-> moment two inset-face corners coincide in position (a fan hub) or the seam
-> loop runs the opposite way around the inset face (the inside of an L, or a
-> fan arc whose hub winding opposes the grid case). Code the radial hop. The
-> position-matching shortcut is the latent bug that makes the rule *look*
-> topology-dependent.
-
-#### 6.2.1 Grid and fan as corollaries of the one rule
-
-The single rule above — *near loop ← radial hop across `e_new`; far loop ←
-the other end's near source, crossed by wall winding* — produces what an
-implementer testing on two different boundary shapes perceives as two
-*different* "swap" conventions. Neither perception is the rule; both fall out
-of it. Pin the rule, and these are automatic.
-
-Fix one seam edge with endpoints `P` (where the seam loop starts on the inset
-face) and `Q` (where it ends). The wall quad has four corners; name them by
-the endpoint and the edge they sit on:
+`e_new` borders the wall and the inset face and no other face. From a near loop,
+step across `e_new` to the inset face and take its loop at the same vertex (the
+"[other loop](../BMESH_API.md)" of the near loop on that edge). This gives the two
+sources, `src@P` and `src@Q`:
 
 ```
-                         e_new  (inset-side, after offset)
+                         e_new  (inset side, after offset)
             near@P ●─────────────────────────────● near@Q
                    │                              │
                    │   wall quad (one seam edge)  │
                    │                              │
             far@P  ●─────────────────────────────● far@Q
-                         e_old  (rim-side, original / fabricated)
+                         e_old  (rim side, original / fabricated)
 
-   inset face sits across e_new; its two loops on e_new are:
-       src@P  — inset-face loop at corner P   (= radial hop from near@P)
-       src@Q  — inset-face loop at corner Q   (= radial hop from near@Q)
-
-   correspondence (one rule, no topology branch):
-       near@P ← src@P          (near: same corner — radial hop re-anchors)
-       near@Q ← src@Q
-       far@P  ← src@Q          (far: the OTHER end's source, by wall winding)
-       far@Q  ← src@P
+       near@P ← src@P, after the rebake      near@Q ← src@Q, after the rebake
+       far@P  ← src@P, before the offset     far@Q  ← src@Q, before the offset
 ```
 
-- **Grid / L-shape corollary ("same-side" appearance).** On a convex,
-  right-angled boundary the seam loop traverses the inset face in the *same*
-  rotational sense the wall is wound, so `src@P` is the inset-face loop whose
-  world position is nearest `near@P`. An implementer eyeballing world
-  positions sees "near@P took the value of the corner right next to it" and
-  records the rule as **same-side**. That is `near@P ← src@P` viewed through
-  the accident that, here, the same-corner source is also the
-  nearest-in-space source. The far cross `far@P ← src@Q` is still present —
-  it is just invisible on a *continuous* layer, where `src@P` and `src@Q`
-  hold values that agree across the corner so the cross changes nothing
-  observable. The grid A/B case
-  (`inset_no_interpolate_wall_copy_uv_l_shape`) only sees a mismatch if the
-  far cross is dropped *or* doubled, which is why it regressed under a blanket
-  "make far opposite" edit (that edit *re-*crossed an already-correct far
-  side).
+The two loops at one end share a source. They are the two ends of one side edge
+of the wall, so pair them by that edge and not by their place in the wall's cycle:
+the cycle runs `near@Q, near@P, far@P, far@Q` (§6.1), and matching the first near
+loop with the first far loop swaps the ends.
 
-- **Fan corollary ("opposite" appearance).** At a high-valence hub the seam
-  loops of the tagged arc traverse their inset triangles in the rotational
-  sense set by the fan's winding around the hub — which, for the arc on one
-  side of the hub, runs *opposite* to the wall winding the same construction
-  produces on a grid. `src@P` (the radial hop from `near@P`) is then the
-  inset-face loop that is *not* the spatially-nearest one; eyeballing world
-  positions, the implementer sees "near@P took the value of the corner across
-  the way" and records the rule as **opposite**. But nothing about the rule
-  changed — it is still `near@P ← src@P` and `far@P ← src@Q`. Only the
-  *spatial* relationship between "the radial-hop source" and "the nearest
-  corner" flipped, because the fan's hub winding flipped it.
+Find the sources through the radial cycle and not by position. Two inset-face
+corners can coincide in space, as at a fan hub. The rule is the same on a grid,
+around the inside of an L and on a fan.
 
-The lesson the prior implementation paid for: a rule expressed as "far loop
-takes the opposite corner" (or "the same corner") is a rule expressed in
-*positions*, and positions are exactly what the fan vs. grid winding
-inverts. The radial-hop formulation has no notion of "opposite corner" — it
-hops across `e_new` and lets the wall winding place the cross — so it yields
-same-side-looking output on the grid and opposite-looking output on the fan
-**without a branch**. Any implementation that special-cases "if fan then
-swap" is encoding the symptom; the cure is to stop matching corners by
-position and hop the radial cycle instead.
+#### 6.2.2 A triangular wall
+
+This case is from reading the reference; no fixture has run it. It needs a seam
+edge with an end that does not split (§6.1). The wall then has three loops:
+`near@Q`, `near@P` and one far loop, at the original copy of the end that split.
+The near loops are filled as above. Two more copies follow, both of pre-offset corners:
+
+- The far loop copies `src@P`, whichever end split. If that end is `Q`, the far
+  loop sits at `Q`'s original vertex and holds `P`'s value.
+- `near@Q` copies `src@Q`, which replaces the rebaked value it had just received.
+  With `use_interpolate` off this changes nothing.
+
+The §6.3 merge does not use a triangle's side edge both times. One run uses
+`e_new`. The other uses the side edge if `P` split, and `e_old` if `Q` split. In
+that last case the merge can also write to the untagged neighbour's corner at `P`.
 
 #### Why "all from the tagged face" still reads as transparent for math layers
 
@@ -836,20 +759,25 @@ carries a genuine gradient.
 The uniform wall follows from an **identity**, and identities hold for the
 blending layer types too. When every corner of the donor polygon carries the
 **same** value `V` — which is exactly the case for a *per-face-uniform*
-layer, whatever its type — the blend is forced to reproduce `V`, because the
-weights sum to one:
+layer, whatever its type — the blend is forced to reproduce `V` up to rounding,
+because the weights sum to one:
 
-- a float layer: `Σ wᵢ · V = V · Σ wᵢ = V`;
-- a 32-bit integer layer: the same sum, `= V` exactly, and `round(V) = V`;
+- a float layer: `Σ wᵢ · V = V · Σ wᵢ = V`, to within single-precision rounding;
+- a 32-bit integer layer: the same sum, rounded to an integer. That gives `V` for
+  small values, but from about two million up, or somewhat lower on a face with
+  many corners, the result can be off by one
+  ([`../BMESH.md`](../BMESH.md) §10.1.4);
 - a boolean layer: `V` is either `false` at every source (so the disjunction
   is `false`) or `true` at every source (so any positive weight makes it
   `true`) — `V` again.
 
-So on a per-face-uniform layer the §7 rebake is a **no-op**: the moved (live)
-corner value equals the original (snapshot) corner value. Near and far then
-read the **same** value, and the wall comes out **uniform with the tagged
-face's value**. What kills the gradient is that there is nothing to
-interpolate *between*, not that some policy declines to interpolate. Note the
+So on a per-face-uniform layer the §7 rebake is a **no-op** up to that rounding:
+the moved (live) corner value equals the original (snapshot) corner value. Near
+and far then read the **same** value, and the wall comes out **uniform with the
+tagged face's value**. A large integer that the rebake moved by one is the
+exception: its near loops hold the rounded value and its far loops the original.
+What kills the gradient is that there is nothing to interpolate *between*, not
+that some policy declines to interpolate. Note the
 corollary an implementor should not miss: a 32-bit integer layer that is
 *not* per-face-uniform — different values at different corners of the tagged
 face — **will** produce a gradient wall, with intermediate rounded values,
@@ -857,13 +785,13 @@ exactly as a UV does. The uniformity is a property of the fixture, not of the
 type.
 
 Stated as a single rule that predicts both: *every wall loop takes its
-inset-face source loop — located by the §6.2 radial hop, near loops from
-their own near source and far loops from the other end's near source — at the
-relevant snapshot in time: near loops the post-move (rebaked) value, far
-loops the pre-move (snapshot) value. When the layer's values vary across the
-donor's corners the two snapshots differ and the wall is a near→far gradient;
-when they agree (the per-face-uniform case) the two snapshots are identical
-and the wall is uniform with the tagged value.*
+inset-face source loop — the one at its own end of the seam edge, located by
+the §6.2.1 radial hop — at the relevant snapshot in time: near loops the
+post-move (rebaked) value, far loops the pre-move (snapshot) value. When the
+layer's values vary across the donor's corners the two snapshots differ and the
+wall is a near→far gradient; when they agree (the per-face-uniform case) the two
+snapshots are identical up to that rounding and the wall is uniform with the
+tagged value.*
 
 #### Worked example — a per-face-uniform integer layer
 
@@ -872,9 +800,10 @@ Take a single `Int32` loop layer — interpolable (it blends and rounds,
 where the tagged face's four loops all hold `10` and the untagged neighbour
 holds `0`. Tracing one wall:
 
-Using the §6.1 wall-corner names (`v1_new`/`v2_new` on the tagged edge,
-`v1_old`/`v2_old` on the old edge — note `e_new` is drawn on the *bottom*
-row here, opposite to the top-row placement in §6.2.1's diagram):
+Using the §6 wall-corner names (`v1_new`/`v2_new` on the tagged edge,
+`v1_old`/`v2_old` on the old edge), with `A` the tagged face's corner at the `v1`
+end and `B` its corner at the `v2` end. `e_new` is on the *bottom* row here,
+opposite to its place in §6.2.1's diagram:
 
 ```
         far loops (e_old, old edge)               near loops (e_new, tagged edge)
@@ -887,21 +816,12 @@ row here, opposite to the top-row placement in §6.2.1's diagram):
           │   inset corner A)     inset corner B)           │
    v1_new ●───────────────────────────────────────────────● v2_new
              near = 10              near = 10
-             (rebaked corner B)     (rebaked corner A)
+             (rebaked corner A)     (rebaked corner B)
 ```
 
-Read this through the §6.2 radial-hop rule, not as an absolute corner swap.
-Here corner **A** is the near source of `v2_new` (`near@Q` in §6.2.1's
-naming) and corner **B** the near source of `v1_new` (`near@P`): the *near*
-loop at `v1_new` reads its own near source **B** (rebaked), while the *far*
-loop directly above it at `v1_old` reads the *other end's* near source **A**
-(snapshot). That is the far cross `far@P ← src@Q` of §6.2 — at one wall edge
-the near and far loops read inset corners from *opposite* ends (A↔B), forced
-by the wall's winding, not chosen per-corner. Because both inset corners hold
-the same per-face integer here, every wall loop still resolves to `10`; the
-cross is invisible in the *values* but is the structural correspondence a
-math layer makes visible (the gradient case immediately below). The untagged
-`0` never reaches the wall.
+At each end the near and far loops read the same corner, the near loop after the
+rebake and the far loop before the offset. Every corner of the tagged face holds
+`10`, so every wall loop does too. The untagged `0` never reaches the wall.
 
 A transparency rule that copied the far loops from the *untagged* face
 would instead give `[0, 0, 10, 10]` — a gradient that is **wrong** here, and
@@ -948,7 +868,8 @@ the other and clobber it.
 
 The merge step (only run if `use_interpolate` and any loop layer is marked
 as having math) addresses this. It is driven by **two invocations per wall
-face**, one keyed on **each of the wall's two side edges** — the side edge,
+face**, one keyed on **each of a quad wall's two side edges** (§6.2.2 gives the
+triangle) — the side edge,
 which this guide labels `side_edge`, being one of the two edges of the wall
 quad that run from a **rim (outer) vertex** down to a **moved inset boundary
 corner** `v` (i.e. the two edges of the wall that are *neither* the inset-side
@@ -1934,19 +1855,19 @@ four or more corners those schemes give different non-uniform weights and would
 mismatch BMesh. See [`../BMESH.md`](../BMESH.md) §10.1.2 for why the choice
 matters and §10.1.1 for the projection's role in the parity statement.
 
-Two consequences of the boundary behaviour (§10.1.3) shape what an implementor
+Three consequences of the boundary behaviour (§10.1.3) shape what an implementor
 should expect:
 
-- **Unmoved corners rebake to their own value, exactly.** A corner the offset
-  solver did not move is still at its snapshot position, so its query point
-  coincides with its own recorded corner; the on-corner branch returns that
-  corner's stored attributes with no float drift. Faces all of whose corners
-  are interior (none moved by the inset) therefore get an **identity rebake** —
-  a byte-exact copy of the snapshot. The operator is conservative about which
-  faces it snapshots — every face incident to any seam-edge vertex is
-  snapshotted, which over-snapshots faces on the *untagged* side of the seam
-  too. Those untagged faces have no moved corners, so they rebake to the same
-  values they already had, which is wasteful but correct.
+- **Unmoved corners rebake from themselves alone.** A corner the offset solver
+  did not move still projects onto its own recorded corner, so that corner gets
+  weight 1 and the others 0. The blend still runs, and it can change a 32-bit
+  integer above `2^24` or a deform-weight row
+  ([`../BMESH.md`](../BMESH.md) §10.1.4).
+- **Faces outside the region are rebaked too.** Every face incident to a
+  seam-edge vertex is snapshotted, on the untagged side as well, and step 3
+  writes the result back to its loops and verts. Those corners have not moved, so
+  the weight-1 result above applies: `16777217` on such a face becomes `16777216`
+  although the inset did not move the face.
 - **Corners that land on a polygon edge blend linearly along that edge.** A
   moved corner that happens to slide onto the segment between two recorded
   corners resamples as the linear blend of just those two — the
@@ -2546,20 +2467,11 @@ above or below it:
 | `far_end`    | original   | source loop at the **end** corner |
 
 So the two corners that share an original vertex (`near_start`/`far_start`,
-and `near_end`/`far_end`) read the *same* source loop. There is no far
-cross here: region inset's far loops cross (§6.2 — `far@P ← src@Q`) because
-its wall is built across *two* edges (`e_new`/`e_old`) with the wall winding
-reversed relative to the order the verts were placed, so the far loop at one
-end lines up, in the wall's loop cycle, with the *other* end's near source.
-Individual inset builds the whole wall in one face creation with both sides
-in matching order, so each wall corner maps straight to the source corner
-over/under it — the near/far pair at one wall edge reads the *same* source
-loop, and the only difference is the snapshot-in-time the two sides read.
+and `near_end`/`far_end`) read the *same* source loop, as in region inset's
+quad walls (§6.2.1). The fill is a copy of the whole corner here too (§6.2).
 
 What differs by flag is *which snapshot in time* of the source-face loop the
-two sides read — the same near/far split as §6.2, but with the roles of the
-two wall edges reversed because individual inset's inset-side edge is the
-*new* one:
+two sides read — the same near/far split as §6.2:
 
 - With `use_interpolate` **off**, the source-face loops are never rebaked, so
   both the inset-side and original-side wall corners copy the source face's
@@ -2575,10 +2487,9 @@ two wall edges reversed because individual inset's inset-side edge is the
   pre-offset snapshot. When the layer's values *vary* across the source face's
   corners this produces a genuine gradient across the wall — between the inset
   face's moved corner value and its original corner value — never involving the
-  neighbour. When they are **per-face uniform** the rebake is a no-op (§6.2's
-  identity argument: a blend over sources that all agree reproduces the agreed
-  value, for every interpolable layer type), so both sides read the same value
-  and the wall is uniform.
+  neighbour. When they are **per-face uniform** the rebake is a no-op up to
+  rounding (§6.2's identity argument), so both sides read the same value and the
+  wall is uniform.
 
 An implementer reworking the wall copy can do it deterministically from the
 table above: for each source-face edge, copy the start-corner source loop
@@ -2662,9 +2573,10 @@ face's corner customdata equals the source face's corner customdata
 value-for-value; with it on, each inset-face corner's customdata is the
 mean-value resample (§7 / [`../BMESH.md`](../BMESH.md) §10.1) of the source
 face's pre-offset corner customdata evaluated at the moved corner's projected
-position. The two paths agree exactly only for corners that did not move and
-for affine layers; they differ — observably — for moved corners on a
-non-affine layer.
+position. The two paths agree for corners that did not move, within the limits
+of a blend at weight 1 ([`../BMESH.md`](../BMESH.md) §10.1.4), and up to rounding
+for affine layers. They differ — observably — for moved corners on a non-affine
+layer.
 
 ---
 

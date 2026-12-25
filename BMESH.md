@@ -609,8 +609,8 @@ radial-falloff term. The corner weight folds in the half-tangents of *both*
 incident edges because each interior edge contributes to the two corners it
 joins. After accumulation the weights are normalised to sum to one, giving a
 true partition of unity — so blending corner values that are all equal returns
-that value unchanged, and blending positions returns the query point itself when
-the point is inside a convex polygon.
+that value up to rounding (§10.1.4), and blending positions returns the query
+point itself when the point is inside a convex polygon.
 
 Numerical notes that matter for parity:
 
@@ -638,16 +638,11 @@ coordinate magnitude seen, so the tolerance tracks the data's scale):
 
 - **On a corner.** If `q` coincides with corner `i` (its spoke length `r[i]`
   falls below the epsilon), the weight vector is all zeros except `w[i] = 1`.
-  The resampled value is exactly corner `i`'s value. This is the **identity
-  guarantee that an unmoved corner rebakes to its own value**: in inset's
-  `use_interpolate` rebake, a face corner that the offset solver did not move is
-  still at its snapshot position, so the query point equals its own original
-  projected corner and this branch returns that corner's stored attributes
-  byte-for-byte (no float drift). Faces all of whose corners are unmoved
-  therefore rebake to an exact copy of their snapshot — the "identity rebake"
-  noted in [`operators/INSET.md`](operators/INSET.md) §7. The deform-weight
-  layer is the exception: its blend still runs on the one-hot weight vector and
-  rewrites the row (§10.4.3).
+  A corner that an operator resamples without having moved it is such a query
+  point. In inset's `use_interpolate` rebake
+  ([`operators/INSET.md`](operators/INSET.md) §7) it projects onto its own
+  recorded corner, so no other corner contributes. The blend still runs on this
+  weight vector and is not a copy: §10.1.4 lists what it changes at weight 1.
 - **On an edge.** If `q` lies on the segment between corners `i` and `i+1`
   (its squared distance to that segment falls below the epsilon squared) without
   coinciding with either endpoint, the weight vector is all zeros except for a
@@ -674,7 +669,7 @@ The line that matters is **not** "float layers blend, everything else copies", a
 it is **not** "numeric layers blend, everything else copies" either. It is: *what
 interpolation, if any, does this layer's type define?* The policy is a **property
 of the layer type**, not of whether its values happen to look numeric — and it does
-not vary smoothly with the type's width or its arithmetic. Four cases:
+not vary smoothly with the type's width or its arithmetic. Five cases:
 
 - **Linear-policy float layers** (UVs, vertex colours, masks, generic float
   layers, the float-vector types) take the weighted sum of the source corner
@@ -691,8 +686,20 @@ not vary smoothly with the type's width or its arithmetic. Four cases:
   both cases and is wrong. The precision decides ties. Sources `3` and `0` at the
   single-precision weights nearest `5/6` and `1/6` sum to `2.5` and give `3`; a
   double-precision sum with the same weights gives `2`. Above `2^24` the
-  conversion rounds too: a blend of sources that all hold `16777217` gives
-  `16777216`.
+  conversion rounds too: `16777217` enters the sum as `16777216`.
+
+  The products and the running sum round as well, so sources that all hold the
+  same integer can give a neighbouring one well below `2^24`. Cut an edge whose
+  ends both hold `5242959` at factor `0.2`, the first of four even cuts: the sum
+  is `5242959.5` and the cut holds `5242960`. With four sources at general weights
+  this can happen from about two million up.
+
+  The order of the sources decides some ties. A blend over a face's corners sums
+  them in loop-cycle order from the source face's first loop (`loop_start`), and
+  face poke starts at the first loop of the face being poked. Corners `1, 7, 4, 2`
+  at the weights nearest `0.1, 0.2, 0.3, 0.4` sum to `3.5` in that order and give
+  `4`; starting one corner later, the sum falls just short of `3.5` and gives `3`.
+  With two sources, as in an edge split, the order makes no difference.
 
   **This does not generalise across the integer family.** The narrower and
   vector-valued integer types — the **8-bit** integer property layer and the
@@ -710,6 +717,13 @@ not vary smoothly with the type's width or its arithmetic. Four cases:
   weights, where a "blend the bit as a number and round" reading would give
   `round(0.125) = 0 → false`. Booleans are *dilated* by interpolation, not averaged:
   a boolean flag touched by any contributing source spreads.
+- **The quaternion layer** blends rotations, not components. Each unit source
+  becomes a rotation vector, its axis times its angle in `[0, 2π]`. The blend sums
+  these vectors by weight, divides by the total weight and turns the result back
+  into a unit quaternion. If the total weight is not positive, the result is the
+  identity. A source is not flipped to the shorter rotation first, so `q` and `-q`
+  can give different blends. This case is from reading the reference; no run has
+  confirmed it.
 - **Layers whose type defines *no* interpolation** (string layers, opaque
   per-element ids, the 8-bit integer and integer-vector property layers above, the
   4×4 matrix property layer, the multires displacement layer of §10.2, the
@@ -721,9 +735,31 @@ not vary smoothly with the type's width or its arithmetic. Four cases:
   is emphatically not "the dominant source corner": the blend never reads the
   sources for such a layer at all.
 
-The deform-weight layer fits none of the four cases. Its rows are variable-length
+The deform-weight layer fits none of the five cases. Its rows are variable-length
 lists of group weights, and its blend takes the union of the sources' groups
 with an upper clamp and no normalisation (§10.4.3).
+
+**A blend at weight 1 is not a copy.** With weight 1 on one source and 0 on the
+others (§10.1.3), each layer still applies its policy:
+
+- If every source is finite, the linear float layers come back unchanged, except
+  that `-0.0` becomes `0.0`. Byte colours and booleans always do.
+- A 32-bit integer comes back unchanged up to `2^24` in magnitude. This limit is
+  for a single source at weight 1; equal sources that share the weight can be off
+  by one far below it, as shown above. Beyond `2^24` the integer becomes the
+  nearest single-precision value: `16777217` gives `16777216`, and `16777219`
+  gives `16777220`. From `2147483584` up that value is `2^31`, outside the type's
+  range, and the reference has no defined result.
+- A quaternion comes back as a unit quaternion for the source's rotation, up to
+  rounding. Its sign can flip, and a rotation under about `0.001` radians becomes
+  the identity. This too is from reading only.
+- A deform-weight row is rewritten (§10.4.3).
+- A layer without interpolation keeps what the destination held, which need not
+  be the source's value.
+
+Copying an element duplicates every layer as stored, these included. Where a
+guide says that an operator copies a corner, a blend at weight 1 is therefore no
+substitute.
 
 > **Retraction.** Earlier revisions of this guide (and, until this revision, the
 > porting note in [`BMESH_API.md`](BMESH_API.md) §11, the closing convention
@@ -734,9 +770,9 @@ with an upper clamp and no normalisation (§10.4.3).
 > it is wrong in the *opposite* direction for the 8-bit and vector integer types,
 > which are not merely "nearest" but are not written *at all*. There is no
 > nearest-source policy anywhere in this taxonomy. A source value appears unchanged
-> at the destination for one of three reasons: an exact short-circuit (§10.1.3), a
-> blend over sources that all agree, up to single precision, or the copy made when
-> the element was created, which a layer without interpolation keeps
+> at the destination for one of three reasons: a blend at weight 1, within the
+> limits above; a blend over sources that all agree, up to the rounding above; or
+> the copy made when the element was created, which a layer without interpolation keeps
 > ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §10.1 gives it for the
 > edge split). The blend itself never picks a winner.
 
@@ -752,7 +788,7 @@ match (a) the axis-dominant projection choice, (b) the mean-value weight formula
 including the `f64` half-tangent accumulation and the signed cross product, and
 (c) the two boundary short-circuits. Get those three right and a face whose
 corners moved by an inset will carry exactly BMesh's blended attributes at the
-new corners, and a face whose corners did not move will rebake to an exact copy.
+new corners. A corner that did not move gets the weight-1 result above.
 
 ### 10.2 The multires displacement layer (`CD_MDISPS`) — an out-of-scope special case
 
@@ -1148,8 +1184,7 @@ resample, grid fill's interior vertices, and the bridge-loops merge. The exact
 on-corner and on-edge cases of §10.1.3 do not bypass it; they only choose the
 weight vector. A vertex resampled at its own unmoved position, with weight 1 at
 itself and 0 elsewhere, comes back with its zero entries dropped, repeated
-groups merged, weights above 1 clamped and its entries reversed. It is not the
-byte-for-byte copy §10.1.3 promises for the other layer types. Its neighbours'
+groups merged, weights above 1 clamped and its entries reversed. Its neighbours'
 groups stay out, because their blend weights are zero.
 
 #### 10.4.4 Membership versus zero weight

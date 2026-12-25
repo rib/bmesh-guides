@@ -94,7 +94,7 @@ an implementation that rewrites a surviving face **in place** and *then* blends
 its corners finds a donor polygon whose corners are the new verts themselves. The
 sample point is then *at* a donor corner, the weight vector collapses to `1` there
 ([`../BMESH.md`](../../BMESH.md) §10.1.3's on-corner short-circuit), and every new
-vertex comes out as an exact **copy of `cd(v)`** — precisely the wrong answer §9's
+vertex comes out holding **`cd(v)`'s values** — precisely the wrong answer §9's
 fixture design exists to catch, arrived at through machinery that looks correct.
 
 The operator avoids this by **construction, not by snapshotting**: it *builds a
@@ -219,9 +219,11 @@ Three properties do all the work:
 3. **Idempotence on original corners.** A donor corner sampled *at its own*
    position takes weight `1` — again by an exact short-circuit, not by luck of the
    arithmetic ([`../BMESH.md`](../../BMESH.md) §10.1.3) — so a surviving original
-   vertex re-blended from a face it belongs to keeps its block **bit-for-bit**.
-   The rebuilt faces (§6) therefore do not perturb the mesh's untouched vertex
-   data, even though they run the blend on **all** their corners. An
+   vertex re-blended from a face it belongs to takes nothing from the other
+   corners. Its float layers come back unchanged, although the rebuilt faces (§6)
+   run the blend on **all** their corners. A 32-bit integer above `2^24` and a
+   deform-weight row can still change, because a blend at weight 1 is not a copy
+   ([`../BMESH.md`](../../BMESH.md) §10.1.4). An
    implementation that skips the short-circuit and lets the smooth formula run
    passes every ring-vert assertion and silently *drifts* every untouched vertex
    of every rebuilt face; §9 pins this separately for that reason.
