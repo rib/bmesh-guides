@@ -404,14 +404,14 @@ perpendicular distance exactly `thickness` from the original boundary.
 fn even_factor(tangent_a: Vec3, tangent_b: Vec3) -> f32 {
     let mid = (tangent_a + tangent_b).normalize_or_zero();
     let cos_half = tangent_a.dot(mid).abs();
-    if cos_half < EPS { 1.0 } else { 1.0 / cos_half }
+    if cos_half < 1.0e-8 { 1.0 } else { 1.0 / cos_half }
 }
 ```
 
 A symmetric formula handles the one-seam case (§5.6): when
 `use_even_offset` is on there, the multiplier is
-`1/|tangent · slide_direction|`, scaling the slide so its perpendicular
-projection onto the seam tangent equals `thickness`. When `use_even_offset`
+`1/|tangent · slide_direction|`, with the same `1e-8` guard, scaling the slide
+so its perpendicular projection onto the seam tangent equals `thickness`. When `use_even_offset`
 is off, the one-seam case does not slide at all — it moves along the bare
 seam tangent (§5.6).
 
@@ -1954,8 +1954,13 @@ pending or final. All start unseen.
    each kept edge take its first endpoint, then its second. An endpoint that
    is in the region (§8 step 4) and still unseen becomes pending with
    `sum = avg_seam_edge_length_at(v)` and `count = 1`, and is appended to the
-   work list. After vertex separation an `e_old` touches only untagged-side
-   vertices, so it seeds nothing.
+   work list.
+
+   Which half seeds depends on the side of the seam the input faces are on.
+   Without `use_outset` they are on the tagged side, so once the seam's vertices
+   are separated the `e_new` edges seed and an `e_old` has no end in the region.
+   Under `use_outset` they are on the untagged side (§9), so the `e_old` edges
+   seed and the `e_new` edges do not.
 
    An `e_new` has the same first and second endpoint as the original seam
    edge. Edge separate creates it with the original's endpoint order, and
@@ -1972,9 +1977,10 @@ pending or final. All start unseen.
      final, add `value` to `w`'s `sum` and 1 to its `count`. If `w` was
      unseen it becomes pending and is appended to the list.
 
-   Edge tags come from §8 step 4. A seam's `e_old` also keeps its §4.2 tag,
-   but its ends are outside the region. Entries appended during a wave are not visited in it. Every
-   slot below the current position still holds an entry of the current wave,
+   Edge tags come from §8 step 4. Both halves of a seam also keep the tag
+   from §4.2. That adds no path between separated vertices, since a half
+   whose ends are outside the region is never followed. Entries appended during
+   a wave are not visited in it. Every slot below the current position still holds an entry of the current wave,
    so the visit order within a wave is the exact reverse of the order the
    entries were appended. The slot moves only reorder the next wave.
 3. **Repeat** waves until the list is empty.
@@ -1984,8 +1990,8 @@ pending or final. All start unseen.
    component with no seam edge, such as a closed shell whose faces are all in
    the input.
 
-The edge storage order matters through step 1. A mixed seam's `e_new` is a
-new edge, so it takes a slot by the pool's allocation rule
+The edge storage order matters through step 1. An `e_old` keeps the original
+edge's slot. A mixed seam's `e_new` is a new edge, so it takes a slot by the pool's allocation rule
 ([`../BMESH.md`](../BMESH.md) §3): after every edge the mesh already had, in
 the order the seams were separated, unless earlier deletions left free slots.
 A mesh-boundary seam's `e_new` keeps the original edge's slot. The disk walk
@@ -2176,7 +2182,8 @@ The computation reads only quantities already established before step 5:
   `f` that meet at `v`. Concretely, if the face's loop at `v` has previous
   corner vertex `p` and next corner vertex `n`, the corner angle is the
   angle `∠(p, v, n)` measured at `v`'s current position. This is a plain
-  unsigned angle in `[0, π]`.
+  unsigned angle in `[0, π]`. §8.2.3 gives its value when `p` or `n` is at
+  `v`'s position.
 
   The iteration is over **all** faces incident to `v`, not only the tagged
   ones. In the inset depth pass the untagged surround is already detached
@@ -2286,19 +2293,50 @@ plane.
 
 #### 8.2.3 Degenerate and clamping cases
 
-Two guards keep the factor finite and well-defined:
+A corner whose side has no length still has a fixed weight, and two guards
+cover the divisions:
 
+- **A side with no length (per corner).** Each side vector, `p − v` and
+  `n − v`, is normalised first, and one whose squared length is at most
+  `1e-35` (a length of about `3.16e-18`) becomes the zero vector
+  ([`../BMESH.md`](../BMESH.md) §11.1.4). The angle is then read from the
+  chord between the two results `a` and `b`: `2 · asin(|a − b| / 2)` when
+  `dot(a, b) ≥ 0`, and `π − 2 · asin(|a + b| / 2)` otherwise. For two unit
+  vectors that is the ordinary angle. A zero vector makes the dot product
+  zero, which takes the first form:
+
+  | Sides with no length | Chord `\|a − b\|` | Corner weighs |
+  |---|---|---|
+  | one | `1` | `π/3` (60°), whatever the other side's direction |
+  | both | `0` | `0` |
+
+  The weight jumps at the limit: just above it, the corner weighs its measured
+  angle. `acos(dot(a, b))` gives `π/2` for both rows, so it cannot replace the
+  chord form. The vertex-normal pass does use an arccos and weighs such a corner
+  `π/2` ([`../BMESH.md`](../BMESH.md) §11.2.1), so the two passes cannot share
+  an angle helper.
+
+  With `thickness == 0` every wall has such a corner at each lifted vertex,
+  because the wall's side edge joins two vertices at one position. If the seam
+  edge has no length either, the wall's corner has two such sides.
+
+  Example: `Fixture::folded_fan_6` with faces 0, 1 and 2 as the input,
+  `thickness = 0`, `depth = 1` and `use_even_offset` on. At the hub, faces 0
+  and 2 subtend 28.56° each with a per-face factor of 1.09545, and face 1
+  subtends 126.87° with 2.23607. The two walls carry the normals of faces 0 and
+  2 and weigh 60° each, so the hub is lifted by
+  `(1.09545 · (2 · 28.56 + 2 · 60) + 2.23607 · 126.87) / (2 · 28.56 + 2 · 60 + 126.87) ≈ 1.57148`.
 - **Near-perpendicular move direction (per face).** When `|dot(v.no, f.no)|`
-  falls below a small epsilon — the move direction lies (nearly) *in* that
+  falls below `1e-8` — the move direction lies (nearly) *in* that
   face's plane, so an infinitesimal lift produces essentially no
   perpendicular displacement and the raw `1/cos` would blow up — that
   face's `per_face_shell` is clamped to `1` rather than diverging. This is
-  the same `cos < EPS ⇒ factor = 1` guard the single-edge `even_factor`
-  uses in §5.2; it bounds the contribution of any one near-tangent face.
-- **Zero total angle.** If every incident face has a degenerate (zero)
-  corner angle at `v` — a fully collapsed corner, or a vertex with no
-  area-bearing incident face — the denominator is zero and the weighted
-  average is undefined. In that case `shell(v)` is defined to be `1`
+  the same guard, at the same `1e-8`, that `even_factor` uses in §5.2; it
+  bounds the contribution of any one near-tangent face.
+- **Zero total angle.** If every corner at `v` weighs zero, or `v` has no
+  incident face, the denominator is zero and the weighted average is
+  undefined. A corner weighs zero when both its sides have no length or both
+  point the same way. In that case `shell(v)` is defined to be `1`
   (the identity scale: depth is applied along `v.no` with no even-offset
   correction).
 
@@ -2327,12 +2365,21 @@ fn shell_factor_at(v: VertRef) -> f32 {
 
 fn per_face_shell(vert_normal: Vec3, face_normal: Vec3) -> f32 {
     let cos = vert_normal.dot(face_normal).abs();
-    if cos < EPS { 1.0 } else { 1.0 / cos }
+    if cos < 1.0e-8 { 1.0 } else { 1.0 / cos }
 }
 
+// Unsigned interior angle of l.face at l.v, in [0, PI]. PI / 3 when one side
+// has no length, 0 when both have none (§8.2.3).
 fn corner_angle(l: LoopRef) -> f32 {
-    // unsigned interior angle of l.face at l.v, in [0, PI]
-    angle_between(l.prev.v.pos - l.v.pos, l.next.v.pos - l.v.pos)
+    // BMESH.md §11.1.4: zero when the squared length is at most 1e-35.
+    let to_prev = normalize_or_zero(l.prev.v.pos - l.v.pos);
+    let to_next = normalize_or_zero(l.next.v.pos - l.v.pos);
+    let from_chord = |chord: Vec3| 2.0 * (chord.length() / 2.0).min(1.0).asin();
+    if to_prev.dot(to_next) >= 0.0 {
+        from_chord(to_prev - to_next)
+    } else {
+        PI - from_chord(to_prev + to_next)
+    }
 }
 ```
 
@@ -2382,6 +2429,15 @@ meaningless.
 In practice, outset is therefore a useful tool for *padding* a selection:
 the selected region stays put, and a ribbon of walls is inserted around it
 in the unselected surround.
+
+The depth pass still lifts the vertices of the input `faces` (§8 step 4), which
+under outset are on the untagged side of the seam. The seam endpoints whose
+normals §8 steps 1–3 rebuild belong to the tagged surround, so a lifted vertex
+that was separated from it moves along the normal it came in with. Its shell
+factor averages over the input faces and the walls at that vertex, and each wall
+carries the normal of the surrounding face it was built from (§8.2.1.1). With
+`use_relative_offset` its length scale is the mean over the seam edges on its own
+side, the `e_old` halves, which carry the same pre-inset lengths (§8.1).
 
 ---
 
@@ -2608,7 +2664,9 @@ because they're easy to get wrong:
   runs because the algorithm doesn't special-case `thickness == 0`; the
   result is *the selected region detached from its surround and lifted by
   depth*, with degenerate-area wall quads sitting in the plane of the
-  surround. This is rarely what a user wants but is the well-defined
+  surround. With `use_even_offset` on, each wall's corner at a lifted vertex
+  weighs 60° in the shell factor, or nothing if its seam edge has no length
+  either (§8.2.3). This is rarely what a user wants but is the well-defined
   consequence of the operator's structure.
 - **`thickness == 0` and `depth == 0`.** A no-op in terms of positions, but
   the seam is still topologically separated and walls (degenerate

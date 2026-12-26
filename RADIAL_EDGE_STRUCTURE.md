@@ -2634,8 +2634,9 @@ unchanged as a one-element list.
 
 **Postcondition / invariant.** `+k V`, where the disk holds `k + 1` fans. Each
 resulting vertex carries exactly one fan; the position and attributes of `v`
-are copied to every new vertex. A moved edge keeps its endpoint order: the new
-vertex sits in the first or second slot exactly where `v` sat. **Which** fan is left on `v`, and where each
+are copied to every new vertex. So is `v`'s stored normal, as it stands: it is not
+recomputed for the fan the vertex keeps, and `v`'s own is not touched. A moved
+edge keeps its endpoint order: the new vertex sits in the first or second slot exactly where `v` sat. **Which** fan is left on `v`, and where each
 resulting vertex's **disk anchor** ends up, are fixed by the surgery below — they
 are not free (§8's carve-out): a later fan read (§6.5) resolves differently for
 each choice.
