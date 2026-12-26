@@ -93,7 +93,7 @@ not a technicality, because §6.1's re-stitch replaces `v` by the ring-vert pair
 an implementation that rewrites a surviving face **in place** and *then* blends
 its corners finds a donor polygon whose corners are the new verts themselves. The
 sample point is then *at* a donor corner, the weight vector collapses to `1` there
-([`../BMESH.md`](../../BMESH.md) §10.1.3's on-corner short-circuit), and every new
+([`../BMESH.md`](../../BMESH.md) §10.1.3's boundary short-circuits), and every new
 vertex comes out holding **`cd(v)`'s values** — precisely the wrong answer §9's
 fixture design exists to catch, arrived at through machinery that looks correct.
 
@@ -216,14 +216,16 @@ Three properties do all the work:
    `t = |p − a| / |b − a|`. This is what makes the ring verts well-defined and
    donor-independent (§5.2.2).
 
-3. **Idempotence on original corners.** A donor corner sampled *at its own*
-   position takes weight `1` — again by an exact short-circuit, not by luck of the
-   arithmetic ([`../BMESH.md`](../../BMESH.md) §10.1.3) — so a surviving original
-   vertex re-blended from a face it belongs to takes nothing from the other
-   corners. Its float layers come back unchanged, although the rebuilt faces (§6)
-   run the blend on **all** their corners. A 32-bit integer above `2^24` and a
-   deform-weight row can still change, because a blend at weight 1 is not a copy
-   ([`../BMESH.md`](../../BMESH.md) §10.1.4). An
+3. **Idempotence on original corners.** On a donor whose outline does not touch
+   itself, a corner sampled at its own position takes weight `1` from an exact
+   short-circuit. A surviving original vertex re-blended from such a face takes
+   nothing from the other corners. On any other donor, such as one with no area, an
+   edge or corner tested earlier can decide instead, and the vertex can take other
+   corners' values
+   ([`../BMESH.md`](../../BMESH.md) §10.1.3). At weight 1 the float layers come back
+   unchanged, although the rebuilt faces (§6) run the blend on **all** their corners.
+   A 32-bit integer above `2^24` and a deform-weight row can still change, because a
+   blend at weight 1 is not a copy ([`../BMESH.md`](../../BMESH.md) §10.1.4). An
    implementation that skips the short-circuit and lets the smooth formula run
    passes every ring-vert assertion and silently *drifts* every untouched vertex
    of every rebuilt face; §9 pins this separately for that reason.

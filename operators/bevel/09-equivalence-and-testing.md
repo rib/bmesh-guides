@@ -285,9 +285,9 @@ Strong A/B cases for the foundational case (building on
   - **The idempotence arm (§5.2.1 property 3).** Assert that the beveled cube's
     **untouched** vertices keep their float layers *exactly*. Every one of them
     is a corner of a rebuilt original face and is therefore **re-blended** — the
-    only thing that keeps its value is the on-corner short-circuit of
+    only thing that keeps its value is the boundary short-circuits of
     [`../BMESH.md`](../../BMESH.md) §10.1.3. An implementation that omits the
-    short-circuit and lets the smooth mean-value formula run at a corner perturbs
+    short-circuits and lets the smooth mean-value formula run at a corner perturbs
     every untouched vertex by a small amount, and **nothing else in the suite
     notices**. Use a **float** layer for this: an integer layer rounds the drift
     away and the arm goes silent.

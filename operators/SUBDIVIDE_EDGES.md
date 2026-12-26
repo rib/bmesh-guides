@@ -449,6 +449,11 @@ the integers 10 and 20 at its ends, on the verts and on the corners, `t = 1.5` p
 0–255 after the blend. A boolean is true exactly when an end with a positive weight is
 true. For `0 < t < 1` that is either end, on the vert and on the corner.
 
+Millions of edge lengths out, `1 − t` rounds and the two corner weights may no longer
+sum to one. The blend does not correct for it ([`../BMESH.md`](../BMESH.md) §10.1.4). A
+UV coordinate or byte colour of 64 on both corners gives 32 at `t = −(2^23 − 0.5)`,
+where the weights are `8388608` and `−8388607.5`, and 0 at `t = 2^25`.
+
 A layer without interpolation, such as a string or an 8-bit integer, follows
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1. The vert holds
 `v_a`'s value for `t < 1` and `v_b`'s for `t ≥ 1`. The new corner holds the value of

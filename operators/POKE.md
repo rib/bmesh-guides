@@ -467,7 +467,7 @@ position.
 Some faces do give `1/n` weights at the `MEAN` centre, so there the
 mean-value weights equal the `1/n` weights `MEAN` uses for the position:
 
-- Any triangle. Mean-value weights on a triangle are its barycentric
+- Any triangle with area. Mean-value weights on a triangle are its barycentric
   coordinates, which are `1/3` each at the corner average.
 - A planar face whose symmetries carry any corner onto any other, such as a
   regular polygon or a rectangle. `MEAN_WEIGHTED` gives the same centre on
@@ -651,8 +651,13 @@ out because they're easy to get wrong:
   gives a zero vector, so `offset != 0` with
   a zero-area input lifts the centre by zero distance regardless of
   `offset`'s magnitude.
-  With a zero normal, the attribute resample cannot project along it
-  ([`../BMESH.md`](../BMESH.md) §10.1.1).
+  A zero normal gives the attribute resample no projection direction, so it uses a
+  direction perpendicular to the face's line, and the face stays a line in 2D. The
+  centre then lies on at least one edge, and the first corner or edge to pass the
+  boundary tests decides its attributes ([`../BMESH.md`](../BMESH.md) §10.1.3). On a
+  triangle whose second corner is halfway between the other two, that is the mean of
+  those two, not `1/3` of each corner. If every corner is at one point, the centre gets
+  0 in every float, integer and byte-colour layer (§10.1.2).
 
 - **`offset = 0` on a planar face.** The centre vertex is placed
   exactly in the face's plane. The spawned triangles are coplanar

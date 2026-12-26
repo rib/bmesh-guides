@@ -760,7 +760,8 @@ The uniform wall follows from an **identity**, and identities hold for the
 blending layer types too. When every corner of the donor polygon carries the
 **same** value `V` — which is exactly the case for a *per-face-uniform*
 layer, whatever its type — the blend is forced to reproduce `V` up to rounding,
-because the weights sum to one:
+because the weights sum to one. (A face with no area is the exception,
+[`../BMESH.md`](../BMESH.md) §10.1.2.)
 
 - a float layer: `Σ wᵢ · V = V · Σ wᵢ = V`, to within single-precision rounding;
 - a 32-bit integer layer: the same sum, rounded to an integer. That gives `V` for
@@ -1858,16 +1859,18 @@ matters and §10.1.1 for the projection's role in the parity statement.
 Three consequences of the boundary behaviour (§10.1.3) shape what an implementor
 should expect:
 
-- **Unmoved corners rebake from themselves alone.** A corner the offset solver
-  did not move still projects onto its own recorded corner, so that corner gets
-  weight 1 and the others 0. The blend still runs, and it can change a 32-bit
-  integer above `2^24` or a deform-weight row
+- **Unmoved corners normally rebake from themselves alone.** A corner the offset
+  solver did not move still projects onto its own recorded corner, so that corner
+  gets weight 1 and the others 0. A face whose outline touches itself, as every face
+  with no area does, can break this, because an edge or corner tested earlier may
+  lie there too ([`../BMESH.md`](../BMESH.md) §10.1.3). The blend still runs, and it
+  can change a 32-bit integer above `2^24` or a deform-weight row
   ([`../BMESH.md`](../BMESH.md) §10.1.4).
 - **Faces outside the region are rebaked too.** Every face incident to a
   seam-edge vertex is snapshotted, on the untagged side as well, and step 3
-  writes the result back to its loops and verts. Those corners have not moved, so
-  the weight-1 result above applies: `16777217` on such a face becomes `16777216`
-  although the inset did not move the face.
+  writes the result back to its loops and verts. A corner that has not moved
+  gets the result above, exceptions included: `16777217` on such a face normally
+  becomes `16777216` although the inset did not move the face.
 - **Corners that land on a polygon edge blend linearly along that edge.** A
   moved corner that happens to slide onto the segment between two recorded
   corners resamples as the linear blend of just those two — the
@@ -2629,10 +2632,11 @@ face's corner customdata equals the source face's corner customdata
 value-for-value; with it on, each inset-face corner's customdata is the
 mean-value resample (§7 / [`../BMESH.md`](../BMESH.md) §10.1) of the source
 face's pre-offset corner customdata evaluated at the moved corner's projected
-position. The two paths agree for corners that did not move, within the limits
-of a blend at weight 1 ([`../BMESH.md`](../BMESH.md) §10.1.4), and up to rounding
-for affine layers. They differ — observably — for moved corners on a non-affine
-layer.
+position. On a face whose outline does not touch itself, the two paths agree
+for corners that did not move, within the limits of a blend at weight 1
+([`../BMESH.md`](../BMESH.md) §10.1.4), and up to rounding for affine layers. They
+differ for moved corners on a non-affine layer. On other faces they can differ even
+at a corner that did not move ([`../BMESH.md`](../BMESH.md) §10.1.3).
 
 ---
 

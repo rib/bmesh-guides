@@ -554,7 +554,7 @@ by that edge:
 // Equals tan(theta/2) where theta is the angle between them. Built from
 // |d_a||d_b| - d_a·d_b over the (signed) 2D cross product to avoid an
 // explicit atan and to keep the sign of the swept angle.
-fn half_tan(d_a: Vec2, d_b: Vec2) -> f64 {
+fn half_tan(d_a: DVec2, d_b: DVec2) -> f64 {
     let area = cross_2d(d_a, d_b);            // signed parallelogram area
     if area == 0.0 { return 0.0; }           // exactly collinear spokes
     let dot = d_a.dot(d_b);
@@ -571,8 +571,8 @@ by `r[i]`:
 ```rust
 fn mean_value_weights(p: &[Vec2], q: Vec2) -> Vec<f32> {
     let n = p.len();
-    // 1. spoke vectors and their lengths
-    let d: Vec<Vec2> = p.iter().map(|&pi| pi - q).collect();
+    // 1. spoke vectors, widened to f64 before the subtraction
+    let d: Vec<DVec2> = p.iter().map(|corner| corner.as_dvec2() - q.as_dvec2()).collect();
 
     // 2. half-tangent for each edge i -> (i+1), indexed by its start corner.
     //    ht_edge[i] is tan(half-angle) subtended by edge (i, i+1) at q.
@@ -585,18 +585,18 @@ fn mean_value_weights(p: &[Vec2], q: Vec2) -> Vec<f32> {
     // 3. weight at corner i = (ht of incoming edge + ht of outgoing edge) / r[i]
     let mut w = vec![0.0f32; n];
     let mut total = 0.0f32;
-    for i in 0..n {
-        let prev = (i + n - 1) % n;          // edge (i-1, i) ends at i
-        let r_i = d[i].length() as f32;
-        // on-corner (q == p[i]) is handled by the §10.1.3 short-circuit
-        // before this runs; the r_i == 0 branch here is only a
-        // divide-by-zero guard, not the on-corner identity itself.
-        let wi = if r_i == 0.0 { 0.0 } else { ((ht_edge[prev] + ht_edge[i]) / r_i as f64) as f32 };
+    for step in 0..n {
+        let i = (n - 1 + step) % n;    // corner n-1 first, then 0 to n-2
+        let prev = (i + n - 1) % n;    // edge (i-1, i) ends at i
+        let r_i = d[i].length();
+        // §10.1.3 catches a query point on a corner before this runs, unless
+        // every corner is at q.
+        let wi = if r_i == 0.0 { 0.0 } else { ((ht_edge[prev] + ht_edge[i]) / r_i) as f32 };
         w[i] = wi;
         total += wi;
     }
 
-    // 4. normalise to a partition of unity
+    // 4. normalise, unless the total is exactly 0
     if total != 0.0 {
         for wi in &mut w { *wi /= total; }
     }
@@ -607,18 +607,43 @@ fn mean_value_weights(p: &[Vec2], q: Vec2) -> Vec<f32> {
 The two halves are: a per-edge `tan(half-angle)` term, and a `1/r[i]`
 radial-falloff term. The corner weight folds in the half-tangents of *both*
 incident edges because each interior edge contributes to the two corners it
-joins. After accumulation the weights are normalised to sum to one, giving a
-true partition of unity — so blending corner values that are all equal returns
-that value up to rounding (§10.1.4), and blending positions returns the query
-point itself when the point is inside a convex polygon.
+joins. After accumulation the weights are normalised to sum to one, so blending
+corner values that are all equal returns that value up to rounding (§10.1.4), and
+blending positions returns the query point itself when the point is inside a
+convex polygon.
+
+A total of exactly 0 is not divided by, and the raw weights go to the blend as they
+are. A polygon with no area in the projection, its corners all on one line or at one
+point, gives such a total in three ways:
+
+- The query point is on the polygon's line, beyond its ends. Every pair of spokes
+  is exactly collinear, so every weight is 0.
+- Every corner is at the query point. Every spoke has length 0, so every weight
+  is 0. The on-corner test of §10.1.3 does not catch this, because its tolerance is
+  0 too.
+- The query point is off the line. The weights are not 0, but in exact arithmetic
+  they cancel. The single-precision total is then either 0, which leaves them raw,
+  or a rounding residue. Dividing by a residue gives very large weights of both
+  signs.
+
+Inset region and bevel reach these cases when an area-less face shares a moved
+vertex with an ordinary face. Take a triangle with corners at `y = 0`, `0.5` and `1`
+on a vertical line. Its neighbour moves the corner at `y = 1` to `y = 1.25`, and
+`inset_region` with `use_interpolate` writes 0 in every float, integer and
+byte-colour layer of that corner (§10.1.4). On a face whose corners are all at one
+point, `inset_individual` with `use_interpolate` writes 0 at every corner, and poke
+writes 0 at the centre.
 
 Numerical notes that matter for parity:
 
-- **The half-tangent accumulation should be done in `f64`.** A query point that
-  lands outside the polygon's bounds (which happens for `BOUNDS`-mode poke
-  centres and for some post-displacement inset corners) makes nearly-collinear
-  spokes whose `f32` cross products lose all precision; doubles keep the result
-  meaningful. The final normalised weights are stored back as `f32`.
+- **Precision changes twice.** The projected coordinates are `f32`, and each is
+  widened to `f64` before the subtraction that forms a spoke. The spokes, their
+  lengths, the half-tangents and the division by `r[i]` are `f64`. Each weight is
+  then rounded to `f32`, and the total and the normalising division are `f32`.
+  Subtracting in `f32` instead rounds the spokes, which can turn a total of
+  exactly 0 into a residue or the reverse.
+- **The total is order-dependent.** Where the weights cancel, the order of the
+  additions decides whether it is exactly 0.
 - **The `area == 0` and non-finite guards return a zero half-tangent**, so an
   edge whose two spokes are exactly collinear with `q` contributes nothing
   through that edge — the genuine on-boundary case is caught separately
@@ -632,49 +657,158 @@ Numerical notes that matter for parity:
 #### 10.1.3 Boundary, on-corner, and identity behaviour
 
 The smooth interior formula degenerates when the query point sits *on* the
-polygon's boundary, and an exact result is substituted in two cases, tested per
-corner as the corners are walked (with an epsilon scaled by the largest
-coordinate magnitude seen, so the tolerance tracks the data's scale):
+polygon's boundary. One walk around the polygon looks for that before the formula is
+used, testing each corner and then the edge that leaves it:
 
-- **On a corner.** If `q` coincides with corner `i` (its spoke length `r[i]`
-  falls below the epsilon), the weight vector is all zeros except `w[i] = 1`.
-  A corner that an operator resamples without having moved it is such a query
-  point. In inset's `use_interpolate` rebake
-  ([`operators/INSET.md`](operators/INSET.md) §7) it projects onto its own
-  recorded corner, so no other corner contributes. The blend still runs on this
-  weight vector and is not a copy: §10.1.4 lists what it changes at weight 1.
-- **On an edge.** If `q` lies on the segment between corners `i` and `i+1`
-  (its squared distance to that segment falls below the epsilon squared) without
-  coinciding with either endpoint, the weight vector is all zeros except for a
-  **linear blend between the two segment endpoints**: `w[i] = 1 - t`,
-  `w[i+1] = t`, where `t` is the clamped projection parameter of `q` along the
-  segment (`t = 0` at corner `i`, `t = 1` at corner `i+1`). This makes the
-  resample reduce to ordinary edge-linear interpolation on the boundary, which
-  is what keeps attributes continuous across a shared edge between two faces
-  resampled independently.
+```rust
+fn boundary_weights(p: &[Vec2], q: Vec2) -> Option<Vec<f32>> {
+    let n = p.len();
+    // The largest coordinate difference between the query point and any corner.
+    let reach = p.iter().map(|c| (c.x - q.x).abs().max((c.y - q.y).abs())).fold(0.0, f32::max);
+    let tolerance: f32 = 16.0 * f32::EPSILON * reach;
+    let tolerance_squared: f32 = tolerance * tolerance;
 
-The boundary tests are applied as the walk proceeds and short-circuit the rest
-of the accumulation the moment one fires; only one boundary case can apply to a
-given query point. When neither fires, the smooth interior formula of §10.1.2 is
-used and normalised.
+    for step in 0..n {
+        let i = (n - 1 + step) % n;    // corner n-1 first, then 0 to n-2
+        let j = (i + 1) % n;
+        let mut w = vec![0.0f32; n];
+
+        let spoke_length: f64 = (p[i].as_dvec2() - q.as_dvec2()).length();
+        if spoke_length < tolerance as f64 {
+            w[i] = 1.0;
+            return Some(w);
+        }
+
+        let (t, distance_squared) = nearest_on_edge(q, p[i], p[j]);
+        if distance_squared < tolerance_squared {
+            w[i] = 1.0 - t;
+            w[j] = t;
+            return Some(w);
+        }
+    }
+    None    // use the formula of §10.1.2
+}
+
+// Where the point of the edge nearest to q lies, from 0 at `start` to 1 at `end`,
+// and the squared distance to it. Every operation is f32.
+fn nearest_on_edge(q: Vec2, start: Vec2, end: Vec2) -> (f32, f32) {
+    let along = end - start;
+    let length_squared = along.dot(along);
+    let t = if length_squared == 0.0 { 0.0 } else { along.dot(q - start) / length_squared };
+
+    let (t, nearest) = if t <= 0.0 {
+        (0.0, start)                 // the corner itself, not recomputed
+    } else if t >= 1.0 {
+        (1.0, end)                   // likewise
+    } else {
+        (t, start + along * t)       // a rounded product, then a rounded sum
+    };
+    let offset = q - nearest;
+    (t, offset.dot(offset))
+}
+```
+
+The spoke length is `f64`, as in §10.1.2. The tolerance, its square, the distance to
+the segment and `t` are `f32`. No edge is skipped, however short. An edge of length 0
+is measured as its corner `i`, with `t = 0`.
+
+**Far from the origin, how the nearest point is formed decides the test.** `start +
+along * t` is rounded to the same coarse `f32` spacing as `q`, so it often lands exactly
+on a `q` that was itself rounded onto the edge. Measuring from `start` instead, as
+`(q - start) - along * t`, keeps the rounding of `q` as a distance, which can exceed
+the tolerance. Take a unit-sized face with the edge `(1000, 1000)` to
+`(1001, 1000 + 2^-14)` and `q = (1000.25, 1000)`. The nearest point rounds to `q`, the
+distance is 0, and the weights are 0.75 and 0.25. Measured from `start` the distance is
+about `1.5e-5`, eight times the tolerance.
+
+BMesh does not correct for a point on an edge that misses the tolerance by rounding.
+The walk goes on, and if no later test passes, the formula of §10.1.2 gives the
+weights. Corners off the edge then get small weights, positive or negative by the side
+of the edge that `q` rounded to. They grow as the face shrinks against the `f32`
+spacing. With `q = (1000.25, 1000 + 2^-14)` on the face above, they are about `2e-5`
+and `3e-5`.
+
+On an edge, the result is ordinary linear interpolation between its two ends. This
+keeps attributes continuous across an edge shared by two faces that are resampled
+separately.
+
+**A query point at a corner is usually caught by an edge.** For every corner except
+`n-1`, the edge that ends there is tested before the corner itself. A query point
+exactly at the corner gives `t = 1`, so the corner still has weight 1 and every other
+corner 0. One that is within the tolerance but not exact can leave a tiny weight on
+the edge's other end.
+
+**The first test that passes decides**, even when a later one would also pass. A
+query point at corner `i` therefore gets another result than weight 1 at `i` when
+something earlier in the walk lies there too: an edge that does not end at `i`, or a
+second corner at the same point. This needs a polygon whose outline touches itself
+within the tolerance. One with no area always does, since its edges overlap. In a
+triangle with corners at `y = 0, 1, 2` on a vertical line, corner 1 lies on edge
+`2 → 0`, which is tested before edge `0 → 1`. Resampling corner 1 where it stands gives
+the mean of corners 2 and 0, not its own value.
+
+A corner that an operator resamples without having moved it is a query point of this
+kind. In inset's `use_interpolate` rebake
+([`operators/INSET.md`](operators/INSET.md) §7) it projects onto its own recorded
+corner, and unless something earlier in the walk lies there, no other corner
+contributes. The blend still runs on that weight vector and is not a copy: §10.1.4
+lists what it changes at weight 1.
 
 #### 10.1.4 Composing with the per-layer policy
 
 The weight vector from §10.1.2/§10.1.3 is a fixed-arity blend descriptor: `n`
-source corners and `n` weights summing to one. It is handed to the *same*
-per-layer interpolation machinery described above — each layer blends its `n`
-source values by these weights according to its own policy:
+source corners and `n` weights. It is handed to the *same* per-layer interpolation
+machinery described above — each layer blends its `n` source values by these weights
+according to its own policy.
+
+**The blend takes the weights as given.** Only the quaternion layer looks at their
+sum. The other layers do not divide by it or test it, so a caller whose weights do
+not sum to one gets the plain result of its layer's rule:
+
+| Layer | What the blend writes | Equal sources `V`, weights summing to 0.5 | Equal sources `V`, two opposite weights | Every weight 0 |
+|---|---|---|---|---|
+| Float, float vector, float colour | the weighted sum | `V / 2` | 0 | 0 |
+| 32-bit integer | the weighted sum, rounded | `V / 2`, rounded | 0 | 0 |
+| Byte colour | the weighted sum, rounded, then clamped to 0–255 | `V / 2`, rounded | 0 | 0 |
+| Boolean | true if a true source has a positive weight | `V` | `V` | false |
+
+The boolean row assumes that one weight is positive in the middle two columns. Each
+product and each addition is rounded to single precision, so `V / 2` is approximate
+when the weights are large. The 0 for two opposite weights is exact, because the two
+products cancel. With more than two sources, weights that sum to 0 can leave a small
+remainder in a float layer.
+
+Sources that differ do not give 0 at a sum of 0: values 0.25 and 0.75 at weights
+`-2^25` and `2^25` give `2^24`. In these layers, the destination keeps its old value
+only if there are no sources at all.
+
+Weights can miss a sum of one by more than rounding error in the last bits in three
+cases:
+
+- The corner blend of an edge split at a `t` millions of edge lengths out, which
+  subdivide and bisect pass on from their caller
+  ([`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §3.2). `1 - t` is
+  rounded to single precision, so `1 - t` and `t` sum to 0.5 at `t = -(2^23 - 0.5)`
+  and to 0 at `t = 2^25`.
+- The polygon resample when the total of its raw weights is exactly 0 (§10.1.2).
+- The polygon resample when that total is a rounding residue. The residue is not
+  close to the exact sum of the raw weights, so dividing by it need not give weights
+  that sum to one. Raw weights `1`, `2^-25` and `-(1 - 2^-24)`, added in that order,
+  total `2^-24` in single precision. Their exact sum is 1.5 times that, and so is the
+  sum of the normalised weights.
 
 The line that matters is **not** "float layers blend, everything else copies", and
 it is **not** "numeric layers blend, everything else copies" either. It is: *what
 interpolation, if any, does this layer's type define?* The policy is a **property
 of the layer type**, not of whether its values happen to look numeric — and it does
-not vary smoothly with the type's width or its arithmetic. Five cases:
+not vary smoothly with the type's width or its arithmetic. Six cases:
 
-- **Linear-policy float layers** (UVs, vertex colours, masks, generic float
+- **Linear-policy float layers** (UVs, float vertex colours, masks, generic float
   layers, the float-vector types) take the weighted sum of the source corner
-  values. This is the case the mean-value weights are designed for and the one
-  parity tests exercise.
+  values, in single precision.
+- **The byte colour layer** sums each channel in single precision on the 0–255
+  scale, rounds it as `floor(sum + 0.5)` in single precision, and then clamps it to
+  0–255. A sum of `-3.0` gives 0 and `300.0` gives 255.
 - **The 32-bit integer property layer** *does* define an interpolation, and it
   **blends**. It is *not* a copy/nearest layer. Each source is converted to single
   precision, multiplied by its single-precision weight and added to a
@@ -686,7 +820,8 @@ not vary smoothly with the type's width or its arithmetic. Five cases:
   both cases and is wrong. The precision decides ties. Sources `3` and `0` at the
   single-precision weights nearest `5/6` and `1/6` sum to `2.5` and give `3`; a
   double-precision sum with the same weights gives `2`. Above `2^24` the
-  conversion rounds too: `16777217` enters the sum as `16777216`.
+  conversion rounds too: `16777217` enters the sum as `16777216`. Nothing clamps the
+  sum, and BMesh defines no result for one outside the type's range.
 
   The products and the running sum round as well, so sources that all hold the
   same integer can give a neighbouring one well below `2^24`. Cut an edge whose
@@ -735,7 +870,7 @@ not vary smoothly with the type's width or its arithmetic. Five cases:
   is emphatically not "the dominant source corner": the blend never reads the
   sources for such a layer at all.
 
-The deform-weight layer fits none of the five cases. Its rows are variable-length
+The deform-weight layer fits none of the six cases. Its rows are variable-length
 lists of group weights, and its blend takes the union of the sources' groups
 with an upper clamp and no normalisation (§10.4.3).
 
@@ -783,12 +918,16 @@ vertex-domain attributes of the face's corner vertices both resolve at the same
 2D point. This is why inset's snapshot records both a per-loop block and a
 per-vertex block per corner (§4.5): one weight solve drives both blends.
 
-The upshot for an implementor: to reproduce BMesh's resampled UVs lane-for-lane,
-match (a) the axis-dominant projection choice, (b) the mean-value weight formula
-including the `f64` half-tangent accumulation and the signed cross product, and
-(c) the two boundary short-circuits. Get those three right and a face whose
-corners moved by an inset will carry exactly BMesh's blended attributes at the
-new corners. A corner that did not move gets the weight-1 result above.
+To reproduce BMesh's resampled UVs lane for lane, match:
+
+- the axis-dominant projection choice (§10.1.1);
+- the mean-value formula, with its signed cross product, the precision of each step
+  and the order in which the total is summed (§10.1.2);
+- the boundary tests, with their tolerance and their order (§10.1.3).
+
+A face whose corners were moved by an inset then carries BMesh's blended attributes at
+the new corners. A corner that did not move normally gets weight 1 on itself; §10.1.3
+gives the exceptions.
 
 ### 10.2 The multires displacement layer (`CD_MDISPS`) — an out-of-scope special case
 
