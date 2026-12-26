@@ -22,9 +22,9 @@ decomposition by a different route than chord-by-chord face-splitting:
 2. **Merge back.** Walk the triangulation's new interior diagonals in a chosen
    order and, for each, **join** the two triangles it separates back into one
    face *if and only if* the merged face stays convex at both endpoints of the
-   removed diagonal. Joining uses the **Join-Face-Kill-Edge (JFKE)** Euler
-   operator ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4),
-   the same primitive the dissolve family stands on
+   removed diagonal. Joining uses the composed face join in its
+   deleting form ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9,
+   "Face join"), the same primitive the dissolve family stands on
    ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md)).
 
 The over-cut-then-merge-back shape is what gives the operator its quality: it
@@ -81,7 +81,7 @@ The operator emits two output buffers:
 - `edges.out` — the interior diagonal edges that **survive** the merge-back
   pass (the edges that actually divide the convex pieces). Each diagonal is
   flagged into this slot as the merge sweep visits it (§4.2); a diagonal the
-  sweep then merges away is killed by its JFKE and drops out of the live mesh,
+  sweep then merges away is killed by its join and drops out of the live mesh,
   so the live members of this slot are exactly the surviving dividers. The
   observable set — the edges still present after the operator returns — is the
   surviving-divider set regardless of *when* in the sweep the flag bit is set.
@@ -334,7 +334,7 @@ interior radial-2 edge with its two faces wound oppositely across it
 the triangulator just created satisfies this (it separates two triangles of the
 same face), but the test is made explicitly because a *prior* merge in this same
 pass may have already consumed one of `e`'s faces, leaving `e` no longer a clean
-interior edge. (When a JFKE merges two faces across some *other* edge, the edge
+interior edge. (When a join merges two faces across some *other* edge, the edge
 `e` we are about to consider can end up on the perimeter of the merged face if it
 was shared — but in a triangulation-of-one-face the diagonals are
 edge-disjoint at their interiors, so this is the radial-validity guard, not a
@@ -395,12 +395,12 @@ If **both** new corners pass (`dot > EPS`), the join is performed:
 
 ```rust
 let (face_a, face_b) = e.adjacent_faces();
-let f_new = join_face_kill_edge_pair(mesh, face_a, face_b, e); // JFKE, §8.4
+let f_new = faces_join(mesh, &[face_a, face_b])?; // §9 "Face join", deleting
 flag_into_faces_out(mesh, f_new);
 ```
 
-The JFKE ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4)
-removes the diagonal `e` and fuses its two triangles into one face. That face is
+The composed face join ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9)
+builds one new face over the two pieces and deletes the diagonal `e` with them. That face is
 flagged into `faces.out`. The diagonal `e` is now gone from the live mesh, so —
 whether or not its flag bit was set as the sweep reached it (§4.1) — it is not a
 *surviving* divider and does not appear among the slot's live members.
@@ -533,9 +533,9 @@ face set and input mesh, the post-operator meshes are **isomorphic per
 
 - **Sub-face customdata identity.** Each triangulation triangle and each
   merge-back join inherits per-face / per-loop customdata from the source face,
-  following the triangulation + JFKE customdata conventions
+  following the triangulation and face-join customdata conventions
   ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md),
-  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4). Pinning
+  [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9). Pinning
   this requires per-face / per-loop customdata on the source faces and matching
   the triangulation + merge order between implementations.
 
@@ -598,9 +598,9 @@ the way the contiguous-run fixture is canonical for connect-verts' anchor filter
   *selection-driven* member of the family: the caller names corner pairs and the
   operator chords exactly those, using **face-split (SFME)**. Connect-verts-concave
   is the *automatic* member: the caller names faces and the operator chooses the
-  cuts, using **triangulate-then-merge-back (JFKE)**. They share the family name
+  cuts, using **triangulate-then-merge-back (composed face join)**. They share the family name
   and the goal (add interior edges to a face) but **not** the primitive — SFME
-  for connect-verts, triangulation + JFKE for connect-verts-concave. The
+  for connect-verts, triangulation and the composed face join for connect-verts-concave. The
   "connect-verts diagonals" framing is conceptual; the implementations are
   distinct.
 
@@ -613,9 +613,9 @@ the way the contiguous-run fixture is canonical for connect-verts' anchor filter
 
 - **The dissolve family** ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md),
   [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md)) is the source of the *merge-back*
-  primitive: removing an interior diagonal by joining its two faces is JFKE,
-  exactly the per-region merge dissolve performs
-  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4). The
+  primitive: removing an interior diagonal by joining its two faces is the
+  composed face join, the merge that dissolve performs
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9). The
   difference is the *condition*: dissolve merges across every selected (or
   limit-passing) edge unconditionally, whereas connect-verts-concave merges
   across a triangulation diagonal **only if** the result stays convex. In effect
@@ -634,4 +634,4 @@ the way the contiguous-run fixture is canonical for connect-verts' anchor filter
   **face-split (SFME)** only if the fold exceeds the tolerance, and **recurses**
   on the two halves. So the two automatic siblings share the family name and the
   face-set input but differ on both criterion (convexity vs planarity) and
-  primitive (triangulate + JFKE vs recursive SFME).
+  primitive (triangulate and face join vs recursive SFME).

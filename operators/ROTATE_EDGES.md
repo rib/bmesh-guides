@@ -107,18 +107,18 @@ What the new edge, the two faces and their corners inherit, and how a pair of
 faces wound against each other is handled, is
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge rotate".
 
-The element-count delta of a *single* successful rotation is **zero across
-the board**: `0 V, 0 E, 0 F`, except when the two faces share a second edge
-that the join also deletes
-([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Failed
-join*). The edge is killed and one new edge is
-created (net `0 E`); the two faces are re-split (net `0 F`); no vertex is
-touched. So a rotate-edges call over `k` successfully-rotated edges leaves
-`V`, `E`, `F` all unchanged — only *incidence* changes (which corners each
-edge joins, which corners each face has). This is why the parity comparison
-is purely a topological-isomorphism check
-([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)): the meshes have the same
-counts; what must match is *which diagonals* the edges ended up on.
+When the two faces share only the rotated edge, a rotation changes no element
+count. One edge is killed and one created, and the two faces are replaced by two.
+The counts change only when the two faces also meet elsewhere, or did when an
+earlier join of the run failed
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Failed join*
+and *Marks left by a join*):
+
+| Case | Vertices | Edges | Faces |
+|---|---|---|---|
+| the join also deletes `n` shared edges and the `m` vertices between them | `−m` | `−n` | 0 |
+| the join fails and leaves its wire edge | 0 | +1 | 0 |
+| the join succeeds on an edge that an earlier failed join marked, and kills nothing | 0 | +1 | +2 |
 
 ---
 
@@ -173,7 +173,15 @@ eligible subset and leaves the rest alone.
 An eligible edge can still fail inside the primitive, when its two faces also
 meet away from it. That leaves a wire edge behind
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Failed
-join*). `edges.out` does not list that wire edge.
+join*). `edges.out` does not list that wire edge. In the heap sweep the edge
+keeps its tag and can enter the heap again (§4.2), and a second attempt can
+succeed.
+
+A failed join of two faces wound against each other also leaves one of them
+reversed. The target diagonal of an edge follows from the winding of the face on
+its radial entry, so the reversal can change the target of the other selected
+edges on that face. An edge that was refused can become eligible this way,
+although nothing beside it has rotated.
 
 ### 3.2 The check-flag set is chosen by selection size
 
@@ -413,7 +421,11 @@ enter it again.
 - **Tags.** When the sweep starts, each 2-manifold input edge is tagged with its
   position in the input. Other input edges get no tag, and the sweep then treats
   them like unselected edges. An edge loses its tag when it rotates, and the new
-  edge gets none.
+  edge gets none. The exception is an edge that outlives its rotation because an
+  earlier join of the run marked it
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Marks left by
+  a join*). It is not tried again, but it still counts as tagged in the test of
+  §4.3 until the sweep ends. The pseudocode below leaves this case out.
 
 - **Entering the heap.** A tagged edge enters if it passes §3 condition 1. The
   exists and degenerate guards are not tested here. An edge they would refuse now
@@ -478,9 +490,12 @@ fn drain_heap(
 ) -> usize {
     let mut rotated = 0;
     while let Some(position) = heap.pop_min() {
+        // Deleted by another edge's join while it waited.
+        let Some(e) = tagged[position] else { continue };
         // Tests all of §3. A refused edge stays tagged and out of the heap.
-        if let Some(e_new) = edge_rotate(mesh, tagged[position].unwrap(), use_ccw, guards) {
+        if let Some(e_new) = edge_rotate(mesh, e, use_ccw, guards) {
             tagged[position] = None;
+            clear_tags_of_deleted_edges(mesh, tagged);
             rotated += 1;
             flag_into_edges_out(mesh, e_new); // §6
             for (position, e) in tagged_edges_on_faces_of(mesh, e_new, tagged) {
@@ -494,6 +509,23 @@ fn drain_heap(
     rotated
 }
 ```
+
+**A tagged edge deleted by another edge's join.** When two faces share two
+selected edges, the rotation of one can delete the other
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Failed join*).
+The two edges share faces, so this arises only in the heap sweep.
+
+- If the deleted edge has already popped and been refused, the sweep goes on
+  without it. Clear its tag here too, so that the next round does not seed it.
+  Example: `[3, 4, 5, 0, 1, 2]` and `[7, 0, 1, 6, 3, 2]` with `{0, 1}` and
+  `{2, 3}` selected and `use_ccw` true. On the positions of the test
+  `rotate_edges_selected_edge_deleted_by_another_rotation_is_dropped`, `{0, 1}`
+  pops first and the degenerate guard refuses it. `{2, 3}` then rotates to
+  `{4, 7}` and deletes `{0, 1}`. `edges.out` lists `{4, 7}` alone.
+- If the deleted edge still waits in the heap, BMesh has no defined result. It
+  keeps its reference to the deleted edge and reads freed memory when the edge
+  pops, which crashes in practice. An implementation should clear the edge's tag
+  and skip it when it pops. No comparison with BMesh can test that case.
 
 **The keys.** All keys are single precision, and so is the squared length: the
 three coordinate differences are squared and summed in the order x, y, z, with a
@@ -530,9 +562,10 @@ region-boundary edge iff **at most one of its two faces** has another tagged edg
 of a triangle selected and nothing else, each of the three is a region-boundary
 edge, although each has two selected neighbours.
 
-Edges that have rotated and input edges that are not 2-manifold have no tag and do
-not count. The test is made again each time the boundary pass is repeated, so an
-interior edge can become a region-boundary edge.
+Edges that have rotated and input edges that are not 2-manifold have no tag and
+do not count, except a rotated edge that is still in the mesh (§4.2, *Tags*).
+The test is made again each time the boundary pass is repeated, so an interior
+edge can become a region-boundary edge.
 
 An edge with tagged neighbours on both faces is *interior* to the selection. It
 enters the heap after a rotation beside it, or in the all-edges pass. A selection
@@ -607,6 +640,16 @@ deletes the input edge
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
 rotate"), so the reported edges are never the input edges.
 
+The list is built when the sweep has ended, from the new edges still in the
+mesh. A new edge that a later rotation of the same run deletes is not in it, and
+an edge that has since taken its slot does not stand in for it. Example: faces
+`[2, 3, 1, 0]`, `[2, 4, 5, 6, 3]` and `[4, 1, 0, 7, 5]` with `{0, 1}`, `{4, 5}`
+and `{2, 3}` selected and `use_ccw` true. On the positions of the test
+`rotate_edges_new_edge_deleted_by_later_rotation_is_not_reported`, `{0, 1}`
+rotates to `{3, 7}` and `{2, 3}` to `{4, 7}`. The rotation of `{4, 5}` to
+`{1, 6}` then deletes `{3, 7}`. Three edges rotated, and `edges.out` lists
+`{1, 6}` and `{4, 7}`.
+
 The edges are listed in storage order ([`../BMESH.md`](../BMESH.md) §3),
 whichever sweep ran, not in the order they rotated. The slots they take are
 given in [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge
@@ -639,8 +682,8 @@ disjoint edges `e0`, `e1`, `e2`, created and passed in that order, all rotate.
 
 - **Multiple disjoint eligible edges.** Each is tried once, in input order
   (§4.1). The order affects which of them rotate only when one's target diagonal
-  is another input edge or two have the same target. Element counts are
-  unchanged.
+  is another input edge or two have the same target. Element counts change only in
+  the cases of §2.
 
 - **Multiple eligible edges sharing a face.** The heap sweep (§4.2). The input order matters only between edges with equal keys
   (§5). This is the operator's defining case.
@@ -714,8 +757,8 @@ The Euler-operator inventory is therefore exactly the single-edge
 primitive's: the **composed face join**
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
 join") then **SFME** (re-split),
-invoked once per successfully-rotated edge. No vertex is created or killed;
-no face count changes.
+invoked once per successfully-rotated edge. §2 lists the cases where the element
+counts change.
 
 ---
 
@@ -860,8 +903,9 @@ delegates to, and the heap sweep that is unique to the operator level.
   don't fail" discipline (§3.1). Both also tell the border of the selection from its
   interior by the faces on an edge. Rotate-edges asks how many of an edge's two faces
   hold another tagged edge (§4.3), and dissolve-faces whether both faces are input
-  faces (`DISSOLVE_FACES.md` §3.3). Rotate-edges differs in that it is **count-preserving** — it changes
-  incidence, not element counts — whereas dissolve *removes* topology.
+  faces (`DISSOLVE_FACES.md` §3.3). Rotate-edges differs in that it replaces
+  each edge it removes, and changes element counts only in the cases of §2.
+  Dissolve removes topology.
 
 - **Triangulate's beautify pass**
   ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md))

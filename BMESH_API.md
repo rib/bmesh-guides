@@ -444,25 +444,32 @@ fn BM_face_split_n(mesh: &mut Mesh, f: Face, l_a: Loop, l_b: Loop,
     -> Option<(Face /* new face */, Loop /* new-edge loop */)>;
 
 /// Collapse `e_kill` by merging `v_kill` onto its other endpoint. A thin
-/// wrapper over JVKE (§4) with `check_double` hard-wired to true, so an edge
-/// moved onto the survivor is spliced into any edge already joining the same
-/// two vertices. `delete` and `kill_degenerate_faces` pass through unchanged.
-/// Always returns the surviving vertex. Never removes duplicate faces; the
-/// vert-collapse forms below do. Same two preconditions as JVKE: no edge
-/// other than `e_kill` joins the two endpoints (unchecked in release builds),
-/// and no face has every loop on `e_kill` (unchecked in any build).
+/// wrapper over JVKE (§4) that writes no attributes, with `check_double`
+/// hard-wired to true, so an edge moved onto the survivor is spliced into any
+/// edge already joining the same two vertices, and that older edge stays.
+/// `delete` and `kill_degenerate_faces` pass through unchanged. Always returns
+/// the surviving vertex. Never removes duplicate faces; the vert-collapse forms
+/// below do. Same two preconditions as JVKE: no edge other than `e_kill` joins
+/// the two endpoints (unchecked in release builds), and no face has every loop
+/// on `e_kill` (unchecked in any build).
 fn BM_edge_collapse(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert, delete: bool,
                     kill_degenerate_faces: bool) -> Vert;
 
-/// Collapse a degree-2 `v_kill` along `e_kill` (routes through JEKV). Returns
-/// the surviving edge. The `kill_*` flags clean up degenerate / duplicate
-/// faces produced by the merge.
+/// Collapse a degree-2 `v_kill` along `e_kill` (routes through JEKV). The same
+/// as `BM_vert_collapse_faces` with `t = 1` and `join_faces` off, including its
+/// attribute writes. Returns the surviving edge, which is `v_kill`'s other edge.
+/// An older edge between the same two vertices is spliced into it and deleted.
+/// The `kill_*` flags clean up degenerate / duplicate faces produced by the
+/// merge.
 fn BM_vert_collapse_edge(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
                          delete: bool, kill_degenerate_faces: bool,
                          kill_duplicate_faces: bool) -> Option<Edge>;
 
-/// As above but interpolates the surviving vertex toward the far endpoint by
-/// `t`, and can join the faces around the collapsed edge.
+/// The general form. It first blends `v_kill`'s own layers, and its corners in
+/// the faces that run along `e_kill` towards it, by `t` towards the far
+/// endpoint. The far endpoint is not written. It then collapses as above, or with
+/// `join_faces` joins the faces at `v_kill` and splits the result
+/// (operators/DISSOLVE_VERTS.md §6.6).
 fn BM_vert_collapse_faces(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert, t: f32,
                           delete: bool, join_faces: bool,
                           kill_degenerate_faces: bool,
@@ -586,8 +593,9 @@ fn BM_faces_join_pair(mesh: &mut Mesh, l_a: Loop, l_b: Loop, delete: bool,
 /// full outcome table, indexed by which of the two reserved spokes are boundary
 /// spokes, is
 /// [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.7's `R` rule.
-/// (Interior fans have none of this: there the vert is always removed and the
-/// call always succeeds.)
+/// (On an interior fan the vert is removed and the call succeeds, unless a face
+/// join fails or the re-split refuses. When the re-split refuses, the vert is
+/// already gone.) The helper accepts a fan with mixed winding.
 ///
 /// These are **not** the same algorithm as the set-input `dissolve_verts`
 /// operator, even on inputs where both apply. They reach the same topology,

@@ -519,8 +519,8 @@ its Euler-operator core:
     concave face with the beautify triangulator
     ([`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) §7/§8),
     then greedily join triangle pairs back across each interior diagonal
-    (**JFKE**, [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.4)
-    *only when* the merged face stays convex at both endpoints of the removed
+    (the composed face join, [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md)
+    §9) *only when* the merged face stays convex at both endpoints of the removed
     diagonal. Covers the per-corner reflex/convexity test and reflex tagging,
     the triangulate-over-cut step, the two-key diagonal ordering
     (reflex-vs-reflex pairs last, longest first within each class), the
@@ -529,7 +529,7 @@ its Euler-operator core:
     quad → one diagonal, convex/triangle → no-op, concave pentagon →
     multi-cut), and the parity surface (the cut set is inherited almost
     entirely from the beautify triangulation). Stands on **triangulate** and
-    **JFKE**; cross-links [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md) for
+    the composed face join; cross-links [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md) for
     the selection-driven contrast,
     [`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) for the
     over-cut it stands on, and [`DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md)
@@ -545,9 +545,8 @@ its Euler-operator core:
     "boundaries first, then all" heap sweep that rotates the longest edge first and
     lets the neighbours of each new edge enter again, the skip-don't-fail handling
     of ineligible edges, and the `edges.out` slot. Adds **no new Euler operator** — every rotation is one
-    composed face join + SFME of the single-edge primitive; element counts are
-    unchanged
-    (only incidence moves). Cross-links
+    composed face join + SFME of the single-edge primitive. Element counts change
+    only when the two faces of an edge also meet away from it (§2). Cross-links
     [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9 for the primitive
     it delegates to, [`DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) for the
     shared skip-the-ineligible discipline, and

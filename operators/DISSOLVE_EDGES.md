@@ -980,15 +980,24 @@ Cases worth calling out:
   chain's interior verts (each now edge-pair) collapse, leaving
   exactly the two terminal verts of the chain.
 
-- **Two input edges that bound the same pair of faces** (e.g. a
-  triangle pair sharing two edges — a degenerate non-simple polygon).
-  The first merge over either edge joins the two faces. The second
-  merge then finds the now-single merged face on both sides of its
-  edge — i.e. the edge is now self-radial — and `BM_edge_face_pair`
-  returns false. The merge for the second edge is silently skipped.
-  The second edge survives as an interior wire-on-the-merged-face
-  edge unless it had the GC bit set, in which case phase 5's GC sweep
-  removes it.
+- **Two input edges that bound the same pair of faces.** Whether the join
+  succeeds depends on the boundary of the union
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Failed join*):
+
+  - *One cycle.* The join across the first edge removes both faces, and both
+    edges are left as wire. The second edge has no faces when its turn comes, so
+    it is skipped. The GC sweep (§6.5) removes both edges. Example:
+    `[0, 1, 2, 3]` and `[1, 0, 4, 6, 2, 3, 7, 5]` with `{0, 1}` and `{2, 3}`
+    selected end as one face without either edge.
+  - *One cycle, the two edges adjacent.* The same, and the GC sweep also removes
+    the vertex between them. Example: `[0, 1, 2, 3]` and `[2, 1, 0, 4]` with
+    `{0, 1}` and `{1, 2}` selected end as one quad without vertex 1.
+  - *Two cycles.* The join fails on each edge, and both faces and both edges stay.
+    Example: `[0, 1, 2, 3]` and `[1, 0, 4, 3, 2, 5]` with `{0, 1}` and `{2, 3}`
+    selected. If the faces wind against each other, the first attempt leaves one
+    of them reversed.
+
+  In all three examples, selecting only `{0, 1}` gives the same result.
 
 - **Input edge between an n-gon and a triangle (n ≥ 4).** The merge
   produces an `(n + 1)`-gon (n - 1 + 3 - 2 = n + 0 corners; wait —
@@ -1078,9 +1087,9 @@ Cases worth calling out:
   source faces.
 
 - **Customdata on the surviving edge after a `use_verts` collapse.**
-  `BM_vert_collapse_edge` merges the two incident edges' customdata
-  per the collapse primitive's rule (the kept side's edge keeps its
-  identity and customdata). Pinning this requires per-edge customdata
+  The collapse deletes the vert's disk anchor and keeps the other edge with
+  its customdata, even when an older edge already joins the two outer verts
+  ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6). Pinning this requires per-edge customdata
   on the source edges. Same caveat as dissolve-verts §11.
 
 ---
@@ -1281,7 +1290,7 @@ The Euler-operator inventory the algorithm uses (per
   `use_face_split` pre-pass (the same `bm_face_split` helper
   dissolve-verts uses; see [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4
   and §6.5).
-- **JVKE** / **edge collapse** (`BM_vert_collapse_edge`) — for the
+- **JEKV** / **vertex collapse** (`BM_vert_collapse_edge`) — for the
   `use_verts` post-pass collapses.
 - **Vertex kill** / **edge kill** — for the GC sweeps at the start of
   phase 5.

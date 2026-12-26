@@ -1089,6 +1089,27 @@ merge, in lock-step with the boundary walk:
    > re-seat happening; **this** operator depends on it *not* happening.
    > The two facts are consistent only because the re-seat belongs to
    > **face construction**, not to joining.
+
+   The Euler join refuses a wall that shares a second edge with the surround
+   ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4). This
+   happens when two neighbouring boundary edges lie on one surround. The join of
+   the first wall gives the surround the vertical at the vertex between them,
+   and the second wall uses that vertical too. The second wall then stays as a
+   separate face, and its edges and vertices are still recorded as below.
+   Example: the cap `[0, 1, 2, 3, 4]`, whose border runs straight through vertex
+   1, and the upright face `[2, 1, 0, 5, 6]` on both `{0, 1}` and `{1, 2}`.
+   Extruding the cap makes five walls and joins one of the two on the upright
+   face. Vertex 1 is then on two edges and collapses (§7.4), which leaves the
+   other wall a triangle. The result has 11 vertices, 16 edges and 6 faces.
+   BMesh visits the boundary edges in the order of a map keyed by element
+   address, so which of the two walls is joined is not fixed.
+
+   With three or more neighbouring edges on one surround, the number of walls
+   joined depends on the visiting order too. With three, either both outer walls
+   are joined or the middle one alone. In the first case both vertices of the
+   middle wall collapse (§7.4), which leaves it two corners and removes it. For
+   a cap of six edges, three of them on the one surround, the result has 5
+   faces, against 7 when the middle wall is the one joined.
 2. *Just before* the join — while the wall face and its two side
    (vertical) edges still exist — the operator records the merge's
    imprint for §7.4. Two distinct things are recorded, and the
@@ -1097,22 +1118,23 @@ merge, in lock-step with the boundary walk:
      the original boundary edge (`e_old`, about to be killed by the join)
      and one vertical edge, the one from the second to the third vert of
      the §5 order, running from the original ring up to the duplicate
-     ring. (The cap-side horizontal `e_dup` is *not* flagged.) After the
-     join, the only one of these that survives is that vertical side
-     edge; it carries the collapse-candidate flag into §7.4.
+     ring. (The cap-side horizontal `e_dup` is *not* flagged.) After a
+     successful join only the vertical survives, and it carries the flag
+     into §7.4. When the join is refused, `e_old` survives as well, flagged
+     too.
    - Both **endpoints of the original boundary edge** are appended to an
      ordered *collapse-candidate vert list*, each vert added **at most
      once** (a dedupe flag on the vert prevents a vert shared by two
      dissolved walls from being listed twice). This list is the *only*
      thing §7.4 iterates.
 
-The recording is **incremental and selective**: a vert lands on the
-candidate list *only* because at least one wall incident to it
-dissolved. A boundary vert all of whose walls were kept (no orthogonal
-surround) never reaches the list at all. The list therefore captures
-"verts touched by a dissolve," not "all boundary verts" — and it is
-captured *during* the merges, against the pre-collapse topology, not
-re-derived afterward.
+The recording is **incremental and selective**: a vert lands on the candidate
+list *only* because the gate selected at least one wall incident to it, whether
+the join then succeeded or was refused. A boundary vert all of whose walls were
+kept (no orthogonal surround) never reaches the list at all. The list therefore
+captures "verts touched by a dissolve," not "all boundary verts" — and it is
+captured *during* the merges, against the pre-collapse topology, not re-derived
+afterward.
 
 Because the merges run in lock-step with the boundary walk, the whole
 candidate-vert list is complete before any vertex collapse runs.
@@ -1141,16 +1163,34 @@ sheds one edge per dissolved wall and is driven down toward degree 2,
 whereas a vert with a surviving (kept) wall retains that wall's vertical
 edge and stays at degree ≥ 3.
 
-The collapse itself uses the edge-collapse mid-level operation (Join Vert,
-Kill Edge — §8.5 of [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md):
-kill the vert, fuse its two surviving edges into one). Of the two survivors, the
-operator collapses **along the one carrying the collapse-candidate edge
-flag** if either does — that flagged survivor is the wall's vertical
-side edge from §7.3, so the vert is fused *up its own vertical* into its
-duplicate, and the non-flagged survivor (the surround/chain edge the
-vert sat mid-way on) reconnects to the duplicate. If neither survivor is
-flagged (a pure loose-edge case), the collapse is taken along the vert's
-first disk edge.
+The collapse itself uses the edge-collapse mid-level operation (Join Vert, Kill
+Edge — §8.5 of [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md): delete
+one of its two surviving edges and move the other onto the target). Of the two,
+the operator collapses **along the one carrying the collapse-candidate edge
+flag** if either does — that flagged survivor is the wall's vertical side edge
+from §7.3, so the vert is fused *up its own vertical* into its duplicate, and
+the non-flagged survivor (the surround/chain edge the vert sat mid-way on)
+reconnects to the duplicate. If neither edge is flagged, the collapse runs along
+the edge after the disk anchor. On a vert with a single edge it runs along that
+edge.
+
+This is not the vertex collapse of the dissolve operators
+([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6). It differs from it in three ways:
+
+- It writes no corner or vertex values. The target is the vert at the other end
+  of the collapsed edge. In a face that runs from the target to the killed vert,
+  the corner at the target ends with every value the corner at the killed vert
+  had.
+- If an edge already joins the target to the far end of the moved edge, that older
+  edge stays with its data and the moved edge is deleted.
+- It kills faces left with two sides, but not a face that duplicates another.
+
+Beside a refused wall (§7.3) both survivors can be flagged: the wall's boundary
+edge and the vertical. The collapse then runs along the vert's disk anchor
+([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.1). The anchor is
+the oldest edge at the vert, so it is the boundary edge. That edge dies with its
+data. The vertical survives with its own, and now runs from the duplicate to the
+boundary edge's far end.
 
 #### Worked traces — the L-fold and the closed cup collapse alike
 
@@ -1188,19 +1228,6 @@ verdict. Both collapse:
   "cup declines" exception — the earlier belief that a closed cup is
   spared was an unverified assumption and does not match BMesh. An A/B
   test of the cup must assert the floor corners are collapsed away.
-
-- **Degree-1 loose endpoint** (a wire fan: a single quad cap with one
-  bare wire edge dangling off a boundary corner `c`, that corner's only
-  surround being one orthogonal wall). Lifting the cap dissolves the wall
-  and the join kills `c`'s cap edge; what remains at `c` is the one wall
-  vertical and the dangling wire — but the wire's far end is loose, so
-  after the join `c` sits at the *end* of a one-edge stub on the disk
-  side that lost both face edges, reaching the walk at **degree 1**.
-  Neither survivor carries the candidate-edge flag in this pure
-  loose-edge case, so the collapse is taken along `c`'s first disk edge:
-  `c` fuses into its duplicate and the wire reconnects to `c_dup`. This
-  is the branch the rule's "degree 1 (a loose-edge endpoint)" clause and
-  the "neither survivor is flagged" fallback cover.
 
 The contrasting case — the test *declining* — is **not** a closed/open
 distinction and **not** "some neighbouring wall was kept" used as an

@@ -1111,10 +1111,9 @@ Cases worth calling out:
 - **Customdata on the surviving edge after a vert-pass
   collapse.** `BM_vert_collapse_edge` follows the same rule as
   [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §5.3 and
-  [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.4. The kept side's
-  edge keeps its identity and CD; the released side's edge is
-  freed. Which is which depends on the implementation's choice of
-  which incident edge to pass as `v.e` to the call.
+  [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6. The vert's disk
+  anchor is freed. The other edge keeps its identity and CD, even
+  when an older edge already joins the two outer verts.
 
 - **`region.out` enumeration order.** Tracks the per-merge
   emission order of the edge pass, which is the *heap-pop order*
@@ -1350,7 +1349,7 @@ The Euler-operator inventory the algorithm uses (per
 - **The composed face join**, pairwise form (`BM_faces_join_pair`,
   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
   join") — for the per-edge face-merge in §5.2.
-- **JVKE** / **edge collapse** (`BM_vert_collapse_edge`) — for
+- **JEKV** / **vertex collapse** (`BM_vert_collapse_edge`) — for
   the vert-pass collapses in §6.2 and the §7 sweep.
 - **Edge kill** / **vert kill** — for the §5.4 cleanup.
 

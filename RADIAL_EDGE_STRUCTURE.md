@@ -2201,10 +2201,20 @@ fn join_face_kill_edge(mesh: &mut Mesh, f1: FaceRef, f2: FaceRef, edge: EdgeRef)
     -> Option<FaceRef>;
 ```
 
-**Preconditions.** `f1 != f2`; `edge`'s radial cycle has length exactly 2,
-holding one loop from each face; the two loops have opposite winding (so the
-faces lie on opposite sides of the edge); and the merge would not produce an
-internal duplicate vertex.
+**Preconditions.** The join returns `None` and changes nothing unless all of
+these hold:
+
+- `f1 != f2`, and `edge` has exactly two loops, one from each face.
+- The two loops start at different vertices, so the faces wind the same way.
+- The faces share no other edge.
+- The faces share no vertex other than the two ends of `edge`.
+
+The composed join of §9 accepts more. It joins faces that share further edges
+whenever the boundary of their union is one simple cycle, and its pairwise form
+reverses the second of two faces wound against each other. Example:
+`[0, 1, 2]` and `[1, 0, 3, 2]` share the edges `{0, 1}` and `{1, 2}`. JFKE
+refuses them on either edge. The composed join returns the triangle on 0, 3 and 2
+and deletes vertex 1.
 
 **Postcondition / invariant.** `−1 E, −1 F`. The two loop cycles are spliced
 into one around the removed edge; the result is the topology before the
@@ -3413,11 +3423,13 @@ its new face into slot 1.
 The new edge is allocated before `e` is killed, so `e`'s slot is free when the
 rotation returns. In a run of rotations on a mesh with no free edge slot, the
 first new edge goes to the end of the edges and each later one takes the slot of
-the edge rotated before it. Three cases differ. A join that also deletes a
+the edge rotated before it. Four cases differ. A join that also deletes a
 second shared edge leaves the slot of the edge it killed last as the most
 recently freed. A failed join frees no edge, and its wire edge keeps the slot it
 took. A rotation that reuses an edge under the splice check (below) allocates
-none.
+none. A rotation whose join kills nothing (*Marks left by a join* below) frees no
+edge slot and no face slot, so its new edge and both new faces keep the slots
+they took.
 
 *Opposite-wound inputs.* The two faces wind against each other when both their
 loops on `e` start at the same vertex. The rotation goes ahead:
@@ -3491,16 +3503,25 @@ storing `J`'s normal.
 
 *Failed join.* The join fails when the union's boundary is not one simple cycle.
 That is always so when the two faces share a vertex away from `e` that is on no
-second shared edge. Two faces that share one second edge and nothing else fail
-too if they wind the same way relative to each other across both edges, because
-the boundary is then two cycles. If they wind consistently across one and
-against each other across the other, the boundary is one cycle and the join
-succeeds. It then also deletes the second edge, unless a third face uses it.
-Example: `[0, 1, 2, 3]` and `[1, 0, 4, 6, 2, 3, 7, 5]` on `{0, 1}` lose `{2, 3}`
-as well. If `a` and `b` are neighbours on that union, the split refuses after
-the join: the call returns `None`, leaving one merged face and, unless splice
-reused the existing edge, the new wire edge. The exists check refuses that case
-first.
+second shared edge. Two faces that share one second edge, which does not touch
+`e`, and nothing else fail too if they wind the same way relative to each other
+across both edges, because the boundary is then two cycles. If they wind
+consistently across one and against each other across the other, the boundary is
+one cycle and the join succeeds. It then also deletes the second edge, unless a
+third face uses it. Example: `[0, 1, 2, 3]` and `[1, 0, 4, 6, 2, 3, 7, 5]` on
+`{0, 1}` lose `{2, 3}` as well. If `a` and `b` are neighbours on that union, the
+split refuses after the join: the call returns `None`, leaving one merged face
+and, unless splice reused the existing edge, the new wire edge. The exists check
+refuses that case first.
+
+If the second edge has a third face, or belongs to a run of shared edges, the
+deletion rule under "Face join" applies unchanged. A vertex inside the run is
+buried if it has no edge outside the run and no third face, and it then goes
+with its edges. Otherwise it stays. The join deletes every edge of the run that
+no third face uses, either directly or with a buried vertex at its other end.
+Example: `[0, 1, 2, 3, 4]` and `[1, 0, 5, 7, 2, 3, 4, 6]` on `{0, 1}`, the
+second holding the entry, `ccw` true, lose `{2, 3}`, `{3, 4}` and vertex 3. With
+a third face `[3, 2, 8]` they lose only `{3, 4}`.
 
 A failed join is found after the new edge exists. The rotation returns `None`
 and leaves `e` and both faces in place, but the new edge stays as a wire edge
@@ -3511,6 +3532,65 @@ the entry, `ccw` false. They share vertex 2, so the call returns `None` and adds
 the wire edge `{3, 4}`. With `ccw` true, vertex 2 is both `a` and `b`. The
 exists check refuses that, and without it there is no valid result (an edge's
 endpoints are distinct, [`BMESH_API.md`](BMESH_API.md) §3).
+
+*Marks left by a join.* While the composed join looks for the edges and vertices
+to kill, it marks each one it finds. At an edge with a buried end it marks the
+buried vertex and not the edge. An interior edge that a third face uses gets no
+mark. Marks outlast the join in two cases:
+
+- *A failed join* leaves everything it found marked. A join of three or more
+  faces also fails when it meets an edge that three of them use. It stops there,
+  so only what it had found by then is marked.
+- *A non-deleting join* leaves its interior edges and buried vertices in the mesh
+  as wire, still marked.
+
+A later deleting join finds the same elements but passes over a marked one, so it
+does not kill it. Every deleting join does so, not only the first, until an
+operator run clears the marks. The join still builds its union, and the rest
+follows from the cascade:
+
+- If it kills no other shared edge or vertex, both inputs stay in the mesh with
+  the union beside them. A rotation then adds a new edge and two new faces,
+  returns the new edge, and removes nothing.
+- If it kills another shared edge, the inputs go with that edge. The marked edge
+  is left as a wire edge.
+- A marked vertex that is buried again stays, and so do its edges.
+
+The marks are internal, and no query shows them. Every operator run clears them
+on all elements when it starts and when it ends. That includes a run nested in
+another operator, and operators without the normals-refresh or selection-flush
+flag, such as `create_vert` and `reverse_uvs`. A mark can therefore show only
+across direct calls, or between two joins of one run.
+
+`rotate_edges` can show one within a run. Example: faces `[2, 3, 5]`,
+`[0, 2, 1, 4]` and `[1, 0, 2, 3]`, created in that order, with `{2, 3}` and
+`{0, 2}` selected and `use_ccw` true. The positions are those of the test
+`rotate_edges_edge_marked_by_failed_join_outlives_its_rotation`.
+
+1. `{2, 3}` is the longer edge and pops first. Its target is `{1, 5}`, and the
+   degenerate guard refuses it.
+2. `{0, 2}` pops. Its two faces also share vertex 1, so the join fails. It leaves
+   the wire edge `{3, 4}`, marks `{0, 2}`, and leaves `[1, 0, 2, 3]` reversed.
+3. Nothing has rotated, so the all-edges pass seeds both edges again. The
+   reversal has changed the target of `{2, 3}` to `{0, 5}`, and it rotates. That
+   takes vertex 1 off one of the faces on `{0, 2}`.
+4. `{0, 2}` rotates to `{1, 5}`, but its join does not kill it. `{0, 2}` and its
+   two old faces stay.
+
+The mesh ends with five faces, and `edges.out` lists `{1, 5}` and `{0, 5}`.
+
+No other operator shows a mark. Runs of `beautify_fill` on 20,000 random triangle
+rings confirm its row. The other rows follow from the operators' definitions and
+have not been tested by a run.
+
+| Operator | Why no mark shows |
+|---|---|
+| `beautify_fill` | it rotates only pairs of triangles, and a pair that passes the shape test has a simple quad as its union, so no join fails |
+| `dissolve_edges`, `dissolve_verts`, `dissolve_limit`, `triangle_fill` with `use_dissolve` | they use only the non-deleting form, and only a deleting join passes over a mark with a visible result |
+| `dissolve_faces` | it joins each region once |
+| `join_triangles` | a join fails only on two triangles over the same three vertices |
+| `connect_verts_concave` | the pieces it joins meet only along the diagonal between them |
+| `unsubdivide` | it first cuts the larger faces at the vertex down to triangles, and the triangles of a fan meet only along its spokes |
 
 *Callers.* None of them writes edge, face or corner data on the result.
 

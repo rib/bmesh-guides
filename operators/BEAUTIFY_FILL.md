@@ -54,6 +54,11 @@ covers only what beautify-fill adds *on top of* that primitive: which edges are
 eligible (§3), the beauty cost metric that decides whether to rotate (§4), and
 the convergence loop that orders and terminates the rotations (§5).
 
+The rotation's join cannot fail here, because every pair it rotates is two
+triangles with four different corners. No run leaves a wire edge or changes the
+element counts ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9,
+*Failed join*).
+
 ---
 
 ## 1. Parameters

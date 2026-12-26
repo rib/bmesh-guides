@@ -1043,6 +1043,14 @@ it can show that **a survivor is unreachable at its call sites**. It can,
 and here is the derivation, because it is the one thing that licenses the
 substitution:
 
+The derivation assumes that no earlier join of the run has marked the shared
+edge or a vertex on it
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Marks left by a
+join*). A deleting join passes over marked elements, so it can keep both inputs
+even across a manifold edge. The non-deleting form that BMesh uses here ignores
+the marks. A port that uses the deleting form at these sites must ignore them
+too.
+
 All three call sites join **exactly two faces** — the loop pair of a
 single manifold edge. So take `n = 2`, a region of `f_a` and `f_b`:
 
@@ -1318,14 +1326,16 @@ on failure. Failure modes the operator must handle:
   disconnected boundary (outer loop + hole loop) which the
   boundary-chaining step above rejects.
 
-Both failure modes are detected **before any surgery**: the over-shared
-reject happens during the classification scan, and the boundary-chaining
-failure happens while constructing the union, which is still ahead of
-both kill steps (§4.1). So a failed join is a **no-op on the mesh** —
-nothing is half-deleted. On failure, the operator additionally clears the
-cleanup flag on the failed region's input faces, so §5's delete leaves
-them alone too; they survive in the post-operator mesh exactly as they
-were pre-operator.
+Both failure modes are detected **before any surgery**: the over-shared reject
+happens during the classification scan, and the boundary-chaining failure
+happens while constructing the union, which is still ahead of both kill steps
+(§4.1). So a failed join of a region deletes and creates nothing. It does leave
+internal marks on the interior edges and buried vertices it had found
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Marks left by
+a join*). They cannot show in this operator, which joins each region once. On
+failure, the operator additionally clears the cleanup flag on the failed
+region's input faces, so §5's delete leaves them alone too; they survive in the
+post-operator mesh exactly as they were pre-operator.
 
 ### 4.4 What does NOT fail: shared two-edges with a consumed pinch vertex
 
@@ -1848,7 +1858,7 @@ kills, plus the shared chord swept at the end).
 | Multi-face manifold region (`i_kept == 0`, so `s == 0`) | `BM_faces_join` once. Every input face has a manifold interior edge or a region-enclosed vert, so the cascade takes all of them. | `−(n−1) F, −(i_total − i_kept) E, −m V` — here that is simply `−i_total E`. | Same. §5's delete finds nothing to do and is skipped. |
 | Multi-face region with keep-alive interior edges, but every input face still has *some* manifold interior edge or region-enclosed vert (`i_kept > 0`, `s == 0`) | `BM_faces_join` once; the `i_kept` edges are left untouched. | `−(n−1) F, −(i_total − i_kept) E, −m V`. The `i_kept` edges survive, keeping their out-of-region radial loops. | Same. §5 skipped. |
 | **Multi-face region with `s > 0` survivors** — some input face's *only* interior edges are keep-alive, and it has no region-enclosed vert | `BM_faces_join` once. The union is constructed over the whole region's boundary, but the cascade never reaches the `s` survivor faces. | `−(n−1) + s` **F**, `−(i_total − i_kept) E, −m V`. The union **overlaps** the `s` survivors. When `s == n` (every interior edge is keep-alive and no vert is enclosed) this is `+1 F, 0 E, 0 V` and the join deletes *nothing*. | `−(n−1) F, −(i_total − i_kept) E, −m V` — §5's delete removes the `s` survivors, restoring the naive arithmetic. **This row is the only place the two columns differ, and it is where a pairwise-splice implementation diverges from the reference.** The edge term assumes the survivor's keep-alive edges still carry an out-of-region face once *every* region is done; when they do not, the **faces**-context delete sweeps them as well (§5.2) and the whole-call edge delta drops further. |
-| Multi-face region, join fails (it has an over-shared edge, its boundary cannot chain into a simple cycle, or the union would need a hole) | `BM_faces_join` returns null having modified nothing (§4.3). | No change. | No change — the input faces survive; §5's flag is cleared for them. |
+| Multi-face region, join fails (it has an over-shared edge, its boundary cannot chain into a simple cycle, or the union would need a hole) | `BM_faces_join` returns null, with no element created or deleted (§4.3). | No change. | No change — the input faces survive; §5's flag is cleared for them. |
 | Multi-face region, double face produced | Join succeeds; the union has the edge cycle of an existing face (§4.2). | With the report-the-double calling form (the one the operator and the shim use): **both** the union and the pre-existing face are alive. | `−n F, −(i_total − i_kept) E, −m V`. The operator kills the fresh union and adopts the pre-existing face as the `region.out` result. |
 
 With `use_verts = true`, every row above is additionally subject to the
@@ -2333,7 +2343,7 @@ The Euler-operator inventory the algorithm conceptually uses (per
 - **Edge kill** and **vertex kill** — §4.1.2's steps 3 and 4. These are
   the cascade, and they are the *only* deleters of input faces in the
   deleting mode (§4.1.6).
-- **JVKE** / **edge collapse** (`BM_vert_collapse_edge`) — for the
+- **JEKV** / **vertex collapse** (`BM_vert_collapse_edge`) — for the
   `use_verts` post-pass in §6.1 sub-phase 1.
 - **Face kill, plus the orphan sweep it implies** — for the §5
   cleanup-delete of the join's *survivors*, issued as a `delete`

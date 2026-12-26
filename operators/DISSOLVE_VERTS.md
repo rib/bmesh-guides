@@ -1088,8 +1088,8 @@ join-edge-kill-vert Euler operator — **JEKV**,
 the general edge-collapse of §8.5: this phase's primitive is the degree-2
 join, §8.2.) The same primitive — with the same
 degenerate-reaping contract described here — is reused by
-dissolve-edges (its `use_verts` post-pass, §12), dissolve-limit, and
-dissolve-degenerate whenever a 2-valence vert needs to be removed.
+dissolve-edges and dissolve-faces (their `use_verts` post-pass, §12) and by
+dissolve-limit whenever a 2-valence vert needs to be removed.
 The reaping behaviour is therefore a property of the *primitive*, not a
 quirk of dissolve-verts.
 
@@ -1099,10 +1099,10 @@ this section is shared by *both* of BMesh's vert-collapse primitives —
 (see [`../BMESH_API.md`](../BMESH_API.md)).** Both expose the same pair
 of reaping flags (`kill_degenerate_faces` / `kill_duplicate_faces`),
 and both apply the two face kills described below when those flags are set.
-Both also splice a duplicate edge, whatever the flags say. The two functions differ only
-in *what else* they do around the collapse (`BM_vert_collapse_faces`
-interpolates along a parameter `t` and runs a join-then-split so it can
-weld coincident faces); the degenerate-reaping endgame is the same.
+Both also splice a duplicate edge, whatever the flags say.
+`BM_vert_collapse_edge` is `BM_vert_collapse_faces` with `t = 1` and face joining
+off, so it makes the same corner and vertex writes (*Corner and vertex data*
+below). Only `BM_vert_collapse_faces` offers another `t` or the face-joining route.
 This is why a caller that composes on `BM_vert_collapse_faces` — for
 example the single-vert dissolve helper that the
 [`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) operator builds on (its §5.1.1) —
@@ -1120,10 +1120,9 @@ to the neighbour `v_old`) — the naming of
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8 — the
 collapse:
 
-1. Interpolates `v`'s vertex customdata and the per-loop customdata of
-   the corner at `v` toward the surviving neighbour, then re-points
-   `e_old` so it spans `v_target – v_old` directly, removing `v` from the
-   picture.
+1. Writes `v_target`'s values onto `v` and onto some of the corners at `v`
+   (*Corner and vertex data* below), then re-points `e_old` so it spans
+   `v_target – v_old` directly, removing `v` from the picture.
 2. For **every** loop in `e_kill`'s radial cycle (i.e. on every face
    that had `v` as a corner), unhooks that face's corner loop at `v`
    and **decrements that face's side count by one**. A face that had
@@ -1131,6 +1130,62 @@ collapse:
 3. Frees `e_kill` and (when `delete`) `v`.
 
 The side-count decrement in step 2 is where a face can go degenerate.
+
+#### Corner and vertex data
+
+Both routes of the collapse, this one and the face-joining one below, begin with
+the same two writes. They come before the test of `v`'s valence, before any join
+and before any split, so they stay when one of those refuses or fails.
+
+1. **Corners.** In each face on `e_kill` that runs from `v_target` to `v`, the
+   corner at `v` takes the values of the same face's corner at `v_target`. In a
+   face that runs from `v` to `v_target` nothing is written. The write is a blend
+   with weight 1 on `v_target` and 0 on `v`, so it is a copy in every layer whose
+   type interpolates. A layer whose type does not (strings and 8-bit integers,
+   for example, [`../BMESH.md`](../BMESH.md) §10.1.4) keeps the value at `v`.
+2. **The vertex.** `v` takes every layer of `v_target`, including those that do
+   not interpolate.
+
+*The plain route* then frees the loop that lies on `e_kill` in each face. In a
+face that runs from `v_target` to `v` that is the corner at `v_target`, and the
+corner at `v` moves to `v_target` in its place. In the other direction it is the
+corner at `v`. A shortened face therefore ends with these values at `v_target`:
+
+| The face runs | Layers that interpolate | Layers that do not |
+|---|---|---|
+| `v_target` to `v` | its corner at `v_target` | its corner at `v` |
+| `v` to `v_target` | its corner at `v_target` | its corner at `v_target` |
+
+Example: quads `[0, 1, 4, 2]`, `[0, 2, 5, 3]` and `[0, 3, 6, 1]` around vertex 0.
+The dissolve of vertex 0 collapses it along `{0, 1}`. The third quad runs from 1
+to 0. It ends as `[1, 3, 6]`, and its corner at 1 has the UV the quad had at 1 but
+the string the quad had at 0.
+
+*Which operators make the writes.* Every collapse of a 2-valence vertex in
+dissolve-verts, dissolve-edges, dissolve-faces, dissolve-limit and the single-vert
+helper makes them. With a plain collapse the vertex is deleted, so its own write
+leaves nothing to see. The corner write does show, in the interpolating layers of a
+face that runs from `v_target` to `v`. The ortho dissolve of `extrude_region` uses the
+other edge collapse ([`EXTRUDE.md`](EXTRUDE.md) §7.4), which writes nothing. There
+the same corner ends with all of its values from the corner at `v`.
+
+*The face-joining route* frees no corner itself. Its first write shows wherever
+`v` stays in the mesh:
+
+- The join fails. The faces at `v` stay, and in each face that runs from
+  `v_target` to `v` along `e_kill` the corner at `v` has `v_target`'s values.
+- `v` has a spoke on the union's outline, as on a boundary fan. The union copies
+  its corner at `v` from one of the input faces
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
+  join"), and that corner can be one just written. Example: the open fan
+  `[0, 1, 5, 2]`, `[0, 2, 6, 3]`, `[0, 3, 7, 4]` ends as one face with vertex 0
+  on it. The base spoke is `{0, 2}` and the first quad runs from 2 to 0, so the
+  corner at 0 has the first quad's UV at 2, and its string at 0.
+
+When the re-split fails, the union keeps the corners the join gave it. In all
+these cases `v` itself holds `v_target`'s vertex layers. When the join removes
+`v`, as on an interior fan with four or more spokes, nothing of either write is
+left.
 
 #### When a face goes degenerate
 
@@ -1247,18 +1302,17 @@ exclusive route**, selected by a `join_faces` bit. This is the route the
 single-vert helper takes (§6.7), and it is not a variation on the plain
 one — it is a different surgery that *does not perform the JEKV at all*:
 
-> **The two routes are exclusive.** With `join_faces` **off**, the
-> primitive runs the JEKV of
-> [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.2 and
-> nothing else. JEKV's precondition *is* that `v` is 2-valence, so on a
-> `v` of any other valence the plain route **refuses outright**: it
-> returns nothing and **leaves the mesh completely untouched**. (That is
-> the *only* refusal the plain route has, and it is a clean no-op — quite
-> unlike the joining route's refusal below, which happens *after* the mesh
-> has already been merged.) With `join_faces` **on**, the primitive runs an
-> n-input face merge followed by a face split, and **never calls JEKV**.
-> Whether `v` disappears on that route is therefore not the collapse's
-> decision at all: it is a side effect of the merge.
+> **The two routes are exclusive.** With `join_faces` **off**, the primitive
+> runs the JEKV of [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+> §8.2 and nothing else. JEKV's precondition *is* that `v` is 2-valence, so on a
+> `v` of any other valence the plain route **refuses outright**: it returns
+> nothing and leaves the topology untouched. The writes of *Corner and vertex
+> data* above are already made and stay. It also refuses when both edges at `v`
+> join it to the same vertex. It has no other refusal. (The joining route's
+> refusal below comes after the mesh has already been merged.) With `join_faces`
+> **on**, the primitive runs an n-input face merge followed by a face split, and
+> **never calls JEKV**. Whether `v` disappears on that route is therefore not
+> the collapse's decision at all: it is a side effect of the merge.
 
 **What the joining route does**, given the vert `v` and the edge `e_kill`
 to collapse along:
@@ -1348,6 +1402,20 @@ helper **does not remove the vertex at all**. Read that subsection before
 relying on this schedule for any vert that touches the mesh's outline;
 [`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) coarsens boundary ("tee") verts through
 this very helper.
+
+**Two edges and at most one face.** A vertex between two wire edges, or with two
+edges on one face, takes the plain collapse of §6.6 along its disk anchor, with both
+kill flags set. The corner and vertex writes are made first. The anchor is deleted and
+the other edge moves, keeping its data. An older edge between the two outer vertices
+is spliced into the moved one and deleted, whether it is a wire edge or has faces.
+Example: dissolving vertex 0 of a lone triangle `[0, 1, 2]`, anchored on `{2, 0}`,
+leaves one wire edge from 1 to 2 with the data of `{0, 1}`.
+
+**Mixed winding is accepted.** The helper does not test how the faces wind. A fan with
+one face wound against the others dissolves as a consistent one does, with the same
+return value and the same number of faces. A join across a spoke that both faces run
+the same way reverses the second face (*A union that winds against its neighbour*
+below). The merged face therefore winds as its donor did.
 
 The fan path (`BM_disk_dissolve`) works with **two reserved spokes**:
 
@@ -1480,6 +1548,30 @@ Apply the entry-reseat rule (§6.3) to the collapse and the donor falls out:
 > fan has its own rule — and on most boundary fans the vertex is **not
 > removed at all**. See the next subsection.
 
+**A union that winds against its neighbour.** Each pairwise join above is the
+pairwise form of the composed join, which reverses the second face when the two
+faces wind against each other ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+§9, "Face join"). This can happen on a fan that starts consistently wound. When
+two faces share a second edge that they run in the same direction, their union
+runs part of the outline backwards, so at one spoke of `v` it now winds against
+the next face. The join across that spoke reverses the next face and goes on.
+Example: a fan of six hexagons on the spokes `{0, 1}` to `{0, 6}`, in which the
+faces on `{0, 5}` also share such an edge. The joins run across the spokes to 1,
+3, 5 and 6. The one across `{0, 5}` succeeds and deletes the second edge too, and
+the one across `{0, 6}` finds two faces wound against each other. The dissolve
+returns true and leaves one face.
+
+**When a join fails.** Every join above is the composed face join. It fails when
+the union's boundary is not one simple cycle, for example when the two faces of a
+spoke also share a vertex away from it
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Failed join*).
+The helper then returns false at once. The joins it has already made stay, and
+`v` stays if step 2 has not removed it. When the two faces share a second edge
+and the boundary is still one cycle, the join succeeds and deletes that edge as
+well, unless a third face uses it. When they share the edge that follows the
+spoke, the vertex between the two edges is deleted too, unless it has another
+edge or a third face.
+
 #### Boundary fans — the `R` rule
 
 **A boundary fan's spokes do not form a ring.** With `k` faces there are
@@ -1597,7 +1689,8 @@ has a different reaction to a `v` that is not 2-valence:
     (§6.6), and step 3 joins across the edge if it still has two faces.
     `v` is gone either way. **Returns true**, unless that last join fails.
   - `R = 1` with `base` the boundary one → `v` is 3-valence → it refuses.
-    **Returns false, having already merged the fan down to two faces.**
+    **Returns false, having already merged the fan down to two faces** and
+    written `v_target`'s values (§6.6, *Corner and vertex data*).
 - **`base` interior** (`R = 0`, or `R = 1` with `keep` the boundary one) →
   the **face-joining** route (§6.6): merge *every* face still incident at
   `v` into one, then re-split. The merge has **no valence precondition** and
@@ -2030,7 +2123,7 @@ The branch is:
   Two things hold across **both** shapes, and it is worth stating them
   once before the shapes diverge, because they are easy to mis-derive:
 
-  > **The no-keep branch never asks the collapse for face-joining.** It
+  > **At valence 3 the collapse is never asked for face-joining.** It
   > always runs the collapse's **plain** route (§6.6) — `join_faces` off,
   > JEKV, nothing merged by the collapse itself. The route bit of §6.6 is
   > chosen by the **halves schedule** (which this branch does not run);
@@ -2055,7 +2148,10 @@ The branch is:
     2-gon, and **§6.6's reaping / duplicate-splice contract disposes of
     it** — the reap, not a second join, is the endgame. This is the
     branch that makes a three-triangle fan collapse cleanly to a single
-    triangle.
+    triangle. When the remaining fan face had more corners it stays, one
+    corner shorter, and the fan ends as two faces. Example: three quads
+    around `v` leave a pentagon and a triangle. A fourth corner on either
+    of the two merged faces makes no difference to this.
   - **The two-face boundary fan** (two faces, one interior spoke flanked
     by two boundary spokes, anchored on the interior spoke — branch (ii)
     of "Boundary fans" above). Here the single join across the anchor
@@ -2078,9 +2174,18 @@ The branch is:
   (reap versus corner-loss) differs. [`UNSUBDIVIDE.md`](UNSUBDIVIDE.md)'s
   "tee" verts route through the *second* shape, so read that one before
   reasoning about a coarsened boundary.
-- **Valence 2.** The order is reversed: collapse first, join after —
-  the surviving edge may still carry two distinct faces, and the join
-  fuses them.
+- **Valence 2, with two faces.** The order is reversed: collapse first, join
+  after. This collapse takes the face-joining route of §6.6. It merges the two
+  faces, which deletes `v`, and splits the result between the two outer vertices
+  along a new edge, even if an older edge already joins them. The join then
+  merges the two halves across the new edge and deletes it. An older edge
+  between the outer vertices keeps its data and its faces. The set-input
+  operators run the plain collapse on the same vertex, and keep the moved edge.
+
+  If the outer vertices are neighbours on the merged face, the split refuses
+  (§6.6). The helper then returns false, with the faces merged and `v` deleted.
+  Example: `[0, 1, 2]` and `[0, 2, 3, 1]` around vertex 0 leave the triangle on
+  1, 2 and 3 and return false.
 
 Both branches reduce to the same primitive contract (§6.6), so the
 entry-reseat rule still predicts the donor; only the fan-halving
