@@ -424,10 +424,10 @@ harmless and the kernel never bothers halving.
 ## 5. The convergence loop
 
 The descent is a **greedy, min-cost-first worklist** with **per-edge
-cycle-prevention**. It is structurally the heap-sweep of
-[`ROTATE_EDGES.md`](ROTATE_EDGES.md) §4.2 (a min-heap of edges keyed by cost,
-re-scoring the local neighbourhood after each rotation), specialised with the
-beauty metric of §4 and the visited-state guard of §5.2.
+cycle-prevention**: a min-heap of edges keyed by the cost of §4, with the
+visited-state guard of §5.2. Rotate-edges uses the same heap
+([`ROTATE_EDGES.md`](ROTATE_EDGES.md) §4.2), but treats the edges around a rotation
+differently (§5.3).
 
 ### 5.1 The worklist
 
@@ -541,8 +541,9 @@ then the previous one; then do the same from the diagonal's other loop. For each
   negative, insert it again as a new node, even when the cost has not changed.
 
 This bounded re-score (four edges per rotation) is what keeps the descent cheap
-— it never rescans the whole patch — and matches the heap-sweep discipline of
-[`ROTATE_EDGES.md`](ROTATE_EDGES.md) §4.2. The rotated edge is not re-scored by
+— it never rescans the whole patch. Rotate-edges differs here: an edge that is
+already in its heap keeps its key and its place, and only edges outside the heap
+enter it ([`ROTATE_EDGES.md`](ROTATE_EDGES.md) §4.2). The rotated edge is not re-scored by
 its own rotation. It returns to the worklist only when a later rotation changes
 one of its two triangles, and then only if §5.2 allows it and its new cost is
 negative.

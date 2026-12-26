@@ -13,9 +13,8 @@ ones silently, and reports the surviving rotated edges in an output slot.
 
 The novelty of this operator is entirely in the **set handling**: the
 eligibility predicate, the two iteration strategies (one for selections
-whose edges don't share faces, one for selections that do), and the
-re-evaluation that happens when rotating one edge changes whether a
-neighbour can rotate. The per-edge surgery is *exactly* the single-edge
+whose edges don't share faces, one for selections that do), and the rules by
+which an edge that was refused is tried again after a neighbour rotates. The per-edge surgery is *exactly* the single-edge
 edge-rotate of `RADIAL_EDGE_STRUCTURE.md` §9; this guide does not
 re-derive it. Read that section first — everything below assumes the
 single-edge `edge_rotate(e, ccw)` primitive and its direction/guard
@@ -26,7 +25,7 @@ a strip or fan of edges and spin them all in one direction. Because the
 operator rotates a *region* of edges that may share faces, the order in
 which it spins them matters for the final topology — spinning edge A first
 can change which diagonal edge B would land on, or even make B ineligible.
-The operator's ordering rules (§4) make the result "even" and limit how far it
+The operator's ordering rules (§4) fix that order. They limit how far the result
 depends on the order of the input slot (§4.1, §5).
 
 ---
@@ -101,9 +100,8 @@ edge. The interesting structure is *between* the rotations:
   Rotating one edge re-shapes a face that another input edge also borders,
   so a later edge's eligibility — and which diagonal it would rotate onto —
   depends on whether its neighbour rotated first. The operator orders the
-  rotations to make the result deterministic and "even" (§4.2), and
-  re-evaluates an edge that was previously ineligible after each of its
-  neighbours rotates.
+  rotations by length (§4.2), and lets an edge that was refused try again after
+  one of its neighbours rotates.
 
 What the new edge, the two faces and their corners inherit, and how a pair of
 faces wound against each other is handled, is
@@ -155,10 +153,11 @@ Before (and during) the sweep, each candidate edge is tested for
    asked for exactly that edge; the operator obliges). The precise predicate
    the guard applies is the **corner-orientation test** of §3.3.
 
-The eligibility test is cheap and is run **repeatedly** in the shared-face
-case: an edge that fails today (because a neighbouring face has not yet been
-reshaped) may pass tomorrow (after the neighbour rotates), so the operator
-re-tests it rather than discarding it permanently (§4.2).
+In the shared-face case an edge is tested more than once, because a neighbour's
+rotation can change the verdict. Condition 1 decides whether the edge enters the
+heap. Conditions 2 and 3 are tested when it leaves the heap, against the mesh of
+that moment, and an edge they refuse can enter again after a neighbour rotates
+(§4.2).
 
 ### 3.1 What "ineligible" does — skip, never fail
 
@@ -184,9 +183,8 @@ the selection is a single edge:
 - **Single-edge selection** (`edges.len() == 1`). Guard set = `{exists}`.
   The degenerate guard is *off*. Rationale: the caller named exactly one
   edge; the operator honours it unless the rotation would literally
-  duplicate an edge. A single rotation cannot interact with another input
-  edge, so there is no "evenness" concern that the degenerate guard would
-  protect.
+  duplicate an edge. No other input edge will rotate from the faces it leaves,
+  so a folded result spreads no further.
 
 - **Multi-edge selection** (`edges.len() > 1`). Guard set =
   `{exists, degenerate}`. The degenerate guard is *on*. Rationale: when
@@ -408,240 +406,195 @@ choice; an implementation may fuse them.
 
 ### 4.2 The heap sweep (shared-face selection)
 
-When input edges share faces, order matters, and a naive input-order pass
-would produce lopsided topology — rotations would start from wherever the
-input happened to list first and "meet in the middle" with an uneven seam.
-The operator instead uses a **priority-ordered sweep with re-evaluation**.
+When input edges share faces, the order of the rotations decides the result. The
+operator takes the edges from a min-heap and lets the neighbours of each new edge
+enter it again.
 
-The sweep has these ingredients:
+- **Tags.** When the sweep starts, each 2-manifold input edge is tagged with its
+  position in the input. Other input edges get no tag, and the sweep then treats
+  them like unselected edges. An edge loses its tag when it rotates, and the new
+  edge gets none.
 
-- **A per-edge index/validity tag.** Each input edge is tagged with its
-  position in the input array if it is manifold, or with an "invalid"
-  sentinel if not. The tag does double duty: it identifies the edge's slot
-  in the heap bookkeeping, and (set to the sentinel) marks an edge as "done
-  / freed / not a candidate". After an edge rotates, its tag is set to the
-  sentinel so it is never revisited (the rotation freed the old edge; the
-  new edge is a different element).
+- **Entering the heap.** A tagged edge enters if it passes §3 condition 1. The
+  exists and degenerate guards are not tested here. An edge they would refuse now
+  still takes its place in the heap, and rotates from that place if an earlier
+  rotation has made it eligible by the time it pops.
 
-- **A cost function**, the **negative squared edge length**, so that *longer*
-  edges are processed first (the min-heap pops the most-negative cost). The
-  sweep order is therefore a function of the *mesh*, except between edges of
-  equal length, where the order they enter the heap in counts (§5).
+- **Popping.** Conditions 1 to 3 are tested when an edge pops. If one fails, the
+  edge leaves the heap and keeps its tag.
 
-- **A two-phase pass structure: boundaries first, then all.** The sweep
-  runs in passes. The first pass considers only **region-boundary edges**
-  (defined in §4.3); the second pass considers all remaining eligible edges.
-  Each pass drains its own heap to empty before the next begins. The reason:
-  starting the spin at the boundary of the selected region and working
-  inward produces a clean, even result, whereas starting from an interior
-  edge can produce a seam where two inward-spreading fronts collide. If a
-  pass rotates nothing (everything in it was ineligible), the operator
-  advances to the next pass; when both passes are exhausted, the sweep ends.
+- **After a rotation.** The tagged edges on the new edge's faces that are not in
+  the heap enter it if they pass condition 1. These are edges that this pass did
+  not seed, and edges that popped and were refused. An edge already in the heap
+  keeps its key and its place. The order of entry is fixed: the new edge's faces in
+  radial order from its entry, and in each face the edges of the loops after the
+  one on the new edge, going forward.
 
-- **Re-evaluation on neighbour rotation.** This is the crux. When an edge `e`
-  rotates successfully, the operator looks at every edge bordering the *new*
-  edge's two faces (typically a handful). Any such neighbour that is an input
-  edge, is not already in the heap, and has not already rotated (sentinel tag)
-  is **re-tested**; if it now passes the eligibility check it is inserted into
-  the heap. This re-admits two kinds of edge with one test: an edge that
-  *failed* its earlier eligibility check (now enabled by the neighbour's
-  rotation — its second chance), and an edge that was eligible but had been
-  *drained from a previous pass's heap without rotating* (e.g. popped,
-  re-checked, and skipped) and so is no longer tracked. An edge already in the
-  heap, or already rotated, is left alone. The neighbours are visited in a fixed
-  order: the new edge's faces in radial order from its entry, and in each face
-  the edges of the loops after the one on the new edge, going forward.
-  Neighbours that pass enter the heap in that order.
-
-A sketch of the heap sweep:
+- **Passes.** A pass seeds the heap in input order, then pops until it is empty.
+  The *boundary* pass seeds only the region-boundary edges (§4.3). It is repeated,
+  with new seeds, until a round rotates nothing. The *all-edges* pass then seeds
+  every tagged edge that passes condition 1, region-boundary edges included, and is
+  repeated in the same way. The sweep ends when a round of that pass rotates
+  nothing, or as soon as no tagged edge is left.
 
 ```rust
 fn rotate_edges_shared(mesh: &mut Mesh, edges: &[EdgeRef], use_ccw: bool, guards: GuardSet) {
-    tag_manifold_edges_with_index_else_invalid(mesh, edges);
+    // By input position. Cleared when the edge rotates.
+    let mut tagged: Vec<Option<EdgeRef>> =
+        edges.iter().map(|&e| is_manifold(mesh, e).then_some(e)).collect();
 
-    let mut rotated_total = 0;
-    let mut pass = Pass::Boundary;
-    while pass != Pass::Done && rotated_total != edges.len() {
-        let mut heap = MinHeap::new();
-
-        // Seed the heap with the eligible candidates for this pass.
-        for &e in edges {
-            if is_freed(mesh, e) || in_heap(mesh, e) {
-                continue;
+    for pass in [Pass::Boundary, Pass::AllEdges] {
+        loop {
+            let mut heap = seed_heap(mesh, &tagged, pass);
+            let rotated = drain_heap(mesh, &mut heap, &mut tagged, use_ccw, guards);
+            if tagged.iter().all(Option::is_none) {
+                return;
             }
-            let mut ok = is_manifold_tagged(mesh, e) && is_rotatable(mesh, e, guards);
-            if ok && pass == Pass::Boundary {
-                ok = is_region_boundary_edge(mesh, e, edges); // §4.3
+            if rotated == 0 {
+                break; // on to the next pass
             }
-            if ok {
-                let cost = rotate_cost(mesh, e); // boundary pass remaps cost — see below
-                heap_insert(&mut heap, mesh, e, cost);
-            }
-        }
-
-        if heap.is_empty() {
-            pass = pass.next();
-            continue;
-        }
-
-        let rotated_before = rotated_total;
-        while let Some(e_best) = heap.pop_min() {
-            clear_heap_slot(mesh, e_best);
-            // Re-check at pop time — a previous rotation may have changed e_best.
-            if !is_rotatable(mesh, e_best, guards) {
-                continue;
-            }
-            if let Some(e_new) = edge_rotate(mesh, e_best, use_ccw, guards) {
-                flag_into_edges_out(mesh, e_new);          // §6
-                mark_freed(mesh, e_best);                  // never revisit
-                rotated_total += 1;
-
-                // Re-evaluate neighbours of the *new* edge's faces.
-                for e_nb in edges_bordering_faces_of(mesh, e_new) {
-                    if is_manifold_tagged(mesh, e_nb)
-                        && !in_heap(mesh, e_nb)
-                        && !is_freed(mesh, e_nb)
-                        && is_rotatable(mesh, e_nb, guards)
-                    {
-                        heap_insert(&mut heap, mesh, e_nb, rotate_cost(mesh, e_nb));
-                    }
-                }
-            }
-        }
-
-        if rotated_total == rotated_before {
-            pass = pass.next(); // this pass did nothing — advance
         }
     }
 }
+
+fn seed_heap(mesh: &Mesh, tagged: &[Option<EdgeRef>], pass: Pass) -> MinHeap {
+    let mut heap = MinHeap::new();
+    for (position, e) in tagged_edges(tagged) {
+        let wanted = pass == Pass::AllEdges || is_region_boundary_edge(mesh, e, tagged); // §4.3
+        if wanted && passes_shape_test(mesh, e) {
+            heap.insert(seed_key(mesh, e, pass), position);
+        }
+    }
+    heap
+}
+
+// Returns the number of rotations.
+fn drain_heap(
+    mesh: &mut Mesh,
+    heap: &mut MinHeap,
+    tagged: &mut [Option<EdgeRef>],
+    use_ccw: bool,
+    guards: GuardSet,
+) -> usize {
+    let mut rotated = 0;
+    while let Some(position) = heap.pop_min() {
+        // Tests all of §3. A refused edge stays tagged and out of the heap.
+        if let Some(e_new) = edge_rotate(mesh, tagged[position].unwrap(), use_ccw, guards) {
+            tagged[position] = None;
+            rotated += 1;
+            flag_into_edges_out(mesh, e_new); // §6
+            for (position, e) in tagged_edges_on_faces_of(mesh, e_new, tagged) {
+                // In the order of entry given above.
+                if !heap.contains(position) && passes_shape_test(mesh, e) {
+                    heap.insert(-squared_length(mesh, e), position);
+                }
+            }
+        }
+    }
+    rotated
+}
 ```
 
-**The boundary-pass cost remap, and the exact pop order it produces.**
-The boundary pass must produce a *specific*, reproducible pop order, because
-which diagonals the interacting edges land on depends on it, and the shared-face
-A/B rows can only match BMesh if both sides pop in the same sequence. The remap
-is the mechanism; the pop order is the contract. State the contract directly, as
-two invariants a parity implementation must satisfy:
+**The keys.** All keys are single precision, and so is the squared length: the
+three coordinate differences are squared and summed in the order x, y, z, with a
+rounding after each step.
 
-1. **Boundary seeds pop longest-first.** Among the boundary-pass seeds
-   (the region-boundary edges of §4.3), the seed with the greatest squared
-   length pops first. Seeds of equal length enter the heap in input order, and
-   the heap of [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5.5.3 decides which of
-   them pops first. This anchors each run at the longest available boundary
-   edge.
+| Edge enters | Key |
+|---|---|
+| as a seed of the boundary pass | `1 / squared_length`, or the largest finite value if the squared length is zero |
+| after a rotation, in either pass | `−squared_length` |
+| as a seed of the all-edges pass | `−squared_length` |
 
-2. **A seeded run drains completely before the next seed pops.** Once a
-   boundary seed pops and rotates, every edge admitted by the
-   re-evaluation step (§4.2, "Re-evaluation on neighbour rotation") —
-   i.e. every just-enabled edge bordering the new faces — must pop *ahead*
-   of any still-unpopped boundary seed, and recursively so for the edges
-   *those* rotations enable. The connected run reachable inward from the
-   anchor is fully exhausted before a different boundary seed begins a new
-   run.
+The smallest key pops first, so in each group the longest edge does. Equal keys pop
+in the order that the heap of [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5.5.3 gives
+(§5). An edge that enters after a rotation has a key of zero or less, and a boundary
+seed's key is positive. In the boundary pass, therefore, everything that a rotation
+lets in pops before the next waiting seed. The edges reachable from the first seed
+are used up before the second seed starts.
 
-The remap is simply the arithmetic that makes a single comparison key
-enforce both invariants at once: boundary seeds are keyed so they sort
-longest-first relative to each other, while every re-evaluation-inserted
-interior edge is keyed (with the raw negative-squared-length cost) so it
-sorts *ahead* of every not-yet-popped boundary seed. Concretely, it
-suffices for the boundary seeds' keys to all sort *after* every possible
-interior-edge key — any monotone remap of squared length into a band that
-lies entirely on the far side of the raw-cost band achieves this; the
-sign-flip-and-offset described in earlier drafts is one such band. The
-choice of band does not change the pop order, so it is not
-parity-observable; the two invariants above *are*, and a parity
-implementation must reproduce them exactly.
-
-Without invariant 2 the sweep could start several boundary runs at once and
-produce the uneven "meet in the middle" seam the two-phase structure exists
-to avoid; without invariant 1 the anchor edge would be nondeterministic and
-the runs would not match BMesh's.
+The division can make the keys of two seeds of different length equal. The shorter
+seed never gets the smaller key, but on a tie the heap decides, and the shorter can
+rotate first (§5). Keys tie only when the squared lengths are neighbouring
+single-precision values between about 1.4143 and 2 times a power of two, and there
+only for some pairs: about one pair in six over all lengths. Example: the squared
+lengths `3.4999998` and `3.5` both have the key `0.2857143`. This holds for squared
+lengths from 1e-37 to 8e37. In the all-edges pass, which does not divide, the longer
+of two such edges pops first. Keep the reciprocal: another key that sorts the seeds
+longest first gives a different result on a tie.
 
 ### 4.3 Region-boundary edges
 
-The first pass restricts itself to **region-boundary** input edges. An input
-edge is a region-boundary edge iff **at most one** of the edges flanking its
-two faces is *also an input edge*. Equivalently: walk the loop cycles of the
-edge's two faces; count how many of the *other* edges of those faces are in
-the input set; the edge is a region boundary iff that count is `≤ 1`.
+The boundary pass seeds only **region-boundary** input edges. An input edge is a
+region-boundary edge iff **at most one of its two faces** has another tagged edge
+(§4.2) on it. How many that face has does not matter. Example: with all three edges
+of a triangle selected and nothing else, each of the three is a region-boundary
+edge, although each has two selected neighbours.
 
-The intuition: an input edge surrounded on multiple sides by other input
-edges is *interior* to the selected region; an input edge with at most one
-selected neighbour is on the region's *edge*. Spinning from the boundary
-inward is what gives the even result. The second pass picks up everything
-the first pass didn't reach (true interior edges in a region with no
-boundary, e.g. a closed loop of selected edges).
+Edges that have rotated and input edges that are not 2-manifold have no tag and do
+not count. The test is made again each time the boundary pass is repeated, so an
+interior edge can become a region-boundary edge.
 
-This region-boundary test counts **input-set membership among the
-face-flanking edges**, exactly analogous to dissolve-faces' crossability
-predicate counting input-set membership on the radial cycle
-([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §3.3) — both operators define
-"interior vs boundary of the selection" by counting selected neighbours, not
-by absolute mesh topology.
+An edge with tagged neighbours on both faces is *interior* to the selection. It
+enters the heap after a rotation beside it, or in the all-edges pass. A selection
+can have interior edges only. Example: the rungs of a closed ring of quads, where
+each rung lies between two quads of the ring and each of those quads holds another
+rung.
+
+Dissolve-faces draws the border of its selection in a similar way, by whether the
+face across an edge is an input face ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §3.3).
 
 ---
 
 ## 5. The selection-sweep interaction, worked
 
-The shared-face re-evaluation (§4.2) is subtle enough to deserve a concrete
-walk-through. Consider two input edges that flank a common face. The shape
-is the `tri_quads_shared_interior_edge` fixture: two unit quads side by
-side, each split into two triangles, sharing the vertical edge `m = {1,4}`.
+Take the 2 by 2 grid of unit cells below, each cell split into two triangles. The
+input is `{1,5}`, `{3,7}`, `{0,4}`, `{3,4}`, `{1,4}`, in that order. The result is the
+same for both values of `use_ccw`.
 
 ```
-   Two triangulated quads. Selection is { m, r } where:
-     m = {1,4}  -- the shared vertical edge (left diagonal of the right
-                   quad's perimeter); borders triangle [0,1,4] on the
-                   left and the right quad's face f_R = [1,5,4].
-     r = {1,5}  -- the right quad's triangulation diagonal; borders
-                   triangle [1,2,5] and f_R = [1,5,4].
-   Both m and r border f_R = [1,5,4], so the selection is shared-face.
-
-     3---------4---------5
-     |       / |       / |
-     |     /   |     /   |
-     |   /     m   /  r  |       m = {1,4}   r = {1,5}
-     | /       | /       |       both border f_R = [1,5,4]
-     0---------1---------2
-
-   Left quad diagonal {0,4}; right quad diagonal r = {1,5}.
+     6-------7-------8
+     |     / |     / |
+     |   /   |   /   |       input: the diagonals {1,5}, {3,7}, {0,4}
+     | /     | /     |              and the edges {3,4}, {1,4}
+     3-------4-------5
+     |     / |     / |
+     |   /   |   /   |
+     | /     | /     |
+     0-------1-------2
 ```
 
-Suppose, on this geometry, rotating `m` first would leave `r` ineligible
-(the rotation reshapes `f_R` so that `r`'s would-be target diagonal now
-coincides with an existing edge — the "exists" guard fires on `r`). And
-rotating `r` first reshapes `f_R` such that `m` *becomes* eligible where it
-was borderline before.
+| Round | Enter the heap | Pops, in order |
+|---|---|---|
+| boundary pass | seeds `{1,5}`, `{3,7}` | `{3,7}` rotates to `{4,6}` and lets `{3,4}` in; `{3,4}` is refused; `{1,5}` rotates to `{2,4}` and lets `{1,4}` in; `{1,4}` is refused |
+| boundary pass again | seeds `{3,4}`, `{1,4}` | `{1,4}` and `{3,4}` are refused |
+| all-edges pass | seeds `{0,4}`, `{3,4}`, `{1,4}` | `{0,4}` rotates to `{1,3}`; `{1,4}` rotates to `{2,3}`; `{3,4}` is refused |
+| all-edges pass again | seeds `{3,4}` | `{3,4}` is refused |
 
-- **Naive input-order pass** (the wrong approach): if the input lists `m`
-  before `r`, the pass rotates `m`, then finds `r` ineligible and skips it.
-  Result: only `m` rotated. If the input lists `r` before `m`, it rotates
-  `r`, then `m`. Result: both rotated. **The outcome depends on input
-  order** — not acceptable.
+- `{1,5}` and `{3,7}` have equal keys. The rule for two such seeds is below.
+- `{3,4}` pops before the waiting seed `{1,5}`, though it is shorter, because it
+  entered after a rotation.
+- `{1,4}` is refused twice, because its target `{0,2}` runs through vertex 1. After
+  `{0,4}` has rotated its target is `{2,3}`, and it rotates.
+- `{1,4}` and `{3,4}` have equal keys in the all-edges pass. When `{0,4}` pops, the
+  heap moves its last node, `{1,4}`, to the root, where it stays above its equal. So
+  `{1,4}` rotates first. This tie decides the result: with `{3,4}` first, `{3,4}`
+  would rotate to `{1,6}`.
+- `{3,4}` is refused in the end because its target has become `{2,6}`, which runs
+  through vertex 4.
 
-- **The heap sweep** (§4.2): both `m` and `r` are scored by geometry-derived
-  cost, independent of input order. The cost is the negative squared edge
-  length, so the longer edge pops first; here `r = {1,5}` (length √2) is
-  longer than `m = {1,4}` (length 1), so `r` pops first. The sweep rotates
-  `r`, then re-evaluates the edges bordering `r`'s new faces — which includes
-  `m`. `m`, previously borderline, now passes the eligibility re-test and is
-  inserted into the heap. The sweep pops `m` and rotates it. **Result: both
-  rotated, regardless of input order.**
-
-The re-evaluation step is what recovers the edges that a single forward pass
-would have permanently skipped. The cost ordering decides *which* edge anchors
-the run. When the input edges of a heap sweep all differ in length, the result
-therefore depends on the selected edge set and the direction flag, not on the
-order the edges were listed. Between edges of equal length, the order they enter
-the heap in decides which pops first ([`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md)
-§5.5.3). Edges seeded at the start of a pass enter in input order, so there the
-input order counts. Edges admitted by re-evaluation enter in the order of the
+When the input edges of a heap sweep all differ in length, by more than the rounding
+of the keys (§4.2), the result depends on the selected edge set and the direction
+flag, not on the order the edges were listed. Between edges with equal keys, the
+order they enter the heap in decides which pops first
+([`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5.5.3). Seeds enter in input order, so
+there the input order counts. Edges let in by a rotation enter in the order of the
 walk in §4.2, whatever the input order.
 
-A parity implementation that skips the re-evaluation will under-rotate
-(leaving edges that should have spun); one that uses input order instead of
-the geometry cost will produce input-order-dependent results that diverge
-from BMesh on any selection where the rotations interact.
+Of two seeds with equal keys the one listed last pops first. Example: the triangles
+`[0, 1, 2]`, `[0, 2, 3]`, `[0, 3, 4]` with vertices 0 to 4 at `(0, 0)`, `(2, 1)`,
+`(1, 3)`, `(−1, 3)`, `(−2, 1)`. Passed as `{0,2}`, `{0,3}`, the new edges are `{2,4}`
+and `{1,4}`. Passed as `{0,3}`, `{0,2}`, they are `{1,3}` and `{1,4}`. With three or
+more, use the heap: the order is not simply the reverse of the input.
 
 ---
 
@@ -689,8 +642,7 @@ disjoint edges `e0`, `e1`, `e2`, created and passed in that order, all rotate.
   is another input edge or two have the same target. Element counts are
   unchanged.
 
-- **Multiple eligible edges sharing a face.** The heap sweep (§4.2) with
-  re-evaluation. The input order matters only between edges of equal length
+- **Multiple eligible edges sharing a face.** The heap sweep (§4.2). The input order matters only between edges with equal keys
   (§5). This is the operator's defining case.
 
 - **Mixed eligible / ineligible selection.** The eligible subset rotates;
@@ -704,17 +656,14 @@ disjoint edges `e0`, `e1`, `e2`, created and passed in that order, all rotate.
   skipped. Pinning this requires running the *same edge* both ways and
   observing the divergence — it is the sharpest test of the §3.2 dispatch.
 
-- **A closed loop of selected edges (no region boundary).** Every input edge
-  is interior (§4.3 count > 1 for all), so the boundary pass seeds nothing
-  and the all-edges pass does the work. The result is even because the cost
-  ordering still anchors the run deterministically.
+- **A selection with no region-boundary edge**, such as the rungs of a closed ring
+  of quads (§4.3). The boundary pass seeds nothing and the all-edges pass does the
+  work, longest edge first.
 
 - **An entirely ineligible selection.** Complete no-op; `edges.out` empty.
 
-- **Re-rotation interplay (an edge whose neighbour's rotation enables it).**
-  The §5 worked case. The re-evaluation step inserts the newly-enabled edge
-  into the heap; without it the edge stays skipped. This is the case that
-  distinguishes a faithful heap-sweep implementation from a single-pass one.
+- **An edge that a neighbour's rotation makes eligible.** `{1,4}` in §5. It rotates
+  from its place in the heap, or enters again if it has already popped.
 
 ---
 
@@ -758,7 +707,7 @@ entire contribution is:
 
 - the §3.2 selection-size guard dispatch,
 - the §4.0 disjoint-vs-shared strategy choice,
-- the §4.2 priority sweep with re-evaluation, and
+- the §4.2 heap sweep, and
 - the §6 output slot.
 
 The Euler-operator inventory is therefore exactly the single-edge
@@ -778,13 +727,11 @@ For a selection of `k` input edges:
   join-and-split surgery and per-loop customdata transfer. Total O(`k · s`) for
   average face size `s`.
 
-- **Shared-face case** (§4.2): the heap holds at most `k` entries; each
-  rotation triggers a constant-bounded re-evaluation of the handful of edges
-  bordering the two new faces. Heap operations are O(log `k`); the
-  re-evaluation per rotation is O(local face degree). Across two passes the
-  total is O(`k · (log k + s)`). The two-phase structure does not change the
-  asymptotic class — each edge is rotated at most once and re-evaluated a
-  bounded number of times.
+- **Shared-face case** (§4.2): the heap holds at most `k` entries. Each rotation
+  walks the edges of the two new faces, and each heap operation is O(log `k`), so a
+  round that makes `r` rotations costs O(`k · s + (k + r · s) · log k`). A pass is
+  repeated while it rotates something. Few rounds are usual, but the only bound is
+  the number of rotations.
 
 The dominant constant factor, as with the other surgery operators, is the
 per-loop customdata transfer the join-and-split pair performs on the two faces of
@@ -808,19 +755,10 @@ Two rotate-edges implementations are considered compatible if, for every
   source faces *and* matching the rotation order between implementations on
   the shared-face path.
 
-- **Rotation order on the shared-face path.** The heap sweep's order (§4.2) is a
-  function of geometry-derived cost, and of input order only between equal costs
-  (§5). It is pinned concretely: both implementations must reproduce the two
-  boundary-pass invariants of §4.2 — **(1)** boundary seeds pop longest-first by
-  squared length, and **(2)** a seeded run drains completely (all
-  re-evaluation-enabled inward edges) before the next boundary seed pops. The
-  cost key is negative squared length (an order-independent geometric key); the
-  exact remap *band* the boundary pass uses to enforce invariant 2 is **not**
-  parity-observable (any band on the far side of the raw-cost range yields the
-  same pop order), but the two invariants themselves **are** — they determine
-  which diagonals the interacting edges land on. The *resulting topology* is
-  what the canonical comparison checks; reproducing the two invariants is the
-  means to it.
+- **Rotation order on the shared-face path.** It follows from the keys, the heap
+  and the order of entry in §4.2, which an implementation must reproduce. The
+  order decides which diagonals the edges land on, and the storage slots of the
+  new elements.
 
 The canonical comparison does not read `edges.out`. Compare the buffer
 separately, as an ordered list (§6).
@@ -854,9 +792,11 @@ Strong A/B cases to cover (building on
   decides which edges rotate.
 
 - **Multiple eligible edges sharing a face → heap sweep.** A grid where two
-  selected edges flank a common face; pins the §4.2 sweep and the §5
-  re-evaluation. The defining shared-face case. With edges of different lengths
-  the result must not depend on the input order.
+  selected edges flank a common face; pins the §4.2 sweep. The defining shared-face case. With edges of different lengths
+  the result must not depend on the input order. Random selections on a regular
+  grid, compared in storage order, test the order of equal keys, the walk, the
+  region-boundary test, and that the exists and degenerate guards run when an edge
+  pops.
 
 - **Same edge eligible alone but skipped in a region.** Run the same edge as
   a single-edge selection (rotates) and as part of a multi-edge selection on
@@ -902,8 +842,7 @@ Strong A/B cases to cover (building on
 
 The single-eligible-edge case and the shared-face heap case together
 exercise the two defining axes of rotate-edges: the single-edge primitive it
-delegates to, and the priority-sweep-with-re-evaluation that is unique to the
-operator level.
+delegates to, and the heap sweep that is unique to the operator level.
 
 ---
 
@@ -918,9 +857,10 @@ operator level.
 
 - **The dissolve family** ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) and
   siblings) shares rotate-edges' "filter the input set, skip the ineligible,
-  don't fail" discipline (§3.1) and its "count selected neighbours to
-  classify boundary vs interior" predicate (§4.3 / `DISSOLVE_FACES.md`
-  §3.3). Rotate-edges differs in that it is **count-preserving** — it changes
+  don't fail" discipline (§3.1). Both also tell the border of the selection from its
+  interior by the faces on an edge. Rotate-edges asks how many of an edge's two faces
+  hold another tagged edge (§4.3), and dissolve-faces whether both faces are input
+  faces (`DISSOLVE_FACES.md` §3.3). Rotate-edges differs in that it is **count-preserving** — it changes
   incidence, not element counts — whereas dissolve *removes* topology.
 
 - **Triangulate's beautify pass**

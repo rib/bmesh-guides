@@ -542,16 +542,15 @@ its Euler-operator core:
     per-edge eligibility predicate (2-manifold, would-not-duplicate, and — for
     multi-edge selections only — would-not-degenerate), the selection-size
     guard dispatch, the disjoint-vs-shared-face strategy choice, the
-    priority-ordered "boundaries first, then all" heap sweep with neighbour
-    re-evaluation that makes the result depend on the *edge set* not its input
-    order, the skip-don't-fail handling of ineligible edges, and the
-    `edges.out` slot. Adds **no new Euler operator** — every rotation is one
+    "boundaries first, then all" heap sweep that rotates the longest edge first and
+    lets the neighbours of each new edge enter again, the skip-don't-fail handling
+    of ineligible edges, and the `edges.out` slot. Adds **no new Euler operator** — every rotation is one
     composed face join + SFME of the single-edge primitive; element counts are
     unchanged
     (only incidence moves). Cross-links
     [`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §9 for the primitive
     it delegates to, [`DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) for the
-    shared filter-the-set / count-selected-neighbours discipline, and
+    shared skip-the-ineligible discipline, and
     [`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) for the
     beautify pass that rotates edges by a geometric heuristic rather than a
     selection.
