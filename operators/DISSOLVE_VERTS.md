@@ -1219,9 +1219,10 @@ to collapse along:
 **What it returns, and when it refuses.** Step 3 is an SFME
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3), whose
 precondition is that the two target loops are distinct corners of the face
-that are **not already adjacent** on its loop cycle. When `v_target_base`
-and `v_target_next` *are* adjacent on the merged face — i.e. some surviving
-perimeter edge already joins them — the split has no diagonal to draw and
+that are **not already adjacent** on its loop cycle. The targets are recorded as
+vertices, so the primitive has to find a corner for each: the first one at that vertex
+in the merged face's loop order, starting from the face's first corner. When those two
+corners *are* neighbours, the split has no diagonal to draw and
 **refuses** (§8.3 returns nothing and leaves the face untouched). The
 primitive then has no edge to hand back, and returns nothing itself. **A
 caller reading that "nothing" as "the collapse did not happen" is wrong:
@@ -1233,7 +1234,9 @@ helper's whole boolean on it:
 
 > **Split-target adjacency test.** The joining route returns an edge iff
 > `v_target_base` and `v_target_next` are **not adjacent** on the merged
-> face's loop cycle. Both are read off `v`'s pre-merge disk from the
+> face's loop cycle, each taken at its first corner there. A merged face that visits a
+> target twice can have a perimeter edge between the two and still be split, because
+> the edge is at the other corner. Both targets are read off `v`'s pre-merge disk from the
 > **caller-supplied `e_kill`** — the far endpoint of `e_kill`, and the far
 > endpoint of `e_kill`'s disk successor; adjacency is then a question about
 > the *post-merge* face. Nothing about build order or "which face came
@@ -1592,7 +1595,7 @@ and returns `None` when they are. That gives the return value in its
 
 | The two split targets on the merged face | split (SFME §8.3) | helper returns |
 |---|---|---|
-| **adjacent** — a surviving perimeter edge already joins them | refuses (non-adjacency precondition fails) | **false** |
+| **adjacent** — their first corners (§6.6) are neighbours | refuses (non-adjacency precondition fails) | **false** |
 | **not adjacent** | fires, drawing a diagonal | **true** — and then step 3 immediately joins the two fragments back together |
 
 **The fixture-side reading (convenience only, and only on a pristine mesh).**

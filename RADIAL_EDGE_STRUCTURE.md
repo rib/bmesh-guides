@@ -766,9 +766,10 @@ fn face_loop_on_edge(mesh: &Mesh, f: FaceRef, e: EdgeRef) -> Option<LoopRef> {
 The three cycles above each answer adjacency for a *single* base element. A
 fourth, derived traversal — the **loops-of-vert** walk, or *vertex loop fan* —
 enumerates every face *corner* incident to one vertex. It is not a stored cycle;
-it is *composed* from the disk and radial cycles. Each face touching a vertex
-`v` contributes exactly one corner at `v` (the loop of that face whose `vert` is
-`v`), and the fan is the set of all such corners.
+it is *composed* from the disk and radial cycles. A face has one corner at a vertex
+`v` (a loop whose `vert` is `v`) for each time its boundary visits `v`, and the fan
+yields every such corner once. Most faces visit `v` once. A face that visits it twice
+appears twice in the fan, at two different places.
 
 Most callers only care that the walk visits each incident corner once. But a
 family of customdata operators cares about *which corner comes first* — they
@@ -792,10 +793,10 @@ The walk threads the disk and radial cycles together, but the two cycles are not
 threaded in the naive way, and the difference is observable. Before the steps,
 one definition the rest of this section leans on:
 
-> **Corner edge.** A face `f` incident to `v` has *two* of its edges at `v`, but
+> **Corner edge.** Each time a face `f` visits `v` it has *two* of its edges there, but
 > exactly **one** loop whose `vert` is `v` — its **corner at `v`**. That loop
 > sits on exactly one of the two edges: the one `f` traverses *away* from `v` in
-> winding order. Call that `f`'s **corner edge at `v`**. The other edge at `v` —
+> winding order. Call that the corner's **corner edge at `v`**. The other edge at `v` —
 > the one `f` arrives on — carries `f`'s loop too, but that loop's `vert` is the
 > *far* endpoint, not `v`.
 
@@ -823,15 +824,16 @@ The fan is keyed on **corner edges**, not on incident edges:
    from step 3.
 5. **Stop** once every incident face-corner has been yielded.
 
-So the fan is "**for each corner edge in disk order, for each face whose corner
-at `v` lives on that edge, in that edge's radial order**". Three consequences,
+So the fan is "**for each corner edge in disk order, for each corner
+at `v` on that edge, in that edge's radial order**". Three consequences,
 each of which an implementation can get wrong independently:
 
-- **Each incident face is yielded exactly once** — once *per face*, not once per
-  (face, incident-edge) pair. The grouping key is the face's corner edge, and a
-  face has exactly one of those, so no de-duplication is needed and none is
-  performed. A walk phrased as "for each incident edge, for each face on that
-  edge" visits every face **twice** (once at each of its two edges at `v`) and is
+- **Each corner at `v` is yielded exactly once**, not once per
+  (face, incident-edge) pair. The grouping key is the corner's own edge, and a
+  corner has exactly one of those, so no de-duplication is needed and none is
+  performed. Removing repeated faces would drop a corner of a face that visits `v`
+  twice. A walk phrased as "for each incident edge, for each face on that
+  edge" reaches every corner **twice** (once at each of its two edges at `v`) and is
   therefore *not* this walk — de-duplicating it by first occurrence does not
   repair it either, because it yields faces in a **different order** (it can
   surface a face at its *arrival* edge, which the real walk never does).
@@ -1034,7 +1036,7 @@ fn fan_first_loop(mesh: &Mesh, v: VertexRef) -> Option<LoopRef> {
     }
 }
 
-/// The full fan, in order — each incident face's corner at `v`, exactly once.
+/// The full fan, in order: every face corner at `v`, exactly once.
 /// The first loop is `fan_first_loop`; the rest follow the corner-edge grouping
 /// of "Composing the fan" above.
 fn fan_loops(mesh: &Mesh, v: VertexRef) -> Vec<LoopRef> {
@@ -1076,8 +1078,10 @@ Three helpers carry the rule, and each is the place a port drifts:
   hops onto the face's other edge; every later group starts from its own edge's
   entry.
 
-Termination is by **count** — `total` corners, one per incident face — not by
-returning to the start loop. That matters: the disk walk in
+Termination is by **count**, not by returning to the start loop. `total` is the number
+of loops whose `vert` is `v`. It is not the number of incident faces: with a face that
+visits `v` twice, a face count stops the walk before its last corner. The count
+matters: the disk walk in
 `disk_next_corner_edge` will happily wrap past `e0`, and it must, because when
 the seed hop rotated the group order `e0`'s own group is still waiting at the
 end.
@@ -1669,7 +1673,7 @@ The procedure (evaluate per vertex `v`):
    a carrier search does; a broadcast does not): continue by **corner edge**, per
    "Composing the fan" above and `fan_loops`. In particular, the walk's current
    edge after step 4 is the **first loop's own edge** — which is the first face's
-   corner edge, and *not* `e0` when step 4's hop fired — and each incident face is
+   corner edge, and *not* `e0` when step 4's hop fired — and each corner at `v` is
    yielded **once**, never once per incident edge.
 
 The two cycle-entry facts the procedure reads back, which an implementation
@@ -1979,8 +1983,8 @@ fn split_face_make_edge(mesh: &mut Mesh, face: FaceRef, l_a: LoopRef, l_b: LoopR
 ```
 
 **Preconditions.** `l_a` and `l_b` are distinct loops of `face`, sitting at
-distinct vertices, and **not adjacent on `face`'s loop cycle** — i.e. no
-perimeter edge of `face` already joins them. Adjacent corners have no diagonal
+distinct vertices, and **not adjacent on `face`'s loop cycle**: neither is the
+other's next loop. Adjacent corners have no diagonal
 to draw between them: splitting there would "cut off" a zero-area sliver with
 two coincident sides rather than partition the face. **The operator refuses**
 (returns `None`, mesh untouched) rather than attempting it, and callers must
@@ -1989,6 +1993,14 @@ real input, and its return value is the refusal's only signal (see
 [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.6, "the
 face-joining route", and §6.7's boundary-fan rule, where it decides the
 helper's entire return contract).
+
+The adjacency test compares the two loops, not their vertices. The two differ on a
+face that visits a vertex more than once. The face `(a, b, m, a, c)` has a perimeter
+edge from `m` to its second `a`. A split from `m` to the second `a` is refused. A split
+from `m` to the first `a` goes ahead, and its new edge is parallel to that perimeter
+edge. A caller that has only vertices must therefore choose a loop for each before it
+splits. How it chooses belongs to that operator's guide;
+[`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §7.0.2 is one case.
 
 **Postcondition / invariant.** `+1 E, +1 F`. The original loop cycle is
 partitioned into two cycles by the new edge; the new edge's radial cycle has
@@ -2014,11 +2026,13 @@ on the refusal above (and nothing is mutated in that case). The input `face` han
 `new_face` (= `f2`) is the other half. `new_edge` connects `v_a`–`v_b` and has a
 radial cycle of length 2: loop `l1` belongs to the surviving `face`, loop `l2`
 belongs to `new_face`. BMesh additionally returns a loop out-parameter (`r_l`),
-which is `new_edge`'s loop on the **new** face (`l2`); a caller wanting the loop
-on the surviving side takes `l2.radial_next`. Both halves keep the original
-face's **winding orientation** (the two new loops traverse `new_edge` in
-opposite directions), so face normals stay consistent — which is observable and
-therefore part of the contract.
+which is `new_edge`'s loop on the **new** face (`l2`). A caller wanting the loop
+on the surviving side (`l1`) takes the loop just before `l_a` on `face`.
+`l2.radial_next` is `l1` only if `new_edge` had no faces before the split; on an
+adopted edge that had some (§8.3.1), it is a loop of one of those faces. Both
+halves keep the original face's **winding orientation** (the two new loops
+traverse `new_edge` in opposite directions), so face normals stay consistent —
+which is observable and therefore part of the contract.
 
 **Data on the results.** `new_face` is created with `face` as its example
 ([`BMESH.md`](BMESH.md) §13). The caller may pass an example edge for
@@ -2116,13 +2130,14 @@ discriminant is the fresh **loop**, not the fresh **face**.
 #### 8.3.1 The edge-reuse variant
 
 Step 1 above creates a *fresh* edge between `v_a` and `v_b`. That is the
-default and the only behaviour most callers want, because the precondition
-"`l_a` and `l_b` are distinct loops of one face, not already adjacent" implies
+default and the only behaviour most callers want, because on a face that visits
+`v_a` and `v_b` once each, the precondition implies
 there is no perimeter edge between them. There is, however, a rarer
 configuration the same precondition permits: `v_a` and `v_b` may already be
-joined by an *interior* edge that does not lie on `face`'s loop cycle — for
+joined by an edge. It can lie off `face`'s loop cycle — for
 instance a wire edge (radial length 0) left behind by an earlier operation, or
-a diagonal belonging to some other face entirely. A naive split would then
+a diagonal belonging to some other face entirely. On a face that repeats one of the
+two vertices it can also be a perimeter edge of `face` (§8.3). A naive split would then
 allocate a *second* edge with the same two endpoints, leaving a duplicate.
 
 To handle this, the SFME primitive accepts an optional **reuse flag** (BMesh

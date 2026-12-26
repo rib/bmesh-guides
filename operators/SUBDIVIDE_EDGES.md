@@ -1697,23 +1697,34 @@ The search is a scan over the faces around **one** of the pair's endpoints —
 the **first-named** one — keeping the best carrier seen so far:
 
 ```rust
-fn select_carrier(first: VertKey, second: VertKey) -> Option<FaceKey> {
-    let mut best: Option<FaceKey> = None;
-    // `face_fan` is the loops-of-vert fan of RADIAL_EDGE_STRUCTURE.md §6.5,
-    // yielding each incident face EXACTLY ONCE, in the corner-edge order that
-    // section pins. See "The fan-walk order" below — the order is normative.
-    for face in face_fan(first) {
+/// The carrier, with the corner at `first` and the corner at `second` that the
+/// split is given (§7.0.2).
+fn select_carrier(first: VertKey, second: VertKey) -> Option<(FaceKey, LoopKey, LoopKey)> {
+    let mut best = None;
+    // `corner_fan` is the loops-of-vert fan of RADIAL_EDGE_STRUCTURE.md §6.5: the
+    // corners at `first`, in the corner-edge order that section gives. See "The
+    // fan-walk order" below for the order, which the result depends on.
+    for corner_a in corner_fan(first) {
+        let face = face_of(corner_a);
         let strictly_smaller = match best {
             None => true,
-            Some(b) => corner_count(face) < corner_count(b),
+            Some((carrier, _, _)) => corner_count(face) < corner_count(carrier),
         };
-        if strictly_smaller && face.contains_corner(second) {
-            best = Some(face);
+        if strictly_smaller {
+            // Searches from the face's first corner, in loop order.
+            if let Some(corner_b) = first_corner_at(face, second) {
+                best = Some((face, corner_a, corner_b));
+            }
         }
     }
     best
 }
 ```
+
+A face that visits `first` twice comes up twice, once for each of its corners there.
+That changes nothing about which face is chosen. By the second time, the best carrier
+so far has no more corners than this face, so the face does not replace it. It does decide which corner the split
+starts from (§7.0.2).
 
 **Which endpoint is "first" is normative.** Every pair list in §5, §6 and §9.5
 is written as an *ordered* pair, and the order carries two consequences, so do
@@ -1748,8 +1759,8 @@ loops-of-vert fan, specified in full in
 in the form the carrier search consumes it, because the search reads the fan to
 its **end**, not just its head:
 
-> **Corner-edge-major, radial-minor — and once per face.** A face incident to the
-> scanned vertex `v` has two edges at `v` but only one **corner** there (the loop
+> **Corner-edge-major, radial-minor, and once per corner.** Each time a face visits the
+> scanned vertex `v` it has two edges there but only one **corner** (the loop
 > whose `vert` is `v`), and that corner sits on exactly one of the two: the edge
 > the face traverses *away* from `v` — its **corner edge** at `v` (§6.5). The fan
 > groups faces by corner edge:
@@ -1765,8 +1776,9 @@ its **end**, not just its head:
 > - the walk then proceeds **by corner edge in disk order, starting at that first
 >   face's corner edge** — which is *not* in general the edge the seed walk
 >   landed on — and within each corner edge, by that edge's **radial order**;
-> - each incident face is yielded **exactly once**: once *per face*, not once per
->   (face, incident-edge) pair.
+> - each incident face is yielded once per corner it has at `v`, not once per
+>   (face, incident-edge) pair. That is once, unless the face visits `v` more than
+>   once.
 
 Two ways to get this wrong, both of which change the tie-break:
 
@@ -1799,8 +1811,8 @@ are unaffected by this correction.
 They can part as soon as the scanned vertex carries **three or more incident
 faces**, because then the group sequence and the arrival-edge visits genuinely
 diverge. Templates whose pair lists name such a vertex **first** are the exposure:
-§5.2.3's `v0` and §5.1's / §5.3's connects to original rim corners name verts whose
-valence is whatever the surrounding mesh gives them (2 on an isolated quad, 4 in a
+§5.2.3's last connect names the original corner `v0`, whose
+valence is whatever the surrounding mesh gives it (2 on an isolated quad, 4 in a
 grid), and §5.2.2's / §5.4's `c` becomes a 4-valent hub once its second bar lands.
 A fixture that contests a carrier at one of those — rather than at a valence-2
 midpoint — is the pin this rule still wants.
@@ -1920,10 +1932,9 @@ off a two-corner region — a degenerate 2-gon — and the primitive refuses.
 
 > **Adjacent-endpoints no-op.** Before a connect is laid, the two endpoints
 > are located as corners of the selected carrier. If those two corners are
-> **consecutive** in the carrier's loop cycle — in *either* direction, i.e.
-> the carrier already has an edge joining them — the split is **refused**. It
-> creates nothing: no edge, no fragment, no output-slot entry, and no error.
-> The connect is silently dropped.
+> **consecutive** in the carrier's loop cycle, in either direction, the split is
+> **refused**. It creates nothing: no edge, no fragment, no output-slot entry, and
+> no error. The connect is silently dropped.
 
 So there are exactly **two** ways a nominated connect evaporates:
 
@@ -1944,7 +1955,7 @@ connect. The fills are covered in §9.5.1 and §9.5.2.
 
 `INNERVERT` treats its three connects differently (names as in §9.5.3.6):
 
-| Refused connect | What BMesh does |
+| Connect not laid | What BMesh does |
 |---|---|
 | `c_{i+1} — c_i` | Skips it. `c_i` is the inner vert the next connect starts from, and the pattern goes on. |
 | `c_1 — v3` | Skips it. This is the last connect. |
@@ -1953,8 +1964,74 @@ connect. The fills are covered in §9.5.1 and §9.5.2.
 These come from runs on two faces that share two edges (§7.0.3 lists them). A refused
 `c_{i+1} — c_i` occurred in 911 runs, and in 591 of them ending the pattern there
 would have given another mesh. `p_i — q_{N+1−i}` was refused in 538 runs, all of which
-crashed, so there is no result to match. This guide's choice for that case is to end
+crashed, so there is no result to match. It crashes in the same way when no face
+carries that pair. This guide's choice for both cases is to end
 the pattern: make no `c_i` and lay nothing more.
+
+**A carrier that visits an endpoint twice.** The endpoint then has two corners on
+the carrier, and the split needs one of them:
+
+- for the **first-named** vert, the corner at which the carrier search (§7.0.1) first
+  met the carrier: of the carrier's corners at that vert, the earliest in the vert's
+  fan ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5);
+- for the **second-named** vert, its first corner in the carrier's loop order, counted
+  from the carrier's first corner as it is now. Face splits can move that corner
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3, "First loops").
+
+The refusal tests these two corners only. If they are neighbours the connect is
+dropped, even when the vert's other corner is not a neighbour. If they are not, the
+connect is laid, even when the other corner is. In that case the carrier already has a
+perimeter edge between the two verts, and the new edge is parallel to it.
+
+A template's position (§7.0.3) gives the connect a vert, not a corner. The split can
+therefore land on the other visit to that vert.
+
+Take the quad `(a, b, a, c)` with four edges of its own, and cut the side from `b` to
+the second `a` at `m`. The rim is `a, b, m, a, c`. The one-edge pattern (§5.1) nominates
+`m — a`, then `m — c`. The search for `a` starts at the face's first corner:
+
+| First corner of the face | Corner found for `a` | `m — a` | Result |
+|---|---|---|---|
+| the `a` before `b`, or `c` | the one before `b` | laid, beside the perimeter edge from `m` to the other `a` | V 4 / E 7 / F 3 |
+| `b`, or the `a` after `m` | the one after `m` | dropped | V 4 / E 6 / F 2 |
+
+`m — c` is laid in all four cases.
+
+The first-named vert is usually one this call made, and a face visits that once unless
+it uses the cut edge twice. It is an original corner in two cases on a rim no fill has
+altered:
+
+- `PATH`'s last connect (§5.2.3, §9.5.3.6) always starts at one.
+- Any pattern can start at one when the rim visits its anchor vert twice. §7.0.3 counts
+  positions from the anchor's first visit, which need not be the visit the pattern was
+  matched at. On `(a, b, a, c)`, starting at the `a` before `b`, cut the side from the
+  second `a` to `c` at `m`. The positions hold `b, a, m, c, a`, so the one-edge pattern
+  joins `b — c` and `b — m`.
+
+`PATH` shows the rule for the first-named vert. Take the quad
+`(a, v1, v2, v3)`, cut once on each side of `v1`, beside an uncut pentagon that visits
+`a` twice. After the first connect the quad's piece `(a, p_1, q_1, v2, v3)` has five
+corners too, so the pentagon is the carrier of `a — v2` if the fan of `a` meets it
+first. Suppose it does so at the pentagon's second `a`:
+
+| Pentagon | `a — v2` from the second `a` | Result |
+|---|---|---|
+| `(a, x, a, y, v2)` | laid; the first `a` is next to `v2` | V 8 / E 13 / F 4 |
+| `(a, x, a, v2, y)` | dropped; the first `a` is not next to `v2` | V 8 / E 12 / F 3 |
+
+BMesh gave the mesh of these rules in every run that ended. On the quad `(a, b, a, c)`,
+with one or two cuts, every set of cut sides, every first corner and, for two adjacent
+sides, every corner type, 204 of 216 runs ended. Four of the others are `INNERVERT` at
+two cuts, where no face carries `p_1 — q_2`. The other eight connect a vert to itself, as
+below. Taking the last corner for the second-named vert would change 40 of the 204.
+Refusing whenever a neighbour of either corner is at the other vert would change 12. In
+1500 runs of `PATH` beside a quad or pentagon that visits one end of the last connect
+twice, taking the first-named vert's first corner in loop order would change 186.
+
+A connect can name one vert twice. `PATH`'s last connect does on `(a, b, a, c)` when both
+sides at `b` are cut and the `a` before `b` is the face's first visit to `a`, and
+likewise at `c`. BMesh has no defined result there: none of those eight runs returned.
+Laying nothing is this guide's choice.
 
 **Worked witness — the smallest one.** A quad `(v0, v1, v2, v3)` and a
 triangle `(v1, v0, v2)` sharing the two edges `{v0,v1}` and `{v1,v2}` (the
@@ -2366,8 +2443,8 @@ result on at least one of the examples of §7.0.1 to §7.0.3):
   pass three is on the rim, because the anchor is not, or because the rim is shorter.
 - Find the cut verts or corners of an altered rim by name instead of by position.
 - Restrict the carrier search to the face being re-split.
-- Yield each face twice from the carrier fan (once per incident edge) instead of
-  once at its corner edge, or start the fan's group sequence at the seed edge
+- Yield each face from the carrier fan once per incident edge instead of once per
+  corner, at that corner's edge, or start the fan's group sequence at the seed edge
   rather than the first face's corner edge (§7.0.1).
 - Apply the recorded templates in dispatch order rather than reverse.
 - Resolve a carrier tie by anything other than the first-in-fan rule of §7.0.1.

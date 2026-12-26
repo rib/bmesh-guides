@@ -440,7 +440,7 @@ edges by reusing an existing edge, and both *defer* killing duplicate faces,
 but they reach those outcomes through different primitives. The shared
 discipline is the deferral, not the detection mechanism.
 
-### 6.4 Split refusal is an invariant violation, not an expected outcome
+### 6.4 When the split refuses
 
 The face split has exactly **one** refusal condition, and it is purely
 topological: it declines when its two target corners are already **adjacent**
@@ -451,18 +451,24 @@ concave, self-overlapping, or zero-area face. Whatever the chord looks like in
 space, if its endpoints are non-adjacent corners of the working face the split
 succeeds and hands back a new face and a new edge.
 
-Connect-verts never presents an adjacent pair: §4.2's suppression pass drops
-every chord whose endpoints are neighbours in the loop cycle, and §6.1
-re-derives both corners on the *current* working face before each call (a
-chord whose endpoints no longer share a face is skipped, not split). So the
-refusal is **unreachable by construction**, and §9 unwraps it as an internal
-invariant assertion rather than handling it.
+On a face that visits each tagged vertex once, connect-verts never presents an
+adjacent pair. §4.2 drops every chord whose endpoints are neighbours, and cutting
+one chord does not make the ends of another neighbours.
 
-An implementation that nevertheless observes a refusal has a bug upstream of
-the split — a chord list that escaped the suppression pass, or a stale working
-face. Treat it as a fatal invariant violation (assert / panic), not as an
-expected per-face error to report and recover from. The filters (§5) exist to
-control *geometric quality*, not to keep the split from failing.
+On a face that visits a tagged vertex twice, the split can refuse. §4.2 pairs and tests
+*corners*, but a chord is kept as two *vertices*. §6.1 then takes, for each vertex, its
+first corner in the working face's loop order, starting from the face's first corner.
+That can be the other visit, and it can be next to the chord's other end.
+
+The operator does not treat this as impossible. It cuts no more chords in that face,
+keeps the ones already cut, does the §6.3 cleanup, and goes on to the remaining faces.
+It also raises an error on the operator. Do the same: report the error to the caller and
+do not panic.
+
+Two anchors can also be two visits to one vertex. The operator has no check for that
+pair and no defined result.
+
+The last three paragraphs come from reading the operator. No run has confirmed them.
 
 ---
 
@@ -650,16 +656,15 @@ fn cut_chords(mesh: &mut Mesh, f0: FaceRef, chords: &[(VertRef, VertRef)]) {
         else {
             continue;
         };
-        // The split (§8.3 / its §8.3.1 reuse variant) reports refusal when
-        // `l_a` and `l_b` are already adjacent corners of `working` — its only
-        // refusal condition, and a purely topological one (§6.4). That is
-        // unreachable here by construction: §4.2's suppression pass has
-        // already dropped every adjacent anchor pair from `chords`, so every
-        // surviving chord is a genuine diagonal. Unwrapping asserts that
-        // invariant rather than handling a failure (§6.4).
-        let (f_new, e_new) =
+        // The split (§8.3 / its §8.3.1 reuse variant) refuses when `l_a` and
+        // `l_b` are neighbours on `working`. That happens only on a face that
+        // visits `a` or `b` more than once (§6.4).
+        let Some((f_new, e_new)) =
             face_split_reusing(mesh, working, l_a, l_b, edge_exists)
-                .expect("§4.2 dropped every adjacent anchor pair");
+        else {
+            report_refused_chord(mesh); // the other faces still run
+            break;
+        };
         flag_into_edges_out(mesh, e_new);
         if edge_exists {
             // §6.3 — only the reuse path can create a duplicate sub-face.

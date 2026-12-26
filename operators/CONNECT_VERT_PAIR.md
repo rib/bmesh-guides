@@ -389,11 +389,14 @@ the cutting plane along the A→B run); the cutting itself is connect-verts'.
   running connect-verts directly.
 
 - **The two verts are already adjacent (share an edge).** The route is the two
-  verts joined by their existing edge; no face is crossed. Connect-verts then
-  finds the pair adjacent on every shared face and draws **no** chord
+  verts joined by their existing edge; no face is crossed. On a shared face that
+  visits each of the two once and has that edge on its boundary, connect-verts finds the
+  pair adjacent and draws **no** chord
   ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §4.2 adjacency suppression); the
-  existing edge is reported in `edges.out`. No-op for the topology, which is
-  correct — they are already connected.
+  existing edge is reported in `edges.out`. If every shared face is like that, the
+  topology does not change. On a face that visits one of them twice, connect-verts can
+  still pair the other with the corner it is not next to
+  ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.4).
 
 - **The same vert twice.** If both slot entries are the same vert, the source
   equals the target; the search finds it immediately, the route-vert set is a

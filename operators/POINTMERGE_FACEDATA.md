@@ -89,7 +89,7 @@ The two input slots play **different** roles, and conflating them is the chief
 implementation error:
 
 - **`vert_snap` is the source of the average.** Only its corners feed the mean.
-  Its face count sets the divisor (§2 / §3). The `verts` set plays no part in
+  Its corner count sets the divisor (§2 / §3). The `verts` set plays no part in
   *computing* the averaged value.
 - **`verts` is the destination of the broadcast.** Its corners are overwritten,
   but they never contribute to the average.
@@ -114,9 +114,9 @@ independently. It is **not** the `(min + max) / 2` bbox midpoint that
 average-vert-facedata, [`collapse_uvs`](COLLAPSE_UVS.md), and the `collapse` blend
 ([`COLLAPSE.md`](COLLAPSE.md) §6.3) all use.
 
-The divisor is the number of corners at the snap vertex — equivalently, the number
-of faces incident to it, since each incident face contributes exactly one corner
-at the vertex. Call that count `tot`. Each corner's value is scaled by `1 / tot`
+The divisor is the number of face corners at the snap vertex. That is the number of
+incident faces when each visits the vertex once. A face that visits it twice has two
+corners there, both of which are summed and counted. Call the count `tot`. Each corner's value is scaled by `1 / tot`
 and the scaled values are summed:
 
 ```
