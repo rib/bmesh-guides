@@ -335,7 +335,10 @@ fn bmesh_kernel_join_face_kill_edge(mesh: &mut Mesh, f1: Face, f2: Face, e: Edge
 /// after every edge has moved, each face that dropped below 3 sides. Faces
 /// left with a doubled corner, and faces that duplicate another face, stay.
 /// Precondition, unchecked in release builds: no edge other than `e_kill`
-/// joins the two endpoints (see the porting notes below).
+/// joins the two endpoints (see the porting notes below). Second
+/// precondition, unchecked in any build: no face has every loop on `e_kill`,
+/// such as a 2-gon with both sides on it; JVKE would leave that face with no
+/// loops and a head on a freed loop.
 /// See RADIAL_EDGE_STRUCTURE.md §8.5.
 fn bmesh_kernel_join_vert_kill_edge(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
                                     delete: bool, check_double: bool,
@@ -439,8 +442,9 @@ fn BM_face_split_n(mesh: &mut Mesh, f: Face, l_a: Loop, l_b: Loop,
 /// moved onto the survivor is spliced into any edge already joining the same
 /// two vertices. `delete` and `kill_degenerate_faces` pass through unchanged.
 /// Always returns the surviving vertex. Never removes duplicate faces; the
-/// vert-collapse forms below do. Same precondition as JVKE, unchecked in
-/// release builds: no edge other than `e_kill` joins the two endpoints.
+/// vert-collapse forms below do. Same two preconditions as JVKE: no edge
+/// other than `e_kill` joins the two endpoints (unchecked in release builds),
+/// and no face has every loop on `e_kill` (unchecked in any build).
 fn BM_edge_collapse(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert, delete: bool,
                     kill_degenerate_faces: bool) -> Vert;
 

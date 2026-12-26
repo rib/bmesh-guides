@@ -2283,6 +2283,20 @@ edge and the edge carries loops, splicing it into itself never terminates;
 otherwise the disk cycle is left corrupted. There is no BMesh result to match,
 so a port should reject this input before changing the mesh.
 
+No face may have every one of its loops on `e_kill` either. The case that
+occurs in practice is a 2-gon with both sides on `e_kill`. Collapsing a
+triangle side with `check_double` set leaves one when `kill_degenerate_faces`
+is clear (see the figure below), so a later collapse of that remaining edge
+meets it. Step 1 removes every loop of such a face, which leaves its `len` at 0
+and its head on a freed loop. BMesh does not check for this in any build. With
+`kill_degenerate_faces` clear, the face stays in the mesh with no loops and a
+dangling head. With it set, step 1 records the face once for each loop it
+removes below three sides, so a 2-gon is recorded twice and step 4 kills it
+twice. The first kill walks the dangling head and frees that loop again; the
+second dereferences the loop's edge reference, which the first kill set to
+null, and crashes. A port should reject this input before changing the mesh:
+look for a face on `e_kill`'s radial cycle whose loops all lie on `e_kill`.
+
 When `e_kill` is `v_target`'s only edge, BMesh skips step 3 entirely. `v_kill`
 keeps its other edges, `v_target` is left isolated, and with `delete` set
 `v_kill` is freed while those edges still reference it. Do not reproduce this.
@@ -2308,8 +2322,10 @@ that referenced `v_kill` now references `v_target`.
    to `v_target` one at a time. Each round takes `v_kill`'s current disk anchor
    `e`, with far endpoint `x`:
    1. With `check_double` set, look up an edge `e_target` that already joins
-      `v_target` and `x`. The lookup runs before `e` moves, so it cannot
-      return `e`.
+      `v_target` and `x`, using `BM_edge_exists(v_target, x)`. When several
+      edges join them, the walk order in [`BMESH_API.md`](BMESH_API.md) §6
+      decides which one is `e_target`, and the argument order matters. The
+      lookup runs before `e` moves, so it cannot return `e`.
    2. Re-point `e`'s `v_kill` endpoint to `v_target`: remove `e` from
       `v_kill`'s disk cycle, append it to `v_target`'s (§6.5), and set every
       loop on `e` that sat at `v_kill` to `v_target`.
@@ -2319,6 +2335,26 @@ that referenced `v_kill` now references `v_target`.
 
    Removing the anchor re-seats it forward (§6.5), so the rounds visit
    `v_kill`'s edges in disk order from its anchor after step 2.
+
+   Each lookup reads the disks as step 2 and the earlier rounds left them.
+   Step 2 removed `e_kill` from `v_target`'s disk, which moves `v_target`'s
+   anchor forward if `e_kill` was the anchor. An edge moved in an earlier
+   round sits at the back of `v_target`'s disk and keeps its place in its far
+   vertex's disk. An edge spliced in an earlier round is gone from both disks,
+   which moves the far vertex's anchor forward if that edge was the anchor.
+
+   When `v_kill` has two or more edges to the same far vertex `x` and
+   `check_double` is set:
+
+   - If `v_target` has no edge to `x`, the first of them in `v_kill`'s disk
+     order finds no twin and moves. Every later one finds that moved edge and
+     is spliced into it, so the first one survives, with its own attributes
+     and the loops of the others.
+   - If `v_target` already has an edge to `x`, every one of them is spliced
+     into an existing `v_target`–`x` edge, chosen afresh by each round's
+     lookup.
+
+   With `check_double` clear, all of them move and stay as parallel edges.
 4. With `kill_degenerate_faces` set, kill every face recorded in step 1: the
    face and its loops go, its edges stay. This runs after every move, so the
    loops of a degenerate face already sit on the merged edges.
