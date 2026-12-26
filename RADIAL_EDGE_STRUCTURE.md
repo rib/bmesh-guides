@@ -3536,8 +3536,10 @@ operators therefore expose interpolation points:
   and flags except selection. Each new loop copies the layers of the loop it is
   inserted after, and its flags are clear. The mid-level edge split
   ([`BMESH_API.md`](BMESH_API.md) §5) blends the vertex and loops afterwards, and
-  gives the new edge the split edge's selection flag as well. §10.1 gives the
-  result in a layer that does not interpolate.
+  gives the new edge the split edge's selection flag as well. Its vertex blend
+  writes layers only, so the new vertex keeps the flags and stored normal of the
+  end `t` is measured from. That holds at `t >= 1` too, where all its layers come
+  from the other end. §10.1 gives the result in a layer that does not interpolate.
 - **SFME** — nothing is blended. §8.3's table lists what the new face, edge and
   loops copy, and §8.3.1 covers an adopted edge.
 - **JVKE / edge collapse** — the surviving vertex keeps its own attributes;

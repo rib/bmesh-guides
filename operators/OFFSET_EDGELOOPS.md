@@ -6,13 +6,13 @@ only topology*" tool. It is the topology kernel under the editor's "Offset Edge
 Loops" / "Offset Edge Slide" command. Hand it a connected run of edges (an edge
 loop, or any edge selection), and it inserts the new wireframe that *would*
 flank that selection — one parallel rail on each side — without moving anything:
-the new verts land exactly on existing edges and the new loops sit coincident
+the new verts land on existing edges and the new loops sit coincident
 with the input until a follow-up edge-slide pushes them apart.
 
 That last point is the operator's defining restriction and the source of most of
 its subtlety. **Offset-edge-loops never displaces a vertex.** Every vert it
-creates is dropped onto an existing edge at that edge's far endpoint (parameter
-`t = 1.0` measured from the far endpoint, see §3.2/§3.3), so geometrically the
+creates is dropped onto an existing edge at its selection end (parameter
+`t = 1.0` measured from the far endpoint, see §3.3), so geometrically the
 new loop is *coincident* with the
 selection it flanks. The operator's entire job is to install the **connectivity**
 of the offset rails; positioning them is left to a separate edge-slide pass that
@@ -67,7 +67,7 @@ and below the selected `o===o` row — but that vertical gap is **only for
 legibility**. Every new rail vert is *coincident* with the selection vert
 directly beside it (`t = 1.0`, §3.3); the rails truly sit **on top of** the
 selection row until a later edge-slide pushes them apart. Read each `·` as
-sitting exactly on the `o` it is drawn next to.
+sitting on the `o` it is drawn next to.
 
 ```
    BEFORE (selected edges marked =):        AFTER (two coincident rails, · = new verts):
@@ -84,8 +84,8 @@ sitting exactly on the `o` it is drawn next to.
 ```
 
 (The `·` rails and the `o===o` selection row above are drawn on three separate
-text lines, but all three share the *same* vertex positions — each `·` lands on
-the `o` it flanks. The split is topology-only, no displacement.)
+text lines, but all three lie in the same place, to within the rounding of §3.3:
+each `·` lands on the `o` it flanks. The split is topology-only, no displacement.)
 
 Each **transverse** edge — a `|`/`‖` edge that *crosses* the selected run, i.e.
 an untagged edge incident to a vert that the selection also touches — is split
@@ -166,6 +166,16 @@ For each mixed vert `v`, walk its incident edges again:
   Because `t = 1.0` from the far end, the new vert is positioned *on top of* `v`
   — this is the "topology only, no displacement" property (the introduction): the
   rail is laid coincident and slid later.
+
+  Coincident here means to within rounding. The cut computes each coordinate of
+  the new vert as `far + (row - far)` in single precision, where `far` is the far
+  endpoint's coordinate and `row` is `v`'s, and no later step replaces the result.
+  With `far = 1000.1` and `row = 0.1`, the difference rounds to `-1000.0` and the
+  new coordinate is `0.099975586`. Do not write `v`'s position over it.
+
+  The new vert takes its stored normal and its flags, except selection, from the
+  far endpoint, because the cut is measured from there. Its layers come from `v`
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10, §10.1).
 - For each **tagged** edge at `v`: leave it alone, but count it.
 
 The tagged-edge count per mixed vert distinguishes a **through junction** (two or
@@ -231,8 +241,9 @@ with a coincident rail vert at *each* interior run vert `r1 … r(k-1)` and an
 end rail vert dropped coincident with each end run vert `r0` and `rk` (also at
 `t = 1.0`, per §3.3). The `near-` label on the two end verts marks their *role*
 — a chain endpoint, where the selection terminates the rail — not a non-coincident
-inset position: every rail vert in the chain, ends included, sits exactly on its
-run vert. It is emphatically **not** a single
+inset position. An interior rail vert is given its run vert's position
+unchanged, and an end rail vert lies on its run vert to within the rounding of
+§3.3. It is emphatically **not** a single
 `near-r0 → near-rk` chord that skips the interior run verts — that under-produces
 by exactly one rail vert and one rail segment per interior junction.
 
@@ -465,7 +476,7 @@ fixture useless as the parameter's contrast (§8).
 Each new transverse-split vert is created by the split-edge-make-vert Euler
 operator at `t = 1.0` from the far endpoint, so its per-vert customdata is the
 linear blend of the host edge's two endpoints at `t = 1.0` — i.e. it inherits the
-attributes of the **coincident** selection vert (the near endpoint), as a
+attributes of the **coincident** selection vert, as a
 degenerate edge of the §7-style two-source blend used throughout
 [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §7.2. Loops gaining the new vert as a
 corner take per-loop customdata interpolated along their edge at `t = 1.0`,
@@ -517,8 +528,9 @@ Two offset-edge-loops implementations are compatible if, for every
   and every touched face's loop-cycle membership after the splits.
 - **Coincident placement.** Every new vert lands at `t = 1.0` on its host edge,
   i.e. on top of the selection vert it flanks. The canonical position comparison
-  sees the new vert at the *same* coordinates as an existing one — this is
-  expected, since the rail is laid coincident and only slid by a later pass.
+  sees the new vert at an existing vert's coordinates, or off them by the rounding
+  of §3.3. This is expected, since the rail is laid coincident and only slid by a
+  later pass.
   Tests pin topology and incidence, **not** a non-trivial displacement (there is
   none, §1).
 - **Cap presence under the parameter.** The load-bearing contrast for
