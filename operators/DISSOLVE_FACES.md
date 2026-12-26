@@ -1665,7 +1665,9 @@ happens and the collapses run **after** every merge has been cleaned up:
    same `BM_vert_collapse_edge`-style call dissolve-edges'
    `use_verts` uses; see [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §5.3
    and the cross-reference there to [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md)
-   §6.4).
+   §6.4). The edge left takes flags combined from both of the vert's edges
+   ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6, *Flags of the edge that is
+   left*).
 
 The two-sub-phase split is essential: a vertex that was *already* an
 edge-pair before the operator started is *not* a dissolve candidate.
@@ -2144,7 +2146,7 @@ fn dissolve_faces(mesh: &mut Mesh, params: DissolveFacesParams) {
                 continue;
             }
             if is_edge_pair_vert(mesh, v) {
-                let _ = vert_collapse_edge_and_merge_hidden(mesh, v);
+                let _ = vert_collapse_edge_and_combine_flags(mesh, v); // §6.1
             }
         }
     }
@@ -2465,7 +2467,8 @@ meshes are **isomorphic per
   selection (typically "first unvisited input face") follows the same
   iteration order.
 - **`region.out` order.** The buffer is filled once, at the end of the
-  operator, in the mesh's face order. Compare it as a set.
+  operator, in the mesh's face order. Compare it as a set. A merged face that a
+  `use_verts` collapse killed is not in it.
 - **Iteration order of the `use_verts` post-pass.** Sub-phase 1 walks
   the mesh's vert table in mesh-iteration order and collapses in-loop;
   each collapse modifies the surrounding topology. For most inputs this

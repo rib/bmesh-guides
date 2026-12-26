@@ -1249,8 +1249,70 @@ the first one tested is killed and the other stays.
 
 For example, a quad `v_target, v, v_old, w` lies next to a triangle
 `v_target, v_old, w`, sharing the edges from `w`. Collapsing `v` shortens the
-quad to a triangle and splices its new edge onto the triangle's third one. The
+quad to a triangle and splices the triangle's third edge into the moved one. The
 two triangles now have the same edges, so the shortened one is killed.
+
+#### Flags of the edge that is left
+
+The plain route changes no flag. The moved edge keeps its own, and an older edge
+between `v_target` and `v_old` is deleted with its flags unread. Dissolve-verts,
+dissolve-edges and dissolve-faces combine the flags of `v`'s two edges around each
+collapse, in three steps:
+
+1. **Before the collapse**, both edges of `v` get the same combined flags:
+
+   | Flag | Neither edge has it | One has it | Both have it |
+   |---|---|---|---|
+   | Seam | clear | set | set |
+   | Smooth | clear | set | set |
+   | Selected | clear | set | set |
+   | The general-purpose tags | clear | set | set |
+   | Hidden | clear | clear | set |
+
+   A sharp edge is one without the smooth flag, so the result is sharp only when
+   both edges are sharp.
+2. **The collapse** deletes `e_kill` and leaves `e_old` with the combined flags.
+   The splice with an older edge comes after step 1, so the older edge's flags
+   count for nothing: its seam is lost, and its hidden state does not carry over.
+3. **After the collapse**, if the edge left is visible and either of its end
+   vertices is hidden, it is deselected and hidden.
+
+The flags of `v`, of the faces and of the corners play no part. Edge custom-data
+layers are not combined: `e_old` keeps its own.
+
+For example, let `e_kill` be a hidden, sharp seam and `e_old` a visible, smooth edge
+with no seam. The edge left is a visible, smooth seam. The result is the same with
+the two edges exchanged.
+
+Collapses run one at a time, and each reads the flags the one before it left. When a
+chain of edges is collapsed into one, a seam on any of them therefore reaches the
+result.
+
+*When the collapse refuses.* The primitive refuses a vertex whose two edges both run
+to the same neighbour. Step 1 has already run, so both edges stay with the combined
+flags. Step 3 is skipped.
+
+*Selection counts.* Step 1 writes the selected flag without updating the mesh's count
+of selected edges, and deleting an edge does not update it either. Only the deselection
+in step 3 lowers it. The count can be wrong until the selection flush that ends the
+outermost operator run, which counts the selected elements again. In vertex
+select mode that flush also selects each visible edge whose two ends are selected and
+deselects every other edge, which replaces the selected flag of step 1
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge rotate",
+*Callers*).
+
+*Which operators combine the flags.*
+
+| Collapse | Flags of the edge left |
+|---|---|
+| Dissolve-verts phase 4 | combined |
+| Dissolve-edges and dissolve-faces, `use_verts` pass | combined |
+| Dissolve-limit, the angle-gated vertex pass and the `use_dissolve_boundaries` sweep | the moved edge's own |
+| Unsubdivide, a vertex with two wire edges | the moved edge's own |
+| The single-vert helper (§6.7), plain route only | the moved edge's own |
+
+The last three also skip step 3, so they can leave a visible edge at a hidden vertex.
+On the face-joining route no edge is moved: the helper's re-split makes a new one.
 
 #### V/E/F deltas
 
@@ -2212,8 +2274,8 @@ The two edge-pair rows are the same surgery (§6.6) — they differ only in
 whether the collapse pushes an adjacent face below 3 sides. A face with
 4+ sides survives the corner removal; a triangle bottoms out at a 2-gon
 and is reaped. **Invariant: no face below 3 sides ever survives a
-collapse.** The reaping (and the duplicate-edge splice that follows it)
-is performed inside the collapse primitive, so this holds for every
+collapse.** The duplicate-edge splice and the reaping that follows it
+are performed inside the collapse primitive, so this holds for every
 caller of the primitive, not just dissolve-verts.
 
 The next two paragraphs make the assumptions of §4.2: no face at `v` was
@@ -2805,8 +2867,11 @@ fn dissolve_verts(mesh: &mut Mesh, params: DissolveVertsParams) {
             // §6.6 — collapse with both face kills enabled. A triangle
             // corner collapse reaps the resulting 2-gon and merges the
             // duplicate edge; a 4+-gon corner collapse loses a side, and
-            // the face is killed if it then duplicates another.
-            let _ = vert_collapse_edge(
+            // the face is killed if it then duplicates another. The edge
+            // left takes the combined flags of v's two edges.
+            let [first, second] = edges_at(mesh, v);
+            combine_edge_flags(mesh, first, second);
+            let edge_left = vert_collapse_edge(
                 mesh,
                 first_edge(mesh, v),
                 v,
@@ -2814,6 +2879,9 @@ fn dissolve_verts(mesh: &mut Mesh, params: DissolveVertsParams) {
                 /* kill_degenerate_faces = */ true,
                 /* kill_duplicate_faces  = */ true,
             );
+            if let Some(edge) = edge_left {
+                hide_edge_at_hidden_vertex(mesh, edge);
+            }
         }
     }
     for v in iter_all_verts(mesh).collect::<Vec<_>>() {
@@ -3058,11 +3126,10 @@ meshes are **isomorphic per
   collapse also reaps a degenerate triangle (the triangle-corner case),
   the *reaped* 2-gon's per-face customdata is **freed, not interpolated
   onto any survivor** — the face simply ceases to exist, exactly as if
-  it had been killed directly. The surviving single edge between the
-  two neighbours is the result of splicing the re-pointed collapsed
-  edge into the triangle's pre-existing third edge; the **duplicate
-  that is killed by the splice contributes no customdata to the
-  survivor** (the splice keeps the destination edge's data). An A/B
+  it had been killed directly. The triangle's third edge is spliced into the
+  moved edge and deleted, and gives it neither customdata nor flags. The edge
+  left is the moved edge with its own customdata. In this operator its flags are
+  combined from the removed vertex's two edges (§6.6). An A/B
   test that pins per-face / per-edge attributes around a triangle
   corner being dissolved will catch implementations that interpolate
   the reaped face's data, keep the 2-gon alive, or pick the wrong
@@ -3072,8 +3139,8 @@ meshes are **isomorphic per
   invariant, not a tolerance: a compatible implementation must reap the
   degenerate face during the collapse (§6.6), yielding `V=2, E=1, F=0`
   for a lone triangle corner — *not* the `V=2, E=2, F=1` an
-  unreaped 2-gon would leave. The reaping and the subsequent
-  duplicate-edge splice are both part of the collapse primitive's
+  unreaped 2-gon would leave. The duplicate-edge splice and the subsequent
+  reaping are both part of the collapse primitive's
   contract; an implementation that omits either diverges on topology
   (face count, edge count), which the canonical comparison catches even
   without per-element attribute pinning. This applies equally to every

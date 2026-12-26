@@ -460,7 +460,8 @@ fn BM_edge_collapse(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert, delete: bool,
 /// attribute writes. Returns the surviving edge, which is `v_kill`'s other edge.
 /// An older edge between the same two vertices is spliced into it and deleted.
 /// The `kill_*` flags clean up degenerate / duplicate faces produced by the
-/// merge.
+/// merge. No flag of the surviving edge changes; three dissolve operators
+/// combine flags around the call (operators/DISSOLVE_VERTS.md §6.6).
 fn BM_vert_collapse_edge(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
                          delete: bool, kill_degenerate_faces: bool,
                          kill_duplicate_faces: bool) -> Option<Edge>;

@@ -37,11 +37,9 @@ trivial cases (wire edges, boundary edges) by killing them outright.
 | `use_face_split` | bool | `false` | Pre-pass: before any face-merge happens, draw a diagonal across every n-gon corner whose owning vert would become an edge-pair after the merges. Mirrors the dissolve-verts `use_face_split` pre-pass in shape (see [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4). See §4. |
 | `angle_threshold` | float (radians) | `π` (≈ 180°) | Gates `use_verts`. A candidate vert is only collapsed if the blended edge-pair angle at it (§5.2) is at most `angle_threshold − ε`. At the default `π`, every edge-pair vert qualifies; at `0`, none do (and the operator additionally short-circuits the `use_verts` pass entirely). See §6. |
 
-The operator emits one output buffer: `region.out`, the set of merged
-faces produced by the per-edge `BM_faces_join_pair` calls. The output
-buffer is not strictly part of the algorithm — it is for the operator
-framework's selection-flush machinery — and downstream consumers may
-ignore it.
+The operator declares one output buffer, `region.out`, and never fills it. The
+buffer is empty after every run, whatever was merged. Dissolve-faces and
+dissolve-limit do fill theirs.
 
 The four parameter knobs interact:
 
@@ -691,9 +689,9 @@ centre collapses. With a zero stored normal at vert 0 the projection changes not
 ### 5.3 The collapse surgery (the surgery layer)
 
 For each candidate vert that survived the marking + angle test, the
-operator invokes `BM_vert_collapse_edge` (specifically, the
-hidden-flag-aware wrapper that merges the two edges' BM_ELEM_HIDDEN
-bits before the call). The surgery is the same as the edge-pair branch
+operator combines the flags of the vert's two edges and then invokes
+`BM_vert_collapse_edge`. [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6,
+*Flags of the edge that is left*, gives the rule. The surgery is the same as the edge-pair branch
 of dissolve-verts ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §3 row 3 +
 §6.4): the two incident edges merge into one, the vert is killed, and
 the two faces on either side of the original pair (now the same merged
@@ -1089,7 +1087,8 @@ Cases worth calling out:
 - **Customdata on the surviving edge after a `use_verts` collapse.**
   The collapse deletes the vert's disk anchor and keeps the other edge with
   its customdata, even when an older edge already joins the two outer verts
-  ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6). Pinning this requires per-edge customdata
+  ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6). Its flags are combined from both of the
+  vert's edges (§5.3). Pinning this requires per-edge customdata
   on the source edges. Same caveat as dissolve-verts §11.
 
 ---
@@ -1224,7 +1223,7 @@ fn dissolve_edges(mesh: &mut Mesh, params: DissolveEdgesParams) {
         }
         for v in to_collapse {
             if !is_edge_pair_vert(mesh, v) { continue; } // re-check; may have shifted
-            let _ = vert_collapse_edge_and_merge_hidden(mesh, v);
+            let _ = vert_collapse_edge_and_combine_flags(mesh, v); // §5.3
         }
     }
 }
@@ -1389,11 +1388,8 @@ post-dissolve meshes are **isomorphic per
   doesn't, in BMesh's current implementation, because angles are
   sampled all-at-once, then collapses run all-at-once). Both A/B
   sides must follow this snapshot-then-act discipline.
-- **Order of the `region.out` buffer.** The output buffer's
-  enumeration order tracks the input set's iteration order through
-  phase 4. Implementations that re-order the input internally will
-  emit `region.out` in a different order, which the canonical
-  comparison ignores (set-equality, not list-equality).
+- **The `region.out` buffer.** It is always empty (§1), so it has no order to
+  compare.
 
 Strong A/B cases to cover (building on the fixtures in
 `bmesh-compat-tests/src/fixtures.rs`):

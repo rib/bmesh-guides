@@ -79,11 +79,13 @@ operator and *not* present in the three predecessors:
 | `use_dissolve_boundaries` | bool | `false` | Vert-pass mode toggle (§7). When `false`, the vert pass uses a heap + corner-angle gate. When `true`, the vert pass becomes an unconditional linear sweep that collapses every still-edge-pair candidate vert with no angle test. |
 | `delimit` | int bitmask | `0` | Hard filter on which candidates are *eligible* at all. Bits enumerated in §3. An edge that crosses any set delimiter is treated as if its cost were `+∞` and never popped. The same logic applies transitively to verts: a vert touching a delimited edge contributes the *un-modulated* corner angle to its cost, foregoing the dihedral-modulated form that non-delimited verts use. |
 
-The operator emits one output buffer: `region.out`, the set of merged
-faces produced by the edge pass's `BM_faces_join_pair` calls (one entry
-per successful merge). Like the predecessors, this is operator-framework
-plumbing for selection flush; downstream consumers may ignore it. The
-vert pass does not contribute to `region.out`.
+The operator emits one output buffer: `region.out`. Each successful
+`BM_faces_join_pair` of the edge pass marks the face it returns. After the vert
+pass, one sweep over the mesh's faces puts every marked face in the buffer, in
+the mesh's face order. A merged face that a later merge consumed is gone by then,
+and so is one that a vert-pass collapse killed (§6), so the buffer names only
+live faces, each once. The vert pass marks no face. A marked face that it only
+shortens stays in the buffer.
 
 The five parameters interact:
 
@@ -1109,19 +1111,15 @@ Cases worth calling out:
   heap with matching tie conventions.
 
 - **Customdata on the surviving edge after a vert-pass
-  collapse.** `BM_vert_collapse_edge` follows the same rule as
-  [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §5.3 and
+  collapse.** `BM_vert_collapse_edge` follows the rule of
   [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6. The vert's disk
   anchor is freed. The other edge keeps its identity and CD, even
-  when an older edge already joins the two outer verts.
+  when an older edge already joins the two outer verts. In both vert
+  passes it also keeps its own flags. Dissolve-verts, dissolve-edges
+  and dissolve-faces combine them with the freed edge's.
 
-- **`region.out` enumeration order.** Tracks the per-merge
-  emission order of the edge pass, which is the *heap-pop order*
-  — not the input-array order. Two implementations whose
-  cost-function and heap-tiebreaker match will emit `region.out`
-  in matching order; mismatched tiebreakers will produce
-  different orders. The canonical comparison treats `region.out`
-  as a set, not a list.
+- **`region.out` enumeration order.** The mesh's face order, not the
+  heap-pop order (§1). Compare it as a set.
 
 ---
 
@@ -1186,7 +1184,7 @@ fn dissolve_limit(mesh: &mut Mesh, params: DissolveLimitParams) {
             e_heap_table[i as usize] = None;
 
             update_face_normal(mesh, f_new);
-            emit_to_region_out(mesh, f_new);
+            mark_for_region_out(mesh, f_new); // collected after the vert pass, §1
 
             // §5.2 step 4 — re-score perimeter edges of f_new.
             for l in face_loops(mesh, f_new) {

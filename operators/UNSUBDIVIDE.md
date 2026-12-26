@@ -453,7 +453,9 @@ matches, dissolve it:
 - **Wire pair** (`v` has two wire edges, no faces). Collapse the two wire
   edges into one ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
   §8 edge-collapse), removing `v` and welding its two neighbours into a
-  single longer wire edge.
+  single longer wire edge. It is the edge that was not `v`'s disk anchor, and it
+  keeps its own flags and customdata ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md)
+  §6.6).
 
 The n-gon pre-pass shapes how the fan welds: cutting each quad's corner
 at `v` down to a triangle first means the subsequent fan join sweeps those
@@ -551,7 +553,7 @@ surviving 2-gon at any point in the sequence). The intermediate after
 
 Removing `r1` joins its two triangles to the quad `r1, r2, c, r3`, where `c` is
 the centre. The collapse of `r1` shortens the quad to `r2, c, r3` and splices
-its new edge onto the existing edge between `r2` and `r3`. The remaining
+the older edge between `r2` and `r3` into the moved one. The remaining
 triangle has the same three edges, so the shortened face is killed. No face
 goes below 3 sides. An implementation that omits the duplicate-face kill ends
 at 3 V / 3 E / 2 F, with two coincident triangles.
@@ -936,10 +938,10 @@ and `v8`, both boundary tees:
 
 - Removing `v6` leaves the triangle `[3, 5, 8]` in place of its two faces:
   5 V / 8 E / 4 F.
-- Removing `v8` shortens its merged face to `[1, 5, 3]` and splices the new edge
-  onto the existing edge between `v1` and `v3`. The triangle `[1, 5, 3]` is
-  already there, so the shortened face is killed (§5.1.1). The spliced edge
-  still has two faces, `[0, 1, 3]` and `[1, 5, 3]`, and the helper's final join
+- Removing `v8` shortens its merged face to `[1, 5, 3]` and splices the older
+  edge between `v1` and `v3` into the moved one. The triangle `[1, 5, 3]` is
+  already there, so the shortened face is killed (§5.1.1). The moved edge
+  now has two faces, `[0, 1, 3]` and `[1, 5, 3]`, and the helper's final join
   merges them into the quad `[0, 1, 5, 3]`: 4 V / 4 E / 1 F.
 
 This trace is worked by hand and agrees with the measured counts. Measured
