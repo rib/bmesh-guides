@@ -56,9 +56,9 @@ respectively, and are reused there without duplication.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `verts` | vert set | (required) | The input vertices. Each is processed independently in iteration order. |
+| `verts` | vert set | (required) | The input vertices. Each is processed independently in iteration order; the two pre-passes visit them in storage order instead (§4.1). |
 | `use_face_split` | bool | `false` | Pre-pass: before any vert is removed, draw a diagonal across every n-gon (`n ≥ 4`) the vert sits on, separating the vert into a corner of a triangle. See §4. |
-| `use_boundary_tear` | bool | `false` | Pre-pass: for any input vert on a mesh boundary (i.e. with at least one boundary edge), tear the surrounding faces apart and then kill them, leaving the boundary itself as wire stubs. See §5. |
+| `use_boundary_tear` | bool | `false` | Pre-pass: for any input vert with more than two edges, at least one of them a boundary edge, slice the n-gons at the vert as `use_face_split` does, then kill every edge at the vert and every face still touching it. The rest of each sliced face survives unless it touches another torn vert (§5.1). See §5. |
 
 The operator emits no output buffers. Its visible effect is the absence
 of the input verts (each killed, along with the loops, edges, and faces
@@ -402,11 +402,11 @@ For every input vert `v` that has **more than two incident edges**
   perimeter vertices adjacent to `v` along `f`'s boundary; call them
   `v_prev` and `v_next`.
 - If **neither** `v_prev` nor `v_next` is itself an input vert (both
-  will survive the dissolve), split `f` along the diagonal `v_prev –
-  v_next` using SFME ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
-  §8.3). The result is two faces: a triangle `(v_prev, v, v_next)`
-  containing `v` as its sole input corner, and an `(n−1)`-gon containing
-  the rest of `f`'s perimeter.
+  will survive the dissolve), split `f` from the corner at `v_next` to
+  the corner at `v_prev` using SFME with its reuse flag set
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3,
+  §8.3.1). The result is two faces: `f` itself, now the `(n−1)`-gon with every
+  corner except `v`, and a new triangle `(v_prev, v, v_next)`.
 
 The skip when either of `v_prev` / `v_next` is *also* an input vert is
 deliberate: if both endpoints of the diagonal will be dissolved next,
@@ -414,11 +414,66 @@ adding the diagonal is wasted work, and worse, it would leave the
 adjacent n-gon as a temporary state the surgery has to walk through.
 The pre-pass conservatively skips such cases.
 
+**The input face keeps the large part.** SFME leaves the input face on the
+boundary that runs forward from its first corner to its second. Going
+forward from `v_next` to `v_prev` passes every corner except `v`. Two
+things follow:
+
+- **Selection.** `f` stays selected if it was, and the new triangle is
+  never selected. Both parts have the same face layers, material index and
+  other face flags (§8.3's table), so those do not show which part is `f`.
+- **A later slice on the same face.** Every other corner is still on `f`,
+  so a second input vertex there is sliced from the same face. Take a
+  hexagon `[0, 1, 2, 3, 4, 5]` with inputs 0 and 3. The slice at 0 splits
+  from 1 to 5: `f` becomes `[1, 2, 3, 4, 5]` and the new triangle is
+  `(5, 0, 1)`. The slice at 3 splits from 4 to 2: `f` becomes
+  `[1, 2, 4, 5]` and the new triangle is `(2, 3, 4)`.
+
+  Splitting from `v_prev` to `v_next` draws the same first diagonal but
+  leaves `f` on the triangle `(5, 0, 1)`. A slice at 3 that still names `f`
+  then finds neither of its corners there, and the second diagonal is lost.
+
+**An edge already there.** If an edge already joins `v_prev` and `v_next`,
+the split adopts it: that edge becomes the diagonal, keeps its own flags and
+layers, and gains the two faces of the split. No edge is added. If there is
+none, the diagonal is a new edge with default flags and layers. The pre-pass
+does not check whether either part duplicates an existing face.
+
+**Order.** The pre-pass visits the vertices in storage order
+([`../BMESH.md`](../BMESH.md) §3), not the order of the `verts` input. It makes each split before it looks at the next corner,
+so the `> 3` test reads the face as the earlier slices left it. A slice
+never changes which corners are next to a later input vertex, because the
+diagonal's two ends are not input vertices.
+
+The visiting order applies to every face, because it can change the result.
+The cases below assume a face that visits no vertex twice.
+
+- **Five or more corners.** Every input vertex on the face that has more than
+  two edges and passes the neighbour test is sliced. The corner set of each
+  part does not depend on the order, and `f` is always the part between the
+  diagonals. `f`'s first corner can depend on it (§8.3, "First loops").
+  Take the pentagon `[0, 1, 2, 3, 4]` with first corner 0 and inputs 0 and 2.
+  Slicing at 0 and then 2 moves the first corner to 1 and then to 4. Slicing
+  at 2 and then 0 leaves it at 0 and then moves it to 1. Both orders leave
+  `f` on the corners 1, 3 and 4.
+- **A quad whose opposite corners are both input, each with more than two
+  edges.** The slice at the first leaves `f` a triangle, and the second is
+  not sliced. On `[0, 1, 2, 3]` with inputs 0 and 2, the slice at 0 leaves
+  `f` as `(1, 2, 3)`. If the quad was selected, `(1, 2, 3)` is selected and
+  `(3, 0, 1)` is not, whichever of 0 and 2 the caller listed first. The final
+  mesh shows this when either triangle is left unjoined, for example when 0
+  and 2 have only boundary edges.
+
 ### 4.2 Effect on the surgery
 
-After the pre-pass, every input vert that wasn't already an edge-pair is
-now ringed by triangle-sized fan slices. The downstream fan-walk + join
-step (§5) merges the `k` triangles back into one face — the *same* face
+The counts in this section assume that the neighbour test skipped no face
+at `v`, so that every face there is now a triangle, and that no face at `v`
+was sliced at another input vert too. A skipped face keeps all its corners
+and enters the merge whole. A face sliced at `m` verts leaves an
+`(nᵢ − m)`-gon instead of an `(nᵢ − 1)`-gon (§4.1).
+
+In that case `v` is ringed by triangle-sized fan slices. The downstream
+fan-walk + join step (§6.3) merges the `k` triangles back into one face — the *same* face
 the n-gons would have merged into, except that all `n_i − 3` "extra"
 corners per source n-gon (the corners that didn't touch `v`) are now
 shared between the surviving `(n_i − 1)`-gon and the merged face, rather
@@ -509,9 +564,10 @@ mode.
 
 `use_boundary_tear` exists for the opposite intent: when the caller does
 **not** want the surface repaired but wants the dissolve site *torn
-open*. It tells the BMOP form "if the input vert touches a boundary,
-don't repair — kill the faces that touched the vert and leave wire-edge
-stubs in their place." It is a deliberately destructive alternative to
+open*. Where an input vert with more than two edges touches a boundary, the
+operator slices the n-gons at the vert (§4.1), then kills every edge at the
+vert and every face still touching it. The rest of each sliced face survives
+and keeps its diagonal, unless it touches another torn vert (§5.1). An edge that loses its only face is left as wire. It is a deliberately destructive alternative to
 the default repair, not a prerequisite for boundary verts to dissolve.
 
 ### 5.1 What the pre-pass does
@@ -523,18 +579,28 @@ For every input vert `v` whose edge count is **not** exactly 2
 
 - Run the n-gon diagonal pre-pass of `use_face_split` on `v` (so the
   surrounding n-gons are pre-triangulated at the corner; this gives the
-  tear a clean termination).
+  tear a clean termination). The neighbour test of §4.1 here asks whether
+  `v_prev` or `v_next` is also being torn, not whether it is an input vert.
 - Then, kill every edge incident at `v` *and* every face those edges
-  belonged to. The cleanup leaves a "hole" in the mesh: the perimeter
-  vertices of the destroyed faces survive, but the faces and the spoke
-  edges that bounded them are gone, and the surviving perimeter edges
-  on those faces become wire (radial = 0).
+  belong to once the slices are made. The cleanup leaves a "hole" in the
+  mesh: the perimeter vertices of the destroyed faces survive, but the faces
+  and the spoke edges that bounded them are gone. A perimeter edge of a
+  destroyed face becomes wire (radial = 0) if no other face uses it. A
+  diagonal stays in use as long as the rest of the sliced face survives.
 
 Concretely the tear reuses **the same corner-splitting pre-pass routine
 `use_face_split` runs**, in its *edge-deleting* mode: one pass that
 performs the diagonal-split phase and then the destroy-everything phase
 over the same target set. (The pseudocode of §9 models this as one
 `face_split_pre_pass` with a `delete_edges` switch.)
+
+Every slice is therefore made before anything is destroyed. The destroy
+phase kills the new triangles, which touch the torn verts. The input face
+holds the rest (§4.1), so it survives with its selection unless it touches
+another torn vert. A hexagon torn at corners 0 and 3 is sliced at both and
+keeps `[1, 2, 4, 5]`. A quad `[0, 1, 2, 3]` torn at 0 and 2 is sliced only at
+0 (§4.1), and the rest, `(1, 2, 3)`, dies at 2. Its diagonal `{1, 3}` is then
+left as wire, unless another face uses it.
 
 ### 5.2 When it applies
 
@@ -561,9 +627,8 @@ sequential:
 `use_face_split` runs first on the full input vert set; then the
 boundary-tear classification picks out the subset of input verts that
 qualify for tearing and runs the destructive pre-pass on those. The
-order matters because the face-split pre-pass changes which verts are
-edge-pairs (it does not introduce edge-pairs, but it can change the
-shape of the face the tear walks across).
+order matters because the face-split pre-pass can change the shape of the
+faces the tear then slices and kills.
 
 ---
 
@@ -2034,7 +2099,7 @@ of an input vert `v`:
 | Edge-pair on a face boundary, face is a triangle | Phase 4 edge collapse (§6.6) with degenerate-face reaping. | `−1 V, −2 E, −1 F`. The triangle is pushed to a 2-gon and reaped; the redundant duplicate edge is spliced away. |
 | Manifold interior fan, `k` faces (no boundary edge) | Phase 3 `k×BM_faces_join_pair`. | `−1 V, −k E, −(k−1) F`. The `k` faces merge into one. |
 | Manifold **boundary** fan, `k` faces (2 boundary spokes, `k−1` interior spokes) | Phase 3 `(k−1)×BM_faces_join_pair` then phase 4 edge collapse (§6.6). | `−1 V, −k E, −(k−1) F`. Breakdown: the joins remove the `k−1` interior spokes (`−(k−1) E`) and merge `k → 1` face (`−(k−1) F`); the collapse then removes `v` (`−1 V`) and merges its two boundary spokes into a single edge (`−1 E`, total `−k E`), with the merged face merely losing a corner. If an edge already joins the far ends of the two boundary spokes, the splice removes one more edge, and if the shortened face then duplicates another it is killed, one more face (§6.6). No face goes below 3 sides on this row, because the merged face has `Σᵢ nᵢ − 2(k−1) ≥ 3k − 2k + 2 = k + 2 ≥ 4` corners for any `k ≥ 2` (and a `k = 1` "fan" is the edge-pair class, two rows up). A triangle can only be pushed to a 2-gon by *this* operator on the edge-pair rows, where the collapse meets an original face rather than a merged one. |
-| Multi-fan / non-manifold (bowtie, T-junction, ≥3 boundary spokes) | None — neither phase 3 nor phase 4 fires (§3, §6.3–6.4). | Mesh unchanged; the input vert survives. |
+| Multi-fan / non-manifold (bowtie, T-junction, ≥3 boundary spokes) | None — neither phase 3 nor phase 4 fires (§3, §6.3–6.4). | With both pre-passes off, the mesh is unchanged. With `use_face_split`, the input vert still survives, but each face the pre-pass sliced stays in two parts, a triangle and the rest (§4.1). With `use_boundary_tear`, see below. |
 
 The two edge-pair rows are the same surgery (§6.6) — they differ only in
 whether the collapse pushes an adjacent face below 3 sides. A face with
@@ -2043,6 +2108,9 @@ and is reaped. **Invariant: no face below 3 sides ever survives a
 collapse.** The reaping (and the duplicate-edge splice that follows it)
 is performed inside the collapse primitive, so this holds for every
 caller of the primitive, not just dissolve-verts.
+
+The next two paragraphs make the assumptions of §4.2: no face at `v` was
+skipped by the neighbour test, and none was sliced at a second input vert.
 
 With `use_face_split` set, the *manifold interior fan* row's `k` is
 1 per source-face *triangle slice* rather than 1 per source-face: the
@@ -2061,11 +2129,21 @@ branch stays unreachable here for the same reason as in the unsliced
 case, since `k + 2 ≥ 4` for every `k ≥ 2`. As on the interior row,
 each source face's `(nᵢ − 1)`-gon remainder survives as its own face.
 
-With `use_boundary_tear` set, the *manifold interior fan* and edge-pair
-rows for any boundary-touching `v` are replaced by the tear outcome:
-all `k` faces deleted, all `k+(boundary count)` edges deleted, then `v`
-killed. Net delta: `−1 V, −(k + b) E, −k F` where `b` is the number of
-boundary edges originally at `v`.
+With `use_boundary_tear` set, the tear replaces the *manifold boundary fan*
+row, and the *multi-fan / non-manifold* row where `v` has a boundary edge.
+Edge-pair, wire-only and interior-fan verts are never torn (§5.2). If no other
+torn vert shares a face with a torn `v`:
+
+- Every edge at `v` is killed, wire edges included, and `v` goes with them.
+- Every sliced face survives without its corner at `v`. Its diagonal remains.
+- Every face at `v` that was not sliced is deleted: the triangles, and the
+  faces the neighbour test skipped (§5.1).
+
+Let `v` have `d` edges and `k` faces, of which `s` are sliced, `a` of them
+along an edge that already existed (§4.1). The net delta is
+`−1 V, (s − a − d) E, −(k − s) F`. For two quads
+meeting at a boundary vert, `d = 3`, `k = s = 2` and `a = 0`:
+`−1 V, −1 E, 0 F`.
 
 ---
 
@@ -2466,17 +2544,21 @@ Cases worth calling out because they're easy to get wrong:
   demoted to an edge-pair, and phase 4 skips it. The distinction from
   the dissolvable boundary fan above is exactly the **absence of an
   interior bridging edge** — a bowtie has zero, a boundary fan has at
-  least one.
+  least one. With `use_face_split = true` the vert survives as well, but
+  faces with four or more corners at it can be left sliced in two (§7).
 
 - **An input vert that's a non-manifold "T-junction" — an edge meeting
-  three or more faces at this vert.** The operator **no-ops** on this
-  vert. One incident edge has radial cycle length ≥ 3. The single-vert
+  three or more faces at this vert, `use_boundary_tear = false`.** The
+  operator **no-ops** on this vert. One incident edge has radial cycle length ≥ 3. The single-vert
   helper refuses (`BM_vert_is_manifold` false). The set-input form
   no-ops because `BM_edge_loop_pair` returns false for a radial-≥3 edge
   (it is not a clean two-loop radial), so phase 3 cannot join across
   it; the vert's other (boundary) spokes don't join either, so `v` is
   never demoted to an edge-pair and phase 4 skips it. The mesh is left
-  unchanged.
+  unchanged if `use_face_split` is off. If it is on, the vert survives but
+  the faces sliced at it stay in two parts (§7). With
+  `use_boundary_tear = true`, the vert is torn if it has a boundary edge
+  (§7).
 
 - **A fan whose outline is already a face of the mesh.** On an interior fan the
   last join of phase 3 builds that outline. Phase 3 passes no double
@@ -2550,7 +2632,10 @@ fn dissolve_verts(mesh: &mut Mesh, params: DissolveVertsParams) {
 
     // §3 / §4 — Pre-pass: n-gon corner diagonal split.
     if params.use_face_split {
-        face_split_pre_pass(mesh, &verts, /* delete_edges = */ false);
+        for &v in &verts {
+            mark_vert(mesh, v, VERT_INPUT);
+        }
+        face_split_pre_pass(mesh, VERT_INPUT, /* delete_edges = */ false);
     }
 
     // §5 — Pre-pass: boundary tear (also re-runs the diagonal split
@@ -2635,22 +2720,30 @@ fn dissolve_verts(mesh: &mut Mesh, params: DissolveVertsParams) {
 The two pre-pass helpers, in outline:
 
 ```rust
-fn face_split_pre_pass(mesh: &mut Mesh, verts: &[VertRef], delete_edges: bool) {
+/// `mark` is a per-vertex operator flag, set on the verts to slice at.
+fn face_split_pre_pass(mesh: &mut Mesh, mark: VertMark, delete_edges: bool) {
     let mut tear_targets = Vec::new();
-    for &v in verts {
-        if is_edge_pair(mesh, v) {
+    // Storage order, not the order of the operator's input (§4.1).
+    for v in iter_all_verts(mesh) {
+        if !is_marked(mesh, v, mark) || is_edge_pair(mesh, v) {
             continue;
         }
         for l in loops_of_vert(mesh, v) {
+            // `face_of(l)` and its corner count are read here, after every
+            // earlier split.
             if face_corner_count(mesh, face_of(l)) > 3
-                && !input_set_contains(mesh, vertex_of(prev(l)))
-                && !input_set_contains(mesh, vertex_of(next(l)))
+                && !is_marked(mesh, vertex_of(prev(l)), mark)
+                && !is_marked(mesh, vertex_of(next(l)), mark)
             {
+                // From `next(l)` to `prev(l)`: the input face keeps every
+                // corner but `v`, and the new face is the triangle (§4.1).
+                //
                 // Refusal is unreachable: the `> 3` guard means `next(l)`
                 // and `prev(l)` are separated by `l` on one side and by at
                 // least one further corner on the other, so they are never
                 // adjacent on the face (§8.3, `RADIAL_EDGE_STRUCTURE.md`).
-                let _ = face_split(mesh, face_of(l), next(l), prev(l));
+                let _ = face_split(mesh, face_of(l), next(l), prev(l),
+                                   /* reuse_existing_edge = */ true);
             }
         }
         if delete_edges {
@@ -2667,12 +2760,14 @@ fn face_split_pre_pass(mesh: &mut Mesh, verts: &[VertRef], delete_edges: bool) {
 fn boundary_tear_pre_pass(mesh: &mut Mesh, verts: &[VertRef]) {
     // Per §5.2 — only verts that aren't edge-pairs AND have at least
     // one boundary edge incident.
-    let targets: Vec<VertRef> = verts.iter()
-        .copied()
-        .filter(|&v| !is_edge_pair(mesh, v)
-            && edges_of_vert(mesh, v).any(|e| is_boundary(mesh, e)))
-        .collect();
-    face_split_pre_pass(mesh, &targets, /* delete_edges = */ true);
+    for &v in verts {
+        if !is_edge_pair(mesh, v)
+            && edges_of_vert(mesh, v).any(|e| is_boundary(mesh, e))
+        {
+            mark_vert(mesh, v, VERT_TEAR);
+        }
+    }
+    face_split_pre_pass(mesh, VERT_TEAR, /* delete_edges = */ true);
 }
 ```
 
@@ -2689,7 +2784,8 @@ The Euler-operator inventory the algorithm conceptually uses (per
   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9 ("Face
   join"). Nothing in dissolve-verts calls the many-input form with more
   than two faces; the fan merge is pairwise at every valence (§6.5).
-- **SFME** (`BM_face_split`) — for the n-gon corner diagonal drawn by
+- **SFME** (`BM_face_split`), with the reuse flag — for the n-gon corner
+  diagonal drawn by
   the shared corner-splitting pre-pass routine, which both
   `use_face_split` and `use_boundary_tear` run (§4.1, §5.1).
 - **JEKV** / **edge collapse** (`BM_vert_collapse_edge`, the degree-2
@@ -2738,7 +2834,9 @@ corner-count `C_total` across all incident faces:
   input verts. Where input verts share faces, a later vert's joins walk a face
   that earlier ones have already grown. If no two input verts share a face and
   their valence is bounded, the joins total O(C_total).
-- The two pre-passes are also O(C_total) when active.
+- Each active pre-pass walks every vert of the mesh to find the marked ones,
+  O(mesh vertices), and its slices cost O(C_total), counting a face once for
+  each input vert on it.
 - The post-pass garbage collects are O(mesh size). The wire-edge sweep
   walks every edge of the mesh and the isolated-vert sweep every vert,
   testing the GC bit on each.
@@ -2924,6 +3022,22 @@ Strong A/B cases to cover (built on the fixtures in
   but the pre-pass slices each surrounding quad with a diagonal first;
   the merged face is a quad and each source quad leaves an extra
   triangle behind. Pins the `use_face_split` path.
+- **Two slices on one face.** `Fixture::hexagon_in_quad_ring()` with
+  hexagon corners 0 and 3 as input and `use_face_split = true`, and
+  `Fixture::hexagon_with_two_triangle_tabs()` with the same corners and
+  `use_boundary_tear = true`. Both keep the face `[1, 2, 4, 5]` (§4.1).
+- **Selection after a slice.** The same fixtures with every face selected
+  and corner 0 as input. Compare each face's selection by its corner set:
+  a count of selected faces can match when the wrong part is selected.
+  `Fixture::quad_with_triangles_touching_opposite_corners()` with inputs
+  `[0, 2]` and `[2, 0]` covers the visiting order (§4.1).
+- **First corner after two slices.**
+  `Fixture::pentagon_with_triangles_touching_corners_0_and_2()` with inputs
+  `[0, 2]` and `[2, 0]`. The canonical form rotates each face, so read the
+  first corner directly. It is vertex 4 for both (§4.1).
+- **A diagonal that already exists.** `Fixture::hexagon_in_quad_ring()` with a
+  raised triangle on corners 5 and 1, and corner 0 as input. Compare the edge
+  count: a parallel edge changes no face's corners.
 - **Wire-only vert.** A fresh `LoopMesh` with a single isolated vertex,
   plus one or more unrelated isolated verts. Dissolve the lone vert.
   Pins the isolated-vert branch of phase 4.
@@ -2931,6 +3045,9 @@ Strong A/B cases to cover (built on the fixtures in
   corner of two non-edge-sharing triangles. The operator should
   **no-op** on this vert; both impls leave the mesh unchanged. Pins
   the multi-fan / non-manifold no-op branch.
+- **Bowtie corner vert, `use_boundary_tear = true`.** The same vert has four
+  boundary edges, so it is torn: `−1 V, −4 E, −2 F`. The edges `{0, 1}` and
+  `{3, 4}` are left as wire (§7).
 - **Boundary manifold-fan corner vert.**
   `Fixture::hexagon_with_two_triangle_tabs()`'s corner verts 0 and 2 —
   each a two-face fan (hexagon body + one triangle tab) that opens onto

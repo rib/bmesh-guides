@@ -112,7 +112,7 @@ silently when its preconditions (exactly two faces) aren't met.
 
 | Class | Condition on `e` | Outcome |
 |---|---|---|
-| **Wire** | Radial cycle empty (`e.l == None`, `BM_edge_is_wire(e)` true; see [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). | The operator's per-edge merge attempt fails the `BM_edge_loop_pair` test and is skipped. The edge survives phase 4 unless the GC sweep finds it wire-with-the-GC-bit-set (it won't be — wire edges in the input are not seeded with the GC bit because the bit is only seeded around face-pair edges; see §4.2). **Net: no-op for this edge.** |
+| **Wire** | Radial cycle empty (`e.l == None`, `BM_edge_is_wire(e)` true; see [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). | The operator's per-edge merge attempt fails the `BM_edge_loop_pair` test and is skipped. The edge survives phase 4 unless the GC sweep finds it wire-with-the-GC-bit-set (it won't be — wire edges in the input are not seeded with the GC bit because the bit is only seeded around face-pair edges; see §6.1). **Net: no-op for this edge**, unless `use_face_split` adopts it as a diagonal. Phase 4 then joins the two parts of the slice across it, and the edge itself still survives (§4.1). |
 | **Boundary** | Radial cycle length 1 (`BM_edge_is_boundary(e)` true). | Same: the `BM_edge_loop_pair` test fails (only one loop, not a pair), the merge is skipped. **Net: no-op for this edge.** |
 | **Manifold face-pair** | Radial cycle length exactly 2; the two loops belong to two *distinct* faces (`BM_edge_face_pair(e, &fa, &fb)` returns true). | The headline case. `BM_faces_join_pair(bm, l_a, l_b)` is invoked; the two faces merge into one and `e` is killed. |
 | **Self-radial** | Radial cycle length 2, but both loops belong to the *same* face (e.g. a "fin" — an n-gon with two of its perimeter loops sharing the same edge). | `BM_edge_face_pair` returns false (it requires two *distinct* faces). The merge is skipped. **Net: no-op for this edge.** |
@@ -218,8 +218,10 @@ sub-passes:
    incident edges, so the marking came from "many input edges meet at
    v" rather than from `v` already being a corner), and for every face
    `f` incident at `v` whose corner count is `> 3`, draw the diagonal
-   `(prev_corner_of_v, next_corner_of_v)` provided **neither** of
-   `prev_corner_of_v` and `next_corner_of_v` is itself a marked vert.
+   between `prev_corner_of_v` and `next_corner_of_v`, provided **neither**
+   is itself a marked vert. The split runs from `next_corner_of_v` to
+   `prev_corner_of_v`, with SFME's reuse flag set
+   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3.1).
    This uses the same internal `bm_face_split` helper that
    dissolve-verts' `use_face_split` uses (see
    [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4.1) — same code path,
@@ -227,8 +229,46 @@ sub-passes:
 
 The diagonal split slices each surrounding n-gon into a triangle
 containing `v` plus an `(n−1)`-gon containing the rest of `f`'s
-perimeter. After the pre-pass, every marked vert sits at a fan of
-triangles instead of a fan of n-gons.
+perimeter. `f` keeps the `(n−1)`-gon, and its selection with it. The
+triangle is a new face and is never selected.
+
+A second marked vert on `f` is therefore sliced from `f` as well. Marked
+verts are visited in storage order ([`../BMESH.md`](../BMESH.md) §3), and each
+split is made before the next corner is examined.
+[`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4.1 gives the reason, and what the
+order changes: `f`'s first corner, and which corner of a quad is sliced when
+opposite corners are both marked.
+
+If an edge already joins the two neighbours of `v`, the split adopts it as the
+diagonal. The edge keeps its own flags and layers and gains the two faces of
+the split, and no edge is added.
+
+The adopted edge can itself be an input edge. Phase 4 joins only across an
+edge that has exactly two faces at its turn (§6.4), so the two extra faces
+change what happens to it:
+
+| Faces on the input edge before the slice | After one slice | Phase 4 |
+|---|---|---|
+| 0 (wire) | 2 | Joins the triangle back to the rest of `f`. The joined face has `f`'s original corners, but it is a new face and is not selected, even if `f` was ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face join"). The edge is left as wire again, and phase 5 does not collect it: phase 1 seeds only edges that have a face (§6.1). |
+| 1 (boundary) | 3 | No join. |
+| 2 | 4 | No join, although the edge would have been dissolved without the slice. |
+
+An edge that already had more than two faces is not joined across either way.
+This is the state right after the slice. Earlier joins in phase 4 can still
+change an edge's face count, because a joined region drops an edge that lies
+between its two faces.
+
+Both parts can reach the final mesh here, because phase 4 joins only across
+the input edges. Take a hexagon `[0, 1, 2, 3, 4, 5]` with a quad on each
+side, and pass the edges that leave corners 0 and 3 outward. Each of the two
+corners has two untagged edges, so both are marked. The result keeps the
+triangles `(5, 0, 1)` and `(2, 3, 4)` and, between them, `[1, 2, 4, 5]`, which
+is the input hexagon. The outer ends of the two edges are marked too, so the
+neighbour test leaves every quad whole.
+
+After the pre-pass, a marked vert with more than two edges sits at a fan of
+triangles instead of a fan of n-gons, except on the faces the neighbour test
+skipped. A marked vert with exactly two edges is never sliced.
 
 ### 4.2 Why a *vert* pre-pass for an *edge* operator
 
@@ -240,8 +280,9 @@ Slicing those n-gons at `v`'s corner cuts the touching corners off into
 small triangles that the face-merge can sweep through cleanly; the rest
 of each source face survives as an `(n−1)`-gon.
 
-The result, after the full operator runs (merges + `use_verts`
-collapses), is that the merged face's corner count is bounded by `2k`
+Assume that the neighbour test skipped no face at the vert, and that none of
+those faces was sliced at a second marked vert (§4.1). The result, after the
+full operator runs (merges + `use_verts` collapses), is then that the merged face's corner count is bounded by `2k`
 per dissolved vert rather than `sum(n_i) − 2k`, where `k` is the
 number of incident dissolved edges at the vert. This is the same
 arithmetic as dissolve-verts §4.2, applied to the edge-driven setting.
@@ -878,7 +919,7 @@ input edge under default parameters:
 
 | Edge class | Surgery used | Mesh delta |
 |---|---|---|
-| Wire (radial = 0) | None — phase 4 short-circuits on `BM_edge_loop_pair` failure; no GC seed in phase 1 either. | No change. Wire edges in the input survive. |
+| Wire (radial = 0) | None — phase 4 short-circuits on `BM_edge_loop_pair` failure; no GC seed in phase 1 either. | No change. Wire edges in the input survive, with `use_face_split` too, but phase 4 joins across one that the pre-pass adopted (§4.1). |
 | Boundary (radial = 1) | None — phase 4 short-circuits on `BM_edge_loop_pair` failure. | No change. Boundary edges in the input survive. |
 | Manifold face-pair (radial = 2, distinct faces) | Phase 4 `BM_faces_join_pair`. | `−1 E`, `−1 F`. Endpoints of `e` survive (unless `use_verts` collapses them in phase 5). |
 | Self-radial (radial = 2, same face) | None — `BM_edge_face_pair` returns false. | No change. |
@@ -893,12 +934,15 @@ see §5.1), the net change remains `−1 E, −1 F`.
 
 With `use_verts = true` and `use_face_split = true`, the
 pre-triangulation runs at corners around the candidate verts, adding
-diagonal edges. Each diagonal is `+1 E`, `+0 V`, `+1 F`. The post-merge
+diagonal edges. Each diagonal is `+1 E`, `+0 V`, `+1 F`, or `+0 E` where it
+adopts an existing edge (§4.1). An input edge adopted that way is no longer
+a manifold face-pair at its turn if it had two faces, and is then not dissolved. The post-merge
 state then has more (smaller) merged faces, and the post-collapse state
 matches the expected "inverse of a triangulated quad-cut" topology.
 
-For wire and boundary edges, no parameter changes the outcome —
-they are always no-ops. Callers who want to also kill wire / boundary
+Wire and boundary edges in the input survive whatever the parameters. With
+`use_face_split`, a wire edge adopted as a diagonal is joined across in phase
+4, which undoes that slice (§4.1). Callers who want to also kill wire / boundary
 edges as part of a dissolve workflow should compose dissolve-edges
 with explicit `BM_edge_kill` calls (or use a different operator).
 
@@ -1121,6 +1165,9 @@ fn dissolve_edges(mesh: &mut Mesh, params: DissolveEdgesParams) {
                 mark_vert_tag(mesh, v);
             }
         }
+        // DISSOLVE_VERTS.md §9, over the VERT_TAG set: storage order, each split
+        // made from the marked corner's next corner to its previous one, with
+        // reuse_existing_edge = true (§4.1).
         face_split_pre_pass(mesh, VERT_TAG, /* delete_edges = */ false);
     }
 
@@ -1229,7 +1276,8 @@ The Euler-operator inventory the algorithm uses (per
 - **The composed face join**, pairwise form (`BM_faces_join_pair`,
   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Face
   join") — for the per-edge face-merge in phase 4.
-- **SFME** (`BM_face_split`) — for the n-gon corner diagonal in the
+- **SFME** (`BM_face_split`), with the reuse flag — for the n-gon corner
+  diagonal in the
   `use_face_split` pre-pass (the same `bm_face_split` helper
   dissolve-verts uses; see [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4
   and §6.5).
@@ -1430,6 +1478,17 @@ Strong A/B cases to cover (building on the fixtures in
   Without `use_face_split`, the post-merge n-gon at the vert is
   wide; with it on, the pre-triangulation slices the corners off
   and the post-merge n-gon is tight. Pins the pre-pass shape change.
+
+- **Two slices on one face, and selection after a slice.**
+  `Fixture::hexagon_in_quad_ring()` with `use_face_split = true`. With the
+  spokes at corners 0 and 3 as input, the hexagon is cut twice (§4.1).
+  With every face selected and only the spoke at corner 0 as input,
+  `[1, 2, 3, 4, 5]` stays selected and `(5, 0, 1)` is not.
+
+- **A diagonal that already exists.** The same fixture with an edge between
+  corners 1 and 5 and the spoke at corner 0 as input. Compare the edge count.
+  Cover the edge with one face outside the input, and as an input edge with
+  no face and with two (§4.1).
 
 - **T-junction case.** A loop cut crosses a chain of selected
   edges. The crossing vert is marked because exactly one selected
