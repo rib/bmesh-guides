@@ -164,7 +164,7 @@ edges' radial cycles back into one and delete the duplicate.
 The second primitive operates on a single vertex `v` and the set of `v`'s
 incident edges that have been **tagged** for separation. It cuts `v`'s disk
 into the **connected fans** that survive once the tagged edges are peeled,
-giving each fan past the first its own fresh duplicate vertex.
+giving every fan except the last one found its own fresh duplicate vertex.
 
 The work is in three stages: separate the tagged edges around `v` (§4.1),
 split `v` into one vertex per connected fan (§4.2), and a conditional
@@ -198,8 +198,8 @@ maximal such group is one fan.
 // been edge-separated in stage 1 (§4.1), so faces are joined only across
 // shared edges whose radial cycle still has both of them.
 fn vert_separate_into_fans(mesh, v) {
-    // Collect v's incident edges. The first connected fan keeps v itself;
-    // every additional fan gets a fresh duplicate vertex.
+    // Collect v's incident edges. The last connected fan found keeps v itself;
+    // every fan found before it gets a fresh duplicate vertex.
     let total_edges = v.disk_edges().count();
     let mut handled = 0;
 
@@ -216,7 +216,7 @@ fn vert_separate_into_fans(mesh, v) {
             break;
         }
 
-        // A disconnected fan remains: give it its own copy of v and
+        // Other fans remain on v: give this one its own copy of v and
         // re-point every edge of this fan from v onto the new vertex.
         let v_new = mesh.create_vert(v.co, copy_attrs_from = v);
         for e in fan_edges {
@@ -226,9 +226,10 @@ fn vert_separate_into_fans(mesh, v) {
 }
 ```
 
-The first fan found stays attached to `v`; each subsequent disconnected fan
-is moved onto a fresh duplicate `v_new` at the same position with `v`'s
-attributes copied verbatim. So a vertex whose disk splits into `f`
+The last fan found stays attached to `v`; each fan found before it is moved onto a
+fresh duplicate `v_new` at the same position with `v`'s attributes copied verbatim.
+[`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.7 gives the order in
+which the fans are found and the disk order each vertex ends with. So a vertex whose disk splits into `f`
 connected fans yields `f` coincident vertices (the original plus `f − 1`
 duplicates). A vertex whose disk stays a single fan (some untagged edge
 still bridges the cut) is **not** duplicated at all — it is left as one

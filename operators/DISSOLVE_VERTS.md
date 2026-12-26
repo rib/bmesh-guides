@@ -281,10 +281,12 @@ use that one.
 is a circular linked list; each new incident edge is spliced in *behind
 the existing anchor*, and the anchor `v.e` is left untouched once set.
 When the anchor edge is **removed**, the anchor re-seats *forward* onto
-its disk successor. So `v.e` is always the **earliest-attached surviving**
+its disk successor. So `v.e` is the **earliest-attached surviving**
 incident edge, and stepping the disk in the "next" direction from `v.e`
 visits the incident edges in attachment order restricted to the
-survivors — a standing invariant, not a pristine-mesh reading
+survivors, unless an operation has set the anchor directly
+([`../BMESH_API.md`](../BMESH_API.md) §7). This is a standing invariant,
+not a pristine-mesh reading
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5, "the
 disk invariant"). (The disk-cycle iterator `BM_EDGES_OF_VERT` of
 [`../BMESH_API.md`](../BMESH_API.md) §7 is exactly this start-at-`v.e`,
@@ -2985,7 +2987,8 @@ meshes are **isomorphic per
   is not free-floating runtime state: `v.e` is the earliest-attached
   **surviving** incident edge at `v`, and the "next" direction visits the
   surviving incident edges in creation order ("Disk order is build
-  order", §3.1). Pinning this is
+  order", §3.1), unless an operation has set the anchor directly
+  ([`../BMESH_API.md`](../BMESH_API.md) §7). Pinning this is
   therefore the same as pinning the fixture's element-creation order;
   matching the build order on both A/B sides makes the disk order — and
   hence the customdata winner above — line up. The merged-face

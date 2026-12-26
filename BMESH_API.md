@@ -346,13 +346,19 @@ fn bmesh_kernel_join_vert_kill_edge(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
     -> Vert;
 
 /// Peel the single face corner `corner` away from the fan around its vertex,
-/// placing it on a freshly created vertex. Returns the new vertex.
+/// placing it on a freshly created vertex. Always creates and returns that
+/// vertex, even if the corner had its old one to itself.
 fn bmesh_kernel_unglue_region_make_vert(mesh: &mut Mesh, corner: Loop) -> Vert;
+
+/// Peel several face corners at one vertex away together, onto one new vertex.
+/// Returns that vertex. If the vertex has no edge outside `corners` and no other
+/// face uses their edges, nothing changes and the original vertex is returned.
 fn bmesh_kernel_unglue_region_make_vert_multi(mesh: &mut Mesh, corners: &[Loop])
     -> Vert;
 
 /// Split a vertex into one vertex per connected face-fan in its disk. Returns
-/// the resulting vertices (input vertex first, then one per extra fan).
+/// the resulting vertices: the input vertex, then the new ones, last created
+/// first.
 /// `copy_select` propagates selection to the new vertices.
 fn bmesh_kernel_vert_separate(mesh: &mut Mesh, v: Vert, copy_select: bool)
     -> Vec<Vert>;

@@ -320,6 +320,23 @@ distinct face-fan touching it (vertex-separate, §8.7 of
 fan-instance that lies on the *tagged* side, computes a direction and a
 distance for it to move inward, and applies the displacement.
 
+A seam endpoint that vertex-separate returns as a single fan gets no in-plane
+offset, even though it has tagged-side seam edges. This happens where a declined
+edge (§4.1) keeps the faces on both sides of the seam in one fan. With
+`use_boundary` off, take faces `[0,1,2]` and `[0,1,3]` selected, and `[1,0,4]` and
+`[0,2,4]` not. The one seam is `{0,2}`. Vertex 0 has one fan and no in-plane offset,
+while vertex 2 splits and its region copy moves. The wall is a triangle (§6.1).
+With `use_boundary` on, `{0,3}` would be a seam too, and its fabricated wire would
+split vertex 0.
+
+The test is the number of fans. If a third, unconnected fan also touches the vertex,
+the vertex splits, and the fan that holds both halves of the seam is offset like any
+other with a tagged-side seam edge. Its wall is still a triangle, because the halves
+still share that end.
+
+The depth pass treats the unsplit vertex as any other end of an `e_new`: it rebuilds
+the normal and lifts the vertex (§8). The outside faces on that vertex rise with it.
+
 ### 5.1 Per-vertex fan classification
 
 After vertex-separate, the per-fan offset is driven by a **seam count**, and
@@ -346,30 +363,33 @@ mesh-boundary edges all count as **zero**. Three cases drive the offset:
 - **One seam edge** — the case where the tagged region's boundary
   **terminates** at this vertex rather than passing through it: exactly one
   seam edge bounds the tagged fan, and the fan's *other* bounding edge is
-  **not** a seam. This is the §5.6 case, and the only way the fan's other
-  bounding edge can be a non-seam is if it is a **mesh-boundary edge that
-  was not promoted to a seam** — which happens precisely when `use_boundary`
-  is *off* (or when that boundary edge belongs to an untagged face). The
-  move direction is along the single seam edge's inward tangent, optionally
-  adjusted to slide *along* the adjacent non-seam boundary edge when
-  `use_even_offset` is on (see §5.6).
+  **not** a seam. This is the §5.6 case. The fan's other bounding edge is
+  usually a **mesh-boundary edge that was not promoted to a seam**, which needs
+  `use_boundary` off; the note below gives the exceptions. The move direction is
+  along the single seam edge's inward tangent, optionally adjusted to slide
+  *along* the adjacent non-seam boundary edge when `use_even_offset` is on (see
+  §5.6).
 - **Zero seam edges** — the fan-instance was tagged because its source
   vertex was an endpoint of some other seam edge, but after vertex-separate
-  this particular fan no longer touches any seam. This happens for
-  fan-instances that live entirely on the untagged side. They are left in
-  place; no offset is applied.
+  this particular fan has no tagged-side seam edge. This happens for
+  fan-instances on the untagged side, for a selected face that touches the
+  rest of the region only at this vertex, and for a mixed fan with no
+  tagged-side seam edge (§5.4). They are left in place; no offset is applied.
 
-> **Why the count is never one when `use_boundary` is on.** With
-> `use_boundary` on, *every* mesh-boundary edge of a tagged face is promoted
-> to a seam (§4.1). A tagged fan is a maximal contiguous arc of tagged faces
-> around the vertex; its two ends are exactly where the tagged region stops —
-> either at a tagged/untagged interior seam or at a (now-promoted) tagged
-> mesh-boundary edge. Both ends are therefore seams, so the count is two.
-> The one-seam arm becomes reachable only when one of those two ends is a
-> mesh-boundary edge that *stays* non-seam, i.e. when `use_boundary` is off.
-> An implementation that searches for the one-seam case only while
-> `use_boundary` is on will find it structurally unreachable; the trigger is
-> the opposite parameter value.
+> **With `use_boundary` on, a count of one needs a non-manifold edge.** With
+> `use_boundary` on, every mesh-boundary edge of a tagged face is promoted to
+> a seam (§4.1). Where no edge at the vertex has more than two faces, a tagged
+> fan is a contiguous arc of tagged faces, and each of its two ends is a seam:
+> an interior tagged/untagged edge or a promoted mesh-boundary edge. The count
+> is then two, or zero for a closed ring of tagged faces.
+>
+> An edge at the vertex with three or more faces can leave one seam:
+>
+> - The tagged faces can end at a declined edge (§4.1), which is not a seam.
+> - An uncut edge with three tagged faces can join another tagged face to the
+>   fan. A closed ring of selected faces round the vertex has no seam there. Add
+>   one more selected face standing on a spoke, and its other edge at the vertex
+>   is the only seam.
 
 The number of seam edges may also be three or more — non-manifold corners
 where the region has three or more seams meeting at one vertex. The
@@ -437,19 +457,96 @@ rather than in absolute distance.
 
 ### 5.4 Vertex-glue (3+ fan-instances)
 
-After the per-fan offset is applied, a tidying step runs only when
-vertex-separate produced **three or more** fan-instances at one source
-vertex. Multi-fan separations happen at non-manifold pinch points. The
-algorithm walks the new fan-instances and, for each one that has *no
-incident tagged face*, marks it as a "glue candidate"; if two or more glue
-candidates result, they are spliced back together into a single vertex
-(vertex-splice, the inverse of vertex-separate).
+Vertex-separate gives every fan its own vertex, including fans that lie wholly
+outside the region. When it returns three or more fan-instances, the ones with no
+incident tagged face are spliced back into one vertex. With one or two there is
+never a second one to merge, so the check is skipped.
 
-This is a tidying step: the goal is that two unselected fans that happened
-to share a non-manifold pinch shouldn't end up as two separate vertices
-just because the inset machinery walked through. The displaced tagged-side
-fan-instances are never glued together — they correctly want their own
-identity.
+Three or more fans arise wherever the faces and wires outside the tagged fan are
+not themselves one fan:
+
+- two unselected faces on either side of a selected one, at a vertex on the mesh
+  boundary;
+- an unselected face that touches the region only at the vertex;
+- a corner between two promoted mesh-boundary edges. Each fabricated `e_old`
+  (§4.4) is a wire, and a wire is a fan by itself.
+
+**The test.** A fan-instance is a glue candidate if none of the faces around its
+vertex is tagged. Read the face tag itself. It was set from the input before phase
+one, inverted under `use_outset` (§9), and nothing has changed it: separating edges
+and vertices creates no face, and the walls come later (§6). A fan with no faces
+is a candidate.
+
+Two kinds of fan have a tagged face but no tagged-side seam edge, and neither is
+glued:
+
+- A selected face that meets the rest of the region only at this vertex and has no
+  seam edge here. With `use_boundary` off its edges at the vertex can be plain
+  mesh-boundary edges.
+- A mixed fan, where an edge with two tagged faces was declined (§4.1) and still
+  joins them to an untagged face. The only seam half in the fan can be an `e_old`.
+
+Gluing either would weld a region corner to the faces outside, and the depth pass
+(§8) would lift both.
+
+**The visiting order.** Go through the seams in `SplitEdge` order (§4.2), and for
+each take `e_new`'s first endpoint, then its second. Skip a vertex already handled
+and any copy a separation made. Separate, offset and glue one endpoint before
+separating the next. The glue frees a storage slot that the next separation can
+reuse, so separating every endpoint first would change the vertices' storage order.
+
+**The walk.** At one endpoint, take the fan-instances in the order vertex-separate
+returns them:
+the original vertex first, then the new vertices from the last one created to the
+first ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.7). For each,
+apply its offset and then test it.
+
+**The survivor.** The first candidate in that walk survives. Each later candidate
+is spliced into it as it is reached: its edges are appended to the survivor's disk
+in their own disk order, and its vertex is deleted. The original vertex therefore
+survives if its fan is a candidate, and otherwise the candidate created last does.
+The survivor keeps its own attributes, stored normal and flags. Every instance was
+copied from the same vertex and a candidate is never offset, so only three things
+depend on which one survives: the storage slot, the disk order and the selection
+flag. The separation here does not copy selection to the vertices it makes, so the
+glued vertex keeps the original's selection if the original survives and is
+unselected otherwise.
+
+```rust
+fn offset_and_glue_fans(
+    mesh: &mut Mesh,
+    seam_end: VertRef,
+    split_edges: &[SplitEdge],
+    original_coords: &HashMap<VertRef, Vec3>,
+    params: &InsetRegionParams,
+) {
+    let fans = vertex_separate(mesh, seam_end);
+    if fans.len() == 1 {
+        return; // one fan: no in-plane offset (§5)
+    }
+    let check_glue = fans.len() > 2;
+    let mut survivor: Option<VertRef> = None;
+    for fan in fans {
+        // §5.1 to §5.3, §5.5 and §5.6; nothing if no tagged-side seam edge.
+        offset_fan(mesh, fan, split_edges, original_coords, params);
+        if !check_glue || mesh.faces_of_vert(fan).any(|face| face.is_tagged()) {
+            continue;
+        }
+        match survivor {
+            None => survivor = Some(fan),
+            Some(kept) => vertex_splice(mesh, kept, fan),
+        }
+    }
+}
+```
+
+Example: `open_disk_fan(3)`, three triangles round hub 0 with rim verts 1 to 4, and
+the middle face `[0, 2, 3]` selected. Its two seam copies are last in the hub's
+disk, so vertex-separate peels face `[0, 1, 2]`, then face `[0, 3, 4]`, and leaves
+the selected face on the hub. The walk is hub, `[0, 3, 4]`, `[0, 1, 2]`. The vertex
+of `[0, 3, 4]` survives, and its disk holds that face's two edges and then the
+other's. The result has eight vertices, two of them at the hub's old position until
+the offset and depth move the region's.
 
 ### 5.5 `use_edge_rail`
 
@@ -577,7 +674,7 @@ They are, however, moved during the depth pass if `depth` is non-zero
 depth-pass time. It is important to be precise here, because the depth
 pass treats interior verts differently from boundary (seam-edge) verts:
 the pass recomputes a fresh per-vertex shell normal **only for the
-seam-edge endpoints** (§8 steps 1–3), summing the incident tagged seam
+endpoints of each `e_new`** (§8 steps 1–3), summing the incident tagged seam
 loops' face normals into each endpoint and normalising. An *interior*
 tagged vert has no incident seam edge, so it is never visited by that
 recompute — it is lifted along whatever `v.no` it carried into the depth
@@ -603,10 +700,8 @@ has the configuration:
                 v1_old ──── e_old ──── v2_old        (untagged side, original)
 ```
 
-with `v1_new == v1_old` and `v2_new == v2_old` if the vertex separations in
-phase three did not split that endpoint (which can happen if the endpoint
-only had one fan-instance), or with distinct verts on the two sides if they
-did. Phase five builds a face spanning this rectangle.
+At each end the new and old vertices are the same one when both halves of the
+seam end in the same fan (§5), and distinct otherwise. Phase five builds a face spanning this rectangle.
 
 ### 6.1 Vert ordering
 
@@ -618,9 +713,8 @@ only once; same for `v2`. The resulting face is therefore a *triangle* if exactl
 endpoint coincides, a *quad* if neither does, and *degenerate* (only two
 distinct verts) if both coincide — in which case the wall face cannot be
 built and that seam edge contributes no wall (this happens only in
-pathological setups where vertex-separate didn't split either endpoint
-because they had only one fan-instance each, which is hard to reach in
-practice).
+pathological setups where both halves end in the same fan at both endpoints,
+which is hard to reach in practice).
 
 The wall face is created **using the tagged inset face as its attribute
 template** — it inherits the inset face's customdata, material, and *face
@@ -707,7 +801,8 @@ around the inside of an L and on a fan.
 #### 6.2.2 A triangular wall
 
 This case is from reading the reference; no fixture has run it. It needs a seam
-edge with an end that does not split (§6.1). The wall then has three loops:
+edge with an end where both halves are in the same fan (§6.1). Below, that end is
+the one that did not split. The wall then has three loops:
 `near@Q`, `near@P` and one far loop, at the original copy of the end that split.
 The near loops are filled as above. Two more copies follow, both of pre-offset corners:
 
@@ -1882,10 +1977,10 @@ should expect:
 
 Run iff `depth != 0.0` after the in-plane offset has finished. The pass:
 
-1. Clears the normal on every endpoint of every seam edge.
+1. Clears the normal on both endpoints of every seam's `e_new`.
 2. Walks the seam edges again and accumulates each seam loop's face normal
-   into both endpoint normals (this is essentially a per-vertex *area-less*
-   normal averaging restricted to tagged faces).
+   into the normals of `e_new`'s two endpoints (this is essentially a per-vertex
+   *area-less* normal averaging restricted to tagged faces).
 3. Normalises each endpoint's normal in place.
 4. Clears the tag bit on every vertex of the mesh, then sets it on every
    vertex and every edge of every input face, boundary and interior alike.
@@ -1909,8 +2004,9 @@ Run iff `depth != 0.0` after the in-plane offset has finished. The pass:
    5 would feed back into later steps' angle measurements.
 
 > **Which `v.normal` step 5 reads — and the interior-vert subtlety.** Steps
-> 1–3 only touch the **seam-edge endpoints**: they are the only verts whose
-> normal is cleared and re-accumulated from the tagged seam loops. The tag
+> 1–3 only touch the **endpoints of each `e_new`**: they are the only verts whose
+> normal is cleared and re-accumulated from the tagged seam loops. A mixed fan
+> (§5.4) whose only seam edge is an `e_old` keeps its incoming normal. The tag
 > *set* in step 4, by contrast, covers boundary **and** interior verts, so
 > step 5 lifts both. But step 5 reads `v.normal` as it stands at depth-pass
 > time, and for an **interior tagged vert** (no seam edge) that normal was
@@ -1926,10 +2022,18 @@ Run iff `depth != 0.0` after the in-plane offset has finished. The pass:
 ### 8.1 Average seam length, with topological fallback
 
 `length_scale_at(v)` has two cases. For a vertex touched by at least one seam
-edge it is `avg_seam_edge_length_at(v)`, the mean of the pre-inset lengths
-(§4.2) of the seam edges around `v`, and nothing below changes it.
+edge it is `avg_seam_edge_length_at(v)`, and nothing below changes it. That is the
+mean pre-inset length (§4.2) over the edges in `v`'s disk that carry a seam index.
+Both halves of a mixed seam carry it and either one counts, whichever side of the
+seam it is on; a fabricated `e_old` carries none. A region vertex can be on an
+`e_old` without `use_outset` when its fan is a mixed one (§5.4). For example, a
+mixed fan on the `e_old` of a seam 3 long and the `e_new` of a seam 5 long has
+length scale 4.
 
-An interior tagged vert has no incident seam edge. Its length scale is
+Every other region vertex has no seam edge in its disk. Most are interior verts.
+The corner of a selected face that touches the region's other faces only at a
+split vertex is another: once separated, its own fan may have no seam edge. This
+section calls them all interior. The length scale of such a vertex is
 `relaxed_length(v)`, read from a relaxation over the whole tagged region that
 starts at the seam verts and spreads inward along region edges. The
 relaxation is built once, for the first interior vert that asks for it, and
@@ -1961,7 +2065,8 @@ pending or final. All start unseen.
 
    Which half seeds depends on the side of the seam the input faces are on.
    Without `use_outset` they are on the tagged side, so once the seam's vertices
-   are separated the `e_new` edges seed and an `e_old` has no end in the region.
+   are separated the `e_new` edges seed. An `e_old` has an end in the region only at
+   a mixed fan (§5.4), split off or not, and it seeds that end.
    Under `use_outset` they are on the untagged side (§9), so the `e_old` edges
    seed and the `e_new` edges do not.
 
@@ -1989,9 +2094,10 @@ pending or final. All start unseen.
 3. **Repeat** waves until the list is empty.
 4. **Read.** `relaxed_length(v)` is `v`'s final value. A region vertex the
    walk never reaches keeps `sum = 0` and reads `0`, so with
-   `use_relative_offset` on it does not move. That happens to a tagged
-   component with no seam edge, such as a closed shell whose faces are all in
-   the input.
+   `use_relative_offset` on it does not move in the depth pass. That happens to a
+   tagged component with no seam edge, such as a closed shell whose faces are all
+   in the input, or a selected face that touches the rest of the region only at a
+   vertex and has no seam of its own.
 
 The edge storage order matters through step 1. An `e_old` keeps the original
 edge's slot. A mixed seam's `e_new` is a new edge, so it takes a slot by the pool's allocation rule
@@ -2146,6 +2252,32 @@ four inset faces is `≈ 1.0094093`. Vertex 12 therefore moves by
 `0.25 × 2.6551845 × 1.0094093 ≈ 0.670042` along its normal, from
 `(3, 3, 1.68)` to `≈ (2.909344, 2.909344, 2.337662)`.
 
+### 8.1.3 Worked example — a corner cut off from its seam
+
+Fixture `quad_pinched_to_a_triangle_pair`: faces 0 `[0, 1, 2]` and 1 `[1, 0, 3]`
+share edge `{0, 1}`, 3 long, and face 2 `[0, 4, 5, 6]` touches them at vertex 0
+only. Faces 0 and 2 are the input, with `use_boundary` and `use_even_offset` off,
+`use_relative_offset` on and `depth = 0.5`. Vertex 0 parts into three fans, one per
+face. Only face 1's has no tagged face, so nothing is glued.
+
+As it stands, face 2 has no seam edge. The relaxation never reaches it, its length
+scale is `0`, and it stays in the plane while face 0 rises by `0.5 × 3 = 1.5`. With
+`use_relative_offset` off, face 2 rises by `0.5`.
+
+The fixture's second form puts unselected faces on `{4, 5}`, `a = √10` long, and
+`{5, 6}`, `b = √5` long. The seam averages are then `a` at vertex 4,
+`m = (a + b)/2` at 5 and `b` at 6. They are seeded in the order 4, 5, 6 and visited
+in reverse, where `vN` is the final value of vertex `N`:
+
+| Visit | Vertex | `sum / count` | Value | Adds into |
+|---|---|---|---|---|
+| 1 | 6 | `b / 1` | 2.236068 | 5, face 2's corner 0 (appended) |
+| 2 | 5 | `(m + v6) / 2` | 2.467620 | 4 |
+| 3 | 4 | `(a + v5) / 2` | 2.814949 | face 2's corner 0 |
+
+The second wave finalises face 2's corner at vertex 0 at
+`(v6 + v4) / 2 ≈ 2.525508`, and it rises by `1.262754`.
+
 ### 8.2 `shell_factor_at(v)` — the depth analogue of `use_even_offset`
 
 `shell_factor_at(v)` is, conceptually, the same `1/cos(half-angle)` scale
@@ -2171,11 +2303,11 @@ reconciles them into one scalar.
 The computation reads only quantities already established before step 5:
 
 - **`v.no`** — the unit vector the vertex will move along. For a
-  **seam-edge endpoint**, this is the per-vertex shell normal the depth
+  **endpoint of an `e_new`**, this is the per-vertex shell normal the depth
   pass built in §8 steps 1–3 by summing each incident tagged seam loop's
-  face normal into the endpoint and normalising. For an **interior tagged
-  vert** (no incident seam edge), the recompute of steps 1–3 never visits
-  it, so `v.no` is the **incoming, un-recomputed** vertex normal it carried
+  face normal into the endpoint and normalising. The recompute never visits
+  any other region vertex, whether an interior vert or a mixed fan (§5.4)
+  whose only seam edge is an `e_old`, so `v.no` is the **incoming, un-recomputed** vertex normal it carried
   into the depth pass — *not* a fresh average over its incident tagged
   faces (§5.7, and the step-5 note in §8). It is treated as a unit vector
   either way.
@@ -2189,10 +2321,11 @@ The computation reads only quantities already established before step 5:
   `v`'s position.
 
   The iteration is over **all** faces incident to `v`, not only the tagged
-  ones. In the inset depth pass the untagged surround is already detached
+  ones. At most seam corners the untagged surround is already detached
   from `v` after the seam separation of §4.4 and the vertex separations of
-  §5, so the faces that remain incident to a seam-corner `v` are the tagged
-  region faces **and the wall quads built in phase five** (§6). The depth
+  §5, so the faces that remain incident to `v` are the tagged region faces
+  **and the walls built in phase five** (§6). At a mixed fan (§5.4), split or
+  not (§5), untagged faces are still on `v` and count like the rest. The depth
   pass runs *after* the walls exist (§3), so the walls are part of `v`'s
   face set and are not special-cased out — but the normal each wall
   contributes is *not* the geometric wall-plane normal an implementer would
@@ -2748,8 +2881,8 @@ fn inset_region(mesh: &mut Mesh, params: InsetRegionParams) -> Vec<FaceRef> {
         for v in [s.e_new.v1, s.e_new.v2] {
             if vert_is_tagged(mesh, v) {
                 untag_vert(mesh, v);
-                let fans = bmesh_kernel_vert_separate(mesh, v);
-                offset_each_fan(mesh, fans, &split_edges, &original_coords, &params);
+                // Separate, offset each tagged fan, glue the untagged ones (§5.4).
+                offset_and_glue_fans(mesh, v, &split_edges, &original_coords, &params);
             }
         }
     }
@@ -2777,7 +2910,7 @@ fn inset_region(mesh: &mut Mesh, params: InsetRegionParams) -> Vec<FaceRef> {
 }
 ```
 
-`offset_each_fan` is the per-vertex solver from §5; `apply_depth` is the
+`offset_and_glue_fans` is the per-vertex solver from §5, laid out in §5.4; `apply_depth` is the
 two-pass depth solver from §8; `build_wall_face` is the four-vert
 construction from §6.
 
@@ -2806,10 +2939,7 @@ operator-parameter tuple and every input mesh, the post-inset meshes are
   solver uses different-but-equivalent arithmetic across implementations);
 - the *order* of newly-created wall faces in any output buffer (the wall
   construction iterates over the seam-edge array, whose order is the
-  edge-iteration order of phase one);
-- the choice of which fan-instance gets the "original" vertex identity
-  versus a new one after vertex-separate (vertex-separate's identity
-  contract per §8.7 of the radial-edge structure doc).
+  edge-iteration order of phase one).
 
 Strong A/B cases to cover:
 

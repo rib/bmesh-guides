@@ -222,7 +222,9 @@ cycle in §4.2; this is the conceptual version.
   edge is reached by walking forward from it. *Which* edge the anchor is is **not
   a free choice** — it is the first edge ever attached to this vertex's disk, and if
   that edge is removed the anchor re-seats **forward, onto its disk successor**
-  (§6.5), which keeps it on the earliest-attached *surviving* incident edge. An
+  (§6.5), which keeps it on the earliest-attached *surviving* incident edge,
+  unless an operation has set the anchor directly
+  ([`BMESH_API.md`](BMESH_API.md) §7). An
   isolated vertex (no edges) holds no such reference.
 - **Edge** — a connection between exactly two vertices.  An edge stores: its two
   endpoint vertices; *two* pairs of disk links (one pair per endpoint) and a
@@ -299,9 +301,9 @@ struct Vertex {
     position: Vec3,
     /// Entry point into the disk cycle: the *disk anchor* — the first edge ever
     /// attached to this vertex's disk; if that edge is removed, the anchor moves
-    /// forward onto its disk successor (§6.5), so it is always the
-    /// earliest-attached *surviving* incident edge. Not a free choice. None if
-    /// the vertex is isolated.
+    /// forward onto its disk successor (§6.5), so it is the earliest-attached
+    /// *surviving* incident edge, unless an operation has set the anchor directly
+    /// (BMESH_API.md §7). Not a free choice. None if the vertex is isolated.
     disk_start: Option<EdgeRef>,
 }
 ```
@@ -1607,13 +1609,14 @@ the prev-vs-next disambiguator: had the radial pick been seated on the
 the measured `104`. The measured `104` confirms the pick is the **entry** — which,
 on this pristine cycle, is the last-attached face.
 
-The one event that *changes* a fixed first loop after construction is removing an
+The usual event that *changes* a fixed first loop after construction is removing an
 entry element. Both cycles re-seat, and both re-seat **forward onto the
 successor**, per the two removal subsections above:
 
 - Removing `v.disk_start` re-seats `v`'s **disk anchor** onto that edge's disk
   successor at `v` ("Where the disk anchor goes when an edge is removed"). By the
-  disk invariant there, the anchor remains the *earliest-attached surviving* edge.
+  disk invariant there, the anchor remains the *earliest-attached surviving* edge,
+  unless an operation has set the anchor directly ([`BMESH_API.md`](BMESH_API.md) §7).
 - Removing an edge's entry loop re-seats that edge's **radial entry** onto the
   removed loop's radial successor ("Where the entry goes when a loop is removed").
   Here there is **no** surviving attachment-order phrasing: after any such removal
@@ -1693,8 +1696,9 @@ later mutation:
   when an edge *leaves* a disk, re-seat the anchor **forward** onto its successor —
   and only when the departing edge was the anchor ("Where the disk anchor goes when
   an edge is removed", above). Do that and "first-attached" upgrades from a
-  pristine-mesh reading into a **standing invariant**: the anchor is always the
-  earliest-attached surviving edge. Re-seat it backwards, or re-derive it lazily,
+  pristine-mesh reading into a **standing invariant**: the anchor is the
+  earliest-attached surviving edge, unless an operation has set the anchor directly
+  ([`BMESH_API.md`](BMESH_API.md) §7). Re-seat it backwards, or re-derive it lazily,
   and you diverge from degree 3 up.
 - **Radial pick = the entry, maintained by the append and removal rules.** The
   loop the procedure picks in step 3 is `e0`'s entry — appended-after-and-onto,
@@ -2676,7 +2680,7 @@ a pinch point where otherwise-disjoint surface pieces meet at a single vertex.
 
 ```rust
 /// Splits `v` into one vertex per connected face-fan in its disk. Returns the
-/// resulting vertices (the input vertex first, then one per extra fan).
+/// resulting vertices: the input vertex, then the new ones, last created first.
 fn vertex_separate(mesh: &mut Mesh, v: VertexRef) -> Vec<VertexRef>;
 ```
 
@@ -2685,8 +2689,9 @@ unchanged as a one-element list.
 
 **Postcondition / invariant.** `+k V`, where the disk holds `k + 1` fans. Each
 resulting vertex carries exactly one fan; the position and attributes of `v`
-are copied to every new vertex. So is `v`'s stored normal, as it stands: it is not
-recomputed for the fan the vertex keeps, and `v`'s own is not touched. A moved
+are copied to every new vertex. So are all its flags except selection, which is
+copied only if the caller asks for it. So is `v`'s stored normal, as it stands: it is
+not recomputed for the fan the vertex keeps, and `v`'s own is not touched. A moved
 edge keeps its endpoint order: the new vertex sits in the first or second slot exactly where `v` sat. **Which** fan is left on `v`, and where each
 resulting vertex's **disk anchor** ends up, are fixed by the surgery below — they
 are not free (§8's carve-out): a later fan read (§6.5) resolves differently for
@@ -2956,29 +2961,46 @@ the partner order fixed in step 1.
 
 #### Unglue region, make vert
 
-**Purpose.** Peel a single face corner away from the fan around its vertex onto
-its own new vertex. Composed from edge separate plus vertex separate.
+**Purpose.** Peel a single face corner away from its vertex onto its own new
+vertex.
 
 ```rust
 /// Peels the corner `l_sep` onto a new vertex; returns that vertex.
 fn unglue_region_make_vert(mesh: &mut Mesh, l_sep: LoopRef) -> VertexRef;
 ```
 
-**Preconditions.** `l_sep` is the corner (loop) to peel; it sits at
-`l_sep.vert`.
+**Preconditions.** `l_sep` is the corner (loop) to peel. Call the vertex it sits at
+`v`.
 
-**Postcondition / invariant.** The corner `l_sep` ends up on a fresh vertex,
-disconnected at that vertex from the rest of the original fan.
+**Postcondition / invariant.** `+1 V`, and `+1 E` for each of the corner's two edges
+that was shared. The corner `l_sep` and its two edges are on the new vertex, and everything else that was at `v` is still on `v`, however many
+fans that is. The result is always the new vertex, so afterwards
+`l_sep.vert` equals it. A corner that already had `v` to itself moves too, and
+leaves `v` with no edges.
 
 **Surgery.**
 
-1. For each of `l_sep`'s face's two edges at `l_sep.vert` (the loop's own edge
-   and the edge entering the corner) that is shared (radial ≥ 2), edge-separate
-   `l_sep`'s face's loop off it, so the corner is bounded by its own,
-   single-face, edges.
-2. Vertex-separate `l_sep.vert`. The corner is now a standalone one-face fan, so
-   it lands on a new vertex.
-3. Return that new vertex.
+1. If `l_sep`'s own edge is shared (radial ≥ 2), edge-separate `l_sep` off it. Then
+   do the same for the edge entering the corner and the loop before `l_sep`. The
+   corner's two edges now carry only its face.
+2. Create the new vertex with `v`'s position, attributes, stored normal and flags
+   except selection.
+3. Set `v`'s disk anchor to `l_sep`'s edge. Move `l_sep`'s edge to the new vertex,
+   then the edge entering the corner, each by the disk rules of §6.5, and set
+   `l_sep.vert` to the new vertex.
+4. Return the new vertex.
+
+The new vertex is anchored on `l_sep`'s edge, with the entering edge after it. `v`
+is anchored on the first edge after `l_sep`'s edge, in the disk step 1 left, that is
+not the corner's other edge. For example, take a hub whose disk reads `{0,2} {0,1} {0,3}
+{0,4}` and unglue the corner of `[0,1,2]`. Edge `{0,1}` is not shared, and the copy
+of `{0,2}` joins the end of the disk. The new vertex has `{0,1}` and the copy, and
+the hub reads `{0,3} {0,4} {0,2}`. Step 3 set the anchor directly, so this hub is an
+exception to §6.5's disk invariant: `{0,2}` is its earliest-attached edge, and the
+anchor is `{0,3}`.
+
+Vertex separate is not a substitute. It splits every fan at `v`, and it leaves the
+last one it finds on `v`, which can be the corner's.
 
 **Inverse.** Re-splice the duplicated edges and merge the vertices.
 
