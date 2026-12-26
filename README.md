@@ -1283,9 +1283,9 @@ its Euler-operator core:
     **transverse** edges that cross the selection — each split drops a new vert
     *coincident* with its junction vert at `t = 1.0`, so the rail is laid on top
     of the selection and only slid apart by a separate follow-up pass (§1 / §3.3)
-    — then re-splits the touched non-triangle faces between their two new
-    flanking verts so each rail becomes a real edge loop (§3.4 Case A, with a
-    backward-walk Case B for n-gons crossed by several splits). Works on the
+    — then splits the faces on those edges so each rail becomes a real edge loop
+    (§3.4). Case A cuts off a corner that meets the selection at one vert. Case B
+    lays a rail along a side that lies on the selection. Works on the
     **mixed** junction verts only — those touching both a selected and an
     unselected edge (§3.2). Open ends of the selection are either **capped** or
     left **open** with the cap vert dissolved, per `use_cap_endpoint` (§5). The

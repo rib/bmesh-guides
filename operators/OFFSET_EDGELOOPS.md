@@ -6,19 +6,20 @@ only topology*" tool. It is the topology kernel under the editor's "Offset Edge
 Loops" / "Offset Edge Slide" command. Hand it a connected run of edges (an edge
 loop, or any edge selection), and it inserts the new wireframe that *would*
 flank that selection — one parallel rail on each side — without moving anything:
-the new verts land on existing edges and the new loops sit coincident
-with the input until a follow-up edge-slide pushes them apart.
+the new verts and the new loops lie on the selection until a follow-up edge-slide
+pushes them apart.
 
-That last point is the operator's defining restriction and the source of most of
-its subtlety. **Offset-edge-loops never displaces a vertex.** Every vert it
-creates is dropped onto an existing edge at its selection end (parameter
-`t = 1.0` measured from the far endpoint, see §3.3), so geometrically the
-new loop is *coincident* with the
-selection it flanks. The operator's entire job is to install the **connectivity**
-of the offset rails; positioning them is left to a separate edge-slide pass that
-the caller runs afterwards. An A/B comparison therefore pins **topology and
-incidence**, not vertex displacement — the new verts sit on top of old ones until
-slid (see §8).
+That last point is the operator's defining restriction and the source of most of its
+subtlety. **Offset-edge-loops never displaces a vertex.** It creates two kinds of
+vert, and both lie on a vert of the selection. A cut vert is dropped onto an
+existing edge at its selection end (parameter `t = 1.0` measured from the far
+endpoint, §3.3). An inserted rail vert comes from a face split and takes the
+position of the selection vert it stands for (§3.4, Case B). The new loop is
+therefore *coincident* with the selection it flanks. The operator's entire job is to
+install the **connectivity** of the offset rails; positioning them is left to a
+separate edge-slide pass that the caller runs afterwards. An A/B comparison
+therefore pins **topology and incidence**, not vertex displacement — the new verts
+sit on top of old ones until slid (see §8).
 
 Unlike a true loop-cut ([`SUBDIVIDE_EDGERING.md`](SUBDIVIDE_EDGERING.md), which
 cuts *across* a ring of quads and slides the cut to a parameter), offset-edge-loops
@@ -87,14 +88,14 @@ sitting on the `o` it is drawn next to.
 text lines, but all three lie in the same place, to within the rounding of §3.3:
 each `·` lands on the `o` it flanks. The split is topology-only, no displacement.)
 
-Each **transverse** edge — a `|`/`‖` edge that *crosses* the selected run, i.e.
-an untagged edge incident to a vert that the selection also touches — is split
-once, dropping a new vert (`·`) onto it. The faces those transverse edges border
-are then re-split so the new verts are joined into a continuous rail running
-parallel to the selection. The selected edges themselves keep their identity and
-position; the rails are laid **coincident** with the selection — one new rail
-vert on top of each selection vert — and are separated from it only by the
-follow-up edge-slide.
+Each **transverse** edge — a `|`/`‖` edge that *crosses* the selected run, i.e. an
+untagged edge incident to a vert that the selection also touches — is split at each
+end that lies on the selection, dropping a new vert (`·`) onto it there. The faces
+those transverse edges border are then re-split so the new verts are joined into a
+continuous rail running parallel to the selection. The selected edges themselves
+keep their identity and position; the rails are laid **coincident** with the
+selection — one new rail vert on top of each selection vert — and are separated from
+it only by the follow-up edge-slide.
 
 The reason the operator only cares about a special subset of verts is junction
 geometry. Consider one selected vert and the edges around it:
@@ -121,7 +122,8 @@ selection. These mixed verts are the operator's working set (§3.1).
 
 The operator runs in four phases over the selection: tag and collect, filter to
 mixed verts, split the transverse edges, then re-split the touched faces into
-rails. A fifth optional phase trims the endpoint caps.
+rails. When `use_cap_endpoint` is false, a fifth phase dissolves the cut verts that
+got no rail (§5).
 
 A single bit of bookkeeping threads through all phases: **new verts are
 detected by index.** Before any surgery the operator refreshes every existing
@@ -133,20 +135,34 @@ equivalent "newly created this call" marker on verts.
 ### 3.1 Phase 1 — tag the selection, collect candidate verts
 
 Clear the working tag on all verts, edges, and faces. Walk the `edges` input;
-for each selected edge, set its tag and push both its endpoints onto a candidate
-list (de-duplicating: a vert already tagged is not pushed twice). After this
-pass the candidate list is every vert touched by the selection, and every
-selected edge carries the tag.
+for each selected edge, set its tag and push its endpoints onto a candidate
+list, the first stored end before the second. A vert already on the list is not
+pushed again. After this pass the candidate list is every vert touched by the
+selection, and every selected edge carries the tag. The order of the list matters
+later (§3.2), so keep it.
 
 ### 3.2 Phase 2 — filter to mixed (junction) verts
 
-Walk the candidate list. For each candidate vert, scan its incident edges and
-note whether it sees any *tagged* edge and any *untagged* edge. Keep the vert
-only if it sees **both**; drop it otherwise. (A vert seeing only tagged edges is
-interior to the selection; one seeing only untagged edges cannot occur here
-because every candidate came from a tagged edge, but the both-required test
-states the intent.) The survivors are the **mixed verts** of §2 — the junctions
-where a rail turns off the selection.
+Walk the candidate list from the front. Keep a vert if it has both a tagged and an
+untagged edge, and drop it otherwise. A vert with only tagged edges is interior to
+the selection. The verts kept are the **mixed verts** of §2, the junctions where a
+rail turns off the selection.
+
+**Order.** Dropping a vert moves the last vert of the list into its place. Every
+other vert keeps its position, and the walk goes on to the next position. It does
+not test the vert that was just moved in, so a vert with only tagged edges can stay
+on the list. That vert is harmless: it has no edge to cut, and no corner at it
+matches a case of §3.4.
+
+The list in its final order is the order in which verts are visited in §3.3, §3.4
+and §5. Two results depend on it: which of two rows cuts an edge between them first
+(§3.3), and which part of a face between two rows keeps the input face (§3.4).
+
+For example, take a 3 × 3 grid with verts numbered along each row from 0. Select
+0–1, then 0–4, then the rows 4–7 and 8–11. Vert 0 has two edges, both selected, so
+it is dropped, and the last vert on the list, 11, takes the first position. Edge
+7–11 is then cut at 11 before it is cut at 7. Edges 4–8, 5–9 and 6–10 are cut at the
+first row before the second.
 
 If, after filtering, no mixed vert remains (the selection had no transverse
 edges at all — e.g. it was a closed loop bounding nothing, or an isolated wire
@@ -176,6 +192,9 @@ For each mixed vert `v`, walk its incident edges again:
   The new vert takes its stored normal and its flags, except selection, from the
   far endpoint, because the cut is measured from there. Its layers come from `v`
   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10, §10.1).
+  The copied normal does not reach the caller: the operator carries the
+  normals-refresh flag, so every vert's normal is recomputed when it returns
+  ([`../BMESH.md`](../BMESH.md) §11.3).
 - For each **tagged** edge at `v`: leave it alone, but count it.
 
 The tagged-edge count per mixed vert distinguishes a **through junction** (two or
@@ -183,133 +202,182 @@ more tagged edges — the selection passes straight through `v`) from an
 **endpoint junction** (exactly one tagged edge — the selection *ends* at `v`).
 Mark endpoint junctions; they drive the cap logic in §5.
 
-After this phase every transverse edge incident to a mixed vert carries a new
-coincident vert, and every face a rail will cross is tagged.
+**An edge between two selected rows is cut twice**, once from each end. All the
+edges at one mixed vert are cut before the next vert on the list is visited. Let `a`
+be the end visited first and `b` the other:
+
+1. At `a`, the far endpoint is `b`. The new vert `a'` lies at `b + (a - b)` and
+   copies `b`'s stored normal and its flags except selection.
+2. At `b`, the edge that reaches `b` now runs to `a'`, so `a'` is the far endpoint.
+   The new vert `b'` lies at `a' + (b - a')` and copies the stored normal and flags
+   of `a'`, which are `b`'s.
+
+The edge becomes `a – a' – b' – b`. Both new verts are hidden if `b`, the end
+visited second, is hidden, and `a`'s flags and normal reach neither. The order also
+shows in the positions where the cuts round. With the ends at 1000.1 and -1000.7,
+visiting 1000.1 first leaves the new verts at 1000.10004 and -1000.7. Visiting
+-1000.7 first leaves them at 1000.1 and -1000.7001.
+
+After this phase every transverse edge incident to a mixed vert has a new vert
+beside that mixed vert, and every face on such an edge is tagged.
 
 ### 3.4 Phase 4 — re-split the touched faces into rails
 
-Now walk the loops of every mixed vert and, for each loop whose face is tagged
-and is *not* already a triangle, split that face so the new transverse verts are
-joined by a real edge — the rail segment. The split chosen depends on the face's
-shape and on how many of its corners are new verts. Let `l` be the loop at the
-mixed vert inside a tagged face `f`:
+Visit the mixed verts in the order of §3.2. At each one, visit its corners. Let `l`
+be the corner's loop and `f` its face. If `f` is tagged and does not have exactly
+three corners, the corners beside `l` decide what happens:
 
-**Case A — both flanking corners are new (a quad after two transverse splits).**
-If `l.next.v` and `l.prev.v` are *both* new verts (index `-1`), the rail passes
-straight across `f` between them. Split `f` from `l.prev` to `l.next`
-(split-face-make-edge, §8 of the structure guide); the new edge is the rail
-segment. Tag the new edge for the output buffer. This is the bread-and-butter
-case — every quad the selection's interior row crosses splits this way, yielding
-the `o-·-o` rail rungs of §2.
-
-```
-   tagged face f (was a quad):           split l.prev -> l.next, cutting off l.v:
-
-   l.v(o) ------- l.next(·new)        l.v(o) ------- l.next(·new)
-     |                 |                 |             /  |
-     |        f        |       split     |         /      |    new edge = rail segment
-     |                 |       ---->     |     / rail     |    (the l.prev -> l.next diagonal)
-   l.prev(·new) ------ o               l.prev(·new) ----- o
-```
-
-`l.v` (top-left) is the **mixed vert itself** — an *existing* vert, not new.
-Only the two flanking corners `l.next.v` and `l.prev.v` are new (the `·new`
-verts dropped by the two transverse splits at this quad). The split edge runs
-`l.prev` → `l.next` as a diagonal, slicing the `l.v` corner off into its own
-triangle; that diagonal *is* the rail segment. (The fourth corner, opposite
-`l.v`, is whatever existing vert the quad already had.)
-
-**Case B — a longer face, the selection runs along one of its sides (an n-gon,
-`n > 4`).** When the face is bigger than a quad and exactly one of `l`'s flanking
-edges is tagged (`l.e` tagged XOR `l.prev.e` tagged — i.e. the rail enters `f` on
-a transverse edge while the selection runs *along* one of `f`'s sides rather than
-straight across a single quad), the rail has to be threaded along that whole
-side. This is the case where the chord misreading bites, so state the postcondition
-first and the mechanism second.
-
-**Postcondition (the invariant to match).** The rail laid across `f` is a
-**multi-segment chain**, with **one rail vert dropped coincident with every run
-vert along the side the selection occupies** — interior through-junctions
-included, *not* stepped over. If the selection runs along a side touching run
-verts `r0, r1, …, rk` (in order along the rim), the rail is the chain
-
-```
-   near-r0 → on-r1 → on-r2 → … → on-r(k-1) → near-rk
+```rust
+for vert in mixed_verts {
+    for l in corners_at(vert) {
+        let f = l.face;
+        if !f.tagged || f.len == 3 {
+            continue;
+        }
+        if l.next.vert.is_new && l.prev.vert.is_new {
+            // Case A. `f` keeps the triangle at `vert`. No tag changes.
+            if use_cap_endpoint || !vert.is_endpoint {
+                output.insert(split_face(f, from: l.prev, to: l.next, reuse_existing_edge: true));
+            }
+        } else if f.len > 4 && l.next.vert.is_new && l.prev.edge.selected {
+            // Case B. `f` keeps the part along the row.
+            let mut row = l.prev;
+            let mut inner = vec![];
+            while !row.prev.vert.is_new {
+                inner.push(row.vert.position);
+                row = row.prev;
+            }
+            if inner.is_empty() {
+                let rail = split_face(f, from: row.prev, to: l.next, reuse_existing_edge: true);
+                output.insert(rail);
+            } else {
+                inner.reverse();
+                output.extend(split_face_n(f, from: row.prev, to: l.next, via: inner));
+            }
+            f.tagged = false;
+        }
+        // Any other corner: no split, and `f` stays tagged.
+    }
+}
 ```
 
-with a coincident rail vert at *each* interior run vert `r1 … r(k-1)` and an
-end rail vert dropped coincident with each end run vert `r0` and `rk` (also at
-`t = 1.0`, per §3.3). The `near-` label on the two end verts marks their *role*
-— a chain endpoint, where the selection terminates the rail — not a non-coincident
-inset position. An interior rail vert is given its run vert's position
-unchanged, and an end rail vert lies on its run vert to within the rounding of
-§3.3. It is emphatically **not** a single
-`near-r0 → near-rk` chord that skips the interior run verts — that under-produces
-by exactly one rail vert and one rail segment per interior junction.
+A corner's `edge` runs from it to the next corner of the face. `output` is a set.
 
-**Mechanism (why the interior rail verts appear).** Only `l.next.v` need be new
-to enter the branch (the transverse split at `l`'s mixed vert dropped it). The
-operator then looks two corners back:
+**Which edge a split uses.** `split_face` is the mid-level face split, and it returns
+the splitting edge. It is called with the reuse flag set, so an edge that already
+joins the two ends becomes the splitting edge
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3.1). It goes into
+`output` like a new one. `split_face_n` is the n-point split, which has no such flag. It
+always makes its own edges and returns every segment.
 
-  - If `l.prev.prev.v` is also new, the side spans just one interior corner, so a
-    single split from `l.prev.prev` to `l.next` lays the whole rail. Untag `f`.
-  - Otherwise the side runs further along the rim, so the operator **walks
-    backwards** along `f`'s loop cycle from `l.prev`, collecting the position of
-    every consecutive new vert until it reaches a non-new vert. It then performs a
-    **multi-vertex face split** (the `BM_face_split_n` conceptual anchor,
-    [`../BMESH_API.md`](../BMESH_API.md)): it first cuts
-    a single new edge from the back-stop corner to `l.next`, then **subdivides
-    that new edge once per collected position**, dropping a fresh coincident vert
-    at each. Those subdivision verts are the interior rail verts — one per
-    through-junction the side crosses. Tag every segment of the resulting chain
-    for the output, and untag `f`.
+Reuse happens when two faces need a rail between the same two verts. Take two quads
+back to back on the same four edges, with one edge selected. Each quad is Case B with
+`k = 1`. The first split makes the rail and the second uses it, so the result has 6
+verts, 7 edges and 4 faces, and the rail has four loops. With two adjacent edges
+selected, `k = 2` and each quad gets a rail of its own through its own inserted vert: 8
+verts, 10 edges and 4 faces.
 
-The subtlety the chord reading missed: the interior rail verts are **not** the
-transverse-split verts collected by the walk (those came from edges crossing the
-*selection*, which on an n-gon side may all live on the opposite, quad-flanked
-rail). The interior rail verts are created *by the face split itself* — the
-split-edge-make-vert sub-steps that subdivide the rail edge place a coincident
-vert at every run vert the side passes through, so the rail threads run vert `r1`,
-`r2`, … on the way across rather than chording over them. The count the walk
-collects is exactly the number of intermediate coincident verts to insert; a chord
-inserts zero and is wrong whenever the side is longer than two run verts.
+**The input face and its tag.** A split from `l_a` to `l_b` leaves the input face
+with the boundary that runs from `l_a` forward to `l_b`, and the new face with the
+rest ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3). Both cases
+split from the earlier corner to the later one around `l`, so the input face always
+keeps the part that holds `l`: the triangle in Case A, and the part along the row in
+Case B. Three results follow.
 
-The note worth carrying: because a through junction is always reached from *both*
-sides as the loops are walked, the backward walk in one direction suffices — the
-operator never needs a symmetric forward walk, since the opposite mixed vert's
-pass covers the other direction.
+- **Tags.** The new face copies the input face's tag, so it is tagged. Only Case B
+  clears a tag, and only on the input face, after the split. The new face stays
+  tagged, so a later mixed vert on it can split it again. The triangle that Case A
+  leaves stays tagged too. It is the only face the three-corner test skips: a tagged
+  face has a cut edge, so it has at least four corners when this phase starts.
+- **Selection.** The new face is never selected. If the face was selected before the
+  operator ran, the part that holds `l` stays selected and the rest does not.
+- **Iteration.** The corner at `vert` stays in the input face, so a split neither adds
+  a corner at `vert` nor removes one.
+
+A corner that causes no split must not clear the tag either. Three kinds do not: a
+corner in the middle of the row, with an old vert on both sides; the corner where the
+row starts, with a new vert before it and an old one after; and a Case A corner at an
+open end (§5). Another corner of the same face may still have a split to make.
+
+**Case A: the face touches the row only at `vert`.** Both edges of `f` at `vert` leave
+the selection, so both were cut and both neighbours of `l` are new. The split runs from
+`l.prev` to `l.next` and cuts the corner off. This happens on the outer side of a turn
+in the row and round the end of a row.
 
 ```
-   tagged n-gon f, selection runs along its TOP side r0–r1–r2–r3
-   (·new = coincident rail vert; the rail must thread on-r1 and on-r2):
+   before:                          after:
 
-   r0 === r1 === r2 === r3        <- selected run along f's top side
-    \                     /          (each rk also flanked by the rail)
-     a ----------------- b        <- f's far rim (existing verts)
-
-   AFTER the Case-B split — lower rail is a 3-SEGMENT chain, NOT a chord:
-
-   r0 === r1 === r2 === r3
-   ·near ·on   ·on   ·near        <- rail verts: near-r0, on-r1, on-r2, near-r3
-    \  \   |     |    /  /            (each · coincident with the rk above it)
-     \  ·near—·on—·on—·near /         rail chain: near-r0 → on-r1 → on-r2 → near-r3
-      a ------------------- b         (three segments, one rail vert per junction)
-
-   WRONG (the chord misreading — steps over r1, r2):
-
-   r0 === r1 === r2 === r3
-   ·near               ·near        <- only the two end rail verts; r1, r2 skipped
-    \  \              /  /
-     \  ·near————————·near /         rail chain: near-r0 → near-r3  (ONE segment)
-      a ------------------- b         — under-produces 2 verts + 2 edges here
+   vert ------- l.next (new)        vert ------- l.next
+     |             |                  | input  /   |
+     |      f      |                  |     /      |
+     |             |       --->       |  /   new   |
+   l.prev -------- o                l.prev ------- o
+   (new)
 ```
 
-**Triangles are skipped here.** A tagged face that is already a triangle is not
-re-split in this phase (the `l.f.len != 3` guard) — a transverse split that
-turned a quad into a triangle-plus-quad already placed the rail edge; there is no
-further interior edge to add. This is also why the §3.3 split is `t = 1.0`
-(coincident) rather than a midpoint: it keeps the touched faces' shapes
-predictable for this dispatch.
+**Case B: the row runs along a side of the face.** Name the side's verts `r0, r1, …,
+rk` in the direction of `f`'s loop cycle. The edges of `f` that leave the row at `r0`
+and `rk` were both cut, so the cycle reads
+
+```
+   … → r0' → r0 → r1 → … → rk → rk' → …          (' marks a new vert)
+```
+
+The split is made at `rk`, the only one of these verts with a new vert after it and a
+selected edge before it. The walk starts at the corner before `rk` and goes backwards.
+It collects the positions of old verts and stops at the vert whose previous corner is
+new, which is `r0`. That vert's position is not collected. The walk therefore collects
+`r(k-1), …, r1`, and the split runs from `r0'` to `rk'` through those points in the
+order `r1, …, r(k-1)`. When `k = 1` it collects nothing, and the split is the plain one
+with the reuse flag.
+
+The rail is the chain `r0' → r1' → … → r(k-1)' → rk'`. It has `k` segments. The new
+verts `r1' … r(k-1)'` come from the face split and have exactly the positions of `r1 …
+r(k-1)`. The two ends come from §3.3 and lie on `r0` and `rk` to within its rounding.
+A rail of one edge from `r0'` to `rk'` would have `k - 1` verts and `k - 1` edges too
+few.
+
+```
+   f before the split, k = 3:            after:
+
+   r0 === r1 === r2 === r3               r0 === r1 === r2 === r3
+   |                     |               |     input face      |
+   r0'                   r3'    ---->    r0' -- r1' -- r2' -- r3'
+   |                     |               |      new face       |
+   a ------------------- b               a ------------------- b
+```
+
+A quad along a straight row is Case B: its two edges off the row are cut, so it has
+six corners, and `k = 1`. So is a triangle along the row, with five corners. The split
+leaves the triangle a quad at the row and a smaller triangle at its third vert.
+
+**A face between two rows** is split once for each row. A quad with one edge on row
+`a0–a1` and the opposite edge on row `b0–b1` has eight corners after §3.3. Suppose the
+split for row `a` comes first:
+
+```
+   a0 === a1          a0 === a1          a0 === a1
+   |       |          |  f*   |          |  f*   |
+   a0'     a1'        a0' - a1'          a0' - a1'
+   |   f   |    -->   |       |    -->   |  h    |        * keeps the input face
+   b0'     b1'        b0'  g  b1'        b0' - b1'
+   |       |          |       |          |  g    |
+   b0 === b1          b0 === b1          b0 === b1
+```
+
+The first split leaves the input face `f` at row `a`, without its tag, and makes the
+tagged face `g` with six corners. The split at row `b` acts on `g` and leaves it at row
+`b`, without its tag. The new face `h` between the two rails is still tagged, but no
+mixed vert is on it. If `f` was selected, only the part at row `a` stays selected. Which
+row comes first depends on the order of §3.2: it is the row whose `rk` in this face is
+visited first.
+
+The same rule covers a face with more than one Case A corner, or with both cases. Each
+corner is cut off the face that holds it at that point.
+
+**No walk in the other direction.** A corner with a new vert before it and the row after
+it is `r0` of its side. It is skipped, because `rk` of the same side is also a mixed vert
+and makes the split.
 
 ### 3.5 Output
 
@@ -322,38 +390,30 @@ new verts are reachable from the new edges.
 
 ## 4. Element deltas
 
-For one transverse edge crossed by the selection, the operator adds:
+Count the cuts of §3.3 and the face splits of §3.4:
 
-- **+1 vert** — the coincident new vert dropped on the transverse edge (§3.3).
-- **+1 edge** for the transverse split (the far half), **+1 edge** for the rail
-  segment that joins it across the face (§3.4).
-- **+1 face** per face that a rail fully crosses (each Case-A / Case-B split
-  raises the face count by one).
+| Step | Verts | Edges | Faces |
+|---|---|---|---|
+| Each cut | +1 | +1 | — |
+| Case A split, or Case B with `k = 1` | — | +1 | +1 |
+| Case B split, `k > 1` selected edges on the side | +(`k` - 1) | +`k` | +1 |
+| A split that uses an existing edge (§3.4) | — | — | +1 |
+| Each cut vert the cleanup dissolves (§5) | -1 | -1 | — |
 
-**A Case-B n-gon side adds one extra vert and one extra rail segment per interior
-through-junction.** A quad in Case A contributes one rail vert and one rail
-segment, because the rail crosses it between exactly two new flanking verts. A
-single n-gon whose side carries the selection across `k` run edges (so `k+1` run
-verts on that side, of which `k-1` are interior through-junctions) is split
-**once** — it gains one face — but its rail is the §3.4 multi-segment chain: it
-drops a coincident rail vert at *every* run vert on that side, so it adds **`k+1`
-rail verts and `k` rail segments** along that one face, not the two-of-each a quad
-would. Reading the n-gon rail as a single chord (one segment, two end verts) is
-the parity bug §3.4 Case B guards against: it under-produces by exactly `k-1`
-verts and `k-1` edges — one of each per interior through-junction stepped over.
+An edge between two rows has two cuts. A face is split once for each row along one of
+its sides and once for each corner cut off it. A rail along a side of `k` edges has
+`k + 1` verts, of which two are cut verts, shared with the faces across the cut edges.
 
-For the straight-run picture of §2 (a selection of `k` collinear interior edges
-crossing `k+1` transverse edges per side, flanked on both sides by quads), the
-rails add roughly `2(k+1)` verts and a comparable number of edges and faces — the
-exact count depends on how many faces each rail crosses and on the cap setting.
+For example, a 3 × 3 grid has 16 verts, 24 edges and 9 faces. With its two inner rows
+selected there are 16 cuts, 4 at each of 4 row sides, and 12 splits with `k = 1`: one in
+each of the 6 outer quads and two in each of the 3 between the rows. The result has 32
+verts, 24 + 16 + 12 = 52 edges and 21 faces.
+
 When one flanking side is a single n-gon instead of a band of quads, that side
-still contributes its full `k+1` coincident rail verts and `k` rail segments (per
-the previous paragraph) even though it is only **one** face split. The
-load-bearing invariant for parity is therefore not a single closed-form count but
-the **incidence structure**: each rail is a connected edge run parallel to the
-selection threading a coincident vert at *every* run vert it flanks (interior
-through-junctions included), and the touched faces are split exactly once per rail
-crossing (§8).
+still has `k+1` rail verts and `k` rail segments, although only one face is split.
+Compare the **incidence structure** rather than a count: each rail is a connected
+run of edges parallel to the selection, with a new vert on every vert of the row it
+follows, and each face is split once per rail through it (§8).
 
 A through junction crossed on both sides contributes its splits on both sides; an
 endpoint junction contributes a cap or an open end per §5.
@@ -392,9 +452,9 @@ dangle. An **endpoint junction** (a mixed vert with exactly one tagged edge,
 - **`use_cap_endpoint = false` — open the loop (default).** The cap is removed.
   The face split at the endpoint is **suppressed** (the §3.4 Case-A split is
   guarded by "cap requested *or* this is not an endpoint"), so no cap edge is
-  created there. Then, in a cleanup pass, any new (index `-1`) vert that ended up
-  as a **2-valence edge-pair vert** dangling off the endpoint is dissolved by the
-  join-edge-kill-vert Euler operator
+  created there. Then a cleanup pass visits every mixed vert, through junctions
+  included, and looks at the new (index `-1`) verts beside it. One that has exactly
+  two edges got no rail. It is dissolved by the join-edge-kill-vert Euler operator
   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8) — merging its
   two collinear edge halves back into one and removing the stray cap vert. The
   rails stop cleanly at the junction instead of wrapping around it:
@@ -414,11 +474,11 @@ dangle. An **endpoint junction** (a mixed vert with exactly one tagged edge,
         vert has been dissolved away (its two collinear halves merged back)
 ```
 
-The only visible difference from the TRUE picture is the **left side**: TRUE
-keeps the vertical `·----·` cap edge (and its two cap verts) joining the rails;
-FALSE removes both, so the upper and lower rails simply end as open stubs. The
-`o===o` selection edge and everything to its right are identical under both
-settings.
+The only visible difference from the TRUE picture is the **left side**: TRUE keeps
+the vertical `·----·` cap edge (and its two cap verts) joining the rails; FALSE
+removes both, so the upper and lower rails simply end as open stubs. The suppressed
+split leaves the face tagged (§3.4). The `o===o` selection edge and everything to
+its right are identical under both settings.
 
 This cleanup is deferred and batched: while scanning a mixed vert's incident
 edges the operator collects the qualifying cap verts (2-valence, new, on the far
@@ -426,11 +486,23 @@ end of an incident edge) and dissolves them *after* the scan, so the dissolve
 never mutates the edge fan it is still iterating. An implementor should likewise
 gather-then-kill rather than killing mid-iteration.
 
-`use_cap_endpoint` only ever affects the **endpoint** junctions; interior /
-through junctions are split identically under both settings. A fixture whose
-selection has no open end (a closed selected loop) is therefore *insensitive* to
-`use_cap_endpoint` — both values produce the same mesh, which makes such a
-fixture useless as the parameter's contrast (§8).
+**Duplicate faces.** After each dissolve, the cleanup tests every face that was on the
+removed edge. It deletes the face if another face has the same edges in the same cyclic
+order, in either direction. The faces are tested one at a time, in the reverse of their
+order in the removed edge's radial cycle from its radial entry, so one of a set of
+duplicates always stays. The edges of a deleted face stay too.
+
+This can delete faces that the input had. Take two quads back to back on the same four
+edges, and a selected wire edge that ends at one of their corners. Both edges of the
+quads at that corner are cut, and with an open end neither quad is split. Once the first
+cut is healed, the two quads have the same five edges, and one is deleted. The result
+has 5 verts, 5 edges and 1 face, and the quad built first is the one left.
+
+The Case A split depends on `use_cap_endpoint` only at an **endpoint** junction.
+The cleanup also reaches a through junction, but there it finds a vert to dissolve
+only on a transverse edge that has no faces. A selection with no open end and no such
+edge, for example a closed loop on a grid, gives the same mesh under both values and
+cannot serve as the parameter's contrast (§8).
 
 ---
 
@@ -451,12 +523,11 @@ fixture useless as the parameter's contrast (§8).
   transverse edges yields the split verts but no rails — and under
   `use_cap_endpoint = false` those split verts are dissolved straight back, so a
   wire-only selection is effectively a no-op.
-- **Triangle in the touched-face set.** Skipped by §3.4's `len != 3` guard — a
-  triangle already carries its rail edge after the transverse split, so it gets
-  no further interior split.
-- **Large face / fan crossed by several transverse splits.** Handled by the
-  Case-B backward walk of §3.4: all the new verts on that face's rim are threaded
-  by one multi-vertex face split into a single rail chain.
+- **Triangle along the selection.** Its two edges off the row are cut, so it has five
+  corners and takes Case B (§3.4). A triangle that touches the row at one vert has four
+  or more corners after the cuts and takes Case A there.
+- **Long side.** A face with several selected edges in a row along one side gets one
+  n-point split, with one inserted vert per interior vert of the side (§3.4, Case B).
 - **Non-manifold transverse edge** (a transverse edge with three or more
   incident faces). The split-edge-make-vert step is radial-cycle-preserving and
   splits it like any other (§3.3); each radial face is then a candidate for the
@@ -481,11 +552,10 @@ degenerate edge of the §7-style two-source blend used throughout
 [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §7.2. Loops gaining the new vert as a
 corner take per-loop customdata interpolated along their edge at `t = 1.0`,
 landing on the corresponding selection-vert loop's values. The rail-segment edges
-created by the §3.4 face splits take their per-edge customdata from the face
-split's standard rule (the new edge interpolates from the loops it is threaded
-between). Because the operator is topology-only and places verts coincident, the
-attribute result is the natural "duplicate the selection vert's attributes onto
-its rail vert" — there is no displacement-driven re-interpolation.
+made by the §3.4 face splits copy from no edge: the split is given no example, so they
+get the layer defaults
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3). An existing edge
+that a split uses keeps its own layers and flags.
 
 A layer whose type does not interpolate is copied instead, and the two kinds of
 new vert copy from different places:
@@ -523,13 +593,16 @@ Two offset-edge-loops implementations are compatible if, for every
 - **Element-identity reshuffling.** Which half of each split edge keeps the
   original identity, which side of a face split is the "new" face, and the
   iteration order of `edges.out` all depend on split order and are tolerated by
-  the canonical comparison. What is pinned is the **incidence**: the set of rail
+  the canonical comparison. The side that keeps the input face still shows in the
+  face selection, and the order of the cuts in the new verts' hidden flags (§3.3,
+  §3.4). Compare those directly. What is pinned is the **incidence**: the set of rail
   verts (each coincident with its selection vert), the rail edges' connectivity,
   and every touched face's loop-cycle membership after the splits.
-- **Coincident placement.** Every new vert lands at `t = 1.0` on its host edge,
-  i.e. on top of the selection vert it flanks. The canonical position comparison
-  sees the new vert at an existing vert's coordinates, or off them by the rounding
-  of §3.3. This is expected, since the rail is laid coincident and only slid by a
+- **Coincident placement.** A cut vert lands at `t = 1.0` on its host edge, on top
+  of the selection vert it flanks. An inserted rail vert has its selection vert's
+  position exactly. The canonical position comparison
+  sees a new vert at an existing vert's coordinates, or a cut vert off them by the
+  rounding of §3.3. This is expected, since the rail is laid coincident and only slid by a
   later pass.
   Tests pin topology and incidence, **not** a non-trivial displacement (there is
   none, §1).
@@ -553,8 +626,13 @@ Strong A/B cases to cover (building on the fixtures in
 - **Grid interior row, both rails (headline).** `grid_3x3_faces` (or
   `grid_5x5_faces`), select the interior horizontal edge run. Pins §2 / §3: two
   parallel rails appear, one above and one below the selection; every transverse
-  edge gains a coincident vert and every crossed quad is split once. This is the
-  Case-A bread-and-butter row.
+  edge gains a coincident vert and every crossed quad is split once (Case B).
+- **Two neighbouring rows.** `grid_3x3_faces` with rows 4–7 and 8–11 selected: 32
+  verts, 52 edges and 21 faces, with the ends open or capped. Pins the tag on the new
+  face (§3.4).
+- **Selection order.** The same rows with one of them hidden, listed in either order,
+  and with edges 0–1 and 0–4 listed first. Pins the order of the cuts (§3.2, §3.3).
+- **Selected faces beside a row.** Pins which part keeps the input face (§3.4).
 - **`use_cap_endpoint = true` on an open selection.** Same grid, an interior run
   that *ends* inside the grid (an open-ended selection), `use_cap_endpoint =
   true`. Pins §5: the rails are joined by a cap edge around the endpoint
@@ -568,12 +646,12 @@ Strong A/B cases to cover (building on the fixtures in
   with faces on both sides. Pins that interior/through junctions are split
   identically under both `use_cap_endpoint` values (the flag only touches
   endpoints, §5) — a cross-check, not a contrast.
-- **n-gon crossed by the rail (Case-B walk-back).** A fixture with a face larger
-  than a quad on the offset side (e.g. a pentagon or hexagon adjacent to the
-  selection), so the §3.4 backward walk threads the rail across several new verts
-  in one face split.
-- **Triangle in the touched set.** A fixture mixing a triangle into the offset
-  side, pinning the §3.4 `len != 3` skip (the triangle is not further split).
+- **n-gon along the row (Case B).** A hexagon with three selected edges on one side,
+  whose rail needs two inserted verts.
+- **Triangle along the row.** Pins that it is split like a quad (§3.4).
+- **Two quads back to back.** One selected edge, then two adjacent ones. Pins the
+  shared rail and the separate ones, and that `edges.out` has a shared rail once
+  (§3.4).
 - **Empty / no-mixed-vert no-ops.** Empty `edges`, and a closed loop bounding no
   faces, both pinning the §6 early-outs (mesh unchanged, empty `edges.out`).
 - **Non-manifold transverse edge.** `nonmanifold_book(3)`-style spine as a
@@ -593,8 +671,9 @@ For a selection of `E` edges touching `V` candidate verts, of which `M` are mixe
 - **Filter:** O(`V` · max edge-degree) — each candidate scans its edge fan once.
 - **Transverse splits:** O(`M` · degree) edge splits, each O(1) amortised
   (radial-cycle-preserving local surgery).
-- **Face re-splits:** O(`M` · degree) face splits; the Case-B backward walk adds
-  a term linear in the crossed face's perimeter, but each face is walked once.
+- **Face re-splits:** O(`M` · degree) corner tests, each with at most one face
+  split. The Case-B walk adds a term linear in the length of the row's side, and
+  runs once per side.
 - **Cap cleanup:** O(`M`) join-edge-kill-vert calls under `use_cap_endpoint =
   false`.
 
