@@ -3606,9 +3606,14 @@ mode the outermost run ends by recomputing edge and face selection from the
 vertices. In edge mode it recomputes face selection from the edges. Either can
 change the bits the rotation left.
 
-**Dissolve a vertex.** Remove a vertex and heal the hole, by case on its disk:
+**Dissolve a vertex.** Remove a vertex and heal the hole, by case on its disk.
+The cases are those of the single-vertex helper. The set-input operator treats
+wire edges differently
+([`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §3).
 
-- *Isolated / wire-only* — delete the vertex (and any wire edges, per policy).
+- *No edge, or one wire edge* — delete the vertex, and the edge with it.
+- *Wire edges only, two* — merge them, as for degree 2 below.
+- *Wire edges only, three or more* — decline and change nothing.
 - *Degree 2* — merge its two edges into one with JEKV (§8.2); incident faces
   each lose a corner.
 - *Manifold interior* (every incident edge has radial 2, all faces in one fan) —

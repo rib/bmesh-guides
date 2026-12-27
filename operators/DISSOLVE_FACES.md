@@ -2591,8 +2591,9 @@ dissolve operators in this guide:
 
 - **dissolve-verts** ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md)) — input is
   a vert set; the operator merges the **fan** of faces around each input
-  vert. Per-vert classification dispatch (§3) routes to fan-join,
-  edge-collapse, wire-edge-sweep, or no-op. Uses pairwise
+  vert. Its phases kill the wire edges at a vert that has a face, then join
+  the fan, collapse a vert left with two edges, or leave the vert alone
+  ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §3). Uses pairwise
   `BM_faces_join_pair` for the per-spoke merge. Optional pre-passes:
   `use_face_split`, `use_boundary_tear`. Introduces the **GC bit**
   cleanup discipline.

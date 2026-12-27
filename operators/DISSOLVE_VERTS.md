@@ -7,10 +7,11 @@ and the foundation the other two — dissolve-edges and dissolve-faces —
 reuse the same fan-merge machinery for.
 
 Dissolve-verts is, in BMesh's operator taxonomy, a *destructive
-selection-driven local merge*: a set of vertices in, the same mesh minus
-those vertices out, with the faces that touched each dissolved vertex
-merged into one *per topologically-connected fan of faces around the
-vert*. The operator preserves the surrounding silhouette of the mesh
+selection-driven local merge*: a set of vertices in, the same mesh out
+minus those of them that can be dissolved, with the faces that touched each
+dissolved vertex merged into one *per topologically-connected fan of faces
+around the vert*. Some input verts stay, such as a bowtie vert or the end of a
+wire edge; §3 gives the cases. The operator preserves the surrounding silhouette of the mesh
 wherever possible — every edge that was on the mesh's outline before is
 still on it after — and only re-stitches the *interior* fans.
 
@@ -18,7 +19,7 @@ For the single-vertex convenience entry point (`BM_vert_dissolve`),
 see [`../BMESH_API.md`](../BMESH_API.md) §5 — that helper handles one
 vertex at a time with no parameters and is *conceptually* the same
 repair, but it is **not the same algorithm**, and the difference is
-observable. Two wrinkles matter:
+observable in three ways:
 
 - **(a) The helper sequences its fan joins differently, and therefore
   lands on a different per-face customdata donor.** Both forms merge
@@ -37,8 +38,11 @@ observable. Two wrinkles matter:
   pre-passes alter the mesh's topology *before* any vertex is removed,
   which changes which fans the operator sees. The helper has no
   parameters and no pre-passes.
+- **(c)** The two can leave different elements even with the pre-passes off: at
+  a vert with wire edges (§3), and on boundary fans, where the helper often
+  leaves the vert in place (§6.7).
 
-Wrinkle (a) is not academic: the per-vert coarsening step of
+Difference (a) carries over to another operator: the per-vert coarsening step of
 [`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) dissolves *through the helper*, so
 its merged faces inherit by the helper's rule (§6.7), not by this
 operator's (§6.3).
@@ -61,8 +65,8 @@ respectively, and are reused there without duplication.
 | `use_boundary_tear` | bool | `false` | Pre-pass: for any input vert with more than two edges, at least one of them a boundary edge, slice the n-gons at the vert as `use_face_split` does, then kill every edge at the vert and every face still touching it. The rest of each sliced face survives unless it touches another torn vert (§5.1). See §5. |
 
 The operator emits no output buffers. Its visible effect is the absence
-of the input verts (each killed, along with the loops, edges, and faces
-the surgery freed); the surviving faces and edges retain their pre-call
+of the input verts that could be dissolved (each killed, along with the loops,
+edges, and faces the surgery freed). §3 gives the ones that stay. The surviving faces and edges retain their pre-call
 handles.
 
 The two pre-pass bools are independent — they may both be set, in which
@@ -127,9 +131,10 @@ The single-vertex convenience entry point `BM_vert_dissolve` (see
 same surgery, with a fixed dispatch table for the manifold,
 edge-pair-boundary, isolated-vert, and wire cases (no parameters; no
 batch input; no pre-passes; no garbage-collect step). The BMOP set-input
-form runs the same dispatch *per input vert* with the pre-passes layered
-on, plus the post-pass garbage collection that ties the per-vert results
-into a single consistent mesh state.
+form has no such dispatch. It runs the phases of §6 over all the input verts,
+after the pre-passes, and ends with a garbage collection. The two
+can differ at wire edges (§3), on boundary fans, and in the merged face's
+customdata (§6.7).
 
 ---
 
@@ -142,18 +147,74 @@ operators the surgery resolves to. The four classes are:
 | Class | Condition on `v` | Outcome |
 |---|---|---|
 | **Isolated** | No incident edges (`v.e == None`). | Vertex is killed outright. The mesh otherwise unchanged. |
-| **Wire-only** | One or more incident edges, all of them wire (each edge's radial cycle is empty, see [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). | Every wire edge incident at `v` is killed (unconditionally — see §9 phase 1); then `v` is killed by the isolated-vert sweep. The other endpoints of those wire edges survive. (The single-vert helper `BM_vert_dissolve` differs here: for a 2-valence *wire*-edge-pair it *collapses* the two wire edges into one rather than killing both — see [`../BMESH_API.md`](../BMESH_API.md) §5. The set-input operator does not, because its phase-1 wire-kill runs before the edge-pair collapse phase can fire, so the vert is already edge-less by then.) |
+| **Wire-only** | One or more incident edges, all of them wire (each edge's radial cycle is empty, see [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2). | Decided by the number of edges at `v` when phase 4 reaches it. **Two:** they collapse into one edge and `v` is killed. **One, or three or more:** `v` and its edges stay. See *Wire edges* below. |
 | **Edge-pair on a face boundary** | Exactly two incident edges, and the two edges together bound a single face. This is the "vert sitting on the edge of an open patch" case. | The vert is removed via an edge-collapse (`BM_vert_collapse_edge`); the two edges merge into one, the face loses one corner. |
 | **Manifold fan** | `v`'s incident faces form a single topologically-connected fan — every face reachable from every other by stepping across a shared interior (radial-2) edge of `v`, with no edge of `v` having radial length ≥ 3, and at most two of `v`'s edges being boundary edges (radial length 1). `BM_vert_is_manifold(v)` returns true. This **includes** boundary fans: a fan whose two outermost spokes are boundary edges and whose interior spokes are radial-2 still satisfies the manifold predicate, because a single-face-user (boundary) edge is permitted — only a loose edge, a radial-≥3 edge, or a *third* boundary edge breaks it (see [`../BMESH_API.md`](../BMESH_API.md) §6, `BM_vert_is_manifold`). | **(This column is the *set-input* form's outcome.)** The fan's interior (radial-2) spokes are joined pairwise, merging the fan's faces into one face. For a **fully-interior** fan (no boundary edge) this consumes every spoke and `v` along with them — `−1 V, −k E, −(k−1) F`. For a **boundary** fan (two boundary spokes), the joins consume only the `k−1` interior spokes; afterwards `v` is left with exactly its two boundary spokes, i.e. it is now a 2-valence edge-pair on the boundary, and a final edge-collapse removes it (§7). This is the main case the operator exists to handle. **The single-vert helper reaches a *different* outcome on the boundary sub-case** — it reserves two spokes before joining anything, and on most boundary fans it leaves `v` standing (whatever it returns). That outcome is indexed by §6.7's `R` rule, not by this row; read it before assuming "a manifold boundary fan dissolves" of the helper. |
 | **Multi-fan / non-manifold** | The disk cycle of `v` does **not** reduce to a single fan: either two or more face-fans meet at `v` with no interior edge bridging them (a bowtie — two faces sharing only the vert), or some incident edge has radial length ≥ 3 (a T-junction / book spine), or `v` has three or more boundary edges. In all of these `BM_vert_is_manifold(v)` returns false and `v` is not solely wire-only. | **No-op for this vert.** No incident edge join reduces `v` to an edge-pair (bowtie: every spoke is a boundary, so no radial-2 join fires; T-junction: the radial-≥3 spoke has no loop-*pair* to join and the boundary spokes don't either), so neither the fan-join phase nor the edge-collapse phase touches `v`. It survives. The distinction from the boundary *fan* row above is precise: a boundary fan has **at least one** interior radial-2 edge bridging its faces (so a join can fire and demote `v` to an edge-pair); a bowtie has **zero** such bridging edges, so nothing fires. |
 
-This table is a *descriptive* classification — it names the four shapes
+**Wire edges.** Phase 1 (§6.1) kills the wire edges at an input vert only if the
+vert has a face. The vert's class is then the one its remaining edges give it. A
+quad corner with a wire edge on it, for example, loses the wire edge and
+dissolves as an edge-pair, and a bowtie vert loses the wire edge and stays.
+
+Killing a wire edge does not delete its far end. If the far end is input too, the
+edges and faces it has left decide what happens to it. Otherwise it stays, unless
+the clean-up takes it (§6.4). That happens to an inner vert of a run of edges that
+two joined faces share: with faces `[0, 1, 5, 2, 3]` and `[0, 4, 2, 5, 1]`, a wire
+edge `{0, 5}` and input `[0]`, vert 5 goes with the run.
+
+At an input vert with no face, phase 1 kills nothing:
+
+| Edges at `v` | Result |
+|---|---|
+| 0 | `v` is killed. |
+| 1 | No change. |
+| 2 | The collapse of §6.6. The disk anchor `v.e` is killed. The other edge moves to join the two far ends, and keeps its own custom data. It gets the combined flags of the two (§6.6, *Flags of the edge that is left*). |
+| 2, and an edge already joins the far ends | The same, and that older edge is spliced into the moved one: its faces move over, and its own flags and data are lost. |
+| 3 or more | No change. |
+
+Edges are counted when phase 4 reaches `v`, in input order, so an earlier step
+can change the row:
+
+- *Phase 1 at another vert.* Let a wire edge join `v`, which has no face, to an
+  input vert that has one. Phase 1 kills that edge at the other end, whatever the
+  input order. `v` is then killed if it had no other edge, stays if one is left,
+  and collapses if two are.
+- *An earlier collapse.* A collapse that splices away an older edge takes one edge
+  from each far end. Let vert 0 have wire edges to 1, 2 and 3, and let a wire edge
+  join 1 and 2. With input `[1, 0]`, the collapse of 1 leaves vert 0 with two
+  edges, so it collapses as well and one edge `{2, 3}` is left. With input
+  `[0, 1]`, vert 0 has three edges at its turn and stays.
+- *A boundary tear* (§5.1), which can take every face from `v` before phase 1 runs.
+
+An earlier collapse can leave a vert that had a face with one edge too. On a lone
+triangle `[0, 1, 2]` with input `[0, 1]`, the collapse of 0 removes the face and
+leaves the edge `{1, 2}`, so vert 1 stays. With input `[1, 0]`, vert 0 stays
+instead.
+
+Take a chain of wire edges `{0, 1}`, `{1, 2}`, `{2, 3}` whose verts have no other
+edges. With input `[1, 2]`, the collapse of 1 leaves an edge `{0, 2}`, and the
+collapse of 2 leaves `{0, 3}`. If vert 0 is input as well it has one edge at its
+turn, so it stays.
+
+The single-vert helper `BM_vert_dissolve` treats wire edges differently:
+
+| Edges at `v` | Helper | Set-input operator |
+|---|---|---|
+| One wire edge | Kills the edge and `v`. | No change. |
+| Two wire edges | Collapses them. The edge left keeps only its own flags. | Collapses them and combines the flags. |
+| Three or more wire edges | No change. | No change. |
+| Wire edges and at least one face | No change. | Kills the wire edges, then goes by the faces. |
+
+Use the set-input operator as the oracle for wire edges.
+
+This table of classes is a *descriptive* classification — it names the shapes
 of incident topology and the outcome each one earns. The single-vertex
 helper `BM_vert_dissolve` computes the class explicitly (it calls
 `BM_vert_is_manifold` and the edge-count predicates, then dispatches —
 see [`../BMESH_API.md`](../BMESH_API.md) §5). The **set-input form does
-not classify by `BM_vert_is_manifold` at all.** It realises the same
-outcomes through a pair of unconditional, predicate-driven phases (§6):
+not classify by `BM_vert_is_manifold` at all.** After phase 1, it realises the
+table's outcomes through a pair of predicate-driven phases (§6):
 
 - **Phase 3** joins every *radial-2* (interior) edge of every
   non-edge-pair input vert. Boundary edges (radial-1) and radial-≥3
@@ -246,7 +307,8 @@ fn fan_walk(v: VertRef) -> Vec<FaceRef> {
     // Step past a wire anchor exactly as the disk walk of
     // RADIAL_EDGE_STRUCTURE.md §6.5 (step 1) does: the anchor may carry no
     // loops, and a wire edge has no face to start the fan on. (Phase 1 of
-    // the surgery kills wire edges before phase 3 ever walks a fan, so in
+    // the surgery kills the wire edges at every input vert that has a face
+    // before phase 3 ever walks a fan, so in
     // this operator the fallback never fires — but the walk is defined for
     // any vert, and the two fragments must agree.)
     let e_start = first_non_wire_from_disk_anchor(v)?;   // v.e, or its first
@@ -604,6 +666,24 @@ keeps `[1, 2, 4, 5]`. A quad `[0, 1, 2, 3]` torn at 0 and 2 is sliced only at
 0 (§4.1), and the rest, `(1, 2, 3)`, dies at 2. Its diagonal `{1, 3}` is then
 left as wire, unless another face uses it.
 
+*A neighbour that loses all its faces.* Phase 1 runs after the tear and sees only
+the faces that are left. An input vert that was not torn itself, but whose faces
+all died, is therefore a vert with no face, and the edge counts of §3 decide:
+
+- Triangles `[0, 1, 2]` and `[0, 2, 3]`, input `[0, 1]`. Vert 0 is torn. Vert 1 is
+  an edge-pair, so it is not. It is left with the wire edge `{1, 2}`, and both
+  stay.
+- Pentagon `[0, 1, 2, 3, 4]` with triangles `[1, 0, 5]` and `[4, 3, 6]`, input
+  `[0, 2, 4]`. Verts 0 and 4 are torn, and the pentagon dies unsliced because they
+  are neighbours on it. Vert 2 is left with two wire edges, which collapse into
+  `{1, 3}`.
+- The two triangles again, input `[0, 1, 2]`. Verts 0 and 2 are torn. Vert 1 is
+  left with no edge and is killed.
+
+In the last example vert 3 also loses both its edges. It is not an input vert, and
+by phase 1 it has no face to be marked through (§6.1), so it stays as an isolated
+vert.
+
 ### 5.2 When it applies
 
 `use_boundary_tear` only marks verts that are **not edge-pairs and have
@@ -640,27 +720,30 @@ After the optional pre-passes, the operator runs three sequential
 phases over the input vert set, each across every input vert before
 moving to the next phase:
 
-### 6.1 Phase 1 — kill wire edges and seed the garbage-collect bits
+### 6.1 Phase 1 — seed the garbage-collect bits and kill wire edges beside faces
 
 For every input vert `v`:
 
-- Walk each loop of `v` and mark every loop's vert and edge with the
-  **garbage-collect bit** (a transient tool-flag, see
-  [`../BMESH.md`](../BMESH.md) §7). The marked elements are candidates
-  for cleanup after the join phase: they're the elements that lived on
-  the faces adjacent to `v` and might end up orphaned (wire edges,
-  isolated verts) once the faces around `v` are merged.
-- Walk `v`'s disk cycle and **kill every wire edge** (`BM_edge_is_wire`
-  returns true: radial cycle is empty) the walk encounters. Wire edges
-  at an input vert cannot participate in any face join — they have no
-  faces to join — so deleting them up front simplifies phase 2.
+- Mark `v` with the **garbage-collect bit** (a transient tool-flag, see
+  [`../BMESH.md`](../BMESH.md) §7), whether or not it has a face.
+- For every face with a corner at `v`, walk the face's whole perimeter and mark
+  the vert and the edge of every corner on it, not only of the corner at `v`.
+- If `v` has at least one face, walk its disk cycle and **kill every wire edge**
+  (`BM_edge_is_wire` returns true: radial cycle is empty). If `v` has no face,
+  kill nothing. Its wire edges stay and are not marked (§3, *Wire edges*).
 
-The garbage-collect bit is what makes the cleanup pass (§6.4)
-conservative: the operator only deletes elements that *it itself*
-flagged in this phase, not arbitrary mesh elements that happen to be
-isolated. This prevents the surgery from "discovering and removing"
-pre-existing wire edges or isolated verts the caller may have
-deliberately left around the input set.
+The marks reach edges that do not touch `v`. Quads `[0, 1, 2, 3]` and
+`[0, 4, 2, 1]` share the edges `{0, 1}` and `{1, 2}`. Dissolving vert 0 joins them
+across `{0, 1}`, and `{1, 2}` is then without a face too. It was marked as an edge
+of both quads, so phase 4 kills it, and with it vert 1, which has no edge left.
+Phase 4 then collapses vert 0, which leaves the triangle `[3, 4, 2]`. Marking only
+the edges at vert 0 and their ends would leave `{1, 2}` in the mesh.
+
+The cleanup (§6.4) deletes only elements marked here, and only once they are
+wire or isolated. A mark is set through a face, or because the vert is input. An
+edge that is already wire in phase 1 is therefore never swept, even at a marked
+vert: with a wire edge `{1, 5}` added to the two quads, vert 1 and
+`{1, 5}` stay. So does a vert outside the input that phase 1 finds isolated.
 
 ### 6.2 Phase 2 — flag edge-pair verts
 
@@ -996,7 +1079,8 @@ After every fan-merge is done:
 - For every garbage-collect-flagged edge whose radial cycle is empty
   (i.e. the edge is now wire after the joins), kill it. This sweeps
   away the spoke edges that became internal-to-the-merged-face
-  artefacts of phase 3.
+  artefacts of phase 3, and any other edge that the joined faces shared
+  (§6.1). An edge that was already wire in phase 1 is not flagged and stays.
 - For every input vert `v` that is an edge-pair **at this point**, run
   the **edge-collapse primitive** (`BM_vert_collapse_edge`) on `v`. The
   predicate is tested *fresh* here over the whole input set — it is
@@ -1007,6 +1091,7 @@ After every fan-merge is done:
   because phase 3 consumed one of its spokes. The **boundary-fan corner**
   is exactly the second case: 3 edges before phase 3, 2 edges after, so
   it qualifies for collapse here even though it carried no edge-pair flag.
+  A vert with no face and two wire edges qualifies in the same way.
   The collapse splices the two incident edges into one, removing `v` and
   one of its edges, and — crucially — **reaps any adjacent face that the
   collapse pushed below 3 sides** (see §6.6). On a boundary fan, the two
@@ -1015,8 +1100,11 @@ After every fan-merge is done:
   boundary.
 - For every garbage-collect-flagged vertex whose edge count is now zero
   (i.e. the vert is isolated after the joins and collapses), kill it.
-  This sweeps away any input vert whose surrounding topology fully
-  evaporated — a wire-only input vert reaches this branch.
+  This sweeps away an interior-fan vert, an input vert that was isolated
+  from the start, and a faceless input vert that lost its last edge in phase 1
+  at the other end or in a tear. It also takes an inner vert of a run of edges
+  that two joined faces shared (§6.1). A wire-only input vert that still has an
+  edge is not isolated and stays.
 
 The order — wire edges first, then edge-pair collapses, then isolated
 verts — is significant: each step can produce work for the next. The
@@ -2263,12 +2351,16 @@ of an input vert `v`:
 | Class | Surgery used | Mesh delta |
 |---|---|---|
 | Isolated (`v.e == None`) | Phase 4 isolated-vert sweep. | `−1 V`. No edges, faces, or loops involved. |
-| Wire-only | Phase 1 wire-edge sweep + phase 4 isolated-vert sweep. | `−1 V, −w E` where `w` is the wire-edge count. |
+| Wire-only, two edges in phase 4 | Phase 4 edge collapse (§6.6). | `−1 V, −1 E`, or `−1 V, −2 E` if an edge already joins the far ends. |
+| Wire-only, one edge or three or more in phase 4 | None. | No change. |
 | Edge-pair on a face boundary, face has 4+ sides | Phase 4 edge collapse (§6.6). | `−1 V, −1 E`. The face on either side loses one corner; no face is reaped. |
 | Edge-pair on a face boundary, face is a triangle | Phase 4 edge collapse (§6.6) with degenerate-face reaping. | `−1 V, −2 E, −1 F`. The triangle is pushed to a 2-gon and reaped; the redundant duplicate edge is spliced away. |
 | Manifold interior fan, `k` faces (no boundary edge) | Phase 3 `k×BM_faces_join_pair`. | `−1 V, −k E, −(k−1) F`. The `k` faces merge into one. |
 | Manifold **boundary** fan, `k` faces (2 boundary spokes, `k−1` interior spokes) | Phase 3 `(k−1)×BM_faces_join_pair` then phase 4 edge collapse (§6.6). | `−1 V, −k E, −(k−1) F`. Breakdown: the joins remove the `k−1` interior spokes (`−(k−1) E`) and merge `k → 1` face (`−(k−1) F`); the collapse then removes `v` (`−1 V`) and merges its two boundary spokes into a single edge (`−1 E`, total `−k E`), with the merged face merely losing a corner. If an edge already joins the far ends of the two boundary spokes, the splice removes one more edge, and if the shortened face then duplicates another it is killed, one more face (§6.6). No face goes below 3 sides on this row, because the merged face has `Σᵢ nᵢ − 2(k−1) ≥ 3k − 2k + 2 = k + 2 ≥ 4` corners for any `k ≥ 2` (and a `k = 1` "fan" is the edge-pair class, two rows up). A triangle can only be pushed to a 2-gon by *this* operator on the edge-pair rows, where the collapse meets an original face rather than a merged one. |
 | Multi-fan / non-manifold (bowtie, T-junction, ≥3 boundary spokes) | None — neither phase 3 nor phase 4 fires (§3, §6.3–6.4). | With both pre-passes off, the mesh is unchanged. With `use_face_split`, the input vert still survives, but each face the pre-pass sliced stays in two parts, a triangle and the rest (§4.1). With `use_boundary_tear`, see below. |
+
+The rows for verts with faces leave out wire edges. Each wire edge at such a vert is
+killed in phase 1, which adds `−1 E`, also on the last row.
 
 The two edge-pair rows are the same surgery (§6.6) — they differ only in
 whether the collapse pushes an adjacent face below 3 sides. A face with
@@ -2323,22 +2415,33 @@ Cases worth calling out because they're easy to get wrong:
 - **Empty `verts` input.** The operator does nothing. No pre-passes run,
   no phases run, no garbage-collect happens.
 
-- **Single input vert.** Trivial: only one vert is classified, only one
-  fan is touched. The result is identical to a `BM_vert_dissolve` call
-  on the same vert *except* for the pre-pass options — `use_face_split`
-  and `use_boundary_tear` are not available on the single-vert helper.
+- **Single input vert.** Only one vert is classified, only one
+  fan is touched. The result can still differ from a `BM_vert_dissolve` call
+  on the same vert: at wire edges (§3), on boundary fans, and in the merged
+  face's customdata (§6.7). The helper has no pre-pass options either.
 
-- **Multiple input verts with *disjoint fans*.** The discriminant for
-  whether the input array's order matters is **not** "do the verts touch"
-  — it is **do their fans share a face**. When no two input verts have a
-  face in common, each is processed independently and the surgeries do
-  not interact: every vert's fan is read on radial cycles no earlier
-  merge has appended to or removed from, so every merged face's donor is
-  fixed by that vert's *own* anchor alone (§6.3). The output — topology
-  *and* per-face customdata — is the same as calling the operator with
-  one vert at a time, in any order. Nothing about the input array's order
-  is observable. **The overlapping-fan case is the exact opposite** —
-  see the next bullet.
+- **Multiple input verts with *disjoint fans*.** When no two input verts
+  have a face in common, the joins do not interact: every vert's fan is
+  read on radial cycles no earlier merge has appended to or removed from,
+  so every merged face's donor is fixed by that vert's *own* anchor alone
+  (§6.3), whatever the input order. Verts that share a face are the next
+  bullet. The input order can still show in two other ways:
+
+  - *Wire edges.* Input verts with no face can act on each other through wire
+    edges, and their order can change the topology (§3, *Wire edges*).
+  - *Two collapses onto the same far ends.* The later collapse keeps its own
+    moved edge and splices the earlier one away (§6.6). With quads
+    `[1, 0, 2, 3]` and `[1, 4, 2, 5]`, verts 0 and 4 share no face. Input
+    `[0, 4]` leaves an edge `{1, 2}` with the data and flags from vert 4's
+    edges, and input `[4, 0]` one with those from vert 0's. If the two
+    shortened faces are doubles, as with `[1, 0, 2, 3]` and `[1, 4, 2, 3]`,
+    the later one is killed.
+
+  One call with several verts can also differ from one call per vert. Let `v`
+  have only a wire edge to `w`, which has a face. One call with both kills the
+  edge and then `v`. A call on `v` changes nothing, and a call on `w` after it
+  kills the edge but leaves `v` as an isolated vert, because `v` is not input
+  to that call.
 
 - **Multiple input verts with *overlapping fans* (at least one face in
   common).** The fans union into one bigger fan and then into one merged
@@ -2361,8 +2464,8 @@ Cases worth calling out because they're easy to get wrong:
     Edge-adjacency is only the special case in which the shared spoke
     additionally disappears.
 
-  **Overlap is what opens the channel through which the input array's
-  order becomes observable — by value.** The verts are processed in the
+  **Overlap is what lets the input array's order decide the merged face's
+  customdata.** The verts are processed in the
   order the caller listed them; the merged face's per-face customdata
   donor is read from a radial entry *as it stands at each vert's turn*;
   and an earlier merge can move that entry. So in an overlapping
@@ -2372,11 +2475,11 @@ Cases worth calling out because they're easy to get wrong:
   that, which is why an implementation that processes the array in any
   other order is wrong, not merely differently-labelled.
 
-  **Overlap is *necessary* for the order to be observable, not
-  sufficient.** Whether it actually is observable depends on which spoke
+  **Overlap is *necessary* for the order to change the merged face's donor,
+  not sufficient.** Whether it does depends on which spoke
   each later vert's donor is read from at its turn — see the mechanism,
-  then the qualifier, below. Disjoint fans close the channel outright;
-  overlapping fans open it, but a particular overlapping pair on a
+  then the qualifier, below. With disjoint fans the donor never depends on
+  the order. With overlapping fans it can, but a particular overlapping pair on a
   particular fixture may still answer with the same block in both orders
   (the second trace below is one such pair). Never infer the donor from
   "the fans overlap" alone: derive it, per fixture, from step 4.
@@ -2813,17 +2916,21 @@ fn dissolve_verts(mesh: &mut Mesh, params: DissolveVertsParams) {
         boundary_tear_pre_pass(mesh, &verts);
     }
 
-    // §6.1 — Phase 1: seed GC bits and kill wire edges at every input vert.
-    // Wire edges are killed unconditionally here — there is no
-    // wire-edge-pair collapse special case in the set-input form (that
-    // is the single-vert helper's behaviour; see §3, Wire-only row).
-    // Because this runs before the edge-pair collapse phase, a
-    // wire-edge-pair input vert is left edge-less and is removed by the
-    // phase-4 isolated-vert sweep, not by a collapse.
+    // §6.1 — Phase 1: seed GC bits, and kill the wire edges at every input
+    // vert that has a face. A vert with no face keeps its wire edges, and
+    // phase 4 collapses it if it has two (§3, Wire edges).
     for &v in &verts {
-        for l in loops_of_vert(mesh, v) {
-            mark_gc(mesh, vertex_of(l));
-            mark_gc(mesh, edge_of(l));
+        mark_gc(mesh, v);
+        let faces = faces_of_vert(mesh, v).collect::<Vec<_>>();
+        for &f in &faces {
+            // The whole perimeter, not only the corner at `v`.
+            for l in loops_of_face(mesh, f) {
+                mark_gc(mesh, vertex_of(l));
+                mark_gc(mesh, edge_of(l));
+            }
+        }
+        if faces.is_empty() {
+            continue;
         }
         for e in disk_walk(mesh, v).collect::<Vec<_>>() {
             if is_wire(mesh, e) {
@@ -2853,7 +2960,8 @@ fn dissolve_verts(mesh: &mut Mesh, params: DissolveVertsParams) {
         }
     }
 
-    // §6.4 — Phase 4: GC wire edges, collapse edge-pair verts, GC isolated verts.
+    // §6.4 — Phase 4: GC marked wire edges, collapse edge-pair verts, GC
+    // marked isolated verts.
     for e in iter_all_edges(mesh).collect::<Vec<_>>() {
         if is_gc(mesh, e) && radial_is_empty(mesh, e) {
             kill_edge(mesh, e);
@@ -2863,6 +2971,7 @@ fn dissolve_verts(mesh: &mut Mesh, params: DissolveVertsParams) {
         // Fresh predicate, NOT the phase-2 flag. A boundary-fan corner
         // becomes a 2-valence edge-pair only after phase 3 fuses its one
         // interior spoke, so it qualifies here despite carrying no flag.
+        // A vert with two wire edges and no face is collapsed here too.
         if is_edge_pair(mesh, v) {
             // §6.6 — collapse with both face kills enabled. A triangle
             // corner collapse reaps the resulting 2-gon and merges the
@@ -3147,12 +3256,12 @@ meshes are **isomorphic per
   dissolve mode that collapses a 2-valence vert on a triangle
   (dissolve-edges `use_verts`, dissolve-limit, dissolve-degenerate),
   since they share the same primitive (§6.6, §12).
-- **Iteration order of the input vert set.** Two implementations that
-  process the input verts in a different order may produce different
-  intermediate states (phase 3's joins around `v_1` change `v_2`'s
-  fan-walk start), but the *final* mesh is order-independent provided
-  no non-manifold / multi-fan verts are in the input. A/B tests should
-  pass input verts in matching order to both sides.
+- **Iteration order of the input vert set.** The order can change the final
+  mesh, so an implementation must process the verts in the order given. It can
+  decide which verts stay (§3: the wire edges, and two corners of a lone
+  triangle), which face the merged face takes its customdata from, and which
+  edge is left when two collapses meet (§8). A/B tests must pass the input
+  verts in the same order to both sides.
 - **Iteration order of edges at a vert.** Phase 3 walks each input
   vert's edges and joins via each in turn, in disk-cycle order starting
   at the disk anchor `v.e` and stepping "next" (§3.1). This
@@ -3213,9 +3322,21 @@ Strong A/B cases to cover (built on the fixtures in
 - **A diagonal that already exists.** `Fixture::hexagon_in_quad_ring()` with a
   raised triangle on corners 5 and 1, and corner 0 as input. Compare the edge
   count: a parallel edge changes no face's corners.
-- **Wire-only vert.** A fresh `LoopMesh` with a single isolated vertex,
-  plus one or more unrelated isolated verts. Dissolve the lone vert.
+- **Isolated vert.** A mesh with a single isolated vertex, plus one or more
+  unrelated isolated verts. Dissolve the lone vert.
   Pins the isolated-vert branch of phase 4.
+- **Wire-only vert.** One, two and three wire edges at the input vert, and two
+  whose far ends an edge already joins, wire or with a face. Give the two edges
+  different flags and custom data. Add a chain with several input verts, and the
+  two input orders of §3's example. The oracle must be the set-input operator,
+  not the single-vert helper (§3).
+- **Wire edges beside faces.** A wire edge at an edge-pair corner, an interior
+  fan, a boundary fan and a bowtie vert, and one that joins an input vert with a
+  face to an input vert without one (§6.1).
+- **A shared edge away from the vert.** The two quads of §6.1, with and without
+  the wire edge `{1, 5}`.
+- **A neighbour of a torn vert.** The three examples of §5.1, with
+  `use_boundary_tear = true`.
 - **Bowtie corner vert.** `Fixture::bowtie()`'s vertex 2 — the shared
   corner of two non-edge-sharing triangles. The operator should
   **no-op** on this vert; both impls leave the mesh unchanged. Pins
@@ -3245,7 +3366,7 @@ Strong A/B cases to cover (built on the fixtures in
   pair of interior verts does (any two of them share a quad), so the
   fixture must be sized for it. Both fans merge independently and neither
   donor is disturbed. Pins the multi-vert case where the surgeries are
-  genuinely disjoint — the order-insensitive half of the §8 discriminant.
+  genuinely disjoint — the case of §8 in which input order does not change the donor.
   (Verts that merely fail to *share an edge* are **not** enough: diagonal
   neighbours still share a quad, so the later vert's donor is read through
   the earlier merge product rather than off the original mesh. Whether
