@@ -189,9 +189,9 @@ inset-frame vertex per loop, stored indexed by loop. The inset-frame vertex sits
 tangent* at that corner.
 
 The placement combines two independent displacements of the corner position: an
-in-plane push along the face tangent (the inset proper), and — only when the
-`offset` bias is non-zero — an out-of-plane push along the vertex normal that
-rides the frame with the shifted cross-section centre. The in-plane push has
+in-plane push along the face tangent (the inset proper), and an out-of-plane push
+along the vertex normal that rides the frame with the shifted cross-section
+centre. The in-plane push has
 magnitude `thickness/2`, scaled by the vertex's relative factor (§5.4) and, when
 `use_even_offset` is set, by the corner's shell-angle factor (§4.3); the
 out-of-plane push uses the cross-section centre distance from §5.1 scaled only by
@@ -213,8 +213,11 @@ if offset != 0.0 {
 let inset_frame_vert = frame;                  // stored indexed by loop l
 ```
 
+The test on `offset` is a shortcut, not a rule. `centre_offset` is zero when
+`offset` is zero, so adding the normal term every time gives the same positions.
+
 The in-plane term is what gives the wire its width: the window shrinks inward
-from each edge by `thickness/2`. The optional normal term keeps the in-plane
+from each edge by `thickness/2`. The normal term keeps the in-plane
 frame aligned with the off-centre cross-section produced by a non-zero `offset`
 rather than leaving it pinned in the surface. `l.vert.normal` is the stored
 vertex normal, which the operator does not recompute
@@ -451,7 +454,8 @@ in two places:
   asymmetric in `b` (§5.1), so the shell verts straddle a shifted centre.
 - The **inset-frame vert** is additionally pushed along the vertex normal by
   `centre_offset` (§4.2), so the in-plane frame rides with the shifted
-  cross-section rather than staying pinned in the surface.
+  cross-section rather than staying pinned in the surface. Under `use_boundary`,
+  each boundary vert (§6.1) takes the same push.
 
 At `b = +1`: `near_offset = 0`, `far_offset = t`, so the wire sits entirely on
 the `+` side of the surface (the near shell vert coincides with the surface). At
@@ -666,25 +670,37 @@ The boundary tangent is zero in these cases, and the boundary frame vert then si
 on the vertex, apart from the §4.2 normal term:
 
 - The reference normal is zero: the stored normals are zero, or the two faces'
-  normals are opposite.
+  stored normals cancel exactly. Opposite normals that differ in a last bit do not
+  cancel. Their sum is normalised to a unit reference normal in a direction left by
+  rounding, and the boundary tangent and the even factor then follow that direction.
 - The rounded directions of travel are exactly opposite. This happens only where
   the rim folds back on itself, and the rounding is that of the folds in §4.3.
 - The sum of the directions is exactly parallel to the reference normal. A stale
   normal can do this. So can current ones, at the end of an edge shared by two
   tagged faces that both run along it the same way, if their boundary edges there
   leave it at the same angle; where rounding keeps the two from being exactly
-  parallel, the tangent is a unit vector in a direction left by that rounding.
+  parallel, the tangent is a unit vector in a direction left by that rounding. Its
+  even factor is then near the maximum (see "Sides that fold only in projection"
+  below).
 
-The shell-angle even-offset factor, when enabled, uses the angle the two boundary
-edges subtend measured around the reference normal, rather than the face corner
-angle. The §4.3 rule turns that angle into the factor.
+The vert is then placed as in §4.2, with the vertex's relative factor (§5.4) as
+`scale` and the `centre_offset` of §5.1:
+
+```rust
+let even = if use_even_offset { rim_even_factor(corner, edges, reference) } else { 1.0 };
+let mut position = corner + boundary_tangent * (thickness / 2.0 * scale * even);
+if offset != 0.0 {
+    position += vertex_normal * (centre_offset * scale);   // not scaled by `even`
+}
+```
+
+The test on `offset` is the shortcut of §4.2.
 
 A vertex with only one boundary edge uses that edge alone, as the `[a]` arm shows.
 Such a vertex needs an edge with three or more tagged faces. An example is the
 centre of a closed ring of tagged faces with one more tagged face standing on a
 spoke: that face's other edge at the centre is the only boundary edge there.
-The even-offset factor is skipped for it, because there is no two-edge angle to
-measure.
+Its even factor is 1, because there is no second edge to measure an angle to.
 
 Each boundary vertex gets exactly one boundary vert, created the first time a
 boundary edge touches it (a per-vertex guard prevents duplicates). Which edge
@@ -695,6 +711,79 @@ that meets there, and one fan is the ordinary case. A vertex where fans touch,
 or the spine vertex of a radial-`k` fan (§11.4), can have more than two. Step 1
 takes the first two in the disk cycle and ignores the others. Every cap quad at
 that vertex uses the one boundary vert.
+
+#### The even factor at the rim
+
+With `use_even_offset` set, the boundary vert takes a factor from the angle between
+its two boundary edges, not from the angle of a face corner. Use the edges `a` and
+`b` of step 1 and the reference normal of step 2:
+
+1. **Take the two sides** from the vertex to the far ends of `a` and `b`, at their
+   full length.
+2. **Project** each side onto the plane perpendicular to the reference normal, by
+   subtracting its component along that normal.
+3. **Measure** the angle between the two projections as §4.3 does, by the chord
+   between their unit vectors. The projections are normalised here, after step 2.
+4. **Convert** the angle to the factor with the `even_factor` of §4.3, which has the
+   same `1e-8` test and the same absolute value.
+
+```rust
+fn rim_even_factor(corner: Vec3, edges: &[BoundaryEdge], reference: Vec3) -> f32 {
+    let [a, b, ..] = edges else { return 1.0 };       // one boundary edge
+    let project = |side: Vec3| side - reference * side.dot(reference);
+    let side_a = project(a.other_end - corner);
+    let side_b = project(b.other_end - corner);
+    even_factor(side_a, Vec3::ZERO, side_b)           // §4.3
+}
+```
+
+All of it is single precision. The angle is unsigned and lies between 0 and `PI`,
+both included. It does not say on which side of the rim the faces lie: a reflex
+corner of 270° has an angle of 90° and the factor of a square corner, `√2`. Swapping
+`a` and `b` does not change it.
+
+On a fold, the projected angle differs from the angle between the edges in space.
+Take the triangles `(0, 0, 0)`, `(0, 6, 0)`, `(−2, 3, 6)` and `(0, 0, 0)`,
+`(3, 2, 9)`, `(0, 6, 0)`. The boundary edges at the origin are 37.3° apart in space.
+The reference normal is `+z`, and their projections `(−2, 3, 0)` and `(3, 2, 0)` are
+90° apart. The factor is `1.414`, where the angle in space would give `3.129`.
+
+The special cases follow from the arithmetic:
+
+- **One boundary edge.** The factor is 1.
+- **Straight rim.** The projections are opposite, the angle is `PI`, and the factor
+  is exactly 1. As in §4.3, it is still exactly 1 at the smallest bends.
+- **Folded rim.** As the two projections close on each other, the angle goes to 0
+  and the factor to its maximum of about `2.288e7` (§4.3). There is no guard and no
+  limit. At the point of a flat needle of `2^-12` radians the factor is `8194.9`,
+  the same as for the face corner.
+- **Sides that fold only in projection.** A stale reference normal can lie in the
+  plane of the two sides, and both projections then lie on one line. If they point
+  the same way, the factor is the maximum although the rim is open in space: sides
+  `(3, 0, 1)` and `(5, 0, −2)` with a reference normal of `+z` have a unit boundary
+  tangent along the y axis, and at a `thickness` of 0.5 the vert lands about
+  `5.7e6` away. If they point opposite ways, the factor is 1.
+
+  Current normals reach the same-way case where two tagged faces run the same way
+  along a shared edge and their boundary edges leave its end at the same angle, the
+  last case of the zero-tangent list above. The unit sides then differ only along
+  the reference normal, so their projections agree up to rounding. Usually rounding
+  also leaves a unit tangent, with a factor near the maximum. The boundary vert
+  lands far away, and both its direction and its distance depend on rounding. Where
+  the tangent rounds to zero, the vert stays on the vertex.
+- **A side with no direction.** The projection of a side parallel to the reference
+  normal is zero, and so is that of a boundary edge with no length. It stays zero
+  when normalised, and its chord to the other unit vector has length 1. That is an
+  angle of 60° and a factor of 2. The boundary tangent need not be zero here. If
+  both projections are zero, the angle is 0 and the factor is the maximum, but the
+  boundary tangent is normally zero there and the factor has no effect. A
+  projection counts as zero only when its squared length is at most
+  `1e-35`; a larger rounding residue is normalised to a unit vector in the
+  direction of that residue.
+- **Zero reference normal.** Nothing is subtracted, so the angle is the one in
+  space. The boundary tangent is zero, so the factor has no effect. Opposite normals
+  give a zero reference only when they cancel exactly (the first case of the
+  zero-tangent list above).
 
 ### 6.2 The boundary strut pair
 
@@ -969,9 +1058,9 @@ cap, never its topology or determinism.
 
 ### 11.5 Degenerate inputs
 
-A zero-thickness wire (`thickness = 0`) still builds the full topology (the
-struts collapse to zero-width ribbons, the inset verts coincide with the
-corners), with positions controlled solely by `offset`. A collinear (zero-area)
+A zero-thickness wire (`thickness = 0`) still builds the full topology. Every new
+vert sits on its original vertex whatever `offset` is, because `offset` only
+divides the thickness between the two sides (§5.1). A collinear (zero-area)
 corner falls back to the perpendicular tangent (§4.3). These keep the surgery
 well-defined; the canonical comparison is topology-plus-position, so a
 zero-thickness case pins the topology even where positions coincide.
@@ -1039,7 +1128,11 @@ they build on):
 - **`use_even_offset` on a spike** (`Fixture::spike_tri`) — the §4.3 table.
   Compare positions relative to their magnitude: the frame vert lands thousands
   of units away, where single precision is coarser than an absolute epsilon.
-- **`offset` bias** (`±1` vs `0`) — pins the §5.3 off-centre slide.
+- **`use_boundary` with `use_even_offset`**: §6.1's rim factor. Use a reflex corner,
+  which an angle over 180° would send to a factor of 1, and a rim shared by two
+  folded faces, where the projected angle differs from the angle in space.
+- **`offset` bias** (`±1` vs `0`) — pins the §5.3 off-centre slide. With
+  `use_boundary` set, the boundary verts slide too.
 - **`use_relative_offset` all-tagged fan** (`Fixture::irregular_quad`) — the
   lone-quad case where every corner is degree 2 and both neighbours are
   in-region, so the §5.4 factor is the mean of the two incident edges. Pins the
