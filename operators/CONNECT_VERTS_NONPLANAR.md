@@ -201,10 +201,18 @@ For one half-face the operator needs two quantities:
    discusses face normals; the n-gon-robust form is Newell's accumulation of
    cross terms around the perimeter). Crucially, the accumulation is taken over
    **only the arc's vertices** — from `l_a` to `l_b` inclusive — *not* the whole
-   face. The closing pair `(l_b, l_a)` is added first, as in
-   [`../BMESH.md`](../BMESH.md) §11.1.3. This yields the plane the half *wants* to lie in. If the half is
-   degenerate (collinear, zero-area — Newell returns a zero-length normal) the
-   diagonal is rejected for this orientation.
+   face. For the half from `l_a` to `l_b` the sum starts with the pair
+   `(l_b, l_a)`, which is the diagonal, and then takes `(l_a, next)` and so on
+   round to `l_b`. The other half starts with `(l_a, l_b)` and runs from `l_b` to
+   `l_a`. A half of three corners is summed the same way, not with the triangle
+   rule of [`../BMESH.md`](../BMESH.md) §11.1.1. The sum is normalised as in
+   §11.1.4 there. This yields the plane the half *wants* to lie in.
+
+   A half is **degenerate** when the length that the normalisation returns is
+   exactly zero, which means a squared length of at most `1e-35`. There is no
+   other tolerance. If either half is degenerate the diagonal is skipped. A half
+   with corners `(0, 0, 0)`, `(0, -e, e)`, `(1, 0, 0)` has a sum of length
+   `e·√2`: it is accepted at `e = 3e-18` and degenerate at `e = 2e-18`.
 
 2. **The half's planarity error.** Project the half's vertices onto the axis of
    that best-fit normal (the "height" above the half's own plane) and sum the
@@ -229,6 +237,13 @@ fn half_planar_error(mesh: &Mesh, l_a: LoopRef, l_b: LoopRef, half_normal: Vec3)
     error
 }
 ```
+
+A half of three corners has an error of zero in exact arithmetic, and only
+rounding in `f32`. Both diagonals of a quad leave two such halves, so rounding
+decides which one is cut, and the order of each half's sum is part of the rule.
+The quad `(0.1, 0.2, 0.3)`, `(2.2, -0.3, 0.1)`, `(2.0, 1.6, -0.1)`,
+`(-0.5, 1.5, 0.0)` is cut from its second corner to its fourth. Adding the
+closing pair last cuts it from the first to the third.
 
 The error is *not* a max deviation or an RMS — it is the **total absolute height
 variation** walked around the arc. This makes it sensitive to ripple count, not
@@ -448,14 +463,11 @@ planar, so each half scores error `0`):
    two separate flat triangles.
 ```
 
-- `n = 4`, and *either* diagonal yields two triangles, so **both** candidate
-  diagonals score planar error `0 + 0 = 0`. The error cannot separate them, so
-  the §3.2 tie-break decides: the corner-pair scan visits diagonals in cycle
-  order and keeps the first one (strict `<` improvement, so a later equal-error
-  diagonal never displaces it). Whichever diagonal the scan encounters first is
-  the one selected. The fold cosine is then computed only for that winner and
-  handed to the commit gate (§3.4); it is *not* used to pick between the
-  diagonals.
+- `n = 4`, and either diagonal yields two triangles, so in exact arithmetic both
+  candidates score a planar error of zero. In `f32` the two computed errors often
+  differ by rounding, and the lower one wins (§3.1). Only when they are equal does
+  the scan order decide: `{0,2}` comes first, and a later diagonal must be strictly
+  lower to replace it.
 - If the winner's fold exceeds `angle_limit`, it is cut → two triangles. If the
   quad is flat (or its fold is gentler than the tolerance), no cut.
 - **Result (folded, sharp fold):** 4 V, 4 → 5 E, 1 → 2 F. The folded quad
@@ -463,15 +475,10 @@ planar, so each half scores error `0`):
   selected diagonal.
 - **Result (flat quad):** unchanged (§5.1).
 
-A subtlety the A/B test must respect: on a folded quad **both** diagonals score
-error `0`, so *which* diagonal is cut is decided by the **cycle-order
-first-improvement rule alone** (§3.2 — strict `<`, so the first-encountered
-diagonal wins the tie). The fold cosine does not select the diagonal; it only
-decides, via §3.4, *whether* the selected diagonal is cut at all. The fixture is
-built so the two diagonals are **not** symmetric (their folds differ, so at most
-one exceeds the tolerance) — this makes the *cut-or-not* outcome unambiguous
-regardless of which diagonal the scan happens to pick first, so both
-implementations agree on the result (§6, §7).
+The fold angle does not enter the error, so making one diagonal's fold sharper
+than the other's does not make it win. The fold cosine only decides, through §3.4,
+whether the selected diagonal is cut. An implementation has to compute the errors
+in §3.1's order to select the same diagonal.
 
 ### 5.3 Non-planar pentagon → recursive multi-cut
 
@@ -520,11 +527,10 @@ face set, `angle_limit`, and input mesh, the post-operator meshes are
   the **commit condition** (§3.4 — fold cosine vs `cos(angle_limit)`), and the
   **recursion order** (the LIFO work stack over the deterministic seed). All are
   deterministic functions of the geometry and the tolerance, so a faithful
-  implementation lands the same pieces. The error tie-break (§3.2,
-  first-improvement in cycle order) is the subtle part: when two diagonals score
-  *equal* error (the folded-quad case, §5.2, both errors `0`), the one
-  encountered first in the corner-pair scan wins, and the two implementations
-  must scan corner pairs in the same order to agree.
+  implementation lands the same pieces. The two diagonals of a folded quad differ
+  only in the rounding of their errors (§5.2), so the errors must be computed in
+  `f32` in §3.1's order. When the computed errors are equal, the diagonal met first
+  in the corner-pair scan wins, so the scan order must match too.
 
 - **Sub-piece customdata identity.** Each split inherits per-face / per-loop
   customdata from the parent via SFME (§4). Pinning this requires per-face /
@@ -574,9 +580,8 @@ to act on — every existing polygon fixture is built flat in the XY plane:
 - **`folded_quad(fold)`** — a quad creased out of the XY plane: corners `0` and
   `2` on the base plane, with `1` and/or `3` displaced in `z` by an amount keyed
   to `fold` so the quad folds along one diagonal by a controllable angle. The
-  two diagonals are made deliberately **asymmetric** (only one fold is the sharp
-  crease, or the two creases differ) so the §3.2 lowest-error tie-break is
-  unambiguous and both back-ends pick the same diagonal (§5.2). This is the
+  two diagonals fold by different angles, which does not decide the one selected:
+  that is the lower computed error (§5.2). This is the
   canonical minimal non-planar fixture and the one the `angle_limit` contrast
   pair (§5.4) runs at two tolerances.
 

@@ -323,10 +323,9 @@ at its no-op default — SURFACE because its cubic's smoothstep
 parameterization fixes the lone `t = 1/2` sample on the chord midpoint
 (`B(1/2) = 1/2`, §6.2.3). (At `cuts ≥ 2`, SURFACE at `smooth = 0` stays on
 the chord *line* but re-spaces its interior verts by smoothstep — *near*
-LINEAR, not exact; §6.2.3.) **PATH is the exception** — it deviates from
-LINEAR on any strip that bends along its length even at `smooth = 0`
-(§6.2.2). So on a non-bending strip the LINEAR placement is the common
-baseline all modes share at `cuts = 1`.
+LINEAR, not exact; §6.2.3.) **PATH is the exception**: it deviates from
+LINEAR even at `smooth = 0`, unless both rim normals lie along the line between the
+rail centres (§6.2.4).
 
 Because the placement is a single lerp at `t = 0.5`, the core result is
 bit-stable up to the canonical position quantum (per
@@ -556,16 +555,18 @@ the strip, `j = 1 .. N`), where does each level-`j` vert go?
 - **`LINEAR`** (the core, §5 / §6.1.4) places each level-`j` vert on the
   **straight chord of its own rung**, at `(1 − t_j)·a_i + t_j·b_i`. The
   inserted rings are flat slices across the strip. This is the baseline
-  the other two modes deviate from; on a strip that does not bend along
-  its length, all three modes lie on the same chord *line* (PATH and
-  SURFACE both coincide with LINEAR exactly at `cuts = 1`; SURFACE re-spaces
-  its interior verts along that line by smoothstep at `cuts ≥ 2`, §6.2.3).
+  the other two modes deviate from. PATH equals it only at `cuts = 1`, and only
+  when both rim normals lie along the line between the rail centres (§6.2.4).
+  SURFACE equals it at `cuts = 1` with `smooth = 0`, and on a strip that does not
+  bend at any `smooth`. At `cuts ≥ 2` and `smooth = 0` both re-space the interior
+  verts by smoothstep.
 - **`PATH`** routes the inserted rings along the strip's **bent centre
   path**, rotating each ring's cross-section to follow the path's turning
   so the rings stay square to a folded strip rather than chording across
-  the fold. PATH diverges from LINEAR **as soon as the strip bends along
-  its length**, *even at `smooth = 0`* — the divergence comes from the
-  rim-ring orientations, not from a bulge amount (§6.2.2).
+  the fold. PATH diverges from LINEAR when either rim normal is not along the line
+  between the rail centres, *even at `smooth = 0`*: the divergence comes from the
+  rim-ring orientations, not from a bulge amount (§6.2.2). A flat strip can have
+  such a normal too (§6.2.4).
 - **`SURFACE`** pulls each inserted ring onto a **smooth cubic that meets
   the two rim rings tangentially**, giving a rounded cross-section. At
   `smooth = 0` the cubic collapses onto the chord *line* (no off-chord
@@ -590,72 +591,116 @@ Both non-linear modes share the same two pieces of per-strip setup
 #### 6.2.1 Shared setup — rim-ring centres, normals, and reconciliation
 
 Before any vert is moved, the operator reduces each of the two rim rings to
-a **centre point** and a **unit normal**:
+a **centre point** and a **normal**, which has unit length except in the
+short-sum cases below:
 
-- **Centre.** An **edge-length-weighted** average of the rim ring's vert
-  positions, *not* a plain arithmetic mean: each vert is weighted by the
-  sum of the lengths of its two incident ring edges, and the weighted sum is
-  divided by the total weight —
+- **Centre.** An average of the ring's vert positions, each weighted by the
+  lengths of its two ring edges:
 
   ```
      center = ( Σ_v  (len(prev_edge_at_v) + len(next_edge_at_v)) · v.co )
               / Σ_v  (len(prev_edge_at_v) + len(next_edge_at_v))
   ```
 
-  so longer spans pull the centre toward them and a ring with unevenly
-  spaced verts is not biased toward the densely-sampled side. Call them
-  `center_A`, `center_B`. For a ring of equal-length edges this reduces to
-  the plain mean, but it generally does **not** — re-derive worked examples
-  against the weighted form (§6.2.2). These are the endpoints of the strip's
-  centre path: the path runs from `center_A` to `center_B`, threading down
-  the middle of the strip *lengthwise* (rail-to-rail), not across a single
-  rung.
-- **Normal.** The **area-weighted (Newell-style) ring normal** of each rim
-  ring. This is *not* a best-fit / least-variance plane fit (a PCA
-  covariance-eigenvector axis); the two coincide only for a *planar* ring
-  and diverge — in both **direction and roll** — for a non-planar
-  (twisted/helical) rim, which is exactly the case PATH must get right.
-  Construct it by **Newell's method**: walk the ring's verts in loop order
-  as a *closed* polygon (the last vert wraps back to the first) and
-  accumulate, for each consecutive pair `(v_prev, v_curr)`, the Newell edge
-  term — the running sum whose components are
+  An open rim is treated as closed: the segment from its last vert to its first
+  counts in the weights of both. A ring of equal-length edges gets the plain mean.
+  Longer spans pull the centre toward them, so an unevenly spaced ring is not biased
+  toward its densely sampled side. Call the centres `center_A` and `center_B`. They
+  are the ends of the strip's centre path, which runs from rail to rail.
 
-  ```
-     no.x += (v_prev.y − v_curr.y) · (v_prev.z + v_curr.z)
-     no.y += (v_prev.z − v_curr.z) · (v_prev.x + v_curr.x)
-     no.z += (v_prev.x − v_curr.x) · (v_prev.y + v_curr.y)
-  ```
+  [`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §3.3 gives the order of the two sums, the
+  multiplication by the reciprocal of the total weight, and the zero-weight case.
+  Here the centres are computed for each pair of rims, on the lists below after B's
+  has been put in step with A's. The order matters because the reconciliation below
+  tests a sign against `center_A − center_B`: a normal that is perpendicular to it
+  up to rounding can flip.
+- **Normal.** The Newell sum of the ring's list
+  ([`../BMESH.md`](../BMESH.md) §11.1.3), normalised as in §11.1.4 there. An
+  open ring is summed as a closed one, so its (last, first) pair counts although
+  no mesh edge joins those verts. A least-variance plane fit is a different
+  vector on a non-planar ring. Call the results `normal_A` and `normal_B`.
 
-  over every edge of the closed ring, then **normalise** the accumulated
-  vector. This is the 3D shoelace / signed-projected-area normal: each edge
-  contributes in proportion to the (signed) area it sweeps, so the result is
-  area-weighted and robust to a non-planar ring rather than snapping to the
-  least-variance axis a covariance fit would pick. Its **sign/orientation**
-  follows the ring's winding order (right-hand rule around the loop); the
-  reconciliation step below is what fixes the two rims' signs relative to
-  each other, so the only thing the raw construction must get right is the
-  winding-determined axis, not an absolute up/down. Call the results
-  `normal_A`, `normal_B`.
+**The lists.** Every sum in this section follows its ring's list. The normal sums
+start with the pair (last, first), then take (first, second) and so on. The list's
+direction gives the normal its sign, and its first vert decides the rounding.
 
-  For a **degenerate/collinear** ring the accumulated Newell vector has
-  near-zero length (no swept area); in that case substitute a fallback
-  normal aligned to the centre-to-centre direction. The fallback is itself
-  area-weighted in the same Newell spirit — it accumulates, per ring edge,
-  the component of that edge's perpendicular that lies in the plane normal
-  to the supplied centre-to-centre axis (`(edge × axis) × edge`-style,
-  summed over the ring, then normalised) — so a *valid* ring and a
-  *fallback* ring are produced by the same kind of edge-summed accumulation,
-  never by a covariance eigen-decomposition.
+1. The rim edges are the strip faces' edges that are not rungs. They are chained
+   into lists by the discovery rule of [`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §3.2,
+   with the earliest stored rim edge as the first seed. With exactly two rims,
+   rail A is the ring that holds this edge. If a seed edge stores its ends as
+   `s0`, `s1`, a closed ring's list starts at `s0`, runs away from `s1` and ends at
+   `s1`. An open ring's list runs from the end on `s1`'s side, through `s1` and then
+   `s0`, to the end on `s0`'s side.
+2. Rail B's list is rotated or reversed to be in step with A's, which does not
+   change. On a strip of quads, the vert at each position of B's list is then the
+   far end of the rung at the same position of A's, so B's own seed edge has no
+   effect.
 
-The two rim normals are then **reconciled to face each other along the
-centre path**. Let `between = center_A − center_B`. Flip `normal_A` if it
-points the same way as `between` (so it points *back* toward B), and flip
-`normal_B` if it points opposite to `between` (so it points *toward* A).
-After this step the two normals are oriented as a Bézier curve's end
-tangents would be: each leans out of its rim ring toward the other end of
-the strip. This reconciliation matters because the normals are reused as
-**spline handle directions** below, and a mis-oriented handle would bend
-the path the wrong way.
+With more than two rims, each connected pair of rims is processed once. The pairs
+are collected by taking the rims in discovery order and, for each, the rungs around
+its list's first vert, so their order is deterministic. Which rim of a pair is A and
+which is B depends on where the two lists lie in memory. A list that was rotated or
+reversed as B for one pair stays so for the next.
+
+```
+   open strip, faces created (0,1,4,3) then (1,2,5,4); rungs 0-3, 1-4, 2-5
+
+   earliest rim edge (0,1): s0 = 0, s1 = 1
+   list A  [2, 1, 0]        terms (0,2), (2,1), (1,0)
+   list B  [5, 4, 3]        terms (3,5), (5,4), (4,3)
+```
+
+**A short sum.** If the length that the normalisation returns is below `1e-10`,
+the normal is discarded and a second sum replaces it. Let `axis` be
+`center_A − center_B`, normalised as in §11.1.4. Over the same pairs in the same
+order:
+
+```rust
+let d = p_curr - p_prev;
+acc += d.cross(axis.cross(d));
+```
+
+This is the open-path sum of [`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §5.2, and it
+is normalised the same way. If its returned length is below `1e-10` too, `z` is
+then set to `1` and `x` and `y` keep their values:
+
+| Newell length | Second sum's length | Normal |
+|---|---|---|
+| at least `1e-10` | not computed | the unit Newell normal |
+| below `1e-10` | at least `1e-10` | the second sum's unit vector |
+| below `1e-10` | below `1e-10`, squared length above `1e-35` | `(n_x, n_y, 1)`, not unit length |
+| below `1e-10` | squared length at most `1e-35` | `(0, 0, 1)` |
+
+- The limit applies to a length, which for the Newell sum is twice the area: a
+  ring `(0, 0, 0)`, `(0, 0, 1)`, `(0, w, 2)` has a sum of length `w`.
+- A ring of two verts always has a zero Newell sum and takes the second sum.
+- The last two rows apply when every edge of the ring runs along `axis` or nearly
+  so, when the ring is very small (edges of about `1e-5`), and when the centres
+  coincide, so that `axis` is zero. With an exactly zero second sum the normal is
+  `(0, 0, 1)` whatever the axis is, not the axis itself. Later steps use
+  the vector of the third row as it is, without normalising it.
+- A straight rim away from the origin usually does not take the fallback. Its
+  Newell sum is rounding error, which is longer than `1e-10` at ordinary
+  coordinates. Rail A `(1.9, 10, 9.3)`, `(2.9, 10, 10.3)`, `(3.9, 10, 11.3)` with
+  rail B `(5.9, 10, 9.3)`, `(6.9, 9, 10.3)`, `(5.9, 8, 11.3)` is such a case: adding
+  A's closing pair last moves an inserted vert by more than 1.
+- A length of infinity, from a squared length that overflows, is not short. The
+  normal stays `(0, 0, 0)`.
+
+The two rim normals are then **reconciled** so that each points along the centre
+path toward the other rim. Let `between = center_A − center_B`, not normalised.
+Negate `normal_A` if `normal_A · between > 0`, and negate `normal_B` if
+`normal_B · between < 0`. The normals are spline handle directions below, so a
+wrong sign bends the path the wrong way.
+
+A product of exactly zero negates nothing, and the sign then comes from the
+direction of the ring's list. This happens to a rail that bends within the plane
+of a flat strip. Take rail A `(0, 0, 0)`, `(1, 1, 0)`, `(2, 0, 0)` and a straight rail B
+`(0, 4, 0)`, `(1, 4, 0)`, `(2, 4, 0)`, with the faces created as in the diagram
+above. List A is `[2, 1, 0]`, so `normal_A` is `(0, 0, 1)` and stays so. B is
+straight and takes the second sum. With `cuts = 1` and `smooth = 0`, PATH puts
+the middle rung's vert at `z = -0.354`. Walking the rail the other way gives
+`+0.354`.
 
 ```
    strip seen edge-on, bending along its length:
@@ -794,7 +839,10 @@ sampled centre for interior level `i`.
 
 Note `smooth` only scales the handle offsets. At `smooth = 0` the handles
 collapse onto the centres, so the Bézier degenerates to the **straight
-segment** `center_A → center_B` and `path[i]` is the straight lerp. The
+segment** `center_A → center_B`. The samples are not evenly spaced on it: with
+both handles on the ends, parameter `t` lands at the smoothstep fraction
+`B(t) = t²(3 − 2t)`, as in SURFACE (§6.2.3). Only `t = 1/2`, the one sample of
+`cuts = 1`, is at its even position. The
 path being straight does **not** make PATH equal to LINEAR, because the
 divergence comes from the frames in step 2 and the transport in step 3.
 
@@ -839,9 +887,9 @@ are the *rim-ring normals*, which on a folded/twisted strip point in
 genuinely different directions, whereas the interior `dir[i]` track the
 (possibly straight) path tangent. So the frame rotates as it sweeps from rim
 A's orientation to rim B's. This is exactly why PATH ≠ LINEAR at `smooth = 0`
-on a fold, and why it *does* equal LINEAR on a strip that does not bend
-(there `normal_A`, `normal_B`, and the path tangent all agree, so every
-minimum-twist frame is identical and no rotation happens).
+on a fold. When `normal_A` and `−normal_B` both equal the path tangent, every
+minimum-twist frame is identical and no rotation happens; PATH then equals LINEAR
+at `cuts = 1` (§6.2.4).
 
 **Step 3 — reference triangles and triangle transport.** This is where the
 prior "rigid reframe" description was wrong. The transport is defined by a
@@ -1175,19 +1223,28 @@ above.
 | Mode | Inserted vert lands on | Diverges from LINEAR when |
 |---|---|---|
 | `LINEAR` | straight chord of its rung at `t_j` | — (baseline) |
-| `PATH` | rim verts transported into each level's minimum-twist frame via the per-level reference-triangle map (§6.2.2 step 3), then blended | strip **bends along its length** (rim normals differ), *including* `smooth = 0` |
+| `PATH` | rim verts transported into each level's minimum-twist frame via the per-level reference-triangle map (§6.2.2 step 3), then blended | either reconciled rim normal is not along the line between the rail centres, *including* at `smooth = 0`; *and* for `cuts ≥ 2` the levels are not evenly spaced (smoothstep at `smooth = 0`) |
 | `SURFACE` | per-ring cubic meeting both rims tangentially | `smooth > 0` (off-chord bulge scales with `smooth`); *and* at any `smooth` for `cuts ≥ 2`, the interior verts re-space along the chord by smoothstep `B(t)=t²(3−2t)` — `cuts = 1` is the only case exact to LINEAR at `smooth = 0` (smoothstep fixes `t = 1/2`) |
 
 Degeneracy fallbacks (both modes):
 
-- **Flat / non-bending strip.** Both modes reproduce LINEAR, but for
-  *different* reasons, matching the table above:
-  - **PATH** coincides with LINEAR because the strip does not bend along its
-    length: the two rim normals are equal and the path tangent agrees with
-    them, so every minimum-twist frame is identical and no cross-section
-    rotation happens. (PATH still diverges from LINEAR the moment the strip
-    *does* bend, even at `smooth = 0`; a flat strip is the one case where it
-    coincides.)
+- **Flat / non-bending strip.** Each mode reproduces LINEAR only under its own
+  conditions, matching the table above:
+  - **PATH** coincides with LINEAR at `cuts = 1` when both reconciled normals lie
+    along the line between the rail centres, whatever `smooth` is: every
+    minimum-twist frame is then identical. Two parallel planar rings facing each
+    other, as on a tube, meet this. Being flat is not enough, nor are straight
+    rails. On a flat strip:
+    - a rail that bends within the strip's plane has a normal perpendicular to that
+      plane, and PATH lifts verts out of it (§6.2.1);
+    - a straight rail that takes the second sum has a normal at right angles to the
+      rail, which is along the centre line only if the rail crosses that line at a
+      right angle;
+    - a straight rail whose Newell sum is rounding error of `1e-10` or more has a
+      normal that the rounding decides.
+
+    At `cuts ≥ 2` PATH differs from LINEAR on every strip at `smooth = 0`, because
+    the levels sit at the smoothstep fractions (§6.2.2 step 1).
   - **SURFACE** stays on the chord *line* here at every `smooth`: its rim
     surface tangents point *along the chord*, across the strip toward the
     other rail (§6.2.3 step 1), so even at `smooth > 0` the handles extend
@@ -1205,9 +1262,11 @@ Degeneracy fallbacks (both modes):
 
   (This is why a flat fixture makes a PATH/SURFACE test vacuous — pick a
   folded strip; §7.)
-- **Degenerate rim ring** (collinear or zero-area). Its computed normal
-  falls back to the centre-to-centre aligned direction (§6.2.1), so the
-  spline still has a defined handle direction rather than a NaN.
+- **Degenerate rim ring.** A rim whose Newell sum has a length below `1e-10` takes
+  the second sum of §6.2.1, which is at right angles to the ring's segments rather
+  than along the centre line. If that sum is short too, the normal is
+  `(n_x, n_y, 1)` or `(0, 0, 1)`. A collinear rim does not always get there, since
+  the rounding of its Newell sum can exceed the limit.
 - **Stale surrounding-face normals (SURFACE only).** The surface tangents of
   §6.2.3 step 1 read the *stored* normals of the surrounding faces. If those
   normals are uncomputed (a mesh built without a normals pass), every tangent
@@ -1428,8 +1487,9 @@ levels `i = 1 .. cuts` are re-scaled.
     per-strip spline the §6.2.2 PATH setup samples). It is built and sampled
     whenever the profile cache is active, even under SURFACE, because the
     profile needs a smooth centre reference to blend against. At
-    `smooth = 0` the handles collapse and this spline degenerates to the
-    same straight centre-axis line LINEAR uses.
+    `smooth = 0` the handles collapse and this spline runs along the
+    straight centre-axis line LINEAR uses, but its samples sit at the smoothstep
+    fractions `B(t_i)`, not at `t_i` (§6.2.2 step 1).
 
   The final position is
 
@@ -1454,10 +1514,10 @@ levels `i = 1 .. cuts` are re-scaled.
   earlier no-op concern — "LINEAR's reference equals its placed point, so
   the lerp does nothing" — only arises if `ref_co[i]` is mistakenly taken as
   the rung's own chord point; taking it from the **rim-centre line** removes
-  it. (Under SURFACE the `placed_co`-vs-`ref_co` gap has a *second*
-  contribution at `smooth = 0`: even on a strip whose rungs all pass through
-  the axis, the smoothstep placement and the straight centre-axis sample sit
-  apart in *parameterization* — §6.2.3 — so the lerp still bites.)
+  it. Under SURFACE at `smooth = 0`, `placed_co` and `ref_co[i]` both sit at the
+  smoothstep fraction `B(t_i)`, one along the rung's chord and the other along the
+  centre axis. Their spacing therefore adds nothing to the displacement, and a rung
+  that lies on the axis is not moved by the profile, as under LINEAR.
 
 - **`PATH` — scale the per-level reference triangle.** PATH does not lerp.
   Instead `shape_size[i]` is the **leg length `s`** of level `i`'s
@@ -1611,19 +1671,18 @@ Strong A/B cases to cover (building on the fixtures in
   *different* geometric conditions, so they need *different* fixtures — a
   single "folded strip" does not suffice for both, and the foundational
   flat `coplanar_strip` is the wrong input for either *off-chord* divergence
-  (every mode coincides off-chord on a flat strip). Note one subtlety for
+  (its rails are straight and at right angles to the line between their centres, so
+  no mode leaves the chord). Note one subtlety for
   SURFACE: at `cuts ≥ 2` it re-spaces its interior verts along the chord by
   smoothstep even at `smooth = 0` (§6.2.3), so SURFACE is *near* LINEAR, not
   exactly LINEAR, on a flat `cuts ≥ 2` strip — the *off-chord* divergence
   below is the separate, `smooth > 0` effect:
-  - **PATH** diverges when the two rim rings sit in **non-parallel planes**
-    (§6.2.1 / §6.2.2 rim-frame rotation), *even at `smooth = 0`*. A strip
-    merely curved along its length keeps its rims congruent and coplanar
-    (parallel normals — vacuous); a **twisted** strip (each rung rotated
-    about the length axis, so the rims spiral into non-parallel planes)
-    forces the divergence. The rims must also be non-collinear so each has a
-    non-degenerate Newell ring normal (§6.2.1) rather than the
-    centre-to-centre fallback.
+  - **PATH** diverges when a reconciled rim normal is not along the line between
+    the rail centres (§6.2.4), *even at `smooth = 0`*. A **twisted** strip (each
+    rung rotated about the length axis, so the rims spiral into non-parallel
+    planes) gives such normals. For a fixture that does not depend on rounding or on
+    the short-sum rules, give each rail a Newell sum well above `1e-10`, so not a
+    straight rail; §6.2.1's short sums need fixtures of their own.
   - **SURFACE** diverges *off the chord* only for `smooth > 0` (§6.2.3),
     and only when the rim verts have **off-chord surrounding-surface
     tangents** — i.e. faces *outside* the subdivided strip whose tangent

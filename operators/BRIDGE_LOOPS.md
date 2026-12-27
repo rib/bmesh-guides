@@ -226,10 +226,23 @@ the next vertex), both taken cyclically. The centre is `Σ w_i p_i / Σ w_i`,
 and the origin when every weight is zero.
 
 On an open chain the closing segment adds the end-to-end distance to the
-weights of the head and the tail. The centre does not depend on walk
-direction or on which vertex a ring starts at. The operator computes every
-centre once, right after discovery, and reuses it for the loop ordering (§4.3)
-and for every pair the loop takes part in (§5).
+weights of the head and the tail.
+
+Both sums are `f32` sums that start with the tail, then take the head, the second
+vertex and so on to the one before the tail. The weighted sum is then multiplied
+by the reciprocal `1 / Σ w_i`, computed once. The centre is therefore independent
+of the walk direction and of a ring's first vertex only up to rounding.
+
+The operator computes every centre once, right after discovery, on the list as
+discovery left it (§3.2). It does not recompute a centre when a later step flips or
+rotates the list, and it reuses the centre for the loop ordering (§4.3) and for
+every pair the loop takes part in (§5).
+
+The last bits of a centre can decide the band's winding. Two rings side by side in
+one plane have normals perpendicular to the line between their centres, so the sign
+of the products in §5.2 and §5.3 is the sign of a rounding error unless the
+coordinates make it exactly zero. Two open chains on one line depend on it in the
+same way.
 
 ### 3.4 Selections with a branch vertex
 
@@ -344,7 +357,8 @@ order.
 
 With more than two loops the operator rebuilds the list greedily:
 
-1. Take the mean of all loop centres (§3.3). The first loop is the one whose
+1. Take the mean of all loop centres (§3.3): their sum in list order, multiplied by
+   the reciprocal of their number. The first loop is the one whose
    centre has the largest squared distance from that mean. On a tie, the
    earlier loop in discovery order wins.
 2. Repeatedly append the remaining loop with the lowest score against the
@@ -427,24 +441,40 @@ Each loop gets a normal. The rule depends on the path:
 
 - **Closed path.** Each loop's normal is the Newell sum
   ([`../BMESH.md`](../BMESH.md) §11.1.3) of its vertex list in its current
-  order, including the tail-to-head pair. It follows the walk direction by
-  the right-hand rule, so reversing the list negates it.
+  order. The sum starts with the (tail, head) pair, then takes (head, second),
+  (second, third) and so on to the tail. It follows the walk direction by the
+  right-hand rule: reversing the list negates it, up to rounding.
 - **Open path.** Let `axis` be `between_loops_dir` normalized as in
   [`../BMESH.md`](../BMESH.md) §11.1.4. It is the zero vector when the two
   centres coincide, and also when both centres are finite but more than about
   `1.84e19` apart, where the squared distance overflows. Sum one term per
-  consecutive vertex pair of the cyclic list, including tail to head:
+  consecutive vertex pair of the cyclic list, in the closed path's order:
 
   ```rust
-  // For each consecutive pair (p_prev, p_curr), tail -> head included:
+  // For each consecutive pair (p_prev, p_curr), beginning with (tail, head):
   let d = p_curr - p_prev;
   acc += d.cross(axis.cross(d));   // equals axis * |d|^2 - d * dot(d, axis)
   ```
 
   Each term is the axis with its component along that segment removed, scaled
-  by `|d|²`. The term is unchanged when `d` is negated, so the sum does not
-  depend on the loop's walk direction, and the sum's dot product with `axis`
-  is never negative.
+  by `|d|²`. The term is unchanged when `d` is negated, so the sum depends on
+  the loop's walk direction only through rounding, and its dot product with `axis`
+  is not negative beyond rounding.
+
+The order of the pairs decides the normal of a ring whose area cancels. Take the
+hourglass ring
+
+```
+0 (3.4, -1.1, 0.3)   1 (6.4, -1.1, 2.3)   2 (3.4, 0.9, 0.3)   3 (6.4, 0.9, 2.3)
+```
+
+with wire edges stored in the order (0,1), (1,2), (2,3), (3,0), and above it the
+square `(3.4, -1.1, 4.3)`, `(7.4, -1.1, 4.3)`, `(7.4, 2.9, 4.3)`, `(3.4, 2.9, 4.3)`.
+The seed edge is (0,1), so the hourglass's list is `[0, 3, 2, 1]` (§3.2). It encloses
+no area. Starting with (tail, head), the pair (1, 0), its sum in `f32` is
+`(0, 0, -2.4e-7)`, which is far longer than the limit below, and the normal is
+`(0, 0, -1)`. Ending with that pair, the sum is exactly zero and the normal is the
+fallback `(0, 0, 1)`: the rungs then join other vertices.
 
 Either sum is normalized as in [`../BMESH.md`](../BMESH.md) §11.1.4, in `f32`.
 If the length that step returns is below `1e-10`, the normal's `z` component is
