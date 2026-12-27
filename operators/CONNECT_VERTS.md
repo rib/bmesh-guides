@@ -39,7 +39,7 @@ across the faces that contain them.
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
 | `verts` | vert set | (required) | The input ("tagged") verts. Each face that has two or more tagged corners is a candidate for splitting. |
-| `faces_exclude` | face set | empty | Faces that must never be split, regardless of how many tagged corners they carry. Tagged-but-excluded faces are skipped entirely. The editor uses this to protect hidden faces. |
+| `faces_exclude` | face set | empty | Faces that must never be split, regardless of how many tagged corners they carry. Their sides between tagged corners are still reported (§3.1). The editor uses this to protect hidden faces. |
 | `check_degenerate` | bool | `false` | When set, each candidate chord is tested against the face's projected outline before it is cut, and dropped if it fails (§5.2). When clear, a cheaper *optimal* pairing filter is used instead (§5.1). |
 
 The operator emits one output buffer:
@@ -155,7 +155,7 @@ input verts to find candidate faces and seed the output flags, and a
 2. Tag every input vert with a VERT_INPUT mark.
 3. For each input vert `v`, walk the loops around `v` (its disk of incident
    face corners). For each incident face `f`:
-   - If `f` is EXCLUDE-marked, skip it.
+   - If `f` is EXCLUDE-marked, do not collect it. Step 4 still applies.
    - Otherwise mark `f` with a FACE_TAG mark (once — re-visits are
      idempotent). If `f` has **more than three corners** (`f.len > 3`),
      push it onto the candidate-face work list. Triangles are deliberately
@@ -164,12 +164,15 @@ input verts to find candidate faces and seed the output flags, and a
    pairs**: if the corner *before* `v` on a face is also tagged, flag the
    edge into `v`'s predecessor into `edges.out`; likewise for the corner
    *after* `v`. This records the "these two tagged verts are already joined
-   by an existing edge" no-op pairs (§7) before any splitting begins.
+   by an existing edge" no-op pairs (§7) before any splitting begins. It is done
+   on every incident face, excluded faces and triangles too.
 
 The candidate-face list may contain a face once even though several of its
 corners are tagged — the FACE_TAG mark dedups it. Order in the list follows
-the order input verts are iterated and their disks are walked; the per-face
-phase pops faces off this list one at a time.
+the order input verts are iterated and their disks are walked. The per-face
+phase pops faces off its end, so the face collected last is connected first. That
+order decides which new edges and faces are stored first. It can also decide which of
+two faces is cut, when both have the same two tagged corners (§4.2).
 
 ### 3.2 Why a vert-seeded collection, not a face scan
 
@@ -245,8 +248,8 @@ first anchor to the last. Each pair is a *candidate chord*.
 The pairing is "chain through the anchors in cycle order, then close the
 loop", **not** "all pairs" (that would be the full diagonal set, which
 would over-cut). With `m` anchors the consecutive scheme produces up to `m`
-candidate chords (the chain of `m − 1` plus the closing one). Two
-suppression rules trim this set down:
+candidate chords (the chain of `m − 1` plus the closing one). Four
+rules trim this set down:
 
 - **Adjacent anchors are skipped.** If two consecutive anchors are
   *immediate neighbours* on the face (the corner between them is zero
@@ -260,6 +263,14 @@ suppression rules trim this set down:
   same pair again. The closing chord is therefore dropped whenever it would
   re-emit the very first candidate, so two non-adjacent anchors yield
   exactly one chord, not two coincident ones.
+- **A pair that this call has already joined is dropped.** If an edge joins the two
+  vertices, and the operator made or adopted that edge as a chord in a face it
+  connected earlier, the pair is dropped. Only consecutive pairs are tested, not the
+  closing pair. An edge that is in `edges.out` only because both its ends are tagged
+  (§3.1 step 4) does not count. The test is made when the face is paired, after the
+  faces before it were cut and before the filter of §5.
+- **With no consecutive pair left, there is no closing pair.** If the rules above drop
+  every consecutive pair, the face is left alone.
 
 For the common cases this reduces to:
 
@@ -314,11 +325,13 @@ chord-cut order to be reproducible: the faces are visited in `a`'s
 disk-iteration order, and a face replaces the current best **only on a
 strictly higher** score. So when two shared faces score *equally*, the one
 **encountered first** in `a`'s disk order wins — no later equal-scoring face
-can displace it. For every input the feature matrix (§11) covers there is at
-most one shared face per tagged pair, so the test reduces to "is `f` the
-single shared face?" and the tie-break never arises; it is documented here
-only so a parity implementation matches BMesh on the multi-shared-face
-inputs a future test might add.
+can displace it. The case in §11 of two faces that share the
+tagged pair is such a tie: the chord cuts a zero-area piece off either face, so the
+two score the same.
+
+The faces are scored as they are when `f` is filtered. Once the best face has been cut,
+`a` and `b` are neighbours in its pieces, and `f` could win. The rule of §4.2 for pairs
+already joined drops the pair before that.
 
 This filter guards the case where two tagged verts are corners of **two**
 faces at once (they share more than one face). Without it, both faces would
@@ -484,44 +497,33 @@ their input use the cheaper default.
 After filtering, the surviving candidate chords for the face are cut one at
 a time. This phase has a subtlety the dissolve `use_face_split` pre-pass
 does not: **the face identity changes as chords are cut**, so each chord
-must be drawn on whichever sub-face currently contains *both* its endpoints.
+is cut in the face that the split before it created (§6.1).
 
 ### 6.1 Re-resolving the face per chord
 
-Each split turns the working face into two. A later chord's two endpoints
-may now lie on *one* of those two halves (they cannot straddle, because
-chords in cycle order never cross — §4.3). So before cutting chord `i`, the
-operator must re-locate the loop of each endpoint *on the current working
-face*, rather than caching the loops resolved up front.
+The working face is the face itself for the first chord. After each split it is the
+**new** face that the split returned
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3). No other piece is
+ever looked at again.
 
-**Which half the next chord lives on.** SFME's survival contract
-([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3) is what
-makes the re-resolution well-defined: a split returns `(new_face, new_edge)`
-where the **input face handle survives** as the half carrying the boundary
-from `l_a` round to `l_b`, and `new_face` is the other half. Connect-verts
-ignores which named handle ends up where and instead **re-derives** the
-working face for each chord by looking up its two endpoints fresh: it
-re-derives each endpoint's loop on the current working face, locating the
-loop on whichever sub-face still has that endpoint as a corner (the
-`face_corner_loop` lookup of §9). Because consecutive-cycle chords never
-cross (§4.3), both endpoints of the next chord are always corners of exactly
-one of the two sub-faces, and the fresh lookup lands the split there. If a
-lookup returns null — an endpoint is no longer a corner of the face being
-inspected — that chord simply isn't drawn on this face (it belongs to a
-sub-face produced by a different cut, or was nulled by the filter).
+A chord is kept as two vertices, not as the two corners that §4 paired. Just before
+the cut, look each vertex up on the working face: take its first corner in loop order,
+starting at the face's first corner. §8.3 there says which corner is first after a
+split. Then split from the first vertex's corner to the second's.
 
-The single authoritative listing of this loop is the `cut_chords` function in
-§9: it does the fresh per-endpoint lookup, the §6.2 reuse decision, and the
-§6.3 deferred-doubles collection in one place. The prose here describes that
-listing; it is not duplicated as a separate, simpler block, because a block
-that unconditionally chained `working = f_new` without the fresh lookup would
-be wrong on the multi-chord path.
+On a face that visits each tagged vertex once, the new face always has both ends of
+every later chord. The surviving handle keeps the corners from the chord's first end
+round to its second. The new face has the rest, and the later anchors and the first
+one are there. This also holds when §5 dropped some of the chords.
+
+On a face that visits a tagged vertex more than once, the lookup can find another visit
+than the one that was paired. The cut then runs from that corner, the split is
+refused, or an end of a later chord is missing. §6.4 covers the last two.
 
 ### 6.2 Pre-existing edge between a tagged pair
 
 If a candidate chord's two endpoints already happen to be joined by an edge
-that is *not on this face's perimeter* — an interior diagonal or a wire edge
-that some prior operation left behind — connect-verts invokes SFME's
+— a wire edge, or an edge of any face — connect-verts invokes SFME's
 **edge-reuse variant** ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
 §8.3.1) rather than the plain split: it tests for the existing edge with an
 edge-existence query and passes the resulting `edge_exists` boolean to the
@@ -543,10 +545,28 @@ is the same duplicate-face outcome the triangulate operator reaches by its own
 edge-reuse route (see
 [`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §9.4
 for the duplicate-tri contract). After each reuse split, connect-verts checks
-both resulting sub-faces for a duplicate and **defers** removal: it records the
-offending sub-faces and kills them only after the whole face's chord list has
-been processed (killing mid-loop would invalidate the working-face
-re-resolution of §6.1). On the overwhelmingly common path (no pre-existing
+both resulting sub-faces for a duplicate and **defers** removal until cutting stops in
+the face, whether its chords are all cut or one ended it early (§6.4). Removing a piece
+sooner could remove the working face of the next chord (§6.1).
+
+A duplicate is recorded by one of its corners, not as a face. For the piece that kept
+the old face, that is the corner at the chord's first vertex. For the new face, it is
+the corner at the second vertex. When cutting stops, the face that has the recorded
+corner **then** is removed. A later chord can split the duplicate and leave that corner
+in another piece, and the piece removed is then not a duplicate.
+
+For example, take the face `(a, z, b, c, m, d, n)` with `a`, `b`, `c` and `d` given, and
+an excluded face `(a, b, c, m, d, n)`. `check_degenerate` is on and all three chords are
+legal. With it off, the excluded face can win `c`–`d` and `a`–`d` (§5.1), and those chords
+are then dropped.
+
+1. The chord `a`–`b` adopts the edge between them. The new face `(b, c, m, d, n, a)` is a
+   duplicate, recorded by its corner at `b`.
+2. The chord `c`–`d` cuts off `(c, m, d)`, and the corner at `b` goes to the new face.
+3. The chord `a`–`d` splits that into `(a, b, c, d)` and `(d, n, a)`. The corner at `b` is
+   in the first, so `(a, b, c, d)` is removed.
+
+On the overwhelmingly common path (no pre-existing
 interior edge between connected corners) the reuse variant is never invoked, no
 duplicate is ever produced, and this cleanup is a no-op.
 
@@ -560,35 +580,58 @@ edges by reusing an existing edge, and both *defer* killing duplicate faces,
 but they reach those outcomes through different primitives. The shared
 discipline is the deferral, not the detection mechanism.
 
-### 6.4 When the split refuses
+### 6.4 A chord that cannot be cut
 
-The face split has exactly **one** refusal condition, and it is purely
-topological: it declines when its two target corners are already **adjacent**
-on the face ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
-§8.3). It has no geometric precondition — it does not measure the chord, does
-not test whether the chord stays inside the polygon, and cannot fail on a
-concave, self-overlapping, or zero-area face. Whatever the chord looks like in
-space, if its endpoints are non-adjacent corners of the working face the split
-succeeds and hands back a new face and a new edge.
+Two things stop a chord:
 
-On a face that visits each tagged vertex once, connect-verts never presents an
-adjacent pair. §4.2 drops every chord whose endpoints are neighbours, and cutting
-one chord does not make the ends of another neighbours.
+- **An end is missing.** The working face has no corner at one of the two vertices.
+- **The split refuses.** The two corners found are adjacent on the working face. This is
+  the split's only refusal here
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3). It does not
+  look at positions, so a chord that leaves a concave or zero-area face is still cut.
 
-On a face that visits a tagged vertex twice, the split can refuse. §4.2 pairs and tests
-*corners*, but a chord is kept as two *vertices*. §6.1 then takes, for each vertex, its
-first corner in the working face's loop order, starting from the face's first corner.
-That can be the other visit, and it can be next to the chord's other end.
+Both have the same result:
 
-The operator does not treat this as impossible. It cuts no more chords in that face,
-keeps the ones already cut, does the §6.3 cleanup, and goes on to the remaining faces.
-It also raises an error on the operator. Do the same: report the error to the caller and
-do not panic.
+1. No more chords are cut in that face, even ones that could be.
+2. The chords already cut in it stay, and stay in `edges.out`.
+3. The chord that failed records no duplicate. Those recorded by earlier chords of the
+   face are still removed, once each (§6.3).
+4. The remaining faces are connected as usual.
+5. The operator raises an error that says the vertices could not be connected, once for
+   each such face. The error has the highest level, but it stops nothing: `edges.out`
+   is filled in the normal way, and the caller has to ask whether an error was raised.
 
-Two anchors can also be two visits to one vertex. The operator has no check for that
-pair and no defined result.
+Report the unfinished face to the caller, and do not panic.
 
-The last three paragraphs come from reading the operator. No run has confirmed them.
+**When it happens.** Only a face that visits a tagged vertex more than once can get
+here. On any other face §4.2 drops adjacent pairs, a cut does not make the ends of a
+later chord adjacent, and §6.1 shows that no end goes missing. Three examples, each
+with the first corner listed first:
+
+| Face | Given | What happens |
+|---|---|---|
+| `(a, t, p, a, q, x)` | `a`, `t`, `x` | The chords from `t` to the second `a` and from there to `x` are looked up at the first `a`, next to both. The first of them that §5 kept is refused. `t`–`x` could be cut and is not. |
+| `(a, c, n, e, a, g, h, i)` | `a`, `n`, `h` | `a`–`n` is cut, which makes `a` and `n` adjacent in the new face. The chord from `n` to the second `a` is looked up there. Refused. |
+| `(a, p, x, q, a, r, y, s)` | `a`, `p`, `x`, `y`, `s` | The first chord runs from `x` to the second `a`, and is looked up at the first. The new face is `(a, p, x)`. The next chord ends at `y`, which is missing. |
+
+**Cases with no defined result.** Do not run any of them on BMesh:
+
+- *A chord between two visits to one vertex.* Two anchors can be two visits to the same
+  vertex, as on `(a, b, a, c)` with only `a` given. The operator has no check for this.
+  Both lookups find the same corner, and the split is given one corner twice. Refuse
+  the chord as above. The chord does no harm if an earlier one has already ended the
+  face.
+- *A refusal on a face that duplicates another.* The side that joins the two adjacent
+  corners counts as an existing edge (§6.2), so the working face is checked for a
+  duplicate although it was not split. If it has one, it is recorded once per end and
+  killed twice. Record nothing for the refused chord. If an earlier chord recorded the
+  face, remove it once.
+- *Two recorded corners in one face.* Two chords can each record a duplicate, and both
+  corners can be in the same face when cutting stops (§6.3). That face is killed twice.
+  Remove it once. This one needs no refusal.
+
+The three cases with no defined result, and the raised error, come from reading the
+operator. Runs confirm the rest, with `check_degenerate` on and off.
 
 ---
 
@@ -600,6 +643,8 @@ The operator reports into `edges.out`:
   returns its new edge), and
 - every **pre-existing edge** both of whose endpoints are tagged (flagged
   at collection time, §3.1 step 4).
+
+Both are reported whether or not a face was left unfinished (§6.4).
 
 The second category is why `edges.out` is more than "the edges we made". A
 caller that selects three collinear verts along an existing edge run
@@ -658,17 +703,17 @@ matters only to callers that consume the slot directly.
   tagged verts that share no face produce no chord at all (there is no
   face containing both to split).
 
-- **Two tagged verts sharing two faces.** The optimal filter (§5.1) routes
-  the chord to a single chosen shared face so only one of the two faces is
-  cut between them; the other face's candidate is nulled. Without this
-  filter both faces would draw coincident chords. With `check_degenerate`,
-  the legal filter tests the chord on each face by itself.
+- **Two tagged verts sharing two faces.** Only one of the faces is cut between them.
+  With `check_degenerate` off, it is the face that the optimal filter picks (§5.1). With
+  it on, it is the first face connected in which the chord is legal, so the collection
+  order decides (§3.1). The other face drops the pair, because the chord already
+  joins it (§4.2). The exception is a closing pair, which is not dropped: a face with
+  three or more anchors can be cut along the same edge again. The edge is adopted
+  (§6.2), and ends up with four faces.
 
 - **Excluded face.** A face in `faces_exclude` is never collected and never
   split, even if all its corners are tagged (§3.1 step 3). Its existing
-  edges between tagged corners are also not reported (the face is skipped
-  before the step-4 seeding runs on its corners — the seeding runs per
-  incident face and skips the excluded one).
+  edges between tagged corners are still reported in `edges.out` (§3.1 step 4).
 
 - **Concave face with a chord that leaves the face.** With
   `check_degenerate = true` the legal filter drops a chord that starts outside
@@ -682,6 +727,9 @@ matters only to callers that consume the slot directly.
   geometric, not structural — the mesh stays topologically valid, but the
   result is not what the caller wanted. Callers feeding concave geometry
   should set `check_degenerate`.
+
+- **Face that visits a tagged vertex more than once.** A chord can be cut from
+  another visit than the one paired, or end the face early (§6.1, §6.4).
 
 - **Triangle with two or three tagged corners.** Excluded from splitting
   at collection (§3.3). Its existing edges between tagged corners are still
@@ -720,16 +768,14 @@ fn connect_verts(mesh: &mut Mesh, params: ConnectVertsParams) {
     for &v in &params.verts {
         for l in loops_of_vert(mesh, v) {
             let f = l.face;
-            if is_face_excluded(mesh, f) {
-                continue;
-            }
-            if !is_face_tagged(mesh, f) {
+            if !is_face_excluded(mesh, f) && !is_face_tagged(mesh, f) {
                 mark_face_tagged(mesh, f);
                 if face_len(mesh, f) > 3 {
                     candidate_faces.push(f); // §3.3 skips triangles
                 }
             }
-            // §3.1 step 4 / §7 — record already-connected adjacent pairs.
+            // §3.1 step 4 / §7 — record already-connected adjacent pairs, on
+            // excluded faces too.
             if is_vert_input(mesh, l.prev.vert) {
                 flag_into_edges_out(mesh, l.prev.edge);
             }
@@ -740,64 +786,73 @@ fn connect_verts(mesh: &mut Mesh, params: ConnectVertsParams) {
     }
 
     // §4–§6 — per-face: pair anchors, filter, split.
-    for f in candidate_faces {
+    while let Some(f) = candidate_faces.pop() { // last collected, first cut (§3.1)
         let anchors = collect_anchors_in_cycle_order(mesh, f); // §4.1
-        let mut chords = consecutive_pairs_closing_cycle(&anchors); // §4.2
-        drop_adjacent_and_redundant(mesh, f, &mut chords); // §4.2 suppression
+        // §4.2 — `is_chord` is true for an edge flagged by `flag_as_chord` below, and
+        // not for one that is only in edges.out.
+        let mut chords = consecutive_pairs(&anchors);
+        chords.retain(|&(l_a, l_b)| {
+            !are_adjacent(l_a, l_b)
+                && !edge_between(mesh, l_a.vert, l_b.vert).is_some_and(|e| is_chord(mesh, e))
+        });
         if chords.is_empty() {
-            continue;
+            continue; // no closing pair either
+        }
+        let closing = (anchors[0], anchors[anchors.len() - 1]);
+        if !are_adjacent(closing.0, closing.1) && chords[0] != closing {
+            chords.push(closing);
         }
         if params.check_degenerate {
             null_illegal_chords(mesh, f, &mut chords); // §5.2
         } else {
             null_non_optimal_chords(mesh, f, &mut chords); // §5.1
         }
-        cut_chords(mesh, f, &chords); // §6
+        cut_chords(mesh, f, &vertex_pairs(&chords)); // §6
     }
 }
 
 // §6 — cut surviving chords, re-resolving the working face each time (§6.1).
 fn cut_chords(mesh: &mut Mesh, f0: FaceRef, chords: &[(VertRef, VertRef)]) {
     let mut working = f0;
-    let mut deferred_doubles: Vec<FaceRef> = Vec::new();
+    let mut corners_of_doubles: Vec<LoopRef> = Vec::new();
     for &(a, b) in chords {
-        if a.is_null() {
-            continue; // nulled by the filter (§5)
-        }
         // §6.2 — does an interior/wire edge already join a–b? If so, the
         // split adopts it (SFME's edge-reuse variant, §8.3.1) instead of
         // allocating a duplicate.
         let edge_exists = edge_between(mesh, a, b).is_some();
-        // §6.1 — re-derive each endpoint's loop on the *current* working
-        // face. A null means this endpoint is no longer a corner of
-        // `working` (it landed on a sub-face produced by another cut), so
-        // skip this chord rather than splitting the wrong face.
-        let (Some(l_a), Some(l_b)) =
-            (face_corner_loop(mesh, working, a), face_corner_loop(mesh, working, b))
-        else {
-            continue;
+        // §6.1 — the first corner of each vertex on the working face. `split` is
+        // None if an end is missing, if both ends are one vertex, or if the
+        // corners are adjacent.
+        let split = match (
+            face_corner_loop(mesh, working, a),
+            face_corner_loop(mesh, working, b),
+        ) {
+            (Some(l_a), Some(l_b)) if a != b => {
+                face_split_reusing(mesh, working, l_a, l_b, edge_exists)
+                    .map(|(f_new, e_new)| (l_a, l_b, f_new, e_new))
+            }
+            _ => None,
         };
-        // The split (§8.3 / its §8.3.1 reuse variant) refuses when `l_a` and
-        // `l_b` are neighbours on `working`. That happens only on a face that
-        // visits `a` or `b` more than once (§6.4).
-        let Some((f_new, e_new)) =
-            face_split_reusing(mesh, working, l_a, l_b, edge_exists)
-        else {
-            report_refused_chord(mesh); // the other faces still run
+        let Some((l_a, l_b, f_new, e_new)) = split else {
+            report_unfinished_face(mesh); // §6.4
             break;
         };
-        flag_into_edges_out(mesh, e_new);
+        flag_as_chord(mesh, e_new); // also in edges.out (§7)
         if edge_exists {
             // §6.3 — only the reuse path can create a duplicate sub-face.
-            collect_doubles_after_split(mesh, working, f_new, &mut deferred_doubles);
+            // Record it by its corner: `l_a` is on `working`, `l_b` on `f_new`.
+            for corner in [l_a, l_b] {
+                if has_duplicate(mesh, corner.face) {
+                    corners_of_doubles.push(corner);
+                }
+            }
         }
-        // Continue from one of the two sub-faces; the next chord's fresh
-        // lookup (§6.1) re-derives whichever sub-face actually has both its
-        // endpoints, so the choice of handle here is not load-bearing.
-        working = f_new;
+        working = f_new; // §6.1 — always the new face
     }
-    for f_dup in deferred_doubles {
-        kill_face(mesh, f_dup); // §6.3 deferred cleanup, after the chord loop
+    // §6.3 — the faces that have the corners now, each once.
+    let doubles: Set<FaceRef> = corners_of_doubles.iter().map(|corner| corner.face).collect();
+    for f_dup in doubles {
+        kill_face(mesh, f_dup);
     }
 }
 ```

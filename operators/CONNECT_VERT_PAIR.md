@@ -313,6 +313,9 @@ divided into two, and a brand-new vertex is inserted at the crossing. That new
 vertex is tagged into the route-vert set. The split is the *only* topology
 connect-vert-pair creates directly; everything else is delegated.
 
+The walk runs from *B* to *A*, so the crossing nearest *B* is split first and its
+vertex and edge are stored first.
+
 ### 5.3 The crossing point
 
 For a crossed edge with endpoints `p` and `q`, the crossing point is the linear
@@ -340,11 +343,20 @@ the route landed on, and every freshly-split crossing vert — the operator
 hands that set to **connect-verts**
 ([`CONNECT_VERTS.md`](CONNECT_VERTS.md)) with:
 
-- `verts` = the route-vert set,
+- `verts` = the route-vert set, in the order the mesh stores its vertices and not in
+  route order,
 - `faces_exclude` = the same faces the caller excluded (forwarded so
   connect-verts will not split a protected face either),
 - `check_degenerate = true` (always — the route geometry may be delicate, so
   the legality gate is always on, §1).
+
+The order of `verts` shows in the result. It is the order in which connect-verts
+collects faces, and it cuts the face collected last first
+([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §3.1). That decides which chords and new faces
+are stored first. Take a row of three quads `F0`, `F1`, `F2`, and a route from vertex 0
+on `F0` to vertex 7 on `F2` that crosses both shared edges. The crossing nearest vertex
+7 becomes vertex 8 and the other one vertex 9. The order is 0, 7, 8, 9, which collects
+`F0`, `F2`, `F1`. The chords are made as `8`–`9`, `7`–`8`, `0`–`9`.
 
 Why does this Just Work? Because the route was constructed so that **each face
 the route crosses now has exactly two route verts on its boundary**: the two
@@ -372,6 +384,15 @@ free:
 - **The `edges.out` set semantics** ([`CONNECT_VERTS.md`](CONNECT_VERTS.md)
   §7): connect-vert-pair copies the sub-operator's `edges.out` to its own
   output slot, unchanged.
+- **A chord that cannot be cut** ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.4).
+  Connect-vert-pair does not check the sub-operator for an error. It copies
+  `edges.out` and ends normally. The edges the route split stay split, the error stays
+  raised, and connect-vert-pair adds none of its own.
+
+  A call can reach this. The face `(d, t, p, d, q, s)` has `s`, `d` and `t` in line.
+  The route from `s` to `t` runs along the sides `s`–`d` and `d`–`t`, so all three are
+  given to connect-verts. The chord from `t` to the second `d` is looked up at the
+  first, next to `t`, and refused. Only the two sides are reported.
 
 The crossing-vert *positions* are connect-vert-pair's contribution (they lie on
 the cutting plane along the A→B run); the cutting itself is connect-verts'.
@@ -394,8 +415,9 @@ the cutting plane along the A→B run); the cutting itself is connect-verts'.
   pair adjacent and draws **no** chord
   ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §4.2 adjacency suppression); the
   existing edge is reported in `edges.out`. If every shared face is like that, the
-  topology does not change. On a face that visits one of them twice, connect-verts can
-  still pair the other with the corner it is not next to
+  topology does not change. On a face that visits one of them twice, connect-verts also
+  pairs the other with the visit it is not next to, and the two visits with each other.
+  The second pair has no defined result if it is reached
   ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.4).
 
 - **The same vert twice.** If both slot entries are the same vert, the source
@@ -502,7 +524,7 @@ fn connect_vert_pair(mesh: &mut Mesh, params: ConnectVertPairParams) -> EdgesOut
 
     // §6 — delegate the cut to connect-verts.
     let edges_out = connect_verts(mesh, ConnectVertsParams {
-        verts: route_verts.to_vec(),
+        verts: route_verts.in_storage_order(mesh), // not route order (§6)
         faces_exclude: params.faces_exclude.clone(),
         check_degenerate: true, // always on for the pair form
     });
