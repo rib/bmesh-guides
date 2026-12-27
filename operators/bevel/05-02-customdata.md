@@ -170,7 +170,7 @@ fn blend_corner_from_donor(corner: Loop, donor: Face, snap_to: Option<Edge>) {
     };
 
     // ONE weight vector, from the shared polygon-interior resample primitive
-    // (BMESH.md §10.1): axis-dominant projection of the donor's normal (§10.1.1),
+    // (BMESH.md §10.1): projection in the frame of the donor's stored normal (§10.1.1),
     // mean-value coordinates over the projected corners (§10.1.2), with the
     // on-edge / on-corner short-circuits (§10.1.3). Nothing bevel-specific.
     let w = resample_weights_in_face(donor, sample);          // BMESH.md §10.1
@@ -183,11 +183,10 @@ fn blend_corner_from_donor(corner: Loop, donor: Face, snap_to: Option<Edge>) {
 **The weight primitive is not bevel's, and must not be re-derived here.**
 `resample_weights_in_face` is the *pinned* shared routine of
 [`../BMESH.md`](../../BMESH.md) §10.1 — the same one inset's `use_interpolate` rebake
-and poke's centre vertex use. Three of its details are load-bearing for
-lane-for-lane parity and are specified there, not here: the projection is the
-**axis-dominant** one (drop the axis of the donor normal's largest component,
-§10.1.1) — *not* an orthographic projection along the normal, which is a different
-flattening and gives different weights on a non-axis-aligned face; the weights are
+and poke's centre vertex use. Three of its details decide the
+values and are specified there, not here: the projection is along the
+donor's **stored normal** or, where that is zero, along an axis built from a tangent
+of the donor (§10.1.1); the weights are
 **mean-value coordinates** (§10.1.2), which a triangle-fan barycentric or bilinear
 scheme will not reproduce on any donor with more than three corners; and the
 boundary cases are handled by explicit **short-circuits** (§10.1.3), which is what
@@ -316,18 +315,21 @@ For each new-face kind:
   perpendicular to `F` is equidistant from `e₁` and `e₂`, and an implementation
   that breaks the tie the other way (or that iterates `F`'s edges in some other
   order) picks the other edge and gets a different value. Fix the winding-order
-  enumeration and fix "strictly nearer, else the second".
+  enumeration and fix "strictly nearer, else the second". The area test that filters
+  candidates for `F` takes `e₁` on a tie instead
+  ([`06-06-material.md`](06-06-material.md) §6.6.1.4).
 
   **(ii) "Projects inside `F`" is a crossing-parity test, and it is *not* a strict
   interior test.** Before the distance comparison, the fill first collects the
   boundverts whose position lies **inside `F`** and gives *those* no weight-snap edge at
   all. The membership test is the standard point-in-polygon **ray-crossing parity**
-  test applied to `F`'s **axis-dominant projection**
-  ([`../BMESH.md`](../../BMESH.md) §10.1.1) — the same flattening the weight solve
-  uses. A point that projects exactly **onto** the projected polygon's boundary is
-  therefore decided by the parity arithmetic, and can come out either way; the test
-  is not "strictly interior" and it is not tolerance-guarded. This is reachable, not
-  theoretical: a ring vert on one of `F`'s own two edges at `v` projects *onto* that
+  test applied to `F` flattened in the frame of its stored normal
+  ([`../BMESH.md`](../../BMESH.md) §10.1.1). The weight solve uses the same frame
+  unless that normal is zero: this test then uses the zero-normal frame, and the
+  weight solve the tangent frame. A point that projects exactly **onto** the
+  projected polygon's boundary is therefore decided by the parity arithmetic, and can
+  come out either way; the test is not "strictly interior" and it is not
+  tolerance-guarded. This is reachable, not theoretical: a ring vert on one of `F`'s own two edges at `v` projects *onto* that
   edge, and a ring vert on a leg perpendicular to `F` projects onto `v` itself.
   Reproduce the parity test, do not substitute a "strictly inside with epsilon"
   predicate — they disagree on precisely the boundverts a cube corner produces.
@@ -353,10 +355,10 @@ For each new-face kind:
                       .filter(|e| e.touches(v))
                       .take(2);
 
-      // (ii) + (iii): parity test on the axis-dominant projection, first three only.
+      // (ii) + (iii): parity test in the frame of the stored normal, first three only.
       let mut internal = Vec::new();
       for b in ring {
-          if point_in_polygon_parity(f.projected_axis_dominant(), b.position) {
+          if point_in_polygon_parity(f.projected_along_stored_normal(), b.position) {
               internal.push(b.id());
               if internal.len() == 3 { break; }     // hard cap, in ring order
           }
@@ -886,7 +888,7 @@ contiguity arm of §6.6.1.4):
   incident to `v`; snap the corner's position onto whichever of the two is nearer by
   **segment** distance (§5.2.1.1.1(i), strictly-nearer-else-second), **except** the
   (at most three, §5.2.1.1.1(iii)) corners whose innermost vert projects **inside**
-  `F` by the ray-crossing parity test on `F`'s axis-dominant projection
+  `F` by the ray-crossing parity test in the frame of `F`'s stored normal
   (§5.2.1.1.1(ii)) — those get **no snap**. A snapped corner drops onto one of `F`'s
   boundary edges at `v`, so §10.1.3's boundary short-circuit collapses its blend to
   the edge-linear `cd(v) + t·(cd(far) − cd(v))` on that edge; an unsnapped

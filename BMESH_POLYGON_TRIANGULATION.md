@@ -100,8 +100,7 @@ operator path assumes the cache is current and asserts on it.
 
 The ear-clipping algorithm (§7) and the quad-flip detection in §5/§6 both
 operate on 2D positions. BMesh produces them by **projecting the polygon
-onto a plane that's approximately parallel to its normal**, using the
-"axis-dominant" trick.
+onto the plane perpendicular to its normal**.
 
 Given a unit face normal `n`, build a 3 × 3 frame `M` such that
 
@@ -115,20 +114,15 @@ Apply `M` to each 3D vertex position and **take only the first two
 components**. The projection-to-2D is `(x, y, z) → (x', y')` where
 `(x', y', z')` is `M @ (x, y, z)`.
 
-The "axis-dominant" qualifier means the basis chosen is not arbitrary —
-it's picked from a small fixed family, by inspecting which Cartesian axis
-of `n` has the largest absolute value (the "dominant" axis) and dropping
-that axis. Concretely: if `n` points mostly in the `+Z` direction,
-projection drops `z`; if mostly in `+X`, projection drops `x`; etc. This
-keeps the projected 2D coordinates close to one of the canonical
-coordinate-plane projections of the face, which is faster than building a
-free-form rotation and stable under small normal perturbations.
+The first two rows are the two axes that `face_frame(n)` returns
+([`BMESH.md`](BMESH.md) §10.1.1). That section gives the steps that match BMesh's bits,
+the branch near the `z` axis and the frame of a zero normal.
 
 ### 3.1 The negated variant
 
 BMesh's triangulation paths use a **negated** form of the projection. The
-third row of `M` is `-n` rather than `+n`. The first two rows are then
-chosen so that the resulting `M` has positive determinant (a right-handed
+third row of `M` is `-n` rather than `+n`, and the first two rows are
+`face_frame(-n)`, so that `M` has positive determinant (a right-handed
 frame). The net effect is a mirror reflection of the projection that the
 non-negated form would produce.
 
@@ -151,18 +145,7 @@ operator's BEAUTY policy from the fresh normal of §8.6. That rule compares the
 signs of areas with each other and otherwise uses magnitudes, so mirroring the
 quad does not change its result.
 
-> Implementation aside: BMesh expresses the basis construction via an
-> `ortho_basis_v3v3_v3` helper that picks two orthonormal vectors
-> perpendicular to a given axis using a stable axis-dominant scheme,
-> and a `transpose_m3` of the result so that `M @ v` yields the 2D
-> coordinates from rows 0 and 1. A parity implementation may use any
-> equivalent construction; what matters for parity is which axis gets
-> dropped (the dominant axis of `n` or, for the negated variant, of
-> `-n` — which is the same axis) and the winding-sign sense of the
-> resulting projection.
-
-The same `axis_mat` is reused for every vertex of the face: each `v_i`
-becomes the 2D point `axis_mat[0:2] @ v_i`. Compute it once per face.
+The same frame is used for every vertex of the face. Compute it once per face.
 
 ---
 
@@ -731,33 +714,33 @@ edge and replaces it with the other diagonal of their quadrilateral
 union:
 
 ```
-        v3                          v3
+        v2                          v2
        /│\                          /─\
       / │ \                        /   \
      /  │  \                      /     \
     /   │   \      swap          /───────\
-   v4   │   v2    ──────►       v4───────v2
+   v3   │   v1    ──────►       v3───────v1
     \   │   /     diagonal       \       /
      \  │  /                      \     /
       \ │ /                        \   /
        \│/                          \─/
-        v1                          v1
+        v4                          v4
 
     triangles before:           triangles after:
-    (v1, v2, v3)                (v1, v2, v4)
-    (v1, v3, v4)                (v2, v3, v4)
+    (v2, v3, v4)                (v1, v2, v3)
+    (v2, v4, v1)                (v1, v3, v4)
 ```
 
 The four-vertex region is the union of two triangles sharing edge
-`v1—v3`. Swapping replaces both triangles with two new triangles that
-share edge `v2—v4` (the other diagonal of the quadrilateral). Only
+`v2—v4`. Swapping replaces both triangles with two new triangles that
+share edge `v1—v3` (the other diagonal of the quadrilateral). Only
 internal (shared-by-two-triangles) edges are candidates — boundary
 edges of the polygon are never swapped.
 
 ### 8.2 The scoring rule
 
-The cost function compares the existing diagonal `v1—v3` with the
-candidate diagonal `v2—v4` and returns a number that is **negative if
+The cost function compares the existing diagonal `v2—v4` with the
+candidate diagonal `v1—v3` and returns a number that is **negative if
 the swap improves the triangulation**.
 
 For each diagonal, sum two per-triangle quantities — area over
@@ -789,31 +772,25 @@ typical mesh inputs.
 
 ### 8.3 Degeneracy guards
 
-The cost function refuses swaps that would create a degenerate
-configuration:
+These tests run before the scoring, in this order, and the first that applies returns.
+The candidate pair is `(v1, v2, v3)` and `(v1, v3, v4)`, on the diagonal `v1—v3`. The
+current pair is `(v2, v3, v4)` and `(v2, v4, v1)`, on the diagonal `v2—v4`.
 
-- If either of the existing triangles would have *opposite-sign*
-  signed areas (i.e. the existing edge `v1—v3` is inside one triangle
-  but outside the other), the swap is impossible — return `+FLT_MAX`
-  ("never swap").
-- If either of the existing triangles is near-zero in absolute area
-  (below a small epsilon), return `+FLT_MAX` (the existing
-  configuration is geometrically broken; refuse to score).
-- If either of the *candidate-post-swap* triangles would have
-  opposite-sign signed areas with `lock_degenerate=true`, return
-  `+FLT_MAX`. With `lock_degenerate=false`, return `-FLT_MAX` instead
-  — "always swap, because the candidate is no worse than what we
-  have."
-- If either candidate-post-swap triangle is near-zero in absolute
-  area, return `-FLT_MAX` (always swap; the current configuration is
-  itself degenerate).
+1. The candidate pair's areas have opposite signs: return `+FLT_MAX` ("never swap").
+2. Either candidate area is near zero: return `+FLT_MAX`.
+3. The current pair's areas have opposite signs: return `-FLT_MAX` ("always swap"), or
+   `+FLT_MAX` if `lock_degenerate` is set.
+4. Either current area is near zero: return `-FLT_MAX`, with or without the lock.
 
-The `lock_degenerate` flag is used by callers that triangulate
-multiple polygons whose projections differ — i.e. 3D rotate-beauty
-operations like edge-flip on a manifold mesh — where swapping out of
-a degenerate state risks flipping faces. For BMesh's polygon-fill
-beautify, polygons are always in a single 2D space and the kernel
-runs with `lock_degenerate=false`.
+The areas are the doubled, signed areas of §8.2 in `f32`. In the sign tests an area of
+exactly 0 counts as positive, so it agrees with a positive area and not with a negative
+one. An area is near zero when its magnitude is `1e-12` or less.
+
+Only the `beautify_fill` operator sets `lock_degenerate`
+([`operators/BEAUTIFY_FILL.md`](operators/BEAUTIFY_FILL.md) §4.2). It projects each pair
+of triangles into a plane of its own, so repeated swaps out of a flipped state could turn
+faces over. Triangulation never sets it: not in the n-gon pass, not for the quads of
+`_beauty` tessellation, and not for the operator's BEAUTY quads (§8.6).
 
 ### 8.4 The iterative pass
 
@@ -863,9 +840,9 @@ The inlined 3D cost in §8.5 needs a 2D projection (since the cost
 rule in §8.2 is defined on 2D coordinates). Rather than reusing the
 face's cached normal, the inlined path computes a fresh normal from
 the **two corner triangles adjacent to the current diagonal under
-evaluation** — summing their cross products and normalising. The
-non-negated axis-dominant basis (§3 without the §3.1 flip) is then
-built around that normal and applied to the four quad vertices.
+evaluation** — summing their cross products and normalising. The four quad
+vertices are projected with `face_frame` of that normal
+([`BMESH.md`](BMESH.md) §10.1.1), not negated as in §3.1.
 
 Using a freshly-computed normal makes the cost evaluation
 **independent of the face-normal cache state**: the same quad scores
@@ -874,15 +851,17 @@ beforehand. The two-triangle sum is also a reasonable approximation
 of the quad's average normal even when the quad is non-planar — the
 projection picks a stable in-plane frame for the cost comparison.
 
-Before the area-over-perimeter rule fires, the path also runs an
-epsilon-tolerant signum check on the signed 2D areas of the two
-current-diagonal corner triangles. The signum tolerance is
-normalised by the length of the un-normalised normal sum, so the
-test is invariant to the quad's overall scale. If the two areas
-have opposite tolerant signs the configuration is already flipped
-in 2D, and the cost returns `+FLT_MAX` ("never swap"). This matches
-the same degeneracy guard family as §8.3 but is specialised for the
-single-swap 3D entry point.
+The path returns `+FLT_MAX` ("never swap") before it scores anything in these cases:
+
+- The sum of the two cross products is zero, so there is no normal to project along.
+- The signed 2D areas of the two current-diagonal corner triangles, each divided by the
+  length of the un-normalised sum, have opposite signs. The quad is already flipped in
+  2D.
+- Both of those signs are 0.
+
+A quotient from `-1e-5` to `1e-5` counts as 0. Because of the division, the test does not
+depend on the quad's scale. If only one sign is 0, the path goes on to the guards of §8.3, without the lock.
+[`operators/BEAUTIFY_FILL.md`](operators/BEAUTIFY_FILL.md) §4.2 gives the arithmetic.
 
 ---
 

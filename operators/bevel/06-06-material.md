@@ -1007,7 +1007,7 @@ for leg in legs {
     // Each leg first reduces its own two flanking faces to one, by the very
     // same tie-break: this is where `prev_face` stops being privileged.
     if let Some(winner) = tie_break(&[prev_face(leg), next_face(leg)]) {
-        if !candidates.contains(&winner) && !degenerate_uv_image(v, winner) {
+        if !candidates.contains(&winner) && !boundary_projects_flat(v, winner) {
             candidates.push(winner);
         }
     }
@@ -1015,8 +1015,19 @@ for leg in legs {
 tie_break(&candidates)          // second application: the donor
 ```
 
-Two details in there matter. `degenerate_uv_image` drops a candidate whose UV
-image of the corner's boundary collapses to (near-)zero area — it is applied
+Two details in there matter. `boundary_projects_flat(v, face)` drops a candidate on
+which the corner's boundary has almost no area. It reads positions and no UVs:
+
+1. Move each of the corner's boundary points onto the nearer of `face`'s two edges at
+   `v`, by squared distance to the segment. A point that counts as inside `face`
+   (§5.2.1.1.1 (ii) and (iii)) stays where it is. On equal distances take the **first**
+   edge in `face`'s winding order. The weight snap of §5.2.1.1.1 (i) takes the second.
+2. Project the points with `face_frame` of `face`'s stored normal
+   ([`../BMESH.md`](../../BMESH.md) §10.1.1).
+3. Drop the candidate if the area of the polygon they make, in ring order, is less than
+   `1e-4`. The area is absolute, not relative to the face.
+
+The filter is applied
 **only when a float2 loop layer is present** (the type gate of §6.6.1.4.0(a)), and if it eliminates *every* candidate
 the first per-leg winner is used regardless. And `tie_break` is applied **twice**:
 once per leg to pick between its two flanking faces, once over the survivors.
@@ -1091,7 +1102,7 @@ honest: at an open fan the two **end** faces are candidates unconditionally, so
 the minimum is being taken over a set that genuinely spans the fan rather than
 one thinned by a missing-face artefact. With **no float2 loop layer** key 1 is
 inert (§6.6.1.4.1) and
-`degenerate_uv_image` never runs; on an **unselected** fixture key 2 ties. The
+`boundary_projects_flat` never runs; on an **unselected** fixture key 2 ties. The
 pick therefore reduces to **key 3, the lowest material slot**, over the *whole*
 incident-face set:
 
@@ -1204,7 +1215,7 @@ original-space) and two colour kinds; nothing else.
 
 **The float2-layer gate — a narrower *type* test, not a role test.**
 Two places elsewhere in §6.6.1.4 arm a behaviour on a layer-inventory condition:
-the `degenerate_uv_image` candidate filter, and the component-id key 1 with its
+the `boundary_projects_flat` candidate filter, and the component-id key 1 with its
 whole partition (§6.6.1.4.1). That gate is **not** blendability. It is satisfied
 by exactly **one** row of the table above:
 
@@ -1230,12 +1241,12 @@ there is no role predicate anywhere in it.
 
 Note what the gate is *keyed on*: the mesh's **layer inventory**, not the layer
 that carried a given discontinuity. It switches key 1's partition and
-`degenerate_uv_image` on or off wholesale; once on, the partition's own edges are
+`boundary_projects_flat` on or off wholesale; once on, the partition's own edges are
 read from the **full blendable set** (§6.6.1.4.1), colours included. So the
 correct scoping of key 1's corollary is: a *colour-only* discontinuity seams the
 edge (condition 2 fires) and leaves key 1 tied **only on a mesh with no float2
 loop layer at all**, where the partition is never built and
-`degenerate_uv_image` never runs. Add a float2 layer anywhere on that mesh and
+`boundary_projects_flat` never runs. Add a float2 layer anywhere on that mesh and
 both arm — the colour discontinuity then splits components and key 1 goes live,
 even though no float2 value disagrees anywhere.
 

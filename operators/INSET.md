@@ -289,9 +289,13 @@ snapshot records, per face:
 - the source face handle,
 - a deep copy of each loop's customdata block,
 - a deep copy of each vertex's customdata block,
-- the 2D coordinates of each corner projected into a face-local plane (using
-  the axis-dominant projection of the face's normal),
-- the face-local 3×3 axis matrix used for the projection.
+- the frame of [`../BMESH.md`](../BMESH.md) §10.1.1 for the face's stored normal,
+- the 2D coordinates of each corner in that frame.
+
+The stored normal is read here and not recomputed. If it is zero, the frame is the
+zero-normal frame, which keeps `x` and `y`. A face at right angles to the `xy` plane is
+then flattened to a segment, and even a corner that does not move can take other
+corners' values in phase four ([`../BMESH.md`](../BMESH.md) §10.1.3).
 
 The deep copies are necessary because the inset will overwrite those blocks
 during phases three through five; without a snapshot, the re-interpolation
@@ -1928,10 +1932,8 @@ across the new corner geometry.
 For each snapshotted face:
 
 1. Project the current (post-displacement) corner positions into the
-   face-local 2D plane using the axis matrix stored in the snapshot — the
-   *same* axis-dominant projection (§4.5) that flattened the snapshot's
-   recorded corners, so the new corners and the recorded corners live in one
-   shared 2D frame.
+   face-local 2D plane using the frame stored in the snapshot (§4.5), so the new
+   corners and the recorded corners share one frame.
 2. For each current corner, treat its projected position as a query point and
    resample per-corner attributes from the snapshot's recorded corners. The
    resample is the **polygon-interior customdata resample** specified in
@@ -1949,7 +1951,7 @@ load-bearing for lane-for-lane UV parity: it is mean value coordinates, **not**
 a triangle-fan barycentric or a bilinear quad blend — for any tagged face with
 four or more corners those schemes give different non-uniform weights and would
 mismatch BMesh. See [`../BMESH.md`](../BMESH.md) §10.1.2 for why the choice
-matters and §10.1.1 for the projection's role in the parity statement.
+matters and §10.1.1 for the frame.
 
 Three consequences of the boundary behaviour (§10.1.3) shape what an implementor
 should expect:
@@ -2721,26 +2723,26 @@ surrounding bookkeeping:
   face, and its walls draw their loop customdata from that one inset face's
   own loops (§10.1) — never from a neighbour. So the only snapshot needed is
   of the one inset face: a deep copy of each of its loops' and corner verts'
-  customdata blocks, plus the per-corner 2D coordinates projected into the
-  face-local axis-dominant plane and the 3×3 axis matrix used for that
-  projection — the same record §4.5 describes, sized to one face.
+  customdata blocks, the frame of its stored normal, and the per-corner 2D
+  coordinates in that frame. This is the record §4.5 describes, sized to one face.
 
-- **The resample is identical to §7.** For each *current* (post-offset) corner
-  of the inset face, project its position into the same face-local 2D frame the
-  snapshot recorded, treat that projected point as a query point, and resample
-  every per-loop and per-vertex layer from the snapshot's recorded corners. The
-  weight vector is one **mean value coordinate** weight over the snapshot's
-  corners at the query point — *not* a triangle-fan barycentric or a bilinear
-  quad blend — handling the on-corner and on-edge boundary cases exactly as
-  [`../BMESH.md`](../BMESH.md) §10.1.3 specifies, and blending each layer under
-  its per-layer policy (§10.1.4). Per-vertex attributes reuse the same weight
-  vector as the per-loop attributes at that corner. This is the load-bearing
-  parity statement: an individual inset with a non-affine layer (e.g. a UV
-  whose value is a non-linear function of position, like `u = x·y`, `v = x²`)
-  resamples to *different* values under mean-value coordinates than under any
-  other weight scheme, so a verbatim copy or a wrong weight scheme diverges
-  from BMesh at the moved corners. An affine layer would be reproduced
-  identically by either path and so cannot distinguish them.
+- **The resample is identical to §7.** For each *current* corner of the inset
+  face, after both the `thickness` and the `depth` offset, project its position
+  into the same face-local 2D frame the snapshot recorded, treat that projected
+  point as a query point, and resample every per-loop and per-vertex layer from
+  the snapshot's recorded corners. The weight vector is one **mean value
+  coordinate** weight over the snapshot's corners at the query point — *not* a
+  triangle-fan barycentric or a bilinear quad blend — handling the on-corner
+  and on-edge boundary cases exactly as [`../BMESH.md`](../BMESH.md) §10.1.3
+  specifies, and blending each layer under its per-layer policy (§10.1.4).
+  Per-vertex attributes reuse the same weight vector as the per-loop attributes
+  at that corner. This is the load-bearing parity statement: an individual
+  inset with a non-affine layer (e.g. a UV whose value is a non-linear function
+  of position, like `u = x·y`, `v = x²`) resamples to *different* values under
+  mean-value coordinates than under any other weight scheme, so a verbatim copy
+  or a wrong weight scheme diverges from BMesh at the moved corners. An affine
+  layer would be reproduced identically by either path and so cannot
+  distinguish them.
 
 - **No corner merge.** The §6.3 corner-merge step that region inset runs to
   reconcile two adjacent walls' independently-rebaked shared corner does *not*

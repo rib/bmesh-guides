@@ -819,7 +819,7 @@ so their answer is only as current as the caller's last refresh
   face, testing them in the frame of the stored normal.
 - The two face-sampling hooks `BM_loop_interp_from_face` and
   `BM_vert_interp_from_face` (§11): they project the source face in the frame
-  of its stored normal.
+  of its stored normal ([`BMESH.md`](BMESH.md) §10.1.1).
 
 The frame of a zero stored normal is the zero-normal frame, which drops `z`
 ([`BMESH.md`](BMESH.md) §10.1.1); the loop hook substitutes its own fallback

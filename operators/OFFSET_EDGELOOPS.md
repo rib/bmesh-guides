@@ -574,7 +574,10 @@ new vert copy from different places:
   of the two faces its corner copies the corner at the end of the rail where that
   face's run along the rail starts. Layers that interpolate are blended again from
   the face as it was before the split, at the run vert's position
-  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3, *Wrappers*).
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3, *Wrappers*). The
+  blend is the polygon resample of [`../BMESH.md`](../BMESH.md) §10.1, for vertex and
+  corner layers alike. Its frame comes from the stored normal of that face, or from a
+  tangent of the face if the normal is zero (§10.1.1 there).
 
 As elsewhere, an A/B test that decorates the fixture with a UV (or other CD)
 layer only pins the interpolation axis if

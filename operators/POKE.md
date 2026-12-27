@@ -453,7 +453,8 @@ specific rules per class.
 [`../BMESH.md`](../BMESH.md) §10.1:
 
 1. Project each corner of `f` and `v_c` into the plane perpendicular to
-   `f`'s stored normal (§10.1.1).
+   `f`'s stored normal, in the frame of §10.1.1. The normal is read as stored. If it
+   is zero, the frame is the one §10.1.1 builds from a tangent of `f`.
 2. Compute one mean-value weight per corner at `v_c`'s projected position
    (§10.1.2). The weight vector is computed once per input face.
 3. Blend every per-vertex layer with those weights, under each layer's own
@@ -464,8 +465,9 @@ decides where `v_c` sits (§3). The attribute weights are always the mean-value
 weights at that point, never the `1/n` weights that `MEAN` uses for the
 position.
 
-Some faces do give `1/n` weights at the `MEAN` centre, so there the
-mean-value weights equal the `1/n` weights `MEAN` uses for the position:
+When the stored normal is the face's own, some faces do give `1/n` weights at the
+`MEAN` centre, so there the mean-value weights equal the `1/n` weights `MEAN` uses for
+the position:
 
 - Any triangle with area. Mean-value weights on a triangle are its barycentric
   coordinates, which are `1/3` each at the corner average.
@@ -474,6 +476,12 @@ mean-value weights equal the `1/n` weights `MEAN` uses for the position:
   such a face. `BOUNDS` does too when the face is centrally symmetric.
 - Some faces without that symmetry. An isosceles trapezoid gets `1/4` at its
   corner average.
+
+A zero or stale normal foreshortens the face. A triangle keeps `1/3` as long as its
+projection has area. With a zero normal, a rectangle and an isosceles trapezoid keep
+`1/4` under the same condition, because the tangent axis (§10.1.1) foreshortens them
+along or across their parallel sides. A regular polygon of five or more corners generally gets
+unequal weights. With a stale normal, so do rectangles and trapezoids.
 
 The list is not exhaustive. Most other faces get unequal weights in every
 mode, `MEAN` included: the right trapezoid `(0,0), (3,0), (1,1), (0,1)` gets
@@ -520,7 +528,10 @@ perimeter — and the apex loops all carry the same value, which is the
 interpolated-at-centre value.
 
 BMesh computes the §6.1 weight vector once per face and uses it for both the
-centre vertex's data and the first apex loop's data.
+centre vertex's data and the first apex loop's data. One call of the loop hook
+blends both, so a zero stored normal gives both the tangent frame of
+[`../BMESH.md`](../BMESH.md) §10.1.1, or the zero-normal frame if the tangent is zero
+too.
 
 The operator interpolates the apex-loop customdata only once, for the first
 spawned triangle, and copies that block verbatim to every later triangle's
@@ -653,7 +664,12 @@ out because they're easy to get wrong:
   `offset`'s magnitude.
   A zero normal gives the attribute resample no projection direction, so it uses a
   direction perpendicular to the face's line, and the face stays a line in 2D. The
-  centre then lies on at least one edge, and the first corner or edge to pass the
+  exceptions are a triangle with two corners at one point and a quad whose corners run
+  `A, B, A, B`. Their tangent is zero, so they are projected along `z`
+  ([`../BMESH.md`](../BMESH.md) §10.1.1). If their line is along `z` they become a
+  point, and the centre gets 0 as described below.
+
+  Where the face stays a line, the centre lies on at least one edge, and the first corner or edge to pass the
   boundary tests decides its attributes ([`../BMESH.md`](../BMESH.md) §10.1.3). On a
   triangle whose second corner is halfway between the other two, that is the mean of
   those two, not `1/3` of each corner. If every corner is at one point, the centre gets
@@ -888,6 +904,7 @@ Strong A/B cases to cover (built on fixtures from
   BMesh's output, not about geometric quality).
 - **Non-planar n-gon (skewed quad).** Pins the
   best-fit-normal handling and the apex-loop interpolation under a
-  non-flat axis-dominant projection.
+  projection when the corners do not lie in one plane perpendicular to the stored
+  normal.
 - **Multi-face input where the per-face output ordering matters.**
   Pins the `faces.out` ordering contract (§7).

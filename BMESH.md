@@ -458,6 +458,11 @@ polygon. This is the primitive behind:
 - **poke's centre-vertex and apex-loop interpolation**
   ([`operators/POKE.md`](operators/POKE.md) §6.1), where the new centre point is
   resampled from the face's corners;
+- **bevel's corners** ([`operators/bevel/05-02-customdata.md`](operators/bevel/05-02-customdata.md)
+  §5.2.1), each resampled from an original face;
+- **offset_edgeloops' rails**
+  ([`operators/OFFSET_EDGELOOPS.md`](operators/OFFSET_EDGELOOPS.md) §7), where each
+  vertex put into a face split is resampled from the face before the split;
 - any other "blend a face's per-corner data at an interior position" site.
 
 All of these reduce to one shared routine: turn the query point into a vector
@@ -472,64 +477,125 @@ bilinear, and mean-value schemes all disagree on those weights.
 
 #### 10.1.1 The plane projection
 
-The polygon and the query point are first flattened to 2D. The projection is
-the **axis-dominant** projection of the source face's stored normal: pick the
-axis (x, y, or z) along which the normal's component is largest in magnitude,
-and drop that axis, keeping the other two as the 2D coordinates (with a fixed
-handedness so the projection is orientation-stable). Equivalently, the face's
-normal selects a 3×3 axis matrix that maps a 3D position to its 2D projected
-coordinate; the same matrix is applied to every source corner and to the query
-point. See [`operators/INSET.md`](operators/INSET.md) §4.5 for where inset
-captures this matrix in its snapshot.
+The polygon and the query point are first flattened to 2D. The face is turned, not
+sheared: its normal becomes the third axis of an orthonormal frame, and the 2D
+coordinates of a point are its dot products with the other two axes.
 
-The interpolation reads the stored normal and never recomputes it. A zero
-vector given to the frame construction selects **the zero-normal frame**, which
-drops `z` and keeps `x` and `y` unmirrored. It is the frame a true normal of
-`+z` gives. A source face whose stored normal is zero (built without a refresh,
-§11.3) is projected in one of two ways, depending on the hook:
+```rust
+// The two in-plane axes for `normal`, which is used as given: it is not
+// normalised here.
+fn face_frame(normal: Vec3) -> [Vec3; 2] {
+    let Vec3 { x, y, z } = normal;
+    let level_squared = x * x + y * y;
+    if level_squared > f32::EPSILON {
+        let scale = 1.0 / level_squared.sqrt();
+        let (c, s) = (x * scale, y * scale);
+        [vec3(s, -c, 0.0), vec3(z * c, z * s, -(x * c + y * s))]
+    } else {
+        // `normal` is within about 3.5e-4 radians of the z axis, or is zero.
+        let first = if z < 0.0 { -1.0 } else { 1.0 };
+        [vec3(first, 0.0, 0.0), vec3(0.0, 1.0, 0.0)]
+    }
+}
 
-- The vertex hook (`BM_vert_interp_from_face` in [`BMESH_API.md`](BMESH_API.md))
-  and inset's whole-face rebake use the zero-normal frame. A face lying in the
-  `xy` plane gets the same weights as with its true normal, since a mirrored
-  frame does not change mean-value weights. Any other face is flattened onto
-  `xy`, which distorts it, and a face perpendicular to `xy` collapses to a
-  segment.
-- The loop hook (`BM_loop_interp_from_face`) uses a fallback frame instead. It
-  takes a unit tangent `t` of the face by arity, then projects along
-  `normalize(ortho(t))`:
+fn project(frame: [Vec3; 2], p: Vec3) -> Vec2 {
+    vec2(frame[0].dot(p), frame[1].dot(p))
+}
+```
 
-  - Triangle: for each corner, project its two neighbours onto the direction
-    from the corner to their midpoint and measure the squared distance between
-    the two projections. The corner with the smallest value is the most
-    symmetric. `t` lies along the opposite edge: the position of the corner
-    after it in loop order minus the position of the corner before it.
-    Number the corners `0, 1, 2` from the first loop. In a three-way tie (an
-    equilateral triangle) corner 1 is picked, so `t` is corner 2 minus corner
-    0. In a two-way tie the corner that comes next in cyclic loop order after
-    the other wins: 1 over 0, 2 over 1, and 0 over 2.
-  - Quad with corners `v0..v3` from the first loop: of `(v3 − v2) + (v0 − v1)`
-    and `(v0 − v3) + (v1 − v2)`, `t` is the longer, taking the first on a tie.
-  - Five or more corners: `t` is the position of a corner minus that of the
-    next corner, taken on the longest edge; on a tie the last such edge in
-    loop order wins.
+Every source corner and the query point go through the same frame. These steps give
+BMesh's bits under the conditions of §11.1: `f32`, no fused operations, and `dot`
+summed in the order `x`, `y`, `z`.
 
-  `ortho(t)` picks a vector orthogonal to `t` from its dominant component:
-  `(−t.y − t.z, t.x, t.x)` when `|t.x|` beats both other components strictly,
-  else `(t.y, −t.x − t.z, t.y)` when `|t.y| > |t.z|`, else
-  `(t.z, t.z, −t.x − t.y)`. Flipping `t` flips the axis, which mirrors the
-  frame and leaves the weights unchanged. The axis is generally not the
-  face's normal. For `t = (1, 0, 0)` on an `xy` face it is `(0, 1, 1)/√2`. The
-  projected polygon is then a foreshortened copy, and the mean-value weights of
-  §10.1.2 differ from the ones the true normal gives.
+**The frame affects the weights.** In exact arithmetic, mean-value weights do not
+change when the polygon and the query point are turned, mirrored, moved or scaled
+evenly together. They can change when the polygon is sheared or foreshortened, unless
+it is a triangle that keeps some area. Dropping a coordinate axis instead of using
+`face_frame` foreshortens every tilted face and gives other weights.
 
-The projection need not be metrically faithful — it only has to be a consistent
-affine flattening shared by the corners and the query point — because the weight
-formula below is invariant to the in-plane affine frame up to the boundary-case
-tolerances. Two implementations that choose the same dominant axis produce
-identical 2D coordinates and therefore identical weights; an implementation that
-chooses a *different* dominant axis (only possible when two normal components are
-near-equal in magnitude) can produce weights that differ within float tolerance,
-which is why parity is stated up to tolerance rather than bit-for-bit.
+Turning the frame in its plane changes only rounding, and that can change a tie in an
+integer layer. Negating a unit normal negates the first axis and keeps the second.
+Every raw weight then changes sign. Dividing by the total cancels that, so the
+normalised weights are the same numbers. When the raw total is exactly 0 (§10.1.2) the
+weights are not divided and reach the blend with the other sign, so keep the signs of
+the normal, and of the tangent `t` below, as given.
+
+**A zero normal.** `face_frame` of the zero vector is **the zero-normal frame**: it
+drops `z` and keeps `x` and `y` unmirrored, as for a normal of `+z`. A stored normal
+is zero on a face with no area (§11.1.4) and on a face built without a refresh
+(§11.3). The hooks treat it differently:
+
+- The whole-face form, which both insets use, and the vertex hook
+  (`BM_vert_interp_from_face` in [`BMESH_API.md`](BMESH_API.md)) use the zero-normal
+  frame. A face in the `xy` plane gets the weights of its true normal. A tilted face
+  is foreshortened. A face at right angles to `xy` becomes a segment, and one whose
+  corners all lie on a line along `z` becomes a point, where every weight is 0
+  (§10.1.2).
+- The loop hook (`BM_loop_interp_from_face`), which poke, bevel and offset_edgeloops
+  use, tests whether all three components are exactly zero. If so, it uses
+  `face_frame(normalize_or_zero(ortho(t)))`, with `t` a unit tangent of the face.
+  `normalize_or_zero` is the routine of §11.1.4. The vertex layers that this hook
+  blends along with the corner use the same weights.
+
+The tangent `t` is `normalize_or_zero` of a vector chosen by the number of corners.
+The corners `v0, v1, ..` are numbered from the face's first loop:
+
+- **Triangle.** Give each corner `v` a spread. With `a` the corner before it and `b`
+  the corner after it, let `m = 0.5 * (a + b) - v`. Project `a` and `b` onto `m`,
+  each as `m * (a.dot(m) / m.dot(m))`, or the zero vector if `m` is zero. The spread
+  is the squared length of the difference of the two projections. Take the corner
+  with the smallest spread. The vector is the corner after it minus the corner before
+  it. In a three-way tie corner 1 is taken. In a two-way tie the corner that comes
+  next in cyclic loop order after the other is taken: 1 over 0, 2 over 1, and 0 over 2.
+- **Quad.** The longer of `(v3 - v2) + (v0 - v1)` and `(v0 - v3) + (v1 - v2)`, by
+  squared length. The first is taken on a tie.
+- **Five or more corners.** The start of the longest edge minus its end, by squared
+  length. The last such edge in loop order is taken on a tie.
+
+`ortho(t)` picks a vector at right angles to `t` from its largest component:
+
+| Condition, in this order | `ortho(t)` |
+|---|---|
+| `\|t.x\|` is greater than both `\|t.y\|` and `\|t.z\|` | `(-t.y - t.z, t.x, t.x)` |
+| `\|t.y\|` is greater than `\|t.z\|` | `(t.y, -t.x - t.z, t.y)` |
+| otherwise | `(t.z, t.z, -t.x - t.y)` |
+
+The axis is at right angles to `t` and so to the line of a face with no area, which
+keeps its length in the frame. On a face that has an area, the axis is generally not
+the face's normal. For `t = (1, 0, 0)` on a face in `xy` it is `(0, 1, 1)/√2`, which
+foreshortens the face in `y`.
+
+`t` is zero in three cases: every corner is at one point, two corners of a triangle are
+at one point, or a quad runs `A, B, A, B`. `ortho(t)` is then zero too, and the loop hook
+uses the zero-normal frame.
+
+**What each operator uses.** All five read the stored normal of the source face and
+none recomputes it first, so a stale normal gives the frame of the face as it was.
+
+| Operator | Form | Zero normal | When the normal is read | Resample point |
+|---|---|---|---|---|
+| `poke` ([`operators/POKE.md`](operators/POKE.md) §6.1) | loop hook, on the first apex corner | tangent | When the first triangle is built | The centre, before the lift |
+| `inset_individual` with `use_interpolate` ([`operators/INSET.md`](operators/INSET.md) §10.2) | whole face | zero-normal frame | Before the corners move | Each corner after the `thickness` and `depth` moves |
+| `inset_region` with `use_interpolate` ([`operators/INSET.md`](operators/INSET.md) §4.5, §7) | whole face, once per captured face | zero-normal frame | At the capture, before any vertex moves | Each corner after the `thickness` move and before the `depth` move |
+| `bevel` ([`operators/bevel/05-02-customdata.md`](operators/bevel/05-02-customdata.md) §5.2.1) | loop hook, on each corner of each new or rebuilt face | tangent | At each corner, from the original face | The corner's final position, moved onto an edge of the source face where §5.2.1 gives one |
+| `offset_edgeloops` ([`operators/OFFSET_EDGELOOPS.md`](operators/OFFSET_EDGELOOPS.md) §7) | loop hook, on both corners at each vertex the n-point face split inserts | tangent | At each corner, from a copy of the face made before the split | The inserted vertex |
+
+Bevel leaves the stored normals alone until every corner is resampled. With
+`harden_normals` it refreshes them after that.
+
+Splitting a face along an edge net resamples too, for corner layers only. It reads the
+stored normal and uses the zero-normal frame for a zero one. No operator in these guides
+splits a face that way.
+
+Bevel also flattens points for two tests of its own. Both use `face_frame` of the
+candidate face's stored normal, so a zero normal gives them the zero-normal frame:
+
+- which of the corner's boundary points lie inside the face
+  ([`operators/bevel/05-02-customdata.md`](operators/bevel/05-02-customdata.md)
+  §5.2.1.1.1);
+- the area of the polygon those boundary points make once they are moved onto the
+  face's edges
+  ([`operators/bevel/06-06-material.md`](operators/bevel/06-06-material.md) §6.6.1.4).
 
 #### 10.1.2 Mean value coordinates — the weight formula
 
@@ -920,7 +986,7 @@ per-vertex block per corner (§4.5): one weight solve drives both blends.
 
 To reproduce BMesh's resampled UVs lane for lane, match:
 
-- the axis-dominant projection choice (§10.1.1);
+- the frame of the plane projection, with its choice for a zero normal (§10.1.1);
 - the mean-value formula, with its signed cross product, the precision of each step
   and the order in which the total is summed (§10.1.2);
 - the boundary tests, with their tolerance and their order (§10.1.3).

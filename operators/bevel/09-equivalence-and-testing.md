@@ -232,7 +232,7 @@ Strong A/B cases for the foundational case (building on
     (`(i, 0, 1)`). Each is an *interior* point of a **quad** donor — the
     pre-bevel original face it lies in — and the three weight schemes give three
     different answers there. Compute the expectation with an independent
-    implementation of §10.1: axis-dominant projection of the donor's normal
+    implementation of §10.1: projection in the frame of the donor's stored normal
     (§10.1.1), mean-value weights over the donor's **pre-bevel** four corners
     (§10.1.2) — the beveled corner `v` among them, at `v`'s original position —
     evaluated at the profile vert's final position. Then assert two negatives, both

@@ -218,7 +218,7 @@ For one half-face the operator needs two quantities:
 // Planarity error of one arc (half-face) against its own best-fit normal.
 // Lower is flatter; exactly 0.0 means the arc lies in a plane.
 fn half_planar_error(mesh: &Mesh, l_a: LoopRef, l_b: LoopRef, half_normal: Vec3) -> f32 {
-    let axis = dominant_axis_frame(half_normal); // map normal to a +z axis
+    let axis = frame_with_third_axis(half_normal); // map normal to a +z axis
     let mut height_prev = project_height(mesh, l_b.vert, axis); // wrap start
     let mut error = 0.0;
     for l in arc_loops_inclusive(mesh, l_a, l_b) {
