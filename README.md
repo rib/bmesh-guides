@@ -1294,21 +1294,21 @@ its Euler-operator core:
     parallel), §8 / §10.
 
 57. **[`WIREFRAME.md`](operators/WIREFRAME.md)** — the **wireframe** operation:
-    replace a region of faces with a lattice of solid struts running along the
-    region's edges, each original edge becoming a four-sided tube of quads and
-    the face interiors left as open windows. Structurally a **per-face inset
-    frame plus a two-sided strut bridge** — it reuses the in-plane *face
-    tangent* inset direction and `use_even_offset` shell-angle correction of
-    [`INSET.md`](operators/INSET.md) (§4.3 tangent + §5.2 even-offset), and
-    offsets duplicated hub verts to
-    *both* sides of the surface along the vertex normal like
-    [`SOLIDIFY.md`](operators/SOLIDIFY.md) (§5). Covers the full slot surface —
-    `thickness` / `offset` / `use_replace` / `use_boundary` / `use_even_offset`
-    / `use_relative_offset` / `use_crease` / `crease_weight` / `material_offset`
-    (the last read-but-not-applied at the BMOP layer, §9) — the strut-quad
-    bridge and shared-edge tube closure (§4.4, §11.3), rim capping (§6),
-    original-geometry replacement with the partial-selection keep-alive guard
-    (§7), and the element-count / edge-case taxonomy (§11).
+    build a lattice of solid struts along the edges of a region of faces, each
+    original edge getting a four-sided tube of quads, and optionally delete the
+    original vertices it replaces, with their edges and faces. Structurally a
+    **per-face inset frame plus a two-sided strut bridge** — it reuses the
+    in-plane *face tangent* inset direction and `use_even_offset` shell-angle
+    correction of [`INSET.md`](operators/INSET.md) (§4.3 tangent + §5.2
+    even-offset), and offsets duplicated hub verts to *both* sides of the
+    surface along the vertex normal like [`SOLIDIFY.md`](operators/SOLIDIFY.md)
+    (§5). Covers the full slot surface — `thickness` / `offset` / `use_replace`
+    / `use_boundary` / `use_even_offset` / `use_relative_offset` / `use_crease`
+    / `crease_weight` / `material_offset` (the last read-but-not-applied at the
+    BMOP layer, §9) — the strut-quad bridge and shared-edge tube closure (§4.4,
+    §11.3), rim capping (§6), which original vertices, edges and faces
+    `use_replace` removes (§7), and the element-count / edge-case taxonomy
+    (§11).
 
 58. **[`REGION_EXTEND.md`](operators/REGION_EXTEND.md)** — the **region-extend**
     operation: the kernel behind the editor's *select-more* / *select-less*

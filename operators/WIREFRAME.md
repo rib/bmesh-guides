@@ -1,11 +1,12 @@
 # Wireframe
 
-This document describes the **wireframe** operation: the tool that replaces a
-region of faces with a lattice of solid struts running along the region's
-edges. Each original edge becomes a four-sided **tube** of quads, the tubes
-join at the original vertices into solid hubs, and the face interiors are left
-open. The visual result is the input surface turned into a thickened skeleton —
-a wire-frame model where every wire has real volume.
+This document describes the **wireframe** operation, which builds a lattice of
+solid struts along the edges of a region of faces. Each original edge gets a
+four-sided **tube** of quads, and the tubes join at the original vertices into
+solid hubs. No strut covers the middle of a face. With `use_replace` set, the
+original vertices that no partly wired face needs are deleted with their edges and
+faces (§7). When the whole mesh is wired, the result is a wire-frame model where
+every wire has real volume.
 
 Structurally, wireframe is a **per-face inset frame plus a strut bridge**. For
 every input face it insets a shrunken copy of the face's loop *inward* (toward
@@ -19,10 +20,9 @@ direction and the same `use_even_offset` shell-angle correction) and to
 [`SOLIDIFY.md`](SOLIDIFY.md) (it offsets duplicated geometry to *both* sides of
 the surface along vertex normals to give the wire its thickness).
 
-Unlike solidify, wireframe does **not** keep the input faces as surfaces: the
-face interiors are removed (the strut quads only line the edges), and with
-`use_replace` set the original vertices are deleted outright once the wire has
-been built. The output is a watertight tube network with hollow face windows.
+The struts are always new geometry beside the original mesh. With `use_replace`
+clear, every original vertex, edge and face stays, so each input face still fills
+the window inside its struts.
 
 ---
 
@@ -37,7 +37,7 @@ how each one enters the geometry.
 | `faces` | face element buffer | The selection — the faces to convert into wire. Only tagged faces are processed; their verts and edges are derived from the tag pass (§3). |
 | `thickness` | float | The wire's cross-sectional size. Drives both the in-plane inset distance (half the thickness, §5.1) and the two-sided shell offset along the vertex normal (§5.2). Sometimes called the *offset* internally; see §5 for the exact split. |
 | `offset` | float | A bias in `[-1, 1]` that slides the wire's cross-section off-centre relative to the original surface (§5.3). At `0` the tube straddles the surface symmetrically; at `±1` it sits entirely to one side. |
-| `use_replace` | bool | When set, delete the original input vertices after the wire is built (§7). When clear, the original faces' vertices are left in place even though their faces are gone. |
+| `use_replace` | bool | When set, delete the wired original vertices after the wire is built, except those that a partly wired face needs. Every edge and face on a deleted vertex goes too (§7). When clear, no original element is removed, the input faces included. |
 | `use_boundary` | bool | When set, cap the region's open boundary edges with their own pair of struts so the wire is closed along the rim (§6). When clear, boundary edges get only the ordinary two struts and the rim is left open on its outer side. |
 | `use_even_offset` | bool | Scale each corner's inset distance by a shell-angle factor so the wire keeps an even apparent thickness through sharp corners rather than pinching (§4.3). On a planar face with a current normal it equals inset's factor ([`INSET.md`](INSET.md) §5.2), except at spikes, where the two round differently and only inset's has a guard. |
 | `use_relative_offset` | bool | Scale each vertex's inset and offset by the local edge-length scale (a degree-normalized mean — the summed lengths of edges whose far endpoint is a region vertex, divided by the vertex's full incident-edge degree — see §5.4 for the precise rule), so the wire thickness tracks the size of the surrounding geometry rather than being absolute (§5.4). |
@@ -47,24 +47,24 @@ how each one enters the geometry.
 
 The single output slot, `faces.out`, holds the **generated strut faces** — every
 quad created to line the edges (and, with `use_boundary`, the rim caps). It does
-**not** contain the original input faces (they are removed) nor any surviving
-original vertices.
+not contain the original input faces, whether or not they stay in the mesh (§7),
+nor any vertices.
 
 ---
 
 ## 2. The structural picture
 
-Take a single quad and run wireframe with a modest thickness. The face is
-replaced by a square tube frame: the original four edges each become a flat
-strut, the struts join at the four corners, and the middle is a hollow window.
+Take a single quad and run wireframe with a modest thickness and `use_replace` set.
+The face is replaced by a square tube frame: the original four edges each become a
+flat strut, the struts join at the four corners, and the middle is a hollow window.
 
 ```
    before                 after (looking straight down at the face)
 
-   0───────────1          h0══════════h1    the original verts 0..3 are gone
-   │           │          ║ i0─────i1 ║     (use_replace) or kept as isolated
-   │   face    │   -->    ║ │       │ ║     points; the outer corners h0..h3
-   │           │          ║ │ window│ ║     are NEW shell hub verts sitting at
+   0───────────1          h0══════════h1    the original verts 0..3 and
+   │           │          ║ i0─────i1 ║     their face are gone (without
+   │   face    │   -->    ║ │       │ ║     use_replace both stay); h0..h3
+   │           │          ║ │ window│ ║     are new shell hub verts sitting at
    3───────────2          ║ i3─────i2 ║     the old corner locations, and i0..i3
                           h3══════════h2    are the new inset-frame corners.
 ```
@@ -74,7 +74,8 @@ collapses to a single point in this straight-down view, §4.1) and `i0..i3` are
 the inset-frame corners pushed inward into the face (§4.2). Each original edge
 is now a strut (`║`, `═`) two quads thick, and the four struts frame an open
 window. None of `h0..h3` or `i0..i3` is an original vertex — the originals (`0..3`)
-are gone under `use_replace` or survive only as isolated, face-less points.
+are gone under `use_replace`. With it clear they stay, and the original face with
+them, filling the window.
 
 Seen edge-on, each strut is not flat but a **tube**: the inset frame edge sits
 in (or near) the original surface, and two more edges are pushed to either side
@@ -130,7 +131,7 @@ preparatory pass establishes three things every later phase reads:
 2. **Tag the faces to process and their verts.** For each tagged face, tag every
    one of its vertices: a tagged vertex is one that will get a shell pair (§4).
    The faces themselves stay tagged so the bridge pass (§4.4) knows which faces
-   to consume.
+   to wire.
 
 3. **Classify each tagged face's edges as boundary or interior.** An edge is a
    **wire boundary** with respect to the tagged region if, walking its radial
@@ -366,9 +367,8 @@ quads (two per face) plus the shared hub verts at the endpoints close the edge
 into a four-sided tube. A boundary edge gets only one face's pair, leaving the
 outer side of the tube open unless `use_boundary` caps it (§6).
 
-After the bridge pass, the original tagged faces are consumed — they are no
-longer present as surfaces; only their strut quads remain. (The original verts
-persist until §7.)
+The bridge pass removes nothing. The original faces, edges and verts are all still
+in the mesh when §7 begins.
 
 ---
 
@@ -826,25 +826,59 @@ open on its outer face.
 
 ## 7. Removing the original geometry (`use_replace`)
 
-By the end of §4–§6 the strut network exists alongside the original (now
-face-less) vertices. With `use_replace` set, wireframe deletes the original
-**tagged** vertices so only the wire remains.
+With `use_replace` clear, wireframe removes nothing. Every original vertex, edge and
+face stays, the tagged faces included. A lone quad gives 16 vertices and 9 faces: 8
+struts and the quad itself.
 
-The deletion is guarded against over-removal when the input is a *partial*
-selection. A vertex must survive if any *un-tagged* face still uses it — i.e. a
-vertex on the border between wired and un-wired regions is kept, because a
-neighbouring face that was not wired still needs it. Concretely:
+With `use_replace` set, wireframe deletes original vertices once the struts are
+built. A vertex is **wired** if a tagged face uses it (§3). A face is **partly wired**
+if at least one of its vertices is wired and at least one is not.
 
-1. For each surviving original face, check whether its corners are a *mix* of
-   "was duplicated into wire" and "was not". If a face straddles the boundary of
-   the wired region, mark all its verts as keep-alive so the un-wired side stays
-   intact.
-2. Then delete every tagged original vertex that was **not** marked keep-alive.
+1. **Mark the vertices to keep.** For each original face that is partly wired, keep
+   all its vertices. A tagged face is never partly wired, so it keeps nothing.
+2. **Delete every wired vertex not marked.** Deleting a vertex also deletes every
+   edge and every face that uses it, tagged or not.
 
-When the whole mesh is wired (no un-tagged faces), the guard is vacuous and every
-original tagged vertex is removed. When `use_replace` is clear, no original
-vertex is removed — they persist as isolated points (their faces are gone, but
-the verts remain).
+```rust
+let mut keep = vec![false; original_vertex_count];
+for face in original_faces {
+    let wired = face.vertices().filter(|v| is_wired[v]).count();
+    if wired > 0 && wired < face.vertex_count() {
+        for v in face.vertices() { keep[v] = true; }
+    }
+}
+for v in original_vertices {
+    if is_wired[v] && !keep[v] { delete_vertex_with_its_edges_and_faces(v); }
+}
+```
+
+Which vertices were wired is fixed before step 1. Keeping a vertex does not make
+another face partly wired, so the order of the faces does not matter.
+
+These results follow:
+
+- **An untagged face whose vertices are all wired** keeps none of them. It is removed
+  with the first of its vertices to go, although it was not in the selection. It
+  stays only if other, partly wired faces keep every one of its vertices.
+- **A partly wired face** always stays, because no vertex of it is deleted.
+- **A tagged face** stays if every one of its vertices is kept. Its struts are then
+  built round a face that is still there.
+- **An edge** stays if both its vertices do, even when no face is left on it.
+- **An edge with no face** keeps no vertex. It is deleted if either of its vertices is.
+  An unwired vertex at its other end stays, and is loose if no other edge is left on
+  it.
+- **An unwired vertex** is never deleted.
+
+Examples on a 3×3 grid of faces, with its 16 vertices numbered row by row from 0 and
+its 9 faces from 0 (the middle face is 4, with vertices 5, 6, 10 and 9):
+
+| Tagged faces | Original vertices left | Original faces left |
+|---|---|---|
+| all | none | none |
+| all but the middle one | none | none: the untagged middle face goes too |
+| all but the middle one and corner face 0 | 0, 1, 4, 5 | face 0. The middle face loses vertices 6, 9 and 10. |
+| 0 and 1 | all but 0 and 1 | the seven untagged faces |
+| the middle one | all | all nine, the tagged face included |
 
 ---
 
@@ -864,12 +898,9 @@ inset/boundary vert and the shell vert) and assigned `crease_weight`. No other
 edges are creased — the struts' long edges and the window edges are left
 uncreased.
 
-This axis is **invisible to the canonical A/B parity gate** unless the canonical
-form captures the edge-crease layer; see [`BMESH.md`](../BMESH.md) §10 on which
-customdata layers participate in canonical equality. An A/B test of `use_crease`
-that asserts only topology will not see the crease values — see the matrix file
-[`bmesh-parity/operators/wireframe.md`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/wireframe.md)
-for the value-comparison caveat.
+The layer is named `crease_edge`. The flag changes no position and no topology, so a
+test of it has to compare that layer's values. [`BMESH.md`](../BMESH.md) §10.2
+says which custom data layers take part in a mesh comparison.
 
 ---
 
@@ -921,9 +952,10 @@ number of distinct tagged vertices and `E_b` the number of boundary edges.
   `use_boundary`, else `0`.
 - **Strut faces (interior bridge):** `2 · L` (a `+`/`−` pair per corner).
 - **Boundary cap faces:** `2 · E_b` when `use_boundary`, else `0`.
-- **Original faces removed:** `F`.
-- **Original verts removed:** the tagged verts not kept by the §7 guard, when
-  `use_replace`; else `0`.
+- **Original verts removed:** with `use_replace`, the tagged verts that §7 does not
+  keep; else `0`.
+- **Original edges and faces removed:** with `use_replace`, all that use a removed
+  vert, untagged faces included; else `0`.
 
 Edge-case taxonomy:
 
@@ -932,17 +964,16 @@ Edge-case taxonomy:
 A lone tagged quad (no neighbours) has four boundary edges. Without
 `use_boundary` it becomes an open four-strut frame (8 strut faces); with
 `use_boundary` each rim edge is capped, closing every tube (8 + 8 = 16 faces).
-The four original verts are removed under `use_replace`.
+The original face and its four verts come on top of these counts, unless
+`use_replace` removes them.
 
 ### 11.2 Region interior to a larger mesh
 
-Wireframing the centre face of a 3×3 grid wires only that face: its four edges
-are all interior (shared with the eight surrounding faces, which are *not*
-tagged), so every edge is a wire boundary *with respect to the tagged region*
-only if no other **tagged** face uses it — here the surrounding faces are
-untagged, so all four edges are wire-boundary. The surrounding faces are
-untouched, and the §7 keep-alive guard preserves the centre face's corner
-verts because the surrounding faces still use them.
+Wireframing the centre face of a 3×3 grid wires only that face. Each of its four
+edges is shared with a surrounding face, but that face is untagged, so all four are
+wire boundaries (§3). The eight surrounding faces are partly wired, so under
+`use_replace` they keep all their vertices, the centre face's four included. The
+centre face then stays as well (§7).
 
 ### 11.3 Shared interior edge
 
@@ -1077,8 +1108,8 @@ Wireframe is linear in the tagged region size:
 - Inset-frame verts (§4.2): one pass over loops — O(L).
 - Bridge (§4.4) and boundary cap (§6): one pass over loops — O(L) — each emitting
   a constant number of quads.
-- Replace (§7): one pass over surviving faces plus one over tagged verts —
-  O(F + V_t).
+- Replace (§7): one pass over the corners of every original face, tagged or not, plus
+  one over the original verts. It is linear in the whole mesh, not in the region.
 
 Scratch storage is three per-original-vertex arrays (the two shell-vert slots and
 the relative-scale factor) sized to `totvert_orig`, a per-loop inset-vert array
@@ -1100,8 +1131,7 @@ every input region, the post-wireframe meshes are **isomorphic per
 
 The topology must match exactly: one strut pair per corner, one rim cap per
 boundary edge under `use_boundary`, the shared-edge tube closure (§11.3), and the
-original faces removed (with original verts removed under `use_replace`,
-preserved under the §7 keep-alive guard for partial selections).
+original elements that §7 leaves: all of them with `use_replace` clear.
 
 Strong A/B cases to cover (with the `bmesh-compat-tests/src/fixtures.rs` fixtures
 they build on):
@@ -1110,7 +1140,7 @@ they build on):
   without `use_boundary` to contrast the open vs capped rim (8 vs 16 strut
   faces). The default-parameter scaffold.
 - **Centre face of a 3×3 grid** (`Fixture::grid_3x3_faces`) — §11.2 interior
-  region; surround untouched, §7 keep-alive guard exercised.
+  region; the surround and all the original verts stay under `use_replace` (§7).
 - **Two faces sharing an edge** (`Fixture::two_quads_shared_edge`) — §11.3 shared
   interior edge: the tube closes without a rim cap on the shared edge.
 - **Radial-3 T-junction fan** (`Fixture::tjunction_three_quads`) — §11.4
@@ -1146,10 +1176,10 @@ they build on):
   full-degree divisor on the border vertex and the mean-not-median on the
   degree-4 interior vertex. Contrast with `use_relative_offset` cleared (factor
   `1.0`) on the same selection.
-- **`use_replace` set vs clear** — pins the §7 original-vertex removal.
-- **`use_crease`** — pins the §8 hub-edge crease; **caveat**: only meaningful if
-  the canonical form captures the edge-crease layer (§8), else the scaffold pins
-  topology only.
+- **`use_replace` set and clear** (§7). Include a 3×3 grid with only the
+  middle face untagged: a rule that keeps every untagged face passes on any selection
+  without such a face.
+- **`use_crease`** (§8). Compare the `crease_edge` layer's values.
 
 For each, the assertion is `CanonicalMesh::from_loopmesh(&lm) ==
 CanonicalMesh::from_bmesh(&bm)` after wireframe runs on the identically built
@@ -1157,7 +1187,7 @@ input pair.
 
 ---
 
-## 14. Out of scope this cycle
+## 14. Out of scope
 
 ### 14.1 Deliberately excluded (modifier/editor-layer behaviours)
 
@@ -1197,8 +1227,7 @@ documented in [`BMESH.md`](../BMESH.md) §10.2, and the local precedent of the �
   This input is **not present in the BMOP slot surface at all**: the verified
   wireframe slots are `faces`, `thickness`, `offset`, `use_replace`,
   `use_boundary`, `use_even_offset`, `use_relative_offset`, `use_crease`,
-  `crease_weight`, and `material_offset` (see the slot listing in
-  [`bmesh-parity/operators/wireframe.md`](https://github.com/kurn-app/bmesh-parity/blob/main/operators/wireframe.md))
+  `crease_weight`, and `material_offset` (§1)
   — there is no deform-group slot. The weight lookup is a modifier/editor concern
   that never enters the kernel operator, so it cannot be driven or observed
   through the canonical A/B gate and is deliberately excluded on the same grounds.
@@ -1212,32 +1241,3 @@ convention (the same convention behind the Multires `CD_MDISPS` 🚫 rows on
 is genuinely Blender-modifier/editor-specific, not part of mesh-kernel semantics,
 and invisible to the canonical comparison is excluded rather than tracked as an
 open gap.
-
-### 14.2 Deferred to a deeper pass (still in scope for parity)
-
-- **Mixed tagged/untagged relative-offset border-vertex fan.** The per-vertex
-  relative factor (§5.4) is now documented at implementable depth for *all*
-  vertices, the **border-vertex / partial-selection** case included: a border
-  vertex sums the lengths of just the edges whose far endpoint is in-region and
-  divides by its **full incident-edge degree** (a degree-normalized mean, not a
-  median, and not a sum over only the qualifying edges — §5.4). So the *guide*
-  gap that held this axis at ⏸ is closed; a self-test scaffold over a partial
-  grid selection (`wireframe_grid_partial_relative_offset_mixed_border_fan` and
-  its `use_relative_offset`-zero contrast, on `Fixture::grid_3x3_graded_faces`)
-  pins the BMesh behaviour, so the matrix row is now 🔬.
-
-  What remains is the **loopmesh side**, and it is more than the border case
-  alone. Verifying §5.4 against BMesh turned up that loopmesh's current
-  `use_relative_offset` factor is a *true statistical median over the region
-  edges*, whereas BMesh computes a degree-normalized mean keyed on the
-  far-endpoint predicate. The two coincide on a lone quad (every corner degree 2,
-  both neighbours in-region — see the §5.4 pitfall note), which is why the
-  all-tagged ✅ row's lone-quad A/B test passes, but they diverge on (a) any
-  interior vertex of degree ≥ 3 with unequal edge lengths (mean ≠ median) and
-  (b) every border vertex (full-degree divisor ≠ qualifying-count divisor). The
-  loopmesh fix is therefore to replace the median with the §5.4 degree-normalized
-  mean over the far-endpoint-in-region edges; once it lands, the
-  `wireframe_grid_partial_relative_offset_mixed_border_fan` stub is swapped for
-  the `LoopMesh::wireframe_with_relative_offset` call and the row advances toward
-  ✅. Nothing here is out of scope — it is on the parity roadmap, now awaiting
-  only the loopmesh work (the guide and the scaffold are in place).
