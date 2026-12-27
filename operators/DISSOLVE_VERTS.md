@@ -1603,7 +1603,10 @@ to collapse along:
    destroys it. Note this is a purely topological choice — no geometry,
    no angles, no "widest corner" heuristic.
 2. Merge **every** face still incident at `v` into one, with the merge's
-   deleting mode on (`BM_faces_join`, §6.5). The merge swallows every
+   deleting mode on (`BM_faces_join`, §6.5). It has a double of the merged face
+   reported and leaves it alone ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2),
+   so step 3 works on the merged face, never on the double. If the merge fails,
+   the route stops here. The merge swallows every
    edge that ends up *interior* to the union and, with it, any vertex the
    union orphans. `v` is orphaned — and so removed — **exactly when every
    one of its spokes was interior to the merged region**. If `v` still
@@ -1613,7 +1616,20 @@ to collapse along:
    recreating an edge where `v`'s two spokes used to run, and **return
    that new edge**.
 
-**What it returns, and when it refuses.** Step 3 is an SFME
+**What it returns, and when it refuses.** The route has three outcomes:
+
+| Outcome | Returned | Mesh |
+|---|---|---|
+| The merge fails | nothing | the faces at `v`, its edges and `v` stay; the corner and vertex writes stay too |
+| The merge succeeds and the split refuses | nothing | merged, with no new edge |
+| Both succeed | the new edge | merged and split again |
+
+The merge fails, for example, when `v` has only two faces with the same edges: every
+edge is then interior and the merged face would have no outline
+([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.3 lists the failures). The rest of this
+section is about a merge that succeeded.
+
+Step 3 is an SFME
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3), whose
 precondition is that the two target loops are distinct corners of the face
 that are **not already adjacent** on its loop cycle. The targets are recorded as
@@ -1621,15 +1637,15 @@ vertices, so the primitive has to find a corner for each: the first one at that 
 in the merged face's loop order, starting from the face's first corner. When those two
 corners *are* neighbours, the split has no diagonal to draw and
 **refuses** (§8.3 returns nothing and leaves the face untouched). The
-primitive then has no edge to hand back, and returns nothing itself. **A
-caller reading that "nothing" as "the collapse did not happen" is wrong:
-steps 1–2 already ran, and the mesh is already merged.**
+primitive then has no edge to hand back, and returns nothing itself, although
+the faces are already merged. A caller cannot tell this from a failed merge by the
+return value.
 
-So the primitive's return value is decided by a single, *primitive*,
-implementable predicate — and it is worth naming, because §6.7 hangs the
-helper's whole boolean on it:
+After a successful merge, one test decides the return value. §6.7 uses it for the
+helper's result:
 
-> **Split-target adjacency test.** The joining route returns an edge iff
+> **Split-target adjacency test.** After a successful merge, the joining route
+> returns an edge iff
 > `v_target_base` and `v_target_next` are **not adjacent** on the merged
 > face's loop cycle, each taken at its first corner there. A merged face that visits a
 > target twice can have a perimeter edge between the two and still be split, because
@@ -2955,10 +2971,21 @@ Cases worth calling out because they're easy to get wrong:
   [`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) uses, gives the same result on a boundary
   fan that it dissolves, and on an interior fan of three triangles. There too
   its collapse takes `v` off the merged face and kills it as a duplicate. On an
-  interior fan of four or more faces the helper's joins build the outline
-  itself. They have the double reported and ignore the report, so both faces
-  stay. A later set-input dissolve of a vertex that has only those two faces
-  collapses it, which kills one of the two.
+  interior fan of two faces, or of four or more, the helper's joins build the
+  outline itself. They have the double reported and ignore the report, so both
+  faces stay. The merged face has the donor's data by the rule of §6.7.
+
+  The many-face join of §6.6 builds the outline first. If the split after it
+  succeeds, the last join builds the outline again and the helper returns true. If
+  the split refuses, the outline is built once and the helper returns false.
+  Example: `[0, 1, 2]` and `[0, 2, 3, 1]` around vertex 0, beside a face
+  `[1, 2, 3]`. Vertices 1 and 2 are neighbours on the merged triangle, so it is not
+  split. Vertex 0 is gone, both triangles stay, and the helper returns false.
+
+  A vertex that has only those two faces can be dissolved next. The set-input
+  operator collapses it, which kills one of the two. The helper goes to the
+  many-face join instead, which fails because every edge at the two faces is
+  interior. It returns false and both faces stay.
 
 - **Input vert whose customdata is non-trivial.** The vert's customdata
   is not interpolated onto any survivor — `v` is killed and its

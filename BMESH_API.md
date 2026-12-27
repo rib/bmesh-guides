@@ -502,8 +502,8 @@ fn BM_edge_rotate(mesh: &mut Mesh, e: Edge, counter_clockwise: bool,
 /// `double_out`. Passed `None`, it resolves the duplicate itself — the fresh
 /// union is killed and the pre-existing face is adopted (and reused, which
 /// also suppresses the per-corner attribute transfer onto it). Passed
-/// `Some(&mut _)`, both faces stay alive and the duplicate is reported back
-/// for the caller to resolve.
+/// `Some(&mut _)`, both faces stay alive and the duplicate is reported back.
+/// Most callers ignore the report and leave both; `dissolve_faces` kills the union.
 /// **With no duplicate present — the common case — the two forms coincide**:
 /// both return the fresh union. See
 /// [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.2.
@@ -544,7 +544,7 @@ fn BM_edge_rotate(mesh: &mut Mesh, e: Edge, counter_clockwise: bool,
 /// [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.1.2–§4.1.7.
 ///
 /// The two parameters are **independent**: `delete` decides what is removed on
-/// the way out, `double_out` decides who resolves a coincident face, and all
+/// the way out, `double_out` whether a coincident face is reused or reported, and all
 /// four combinations are reachable and distinct. Tabulated in
 /// [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.1.7 — which
 /// also notes that a port wants `delete` as a *parameter* but the double fork as

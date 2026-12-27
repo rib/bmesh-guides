@@ -1119,8 +1119,8 @@ one of them will mis-predict the other.
 The second axis is the **double out-parameter** of §4.2 — and note that
 it is not a flag at all: the choice is made by *whether the caller passes
 somewhere to write the answer*. Supplying the out-parameter selects the
-**report** behaviour (both faces are left standing; the caller resolves
-the overlap). Omitting it selects the **reuse** behaviour (the primitive
+**report** behaviour (both faces are left standing, and most callers leave it at
+that; only `dissolve_faces` resolves the overlap). Omitting it selects the **reuse** behaviour (the primitive
 resolves the overlap itself: it kills the union it just built and returns
 the pre-existing coincident face in its place — customdata, flags and
 all). See §4.2, and note the §9 consequence: the per-loop attribute
@@ -1156,16 +1156,9 @@ delete context); the table says *collected* and means it.
 | **`delete = true`** | `dissolve_faces`' calling form, and the FFI shim's. The **collected** edges / verts cascade away (a keep-alive chord is untouched); §4.1.4 survivors possible. *If a double is found*, it is handed back beside a live union; if not, the union is simply returned. | The **collected** edges / verts cascade away (a keep-alive chord is untouched); §4.1.4 survivors possible. *If a double is found*, it is **returned as the result** and the fresh union is killed; if not, the fresh union is returned and this cell equals the report one. |
 | **`delete = false`** | Every input face dies by name; no survivors; the **collected** edges and verts are left standing as wire edges and wire verts (a keep-alive chord stands too, but with a face still on it — not wire). *If a double is found*, it is handed back beside a live union; if not, the union is simply returned. | Every input face dies by name; no survivors; the same wire leftovers. *If a double is found*, it is returned as the result, the fresh union is killed, and the leftover wire geometry sits inside **it** — and the face delta is `−n`, not `−(n − 1)` (§4.1.6(a)). If not, the fresh union is returned and this cell equals the report one. |
 
-**Three of the four cells have real callers**, which is the strongest
-evidence that the axes are independent rather than a single mode in
-disguise. `(delete = true, report)` is what `dissolve_faces` and the
-`join_triangles` merge pass, and what the vertex-dissolve *helper*
-(`BM_disk_dissolve` — [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.7) passes;
-`(delete = false, reuse)` is the whole rest of the dissolve family (§4.1.6);
-`(delete = false, report)` is what the triangulate operator's
-quad-recombination step passes — a caller that wants no survivors *and*
-wants to be told about a coincident face. Do not model `delete` and the
-double fork as one knob.
+Three of the four cells have callers. `(delete = true, reuse)` has none. §4.2
+lists each caller with its cell and with what it leaves when there is a double.
+Do not model `delete` and the double fork as one parameter.
 
 Four things to hold on to:
 
@@ -1270,14 +1263,31 @@ and its behaviour forks on whether the caller supplied one:
   resolves the double itself: it kills the face it just built, and
   returns the *pre-existing* face as the merge result — preserving that
   face's customdata.
-- **Caller asks to be told** (out-parameter supplied — this is how
-  `dissolve_faces` and the FFI shim call it). The primitive **keeps both
-  faces**: it returns the newly built union *and* reports the
+- **Caller asks to be told** (out-parameter supplied). The primitive **keeps
+  both faces**: it returns the newly built union *and* reports the
   pre-existing double separately. Resolving the overlap is now the
-  caller's job. `dissolve_faces` resolves it the same way the primitive
-  would have — kill the fresh union, adopt the pre-existing face, report
-  that one in `region.out` — but it does so in operator code, not inside
-  the join.
+  caller's job, and only `dissolve_faces` does it. It kills the fresh union,
+  adopts the pre-existing face and reports that one in `region.out`.
+
+Every other caller that has the double reported ignores it and goes on with the union.
+
+What each caller leaves:
+
+| Caller | `delete` | Double | What is left of the two |
+|---|---|---|---|
+| `dissolve_faces` | true | reported | the existing face; the operator kills the union |
+| `dissolve_edges`, `dissolve_verts`, `dissolve_limit` | false | reused | the existing face |
+| `join_triangles` ([`JOIN_TRIANGLES.md`](JOIN_TRIANGLES.md) §5.4) | true | reported | both |
+| `connect_verts_concave` ([`CONNECT_VERTS_CONCAVE.md`](CONNECT_VERTS_CONCAVE.md) §4.3) | true | reported | both |
+| The single-vert helper, which `unsubdivide` uses: its joins across a spoke and its many-face join ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.7) | true | reported | both; where a collapse then shortens the union, the collapse can kill it (§8 there) |
+| `triangle_fill` with `use_dissolve` ([`TRIANGLE_FILL.md`](TRIANGLE_FILL.md) §7) | false | reported | both |
+| The edge rotation of `rotate_edges` and `beautify_fill` ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, "Edge rotate") | true | reported | the existing face, and the two faces the union is split into |
+
+Where both stay, the union is an ordinary new face. It has the data, stored normal and
+flags of the join's first face (selection excepted), and it is the face the caller
+flags for output and works on next. The existing face is not changed. Each side of the
+union has one face more than if the double had been reused, so a later test for a
+boundary or two-face edge can fail there.
 
 So "the merged face is killed and the pre-existing one kept" is true of
 the *operator* and of the no-out-parameter call, but **not** of the

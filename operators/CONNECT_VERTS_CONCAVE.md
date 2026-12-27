@@ -78,17 +78,22 @@ contrast with [`CONNECT_VERTS.md`](CONNECT_VERTS.md):
 
 The operator emits two output buffers:
 
-- `edges.out` — the interior diagonal edges that **survive** the merge-back
-  pass (the edges that actually divide the convex pieces). Each diagonal is
-  flagged into this slot as the merge sweep visits it (§4.2); a diagonal the
-  sweep then merges away is killed by its join and drops out of the live mesh,
-  so the live members of this slot are exactly the surviving dividers. The
-  observable set — the edges still present after the operator returns — is the
-  surviving-divider set regardless of *when* in the sweep the flag bit is set.
-- `faces.out` — every face that the operator touched: the original input face
-  (which survives as one of the pieces — triangulation reuses the input face
-  handle for one of its triangles) plus every new face created by triangulation
-  and every face produced by a merge-back join.
+- `edges.out` — the new diagonals (§4.1) that the merge-back keeps. Each new
+  diagonal is flagged when the merge sweep visits it (§4.3), and one that is merged
+  across is deleted, so it is not in the slot. An edge that already had a face can
+  also divide two pieces. It is not a new diagonal, so it is not flagged.
+- `faces.out` — the triangles of each cut face and the pieces merged from them, as
+  far as they are still in the mesh at the end. A face that was not cut is not in
+  the slot.
+
+The input face itself often does not survive. The triangulation keeps it as one of the
+triangles (§4.1). A merge deletes both faces it joins and builds a new one, so the
+input face goes if its triangle is merged. It also goes if its triangle is a double
+(§4.4).
+
+The flags last for the whole call, over all input faces. An element that an earlier face
+flagged stays in the slot if a later face of the call uses it again (§4.3 has an
+example).
 
 For A/B comparison both buffers are **sets** ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md));
 the canonical topology comparison ignores them and compares the resulting mesh
@@ -127,7 +132,8 @@ diagonal survives only where it is genuinely separating a reflex corner from the
 rest. The number of *surviving* interior edges is the number of cuts the convex
 decomposition actually needs.
 
-The net delta for one concave `n`-gon that ends up as `c` convex pieces:
+The net delta for one concave `n`-gon that ends up as `c` convex pieces, if no edge
+was on a diagonal before and so no triangle is a double:
 
 - **+(c − 1) edges** — `c − 1` surviving interior diagonals (a planar subdivision
   of one face into `c` faces is separated by `c − 1` interior edges).
@@ -140,6 +146,12 @@ The net delta for one concave `n`-gon that ends up as `c` convex pieces:
 The intermediate triangulated state has more edges and faces than this; the
 merge-back collapses the surplus. The *observable* delta above is measured input
 → final, after merge-back.
+
+Where the triangulation reuses an edge (§4.1), the deltas change:
+
+- A reused edge that stays as a divider adds no edge.
+- A reused edge without a face that is merged across is deleted, so the mesh loses it.
+- A triangle that is a double is killed (§4.4), so the mesh gains one face fewer.
 
 A face that is **already convex** (or a triangle) is left completely untouched:
 zero delta. It is not even triangulated — the concavity test (§3.1) gates the
@@ -261,7 +273,9 @@ triangulator ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATI
 
 - reuses the input face handle `f` for one of its output triangles and creates
   `n − 3` *new* triangle faces for the rest;
-- creates `n − 3` *new* interior diagonal edges (the triangulation's chords);
+- puts an edge on each of the `n − 3` interior diagonals (the triangulation's chords).
+  If an edge already joins the two corners, it uses that one, and otherwise it creates
+  one;
 - copies the source face's per-face and per-loop customdata onto every output
   triangle, following the triangulation customdata convention.
 
@@ -272,18 +286,37 @@ makes the subsequent merge-back produce well-shaped convex pieces rather than
 slivers. The beautify policy is the same one the n-gon triangulate path uses by
 default; connect-verts-concave does not introduce a new triangulation mode.
 
-The triangulator may report a **doubled face** — a triangle whose corner ring
+The steps below work on the **new diagonals**. These are the interior diagonals whose
+edge had no face when the first triangle on it was built:
+
+- An edge that the triangulation created is a new diagonal.
+- So is an existing wire edge (an edge without a face). It is sorted, flagged and merged
+  across like the others, and a merge deletes it.
+- An existing edge with a face is not. It is never merged across, and this face's cut
+  does not flag it.
+
+Example: the pentagon `[0, 1, 2, 3, 4]` with its vertices at (0, 0), (4, 0), (4, 3),
+(0, 3) and (−4, 5) is concave at 3. It is triangulated along `{0, 3}` and `{1, 3}`.
+
+| Before the call | Left of the pentagon | `edges.out` |
+|---|---|---|
+| neither edge | `[0, 1, 2, 3]` and `[0, 3, 4]` | `{0, 3}` |
+| a wire edge on `{1, 3}` | the same two; the wire edge is deleted | `{0, 3}` |
+| a wire edge on `{0, 3}` | the same two | `{0, 3}` |
+| another face on `{1, 3}` | `[0, 1, 3, 4]` and `[1, 2, 3]` | empty |
+
+In the last row `{1, 3}` is passed over. The merge across `{0, 3}` then joins two
+triangles, and their union is convex at 0 and 3.
+
+The triangulator may report a **doubled face** — a new triangle whose corner ring
 coincides with a pre-existing face (the edge-reuse outcome documented in
 [`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §9.4).
 These are collected and **deferred**, killed only after the whole face's
 merge-back pass completes (§4.4) — the same deferral discipline connect-verts
 uses for its duplicate sub-faces ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.3).
 
-The input face and every new triangle is flagged into `faces.out`. The `n − 3`
-new diagonal edges are flagged into `edges.out` as the merge sweep visits each
-one (§1, §4.2) — not at triangulation time — so a diagonal that the sweep
-merges away is killed before it can persist; the slot's live members end up
-being just the surviving dividers.
+The input face and every new triangle are flagged into `faces.out`. The new
+diagonals are flagged into `edges.out` as the merge sweep visits each one (§4.3).
 
 ### 4.2 Order the diagonals
 
@@ -340,44 +373,39 @@ was shared — but in a triangulation-of-one-face the diagonals are
 edge-disjoint at their interiors, so this is the radial-validity guard, not a
 common case.)
 
-The diagonal `e` is the shared edge of two triangles. Its two endpoint
-vertices, call them the **diagonal endpoints**, are the only corners whose
-shape changes when the triangles merge: every other corner of the merged
-polygon is untouched. The **convexity-preserving** test therefore asks a
-localised question — *if the two triangles were fused into one face by removing
-`e`, would the merged polygon still be convex at each of the two diagonal
-endpoints?* — and merges only when the answer is yes at **both**.
+The diagonal `e` is the shared edge of two pieces. A piece is one of the
+triangles, or a larger face that an earlier merge of this pass built; the number
+of corners is not tested. For example, `[0, 1, 2, 5, 3, 4]` with a convex pentagon
+`0 1 2 5 3` and a triangle on `{0, 3}` ends as those two faces, after two merges.
 
-To picture the merged corner at one diagonal endpoint, think of the two
-triangles laid side by side across `e`. On the triangle the endpoint already
-belongs to, the endpoint has a neighbour along the *perimeter* (the polygon
-edge that is **not** the diagonal). On the opposite triangle there is exactly
-one corner not on the diagonal at all — its **far corner**. After the merge,
-the endpoint's two incident edges in the combined polygon run to (a) that same
-perimeter neighbour and (b) the opposite triangle's far corner. Those are the
-two directions that define the merged corner there; the diagonal itself
-disappears.
+The two endpoints of `e`, call them the **diagonal endpoints**, are the only
+corners whose shape changes when the pieces merge. The test asks whether the
+merged polygon would be convex at each of them, and the pieces are merged only
+when the answer is yes at **both**.
 
-So for each diagonal endpoint the operator reconstructs the merged corner from
-three vertices it can name geometrically — the endpoint, its **perimeter
-neighbour** on the endpoint's own triangle, and the **far corner of the
-opposite triangle** — and runs exactly the same signed convexity test as §3.1
+At a diagonal endpoint each piece has one other edge besides `e`. After the
+merge, the endpoint's two edges run to its **perimeter neighbour** on its own
+piece and to its **neighbour across `e`** on the opposite piece. On an opposite
+triangle that is the one corner not on `e`.
+
+So for each diagonal endpoint the operator takes the endpoint and those two
+neighbours and runs exactly the same signed convexity test as §3.1
 against the **captured face normal** (taken before triangulation, so it is the
 single stable reference for every corner the pass examines):
 
 ```rust
 fn join_keeps_convex(mesh: &Mesh, e: EdgeRef, face_normal: Vec3) -> bool {
-    // The two diagonal endpoints, each paired with the triangle it sits on.
+    // The two diagonal endpoints, each paired with the piece whose loop on `e` starts there.
     for endpoint in e.diagonal_endpoints() {
         let endpoint_pos       = endpoint.position();
         let perimeter_neighbour = endpoint.perimeter_neighbour_pos();   // along the polygon edge
-        let opposite_far        = endpoint.opposite_triangle_far_pos(); // the far corner across `e`
+        let across              = endpoint.neighbour_across_pos();      // on the opposite piece
 
         // Merged-corner directions leaving the endpoint, then the signed
         // convexity test from §3.1 against the captured face normal.
-        let to_far       = opposite_far - endpoint_pos;
+        let to_across    = across - endpoint_pos;
         let to_neighbour = perimeter_neighbour - endpoint_pos;
-        let corner_normal = cross(to_far, to_neighbour);
+        let corner_normal = cross(to_across, to_neighbour);
 
         if dot(corner_normal, face_normal) <= EPS {
             return false; // the merge would leave (or create) a reflex corner here
@@ -405,6 +433,24 @@ flagged into `faces.out`. The diagonal `e` is now gone from the live mesh, so �
 whether or not its flag bit was set as the sweep reached it (§4.1) — it is not a
 *surviving* divider and does not appear among the slot's live members.
 
+**A merged piece over an existing face.** If a face already has the merged piece's
+edges, it is the piece's double ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2). The
+operator has it reported and does nothing with it, so both faces stay. The merged piece
+is flagged into `faces.out` and the double is not. A piece always has a diagonal on its
+outline, so its double can exist only if the edge there already had a face (§4.1).
+Example: the pentagon of §4.1 is cut into the rectangle `[0, 1, 2, 3]` and the triangle
+`[0, 3, 4]`. If a quad `[0, 1, 2, 3]` is already in the mesh, the cut leaves that quad,
+the merged rectangle and the triangle. `{0, 3}` had a face, so `edges.out` is empty.
+
+The same happens when one call cuts two equal concave faces. With that pentagon twice
+in `faces`, the second one's rectangle has the first one's as its double and both stay.
+Its triangle on `{0, 3}` duplicates the first one's and is killed (§4.4). The result is
+two rectangles and one triangle. The slots have what either face flagged:
+
+- `edges.out` is `{0, 3}`. The first face flagged it. For the second face it is a reused
+  edge, and the flag stays.
+- `faces.out` is both rectangles and the triangle, which the first face flagged.
+
 If **either** new corner fails the test, the diagonal is **kept** — no join is
 performed, `e` remains as a surviving interior divider, and it stays a live
 member of `edges.out`.
@@ -422,7 +468,11 @@ a join is never undone.
 ### 4.4 Deferred doubled-face cleanup
 
 After the merge-back sweep finishes, any doubled faces the triangulator deferred
-(§4.1) are killed. As with connect-verts ([`CONNECT_VERTS.md`](CONNECT_VERTS.md)
+(§4.1) are killed, and the faces they duplicate stay. Only triangles from the
+over-cut are deferred this way, never a merged piece (§4.3). The killed triangle can be
+the input face itself. Example: a face `[1, 2, 3]` beside the pentagon of §4.1, which is
+itself turned into the triangle `[1, 2, 3]`. The input face is killed and the older
+triangle stays. As with connect-verts ([`CONNECT_VERTS.md`](CONNECT_VERTS.md)
 §6.3), killing them mid-sweep would invalidate the loop/face handles the
 merge-back is walking, so the kills are batched to the end. On the common path
 (no edge-reuse during triangulation) there are no doubled faces and this is a

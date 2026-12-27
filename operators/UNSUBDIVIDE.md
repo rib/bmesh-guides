@@ -48,7 +48,7 @@ of a parity-selection pass (which verts to remove) over the
 > §6). The helper finishes one vert, collapse included, so unsubdivide can test
 > the next one against the mesh that results (§5.1).
 >
-> They also differ on an interior fan of four faces whose outline is already a
+> They also differ on a cross whose outline, after the cuts of §5.1, is already a
 > face of the mesh. The set-input joins adopt that face and leave one, while the
 > helper leaves both. On the other two fans that unsubdivide dissolves, both
 > paths leave one face ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §8).
@@ -207,10 +207,16 @@ or **wire** (radial-0, on no face), and accepts only these shapes:
 Any other shape is **rejected** and the vert is kept: a corner vert
 (2 boundary edges), a vert with five or more incident edges, a vert on a
 non-manifold spine (an edge of radial length ≥ 3), and so on. The
-operator also rejects a shape if dissolving it would create a face that
-**already exists** — i.e. if the ring of the vert's neighbours already
-bounds a face, joining the fan would duplicate it; that vert is kept to
-avoid the overlap. (The surrounding faces of an eligible vert need not
+operator also rejects a face-bounded shape if a face **already exists** with
+exactly the vert's neighbours as its corners, in the order of the vert's disk
+cycle, either way round.
+
+For three neighbours any order fits. For four, the disk order has to be the
+ring's. Disk order is attachment order, so it can differ, and the test then
+misses a quad on the neighbours. Example: four triangles around vertex 1 over the
+quad `[0, 2, 3, 4]`. With the disk order 2, 0, 4, 3 vertex 1 is kept. With
+0, 2, 4, 3 it is eligible, and removing it leaves two faces on the quad's edges
+(§5.1). (The surrounding faces of an eligible vert need not
 themselves be quads; the test is on the *vertex's* edge/face counts, so a
 triangulated grid is handled too.)
 
@@ -449,6 +455,20 @@ matches, dissolve it:
     2-gon, which is killed. The new triangle is killed too if it duplicates
     another face.
   - A cross is merged and re-split without that collapse, so neither kill runs.
+    If a face already has the merged face's edges, both stay
+    ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §8).
+
+  §3's test does not prevent that last case, because it runs before the pass and can
+  miss a quad. Example: in an octahedron with the ring 0, 3, 4, 5, tag vertex 0 and
+  the two vertices 1 and 2 off the ring. Vertex 0 is the seed and the other two are
+  removed. Removing 1 leaves a quad on the ring, and removing 2 leaves another.
+
+  Two such faces count separately in every later shape test (§3). A ring edge with
+  one more face outside has three faces and makes its ends ineligible, where a single
+  quad would have left it interior. Hang two quads from ring vertex 4 of that octahedron,
+  `[3, 4, 6, 7]` and `[4, 5, 8, 6]`, tag 4 and 6 as well and run two steps. The second
+  step removes nothing. With one quad on the ring, 4 would be the second step's seed and
+  6 would go.
 
 - **Wire pair** (`v` has two wire edges, no faces). Collapse the two wire
   edges into one ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
@@ -665,8 +685,8 @@ the local fan in ways that depend on the surrounding arities.
 
 The headline insight: on an irregular region the count delta is **not**
 the grid's "remove one bipartition class" rule. Eligibility thins the
-candidate set sharply (a triangulated grid's interior verts mostly fail
-§3), and where a vert *is* removed the fan-merge can either weld a clean
+candidate set sharply (a triangulated grid's interior verts all fail
+§3, see §7.1), and where a vert *is* removed the fan-merge can either weld a clean
 coarse cell or leave a triangulated remnant, depending on the arities of
 the faces around it.
 
@@ -791,24 +811,31 @@ edge-count-excluded for `s ≥ 5`) and because the odd-cycle pruning of §4.4
 decides which marked rim verts actually go.
 
 A **uniformly triangulated grid** (every quad cell cut along one
-diagonal) is the instructive opposite extreme. Its interior verts are
-either valence-6 (the verts the diagonals pass through) or valence-4
-(the others), and **none** of them matches a dissolvable §3 shape on this
-diagonalisation: the valence-6 verts have too many spokes, and dissolving
-a valence-4 vert here would re-create a face that already exists (the §3
-already-bounds-a-face rejection). The measured result is a **complete
-no-op** at every `iterations` count:
+diagonal, all in the same direction) does not change at any `iterations` count:
 
 ```
    triangulated_grid(2) :   9 V / 16 E /  8 F  -->  unchanged  (all iterations)
    triangulated_grid(4) :  25 V / 56 E / 32 F  -->  unchanged  (all iterations)
 ```
 
-This is the honest catalogue answer for a fully-triangulated region:
-unsubdivide does nothing, because its eligibility test is tuned to the
-grid-vertex shapes (§3) and a clean triangulation presents none of them.
-An implementor should expect a triangulated patch to pass through
-untouched, not to be "coarsened anyway."
+For a grid of at least two by two cells, the test of §3 gives:
+
+| Vert | Edges | Eligible? |
+|---|---|---|
+| interior | 6 interior | no, more than four edges |
+| on the rim, not a corner | 2 boundary, 2 interior | no, not a shape of §3 |
+| a corner without a diagonal | 2 boundary | no |
+| a corner with a diagonal | 2 boundary, 1 interior | yes, a boundary tee |
+
+The two eligible corners have no eligible neighbour. Each is the seed of its own
+component and is kept (§4.3), so nothing is removed.
+
+In a grid of one cell the two corners on the diagonal are neighbours. The first is the
+seed and the second is removed, which leaves one triangle:
+
+```
+   triangulated_grid(1) :   4 V /  5 E /  2 F  -->  3 V / 3 E / 1 F
+```
 
 ### 7.2 Mixed n-gon regions
 

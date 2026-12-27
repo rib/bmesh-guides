@@ -499,11 +499,18 @@ faces, which the kernel join refuses and the composed join builds a face
 across; §3.2 item 1 keeps such edges out of the queue, so that case never
 reaches the merge.
 
-Because both inputs are guaranteed manifold (§3.2 item 1) and both are
-triangles, the merge produces a four-corner quad; the doubled-face outcome that
-the face join guards against ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2)
-does not arise in normal join-triangles inputs (it would require a third face
-already occupying the merged quad's footprint).
+**A face already over the quad's four edges.** §3.2 tests only the edge between the
+two triangles, so the quad's four sides can have other faces, and one face can be on all
+four. It is then the quad's double ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2). The
+operator has it reported and does nothing with it, so the merged quad and the existing
+face both stay, whichever way the existing face winds. Only the merged quad goes into
+`faces.out` (§7). It has the first triangle's data as usual.
+
+Example: the square 0-1-2-3 is cut into `[0, 1, 2]` and `[0, 2, 3]`, and a quad
+`[0, 1, 2, 3]` covers it too. The merge across `{0, 2}` leaves two quads. The existing
+quad need not come from the input. Cover the square with `[0, 1, 2]`, `[0, 2, 3]`,
+`[0, 1, 3]` and `[1, 2, 3]`, and the merges across `{0, 2}` and `{1, 3}` each give a quad.
+The second one's double is the first. Both quads stay and both go into `faces.out`.
 
 ### 5.5 The priority queue, its insertion order, and its tie-break
 
@@ -617,6 +624,12 @@ those that is manifold with a triangle on its own far side is a target, and the
 yields at most eight targets, re-scored in this order, which fixes the order of
 the heap updates (§5.5). A target that is not in the queue (never a candidate,
 gated out, or already popped) is skipped by §6.3.
+
+A merged quad with a double (§5.4) has at least two faces on each side. A triangle
+beyond a side makes three, so that side is not manifold and nothing is re-scored
+through it. Example: put a quad over the split square of
+`contested_tri_beside_split_square` (§6.4). At influence 2 with `err_U = 1/150` the
+aligned candidate wins without that quad and the rival wins with it.
 
 **Compounding.** The target list is not de-duplicated. An edge between two
 triangles that both touch `Q` (typical where a fan meets one of `Q`'s corners)
@@ -862,7 +875,8 @@ in `faces`, and the aligned candidate continues its grid exactly.
 The operator records faces into `faces.out` according to `deselect_joined`:
 
 - **`deselect_joined == false` (default).** Each successful merge flags its new
-  quad into `faces.out`. The slot ends up holding every merged quad.
+  quad into `faces.out`. The slot ends up holding every merged quad. A face
+  that was already over the same edges (§5.4) is not in it.
 - **`deselect_joined == true`.** Instead of flagging merged quads, the operator
   flags **every input triangle** into `faces.out` up front, and a triangle that
   *is* merged is not removed from the slot (its quad simply isn't added). The
@@ -1059,7 +1073,7 @@ fn try_join_pair(mesh: &mut Mesh, e: EdgeRef) -> Option<FaceRef> {
     // §5.4: the pairwise composed join, entry side first. It reverses the
     // other triangle if the two wind against each other, and the quad copies
     // the entry triangle's per-face data and stored normal (the stored normal
-    // until the refresh on return).
+    // until the refresh on return). A double of the quad is left alone.
     composed_face_join_pair(mesh, entry_loop, other_loop)
 }
 ```

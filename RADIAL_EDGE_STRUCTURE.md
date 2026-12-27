@@ -3261,6 +3261,9 @@ the whole mesh's stored normals are recomputed on return
 ([`BMESH.md`](BMESH.md) §11.3). The copied normal then survives only inside the
 body, in a nested run, or for a direct call of the join itself.
 
+Which of these operators reuse a coincident face, and which leave it beside the union, is
+in [`operators/DISSOLVE_FACES.md`](operators/DISSOLVE_FACES.md) §4.2.
+
 | Operator | Join form | `region[0]` | Stored normal inside the body | At the output of an outermost run |
 |---|---|---|---|---|
 | `join_triangles` | pairwise, deleting | the triangle holding the merged edge's radial-entry loop | copied; §6.3's re-scoring reads it ([`operators/JOIN_TRIANGLES.md`](operators/JOIN_TRIANGLES.md) §5.4) | refreshed |
