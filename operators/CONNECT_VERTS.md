@@ -40,7 +40,7 @@ across the faces that contain them.
 |---|---|---|---|
 | `verts` | vert set | (required) | The input ("tagged") verts. Each face that has two or more tagged corners is a candidate for splitting. |
 | `faces_exclude` | face set | empty | Faces that must never be split, regardless of how many tagged corners they carry. Tagged-but-excluded faces are skipped entirely. The editor uses this to protect hidden faces. |
-| `check_degenerate` | bool | `false` | When set, each candidate chord is validated against the face's actual geometry (the chord must lie *inside* the face's projected polygon) before it is cut; chords that would exit the polygon are dropped. When clear, a cheaper *optimal* pairing filter is used instead (§5). |
+| `check_degenerate` | bool | `false` | When set, each candidate chord is tested against the face's projected outline before it is cut, and dropped if it fails (§5.2). When clear, a cheaper *optimal* pairing filter is used instead (§5.1). |
 
 The operator emits one output buffer:
 
@@ -54,8 +54,8 @@ Note what is **not** a parameter, by contrast with the dissolve family:
 
 - No `use_verts` / `use_face_split` post- or pre-passes. Connect-verts is
   a single forward pass; it never collapses verts or merges faces.
-- No angle threshold. The `check_degenerate` flag is a *legality* gate
-  (does the chord stay inside the polygon?), not a *shape-quality* gate.
+- No angle threshold. `check_degenerate` drops chords by the rule of §5.2, which
+  does not measure how well shaped the pieces are.
 - No region walk. Each face is independent.
 
 ---
@@ -238,8 +238,9 @@ trivially an anchor — it is the degenerate run of length 1.
 
 Collect the anchors in **cycle order** as they are encountered walking
 `f`'s loop. Pair them up **consecutively**: anchor 0 with anchor 1, anchor
-1 with anchor 2, ... and finally the last anchor back with the first
-(closing the cycle). Each pair is a *candidate chord*.
+1 with anchor 2, and so on. A closing pair joins the first anchor and the last. It
+comes last in the list and is stored as (first, last), so its chord runs from the
+first anchor to the last. Each pair is a *candidate chord*.
 
 The pairing is "chain through the anchors in cycle order, then close the
 loop", **not** "all pairs" (that would be the full diagonal set, which
@@ -251,11 +252,11 @@ suppression rules trim this set down:
   *immediate neighbours* on the face (the corner between them is zero
   corners away — they're directly adjacent around the loop), there is no
   chord to draw: they're already joined by a face edge. The candidate is
-  dropped. This applies to the closing "last → first" pair too: if the
-  last and first anchors are adjacent, the closing chord is dropped.
+  dropped. This applies to the closing pair too: if the first and
+  last anchors are adjacent, the closing chord is dropped.
 - **The closing pair is skipped when it duplicates the first (the `m = 2`
   case).** With exactly two anchors, "chain" emits the single chord
-  {anchor 0, anchor 1}, and "close" would emit {anchor 1, anchor 0} — the
+  {anchor 0, anchor 1}, and "close" would emit {anchor 0, anchor 1} — the
   same pair again. The closing chord is therefore dropped whenever it would
   re-emit the very first candidate, so two non-adjacent anchors yield
   exactly one chord, not two coincident ones.
@@ -284,7 +285,8 @@ The cycle-chain shape (rather than a fan from one anchor, or the full
 all-pairs diagonal set) is what gives connect-verts its characteristic
 output: the chords never cross each other inside the face, because
 consecutive anchors in cycle order define a simple sub-polygon. A fan or
-all-pairs scheme could place crossing chords; the consecutive scheme cannot.
+all-pairs scheme could place crossing chords; the consecutive scheme cannot,
+unless the outline crosses itself (§5.2).
 
 ---
 
@@ -325,33 +327,151 @@ The optimal filter routes the chord to a single chosen face.
 
 ### 5.2 `check_degenerate = true`: the legal filter
 
-When the caller asks for degeneracy checking, a stronger geometric test
-replaces the optimal one. Each candidate chord is checked against the
-face's **projected polygon**: the face's corners flattened to 2D in the
-axis frame of the face's *stored* normal, the frame the vertex interpolation
-hook uses ([`../BMESH.md`](../BMESH.md) §10.1.1). The filter does not
-recompute that normal. A chord is **legal** iff the straight segment between
-its two endpoints lies *inside* the polygon — it must not exit the face's
-interior and re-enter (the "chord across the tips of a crescent-moon face"
-case), and it must not coincide with or cross another candidate chord.
-Illegal candidates are nulled.
+With degeneracy checking on, this filter replaces the optimal one. It projects the
+face to 2D. If the outline counts as convex, every chord is legal. Otherwise each
+chord is tested against the corners at its ends, then against the sides of the
+outline, then against the other candidates. A chord that fails is dropped.
 
-A zero stored normal selects the zero-normal frame, which drops `z`. A face
-lying in `xy` whose true normal points along `+z` is tested exactly as with
-that normal. One whose true normal points along `−z` is projected mirrored
-relative to its true frame. The inside test measures signed angles at the
-chord ends, so on a concave face it then rejects chords that stay inside and
-passes chords that leave; the edge-crossing tests are unaffected. Any other
-face is flattened onto `xy`, which distorts it, and a face perpendicular to
-`xy` becomes a segment; the test then answers for that projected shape.
+The tests work on corners of the face, not on vertices, and compute in `f32` with
+the operand order shown. No comparison has a tolerance, apart from the cutoff below
+which a vector counts as zero.
 
-A fully **convex** face short-circuits: every chord between two of a convex
-polygon's corners lies inside it, so the legal filter passes them all
-without the per-chord geometric test. The expensive interior/crossing test
-only runs for concave faces.
+**The projection.** Project every corner with `face_frame` of the face's *stored*
+normal ([`../BMESH.md`](../BMESH.md) §10.1.1). Do not recompute the normal, and do
+not use the negated frame that triangulation uses: it mirrors the outline and
+reverses the corner angles below. The result is not flipped to a fixed winding. A
+current normal always gives a counter-clockwise outline, whichever way the face is
+wound in space.
+
+**When an outline counts as convex.** Take the cross product of the two sides at
+each corner. The outline is convex unless one product is above zero and another is
+below.
+
+```rust
+fn counts_as_convex(points: &[Vec2]) -> bool {
+    let n = points.len();
+    let turn = |i: usize| {
+        let before = points[(i + n - 1) % n] - points[i];
+        let after = points[i] - points[(i + 1) % n];
+        before.x * after.y - before.y * after.x
+    };
+    !((0..n).any(|i| turn(i) > 0.0) && (0..n).any(|i| turn(i) < 0.0))
+}
+```
+
+A product of exactly zero is ignored, so these also count as convex:
+
+- an outline with straight corners, or with a side that doubles back on itself;
+- a face that projects onto a point, or onto a line if every product computes to zero;
+- a concave outline whose only reflex corner is doubled by a second corner at the
+  same place, because both products there are zero;
+- an outline that crosses itself but always turns the same way, such as a
+  five-pointed star.
+
+A convex outline skips every test below, including the one between chords. A chord
+along a straight side is therefore legal, even when the piece it cuts off has no
+area. On a star, a chord outside the face is legal too.
+
+Rounding can give a straight corner a tiny turn either way. If it goes against the
+other corners, the outline is not convex and the chord tests run. The same happens to
+a face that projects onto a slanted line, when its corners get turns of both signs.
+
+**The corner angles.** Before the chord tests, subtract the mean of the projected
+corners from each: sum them from the face's first corner, multiply by
+`1.0 / n as f32`, and subtract. The convexity test uses the points before this step.
+Everything below uses the centred points, including the tests for equal points.
+
+If the two ends of a chord are equal points, the chord passes this test. Otherwise, at each end, turn clockwise from the previous side to the next side.
+The chord must be met on the way or at the end:
+
+```rust
+// `chord` runs from this corner to the other end. All three are unit vectors.
+fn chord_leaves_corner_legally(to_previous: Vec2, to_next: Vec2, chord: Vec2) -> bool {
+    clockwise_angle(to_previous, chord) <= clockwise_angle(to_previous, to_next)
+}
+
+fn clockwise_angle(from: Vec2, to: Vec2) -> f32 {
+    let sine = from.y * to.x - from.x * to.y;
+    let cosine = from.x * to.x + from.y * to.y;
+    let angle = f32::atan2(sine, cosine);
+    if angle < 0.0 {
+        (f64::from(angle) + std::f64::consts::TAU) as f32
+    } else {
+        angle
+    }
+}
+```
+
+`to_previous` points to the previous corner and `to_next` to the next one. If a
+neighbour's projected point equals the corner's, use the corner beyond it, moving at
+most `n - 3` more corners. At the second end `chord` is the first end's unit vector
+negated.
+
+To make a unit vector, divide each component by the length: `v.x / length` and
+`v.y / length`, with `length = (v.x * v.x + v.y * v.y).sqrt()`. Do not multiply by the
+reciprocal, as [`../BMESH.md`](../BMESH.md) §11.1.4 does for normals. The last bits
+differ, and that changes which chords are legal along slanted sides. A vector whose
+squared length is at most `1e-35` becomes zero.
+
+**The sides of the outline.** Drop a chord that crosses a side at an interior point
+of both. Skip the two sides that meet at each of its end corners.
+
+```rust
+fn cross_inside(a0: Vec2, a1: Vec2, b0: Vec2, b1: Vec2) -> bool {
+    let (a, b, gap) = (a1 - a0, b1 - b0, a0 - b0);
+    let divisor = a.x * b.y - a.y * b.x;
+    if divisor == 0.0 {
+        return false; // parallel, or one segment has no length
+    }
+    let along_a = (gap.y * b.x - gap.x * b.y) / divisor;
+    let along_b = (gap.y * a.x - gap.x * a.y) / divisor;
+    0.0 < along_a && along_a < 1.0 && 0.0 < along_b && along_b < 1.0
+}
+```
+
+The side is segment `a`. It runs from a corner to the next in loop order, so the
+closing side runs from the last corner to the first. The chord is segment `b`, in the
+order §4.2 stored it. Touching a corner, ending on a side, or running along a side is not a crossing.
+
+**The other candidates.** Go through the remaining chords in pairing order. Drop a
+chord if `cross_inside` holds between it, as `a`, and any *later* chord that is still
+there, as `b`. Skip pairs that share an end corner. Of two chords that cross, the
+earlier goes. On an outline that does not cross itself, this test finds nothing,
+because the chords of §4.2 do not interleave.
+
+**Straight corners on an outline that is not convex.** The rules above give:
+
+| Chord | Result |
+|---|---|
+| Between two corners of one straight side, over the straight corners between them | legal |
+| From a straight corner into the face | tested like any other |
+| Through a corner elsewhere on the outline, touching it only | legal |
+| Along one side, over a notch, and along a side in line with the first | legal, though it leaves the face over the notch |
+
+The table assumes exact arithmetic. When the lines are slanted, rounding can drop a
+chord in the first, third and last rows:
+
+- **The corner angles** (first and last rows). The chord points along a side, at the
+  limit of the allowed turn. The unit vectors to the near and the far corner can differ
+  in the last bit, which can put the chord outside the turn.
+- **The side test** (first, third and last rows). A side that the chord runs along or
+  touches can compute as crossed. Sides that share an end corner with the chord are
+  skipped, so in the first row this takes two or more straight corners under the chord.
+
+An implementation has to follow the operand order above to drop the same chords.
+
+**A stored normal that is not current.** A zero stored normal selects the zero-normal
+frame, which drops `z`. A face lying in `xy` whose true normal points along `+z` is
+tested exactly as with that normal. One whose true normal points along `−z` is
+projected clockwise. On a concave face the angle test then keeps chords that run
+outside and drops chords that run inside. The convexity and crossing tests do not
+depend on the winding. Any other face is flattened onto `xy`, which distorts it, and a
+face perpendicular to `xy` becomes a segment, which counts as convex if every product
+computes to zero. A nonzero normal
+left from before the corners moved is used the same way.
 
 The two filters answer different questions — "which shared face owns this
-chord?" (optimal) versus "does this chord stay inside this face?" (legal) —
+chord?" (optimal) versus "is this chord legal on this face's outline?" (legal) —
 and a caller picks based on whether the input geometry is trusted to be
 well-behaved. The editor uses `check_degenerate = true` for interactive
 use (geometry may be arbitrary); batch tools that have already validated
@@ -542,8 +662,7 @@ matters only to callers that consume the slot directly.
   the chord to a single chosen shared face so only one of the two faces is
   cut between them; the other face's candidate is nulled. Without this
   filter both faces would draw coincident chords. With `check_degenerate`,
-  the legal filter independently confirms the chord stays inside whichever
-  face it is drawn on.
+  the legal filter tests the chord on each face by itself.
 
 - **Excluded face.** A face in `faces_exclude` is never collected and never
   split, even if all its corners are tagged (§3.1 step 3). Its existing
@@ -551,12 +670,13 @@ matters only to callers that consume the slot directly.
   before the step-4 seeding runs on its corners — the seeding runs per
   incident face and skips the excluded one).
 
-- **Concave face with a chord that would exit the polygon.** With
-  `check_degenerate = true` the legal filter (§5.2) nulls the chord; it is
-  not cut, and the concave face is left intact for that pair. With
+- **Concave face with a chord that leaves the face.** With
+  `check_degenerate = true` the legal filter drops a chord that starts outside
+  the corner at either end or crosses a side. It keeps one that leaves the face
+  only over a notch between two sides in line (§5.2). With
   `check_degenerate = false` the optimal filter does *not* perform this
-  geometric test — it only resolves shared-face ownership — so a chord that
-  exits a concave polygon is still cut. The split does **not** fail on it
+  geometric test — it only resolves shared-face ownership — so any such chord
+  is still cut. The split does **not** fail on it
   (§6.4: refusal is topological adjacency only, never geometry); it succeeds
   and yields two sub-faces whose outlines overlap in space. The damage is
   geometric, not structural — the mesh stays topologically valid, but the
@@ -574,10 +694,11 @@ matters only to callers that consume the slot directly.
   radial cycle of length 2 (the two sub-faces), regardless of how
   non-manifold the perimeter edges are.
 
-- **Degenerate (zero-area) face.** The optimal filter's angle test and the
-  legal filter's projection both degrade on a zero-area face. The operator
-  does not specially detect this; behaviour follows whatever the underlying
-  angle/projection primitives return for the degenerate input. Callers
+- **Degenerate (zero-area) face.** The operator does not detect one. The legal
+  filter projects it by its stored normal, which is zero if it is current. If the
+  projected corners lie on a line and every turn computes to zero, the outline
+  counts as convex and every chord is legal (§5.2). The optimal filter follows
+  whatever its angle test returns. Callers
   should run a degeneracy cleanup
   ([`DISSOLVE_DEGENERATE.md`](DISSOLVE_DEGENERATE.md)) first if zero-area
   faces are possible.
@@ -705,14 +826,14 @@ For a single candidate face `f` with `n` corners and `m` tagged anchors:
 - Anchor collection (§4.1): O(`n`) — one walk of the loop cycle.
 - Consecutive pairing + suppression (§4.2): O(`m`).
 - Optimal filter (§5.1): O(`m`) shared-face angle lookups.
-- Legal filter (§5.2): O(`n + m²`) in the worst concave case (project the
-  polygon once, then test each candidate against each other), short-circuit
-  O(`n`) for convex faces.
+- Legal filter (§5.2): O(`n`) for an outline that counts as convex. Otherwise
+  O(`n·m + m²`): each candidate is tested against every side and every other
+  candidate.
 - Split phase (§6): O(`m`) face-splits, each O(face size of the sub-face
   being cut) for the loop-cycle surgery and per-loop customdata transfer.
 
-Per-face: O(`n + m²`) worst case with `check_degenerate`, O(`n`) without on
-a convex face.
+Per-face: O(`n·m + m²`) worst case with `check_degenerate`, O(`n`) on an outline
+that counts as convex.
 
 For the whole operator over an input vert set of size `V` whose incident
 faces total `F` candidates with total corner count `C`:
@@ -720,11 +841,11 @@ faces total `F` candidates with total corner count `C`:
 - Collection (§3): O(`V + C`) — each input vert's disk is walked once; each
   candidate face is marked once.
 - Per-face processing: O(`C`) cumulative for pairing and splitting, plus
-  the legal-filter `m²` term per concave face.
+  the legal filter's `n·m + m²` term per concave face.
 
 Total: O(`V + C`) on the convex / default-filter path; the legal filter
-adds a per-concave-face quadratic-in-tagged-corners term that is negligible
-for the typical handful of tagged corners per face.
+adds a term per concave face that is small for the typical handful of tagged
+corners.
 
 The dominant constant factor is the per-loop customdata transfer that each
 face-split performs on the two sub-faces; the chord-finding logic is a
@@ -792,6 +913,11 @@ Strong A/B cases to cover (building on
   cut. This contrast pair pins the §5.2 legality gate against the §5.1
   optimal filter.
 
+- **`check_degenerate = true` on the boundary cases of §5.2.** On a concave face: a
+  chord along a straight side, one over a notch, one touching a corner, and one from a
+  doubled corner. Also a concave face `2e-7` across, two chords that cross, and a
+  clockwise face with a zero stored normal.
+
 - **Two faces sharing the tagged vert pair.** `two_quads_shared_edge` with
   the two shared-edge endpoints *not* tagged but two *other* corners (one
   per quad) tagged such that they're corners of both — the optimal filter
@@ -848,7 +974,7 @@ Connect-verts sits between two families:
   counterpart (split faces whose corners leave one plane beyond an
   `angle_limit`); it is the same family of automatic face-set tools, and — unlike
   `connect_verts_concave` — it *does* cut with **SFME**, the same primitive
-  connect-verts uses (and it shares connect-verts' in-polygon legality test, §5.2),
+  connect-verts uses (and it shares connect-verts' legality rule, §5.2),
   but it picks the diagonal itself by a flattest-halves search and recurses,
   rather than chording a caller-named selection.
 

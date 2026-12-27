@@ -818,8 +818,9 @@ so their answer is only as current as the caller's last refresh
   in the negated frame of the stored normal
   ([`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) §3.1;
   zero-normal behaviour in §7.5).
-- `BM_face_splits_check_legal`: drops candidate splits that would leave the
-  face, testing them in the frame of the stored normal.
+- `BM_face_splits_check_legal`: drops candidate splits that fail the legality rule of
+  [`CONNECT_VERTS.md`](operators/CONNECT_VERTS.md) §5.2, testing them in the frame of
+  the stored normal. It keeps every split of an outline that counts as convex.
 - The two face-sampling hooks `BM_loop_interp_from_face` and
   `BM_vert_interp_from_face` (§11): they project the source face in the frame
   of its stored normal ([`BMESH.md`](BMESH.md) §10.1.1).

@@ -363,9 +363,9 @@ free:
 - **The single face-split (SFME) primitive** per chorded face
   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3) — the same
   primitive connect-verts and dissolve's `use_face_split` pre-pass stand on.
-- **The legality filter** ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §5.2): a
-  route segment whose chord would exit a concave face is nulled by
-  connect-verts because `check_degenerate` is on.
+- **The legality filter** ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §5.2), because
+  `check_degenerate` is on: a route segment whose chord fails it is dropped, as most
+  chords that leave a concave face do.
 - **Edge-reuse and deferred duplicate-face cleanup**
   ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.2/§6.3): if a route's two corners
   on a face were already joined by an interior edge, connect-verts reuses it.
@@ -428,9 +428,9 @@ the cutting plane along the A→B run); the cutting itself is connect-verts'.
 
 - **Concave intervening face.** The `closest-in-both-directions` rule (§4.3)
   lets the route traverse a concave face without doubling into a notch, and the
-  always-on `check_degenerate` (§6) makes connect-verts null any resulting
-  chord that would exit the polygon — so a route that *would* require an
-  illegal chord is simply not cut on that face.
+  always-on `check_degenerate` (§6) makes connect-verts drop any resulting
+  chord that fails the legality rule of [`CONNECT_VERTS.md`](CONNECT_VERTS.md)
+  §5.2. The route is then not cut on that face.
 
 - **Non-planar strip.** The cutting plane (§3.3) is fitted once to the two
   endpoints and their normals; on a strongly curved strip the plane may not

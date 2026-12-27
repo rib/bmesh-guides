@@ -310,34 +310,36 @@ below. This single number is what §3.4 compares against the tolerance.
 
 ### 3.3 The legality filter
 
-Before a diagonal can win, it must be **legal** — the straight segment between
-its two endpoints must lie *inside* the face's projected polygon and must not
-cross another edge. This is exactly the in-polygon legality test
-[`CONNECT_VERTS.md`](CONNECT_VERTS.md) §5.2 describes for connect-verts'
-`check_degenerate` path: project the face in the axis frame of its stored
-normal and confirm the chord does not exit the polygon and re-enter (the "chord
-across the tips of a crescent" case). A diagonal that fails is skipped — the
-search moves on to the next candidate pair without considering it as the best.
+A diagonal can win only if it is **legal** by the rule of
+[`CONNECT_VERTS.md`](CONNECT_VERTS.md) §5.2, which connect-verts applies under
+`check_degenerate`. Every diagonal of an outline that counts as convex is legal,
+including one along a straight side. On any other outline the diagonal has to pass the
+corner angles at both ends and the crossing test against the sides.
 
-Only an input face is tested with the normal the caller left
-([`../BMESH.md`](../BMESH.md) §11.3). Each half a cut produces has its stored
-normal recomputed right after the split (§3), so every later test on a half
-uses a current normal. A zero stored normal on an input face behaves as
-connect-verts' §5.2 describes.
+Three things are specific to this operator:
 
-The legality test is applied **lazily**, only when a candidate's error beats the
-running best (§3.2), so it runs at most once per improvement rather than for
-every pair. This is a pure optimisation; the *result* is "the lowest-error
-diagonal among the legal ones", which is order-independent.
+- **One candidate at a time.** Each call of the rule gets a single diagonal, so the
+  test between candidates never applies. The diagonal runs from `l_a` to `l_b`, in the
+  order of §3.2's scan.
+- **When it runs.** The rule is applied only to a candidate whose error is below the
+  best so far (§3.2). One that fails leaves the best unchanged. The winner is the
+  legal diagonal with the lowest error, and the first in scan order on a tie.
+- **Which normal it projects by.** An input face is projected by the normal the
+  caller left ([`../BMESH.md`](../BMESH.md) §11.3). Both halves of a cut have their
+  stored normals recomputed right after the split (§3), before either is tested. An
+  implementation that reads the stored normal must do the same.
 
-For a **convex** face every diagonal between two corners lies inside it, so the
-legality filter always passes and the search reduces to "the lowest-error
-diagonal overall". The filter only ever rejects diagonals on **concave** faces,
-where a chord can exit the polygon. (A face can be both concave *and*
-non-planar; this operator does not flatten concavity — it only chooses among the
-legal diagonals — so a non-planar concave face is split along legal folds and
-may remain concave. Use [`CONNECT_VERTS_CONCAVE.md`](CONNECT_VERTS_CONCAVE.md)
-to remove concavity.)
+The corners of a non-planar face can be in line in the projection and still be bent
+out of its plane. The pentagon `(0, 0, 0)`, `(2, 0, 2)`, `(4, 0, 0)`, `(4, 2, 1)`,
+`(0, 2, 1)` has a normal along `+z`, so its second corner is straight in the
+projection. The diagonal from the first corner to the third runs along that side. It
+leaves two flat halves, both with area, and it is the one cut.
+
+On a face that is convex in the projection, the search is therefore for the
+lowest-error diagonal of all. A face can be both concave and non-planar. This operator
+does not remove concavity: it splits such a face along legal diagonals and the pieces
+may still be concave. Use [`CONNECT_VERTS_CONCAVE.md`](CONNECT_VERTS_CONCAVE.md) for
+that.
 
 ### 3.4 The commit condition: the fold must exceed the tolerance
 

@@ -239,7 +239,8 @@ its Euler-operator core:
     rule (isolated-within-a-contiguous-run filter + consecutive-cycle
     pairing that closes the loop, with adjacency suppression); the two
     pre-cut filters (the default **optimal** shared-face-ownership filter
-    and the `check_degenerate` **legal** in-polygon filter); the split phase
+    and the `check_degenerate` **legal** filter, with its convexity, corner-angle
+    and crossing tests); the split phase
     with per-chord working-face re-resolution, `edge_exists` reuse, and
     deferred duplicate-face cleanup; the `edges.out` set semantics; and the
     full edge-case taxonomy (adjacent vs non-adjacent pairs, contiguous
@@ -631,7 +632,7 @@ its Euler-operator core:
     ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.3) — but it
     *chooses* the diagonal by an O(n²) search that scores each candidate by the
     summed planarity error of its two half-faces (each measured against its own
-    Newell best-fit normal), filters by the same in-polygon legality test as
+    Newell best-fit normal), filters by the same legality rule as
     connect-verts' `check_degenerate` path, and **commits the cut only when the
     fold across it exceeds `angle_limit`** — so the tolerance is a *stop*
     condition, not a where-to-cut one. Covers the per-half Newell normal +
