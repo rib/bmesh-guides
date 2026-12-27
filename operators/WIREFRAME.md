@@ -34,7 +34,7 @@ how each one enters the geometry.
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `faces` | face element buffer | The selection — the faces to convert into wire. Only tagged faces are processed; their verts and edges are derived from the tag pass (§3). |
+| `faces` | face element buffer | The selection — the faces to convert into wire. Only tagged faces are processed; their verts and edges are derived from the tag pass (§3). The order of the faces and a face given twice make no difference. |
 | `thickness` | float | The wire's cross-sectional size. Drives both the in-plane inset distance (half the thickness, §5.1) and the two-sided shell offset along the vertex normal (§5.2). Sometimes called the *offset* internally; see §5 for the exact split. |
 | `offset` | float | A bias in `[-1, 1]` that slides the wire's cross-section off-centre relative to the original surface (§5.3). At `0` the tube straddles the surface symmetrically; at `±1` it sits entirely to one side. |
 | `use_replace` | bool | When set, delete the wired original vertices after the wire is built, except those that a partly wired face needs. Every edge and face on a deleted vertex goes too (§7). When clear, no original element is removed, the input faces included. |
@@ -47,7 +47,7 @@ how each one enters the geometry.
 
 The single output slot, `faces.out`, holds the **generated strut faces** — every
 quad created to line the edges (and, with `use_boundary`, the rim caps), except
-hidden ones (§10.1). It does
+hidden ones (§10.1). They are in storage order (§4.5). It does
 not contain the original input faces, whether or not they stay in the mesh (§7),
 nor any vertices.
 
@@ -96,17 +96,17 @@ side. A cross-section through one wire looks like:
 ```
 
 The two quads of one strut span `(original edge → inset edge)` on the `+` side
-and on the `−` side respectively (§4.4). At a shared interior edge the two
-adjacent faces each contribute their own pair of quads; together with the hub
-verts they wrap the edge into a closed four-quad tube.
+and on the `−` side respectively (§4.4). At an interior edge each loop of a tagged
+face contributes its own pair of quads. With two such loops, the four quads and the
+hub verts wrap the edge into a closed tube.
 
 The three families of new vertices (per §4) are:
 
 - **Inset-frame verts** — one *per loop* (per face-corner), placed in the face
   plane, offset inward from the corner along the face tangent by half the
-  thickness. Because they are per-loop, a vertex shared by *k* tagged faces
-  spawns *k* distinct inset-frame verts, one per incident face. (These are the
-  `i0..i3` corners of the diagram above.)
+  thickness. Because they are per-loop, a vertex at *k* corners of tagged faces
+  gets *k* distinct inset-frame verts. A face that visits the vertex twice counts
+  twice. (These are the `i0..i3` corners of the diagram above.)
 - **Shell verts** — *two per original tagged vertex* (a `+` and a `−`), one
   pushed to each side of the surface along that vertex's normal by the offset
   geometry (§5). These are shared by every strut meeting at the vertex, forming
@@ -132,18 +132,24 @@ preparatory pass establishes three things every later phase reads:
 2. **Tag the faces to process and their verts.** For each tagged face, tag every
    one of its vertices: a tagged vertex is one that will get a shell pair (§4).
    The faces themselves stay tagged so the bridge pass (§4.4) knows which faces
-   to wire.
+   to wire. The `faces` input is used only for this, so neither its order nor a face
+   given twice changes the result. Every later pass finds the tagged faces by walking
+   the mesh in storage order.
 
 3. **Classify each tagged face's edges as boundary or interior.** An edge is a
    **wire boundary** with respect to the tagged region if, walking its radial
-   fan, *no other tagged face* uses it — i.e. it is a real mesh boundary, or its
-   only tagged user is the current face. Set a per-edge boundary tag accordingly.
+   fan, *no other loop of a tagged face* is on it. Set a per-edge boundary tag
+   accordingly.
    This classification drives §6 (rim capping) and the strut-pairing in §4.4.
 
    ```
-   is_wire_boundary(edge) =
-       no face in edge.radial_fan() other than this one is tagged
+   is_wire_boundary(loop) =
+       no loop in loop.edge.radial_fan() other than this one is on a tagged face
    ```
+
+   The test is on loops, not faces. A tagged face that runs out along an edge and back
+   has two loops on it, so the edge is interior and gets no rim cap. In a face
+   `[a, b, c, a, tip]` that is the edge between `a` and `tip`.
 
 After this pass: tagged faces are marked, every vertex of a tagged face is
 marked, and each tagged edge carries a boundary/interior bit. The vertex and
@@ -154,7 +160,7 @@ face indices are clean (the dense index is valid).
 ## 4. Building the new vertices
 
 The construction proceeds in two vertex passes (shell verts, then inset-frame
-verts) before any face is built. Keeping the order means every quad in §4.4 can
+verts with the §6.1 boundary verts among them) before any face is built. Keeping the order means every quad in §4.4 can
 look up its four corners by index without re-deriving geometry.
 
 ### 4.1 Shell verts — two per tagged vertex
@@ -362,14 +368,72 @@ the strut inherits the face's per-corner data (UVs, colours): the two corners
 that came from `a` take loop `a`'s data, the two from `b` take loop `b`'s. This
 is the customdata rule of §10.
 
-Because every tagged face emits this pair along *each* of its edges, a shared
-interior edge gets one strut pair from each of its two tagged faces. The four
-quads (two per face) plus the shared hub verts at the endpoints close the edge
-into a four-sided tube. A boundary edge gets only one face's pair, leaving the
+Every loop of a tagged face emits this pair, so an edge gets one strut pair per loop
+of a tagged face on it. A face that uses the edge twice gives it two pairs. On an
+interior edge with two such loops, the four quads and the shared hub verts at the
+endpoints form a four-sided tube. A boundary edge gets only one pair, leaving the
 outer side of the tube open unless `use_boundary` caps it (§6).
 
 The bridge pass removes nothing. The original faces, edges and verts are all still
 in the mesh when §7 begins.
+
+### 4.5 Creation order
+
+Creation order decides where new elements are stored. There are three passes. Each
+one finishes before the next starts, and `use_replace` deletes only after the last.
+Every new element therefore takes its slot before any original is freed.
+
+1. **Shell verts.** Walk the original vertices in storage order. For each tagged one
+   create `shell_neg`, then `shell_pos`.
+2. **Inset-frame and boundary verts.** Walk the tagged faces in storage order, and
+   the loops of each from its first. At a loop from corner `a` to corner `b`:
+   1. Create the loop's inset-frame vert.
+   2. With `use_boundary`, if the edge is a wire boundary, create the boundary vert of
+      `a` and then that of `b`, each unless the vertex already has one.
+3. **Quads.** Walk the same faces and loops again. At each loop create these quads:
+   1. the `−` strut quad `(inset_a, inset_b, neg_b, neg_a)`;
+   2. the `+` strut quad `(inset_b, inset_a, pos_a, pos_b)`;
+   3. with `use_boundary`, on a wire boundary, the `−` cap
+      `(boundary_b, boundary_a, neg_a, neg_b)`;
+   4. and the `+` cap `(boundary_a, boundary_b, pos_b, pos_a)`.
+
+Each quad's first corner is the first vert listed. Its edges are looked up or created
+just before it, the closing edge (last vert to first) first and then the other three
+in order ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5). A new
+edge is stored in the direction in which that quad runs along it
+([`../BMESH_API.md`](../BMESH_API.md) §3).
+
+An edge is created only if none joins the two verts yet. The lookup is
+`BM_edge_exists` ([`../BMESH_API.md`](../BMESH_API.md) §6), called with the start and
+then the end of the side. The order cannot matter, because every vert of a quad is new
+and so at most one edge ever joins two of them. The original edges are never looked up:
+
+- An original edge without a tagged face changes neither the new elements nor their
+  order, even if it lies on a wired edge. With `use_relative_offset` it still counts in
+  the factor of §5.4, so it can move the new verts.
+- Two wired edges between the same two vertices share their new edges. All their quads
+  stand on one `−` shell edge and one `+` shell edge, and their caps on one boundary
+  edge. Every quad is still created, including caps that coincide with another cap.
+
+Example: a lone quad with `use_boundary`, in a mesh with no free slots. The face is
+`[0, 1, 2, 3]` and its first loop is at vertex 0. The shells are vertices 4 to 11:
+`neg_i` is `4 + 2i` and `pos_i` is `5 + 2i`. The second pass then creates:
+
+| Loop | Inset-frame vert | Boundary verts |
+|---|---|---|
+| 0 | 12 | 13 for vertex 0, 14 for vertex 1 |
+| 1 | 15 | 16 for vertex 2 |
+| 2 | 17 | 18 for vertex 3 |
+| 3 | 19 | |
+
+At loop 0 the third pass creates these edges, stored first endpoint to second:
+
+| Quad | Verts | New edges |
+|---|---|---|
+| `−` strut | `12, 15, 6, 4` | `4→12`, `12→15`, `15→6`, `6→4` |
+| `+` strut | `15, 12, 5, 7` | `7→15`, `12→5`, `5→7` |
+| `−` cap | `14, 13, 4, 6` | `6→14`, `14→13`, `13→4` |
+| `+` cap | `13, 14, 7, 5` | `5→13`, `14→7` |
 
 ---
 
@@ -594,7 +658,7 @@ border vertex (to expose the full-degree divisor) — see §13.
 
 ## 6. Boundary handling (`use_boundary`)
 
-A boundary edge (§3) is used by only one tagged face, so the ordinary bridge
+A boundary edge (§3) has only one loop of a tagged face, so the ordinary bridge
 (§4.4) gives it a single strut pair and leaves the outer side of the tube open.
 With `use_boundary` set, wireframe caps the rim by building an extra inset-frame
 vertex per boundary vertex and an extra strut pair per boundary edge.
@@ -698,14 +762,14 @@ if offset != 0.0 {
 The test on `offset` is the shortcut of §4.2.
 
 A vertex with only one boundary edge uses that edge alone, as the `[a]` arm shows.
-Such a vertex needs an edge with three or more tagged faces. An example is the
+Such a vertex needs an edge with three or more loops of tagged faces. An example is the
 centre of a closed ring of tagged faces with one more tagged face standing on a
 spoke: that face's other edge at the centre is the only boundary edge there.
 Its even factor is 1, because there is no second edge to measure an angle to.
 
 Each boundary vertex gets exactly one boundary vert, created the first time a
 boundary edge touches it (a per-vertex guard prevents duplicates). Which edge
-touches it first does not affect the position.
+touches it first does not affect the position, only where the vert is stored (§4.5).
 
 On a manifold rim a boundary vertex has two boundary edges for each fan of faces
 that meets there, and one fan is the ordinary case. A vertex where fans touch,
@@ -837,8 +901,10 @@ if at least one of its vertices is wired and at least one is not.
 
 1. **Mark the vertices to keep.** For each original face that is partly wired, keep
    all its vertices. A tagged face is never partly wired, so it keeps nothing.
-2. **Delete every wired vertex not marked.** Deleting a vertex also deletes every
-   edge and every face that uses it, tagged or not.
+2. **Delete every wired vertex not marked**, in storage order. Deleting a vertex also
+   deletes every edge and every face that uses it, tagged or not. The edges go in disk
+   order from the vertex's first edge, each after its faces, which go in radial order
+   from the entry. The vertex goes last.
 
 ```rust
 let mut keep = vec![false; original_vertex_count];
@@ -855,6 +921,9 @@ for v in original_vertices {
 
 Which vertices were wired is fixed before step 1. Keeping a vertex does not make
 another face partly wired, so the order of the faces does not matter.
+
+The order of step 2 decides which slots later operators fill first, since a new element
+takes the slot freed last ([`../BMESH.md`](../BMESH.md) §3, *Storage order*). It does not affect the wire, which is stored already.
 
 These results follow:
 
@@ -958,7 +1027,8 @@ and changes no flag.
 
 `faces.out` leaves out hidden faces. The struts and the rim caps of a hidden source
 face are built but not reported. This is what a run with the operator's default flags
-does.
+does. The faces are listed in storage order, which is the creation order of §4.5 unless
+the mesh had free face slots before the call.
 
 The operator carries the framework's selection flush ([`../BMESH.md`](../BMESH.md) §6).
 It never selects a created element: no new edge can become selected because both its
@@ -1011,29 +1081,30 @@ case that distinguishes wireframe's interior tubes from its boundary caps.
 ### 11.4 Non-manifold region edges and >2-boundary-edge cap vertices
 
 This is the case where the tagged region is *not* a manifold patch: an edge is
-shared by **three or more** tagged faces (a radial fan deeper than two), or a
+used by **three or more** loops of tagged faces (a radial fan deeper than two), or a
 vertex is touched by more than two boundary edges. The behaviour here is
 fully determined. There is no special case and no rejection, because every phase of
 §4–§6 is written per-corner and per-edge, so the radial fan depth simply scales the
-per-edge work. The topology does not depend on input order. The cap position at a
-vertex with more than two boundary edges does: it follows the vertex's disk order
-(§6.1 step 1). This section
+per-edge work. Neither the topology nor the positions depend on the order of `faces`.
+The cap position at a vertex with more than two boundary edges depends on the vertex's
+disk order (§6.1 step 1). This section
 pins exactly *how* the existing rules compose on such an input, so an implementor
 gets the same topology BMesh does without inventing a non-manifold sub-algorithm.
 
 #### The interior/boundary classification generalises directly
 
 The §3 classification is a single predicate per edge: an edge is a **wire
-boundary** iff *no other tagged face* uses it. That predicate has no notion of
-"two" — it asks only "is there a second tagged user?". So:
+boundary** iff *no other loop of a tagged face* is on it. That predicate has no notion of
+"two": it asks only whether there is a second such loop. A face that uses the edge twice
+counts twice. So:
 
-- An edge with **one** tagged user is a wire boundary (the ordinary §4.4 single
+- An edge with **one** loop of a tagged face is a wire boundary (the ordinary §4.4 single
   strut pair, capped by §6 under `use_boundary`).
-- An edge with **two** tagged users is interior (the §11.3 manifold tube: two
+- An edge with **two** such loops is interior (the §11.3 manifold tube: two
   strut pairs wrapping it into a four-quad ring).
-- An edge with **three or more** tagged users is *also* interior — the predicate
-  fires the moment the second tagged user is found, regardless of how many more
-  there are. **Each** of its `k` tagged faces still contributes its own strut
+- An edge with **three or more** such loops is *also* interior: the second one
+  settles it, however many more there are.
+  **Each** of its `k` loops still contributes its own strut
   pair (§4.4), so a radial-`k` interior edge is wrapped by `k` strut pairs =
   `2k` quads, not the `4` of the manifold case.
 
@@ -1051,7 +1122,7 @@ hub end on the *same* two shell verts. A radial-`k` edge's `2k` strut quads
 therefore all meet at the two shared shell pairs at its endpoints, welding into
 a single hub exactly as the manifold (`k = 2`) tube does — the fan depth only
 multiplies the number of quads fanning out from that shared hub. The inset-frame
-verts (§4.2), by contrast, are per-loop, so each of the `k` faces still gets its
+verts (§4.2), by contrast, are per-loop, so each of the `k` loops still gets its
 own inset-frame vert at that corner; the `k` strut pairs splay out from the
 shared hub to `k` distinct inset edges.
 
@@ -1065,7 +1136,7 @@ quads sharing one spine edge, all tagged, `use_replace` clear.
 Let the spine edge be `{s0, s1}`. Each quad contributes 4 corners, so
 `L = 4k`. Every vertex is tagged, and there are `2k + 2` distinct verts (the two
 spine verts plus two non-spine verts per wing), so `V_t = 2k + 2`. The spine edge
-is the only interior edge (radial-`k`); every other edge has a single tagged user,
+is the only interior edge (radial-`k`); every other edge has a single loop,
 giving `E_b = 3k` boundary edges (each wing has 3 non-spine edges).
 
 | Quantity | Formula (§11) | Radial-`k` spine value |
@@ -1126,14 +1197,17 @@ zero-thickness case pins the topology even where positions coincide.
 
 ## 12. Complexity
 
-Wireframe is linear in the tagged region size:
+Wireframe is linear in the size of the whole mesh. The shell pass walks all original
+vertices once, and the inset-frame and bridge passes each walk all original faces once,
+skipping the untagged ones. This gives the storage order of §4.5. An implementation can
+sort the tagged vertices and faces into storage order instead. The work on the tagged
+elements is:
 
-- Tagging (§3): one pass over the tagged faces' loops — O(L) — plus a radial
-  walk per edge for boundary classification, O(Σ edge radial degree).
-- Shell verts (§4.1): one pass over tagged verts — O(V_t).
-- Inset-frame verts (§4.2): one pass over loops — O(L).
-- Bridge (§4.4) and boundary cap (§6): one pass over loops — O(L) — each emitting
-  a constant number of quads.
+- Tagging (§3): O(L), plus a radial walk per edge for boundary classification,
+  O(Σ edge radial degree).
+- Shell verts (§4.1): O(V_t).
+- Inset-frame verts (§4.2): O(L).
+- Bridge (§4.4) and boundary cap (§6): O(L), with a constant number of quads per loop.
 - Replace (§7): one pass over the corners of every original face, tagged or not, plus
   one over the original verts. It is linear in the whole mesh, not in the region.
 
@@ -1148,12 +1222,14 @@ per-corner heap allocation in the bridge pass once the arrays are sized.
 
 Two wireframe implementations are compatible if, for every parameter set and
 every input region, the post-wireframe meshes are **isomorphic per
-[`MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+[`MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo floating-point tolerance on
+positions. The inset tangent (§4.3), the shell offset (§5), and the relative-offset
+factor (§5.4) all accumulate in finite precision, so positions are compared within a
+small epsilon.
 
-- the emission order of generated verts/edges/faces in `faces.out`;
-- floating-point tolerance on positions — the inset tangent (§4.3), the shell
-  offset (§5), and the relative-offset factor (§5.4) all accumulate in finite
-  precision, so positions are compared within a small epsilon.
+Isomorphism does not cover storage. An implementation that also matches BMesh there
+creates its elements in the order of §4.5, deletes them in the order of §7 and reports
+`faces.out` in storage order (§10.1).
 
 The topology must match exactly: one strut pair per corner, one rim cap per
 boundary edge under `use_boundary`, the shared-edge tube closure (§11.3), and the
@@ -1206,6 +1282,11 @@ they build on):
   middle face untagged: a rule that keeps every untagged face passes on any selection
   without such a face.
 - **`use_crease`** (§8). Compare the `crease_edge` layer's values.
+- **Several faces, given out of storage order** (§4.5), with `use_boundary` and
+  `use_replace` each set and clear, on a fresh mesh and on one with free slots. Compare
+  every element by its place in storage, and `faces.out` in order.
+- **A face that uses one edge twice**, with `use_boundary`: no cap on that edge (§3).
+- **Two wired edges between the same two vertices** (§4.5).
 
 For each, the assertion is `CanonicalMesh::from_loopmesh(&lm) ==
 CanonicalMesh::from_bmesh(&bm)` after wireframe runs on the identically built
