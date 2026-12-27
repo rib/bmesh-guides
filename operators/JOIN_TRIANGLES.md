@@ -487,13 +487,11 @@ balanced tree, a sorted vector, or a heap that folds in a secondary
 tie-break key) will pop equal-error candidates in a different order even when fed
 an identical insertion sequence.
 
-This is exactly the *heap tie-breaker order* divergence class catalogued for
-the closest cousin operator in [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §11.
-The one thing that makes it sharper here is covered in §8: in dissolve-limit an
-equal-cost tie only reshuffles *which merged face keeps which customdata*
-(canonical-comparison tolerant), whereas in join-triangles an equal-error tie
-can change *which triangle is left un-merged*, which is a topologically
-observable, non-isomorphic difference (§6.4).
+This is the same heap as dissolve-limit's
+([`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §5.5.3 states its conventions). There
+the tie order decides which face's customdata a merged face keeps and which verts
+stay. Here it can decide which
+triangle is left un-merged (§6.4).
 
 ---
 
@@ -804,19 +802,11 @@ and input mesh, the post-operator meshes are **isomorphic per
   index wins") that reproduces it; an implementation matches the equal-error
   winner only by reproducing *both* (a) and (b) — an array-backed binary
   min-heap with an indifferent-on-equal comparison and a move-last-to-root pop,
-  fed the same insertion sequence. **This places the influence-0 equal-error
-  case in the same by-design divergence class as the heap-tiebreaker note in
-  [`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §11 and the iteration-order deferrals
-  in [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §11 / [`DISSOLVE_DEGENERATE.md`](DISSOLVE_DEGENERATE.md):**
-  the outcome is well-defined for each implementation but is an artifact of its
-  queue internals, not a semantic property of the operator. The sharper twist
-  unique to join-triangles is that the artifact is **topologically observable**:
+  fed the same insertion sequence. The result is topologically observable,
   because the tie decides which triangle is consumed at a contested apex (§5.3),
   the two equal-error winners leave a *different* leftover triangle and the
-  resulting meshes are **non-isomorphic** (§6.4) — so, unlike dissolve-limit's
-  tie (which only reshuffles customdata identity and is absorbed by canonical
-  comparison), this one cannot be tolerated by
-  [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md). A pin of a tie-sensitive
+  resulting meshes are non-isomorphic (§6.4), which
+  [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md) does not tolerate. A pin of a tie-sensitive
   influence-0 case is therefore only meaningful between two implementations that
   have *deliberately* aligned both their candidate insertion order and their
   queue's equal-key sift behaviour; absent that alignment the case is expected

@@ -75,7 +75,7 @@ operator and *not* present in the three predecessors:
 |---|---|---|---|
 | `edges` | edge set | (required) | Candidate edges for the §5 edge pass. Each is heap-inserted with its dihedral cost; popped lowest-first; dissolved via `BM_faces_join_pair` if still manifold at pop time. Non-manifold / wire / boundary / delimited edges are given a sentinel cost and never popped. |
 | `verts` | vert set | (required) | Candidate verts for the §7 vert pass. Each is heap-inserted with its corner-angle cost; popped lowest-first; collapsed via `BM_vert_collapse_edge` if still edge-pair and non-degenerate at pop time. |
-| `angle_limit` | float (radians) | (caller-supplied) | The dihedral / corner-angle tolerance. **Clamped to π/2 (90°)** before either pass runs (§4). At `0` the operator is effectively a no-op except for exact-coplanar / exact-collinear elements that fall below the cosine-domain epsilon. At π/2 (or anything ≥ π/2) every non-delimited candidate passes the gate. |
+| `angle_limit` | float (radians) | (caller-supplied) | The dihedral / corner-angle tolerance. **Clamped to π/2 (90°)** before either pass runs (§4). At `0` the vert pass collapses nothing, and the edge pass merges only across an edge whose cost rounds below `−1` (§4). The §7 sweep ignores the limit. At π/2 (or anything above) every non-delimited manifold edge that folds by up to 90° passes the edge gate, 90° included. |
 | `use_dissolve_boundaries` | bool | `false` | Vert-pass mode toggle (§7). When `false`, the vert pass uses a heap + corner-angle gate. When `true`, the vert pass becomes an unconditional linear sweep that collapses every still-edge-pair candidate vert with no angle test. |
 | `delimit` | int bitmask | `0` | Hard filter on which candidates are *eligible* at all. Bits enumerated in §3. An edge that crosses any set delimiter is treated as if its cost were `+∞` and never popped. The same logic applies transitively to verts: a vert touching a delimited edge contributes the *un-modulated* corner angle to its cost, foregoing the dihedral-modulated form that non-delimited verts use. |
 
@@ -99,10 +99,10 @@ The five parameters interact:
 - `use_dissolve_boundaries` only affects the vert pass; the edge
   pass is identical either way.
 - `edges` and `verts` are processed in two separate passes, edge
-  first. There is no interaction between the two input sets: a vert
-  in `verts` that is *not* an edge-pair at vert-pass start (which
-  could happen if the edge pass didn't reach the vert) is silently
-  skipped.
+  first. There is no interaction between the two input sets. In the
+  heap-driven pass, a vert that does not have two edges is scored like
+  any other. It may be popped, and §6.3 then rejects it (§6.1). Only the
+  §7 sweep skips it without scoring it.
 
 The operator does not have `use_face_split` (the n-gon pre-pass of
 dissolve-verts and dissolve-edges) — the priority-driven sweep means
@@ -115,30 +115,33 @@ which corners, so a structural pre-pass is not applicable.
 
 The operator's effect on a typical "imported CAD strip" fixture: a
 4x1 strip of coplanar quads with collinear interior edges, where each
-interior edge has dihedral ≈ 0 and the interior verts have corner
-angle ≈ 0.
+interior edge has dihedral ≈ 0 and the six straight verts along its two
+long sides have corner angle ≈ 0.
 
 ```
-   before:                                                after edge pass:
-                                                         (every interior edge popped, dihedral 0 < limit)
+   before:                                    after edge pass:
 
-   +-------+-------+-------+-------+                     +-------------------------------+
-   |       |       |       |       |                     |                               |
-   |  f_0  e0  f_1  e1  f_2  e2  f_3 |       -->         |          f_merged             |
-   |       |       |       |       |                     |   (still has perimeter verts  |
-   +-------+-------+-------+-------+                     |    v1, v2 sitting on its rim) |
-                                                          +-------------------------------+
+           v4      v5      v6                         v4      v5      v6
+   +-------+-------+-------+-------+          +-------+-------+-------+-------+
+   |       |       |       |       |          |                               |
+   |  f_0  e0 f_1  e1 f_2  e2 f_3  |   -->    |           f_merged            |
+   |       |       |       |       |          |                               |
+   +-------+-------+-------+-------+          +-------+-------+-------+-------+
+           v1      v2      v3                         v1      v2      v3
 
-   4 faces, 3 interior coplanar edges,
-   2 interior collinear verts (v1, v2).                   after vert pass:
-                                                         (each surviving rim vert popped, angle 0 < limit)
+   10 V, 13 E, 4 F                            10 V, 10 E, 1 F
+   dihedral 0 at e0, e1, e2
 
-                                                          +-------------------------------+
-                                                          |                               |
-                                                          |          f_merged             |
-                                                          |    (rim is now a quad —       |
-                                                          |     v1 and v2 are gone)       |
-                                                          +-------------------------------+
+                                              after vert pass:
+
+                                              +-------------------------------+
+                                              |                               |
+                                              |           f_merged            |
+                                              |                               |
+                                              +-------------------------------+
+
+                                              4 V, 4 E, 1 F
+                                              corner angle 0 at v1 .. v6
 ```
 
 For a single coplanar interior edge `e` whose two adjacent faces have
@@ -148,7 +151,7 @@ surgery as
 into one, the edge and its two loops are destroyed, the merged face's
 boundary is the symmetric difference of the source perimeters.
 
-For a single collinear interior vert `v` (two incident edges with
+For a single straight side vert `v` (two incident edges with
 corner angle 0) the vert-pass surgery is the same per-vert collapse
 as [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §5.3: the two incident
 edges merge into one, the vert is killed, the surrounding face's
@@ -214,8 +217,9 @@ For each candidate edge in the input set, the edge pass computes a
 **cost** that drives the heap. The cost is:
 
 - If the edge is **non-manifold** (radial-cycle length ≠ 2), or if
-  `delimit != 0` *and* `bm_edge_is_delimiter(e, delimit, ...)` returns
-  true: the cost is a **sentinel value** (`COST_INVALID`,
+  a bit set in
+  `delimit` marks the edge as a delimiter (§3): the cost is a **sentinel
+  value** (`COST_INVALID`,
   conceptually `+∞`).
 - Otherwise: the cost is `−dot(no_a, no_b)`, with a sign flip when the
   edge is non-contiguous (the two faces' edge winding disagrees) —
@@ -276,32 +280,41 @@ manifests as:
 angle_limit_cos_neg = −cos(angle_limit_used)
 ```
 
-At `angle_limit_used = π/2`, `cos(π/2) = 0` and
-`angle_limit_cos_neg = 0`. Any edge whose cost (which is `−dot`,
-ranging from `−1` for coplanar to `+1` for fold-back) is *strictly
-less than* 0 is popped. That set is exactly "edges whose two face
-normals have positive dot product", i.e. "faces flanking the edge are
-not fold-back".
+The `f32` nearest π/2 is slightly above π/2, so at `angle_limit_used = π/2` the
+threshold is not `0` but `4.371139e-8`. An edge whose cost (`−dot`, from `−1` for
+coplanar faces to `+1` for a full fold-back) is below that is popped. So a fold
+of exactly 90°, whose cost is `0`, is merged at a limit of π/2, and any
+measurably sharper fold is kept. One float lower, the threshold is `−7.55e-8` and the 90°
+fold is kept.
 
 For the vert pass, the comparison is in the radians domain directly:
 `cost < angle_limit_used`. A vert whose corner-angle cost is strictly
 less than `angle_limit_used` is popped.
 
-The strict-less-than comparison means **`angle_limit = 0`** does *not*
-dissolve anything, even exactly-coplanar / exactly-collinear elements,
-*unless* float-noise pushes a true-0 value slightly negative. In
-practice, exactly-coplanar faces yield `−dot = −1.0` exactly (the
-normals are bit-identical), and `−1.0 < 0` is true even at
-`angle_limit = 0` (because `−cos(0) = −1.0`, not `0`, and the
-comparison is `cost < −cos(angle_limit) = −1.0`, which is *false*
-for `cost = −1.0`). So actually at `angle_limit = 0`, even
-exactly-coplanar pairs are *rejected*. The operator is a complete
-no-op at `angle_limit = 0`.
+At `angle_limit = 0` the two gates are `cost < −1` for edges and `cost < 0` for
+verts:
 
-The operator's effective dynamic range is therefore the half-open
-interval `(0, π/2]`. Within that range, the angle limit is a
-monotonic threshold: increasing it can only cause more candidates to
-dissolve, never fewer.
+- **Verts.** No vert passes. The corner angle and the dihedral of §6.1 are never
+  negative. An exactly straight vert costs `0`, or slightly more after rounding,
+  and stays.
+- **Edges.** An exactly flat edge whose faces store the same normal `n` costs
+  `−n·n`. That is `−1`, and the edge stays, if `n·n` rounds to exactly `1`. A
+  stored normal has unit length only to within rounding, so `n·n` can also come
+  out just below or just above `1`. Below `1` the edge stays. Above `1` its cost
+  is below `−1` and it is merged. Which one happens depends on the plane and on
+  the size of the faces. In the plane `z = 0` the stored normal is `(0, 0, ±1)`,
+  or for some sizes `(0, 0, ±0.99999994)`, so `n·n` is never above `1` and the
+  edge always stays. In a tilted plane it can be above `1`. If the
+  faces run the same way along the edge, the cost is the dot product itself, and
+  the edge is merged if that rounds below `−1`.
+- **The `use_dissolve_boundaries` sweep** (§7) has no gate. It ignores the limit
+  and still collapses every candidate vert with two edges.
+
+Below about `2.4e-4` radians the single-precision cosine of the limit is `1`, so
+the edge pass has the same gate as at `0`. The vert pass compares radians and
+still tells such a limit from `0`.
+
+From `0` up, raising the limit only lets more candidates through each gate.
 
 ---
 
@@ -316,6 +329,11 @@ For each candidate edge `e`:
 
 - If `e` is **not manifold** (radial-cycle length ≠ 2), cost is
   `COST_INVALID` (a sentinel value larger than any real cost).
+  The test counts loops, so an edge that one face uses twice passes it. If
+  the face runs along it both ways, the cost is `−n·n`, about `−1`, and the
+  edge is popped. The join then declines, because it is given the same face
+  twice, and step 5 of §5.2 applies. The same test in §6.1 gives a vert whose
+  `v.e` is such an edge an `e_angle` of `0`.
 - If `delimit != 0` and `e` is a delimiter (per §3), cost is
   `COST_INVALID`.
 - Otherwise, compute the **signed dot product** of the two face
@@ -335,7 +353,8 @@ For each candidate edge `e`:
   is flipped), so `cost = +d ≈ −1` (same low cost). Either way,
   coplanar edges sit at the bottom of the heap and get popped first.
 
-The cost has dynamic range `[−1, +1]`, plus the sentinel `COST_INVALID`.
+The cost lies in `[−1, +1]`, or is the sentinel `COST_INVALID`. Rounding can put
+it just outside that range, which matters at `angle_limit = 0` (§4).
 
 `f_a.no` and `f_b.no` are the stored normals. The operator recomputes stored
 normals only on the faces its edge-pass merges create (§5.2) and on the faces
@@ -345,13 +364,14 @@ and the §6.3 ear projection read stored face normals the same way.
 
 With zero stored normals both passes change:
 
-- **Edge pass.** Every candidate edge costs `0`, so at any `angle_limit` below
-  `π/2` no edge is popped.
+- **Edge pass.** Every manifold candidate that is not delimited costs `0`, so at
+  any `angle_limit` below `π/2` no edge is popped, and at `π/2` all of them pass
+  the gate (§4).
 - **Vert pass.** The §6.1 dihedral of two zero normals is `0`, so every
   candidate vert whose `v.e` is manifold and not delimited scores `0` and is
   popped at any positive `angle_limit`, subject to §6.3, until a neighbouring
   collapse refreshes the normals of the faces around `e_new` and §6.2 steps
-  4–5 re-score it with the real dihedral.
+  5–6 re-score it with the real dihedral.
 
 ### 5.2 The pop-and-merge loop
 
@@ -362,9 +382,8 @@ The pass loops:
    the loop. (The threshold is the negated-cosine form because the
    cost itself is negated dot, and we want to compare against the
    negated cosine of the angle directly.) When several candidates
-   tie at the same cost — the *normal* case on coplanar input, where
-   everything scores `−1.0` exactly — which one sits on top is fully
-   determined; see §5.5.
+   tie at the same cost, as every edge between faces that all store the
+   normal `(0, 0, 1)` does at `−1.0`, §5.5 determines which one sits on top.
 2. **Pop and re-verify.** Pop the top element, call it `e`. Re-test
    `BM_edge_is_manifold(e)` because the topology around `e` may have
    changed since the cost was computed (a previous merge may have
@@ -469,12 +488,13 @@ other incident edges, kills them too.
 
 ### 5.5 The equal-cost pop order
 
-Exactly-tied costs are not an exotic corner of this operator — they are
-its **most common** state. Every pair of exactly-coplanar faces yields
-`cost = −1.0` bit-exactly (§5.1), so the headline "flat CAD strip"
-input is an input on which *every* candidate ties. The pop order among
-those tied candidates is therefore not a curiosity; it is the operator's
-normal operating regime, and it is **observable**.
+Tied costs are common. Edges between flat faces that all store the same normal
+have the same cost, bit for bit. For a stored normal of `(0, 0, 1)` it is `−1.0`.
+For other normals it can be a neighbouring float (§4), and the edges still tie as
+long as the stored normals are identical. Normals computed from different faces
+of one plane can differ in the last bits, and then the
+costs can differ too and the cheaper edge pops first. The order among tied
+candidates is observable.
 
 **Why it is observable.** Each merge copies its per-face data from the
 face on the popped edge's *radial entry*, the first-passed-loop donor
@@ -533,9 +553,9 @@ conventions that, together, fix the order completely.
 
 3. **A re-score to an unchanged value is a no-op.** The re-score of
    §5.2 step 4 sifts up on a strictly smaller cost and down on a
-   strictly larger one; an equal cost touches nothing. On a flat strip
-   every re-score recomputes `−1.0` again, so the merges never perturb
-   the heap's tie layout.
+   strictly larger one; an equal cost touches nothing. If the merged faces
+   keep the stored normal `(0, 0, 1)`, every re-score gives `−1.0` again, so
+   the merges leave the order of the remaining nodes to conventions 1 and 2.
 
 Note also that the pass never calls a general "pop" — it *peeks* the
 root, and on a successful merge removes **that** node (§5.2 step 4). On
@@ -653,11 +673,12 @@ left-to-right order, empty vert set, `angle_limit = π/2`.
    input slot:  0            1            2            3
 ```
 
-Every `e_i` scores `−1.0` exactly, so the heap is fully tied and §5.5.1
-applies. Give each `f_i` a distinct per-face customdata value; after the
-sweep the mesh is a single face, and *that face's customdata names the
-edge that popped first and the donation chain that followed*. This makes
-the pop order directly readable off the oracle.
+The strip lies in the plane `z = 0`. Its unit quads and the faces merged from
+them store the normal `(0, 0, 1)`, so every `e_i` scores exactly `−1.0`, the heap
+is fully tied, and §5.5.1 applies. Give each `f_i` a distinct per-face customdata
+value; after the sweep the mesh is a single face, and that face's customdata names
+the edge that popped first and the donation chain that followed. This makes the
+pop order directly readable off the oracle.
 
 For `n = 5` (`m = 4`, the smallest tie that discriminates), the pop order
 is `e_3, e_0, e_1, e_2`:
@@ -724,11 +745,12 @@ For each candidate vert `v` that survived the edge-pass cleanup
   sharp 90° corner subtends `angle(a − v, b − v) ≈ π/2`, so
   `corner_angle ≈ π/2`; a fold-back where the two edges nearly
   overlap subtends ≈ 0, so `corner_angle ≈ π` — the most expensive.
-  This matches the worked examples of §2 and §8 (collinear interior
+  This matches the worked examples of §2 and §8 (straight side
   verts have corner angle ≈ 0) and the supplement convention used
   for the analogous blended angle in
   [`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §5.2.1. A vert with more or
-  fewer than two incident edges gets the fixed value `π/2`.
+  fewer than two incident edges has no such corner, and its `corner_angle` is
+  `π/2`. The modulation below still applies to it.
 
 - If `v.e` is **manifold** *and* `v` is not a delimiter vert:
   modulate the cost by the dihedral angle of `v.e`:
@@ -737,7 +759,7 @@ For each candidate vert `v` that survived the edge-pass cleanup
   // unsigned angle between the stored normals of v.e's two faces, [0, π]
   e_angle = face_angle(v.e)
   cost = ((corner_angle / (π/2)) * (e_angle / (π/2))) * (π/2)
-       = corner_angle * e_angle / (π/2)
+  // equal to corner_angle * e_angle / (π/2) in exact arithmetic; the f32 steps are below
   ```
 
   This scales both inputs into the unit interval `[0, 1]` (using
@@ -764,6 +786,73 @@ For each candidate vert `v` that survived the edge-pass cleanup
   "meaningless" by the caller's own declaration that the delimiter
   is not to be crossed.
 
+**How the two angles are computed.** Both use one single-precision function on
+two vectors that are already unit length or zero:
+
+```rust
+fn angle_between_units(p: Vec3, q: Vec3) -> f32 {
+    if p.dot(q) >= 0.0 {
+        2.0 * ((p - q).length() / 2.0).clamp(-1.0, 1.0).asin()
+    } else {
+        PI - 2.0 * ((p + q).length() / 2.0).clamp(-1.0, 1.0).asin()
+    }
+}
+
+// The zero vector if the squared length is at most 1e-35.
+fn unit_or_zero(d: Vec3) -> Vec3 {
+    let squared = d.dot(d);
+    if squared > 1e-35 { d * (1.0 / squared.sqrt()) } else { Vec3::ZERO }
+}
+
+corner_angle = PI - angle_between_units(unit_or_zero(v - a), unit_or_zero(v - b));
+e_angle = angle_between_units(f_a.no, f_b.no); // as stored, not normalized again
+cost = ((corner_angle * (1.0 / HALF_PI)) * (e_angle * (1.0 / HALF_PI))) * HALF_PI;
+```
+
+`PI` and `HALF_PI` are the nearest `f32` values, `dot` sums in the order `x`, `y`,
+`z`, and no operation is fused. Swapping the two vectors gives the same bits, so
+it does not matter which edge or face comes first.
+
+The form matters near `0`. If the two unit directions are exact opposites, `p + q`
+is zero and the corner costs exactly `0`. Otherwise rounding gives an exactly
+straight corner a cost of a few `1e-7` at most. An arccosine of the dot product
+turns one rounding step in the cosine into `3.5e-4` radians, so it can put a
+straight corner above a small limit.
+
+A zero vector gives a fixed angle, never NaN:
+
+| Input | Angle |
+|---|---|
+| both edges have zero length | `corner_angle = π` |
+| one edge has zero length | `corner_angle = 2π/3` |
+| both stored normals are zero | `e_angle = 0` |
+| one stored normal is zero | `e_angle = π/3` |
+
+**A candidate without exactly two edges** costs, from its `corner_angle` of `π/2`:
+
+| `v.e` and `v` | Cost | In the loop |
+|---|---|---|
+| `v.e` manifold, `v` not a delimiter | the dihedral of `v.e` (`π/2 * e_angle / (π/2)`), so `0` between faces with the same normal | popped if below the limit; §6.3 then rejects it and its cost becomes `COST_INVALID` |
+| `v.e` boundary, wire or non-manifold, or `v` a delimiter, or no edge at all | `π/2` | never popped, since the limit is at most `π/2` and the gate is strict |
+
+Such a vert is never collapsed while it lacks two edges. Its cost still affects
+the result, because it takes part in the §5.5 heap layout and so in the order of
+the other candidates' ties. For example, two neighbouring corners `c0` and `c1`
+of an octagon each turn by 45°, and collapsing either raises the other above a
+limit of 50°. Given `[c0, c1]`, the pass pops `c1` and leaves `c0`.
+Add a third candidate `x` that has three edges and a flat `v.e`:
+
+```
+insert c0, c1, x     [x, c0, c1]     x costs 0 and climbs to the root
+pop x, reject it     [c0, x, c1]     x sinks below the left of two equal children
+pop c0                               c0 collapses, and c1 stays
+```
+
+The `π/2` cost differs from `COST_INVALID` as well. A guard-rejected candidate
+sinks below a `π/2` node but not below a `COST_INVALID` one. If a removal then
+moves the array's tail, and §6.2 step 6 revives the rejected candidate, it climbs
+from another position and changes the order of later ties.
+
 ### 6.2 The pop-and-collapse loop
 
 The loop is structurally identical to §5.2 but with a different
@@ -773,8 +862,9 @@ cost-function and a different per-pop surgery:
    is **≥** `angle_limit_used`, exit. (The vert-pass comparison is
    in radians directly, not negated-cosine.) Equal-cost ties resolve
    exactly as in the edge pass — same heap, same tie conventions
-   (§5.5); collinear candidate verts all score `0` and therefore all
-   tie.
+   (§5.5). Straight verts tie at `0` if the normalized directions of their
+   two edges are exact opposites, or if `v.e` is manifold, not delimited, and
+   its faces store normals that are equal bit for bit.
 2. **Pop and re-verify.** Pop `v`. Test the **degeneracy guard**
    (§6.3). If degenerate,
    set the heap node's cost to `COST_INVALID` and continue (don't
@@ -783,24 +873,31 @@ cost-function and a different per-pop surgery:
    [`../BMESH_API.md`](../BMESH_API.md) §5, deleting `v` and removing any
    doubled face the merge leaves. The two incident edges merge into one
    survivor `e_new`; the vert is killed.
-4. **Re-score adjacent verts.** For each endpoint vert of `e_new`,
-   look up its heap-node via the reverse-index, recompute its cost
-   (the new edge changes one of its incident-edge endpoints, which
-   changes its corner angle and possibly its incident-edge
-   dihedral), and update.
-5. **Re-score around the cycle (degeneracy reopening).** For each
-   face incident at `e_new`, walk the face's perimeter. Every
-   perimeter vert *other than the two endpoints of `e_new`* whose
-   previous cost was `COST_INVALID` (i.e. was previously rejected
-   as degenerate) is re-evaluated: a previous degeneracy may have
-   resolved as a side-effect of the collapse. If the re-eval yields
-   a real cost, the heap-node is updated.
-6. **Loop.**
+4. **Refresh the normals.** Recompute the stored normal of every face around
+   `e_new`, all of them before any re-score. Steps 5 and 6 read these normals
+   for `e_angle`. An endpoint scored with the old ones can land on the other
+   side of the limit.
+5. **Re-score the endpoints.** For each endpoint vert of `e_new` that is still
+   in the heap, recompute its cost and update its node. Its corner angle has a
+   new far end, and its dihedral may have changed.
+6. **Re-score around the faces (degeneracy reopening).** Take the loops of
+   `e_new`'s radial cycle in order from its entry. For each such loop `l`, walk
+   the corners of its face from `l.next.next`, in the face's own direction, and
+   stop before `l.prev`. Re-score a visited vert only if it is still in the heap
+   and its cost is `COST_INVALID`.
 
-The pass also recomputes the stored normal of every face incident on
-`e_new` — the geometry around
-the collapse has shifted, and any later re-score of a neighbouring
-vert that consults a face normal needs the freshest values.
+   The walk leaves out three corners: the two ends of `e_new` and the corner
+   just before it, `l.prev`. If the vert at `l.prev` was rejected, this
+   collapse does not reopen it, unless the walk of another loop reaches it. A
+   later collapse still can. In a triangle `l.next.next` is `l.prev`. The stop
+   test runs after the step, so there the walk visits all three corners,
+   `l.prev` first.
+
+   The order of the walk decides ties. Updating a rejected vert to a real cost
+   lifts it past equal costs (§5.5.1), so of two verts reopened at the same cost
+   the one visited last can pop first. The start depends on `e_new`, not on the
+   face's first loop.
+7. **Loop.**
 
 ### 6.3 The degeneracy guard
 
@@ -809,24 +906,38 @@ prevents collapses which would produce **self-intersecting** faces
 or **flipped corners**. The predicate runs three sub-checks:
 
 1. **Edge-pair check.** If `v` does not have exactly two incident
-   edges, the collapse is impossible and the guard reports degenerate,
-   except for the "wire edge passthrough" carve-out below.
+   edges, the guard reports degenerate. §6.1 lists which of these verts get
+   this far.
 2. **Wire passthrough.** If either incident edge of `v` is wire,
    return `false` (allow the collapse — wire edges have no face
    geometry to invalidate).
-3. **Flat-collinear short-circuit.** Let `subtended_angle` be the
-   *subtended* angle at `v` — the angle `angle(a − v, b − v)` between
-   the two incident-edge directions, **not** the supplement form
-   (`corner_angle`) the cost function uses. If
-   `|cos(subtended_angle)| ≥ (1 − ε)` the corner is nearly collinear
-   or nearly fully folded (a degenerate ear: subtended ≈ π gives a
-   straight pass-through, subtended ≈ 0 gives a fold/spike where the
-   two edges nearly overlap); the 2D test is skipped and the guard
-   allows the collapse — a degenerate ear has no interior to
-   trap a vertex, so it cannot self-intersect. Otherwise (the common
-   case: subtended comfortably between 0 and π), for every face that
+3. **Straight-corner cutoff.** Normalize the two edge directions `v − a` and
+   `v − b` and take their dot product `c`, all in single precision. `c` is the
+   cosine of the subtended angle, not of the supplement `corner_angle` that the
+   cost uses. If `|c| ≥ 1 − ε`, with `ε = 2⁻²³` (`1.1920929e-7`, the
+   single-precision machine epsilon), skip the ear check and allow the collapse.
+
+   `1 − ε` is two floats below `1`, so the check is skipped only on corners that are
+   straight almost to the last bit. In exact arithmetic the cutoff is a turn of `4.9e-4`
+   radians, or 0.028°. Rounding in the two normalizations moves it either way.
+   Above a turn of about `9e-4` radians the ear check always runs. Below that,
+   the corner's direction and edge lengths also decide. The check is usually
+   skipped on the straightest corners, but it can run even on an exactly straight
+   one: with the edges along `+(0, 1, 15)` and `−(0, 1, 15)`, `|c|` is three
+   floats below `1`. The absolute value makes the same cutoff apply to a
+   spike, whose two edges run back over each other.
+
+   The width of the cutoff decides whether a shallow corner collapses. Take a
+   corner that turns by 0.46°, with another vertex of the face halfway up its
+   ear. The ear check runs, finds that vertex and keeps the corner. If it were
+   skipped, the new edge would pass on the far side of that vertex and the face
+   would cross itself. A corner at `(0, 0, 0)` with neighbours `(±1, 1e-4, 0)`, a
+   turn of 0.011°, has `|c| = 1` and does collapse, even with a vertex of its
+   face at `(0, 5e-5, 0)` in its ear.
+
+   If `|c| < 1 − ε`, for every face that
    touches the to-be-merged corner with more than 3 corners, run the
-   per-face ear check on that face's corner at `v`. It performs two
+   per-face ear check on each of the face's corners at `v`. It performs two
    checks against the **ear triangle**
    `(prev, v, next)` — the triangle formed by `v` and its two
    loop-neighbours, which is the area swept up by replacing the two
@@ -834,23 +945,52 @@ or **flipped corners**. The predicate runs three sub-checks:
    - **Adjacent-corner non-flip.** For each of the two ear-adjacent
      corners (`prev` and `next`) that is *not* itself an edge-pair
      vert, check that the corner does not change orientation when the
-     weld edge replaces the old corner edge. Concretely, the
-     cross-product sign of the adjacent corner against the old edge
-     direction must match its sign against the new weld-edge
-     direction. A sign change means the collapse would fold that
-     neighbouring corner inside-out → degenerate.
+     weld edge replaces the old corner edge. For `prev`, with `before` the
+     corner before it, compare the sign of the 2D cross product of
+     `(before, prev, v)` with that of `(before, prev, next)`. For `next`,
+     with `after` the corner after it, compare `(after, next, v)` with
+     `(after, next, prev)`. The sign has three values: negative, zero and
+     positive. Any difference is degenerate, so a weld edge exactly in line
+     with the neighbouring edge rejects the collapse unless the old corner
+     was straight too.
+
+     Because an exact zero decides here, the arithmetic is part of the rule.
+     Project the face's corners as the next check does: subtract the position
+     of `v` first, then take the dot product with each axis. For the triple
+     `(outer, corner, other)`, where `corner` is `prev` or `next`, both
+     differences are taken from `corner`:
+
+     ```rust
+     fn side(outer: Vec2, corner: Vec2, other: Vec2) -> f32 {
+         let to_outer = outer - corner;
+         let to_other = other - corner;
+         to_outer.x * to_other.y - to_other.x * to_outer.y
+     }
+     ```
+
+     Every step is rounded to `f32`, with no fused multiply-add. Swapping the
+     two differences negates the result exactly, so it changes no comparison.
+     Taking the differences from another of the three points can round a
+     nearly straight triple to a different sign, or to zero.
    - **Point-in-triangle.** Project the ear triangle into the 2D axis
      frame of the face's stored normal, the frame of
-     [`../BMESH.md`](../BMESH.md) §10.1.1. Positions are taken relative
-     to `v` for precision. Flip the triangle to
-     a consistent clockwise winding if it came out concave. Then, for
-     every *other* perimeter vert of the face (all verts except `v`,
-     `prev`, and `next`), test whether it lies inside the ear
-     triangle. If any does, welding `prev → next` would trap that
-     vert inside the new triangle — a self-intersection → degenerate.
+     [`../BMESH.md`](../BMESH.md) §10.1.1. A zero stored normal drops `z`, as
+     a normal of `+z` does. Positions are taken relative to `v` for precision.
+     Flip the triangle to a consistent winding if it came out concave. Then,
+     for every other corner of the face, test whether its vert lies inside
+     the ear triangle. A vert exactly on the triangle's boundary counts as
+     inside. If any does, the new edge would cut that vert off, and the
+     corner is degenerate.
+
+     Only three corners are left out: the one at `v` being tested, and the
+     ones before and after it. If the face visits `v` a second time, as in the
+     middle of a spur that it runs along and back, that other corner is tested.
+     It lies on the tip of the ear, so the collapse is always rejected once the
+     ear check runs. Such a vert collapses only past the cutoff above, for
+     example where the spur folds straight back on itself.
    - Returns `true` (degenerate) on the first failure of either
      check.
-4. **Otherwise** (nearly-collinear corner, or all faces tri / ears
+4. **Otherwise** (corner past the cutoff, or all faces tri / ears
    clear): return `false` (allow).
 
 The geometric upshot of step 3: the guard fires precisely when the
@@ -867,10 +1007,10 @@ happens to sit inside the first corner's ear. See the worked
 
 The guard's purpose is to keep the operator's output topologically
 clean. A degenerate vert is *not removed from the heap*; instead its
-cost is set to `COST_INVALID`, and the §6.2 step 5 loop may
+cost is set to `COST_INVALID`, and the §6.2 step 6 loop may
 reactivate it later if a *separate* collapse — one for which the
 degenerate vert is a **non-endpoint** of the welded edge (endpoints are
-handled by step 4) — removes whatever was occupying its ear, resolving
+handled by step 5) — removes whatever was occupying its ear, resolving
 the degeneracy (§8 "degeneracy reopening").
 
 ---
@@ -925,13 +1065,10 @@ Cases worth calling out:
   vert pass has nothing to do. Useful for "merge coplanar faces but
   leave all vert connectivity intact".
 
-- **`angle_limit = 0`.** Per §4, the effective threshold is
-  exactly 0, and the strict-less-than comparison rejects every
-  candidate including exactly-coplanar / exactly-collinear ones
-  (since `−cos(0) = −1` and the minimum real edge cost is
-  `−1.0` — not strictly less than `−1.0`). **The operator is a
-  complete no-op.** This is the canonical "I don't actually want
-  anything dissolved, just probe the heap-construction path" call.
+- **`angle_limit = 0`.** The vert pass collapses nothing. The edge pass
+  merges only across an edge whose cost rounds below `−1`, which can happen on
+  an exactly flat edge in a tilted plane and does not in the plane `z = 0` (§4).
+  To leave the mesh alone, pass empty sets or do not call the operator.
 
 - **`angle_limit = π/2` (or larger).** Per §4 the value is
   clamped to π/2. The edge pass pops every non-delimited
@@ -950,34 +1087,27 @@ Cases worth calling out:
   at a 3-way tie, happens to be reverse input index — the
   coincidence §5.5.2 warns about). The topology of the result does
   not depend on the order, but the surviving face's customdata
-  does. The two interior verts then have
-  corner angle `0`, dihedral `0` (after the merge they sit on the
-  rim of the single merged face with two collinear edges), so both
-  pop, both collapse. Final state: one quad with `4 V, 4 E, 1 F`
-  out of an initial `8 V, 11 E, 4 F`. Net `−4 V, −7 E, −3 F`.
+  does. The six straight side verts then have
+  corner angle `0` and sit on the boundary of the merged face, so all
+  six pop and collapse. Final state: one quad with `4 V, 4 E, 1 F`
+  out of an initial `10 V, 13 E, 4 F`. Net `−6 V, −9 E, −3 F`.
 
 - **Folded-pair fixture (two quads sharing an edge with 90°
   dihedral) at `angle_limit = π/4`.** The shared edge has
-  `dot(no_a, no_b) = 0`, so `cost = 0`. The pop check is `cost
-  < −cos(π/4) = −0.707`. `0 < −0.707` is **false**, so the edge
-  is never popped. The mesh is unchanged. With
-  `angle_limit = π/2`, the threshold is `0`, and the same `cost
-  = 0` is still not strictly less than `0` — still no pop. The
-  90°-fold survives at the default. The dissolve only happens
-  below 90°.
+  `dot(no_a, no_b) = 0`, so `cost = 0`. The threshold is
+  `−cos(π/4) = −0.707`, so the edge is never popped and the mesh is
+  unchanged. At `angle_limit = π/2` the threshold is `4.37e-8` (§4).
+  The edge passes, and the two quads merge into one bent face.
 
 - **Strip with one sharp ridge (e.g. 4 coplanar quads with one
   60° fold between quads 2 and 3) at `angle_limit = π/4`.** The
-  three interior edges have costs `[−1, −1, +0.5]` (the third
-  edge's cost is `−cos(60°) = −0.5`, wait: `dot(no_a, no_b) =
-  cos(60°) = 0.5`, so cost `= −0.5`). The threshold is
-  `−cos(π/4) ≈ −0.707`. Edges with `cost = −1` are popped (`−1
-  < −0.707`); the third edge with `cost = −0.5` is *not* popped
-  (`−0.5 < −0.707` is false). Two of three interior edges
+  three interior edges have costs `[−1, −0.5, −1]`, with
+  `−cos(60°) = −0.5` at the ridge. The threshold is
+  `−cos(π/4) ≈ −0.707`, so the two flat edges are popped and the
+  ridge is not. Two of three interior edges
   dissolve, the sharp ridge survives. Then in the vert pass, the
-  collapsed interior verts are processed; the ones on the
-  surviving flat sub-strips collapse, the one on the ridge does
-  not (its dihedral modulation makes its cost too high).
+  straight side verts of the two flat halves collapse. The two verts at
+  the ends of the ridge have three edges and stay.
 
 - **`delimit = MATERIAL`, two coplanar quads with different
   material indices.** The shared edge would have `cost = −1`
@@ -1023,7 +1153,8 @@ Cases worth calling out:
   *during the vert pass*, after the edge pass's cleanup, so the
   cost uses the *post-edge-pass* topology. If the vert is now an
   edge-pair, the corner-angle cost is real; if it has more
-  incident edges, the corner angle is the fixed `π/2` of §6.1.
+  incident edges, `corner_angle` is `π/2`, and the cost is the dihedral of
+  `v.e` if that is manifold and `v` is not a delimiter (§6.1).
 
 - **A candidate vert that is delimited by a non-manifold edge.**
   §6.1 routes it to the un-modulated form (the dihedral
@@ -1049,19 +1180,19 @@ Cases worth calling out:
   guard from the angle gate. This is illustrated on a pentagon for
   brevity; the reopening case below uses an octagon for room.
 
-- **Degeneracy reopening (§6.2 step 5).** Extend the principle of
+- **Degeneracy reopening (§6.2 step 6).** Extend the principle of
   the previous case so the witness `w` can be evicted from `v0`'s
   ear by a *separate* collapse — one that does **not** touch
-  `v0`'s incident edges. This is what distinguishes step 5 from
-  step 4. After any collapse, the **two endpoints** of the newly
-  welded edge are re-scored unconditionally by step 4 (which can
-  revive a `COST_INVALID` node), while step 5 re-scores only the
-  *other* perimeter verts — the non-endpoints — and only the ones
-  that were `COST_INVALID`. So to land in step 5, `v0` must be a
+  `v0`'s incident edges. This is what distinguishes step 6 from
+  step 5. After any collapse, the **two endpoints** of the newly
+  welded edge are re-scored unconditionally by step 5 (which can
+  revive a `COST_INVALID` node), while step 6 re-scores only
+  the other perimeter verts that its walk visits, and only the ones that
+  were `COST_INVALID`. So to land in step 6, `v0` must be a
   **non-endpoint** of the triggering collapse's weld edge, which
   rules out collapsing `v0`'s loop-neighbour (that would weld an
-  edge with `v0` as an endpoint, reviving `v0` via step 4, not
-  step 5).
+  edge with `v0` as an endpoint, reviving `v0` via step 5, not
+  step 6).
 
   The clean construction makes the **witness itself** the
   triggering candidate. Give `w` its own wide-open corner with an
@@ -1074,21 +1205,21 @@ Cases worth calling out:
   `w` is in its ear) → demoted to `COST_INVALID`. Then `w` pops →
   collapses cleanly → `w` vanishes from the polygon, so `v0`'s ear
   — whose shape is *unchanged* because `v0`'s neighbours were never
-  touched — is now empty. The step-4 re-score touches only the two
+  touched — is now empty. The step-5 re-score touches only the two
   endpoints of `w`'s weld edge (neither is `v0`); `v0` is reached
-  by the **step-5** loop, which walks the merged face's perimeter,
+  by the **step-6** loop, which walks the merged face's perimeter,
   finds `v0` as a non-endpoint that was `COST_INVALID`, and
   re-evaluates it. `v0` pops again, the guard re-runs against the
   now-clear ear, and the collapse succeeds. Net: both verts
   collapse. The contrast: feeding only `v0` (without `w` as a
   candidate) removes nothing — nothing evicts the witness, so the
   guard fires permanently. Because `w` is non-adjacent to `v0`,
-  `v0`'s revival cannot be step 4 (which only touches `w`'s
-  weld-edge endpoints) — it is unambiguously step 5.
+  `v0`'s revival cannot be step 5 (which only touches `w`'s
+  weld-edge endpoints) — it is unambiguously step 6.
 
 - **`use_dissolve_boundaries = true` with `angle_limit = 0`.**
-  The edge pass still runs (and per the §4 analysis, dissolves
-  nothing). The vert pass then runs the unconditional sweep
+  The edge pass still runs, and merges only what §4 lets through at
+  `0`. The vert pass then runs the unconditional sweep
   (§7) — every edge-pair candidate collapses, regardless of
   angle. This is the canonical "collapse all my chains" call,
   and it pairs naturally with an empty `edges` input.
@@ -1275,7 +1406,12 @@ fn dissolve_limit(mesh: &mut Mesh, params: DissolveLimitParams) {
             v_heap.remove(top.node);
             v_heap_table[i as usize] = None;
 
-            // §6.2 step 4 — re-score endpoints of e_new.
+            // §6.2 step 4 — refresh every face normal first.
+            for l in radial_loops(mesh, e_new) {
+                update_face_normal(mesh, l.f);
+            }
+
+            // §6.2 step 5 — re-score endpoints of e_new.
             for v_other in edge_verts(mesh, e_new) {
                 let j = vert_index(mesh, v_other);
                 if j != -1 {
@@ -1286,12 +1422,11 @@ fn dissolve_limit(mesh: &mut Mesh, params: DissolveLimitParams) {
                 }
             }
 
-            // §6.2 step 5 — reopen previously-degenerate neighbours.
+            // §6.2 step 6 — reopen rejected verts. The stop test follows the
+            // step, so a triangle is walked all the way round.
             for l in radial_loops(mesh, e_new) {
-                update_face_normal(mesh, l.f);
-                let l_first = l.prev;
                 let mut l_iter = l.next.next;
-                while l_iter != l_first {
+                loop {
                     let j = vert_index(mesh, l_iter.v);
                     if j != -1 {
                         if let Some(node) = v_heap_table[j as usize] {
@@ -1302,6 +1437,9 @@ fn dissolve_limit(mesh: &mut Mesh, params: DissolveLimitParams) {
                         }
                     }
                     l_iter = l_iter.next;
+                    if l_iter == l.prev {
+                        break;
+                    }
                 }
             }
         } else {
@@ -1324,10 +1462,11 @@ fn edge_dissolve_cost(mesh: &Mesh, e: EdgeRef, delimit: Delimit) -> f32 {
 
 // §6.1 — per-vert cost.
 fn vert_dissolve_cost(mesh: &Mesh, v: VertRef, delimit: Delimit) -> f32 {
-    let alpha = vert_calc_edge_angle(mesh, v); // π/2 if not edge-pair (§6.1)
+    let alpha = vert_calc_edge_angle(mesh, v); // π/2 if not edge-pair, and still modulated (§6.1)
     if v.has_manifold_canonical_edge() && !vert_is_delimiter(mesh, v, delimit) {
         let beta = edge_calc_face_angle(mesh, v.e);
-        return alpha * beta / (PI / 2.0);
+        let per_right_angle = 1.0 / HALF_PI; // f32 steps as in §6.1
+        return ((alpha * per_right_angle) * (beta * per_right_angle)) * HALF_PI;
     }
     alpha
 }
@@ -1430,8 +1569,8 @@ The remaining tolerated divergences are:
   candidates whose costs straddle `−cos(angle_limit)` by less
   than the float-noise envelope may be on opposite sides of the
   threshold in the two implementations. Pin tests must use angle
-  limits with comfortable margins (avoid `angle_limit = π/2`
-  exactly when fold-back edges are in the input).
+  limits with comfortable margins (at `angle_limit = π/2`,
+  avoid folds close to 90° that are not exact).
 - **`region.out` enumeration order.** The slot is filled by a
   whole-mesh face sweep at the operator's tail, so its order is
   mesh-iteration order, not pop order. The canonical comparison
@@ -1451,23 +1590,21 @@ Strong A/B cases to cover (building on the fixtures in
 `bmesh-compat-tests/src/fixtures.rs`):
 
 - **Coplanar 4-quad strip at `angle_limit = π/4`.** Every
-  interior edge has dihedral 0, every interior vert has corner
+  interior edge has dihedral 0, every straight side vert has corner
   angle 0. Edge pass dissolves all three interior edges, vert
-  pass collapses both interior verts. Final mesh is one quad.
+  pass collapses all six side verts. Final mesh is one quad.
   Pins the headline "limited decimation" case.
 
-- **Coplanar 4-quad strip at `angle_limit = 0`.** Per §4, the
-  threshold is degenerate and no candidate is popped. The mesh
-  is unchanged. Pins the `angle_limit = 0` short-circuit.
+- **Coplanar 4-quad strip at `angle_limit = 0`.** The
+  strip in the plane `z = 0` is
+  unchanged. Pair it with a flat pair in a
+  tilted plane whose stored normal has a dot product with itself above `1`:
+  that edge is merged.
 
 - **Folded strip (two coplanar groups joined by a 90° ridge
-  edge), default parameters.** Only the coplanar interior edges
-  of each sub-group dissolve; the 90° ridge edge has `cost = 0`
-  (per §4 threshold also 0), `0 < 0` is false, so the ridge
-  survives. Verts on the ridge are not collapsed because their
-  modulated cost includes the dihedral and exceeds the limit.
-  Pins the angle-gate stopping criterion on a partial-fold
-  input.
+  edge).** At `π/4` only the coplanar interior edges of each group
+  dissolve. At `π/2` the ridge, whose cost is `0`, dissolves too, and one
+  float below `π/2` it stays. Pins the gate and the threshold of §4.
 
 - **Coplanar pair with `use_dissolve_boundaries = true` and
   `angle_limit` just below the candidate vert's corner angle.**
@@ -1505,18 +1642,44 @@ Strong A/B cases to cover (building on the fixtures in
   guard's firing is observable through topology alone — no
   diagnostic hook needed. Pins §6.3.
 
+- **Straight-corner cutoff.** A corner with a vertex inside its ear, at
+  turns of 0.011°, 0.11° and 0.46°. It collapses only at the first.
+  The first has
+  neighbours at `(±1, 1e-4, 0)` (§6.3). Pins `ε`.
+
+- **Candidates without two edges.** Tied corners, plus a candidate with
+  three edges, once with a flat manifold `v.e` and once with a boundary
+  `v.e`. Which corners stay shows the cost. Pins §6.1.
+
+- **Reopening walk.** A rejected corner just before the new edge stays, and
+  the same outline wound the other way collapses it. Two neighbouring corners
+  reopened at the same cost: which one goes does not change with the face's
+  first loop. Pins the walk in §6.2 step 6.
+
+- **Normals before scores.** A seam vert whose cost is above the limit with
+  the old face normals and `0` with the new ones: it collapses. Pins §6.2
+  step 4.
+
+- **Fold check at zero.** A weld edge in line with the neighbouring edge, and
+  a vertex exactly on the weld edge: both corners stay. Pins §6.3.
+
+- **Angles at zero.** Verts between two faces with zero stored normals,
+  one straight and one bent past the limit: both collapse. An exactly
+  straight corner whose two edges run along a tilted direction, at a limit of
+  `1e-4`: it collapses. Pins the angle form in §6.1.
+
 - **Degeneracy reopening.** A single concave octagon with two
   open candidate corners: the cheaper one (`A`) is initially
   guard-blocked because a witness vert `W` sits in its ear, and
   `W` is *itself* the second candidate (a clean wide-open corner,
   non-adjacent to `A`). `A` pops first and is demoted; `W` pops
   and collapses, removing the witness from `A`'s ear without
-  touching `A`'s incident edges; the §6.2 step-5 loop then reopens
+  touching `A`'s incident edges; the §6.2 step-6 loop then reopens
   `A` (a non-endpoint of `W`'s weld edge) and it collapses on its
   second pop. Feeding both collapses two verts; feeding only the
   blocked one collapses zero. The non-adjacency of `W` to `A` is
-  what makes the revival step 5 (not step 4 — step 4 only re-scores
-  the weld-edge endpoints). Pins §6.2 step 5.
+  what makes the revival step 6 (not step 5 — step 5 only re-scores
+  the weld-edge endpoints). Pins §6.2 step 6.
 
 - **Equal-cost pop order on a ≥4-way tie.** A flat `n`-quad strip
   with distinct per-face customdata, all `n − 1` interior edges fed
@@ -1577,7 +1740,5 @@ geometric tolerance test for the *single-vert post-merge* case;
 dissolve-limit's modulated cost is a *priority ordering* across
 many candidates.
 
-When the dissolve-degenerate guide lands, the cross-link target for
-"degeneracy check on candidate collapse" will be
-[§6.3](#63-the-degeneracy-guard) above — the same
-`bm_vert_collapse_is_degenerate` predicate is used.
+For the degeneracy check on a candidate collapse, see
+[§6.3](#63-the-degeneracy-guard) above.
