@@ -669,8 +669,11 @@ on the vertex, apart from the §4.2 normal term:
   normals are opposite.
 - The rounded directions of travel are exactly opposite. This happens only where
   the rim folds back on itself, and the rounding is that of the folds in §4.3.
-- The sum of the directions is parallel to the reference normal, which takes a
-  stale normal.
+- The sum of the directions is exactly parallel to the reference normal. A stale
+  normal can do this. So can current ones, at the end of an edge shared by two
+  tagged faces that both run along it the same way, if their boundary edges there
+  leave it at the same angle; where rounding keeps the two from being exactly
+  parallel, the tangent is a unit vector in a direction left by that rounding.
 
 The shell-angle even-offset factor, when enabled, uses the angle the two boundary
 edges subtend measured around the reference normal, rather than the face corner
