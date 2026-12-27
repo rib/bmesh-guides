@@ -2173,15 +2173,17 @@ layers, and the example edge is ignored. The faces and corners take their data
 as in §8.3.
 
 Reuse has a second-order consequence the caller must be ready for. Adopting a
-pre-existing edge can produce a **duplicate face** — a sub-face whose corner
-set coincides with a face already present in the mesh (the same outcome the
-triangulate operator can reach by its own edge-reuse route; see
-[`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) §9.4). SFME
+pre-existing edge can produce a **duplicate face** — a sub-face with the same edges,
+in the same cyclic order, as a face already present in the mesh. The triangulate operator
+can also leave duplicates when it reuses an edge, but it tests for them differently, by the
+triangle's third vertex
+([`BMESH_POLYGON_TRIANGULATION.md`](BMESH_POLYGON_TRIANGULATION.md) §9.4). SFME
 itself does **not** detect or remove such duplicates — that is left to the
 caller, which inspects the resulting sub-faces after the split and kills any
 that duplicate an existing face.
 
-The default (non-reuse) path can create a duplicate face too. Split the quad
+The default (non-reuse) path can leave two faces over the same vertices, which is not a
+duplicate by that test. Split the quad
 `[0, 1, 2, 3]` from 0 to 2 beside an existing triangle `[0, 1, 2]`: the half
 `[0, 1, 2]` has the same corner set as that triangle. The split also adds a
 second edge `{0, 2}` parallel to the triangle's, so the two faces do not share
@@ -2395,9 +2397,11 @@ A/B-equivalent implementation must match them:
   two of them now sit on `v_target`. That doubled corner arises when `v_kill`
   and `v_target` were both corners of a face that did not use `e_kill`, and
   JVKE leaves it in place.
-- Edge collapse never removes a face that has become a copy of another face.
+- Edge collapse never removes a face that has become a copy of another face, and
+  never looks for one. Both stay, with the same edges, whichever way either is wound.
   Duplicate-face cleanup belongs to the vertex-collapse forms built on JEKV
-  ([`BMESH_API.md`](BMESH_API.md) §5).
+  ([`BMESH_API.md`](BMESH_API.md) §5). They compare edges and delete the face they
+  shortened ([`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.6).
 - With `kill_degenerate_faces` clear, faces with two sides or fewer remain for
   the caller to remove.
 

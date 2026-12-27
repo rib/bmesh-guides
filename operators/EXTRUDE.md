@@ -1183,7 +1183,20 @@ This is not the vertex collapse of the dissolve operators
   had.
 - If an edge already joins the target to the far end of the moved edge, that older
   edge stays with its data and the moved edge is deleted.
-- It kills faces left with two sides, but not a face that duplicates another.
+- It kills faces left with two sides, but not a face that duplicates another. It does not
+  look for one.
+
+Two faces can end up over the same vertices when the older edge is in the caps. The
+moved edge is then merged into it:
+
+- *Two faces around the region.* The region is the triangles `(v, a, u)` and `(v, b, u)`,
+  and the faces `(a, v, u, b, q, p)` and `(b, v, u, a, p, q)` stand around it. Once `v`, `u`,
+  `a` and `b` have collapsed, the two faces have the same six vertices in different orders.
+- *A face and a cap.* A quad of the region has region faces on two opposite sides, and a
+  face outside the region has the same four edges. If its four corners all collapse, that
+  face ends up on the four edges of the quad's cap. It is a true duplicate.
+
+All these faces stay.
 
 Beside a refused wall (§7.3) both survivors can be flagged: the wall's boundary
 edge and the vertical. The collapse then runs along the vert's disk anchor

@@ -153,8 +153,9 @@ input verts to find candidate faces and seed the output flags, and a
 
 1. Tag every `faces_exclude` face with an EXCLUDE mark.
 2. Tag every input vert with a VERT_INPUT mark.
-3. For each input vert `v`, walk the loops around `v` (its disk of incident
-   face corners). For each incident face `f`:
+3. For each input vert `v`, walk the face corners at `v` in fan order
+   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5, `fan_loops`).
+   For the face `f` of each corner:
    - If `f` is EXCLUDE-marked, do not collect it. Step 4 still applies.
    - Otherwise mark `f` with a FACE_TAG mark (once — re-visits are
      idempotent). If `f` has **more than three corners** (`f.len > 3`),
@@ -169,7 +170,7 @@ input verts to find candidate faces and seed the output flags, and a
 
 The candidate-face list may contain a face once even though several of its
 corners are tagged — the FACE_TAG mark dedups it. Order in the list follows
-the order input verts are iterated and their disks are walked. The per-face
+the order of the input verts and then the fan of each. The per-face
 phase pops faces off its end, so the face collected last is connected first. That
 order decides which new edges and faces are stored first. It can also decide which of
 two faces is cut, when both have the same two tagged corners (§4.2).
@@ -310,33 +311,82 @@ to the split phase.
 
 ### 5.1 `check_degenerate = false`: the optimal filter
 
-The default filter is a cheap topological-plus-angular test. For each
-candidate chord `{a, b}`, it asks: *of the faces that both `a` and `b` are
-corners of, is `f` the one where the chord between them is the "best"
-in-face diagonal?* Concretely it walks the faces shared by `a` and `b`,
-scores each by a **split-quality dot** (how cleanly the chord bisects the
-shared corners — higher is better), and keeps the highest-scoring face. If
-that winning face is **not** `f`, the candidate is nulled (the chord will be
-— or has been — drawn on the other shared face instead, avoiding a
-duplicate).
+Two vertices can both be corners of several faces. This filter picks one of those
+faces, the chord's **owner**, and drops the chord from `f` if `f` is not the owner. All
+of `f`'s chords are tested before any of them is cut.
 
-The tie-break is deterministic and worth pinning, because §11 requires
-chord-cut order to be reproducible: the faces are visited in `a`'s
-disk-iteration order, and a face replaces the current best **only on a
-strictly higher** score. So when two shared faces score *equally*, the one
-**encountered first** in `a`'s disk order wins — no later equal-scoring face
-can displace it. The case in §11 of two faces that share the
-tagged pair is such a tie: the chord cuts a zero-area piece off either face, so the
-two score the same.
+The owner is looked up again for each face that pairs the two vertices. Take the chord from
+`a` to `b`, in the direction §4.2 gives it on `f`:
 
-The faces are scored as they are when `f` is filtered. Once the best face has been cut,
-`a` and `b` are neighbours in its pieces, and `f` could win. The rule of §4.2 for pairs
+1. Walk the face corners at `a` in fan order, `fan_loops` in
+   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5.
+2. For each one, take the first corner at `b` on the same face, in loop order from the
+   face's first corner. Skip the face if it has none, or if the two corners are
+   neighbours on it.
+3. Score the pair of corners that is left.
+4. The highest score wins, and on a tie the one met first.
+
+**Which faces compete.** Every face at the two vertices as the mesh is now, `f` among
+them. Faces in `faces_exclude`, hidden faces and pieces cut earlier in this call are not
+left out. A triangle never competes, because all its corners are neighbours. If an
+excluded face wins, the chord is cut nowhere.
+
+A face that visits `a` twice competes once for each visit. On a face that visits `b`
+twice only the first visit counts, so swapping the two ends can change the owner.
+
+**The score** is the dot product of the unit normals of the two pieces the chord would
+leave. For a chord that stays inside a flat face it is about 1, wherever the chord divides
+the corners. Bending the face along the chord lowers it. A chord that leaves a flat concave
+face can give two pieces that wind opposite ways, and then it is about -1. In `f32`:
+
+```rust
+/// `l_a` and `l_b` are corners of one face, and not neighbours.
+fn split_score(mesh: &Mesh, l_a: LoopRef, l_b: LoopRef) -> f32 {
+    match (piece_normal(mesh, l_a, l_b), piece_normal(mesh, l_b, l_a)) {
+        (Some(n1), Some(n2)) => n1.x * n2.x + n1.y * n2.y + n1.z * n2.z,
+        _ => -1.0, // a piece has no area
+    }
+}
+
+/// The unit normal of the corners from `first` on to `last`, both included. `None` if
+/// the normalisation of BMESH.md §11.1.4 gives the zero fallback.
+fn piece_normal(mesh: &Mesh, first: LoopRef, last: LoopRef) -> Option<Vec3> {
+    let mut sum = Vec3::ZERO;
+    let mut prev = mesh[mesh[last].vert].position; // the side from last to first is added first
+    for corner in corners_from_to(mesh, first, last) {
+        let curr = mesh[mesh[corner].vert].position;
+        sum.x += (prev.y - curr.y) * (prev.z + curr.z);
+        sum.y += (prev.z - curr.z) * (prev.x + curr.x);
+        sum.z += (prev.x - curr.x) * (prev.y + curr.y);
+        prev = curr;
+    }
+    normalize_unless_zero(sum)
+}
+```
+
+This is Newell's sum of [`../BMESH.md`](../BMESH.md) §11.1.3, for a piece of any length.
+The face's stored normal is not read. Two flat faces often differ only in the last bits
+of their scores, so the width, the order of the terms and scaling by the reciprocal of the
+length (§11.1.4 there) all decide owners.
+
+**One face or none.** A face that competes alone wins whatever its score, even -1. If no
+face competes, the chord is dropped. That needs a face that visits `b` twice, where the
+first visit is next to `a`.
+
+**Ties.** Faces that both leave a piece without area tie at -1. Any higher score beats
+them. The case in §11 of two faces that share the tagged pair is such a tie.
+
+Two faces can pair the same vertices in opposite directions. Both then get the same
+scores, but one walks the fan of `a` and the other the fan of `b`. If the two faces tie
+for the highest score, the two fans can meet them in different orders:
+
+- Each face names the other. Neither is cut.
+- Each face names itself. The one connected first is cut, and the other then drops the
+  pair (§4.2).
+
+The faces are scored as they are when `f` is filtered. Once the owner has been cut, `a`
+and `b` are neighbours in its pieces, and `f` could win. The rule of §4.2 for pairs
 already joined drops the pair before that.
-
-This filter guards the case where two tagged verts are corners of **two**
-faces at once (they share more than one face). Without it, both faces would
-draw a chord between the same vert pair, producing two coincident edges.
-The optimal filter routes the chord to a single chosen face.
 
 ### 5.2 `check_degenerate = true`: the legal filter
 
@@ -537,17 +587,48 @@ in practice) but must be handled to avoid wire duplicates — see §8.
 ### 6.3 Deferred duplicate-face cleanup
 
 Adopting a pre-existing edge via the §6.2 reuse path can occasionally produce
-a **duplicate face** — a sub-face whose corner cycle exactly matches an
-already-present face. This is the caller-side cleanup that SFME's edge-reuse
+a **duplicate face** — a sub-face with the same edges as a face that is already
+there. This is the caller-side cleanup that SFME's edge-reuse
 variant leaves to its caller
-([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3.1), and it
-is the same duplicate-face outcome the triangulate operator reaches by its own
-edge-reuse route (see
-[`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §9.4
-for the duplicate-tri contract). After each reuse split, connect-verts checks
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3.1). The
+triangulate operator can also leave duplicates when it reuses an edge, but it tests for
+them differently, by the triangle's third vertex
+([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §9.4). After each reuse split, connect-verts checks
 both resulting sub-faces for a duplicate and **defers** removal until cutting stops in
 the face, whether its chords are all cut or one ended it early (§6.4). Removing a piece
 sooner could remove the working face of the next chord (§6.1).
+
+**Which faces are duplicates.** A piece is a duplicate if another face has its edges in
+the same cyclic order, in either direction and from any corner. The number of corners is
+then the same too. Two faces over the same vertices are not enough:
+
+| The piece is `(a, b, c, d)`, and there is a face | Duplicate |
+|---|---|
+| `(c, d, a, b)` or `(c, b, a, d)` on the same edges | yes |
+| `(a, b, d, c)`, the same vertices in another order | no |
+| `(a, b, c, d)` with a second edge between `c` and `d` | no |
+
+A duplicate is on every edge of the piece, so only the faces on the piece's first edge
+are looked at. This is the test of [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2. Excluded
+and hidden faces count. The piece is the one removed, and the other face stays. If both
+pieces have a duplicate, both are removed.
+
+**A piece can be its own duplicate.** The search looks at every other corner on the first
+edge, and one of those can be on the piece itself. The piece then matches itself if its
+edges read the same from that corner, which happens in two shapes:
+
+- It runs out along some edges and back along the same ones, as `(a, b, a, c)` does. Take
+  the face `(a, b, a, c, d)` with `a`, `b` and `c` given: the chord `a`–`c` leaves this
+  piece, and it is removed with no other face there.
+- It goes round the same edges more than once.
+
+A piece that only uses its first edge twice is no duplicate of itself. Whether the search
+meets the piece or another duplicate first makes no difference, because the piece is
+removed either way. Only a face that visits a tagged vertex more than once can leave such
+a piece.
+
+The search after a join is the same one, but never finds the union itself: the union has
+each of its edges once.
 
 A duplicate is recorded by one of its corners, not as a face. For the piece that kept
 the old face, that is the corner at the chord's first vertex. For the new face, it is
@@ -703,10 +784,12 @@ matters only to callers that consume the slot directly.
   tagged verts that share no face produce no chord at all (there is no
   face containing both to split).
 
-- **Two tagged verts sharing two faces.** Only one of the faces is cut between them.
-  With `check_degenerate` off, it is the face that the optimal filter picks (§5.1). With
-  it on, it is the first face connected in which the chord is legal, so the collection
-  order decides (§3.1). The other face drops the pair, because the chord already
+- **Two tagged verts sharing two faces.** At most one of the faces is cut between them.
+  With `check_degenerate` off, it is the owner that the optimal filter picks (§5.1), and
+  neither is cut if the owner is an excluded face. Neither is cut either if the two tie,
+  pair the vertices in opposite directions, and each names the other (§5.1).
+  With the check on, it is the first face connected in which the chord is legal, so the
+  collection order decides (§3.1). The other face drops the pair, because the chord already
   joins it (§4.2). The exception is a closing pair, which is not dropped: a face with
   three or more anchors can be cut along the same edge again. The edge is adopted
   (§6.2), and ends up with four faces.
@@ -745,8 +828,10 @@ matters only to callers that consume the slot directly.
 - **Degenerate (zero-area) face.** The operator does not detect one. The legal
   filter projects it by its stored normal, which is zero if it is current. If the
   projected corners lie on a line and every turn computes to zero, the outline
-  counts as convex and every chord is legal (§5.2). The optimal filter follows
-  whatever its angle test returns. Callers
+  counts as convex and every chord is legal (§5.2). The optimal filter
+  scores the face -1 only if the sum for one of the two pieces gives the zero fallback.
+  Rounding often leaves a small rest instead, and the score then depends on it. The face is
+  still cut if no other competes (§5.1). Callers
   should run a degeneracy cleanup
   ([`DISSOLVE_DEGENERATE.md`](DISSOLVE_DEGENERATE.md)) first if zero-area
   faces are possible.
@@ -766,7 +851,7 @@ fn connect_verts(mesh: &mut Mesh, params: ConnectVertsParams) {
         mark_vert_input(mesh, v);
     }
     for &v in &params.verts {
-        for l in loops_of_vert(mesh, v) {
+        for l in fan_loops(mesh, v) {
             let f = l.face;
             if !is_face_excluded(mesh, f) && !is_face_tagged(mesh, f) {
                 mark_face_tagged(mesh, f);
@@ -805,7 +890,7 @@ fn connect_verts(mesh: &mut Mesh, params: ConnectVertsParams) {
         if params.check_degenerate {
             null_illegal_chords(mesh, f, &mut chords); // §5.2
         } else {
-            null_non_optimal_chords(mesh, f, &mut chords); // §5.1
+            chords.retain(|&(l_a, l_b)| chord_owner(mesh, l_a.vert, l_b.vert) == Some(f)); // §5.1
         }
         cut_chords(mesh, f, &vertex_pairs(&chords)); // §6
     }
@@ -842,7 +927,7 @@ fn cut_chords(mesh: &mut Mesh, f0: FaceRef, chords: &[(VertRef, VertRef)]) {
             // §6.3 — only the reuse path can create a duplicate sub-face.
             // Record it by its corner: `l_a` is on `working`, `l_b` on `f_new`.
             for corner in [l_a, l_b] {
-                if has_duplicate(mesh, corner.face) {
+                if has_duplicate(mesh, corner.face) { // by edges, not vertices
                     corners_of_doubles.push(corner);
                 }
             }
@@ -973,10 +1058,13 @@ Strong A/B cases to cover (building on
   doubled corner. Also a concave face `2e-7` across, two chords that cross, and a
   clockwise face with a zero stored normal.
 
-- **Two faces sharing the tagged vert pair.** `two_quads_shared_edge` with
-  the two shared-edge endpoints *not* tagged but two *other* corners (one
-  per quad) tagged such that they're corners of both — the optimal filter
-  routes the chord to a single face. Pins §5.1 shared-face ownership.
+- **Two faces sharing the tagged vert pair.** `chain_through_edge_pair_verts(1)` with
+  the two ends of the chain tagged. Both are corners of both faces, and one face is cut.
+- **The owner of a shared chord** (§5.1). A face where the two are neighbours; a flat face
+  beside a bent one whose corners the chord bisects better; ties at 1 and at -1; an
+  excluded owner; a face that visits one end twice; and random faces.
+- **Faces over the same vertices as a piece** (§6.3). The same edges in either winding,
+  another order, and a parallel edge.
 
 The diagonal-cut case and the chord-ring case together exercise the two
 defining axes of connect-verts: the single-chord face-split path it shares
