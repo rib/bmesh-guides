@@ -993,9 +993,9 @@ BMOP reproduction is not marked divergent for *failing* to shift materials.
 
 ## 10. Customdata / attribute interpolation
 
-Every strut quad inherits per-corner attributes from the face it lines:
+New elements take their attributes as follows:
 
-- The two quad corners that came from the source loop at corner `a` take loop
+- The two corners of a strut or rim cap quad that came from the source loop at corner `a` take loop
   `a`'s customdata (UVs, vertex colours, any per-loop layer); the two from corner
   `b` take loop `b`'s. No interpolation is performed — each new corner takes a
   *copy* of an existing source corner's data (§4.4), so a UV island is carried
@@ -1004,6 +1004,10 @@ Every strut quad inherits per-corner attributes from the face it lines:
 - The shell verts and inset-frame verts duplicate their source vertex's
   per-vertex customdata (they are created as copies of the original vertex).
 - The boundary verts (§6) likewise copy their source vertex's per-vertex data.
+- Every strut and rim cap quad copies the per-face data and the material index of its
+  source face (§10.1).
+- A new edge copies nothing. Each of its layers holds the default value, unless
+  `use_crease` writes the crease.
 
 The only *written* (non-copied) attribute is the edge crease of §8, applied to
 the hub edges when `use_crease` is set.
@@ -1188,10 +1192,20 @@ cap, never its topology or determinism.
 
 A zero-thickness wire (`thickness = 0`) still builds the full topology. Every new
 vert sits on its original vertex whatever `offset` is, because `offset` only
-divides the thickness between the two sides (§5.1). A collinear (zero-area)
-corner falls back to the perpendicular tangent (§4.3). These keep the surgery
-well-defined; the canonical comparison is topology-plus-position, so a
-zero-thickness case pins the topology even where positions coincide.
+divides the thickness between the two sides (§5.1).
+
+A face whose vertices lie on one line or in one point is wired like any other, with all
+its elements. An exact fold or a corner with a zero-length side has no tangent (§4.3),
+but a fold whose directions round apart has one. A straight corner depends on the
+current normal ([`../BMESH.md`](../BMESH.md) §11.1.4):
+
+- If the sum that gives the normal cancels exactly, the normal is zero and the corner
+  has no tangent.
+- If rounding leaves a residue above the limit, the normal is a unit vector and the
+  corner gets a tangent from it.
+
+At a corner with no tangent the frame vert stays on the corner, apart from the §4.2
+normal term.
 
 ---
 
