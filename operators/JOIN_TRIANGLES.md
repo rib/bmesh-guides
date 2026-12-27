@@ -58,7 +58,7 @@ preferred over slivers and parallelograms).
 | `cmp_uvs` | bool | `false` | Delimit gate: when set, an edge that is a **UV-island boundary** (per-loop UVs do not match across it) is never merged across (§4.2). |
 | `cmp_vcols` | bool | `false` | Delimit gate: when set, an edge that is a **vertex-colour boundary** (per-loop colours do not match across it) is never merged across (§4.2). |
 | `angle_face_threshold` | float (radians) | `π` (disabled) | Delimit gate: when below `π`, an edge whose two triangles' face normals diverge by more than this angle is never merged across — the **fold** gate (§4.3). At the default `π` the gate is disabled (no fold is too sharp). |
-| `angle_shape_threshold` | float (radians) | `π` (disabled) | Delimit gate: when below `π`, an edge whose resulting quad would have a corner deviating from a right angle by more than this amount — or whose quad would be **flipped** (self-overlapping) — is never merged across (§4.4). At the default `π` the gate is disabled (any quad shape is allowed). |
+| `angle_shape_threshold` | float (radians) | `π` (disabled) | Delimit gate: when below `π`, an edge whose resulting quad would have a corner deviating from a right angle by more than this amount — or whose quad would be **flipped** (the two triangles of either diagonal cut face opposite ways) — is never merged across (§4.4). At the default `π` the gate is disabled (any quad shape is allowed). |
 | `topology_influence` | float (0–2) | `0` | When non-zero, lets already-good quads in the neighbourhood pull their neighbouring candidate edges toward the front of the merge order, so the result flows into existing grid topology (§6). At `0` (default) the merge order is pure quad-quality (§5). |
 | `deselect_joined` | bool | `false` | Output-selection control only: when set, the operator reports the **un-merged** input triangles in `faces.out` instead of the merged quads (§7). Has no effect on the resulting topology. |
 
@@ -222,8 +222,8 @@ the `angle_shape_threshold` gate (§4.4).
 A candidate edge is rejected (becomes a *delimit edge*) if it fails any
 enabled gate. Each gate is independently switchable by its parameter; a gate
 whose parameter is off (the bool gates) or at `π` (the angle gates) is skipped
-entirely. The gates are checked in the order below and short-circuit on the
-first failure.
+entirely. A gate only reads the mesh, so the order they are checked in has no
+effect on the result.
 
 ### 4.1 Flag and material gates
 
@@ -242,7 +242,8 @@ regions whose per-loop attribute values disagree across the edge:
 
 - **`cmp_uvs`** — reject if the edge is **not contiguous** in any UV (`Float2`)
   loop layer. Contiguity means the per-loop UV values on the two faces' loops
-  at *both* shared endpoints match; a mismatch (a UV seam) rejects the edge.
+  at both shared endpoints match, within the tolerance below; a mismatch (a UV
+  seam) rejects the edge.
   Every UV layer is checked; one mismatched layer is enough to reject.
 - **`cmp_vcols`** — the same contiguity test against the vertex-colour loop
   layers (both the byte-colour and float-colour layer kinds are consulted).
@@ -253,28 +254,37 @@ edge-island detection generally (cf. the UV-island reasoning in
 §3 bitmask table): pair
 the two flanking loops by
 shared endpoint vertex, compare the layer value at each endpoint, and treat any
-disagreement as an island boundary. The comparison is a per-component
-equality of the stored values.
+mismatch as an island boundary. Two values match when the sum of their squared
+component differences is strictly below a fixed limit:
+
+| Layer | Components | Limit | Largest offset in one component |
+|---|---|---|---|
+| UV | 2 × `f32` | `1e-5` | 0.00316 |
+| float colour | 4 × `f32`, alpha included | `0.001` | 0.0316 |
+| byte colour | 4 × `u8`, alpha included | `0.001`, in byte units | 0, so the bytes must be equal |
+
+The limits are absolute. They do not scale with the size of the UV island.
 
 ### 4.3 The fold gate (`angle_face_threshold`)
 
 When `angle_face_threshold` is below `π`, the operator precomputes its cosine
 once. A candidate edge is rejected if the dot product of its two triangles'
-face normals is **less than** that cosine — i.e. the dihedral fold across the
-edge is sharper than the threshold:
+stored face normals is strictly less than that cosine:
 
 ```rust
 // The fold gate is active only when angle_face_threshold < PI; at the
 // default PI it is skipped entirely (no fold is too sharp).
 if angle_face_threshold < PI && dot(f_a.normal, f_b.normal) < angle_face_cos {
-    return true; // delimit — the fold is too sharp to merge across
+    return true; // delimit
 }
 ```
 
-This is the gate that keeps join-triangles from merging across the hard ridges
-of a mesh: a 90° fold between two triangles will be left split unless
-`angle_face_threshold` is at least 90°. Because the comparison is on the
-normals' dot product, it is independent of the triangles' winding direction.
+Between two triangles that wind consistently across the edge, the angle between the
+normals is the fold: a 90° fold is left split if the threshold is below 90°. The gate
+does not correct for winding. If one triangle is wound against the other, its normal
+points the other way, and the gate sees `π` minus the fold. A flat pair wound against
+each other has a dot product of −1. It counts as a 180° fold and stays split at any
+threshold whose cosine is above that.
 
 ### 4.4 The shape gate (`angle_shape_threshold`)
 
@@ -282,15 +292,38 @@ When `angle_shape_threshold` is below `π`, the operator examines the *shape* of
 the quad the merge would produce (reconstructed per §3.3). The gate rejects in
 two situations:
 
-1. **Flipped quad.** If the four corners, in quad order, form a
-   self-overlapping ("bow-tie") quadrilateral — the merge would produce a
-   non-simple face — the edge is rejected unconditionally. A flipped quad is
-   never an acceptable shape regardless of the threshold value.
-2. **Corner deviation.** Otherwise, the operator measures each of the quad's
-   four corner angles against a right angle (π/2) and rejects if **any** corner
-   deviates from π/2 by more than `angle_shape_threshold`. The deviation is
-   computed from the four edge-direction unit vectors around the quad
-   perimeter.
+1. **Flipped quad.** The quad `v1 v2 v3 v4` (§3.3 order, so the shared edge is
+   `v1 v3`) is cut along each of its diagonals. If the two triangles of either cut
+   face opposite ways, the edge is rejected whatever the threshold:
+
+   ```rust
+   fn is_flipped(v1: Vec3, v2: Vec3, v3: Vec3, v4: Vec3) -> bool {
+       let (a, b, c, d) = (v1 - v2, v2 - v3, v3 - v4, v4 - v1);
+       a.cross(b).dot(c.cross(d)) < 0.0      // cut v1 v3: v1 v2 v3 and v3 v4 v1
+           || b.cross(c).dot(d.cross(a)) < 0.0 // cut v2 v4: v2 v3 v4 and v4 v1 v2
+   }
+   ```
+
+   The products are taken in 3D and `f32` on unnormalized vectors, with no
+   projection onto a plane. Only a strictly negative product rejects. A cut with a
+   triangle of no area gives 0, so a quad with an exactly straight corner passes.
+
+   If one of the two source triangles has no area, the cut `v1 v3` gives 0 and the other
+   cut decides. The pair passes if that triangle's apex lies between the ends of the
+   shared edge or on one of them, and is rejected if it lies beyond. With the shared
+   edge (0, 0)–(1, 0) and `v4` at (0, 1), a `v2` at (0.5, 0) passes and one at (2, 0) is
+   rejected.
+
+   The test rejects a quad whose edges cross. It also rejects a dart, a simple quad with
+   one reflex corner. For the dart (0, 0), (2, −1), (0.5, 0), (2, 1), whose dent is at
+   the third corner, the cut into the dent gives two triangles that both face up; the
+   other cut gives two that face opposite ways. A dart is rejected whichever of the
+   two is the shared edge. A pair folded by more than 90° is rejected too.
+2. **Corner deviation.** Otherwise the edge is rejected if any corner is off a right
+   angle by strictly more than `angle_shape_threshold`. The four deviations are the
+   ones that §5.1 term 2 sums: `|∠(dᵢ, dᵢ₊₁) − π/2|`. A straight corner deviates by
+   `π/2`, the largest value possible, and each end of an edge without length by `π/6`
+   (§5.1).
 
 The shape gate is what biases join-triangles toward rectangle-like quads when
 the artist sets it: a long thin sliver (two corners near 0° and two near 180°)
@@ -311,29 +344,57 @@ queue is empty.
 Each candidate edge is scored by the **error** of the quad it would produce —
 lower error is a better quad and is merged first. The error is the sum of three
 non-negative terms, each measuring one way the quad departs from an ideal flat
-rectangle. Let the quad corners be `v1, v2, v3, v4` in cycle order:
+rectangle. Let the quad corners be `v1, v2, v3, v4` in cycle order.
 
-1. **Non-planarity.** The quad is split along each of its two diagonals into
-   two triangles; the angle between the two triangles' normals is measured for
-   each diagonal split, the two angles summed, and the sum normalised by `2π`. A
-   perfectly flat quad contributes `0`. (Normals that compare equal within a
-   small epsilon contribute exactly `0` for that split, avoiding noise from a
-   near-flat quad.)
+Every angle in this operator is taken between two vectors by
+[`DISSOLVE_LIMIT.md`](DISSOLVE_LIMIT.md) §6.1's `angle_between_units`, after each
+vector has gone through its `unit_or_zero`. That function measures the chord between
+the two unit vectors, and an arccosine of the dot product does not give the same keys.
+A zero vector has a defined angle: `π/3` to any unit vector, and 0 to another zero
+vector. Below, `∠(p, q)` stands for that function, and all the arithmetic is `f32`
+except where noted.
 
-2. **Non-rectangularity (co-linearity).** The four perimeter edge directions
-   are taken as unit vectors; at each corner the angle between successive
-   edge directions is compared to a right angle (π/2); the four absolute
-   deviations are summed and normalised by `2π`. A quad with four right-angle
-   corners contributes `0`; a maximally skinny quad approaches the term's
-   maximum.
+1. **Non-planarity.** Each diagonal splits the quad into two triangles. The term is
+   the sum of the two fold angles over `2π`:
+
+   ```rust
+   fn unit_normal(p: Vec3, q: Vec3, r: Vec3) -> Vec3 {
+       unit_or_zero((p - q).cross(q - r))
+   }
+   fn fold(n: Vec3, m: Vec3) -> f32 {
+       let equal = (n - m).abs().max_element() <= f32::EPSILON; // 2⁻²³
+       if equal { 0.0 } else { angle_between_units(n, m) }
+   }
+   fn planarity_term([v1, v2, v3, v4]: [Vec3; 4]) -> f32 {
+       let first = fold(unit_normal(v1, v2, v3), unit_normal(v1, v3, v4));
+       let second = fold(unit_normal(v2, v3, v4), unit_normal(v4, v1, v2));
+       (first + second) / (2.0 * PI)
+   }
+   ```
+
+   The normals are computed from the corners; the stored face normals play no part.
+   They are compared after normalization, so the term does not depend on the size of
+   the quad. A square folded by 90° along the shared diagonal scores 0.446 with sides
+   of 0.01 or of 100000. A flat convex quad scores 0, up to rounding. In a flat dart one
+   cut has opposite normals, which scores 0.5. A split with one zero-area triangle
+   scores 1/6.
+
+2. **Non-rectangularity (co-linearity).** Take the four perimeter directions
+   `dᵢ = unit_or_zero(vᵢ − vᵢ₊₁)`, with `v₅ = v1`. The term is
+
+   ```text
+   ( |∠(d₁,d₂) − π/2| + |∠(d₂,d₃) − π/2| + |∠(d₃,d₄) − π/2| + |∠(d₄,d₁) − π/2| ) / 2π
+   ```
+
+   Four right angles score 0, and four corners that are each straight or folded back
+   score 1. Each end of an edge without length deviates by `π/6`.
 
 3. **Concavity (area imbalance).** The quad is triangulated both ways
-   (`{v1v2v3, v1v3v4}` and `{v2v3v4, v4v1v2}`); the total area of each pairing
-   is computed; the term is `1 − area_min / area_max` (or `1` if the larger
-   area is zero). A convex quad whose two diagonals split it into equal-area
-   halves contributes near `0`; a concave quad — where one diagonal lies
-   outside the quad and its two triangles' areas are lopsided — contributes
-   close to `1`.
+   (`{v1v2v3, v1v3v4}` and `{v2v3v4, v4v1v2}`) and the unsigned areas of each
+   pairing are added. The term is `1 − area_min / area_max`, or 1 if the larger sum
+   is 0. A triangle's area is half the length of `(p − q) × (q − r)`. Both pairings of
+   a flat convex quad add up to its area, so it scores 0, up to rounding. One pairing of a dart covers
+   more than the quad: the dart of §4.4 has sums of 0.5 and 3.5, and scores 0.857.
 
 ```rust
 fn quad_error(q: [Vec3; 4]) -> f32 {
@@ -514,7 +575,7 @@ and the queue holds at least one candidate, the operator walks the input
 its neighbourhood (§6.2) with the seed error
 
 ```text
-err_q = quad_error(quad corners, in its own cycle order) × (2 − topology_influence × 0.99)
+err_q = quad_error(quad corners, from its first loop) × (2 − topology_influence × 0.99)
 ```
 
 `quad_error` is the §5.1 measure. `0.99` is the same constant that caps the
@@ -592,13 +653,49 @@ first loop, and `c₀ … c₃` be `C`'s corners in §3.3 order.
 
 1. **Unfold.** Rotate `C` about the line through `s` by the angle that carries
    `C`'s normal onto `Q`'s normal, both measured in the plane perpendicular to
-   that line. The endpoints of `s` stay where they are; `C`'s other two corners
-   move. Pointing the axis from either endpoint gives the same rotation, since
-   reversing the axis also reverses the measured angle. `C`'s normal is the unit
-   vector along `(c₀ − c₂) × (c₁ − c₃)`. Call the unfolded corners `c′ᵢ`.
-2. **Edge directions.** `q̂ᵢ = unit(qᵢ − qᵢ₊₁)` and `ĉᵢ = unit(c′ᵢ − c′ᵢ₊₁)`,
-   indices mod 4. `∠` is the unsigned angle between two unit vectors, in
-   `[0, π]`.
+   that line. `C`'s normal is `unit_or_zero((c₀ − c₂) × (c₁ − c₃))`, and `Q`'s is its
+   stored normal. Let `l` be the loop on `s` of the triangle that `C` and `Q` share
+   `s` through, `o` its vertex and `e` the next loop's vertex:
+
+   ```rust
+   let axis = unit_or_zero(o - e);
+   let in_plane = |n: Vec3| n - axis * n.dot(axis);
+   let (to, from) = (in_plane(q_normal), in_plane(c_normal));
+   let mut turn = angle_between_units(unit_or_zero(to), unit_or_zero(from));
+   if from.cross(to).dot(axis) < 0.0 {
+       turn = 2.0 * PI - turn;
+   }
+   ```
+
+   The two corners of `C` that are the vertices `o` and `e` stay where they are,
+   compared as vertices, not by position. Any other corner `c` moves to
+   `o + R(c − o)`. With `x, y, z` the axis, `k = cos(turn)`, `m = sin(turn)` and
+   `h = 1 − k`, `R` has the rows
+
+   ```text
+   k + h·x·x      h·x·y − z·m    h·x·z + y·m
+   h·x·y + z·m    k + h·y·y      h·y·z − x·m
+   h·x·z − y·m    h·y·z + x·m    k + h·z·z
+   ```
+
+   Call the unfolded corners `c′ᵢ`. Three degenerate inputs have a defined result:
+
+   - If one of `to` and `from` is zero, the cross product is 0 and `C` turns by
+     `+π/3`. That happens when `C`'s two halves cancel (its apexes lie on a parallel to
+     the target edge, on one side of it) or when `Q` stores a zero normal, as a quad
+     merged from a zero-area entry triangle does (§5.4).
+   - If both are zero, `C` does not turn.
+   - If `s` has no length, the axis is zero and `R` is `cos(turn)` times the identity.
+     `C` is scaled about `o`, and its directions are reversed when the two normals are
+     more than 90° apart.
+
+   If a corner of `C` has the same position as `e` but is another vertex, it lies on
+   the axis and still goes through `R`. Rounding can move it off `e` by a last bit, and
+   the edge between the two then has a direction instead of the zero vector. Its angle
+   can be anything, so the score of such a `C` depends on the exact steps above.
+2. **Edge directions.** `q̂ᵢ = unit_or_zero(qᵢ − qᵢ₊₁)` and
+   `ĉᵢ = unit_or_zero(c′ᵢ − c′ᵢ₊₁)`, indices mod 4. `∠` is §5.1's angle, in
+   `[0, π]`. An edge without length takes part, with §5.1's angle for a zero vector.
 3. **Score.**
 
    ```text
@@ -607,10 +704,15 @@ first loop, and `c₀ … c₃` be `C`'s corners in §3.3 order.
    a  = max(0, 1 − min(D₀, D₁, 4π − D₀, 4π − D₁) / π)
    ```
 
+   The sums run over `i` from 0 to 3 in `f32`. For the two complements, each step
+   adds `π − ∠` with `π` in `f64` and rounds the new sum to `f32`. The last line is
+   `1 − (min / 4) / (π/4)`, with `min / 4` in `f32` and the rest in `f64`, rounded to
+   `f32`.
+
 `a` is 1 when every edge of `C` is parallel to its partner in `Q`, and 0 once
 the edges are off by 45° on average.
 
-`4π − D₀` equals `Σᵢ ∠(q̂ᵢ, −ĉᵢ)`, and likewise for `D₁`. When `C` is a
+If no edge is zero, `4π − D₀` equals `Σᵢ ∠(q̂ᵢ, −ĉᵢ)`, and likewise for `D₁`. When `C` is a
 parallelogram, `−ĉᵢ = ĉᵢ₊₂`, so the four terms are the four cyclic pairings of
 the two edge lists and the starting corners do not matter. For other shapes
 they do: a trapezoid next to a congruent copy of itself scores 1 or 0
@@ -909,6 +1011,7 @@ fn join_triangles(mesh: &mut Mesh, params: JoinTrianglesParams) {
     if influence != 0.0 && !queue.is_empty() {
         for f in &params.faces {
             if face_len(mesh, f) == 4 {
+                // The corners run from the face's first loop.
                 let seed_error = quad_error(face_corners(mesh, f)) * (2.0 - influence * 0.99);
                 reprioritise_neighbours_of_quad(mesh, &mut queue, f, seed_error, influence);
             }

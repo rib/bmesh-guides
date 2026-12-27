@@ -185,7 +185,21 @@ sufficient to disqualify a candidate edge from the edge pass.
 | `MATERIAL` | The two adjacent faces have different material indices. | `f_a.mat_nr != f_b.mat_nr` for the two faces flanking `e`. (Material indices are per-face integer attributes; loopmesh exposes them via the face attribute layer.) |
 | `SEAM` | The edge is flagged as a UV-unwrap seam. | The edge has the `BM_ELEM_SEAM` header flag set. |
 | `SHARP` | The edge is flagged as "hard / not smoothed". | The edge has the `BM_ELEM_SMOOTH` header flag *cleared* (the flag is positive-presence for smooth, so "not smooth" means sharp). |
-| `UV` | The edge is a UV-island boundary (the per-loop UVs on each face don't match at the edge). | The edge is *not* `BM_edge_is_contiguous_loop_cd` across **every** UV layer of the mesh. (The check is loop-CD-aware: if there are no UV layers, the bit is silently cleared up front by the operator and never tested.) |
+| `UV` | The edge is a UV-island boundary (the per-loop UVs on each face don't match at the edge). | In at least one UV layer, the two faces' UVs do not match at one of the edge's two ends (rule below). (The check is loop-CD-aware: if there are no UV layers, the bit is silently cleared up front by the operator and never tested.) |
+
+**When two UVs match.** Pair the two faces' corners by vertex, at each end of the edge.
+The two UVs `p` and `q` at a vertex match if
+
+```rust
+let d = p - q;
+d.x * d.x + d.y * d.y < 1e-5 // f32, strict
+```
+
+A distance of `sqrt(1e-5)`, about 0.00316, or more is a mismatch. So is one whose square
+rounds to exactly the `f32` nearest `1e-5`. The limit is absolute, in UV units, and does
+not depend on the size of the UV island. Each end and each layer is judged alone, and one
+mismatch makes the edge a boundary. Join-triangles' `cmp_uvs` uses the same test
+([`JOIN_TRIANGLES.md`](JOIN_TRIANGLES.md) §4.2).
 
 The five-bit packing corresponds to:
 
