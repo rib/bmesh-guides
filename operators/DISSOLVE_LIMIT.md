@@ -241,8 +241,8 @@ For each candidate edge in the input set, the edge pass computes a
 
 A heap-top whose value is `+∞` always fails the `cost < threshold`
 comparison the pass uses to decide whether to pop the next element, so
-**delimited and non-manifold edges are never popped**. They sit in
-the heap unchanged until the pass terminates.
+**delimited and non-manifold edges are not popped**. They sit in
+the heap at that cost unless a merge re-scores them (§5.2 step 4).
 
 ### 3.3 How `delimit` enters the vert pass
 
@@ -346,7 +346,8 @@ For each candidate edge `e`:
   The test counts loops, so an edge that one face uses twice passes it. If
   the face runs along it both ways, the cost is `−n·n`, about `−1`, and the
   edge is popped. The join then declines, because it is given the same face
-  twice, and step 5 of §5.2 applies. The same test in §6.1 gives a vert whose
+  twice, and step 5 of §5.2 applies. If the face runs along it the same way both
+  times, the cost is `+n·n`, about `+1`, and the edge is not popped. The same test in §6.1 gives a vert whose
   `v.e` is such an edge an `e_angle` of `0`.
 - If `delimit != 0` and `e` is a delimiter (per §3), cost is
   `COST_INVALID`.
@@ -441,10 +442,48 @@ The pass loops:
    shifted because the merged face's normal differs from the
    pre-merge `f_a` or `f_b` normal) and its heap position updated.
 5. **If merge failed:** the heap node's cost is set to `COST_INVALID`
-   in place, so the same edge is never popped again. (This handles
-   the case where two coplanar candidate edges share a face and the
-   second merge can't run because the first one already consumed the
-   face's other side.)
+   in place. The node stays in the heap and in the heap-table, so the edge waits at
+   the bottom until a later merge re-scores it. Step 4 does that whenever the edge
+   is on the outline of a merged face. The edge then has a real cost again, and is
+   popped and tried again if that is below the limit.
+
+   Example: `[0, 1, 5, 2]`, `[0, 2, 4, 5, 3]` and `[0, 3, 5, 1]`, nearly flat, with
+   candidates `{0, 2}` and `{0, 3}`, of which `{0, 2}` has the lower cost. Its two
+   faces also share vertex 5, so its join is refused. The merge across `{0, 3}` makes
+   `[0, 2, 4, 5, 1]`, which shares `{1, 5}` with the first face, and re-scores
+   `{0, 2}`. The second try succeeds and one face is left, `[2, 4, 5]`. With
+   `{0, 2}` as the only candidate all three faces stay.
+
+   The join is refused when the outline of the two faces is not one simple cycle
+   ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.3), for example when they also
+   share a vertex away from `e`. An edge whose faces an earlier merge has taken is
+   not manifold, and step 2 stops it before the join.
+
+   Both faces stay. If they ran the same way along `e`, the one that does not
+   hold `e`'s radial entry is left reversed (§4.5 there). Its stored normal is not
+   negated, and no cost is recomputed at this point. The pass reads the reversed
+   winding in two places:
+
+   - *A later merge.* An edge of that face keeps the cost it had. If it is
+     popped, the join finds the face as it now runs.
+   - *A later re-score* (step 4), when the face across the edge is the one that
+     merged and the reversed face still stands. The edge has changed between
+     contiguous and not, while the reversed face's stored normal has not turned, so
+     the sign of its cost flips (§5.1). On a nearly flat pair the cost goes from
+     about `−1` to about `+1`, and the edge is not merged. Under `BMO_DELIM_NORMAL`
+     it can become a delimiter or stop being one.
+
+   If the reversed face itself merges, step 4 computes the union's normal from the
+   union's winding. The two agree again, and the edges of the union get their
+   ordinary costs.
+
+   Example: the flat faces `[0, 1, 2, 3]` and `[0, 1, 4, 2, 5]` run the same way
+   along `{0, 1}` and share vertex 2. A strip of two quads, `[3, 2, 6, 7]` and
+   `[7, 6, 8, 9]`, climbs gently from `{2, 3}`. The candidates are `{0, 1}`,
+   `{2, 3}` and `{6, 7}`, and `{6, 7}` has a smaller fold than `{2, 3}`. The join
+   across `{0, 1}` comes first, is refused and reverses the quad. The merge across
+   `{6, 7}` re-scores `{2, 3}`, which then stays. Without `{0, 1}` in the
+   input, both edges of the strip are merged.
 6. **Loop.**
 
 The pass also maintains a `BM_ELEM_TAG` flag on every mesh edge,
@@ -464,8 +503,9 @@ The pass uses an integer-indexed lookup from edge to heap-node:
   step 4 re-score), it looks up the edge's heap-node via
   `heap_table[BM_elem_index(e)]` and calls the heap's "update
   node value" primitive directly — no heap search needed.
-- When an edge is popped (or rejected), its `heap_table` slot is
-  nulled, so subsequent re-scores skip it.
+- When an edge is merged, its node leaves the heap and its `heap_table`
+  slot is nulled, so subsequent re-scores skip it. An edge whose merge
+  failed keeps both (§5.2 step 5).
 
 This is the standard "tagged-pointer heap" pattern Blender uses
 across many of its priority-driven mesh operators (decimation,

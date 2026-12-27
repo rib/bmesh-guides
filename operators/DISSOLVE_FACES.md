@@ -1016,9 +1016,9 @@ it is, though each for its own reason:
   is per-*fan* rather than per-edge-pair: phase 1 (§6.1 of that document)
   walks every loop of the dissolved vertex and flags each loop's vert and
   edge, so the seed is the union of the **full perimeters of every face in
-  the fan**. Each pairwise join fired later in the fan takes two faces
-  drawn from that fan — or one face drawn from it and one *running merged
-  face* whose perimeter is a subset of the fan's perimeters — so every
+  the fan**. Each side of a pairwise join is a face of that fan or a union
+  made by an earlier join, whose outline is made of edges of the faces it
+  replaced. So every
   element either of *that* join's kill-sets can name still lies inside the
   original seed. (Newly minted union faces bring no new edges or verts:
   the union is constructed over boundary edges that already existed, §4.1.2.)
@@ -1410,7 +1410,48 @@ same direction, it first reverses the second loop's face
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.6). The
 reversal does not negate the face's stored normal, and it is not undone if the
 join then fails. After a failed join that normal points against the face's new
-winding until it is recomputed.
+winding until it is recomputed. The face keeps its first corner, its data and its
+flags, and every radial entry stays on the face that held it. The
+direction test runs at every attempt, so a second attempt on the same two faces reverses
+nothing unless one of them has been reversed again in between. The exception is an edge
+with both its loops on one face, described below.
+
+A failed pairwise join therefore changes the mesh only where the two faces ran the
+same way along the edge. Example: `[0, 1, 2, 3]` and `[0, 1, 4, 2, 5]` share `{0, 1}`
+and also vertex 2. If the second holds the radial entry, the failed join leaves the
+first as `[0, 3, 2, 1]`.
+
+*A face that uses an edge twice.* No join makes one, but a mesh can be built with one. The
+test for a joinable edge counts loops, not faces, so there are two ways to meet it:
+
+- The second face uses some other edge twice. It is reversed like any other face, and the
+  join then goes by the usual rules. In the outline the twice-used edge counts as shared by
+  two joined faces, so it is left out. `[0, 1, 2, 3, 4, 2, 3, 5]` runs along `{2, 3}` twice.
+  Its join with `[0, 1, 6]`, which holds the entry on `{0, 1}`, succeeds and gives
+  `[0, 5, 3, 4, 2, 1, 6]`. A square with a triangular hole, `[0, 1, 2, 4, 5, 6, 4, 2, 3]`,
+  has two outlines once `{2, 4}` is left out. Its join with `[0, 1, 7]` is refused, and it
+  is left as `[0, 3, 2, 4, 6, 5, 4, 2, 1]`.
+- Both loops of the joined edge are on one face, which is then first and second at once.
+  The join is always refused. The face is still reversed first if its two loops run the same
+  way: the join across `{2, 3}` leaves the first face above as
+  `[0, 5, 3, 2, 4, 3, 2, 1]`. That turns both loops, so they still run the same way, and
+  every further attempt reverses the face again. Two attempts leave it as it began. Across
+  `{2, 4}` of the square the loops run opposite ways, and nothing changes.
+
+The second face can also run out along an edge and straight back, as
+`[0, 1, 2, 3, 2, 4]` does on `{2, 3}`. If it has to be reversed, BMesh's result depends on
+the face's first corner
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.6). For the join with
+`[0, 1, 5]`, whose outline is one cycle:
+
+- With the first corner where the way back ends, as in `[2, 4, 0, 1, 2, 3]`, the join
+  succeeds and gives `[0, 4, 2, 1, 5]`.
+- With the first corner at vertex 3, where the way back starts, BMesh never returns.
+- With any other first corner the join is refused.
+
+If a third face uses `{2, 3}`, or the way out is two edges long, most first corners make it
+never return. Only the first outcome is worth reproducing. If the two faces run opposite
+ways, nothing is reversed and the join succeeds.
 
 Dissolve-edges ([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md) §6.4),
 dissolve-verts ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3) and

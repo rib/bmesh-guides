@@ -609,12 +609,13 @@ fn BM_faces_join_pair(mesh: &mut Mesh, l_a: Loop, l_b: Loop, delete: bool,
 /// helper changes nothing, and the operator kills the wire edge and then goes
 /// by the faces. On a boundary fan the helper often leaves the vertex (§6.7
 /// there). On an
-/// interior fan they reach the same topology, but they schedule their
+/// interior fan they reach the same topology if no join is refused and no union
+/// doubles a face, but they schedule their
 /// face-joins differently, so the merged face inherits a *different* source
 /// face's per-face customdata: the helper joins the fan into two halves and
 /// merges those last (donor = the last-completed half),
-/// where the set-input operator chains every join onto the running merged face
-/// (donor = the first join's donor). See
+/// where the set-input operator joins across the spokes in disk order and takes
+/// each join's donor from the spoke's radial entry. See
 /// [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.7 for the
 /// helper's schedule and §6.3 for the operator's. Pick the oracle that matches
 /// the entry point under test.

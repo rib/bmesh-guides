@@ -62,8 +62,8 @@ of a parity-selection pass (which verts to remove) over the
 > fan-joins differently: the helper reserves two spokes, merges the fan
 > into two halves, and joins those last, so its donor is the
 > *last-completed half* ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.7);
-> the set-input BMOP chains every join onto the running merged face, so
-> its donor is fixed by the *first* join (§6.3). Unsubdivide inherits the
+> the set-input BMOP joins across the spokes in disk order, and each join
+> takes its donor from the spoke's radial entry (§6.3). Unsubdivide inherits the
 > **helper's** rule. An implementation that composes unsubdivide on the
 > BMOP fan-merge therefore diverges on per-face attributes even where it
 > matches on topology — and because unsubdivide's later steps *collapse
@@ -470,7 +470,7 @@ helper's** donor rule — for an **interior** fan the merged face inherits
 the per-face customdata of the **last-completed half** of the fan
 ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.7; §11's *second* customdata
 bullet). It is **not** the set-input BMOP's rule (§11's first bullet,
-"first radial-2 spoke's entry face"), because unsubdivide dissolves
+the radial entry at each spoke's turn), because unsubdivide dissolves
 through the helper, not the BMOP.
 
 **Caveat for boundary tees.** `DISSOLVE_VERTS.md` §6.7 characterises the

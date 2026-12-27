@@ -2499,9 +2499,22 @@ fn loop_reverse(mesh: &mut Mesh, face: FaceRef) {
 }
 ```
 
-The writes to radial neighbours never land on this face's own loops. A face
-uses each of its edges with exactly one loop, so every radial neighbour read
-from `before` belongs to another face.
+In a face that uses each of its edges with one loop, the writes to radial
+neighbours never land on the face's own loops, because every radial neighbour
+read from `before` belongs to another face.
+
+*A face that uses an edge twice* needs one more step. A neighbour in `before` can
+then be a loop of the same face, and that loop leaves the edge too. Use the loop
+that arrives in its place, which is the one after it in the original order. The two
+loops that arrive are then each other's neighbours, as the two that left were.
+BMesh gets this right if the face's two uses of the edge are apart.
+
+If one use follows directly on the other, the face runs out along the edge and straight
+back. BMesh then keeps the links right only if the face's first corner is the one where
+the way back ends. With any other first corner it leaves the edge with broken radial
+links, and a later walk of them can miss a loop or never end. If another face uses the
+edge just before the way out, the links of that edge can break too. A port should use the
+rule above and not reproduce this.
 
 A layout that stores a fixed radial head rather than the entry (the
 implementation note under "Where a new radial loop splices in", §6.5) must
@@ -3476,8 +3489,10 @@ around both faces would give 0 and 4, both beside vertex 1.
 *Refusals.* A refusal returns `None` with the mesh unchanged. One test always
 runs. `e` must have exactly two loops, and at each endpoint of `e` the two faces
 must continue to different corners. Two triangles on the same three vertices
-fail it, and so do two faces that share the next edge as well. The caller then
-chooses any of four checks, run in this order after the shape test:
+fail it, and so do two faces that share the next edge as well. An edge with both
+its loops on one face fails it, whichever way the loops run, because the
+two faces compared are the same one. No wire edge is made and the face is not
+reversed. The caller then chooses any of four checks, run in this order after the shape test:
 
 | Check | Effect |
 |---|---|
@@ -3489,6 +3504,11 @@ chooses any of four checks, run in this order after the shape test:
 No check reads the winding, so an opposite-wound pair is refused in exactly the
 cases a consistently wound pair with the same corners would be. With exists and
 splice both set, exists wins.
+
+BMesh finds the corner beside an endpoint at the face's first visit to that
+endpoint, counting from the face's first loop. On a face that visits the endpoint
+twice, that visit may not be beside `e`. BMesh then has no corner to return, and its
+result is undefined.
 
 *An existing diagonal.* When an edge `x` already joins `a` and `b`:
 
