@@ -498,15 +498,10 @@ negative stays negative, since only the upper bound clamps
 
 ### 6.2 Spawned faces — copy from the input face
 
-Each spawned triangle's face-level customdata is a verbatim copy of the
-input face's face-level customdata. Per-face attributes (material index,
-smooth flag, custom face floats) are copied wholesale; the triangles
-inherit the input face's identity at the face-attribute level.
-
-This is the standard "split-face copy" rule from
-[`../BMESH.md`](../BMESH.md) §10: when an operator splits one face into
-many, every resulting face copies the source's face-level attributes
-verbatim.
+Each spawned triangle copies the input face's face layers and material index.
+It also copies the smooth and hidden flags, but not selection (§6.5). This is the
+create-from-example copy of [`../BMESH.md`](../BMESH.md) §13, with the input face
+as the example.
 
 ### 6.3 Spawned loops — copy at the perimeter, interpolate at the centre
 
@@ -582,6 +577,23 @@ inset, extrude and the other face-splitting operators use
 has no CD_MDISPS layer. When it has one, the resample runs once per spawned
 triangle and is the most expensive customdata step the operator performs.
 
+### 6.5 Header flags
+
+| Element | Smooth (face), seam and sharp (edge) | Hidden | Selected |
+|---|---|---|---|
+| spawned triangle | smooth if the input face is | hidden if the input face is | never |
+| spoke edge | not a seam, not sharp | no | never |
+| centre vertex | | no | never |
+| perimeter edges and vertices, and every other original element | kept | kept | kept |
+
+The centre vertex and the spokes are created without an example, so they are plain
+even when the input face and its whole perimeter are hidden. A selected input face
+takes its selection with it when it is killed.
+
+The operator carries the framework's selection flush ([`../BMESH.md`](../BMESH.md) §6).
+It never selects a created element: no spoke can become selected because its
+centre vertex is not, and no triangle can because its spokes are not.
+
 ---
 
 ## 7. Output buffers
@@ -597,7 +609,7 @@ enabled on every newly-created vertex and face as they're created:
   (which is the input face's loop-cycle order, per input face,
   concatenated across input faces). For an input face of `n` corners, its
   contribution to this buffer is exactly `n` triangles in the order
-  matching the loop cycle.
+  matching the loop cycle. Hidden triangles are included.
 
 Spoke edges are reachable but not enumerated. Killed input faces are not
 in the output (the operator does not maintain a "killed-things" buffer).

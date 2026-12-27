@@ -1454,7 +1454,11 @@ collapse to:
    same positions, with face/edge/loop customdata copied. This is *not*
    the duplicate sub-operator (which would have shared verts with input
    neighbours); it produces a face that is structurally disconnected from
-   the rest of the mesh.
+   the rest of the mesh. Create all the verts first, in corner order from
+   the face's first loop, then all the edges in the same order, then the
+   face. The edge that copies side `i` is stored with the copy of corner
+   `i + 1` as its first endpoint and the copy of corner `i` as its second,
+   whichever way round the original is stored.
 3. **Build walls around each loop.** Walk the original face's loop cycle
    and the duplicate's loop cycle in lockstep. For each pair of adjacent
    loops `l_org` and `l_new`, build a four-vert wall spanning the source
@@ -1467,10 +1471,25 @@ collapse to:
    except the face selection bits ([`BMESH_API.md`](../BMESH_API.md) §9),
    hidden included. Its vertical edges get the creation
    defaults (§4.4). The copied face, edges and verts take their sources'
-   flags as in §3.4.
+   flags as in §3.4. The first wall creates the vertical edge at corner 1,
+   stored from original to duplicate, and then the one at corner 0, stored
+   from duplicate to original. Each later wall creates the one at its
+   successor corner, stored from original to duplicate, and the last wall
+   creates none. The wall's bottom edge is the one that
+   `BM_edge_exists(corner i, corner i + 1)` returns for the two original
+   verts ([`BMESH_API.md`](../BMESH_API.md) §6). That is the source edge
+   unless a coincident twin is met first. The twin then gets the wall and
+   keeps its own flags and attributes.
 4. **Kill the original face.** Run the delete sub-operator restricted to
    `DEL_ONLYFACES` so the edges and verts of the original face survive
    — they are needed as the bottom of the walls.
+
+Steps 1 to 3 run for one input face at a time, in the order the caller gives
+them. Step 4 runs once, after the last face, so no new element takes the place of
+a deleted face.
+
+The output buffer `faces.out` holds the copied faces, hidden ones included, in
+storage order. It does not hold the walls.
 
 The discrete variant has no `edges_exclude`, no `use_keep_orig` (every
 input face is, by definition, extruded; keeping the original would mean

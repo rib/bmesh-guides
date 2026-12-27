@@ -236,6 +236,23 @@ edges and vertices are "in" for many tools, etc.), plus a **selection history**
 — an ordered record of recent selections used to identify the "active" element
 (the last-selected vertex/edge/face) that many interactive tools key off.
 
+**The selection flush.** Many operators end by recomputing selection from the mesh's
+select mode. Only an outermost run does it. An operator run inside another one does
+not.
+
+- **Vertex mode.** An edge is selected if it is not hidden and both its vertices are
+  selected, and deselected otherwise. Faces then follow as in edge mode.
+- **Edge mode.** A face is selected if it is not hidden and all its edges are
+  selected, and deselected otherwise.
+- **Face mode.** Nothing changes.
+
+Several modes can be on at once. Only one of the rules then applies: vertex mode's if
+it is on, otherwise edge mode's if that is on.
+
+The flush covers the whole mesh, so it can select or deselect an element the operator
+never touched. In vertex mode it deselects every hidden edge and face, and in edge
+mode every hidden face.
+
 ---
 
 ## 7. Operator flags (tool flags)

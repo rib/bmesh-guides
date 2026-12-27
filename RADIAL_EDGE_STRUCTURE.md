@@ -2593,7 +2593,7 @@ endpoints, in that order.
 3. Set `l_sep.edge = e_new`, and make `e_new`'s radial cycle the single loop
    `l_sep` (its radial `next`/`prev` reference itself); `e_new`'s entry is
    `l_sep`.
-4. Copy `edge`'s attributes onto `e_new`.
+4. Copy `edge`'s attributes and its flags except selection onto `e_new`.
 
 **Inverse.** Edge splice.
 

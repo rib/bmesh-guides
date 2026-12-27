@@ -2655,11 +2655,11 @@ The individual variant operates on each selected face independently. There
 is no notion of "boundary between selected and unselected" — every selected
 face is treated as its own one-face region. The phases collapse to:
 
-1. **Detach all loops** of the face. Walk the face's loop cycle and
-   *separate each corner*: for each loop, ensure the vertex it touches is
-   freshly created (so the face's own corner vertex is unique). This is
-   equivalent to running vertex-separate on each corner so the face shares
-   no vertices with its neighbours, only positions.
+1. **Detach all loops** of the face. Walk the face's loop cycle from its
+   first loop and unglue each corner in turn
+   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.7). The
+   original vertex always stays outside and the face's corner moves to a new
+   one, so the face shares no vertices with its neighbours, only positions.
 2. **Recompute corner positions.** Each new corner is the original vertex
    plus a bisector-tangent inset, using the same `use_even_offset` and
    `use_relative_offset` math as region inset (§5.2, §5.3). The bisector
@@ -2669,10 +2669,12 @@ face is treated as its own one-face region. The phases collapse to:
    is strictly per-face). The tangents and the depth direction both read the
    stored normal, as in §4.3; nothing recomputes it first.
 3. **Build wall quads.** For each edge of the source face, build a quad
-   spanning the original edge and its new (detached) copy. Loop customdata
+   spanning the outer edge, between the two original vertices, and the ring
+   edge, on the inset face. Which of the two is the original edge depends on
+   whether it was shared (§10.3). Loop customdata
    on each wall is copied from the **source (inset) face's own loops** at
    the two corners of that edge — never from any neighbour across the
-   original edge. This is the same "from the inset face only" rule region
+   outer edge. This is the same "from the inset face only" rule region
    inset uses (§6.2); individual inset's walls simply read the one face
    being inset rather than a snapshot of several tagged faces. The exact
    wall-corner→source-loop correspondence is in §10.1.
@@ -2697,7 +2699,7 @@ the tag changes*.
 
 Like region inset (§6.2), individual inset draws **every** wall loop's
 customdata from the **source (inset) face itself**. The neighbouring face
-across the original edge never contributes. This matters for parity even on
+across the outer edge never contributes. This matters for parity even on
 an *isolated* face that has no neighbour across any edge: the walls are
 still filled, because their values come from the face being inset, not from
 anything outside it. (A "copy from the neighbour" rule would leave the walls
@@ -2706,18 +2708,18 @@ of an isolated face empty, which is wrong — BMesh fills them.)
 Fix one edge of the source face and name its two corners by the order the
 source face's loop cycle visits them: the **start corner** (the loop's own
 vertex) and the **end corner** (the next loop's vertex). The wall quad built
-across this edge has four corners — two on the new *inset-side* edge (between
-the freshly detached copies of the two corner verts) and two on the
-*original* edge (the corners that stayed put):
+across this edge has four corners: two on the ring edge, between the new
+copies of the two corner verts, and two on the outer edge, between the original
+verts, which stay put:
 
 ```
-        inset-side edge (detached copies)
+        ring edge (new vertices)
    near_start ●───────────────────────────● near_end
               │                            │
               │           wall             │
               │                            │
     far_start ●───────────────────────────● far_end
-        original edge (untouched corners)
+        outer edge (original vertices)
 ```
 
 The correspondence each wall corner copies from is **direct, not swapped** —
@@ -2726,10 +2728,10 @@ above or below it:
 
 | Wall corner | Edge it sits on | Source-face loop it copies from |
 |---|---|---|
-| `near_start` | inset-side | source loop at the **start** corner |
-| `near_end`   | inset-side | source loop at the **end** corner |
-| `far_start`  | original   | source loop at the **start** corner |
-| `far_end`    | original   | source loop at the **end** corner |
+| `near_start` | ring edge | source loop at the **start** corner |
+| `near_end`   | ring edge | source loop at the **end** corner |
+| `far_start`  | outer edge | source loop at the **start** corner |
+| `far_end`    | outer edge | source loop at the **end** corner |
 
 So the two corners that share an original vertex (`near_start`/`far_start`,
 and `near_end`/`far_end`) read the *same* source loop, as in region inset's
@@ -2739,16 +2741,16 @@ What differs by flag is *which snapshot in time* of the source-face loop the
 two sides read — the same near/far split as §6.2:
 
 - With `use_interpolate` **off**, the source-face loops are never rebaked, so
-  both the inset-side and original-side wall corners copy the source face's
+  both the ring-edge and outer-edge wall corners copy the source face's
   pre-offset (verbatim) corner value. The wall is uniform per corner, sourced
   from the inset face.
-- With `use_interpolate` **on**, the original-side (stayed-put) wall corners
+- With `use_interpolate` **on**, the outer-edge (stayed-put) wall corners
   are filled from the source-face loops *before* the §7 rebake (their
-  pre-offset values) and the inset-side (moved) wall corners are filled
+  pre-offset values) and the ring-edge (moved) wall corners are filled
   *after* the rebake (their moved, re-interpolated values). This is the same
   moved→post-rebake / stayed-put→pre-offset split as §6.2: the inset face's
-  corners are the ones that slide inward, so it is the inset-side wall loops
-  that ride on the rebaked values, while the original-edge wall loops keep the
+  corners are the ones that slide inward, so it is the ring-edge wall loops
+  that ride on the rebaked values, while the outer-edge wall loops keep the
   pre-offset snapshot. When the layer's values *vary* across the source face's
   corners this produces a genuine gradient across the wall — between the inset
   face's moved corner value and its original corner value — never involving the
@@ -2760,8 +2762,8 @@ An implementer reworking the wall copy can do it deterministically from the
 table above: for each source-face edge, copy the start-corner source loop
 into both the `near_start` and `far_start` wall loops and the end-corner
 source loop into both the `near_end` and `far_end` wall loops, taking the
-original-side (`far_*`) values from the pre-offset source loops and the
-inset-side (`near_*`) values from the post-rebake source loops (when
+outer-edge (`far_*`) values from the pre-offset source loops and the
+ring-edge (`near_*`) values from the post-rebake source loops (when
 `use_interpolate` is on; from the pre-offset values for both sides when it is
 off). The timing falls out naturally if the `far_*` loops are filled *before*
 the rebake (while the source loops still hold their pre-offset blocks) and the
@@ -2823,9 +2825,9 @@ surrounding bookkeeping:
 - **The flag changes the inset face, not where the walls source from.** The
   walls of individual inset always copy from the **source (inset) face's own
   loops** (§10.1), never from any neighbour. `use_interpolate` changes only
-  *which* source-face values reach the inset-side vs. original-side wall
-  corners: with the flag on, the inset-side (moved) wall corners take the
-  source-face loops' post-rebake values and the original-side (stayed-put)
+  *which* source-face values reach the ring-edge vs. outer-edge wall
+  corners: with the flag on, the ring-edge (moved) wall corners take the
+  source-face loops' post-rebake values and the outer-edge (stayed-put)
   wall corners take their pre-rebake snapshot values (a near→far gradient on a
   math layer, per §10.1, with the moved side carrying the rebaked value just
   as in §6.2); with the flag off, the source-face loops are never rebaked, so
@@ -2843,6 +2845,108 @@ for corners that did not move, within the limits of a blend at weight 1
 ([`../BMESH.md`](../BMESH.md) §10.1.4), and up to rounding for affine layers. They
 differ for moved corners on a non-affine layer. On other faces they can differ even
 at a corner that did not move ([`../BMESH.md`](../BMESH.md) §10.1.3).
+
+### 10.3 Header flags
+
+The inset face is the original face, so it keeps every flag, selection included. The
+other flags depend on which element is the original and which is its copy. Read
+whether an edge is shared at the moment its face is inset. The walls of a face inset
+earlier count as faces on it.
+
+| Element | Which it is | Flags |
+|---|---|---|
+| inset face | the original | all kept |
+| wall quad | new, with the inset face as example | the inset face's smooth and hidden; never selected |
+| outer vertex | the original | all kept |
+| inner vertex | a copy of the outer one | its hidden; never selected |
+| outer edge, if another face is on it | the original | all kept |
+| ring edge inside it | a copy of the outer one | its seam, sharp and hidden; never selected |
+| ring edge, if the inset face was the edge's only face | the original, moved inward | all kept, selection included |
+| outer edge outside it | a copy of the ring edge | its seam, sharp and hidden; never selected |
+| side edge, from an outer vertex to its inner one | new, with no example | not a seam, not sharp, not hidden, not selected |
+
+The copies come from the two steps that make them. Ungluing a corner always makes a
+new vertex and leaves the original behind
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.7), even at a corner
+no other face uses. An edge is separated only if it is shared. An unshared edge goes
+in with the face, and the wall then needs a new edge between the two outer vertices.
+If a coincident edge already joins them, the wall uses that one and makes no copy. It
+keeps all its flags. On a shared edge with a coincident twin, the wall takes the one
+that the lookup in §10.4 meets first.
+
+Example: inset a lone quad whose edges and vertices are all selected. The four ring
+edges are selected and their inner vertices are not. The four outer vertices are
+selected and the outer edges are not.
+
+The operator does not carry the selection flush ([`../BMESH.md`](../BMESH.md) §6), so
+the flags stay as the table gives them in every select mode. `use_interpolate` changes no flag.
+
+The output buffer `faces.out` holds every wall quad, hidden ones included, in storage
+order. It never holds the inset faces.
+
+### 10.4 Creation order
+
+Creation order decides where new elements are stored, and the order in which edges
+join a vertex decides its first edge. Finish each face, walls included, before
+starting the next. Take the faces in the order the caller gives them, which need not
+be storage order.
+
+For a face with `n` corners, number them from its first loop. Side `i` runs from
+corner `i`, its start, to corner `i + 1`, its end. After corner `n − 1` comes corner 0.
+
+1. **Corners.** Unglue corners `0` to `n − 1` in turn. At corner `i`:
+   1. If side `i`'s edge is shared, separate it: the face takes a copy.
+   2. If side `i − 1`'s edge is still shared, separate it too. This finds one only at
+      corner 0, where it is side `n − 1`.
+   3. Create the inner vertex.
+2. **Walls.** Take sides `0` to `n − 1` in turn. At side `i`:
+   1. Look for an edge between the two outer vertices with
+      `BM_edge_exists(outer start, outer end)` ([`../BMESH_API.md`](../BMESH_API.md)
+      §6). If there is none, create the outer edge.
+   2. Create the side edges that do not exist yet: at side 0 the one at corner 0 and
+      then the one at corner 1, and at each later side the one at its end. The last
+      side needs none.
+   3. Create the wall quad. Its first corner is the outer start vertex, then come the
+      outer end, the inner end and the inner start.
+
+When every side is shared, the new edges are therefore the ring copies of sides
+`0, n − 1, 1, 2, …, n − 2`, then the side edges of corners `0` to `n − 1`. On a lone
+quad, with outer vertices `o0` to `o3` and inner vertices `i0` to `i3`, they are:
+
+```
+o0→o1   i0→o0   o1→i1   o1→o2   o2→i2   o2→o3   o3→i3   o3→o0
+```
+
+The arrows give the stored endpoint order, first to second:
+
+- An outer edge runs from the start of its side to the end.
+- A side edge runs from the outer vertex to the inner one, except at corner 0, where
+  it runs from inner to outer. There it is the closing edge of the first wall, and
+  closing edges are stored in ring direction ([`../BMESH_API.md`](../BMESH_API.md) §3).
+- A ring copy has the inner vertices in the order its original has the outer ones.
+
+When several edges join the outer vertices, the lookup steps through both vertices'
+disks together and returns the first of them that either vertex reaches. The argument
+order matters only if the two vertices reach different ones at the same step. The
+start vertex's edge then gets the wall.
+
+A face can use one edge twice, on two of its sides. What each side takes depends on
+whether another face is on the edge too:
+
+- **No other face.** The first use to be reached takes a copy, which leaves the other
+  alone on the original, and the original goes in. In a face `[a, b, c, a, tip]`,
+  sides 3 and 4 both use the edge between `a` and `tip`. Corner 0 separates side 4,
+  so side 4 takes the copy. Both walls then stand on one outer edge, made at side 3.
+- **Another face.** The edge is still shared when the second use is reached, so both
+  uses take copies. The original stays outside, and both walls stand on it unless the
+  lookup meets a coincident edge first.
+
+An inner vertex's first edge is the ring edge that leaves it, followed by the ring
+edge that enters it and the side edge. An outer vertex starts at the edge the unglue
+leaves it ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.7). If it
+leaves none, the first edge is the first one the walls add, which is outer edge 0 for
+corner 0 and outer edge `i − 1` for every other corner `i`. For a vertex at several
+corners of the face, `i` is the lowest of them.
 
 ---
 

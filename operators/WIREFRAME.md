@@ -46,7 +46,8 @@ how each one enters the geometry.
 | `material_offset` | int | Intended to bias the material index of the generated strut faces. **Note:** at this kernel-operator layer the slot is read but **not applied** — the operator core is invoked with a zero material offset and an unbounded clamp, so generated faces inherit the source face's material unchanged (§9). The richer modifier path that drives the same core *does* apply it; this is flagged here so an implementor does not chase a material shift that the BMOP does not produce. |
 
 The single output slot, `faces.out`, holds the **generated strut faces** — every
-quad created to line the edges (and, with `use_boundary`, the rim caps). It does
+quad created to line the edges (and, with `use_boundary`, the rim caps), except
+hidden ones (§10.1). It does
 not contain the original input faces, whether or not they stay in the mesh (§7),
 nor any vertices.
 
@@ -937,6 +938,31 @@ Every strut quad inherits per-corner attributes from the face it lines:
 
 The only *written* (non-copied) attribute is the edge crease of §8, applied to
 the hub edges when `use_crease` is set.
+
+### 10.1 Header flags
+
+| Element | Smooth (face), seam and sharp (edge) | Hidden | Selected |
+|---|---|---|---|
+| strut and rim cap quads (§4.4, §6.2) | smooth if the source face is | hidden if the source face is | never |
+| shell, inset-frame and boundary verts (§4.1, §4.2, §6.1) | | hidden if the source vertex is | never |
+| every new edge | not a seam, not sharp | no | never |
+| original elements that §7 leaves | kept | kept | kept |
+
+The source face of a strut is the tagged face whose corner it was built for. On an
+edge between two tagged faces, each face's pair follows its own face. A rim cap
+follows the one tagged face on its edge.
+
+No new edge has an example, so a strut's long edges do not take the seam, sharp or
+hidden flag of the original edge they run along. `use_crease` writes the crease layer
+and changes no flag.
+
+`faces.out` leaves out hidden faces. The struts and the rim caps of a hidden source
+face are built but not reported. This is what a run with the operator's default flags
+does.
+
+The operator carries the framework's selection flush ([`../BMESH.md`](../BMESH.md) §6).
+It never selects a created element: no new edge can become selected because both its
+vertices are new and unselected, and no new face can because its edges are not.
 
 ---
 
