@@ -1970,6 +1970,11 @@ one corner each; the result is the topology before the corresponding SEMV.
    decrement the face `len`, and free the loop.
 4. Free `e_kill` and `v_kill`.
 
+**Duplicate faces.** The join can leave two faces on the same edges. An option the
+caller sets then deletes the extra ones among the faces that were on `e_kill`.
+[`operators/OFFSET_EDGELOOPS.md`](operators/OFFSET_EDGELOOPS.md) §5.3 gives the test and
+the order.
+
 **Inverse.** Split Edge, Make Vert (§8.1).
 
 ### 8.3 Split Face, Make Edge (SFME)

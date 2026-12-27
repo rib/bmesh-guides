@@ -39,7 +39,7 @@ split-edge-make-vert and split-face-make-edge Euler operators, exposed as
 | Slot | Direction | Type | Default | Meaning |
 |---|---|---|---|---|
 | `edges` | in | edge set | (required) | The edge selection to flank. Typically a connected edge loop, but any edge subset is accepted; the operator works on whatever transverse junctions the selection creates (§3.1). |
-| `use_cap_endpoint` | in | bool | `false` | Controls what happens at the **open ends** of the selection. When `true`, the parallel rails are carried around the endpoint, capping the loop with a short connecting edge. When `false`, the endpoint is left open — the rails stop at the junction and the would-be cap vert is dissolved away (§5). |
+| `use_cap_endpoint` | in | bool | `false` | Controls what happens at the **open ends** of the selection. When `true`, the parallel rails are carried around the endpoint, capping the loop with a short connecting edge. When `false`, the endpoint is left open — the rails stop at the junction, and every cut without a rail is healed, on wire edges in the middle of the selection too (§5). |
 | `edges.out` | out | edge set | — | The set of **new** edges created by the operator — the segments that make up the inserted parallel rails (and, when `use_cap_endpoint`, the cap edges). This is the operator's only output buffer; it is framework plumbing for selection flush, and downstream consumers may treat it as a set, not an ordered list (per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)). |
 
 There is **no cut-count slot.** A single invocation inserts exactly **one
@@ -122,8 +122,8 @@ selection. These mixed verts are the operator's working set (§3.1).
 
 The operator runs in four phases over the selection: tag and collect, filter to
 mixed verts, split the transverse edges, then re-split the touched faces into
-rails. When `use_cap_endpoint` is false, a fifth phase dissolves the cut verts that
-got no rail (§5).
+rails. When `use_cap_endpoint` is false, a fifth phase heals the cuts that got no rail
+and deletes the duplicate faces this leaves on the healed edges (§5).
 
 A single bit of bookkeeping threads through all phases: **new verts are
 detected by index.** Before any surgery the operator refreshes every existing
@@ -398,7 +398,8 @@ Count the cuts of §3.3 and the face splits of §3.4:
 | Case A split, or Case B with `k = 1` | — | +1 | +1 |
 | Case B split, `k > 1` selected edges on the side | +(`k` - 1) | +`k` | +1 |
 | A split that uses an existing edge (§3.4) | — | — | +1 |
-| Each cut vert the cleanup dissolves (§5) | -1 | -1 | — |
+| Each cut the cleanup heals (§5.1) | -1 | -1 | — |
+| Each duplicate face the cleanup deletes (§5.3) | — | — | -1 |
 
 An edge between two rows has two cuts. A face is split once for each row along one of
 its sides and once for each corner cut off it. A rail along a side of `k` edges has
@@ -422,87 +423,160 @@ endpoint junction contributes a cap or an open end per §5.
 
 ## 5. Endpoint caps (`use_cap_endpoint`)
 
-The open ends of the selection are where the two flanking rails would otherwise
-dangle. An **endpoint junction** (a mixed vert with exactly one tagged edge,
-§3.3) is the last vert of the selection on that end. What happens there is the
-`use_cap_endpoint` decision:
+An **endpoint junction** is a mixed vert with exactly one selected edge (§3.3). The
+parameter decides what happens in the faces round it that have no selected edge there:
 
-- **`use_cap_endpoint = true` — cap the loop.** The rail is carried around the
-  endpoint: the would-be cap vert and its connecting edge are kept, so the two
-  rails are joined by a short cap edge across the end of the selection. The face
-  split that produces the cap edge runs exactly as the Case-A split of §3.4 (the
-  endpoint's tagged face is split between its two new flanking verts). Visually
-  the offset loop is *closed* around the end:
+- **`true`: cap the end.** The Case A split of §3.4 runs in each of these faces. Each
+  split adds one cap edge or uses one already there (§3.4), and together the cap edges
+  join the two rails round the end.
+  No cut is healed anywhere in the mesh.
+- **`false` (default): leave the end open.** Case A is skipped at endpoint junctions and
+  the face keeps its tag. Case A still runs at every through junction. After §3.4 a
+  cleanup heals every cut that got no rail.
 
-```
-   use_cap_endpoint = TRUE          the rails meet around the endpoint:
-
-         upper rail
-   ·----------o
-   |          ‖
-   |          ‖ <- selected edge ending here
-   |          ‖
-   ·----------o
-         lower rail
-        ^
-        cap edge joins the two rails around the open end
-        (left ·----· is the kept cap edge; o = the selection's end vert)
-```
-
-- **`use_cap_endpoint = false` — open the loop (default).** The cap is removed.
-  The face split at the endpoint is **suppressed** (the §3.4 Case-A split is
-  guarded by "cap requested *or* this is not an endpoint"), so no cap edge is
-  created there. Then a cleanup pass visits every mixed vert, through junctions
-  included, and looks at the new (index `-1`) verts beside it. One that has exactly
-  two edges got no rail. It is dissolved by the join-edge-kill-vert Euler operator
-  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8) — merging its
-  two collinear edge halves back into one and removing the stray cap vert. The
-  rails stop cleanly at the junction instead of wrapping around it:
+Below, the selected edge `===` ends at `v`, and `u`, `r` and `d` are the cuts on the
+three other edges at `v`. They lie on `v` and are drawn apart from it.
 
 ```
-   use_cap_endpoint = FALSE         the rails stop, no cap edge:
+   use_cap_endpoint = true          use_cap_endpoint = false
 
-         upper rail
-   ----------o
-             ‖
-             ‖ <- selected edge ending here
-             ‖
-   ----------o
-         lower rail
-        ^
-        the two rails dangle open here — no cap edge, and the would-be cap
-        vert has been dissolved away (its two collinear halves merged back)
+   o-------o-------o                o-------o-------o
+   |       |       |                |       |       |
+   ·-------u       |                ·-------u       |
+   |       | \     |                |       |       |
+   o=======v--r----o                o=======v-------o
+   |       | /     |                |       |       |
+   ·-------d       |                ·-------d       |
+   |       |       |                |       |       |
+   o-------o-------o                o-------o-------o
+
+   u-r and r-d are cap edges        r is healed, u and d stay
 ```
 
-The only visible difference from the TRUE picture is the **left side**: TRUE keeps
-the vertical `·----·` cap edge (and its two cap verts) joining the rails; FALSE
-removes both, so the upper and lower rails simply end as open stubs. The suppressed
-split leaves the face tagged (§3.4). The `o===o` selection edge and everything to
-its right are identical under both settings.
+An end on the mesh boundary can have no face without a selected edge. It then has
+nothing to cap, and no cut to heal unless a wire edge meets it.
 
-This cleanup is deferred and batched: while scanning a mixed vert's incident
-edges the operator collects the qualifying cap verts (2-valence, new, on the far
-end of an incident edge) and dissolves them *after* the scan, so the dissolve
-never mutates the edge fan it is still iterating. An implementor should likewise
-gather-then-kill rather than killing mid-iteration.
+### 5.1 Which cuts are healed, and in what order
 
-**Duplicate faces.** After each dissolve, the cleanup tests every face that was on the
-removed edge. It deletes the face if another face has the same edges in the same cyclic
-order, in either direction. The faces are tested one at a time, in the reverse of their
-order in the removed edge's radial cycle from its radial entry, so one of a set of
-duplicates always stays. The edges of a deleted face stay too.
+The cleanup visits every mixed vert in the order of §3.2, through junctions included:
+
+```rust
+if !use_cap_endpoint {
+    for v in mixed_verts {
+        let mut unused = vec![];
+        for edge in disk_edges(v) {             // from v's disk anchor
+            let cut = edge.other_vert(v);
+            if cut.is_new && cut.edge_count() == 2 {
+                unused.push((edge, cut));
+            }
+        }
+        while let Some((edge, cut)) = unused.pop() {   // last found, first healed
+            heal(edge, cut);
+        }
+    }
+}
+```
+
+`is_new` is the marker of §3. Finish the walk round `v` before healing, because healing
+changes `v`'s disk. Healing at one mixed vert never changes the list of another.
+
+A rail or cap edge is a third edge at a cut, so an edge count of two means that no split
+ended there. No other condition applies: the flags of the elements and the kind of
+junction are not tested. The count gives these cases:
+
+| Edge at `v` that was cut | Endpoint junction | Through junction |
+|---|---|---|
+| Wire edge | healed | healed |
+| Edge with a face that has a selected edge at `v` | stays, on a rail | stays, on a rail |
+| Edge with faces, none of which has a selected edge at `v` | healed | stays, on a Case A edge |
+
+A wire edge is healed even if `v` has faces on other edges. A wire edge between two rows
+has two cuts, and each is healed when its own row vert is visited.
+
+### 5.2 What a healed edge keeps
+
+`heal` is the join-edge-kill-vert operator
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.2). It removes `cut` and
+the short piece `edge`, which joins `cut` to `v`. The far piece is moved from `cut` to
+`v` and stays.
+
+- **Edge.** The short piece is the input edge, and the far piece is the one the cut
+  created. The healed edge is therefore a new element, and the input edge's handle is
+  dead. It has the input edge's flags and layers, which the cut copied to it.
+- **Stored ends.** The first end is the far vert and the second is `v`, whatever the
+  order in the input edge. An edge cut from both ends keeps its middle piece, whose
+  first end is the row vert visited first.
+- **Disk order.** The healed edge goes last in `v`'s disk, and the short piece is then
+  taken out. Several cuts healed at `v` leave their edges in the reverse of the order in
+  which they were found. For example, take a wire row 0–1–2 and wire edges 1–3 and 1–4,
+  built in that order. The disk of 1 runs to 0, 2, 3, 4 before the operator and to
+  0, 2, 4, 3 after it. Healing does not change the far vert's disk. The far piece keeps the
+  place its cut gave it there, which was last at that time.
+- **Vert.** `v` keeps its position, flags and layers. Nothing is copied from `cut`.
+- **Corners.** Each face on the edge loses one corner. In a face that runs from `v` to
+  `cut`, the corner at `v` is freed and the corner at `cut` becomes the corner at `v`. It
+  holds the same values (§7). In a face that runs the other way, the corner at `cut` is
+  freed. If the freed corner was the face's first, the next corner becomes the first.
+
+The join does not look for another edge between the same two verts, or for a face with
+fewer than three corners.
+
+### 5.3 Duplicate faces
+
+Each join also deletes duplicate faces, before the next cut is healed:
+
+1. Before the join, list the faces on the short piece in radial order, forward from its
+   radial entry ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.2).
+   There is one entry per corner on the piece, so a face that uses the edge twice is
+   listed twice.
+2. Do the join.
+3. Go through the list from its end to its start. Skip an entry whose face is already
+   deleted. Delete a face if it has a double in the mesh as it is then.
+
+**A double** is a face with the same number of corners and the same edges in the same
+cyclic order. The two first corners can differ. Flags, layers and materials are not
+compared. The test looks at the first edge of the listed face, and tries one direction
+for each other corner on that edge with a face of the same length:
+
+- If the two corners on the edge start at the same vert, compare the faces forwards.
+- Otherwise compare the listed face backwards with the other forwards.
+
+This finds a double of either winding, with one exception: if all the edges join the
+same two verts, two faces can match only in the direction that is not tried. Both are
+then kept. Take four parallel edges between `a` and `b`, one face that runs along them as
+1, 2, 3, 4 from `a`, and one that runs as 1, 4, 3, 2 from `a`. Both start edge 1 at `a`,
+so they are compared forwards, and edge 2 is not edge 4.
+
+Compare edges and not verts: a quad 0–2–1–3 is no double of 0–1–2–3, and neither is a
+second quad 0–1–2–3 that uses a parallel edge between 1 and 2.
+
+**A face listed twice.** BMesh has no skip in step 3. It reads the freed face if the
+first of two entries deleted it, so its result is undefined. This happens to a face that
+runs out along a chain of edges and back along the same ones: it matches itself, and it
+is listed twice. The skip is a port's own safe choice, and with it such a face is deleted
+once. There is no BMesh result to match.
+
+**Which face stays.** Every double of a listed face is on the healed edge, so it is on
+the list too. In each set of doubles, the one listed first is tested last. By then the
+test finds no double of it, and it stays. It keeps its own winding, first corner, flags
+and layers.
+
+**What else stays.** Deleting a face deletes its corners only. Its edges and verts stay,
+including edges left with no face. Doubles that are on no healed edge are not tested, so
+two quads back to back with one of their own edges selected keep both copies (§3.4).
 
 This can delete faces that the input had. Take two quads back to back on the same four
 edges, and a selected wire edge that ends at one of their corners. Both edges of the
-quads at that corner are cut, and with an open end neither quad is split. Once the first
-cut is healed, the two quads have the same five edges, and one is deleted. The result
-has 5 verts, 5 edges and 1 face, and the quad built first is the one left.
+quads at that corner are cut, and neither quad is split. Once the first cut is healed,
+the two quads have the same five edges, and one is deleted. The result has 5 verts,
+5 edges and 1 face, and the quad built first is left. With three such quads the one
+built second is left: the short piece lists them as second, third, first.
 
-The Case A split depends on `use_cap_endpoint` only at an **endpoint** junction.
-The cleanup also reaches a through junction, but there it finds a vert to dissolve
-only on a transverse edge that has no faces. A selection with no open end and no such
-edge, for example a closed loop on a grid, gives the same mesh under both values and
-cannot serve as the parameter's contrast (§8).
+### 5.4 When the parameter has no effect
+
+A selection with no endpoint junction and no unselected wire edge at a mixed vert, such
+as a closed loop on a grid, gives the same mesh under both values. It cannot serve as the
+parameter's contrast (§8).
 
 ---
 
@@ -519,10 +593,11 @@ cannot serve as the parameter's contrast (§8).
 - **A selected wire edge (no incident faces).** Its endpoints can still be mixed
   verts (if a transverse *faced* edge meets them), in which case the transverse
   edges are split as usual; but a wire edge contributes no face to the §3.4
-  re-split, so no rail segment crosses it. A purely-wire selection with only wire
-  transverse edges yields the split verts but no rails — and under
-  `use_cap_endpoint = false` those split verts are dissolved straight back, so a
-  wire-only selection is effectively a no-op.
+  re-split, so no rail segment crosses it.
+- **An unselected wire edge at a mixed vert.** It is cut like any other edge and gets no
+  rail. With `use_cap_endpoint = true` the cut stays. With `false` it is healed, in the
+  middle of a row as well as at an end (§5.1). A mesh of wire edges alone thus comes back
+  with the same verts and connections, but each healed edge is a new element (§5.2).
 - **Triangle along the selection.** Its two edges off the row are cut, so it has five
   corners and takes Case B (§3.4). A triangle that touches the row at one vert has four
   or more corners after the cuts and takes Case A there.
@@ -605,15 +680,14 @@ Two offset-edge-loops implementations are compatible if, for every
   of the selection vert it flanks. An inserted rail vert has its selection vert's
   position exactly. The canonical position comparison
   sees a new vert at an existing vert's coordinates, or a cut vert off them by the
-  rounding of §3.3. This is expected, since the rail is laid coincident and only slid by a
-  later pass.
-  Tests pin topology and incidence, **not** a non-trivial displacement (there is
+  rounding of §3.3. This is expected, since the rail is laid coincident and only slid by
+  a later pass. Tests pin topology and incidence, **not** a non-trivial displacement (there is
   none, §1).
-- **Cap presence under the parameter.** The load-bearing contrast for
-  `use_cap_endpoint` is whether the endpoint cap edge exists: `true` keeps a cap
-  edge joining the two rails around the open end; `false` suppresses the split
-  *and* dissolves the cap vert, leaving the rails open. A backend that ignored
-  the flag would produce one of the two regardless and fail the other's fixture.
+- **Cap presence under the parameter.** The contrast for `use_cap_endpoint` is
+  whether the cap edges exist: `true` joins the two rails round the open end;
+  `false` skips the split and heals the cut between them, leaving the rails open. A
+  backend that ignored the flag would produce one of the two regardless and fail the
+  other's fixture.
 
 **Oracle requirement (FFI).** Offset-edge-loops has no faithful proxy among the
 existing shims: it is neither a pure edge split nor a pure loop cut, and its cap
@@ -642,19 +716,30 @@ Strong A/B cases to cover (building on the fixtures in
   junction.
 - **`use_cap_endpoint = false` (contrast).** Identical fixture and selection,
   `use_cap_endpoint = false`. Pins §5's open-loop path: the endpoint split is
-  suppressed and the cap vert dissolved, so the rails stop open. This is the
+  suppressed and the cut between the rails healed, so the rails stop open. This is the
   contrast pin that makes the `true` row meaningful — without it a backend that
   always (or never) caps still passes the other case.
 - **Closed selected loop (cap-insensitive).** A selection forming a closed loop
   with faces on both sides. Pins that interior/through junctions are split
-  identically under both `use_cap_endpoint` values (the flag only touches
-  endpoints, §5) — a cross-check, not a contrast.
+  identically under both `use_cap_endpoint` values. The flag has no effect here because
+  the selection has no endpoint junction and no unselected wire edge at a mixed vert
+  (§5.4). This is a cross-check, not a contrast.
 - **n-gon along the row (Case B).** A hexagon with three selected edges on one side,
   whose rail needs two inserted verts.
 - **Triangle along the row.** Pins that it is split like a quad (§3.4).
 - **Two quads back to back.** One selected edge, then two adjacent ones. Pins the
   shared rail and the separate ones, and that `edges.out` has a shared rail once
   (§3.4).
+- **A wire edge at the row.** In the middle of a row on faces, two at a vert of a wire
+  row, one between two rows, and one at an open end, with a contrast that has the ends
+  capped. Pins §5.1. The kept piece and the healing order show only in the healed edge's
+  storage place, stored ends and disk position (§5.2), which the canonical form ignores.
+- **Duplicate faces at an open end.** A selected wire edge that ends at a corner of two
+  quads with opposite windings, then of three with the same winding. Pins which one is
+  left (§5.3). Two quads that must both stay, one pair on the same corners in another
+  order and one pair on parallel edges, pin that edges are compared and not verts. Two
+  faces on four parallel edges, in opposite orders from the same vert, pin the one
+  direction that is tried.
 - **Empty / no-mixed-vert no-ops.** Empty `edges`, and a closed loop bounding no
   faces, both pinning the §6 early-outs (mesh unchanged, empty `edges.out`).
 - **Non-manifold transverse edge.** `nonmanifold_book(3)`-style spine as a
@@ -677,8 +762,10 @@ For a selection of `E` edges touching `V` candidate verts, of which `M` are mixe
 - **Face re-splits:** O(`M` · degree) corner tests, each with at most one face
   split. The Case-B walk adds a term linear in the length of the row's side, and
   runs once per side.
-- **Cap cleanup:** O(`M`) join-edge-kill-vert calls under `use_cap_endpoint =
-  false`.
+- **Cleanup under `use_cap_endpoint = false`:** O(`M` · degree) edge tests, each with
+  at most one join. A join on a short piece with `r` corners compares at most `r²` pairs
+  of faces if it searches the listed faces only. That gives the same result, because every
+  double is on the list (§5.3). A comparison stops at the first edge that differs.
 
 No global search and no fixed-point iteration: a constant number of forward
 passes over the selection's local neighbourhood. Persistent allocations are the
@@ -695,8 +782,8 @@ fragments ([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md)), and each rail vert is a
 its transverse halves back into the original transverse edge
 ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md)). Because the operator only ever splits
 (never welds, except the §5 cap cleanup which is itself a dissolve), removing the
-`edges.out` set and the coincident verts they bound restores the original mesh —
-exactly when `use_cap_endpoint = false`; with `use_cap_endpoint = true` the cap
-edges are part of `edges.out` and dissolve too. The inverse is clean for any
-selection because no face is ever merged into a non-original shape — every new
-face is a fragment of an original face on a rail crossing.
+`edges.out` set and the coincident verts they bound restores the original mesh, with two
+exceptions. With `use_cap_endpoint = true` the cuts on wire edges bound no edge of
+`edges.out` and must be dissolved as well. With `false`, a duplicate face that the
+cleanup deleted (§5.3) does not come back. No face is ever merged
+into a new shape: every new face is a fragment of one input face.

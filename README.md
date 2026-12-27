@@ -1286,7 +1286,7 @@ its Euler-operator core:
     lays a rail along a side that lies on the selection. Works on the
     **mixed** junction verts only — those touching both a selected and an
     unselected edge (§3.2). Open ends of the selection are either **capped** or
-    left **open** with the cap vert dissolved, per `use_cap_endpoint` (§5). The
+    left **open** with the cuts that got no rail healed, per `use_cap_endpoint` (§5). The
     BMOP has only `edges` / `use_cap_endpoint` in and `edges.out` out — **no
     cut-count slot** (one rail per side per call; multi-cut = re-invoke) and **no
     offset-distance slot** (topology only). Dual to the loop-cut of

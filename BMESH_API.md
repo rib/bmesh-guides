@@ -305,6 +305,9 @@ fn bmesh_kernel_split_edge_make_vert(mesh: &mut Mesh, near_endpoint: Vert, e: Ed
 /// `delete` controls whether the killed element is freed or just unlinked.
 /// With `check_double` set, an existing edge between the surviving endpoints
 /// is spliced into the survivor; with it clear, the two stay as parallel edges.
+/// Two more options, not shown, delete faces among those that were on `e_kill`:
+/// one those left with fewer than three corners, the other duplicates
+/// (operators/OFFSET_EDGELOOPS.md §5.3).
 fn bmesh_kernel_join_edge_kill_vert(mesh: &mut Mesh, e_kill: Edge, v_kill: Vert,
                                     delete: bool, check_double: bool)
     -> Option<Edge>;
