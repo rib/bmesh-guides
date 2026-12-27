@@ -1430,9 +1430,8 @@ as index tables (§5):
   **angle-weighted** blends of the surrounding unit face normals — each
   incident face contributes its unit normal scaled by the interior corner
   angle the vertex subtends in that face, then the sum is renormalised
-  (the Thürmer–Wüthrich scheme; *not* area-weighted). See
-  [`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §9.1.5 for
-  the exact formula, since the smooth-subdivide bulge depends on it.
+  (the Thürmer–Wüthrich scheme; *not* area-weighted). §11.2.1 and §11.2.2 give
+  the exact formula.
   **Loop (split) normals** capture
   per-corner normals where shading is discontinuous (sharp edges, custom
   normals), and need a small per-corner "normal space" to encode a custom
@@ -1466,7 +1465,17 @@ arbitrary axis.
 
 The normal is computed by **arity-specialised cases**, all of which end by
 running the *same* normalisation routine (§11.1.4), which is where the
-degenerate fallback lives:
+degenerate fallback lives.
+
+The steps of §11.1 and §11.2 reproduce BMesh's stored normals to the last bit
+under these conditions: every value is `f32`, every operation rounds on its own
+(a multiply and an add are never fused), sums run left to right in the order
+written, and `dot` adds its products in the order `x`, `y`, `z`. `a.cross(b)` is
+`(a.y*b.z − a.z*b.y, a.z*b.x − a.x*b.z, a.x*b.y − a.y*b.x)`, each product rounded
+before the subtraction. An algebraically equal form, such as the negation of
+`b.cross(a)`, can give a zero component the other sign. The first
+corner is that of the face's first loop. Starting from another corner gives the
+same normal up to rounding, but not always the same bits.
 
 #### 11.1.1 Triangle
 
@@ -1480,8 +1489,9 @@ let raw = (a - b).cross(b - c);
 let normal = normalize_or_zero(raw);   // §11.1.4
 ```
 
-Its length is twice the triangle's area, so `raw` is the zero vector exactly
-when the three corners are collinear (zero area).
+Its length is twice the triangle's area. In exact arithmetic `raw` is the zero
+vector when the three corners are collinear; §11.1.4 gives the test that decides
+in `f32`.
 
 #### 11.1.2 Quad — the cross of the two *diagonals*
 
@@ -1500,21 +1510,26 @@ normal for the *whole* quad that is symmetric in the four corners and matches
 the n-gon (Newell) result for planar quads, rather than privileging one
 triangulation. It is also why a **zero-area quad whose diagonals happen to be
 parallel** (for example a sliver quad with two coincident-corner pairs, where
-both diagonals point along the same line) produces a zero `raw` and falls
-through to the degenerate path — even though some of its edges are non-zero.
+both diagonals point along the same line) has a zero `raw` in exact arithmetic,
+even though some of its edges are non-zero.
 
 #### 11.1.3 General n-gon — Newell's method
 
-For a face with five or more corners (and as the general fallback for any
-arity), the unnormalised normal is accumulated with **Newell's method**: walk
+For a face with five or more corners, the unnormalised normal is accumulated with **Newell's method**: walk
 the loop cycle and, for each consecutive corner pair `(prev, curr)`, add the
-"Newell cross" contribution. The pair sequence **wraps around** the cycle, so
-the closing pair — the last corner paired with the first — is included and all
-N edges of the polygon contribute to the accumulator.
+"Newell cross" contribution. The **closing pair comes first**: the sum starts
+with (last corner, first corner), then takes (first, second), (second, third)
+and so on, ending with (second to last, last). All N edges of the polygon
+contribute.
+
+The order of the pairs affects only rounding. Adding the closing pair at the end
+instead changed the bits of 41,552 normals in a run of 52,964 random faces with
+five or more corners. Where a face's area cancels to almost nothing, the normal
+can then point another way entirely.
 
 ```rust
 // Newell accumulation over the loop cycle. `acc` starts at zero.
-// For each consecutive corner pair (p, c) around the face:
+// For each corner pair (p, c), beginning with (last, first):
 acc.x += (p.y - c.y) * (p.z + c.z);
 acc.y += (p.z - c.z) * (p.x + c.x);
 acc.z += (p.x - c.x) * (p.y + c.y);
@@ -1524,18 +1539,26 @@ let normal = normalize_or_zero(acc);   // §11.1.4
 
 The accumulator's length is twice the polygon's projected area; Newell's method
 gives a stable normal for non-planar polygons (it is the area-weighted average
-of the per-edge contributions) and is robust to the choice of starting corner.
-A planar convex polygon reduces to the same direction the triangle and quad
-cases give. The accumulator is the zero vector exactly when the polygon encloses
-zero signed area in every coordinate plane — i.e. all corners collinear or
-coincident.
+of the per-edge contributions). A planar convex polygon reduces to the same
+direction the triangle and quad cases give. In exact arithmetic the sum does not
+depend on the starting corner, and it is the zero vector when the polygon encloses
+zero signed area in every coordinate plane, for example when all corners are
+collinear. In `f32` neither holds in general.
+
+A face's **area** (`BM_face_calc_area` in [`BMESH_API.md`](BMESH_API.md)) is half
+the length of a separate Newell sum, computed the same way for every number of
+corners, triangles and quads included. That sum adds the closing pair last:
+(first, second), (second, third) and so on, ending with (last, first). The length
+is `sqrt(dot(acc, acc))`, with no small-magnitude guard. Reusing the normal's sum
+gives the same area up to rounding, but changed the bits for 7,777 of 20,000 random
+faces of 3 to 8 corners.
 
 #### 11.1.4 The normalisation step and the exact zero-area fallback
 
 Every arity case above ends by **normalising the raw/accumulated vector in
 place**, and this single routine is where the degenerate result is decided. The
-routine is *not* a naive divide-by-length; it guards the small-magnitude case
-explicitly:
+routine guards the small-magnitude case, and scales by the reciprocal of the
+length:
 
 ```rust
 // `v` is the unnormalised normal vector; its squared length (derived
@@ -1545,29 +1568,42 @@ explicitly:
 fn normalize_or_zero(v: Vec3) -> Vec3 {
     let len_sq = v.dot(v);              // squared length
     if len_sq > 1.0e-35 {              // threshold is on the SQUARED length
-        let len = len_sq.sqrt();
-        v / len                         // unit vector
+        let inv_len = 1.0 / len_sq.sqrt();  // rounded once here
+        v * inv_len                     // unit vector; each product rounds again
     } else {
         Vec3::ZERO                      // <-- the degenerate fallback
     }
 }
 ```
 
+Every normalisation in §11.1 and §11.2 is this routine: the face normal of each
+arity, the edge vectors of a corner, the vertex normal's sum and its position
+fallback.
+
 The exact rule an implementor must reproduce:
+
+- **Reciprocal.** Compute `1 / len` once, then multiply each component by it.
+  Dividing each component by `len` rounds once instead of twice and gives other
+  last bits: 47,511 of 92,161 random face normals changed, by at most `1.0e-7`.
+
+- **Signed zero.** Scaling keeps the sign of a zero component, so a stored normal
+  can hold `-0.0`. The fallback below writes `+0.0`.
 
 - **Threshold.** The degeneracy test is `dot(v, v) <= 1.0e-35` — a comparison on
   the **squared** length, with the literal threshold `1.0e-35` (single
   precision). This is deliberately far below ordinary float epsilon: it fires
   only for a vector that is genuinely (near-)zero or contains a `NaN` component
   (a `NaN` fails the `> 1.0e-35` test and so takes the fallback branch too). It
-  is *not* a "this face is nearly flat" tolerance — a face with any measurable
-  area passes it, and is normalised normally unless the squared length overflows.
+  is *not* a "this face is nearly flat" tolerance. For a face the length is twice
+  the area, so the limit is a doubled area of about `3.16e-18`: a right triangle
+  with sides of `1.7e-9` gets the zero vector and one with sides of `1.8e-9` a unit
+  normal.
 
 - **Overflow.** A vector longer than about `1.84e19` has a squared length that
-  overflows `f32` to infinity. That passes the test, and dividing by the infinite
-  length turns every finite component into zero. The vector is `(0, 0, 0)`, as in
-  the fallback below, but the returned length is infinity. A caller that tests
-  the length treats the two cases differently
+  overflows `f32` to infinity. That passes the test, the reciprocal of the
+  infinite length is zero, and every finite component becomes zero. The vector is
+  `(0, 0, 0)`, as in the fallback below, but the returned length is infinity. A
+  caller that tests the length treats the two cases differently
   ([`operators/BRIDGE_LOOPS.md`](operators/BRIDGE_LOOPS.md) §5.2).
 
 - **Fallback value — direction and magnitude.** When the test fails, the normal
@@ -1576,13 +1612,15 @@ The exact rule an implementor must reproduce:
   The stored magnitude is **zero**, not unit. The function's returned length is
   likewise `0.0`.
 
-This is the load-bearing detail. A zero-area face — a collinear triangle, a
-sliver quad with parallel diagonals, a degenerate n-gon — ends up with the
-face normal `(0, 0, 0)`. An implementation that instead computes
-`raw.normalize()` directly will produce `NaN` for these faces (dividing the zero
-vector by its zero length), which diverges from BMesh on every degenerate face.
-The fix is to mirror the guard above: test the squared length against
-`1.0e-35` and store `(0, 0, 0)` when it fails.
+Only a computed squared length of at most `1.0e-35` gives the zero normal. A face
+whose corners are collinear does not always get it: rounding can leave a small
+residual, which normalises to a unit vector in an arbitrary direction. Of 10,000
+random faces with every corner exactly on a line through the origin, no triangle
+got a non-zero normal, but 3,537 quads and 8,347 pentagons did. Do not test for
+collinear corners separately; reproduce the arithmetic and apply the guard.
+
+An implementation without the guard divides a zero vector by its zero length and
+stores `NaN`.
 
 A subtle but important consequence for parity comparisons: because the fallback
 is the zero vector, it compares equal to its own negation, so the
@@ -1602,10 +1640,10 @@ refresh** is organised — the entry point that freshens every stored face
 normal and every stored vertex normal in one call (anchored as
 `BM_mesh_normals_update` in [`BMESH_API.md`](BMESH_API.md) §6). Both halves of
 its contract are parity-relevant: the *values* it stores (§11.2.1) and the
-*performance class* it achieves (§11.2.2). An implementation that produces the
-right normals via a per-corner `acos` from a math library, or via a
-scatter-with-zero-init accumulation, lands an order of magnitude outside
-BMesh's cost envelope on the vertex pass.
+*performance class* it achieves (§11.2.2). A per-corner `acos` from a math library
+stores other vertex normals than BMesh does, by more than rounding, and costs more.
+A scatter-with-zero-init accumulation also falls outside BMesh's cost envelope on
+the vertex pass.
 
 #### 11.2.1 Two passes: per-face compute, then per-vertex gather
 
@@ -1617,9 +1655,7 @@ The update is two independent full sweeps, in order:
 
 2. **Vertex pass.** For every vertex, rebuild the stored vertex normal as the
    **angle-weighted** sum of the incident faces' *stored* normals — the
-   Thürmer–Wüthrich scheme already cited in the §11 intro and pinned
-   numerically in [`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md)
-   §9.1.5. The pass reads the face normals pass 1 just wrote; it never
+   Thürmer–Wüthrich scheme already cited in the §11 intro. The pass reads the face normals pass 1 just wrote; it never
    recomputes a face normal itself.
 
 The vertex pass is a per-vertex **gather**, not a per-face/per-loop scatter.
@@ -1681,10 +1717,17 @@ The exact rules an implementor must reproduce:
   edges as seen *from* the corner, in `[0, π]`. The canonical-edge-order +
   sign-fix formulation above computes the same value while letting the
   outgoing edge's vector be shared (§11.2.2).
+- **Order of the sum.** Take the disk edges from the vertex's anchor edge and each
+  edge's radial loops from the edge's entry loop. Each contribution is
+  `weight * normal`, rounded per component, then added. The direction in which an
+  edge vector is taken does not change the bits, because negation is exact.
 - **Degenerate corner.** A zero-length edge normalises to the zero vector
-  (same guard as §11.1.4), making the dot product `0` and the weight exactly
-  `π/2`. No corner ever produces `NaN`; a corner of a zero-area face
-  contributes `π/2 * (0,0,0)` — i.e. nothing.
+  (same guard as §11.1.4), making the dot product `0` and the weight the `f32`
+  nearest `π/2`. Other passes measure a corner by a chord and give it another
+  weight ([`operators/INSET.md`](operators/INSET.md) §8.2.3,
+  [`operators/SOLIDIFY.md`](operators/SOLIDIFY.md) §5.2). No corner ever produces
+  `NaN`. A face whose stored normal is `(0, 0, 0)` contributes nothing, whatever its
+  corner weighs.
 - **The fallback is the position, not an axis.** When the accumulated vector
   normalises to zero, the stored vertex normal is the vertex's own
   **position normalised** — the coordinate treated as a direction from the
@@ -1699,16 +1742,52 @@ Measured per-corner cost of the vertex pass is on the order of ~10 ns — far
 below what a naive transliteration achieves. Three deliberate choices produce
 that class; all three are load-bearing for performance parity:
 
-- **Approximate arccos, not the math library's.** The corner angle is
-  computed by a *polynomial approximation* of `acos`: clamp the operand to
-  `[-1, 1]`, then one `sqrt` plus a cubic polynomial, with symmetry handling
-  for the negative half. Maximum absolute error is ≈ `4.5e-5` radians
-  (≈ 0.0026°) — far below the canonical-comparison epsilon, but **not**
-  bit-identical to `acos`, so a parity implementation must use the *same
-  approximation* if it wants float-exact vertex normals, and at minimum must
-  not pay the ~5–10× cost of a libm `acos` per corner. The operand is
-  clamped, so the approximation never sees out-of-domain values and never
-  returns `NaN`.
+- **Approximate arccos, not the math library's.** The corner angle comes from
+  one `sqrt` and a cubic polynomial, which avoids the ~5–10× cost of a libm
+  `acos` per corner:
+
+  ```rust
+  // All f32. Each constant is the f32 nearest the decimal shown.
+  fn acos_approx(x: f32) -> f32 {
+      let magnitude = x.abs();
+      if !(magnitude < 1.0) {                 // |x| >= 1, or NaN
+          return if x < 0.0 { PI } else { 0.0 };
+      }
+      let gap = 1.0 - magnitude;              // rounds
+      let t = 1.0 - gap;                      // exact; not always `magnitude`
+
+      let mut poly = -0.021_640_95;           // t³ coefficient
+      poly = 0.077_980_478 + t * poly;        // t²
+      poly = -0.213_300_989 + t * poly;       // t
+      poly = 1.570_796_326_7 + t * poly;      // constant
+
+      let angle = gap.sqrt() * poly;          // the angle for +|x|
+      if x < 0.0 { PI - angle } else { angle }
+  }
+  ```
+
+  Three steps decide the bits:
+
+  - **Rounding the magnitude.** The polynomial takes `t = 1 - (1 - |x|)`, which is
+    `|x|` rounded to a multiple of `2^-24`. That changes nothing for `|x| ≥ 0.5`
+    and removes the low bits below it. Using `|x|` directly changes the result for
+    9,542,720 of the 2,130,706,434 `f32` inputs in `[-1, 1]`.
+  - **Out of range.** Rounding can push the dot product of two unit vectors past
+    `±1`. The result is then exactly `0` or the `f32` nearest `π`, as at `±1`.
+    A `NaN` gives `0`.
+  - **Negative half.** It is `π` minus the result for `|x|`, tested by `x < 0`, so
+    `-0.0` takes the positive branch. Both zeros give the `f32` nearest `π/2`.
+
+  The largest error against a double-precision arc cosine, over every `f32` in
+  `[-1, 1]`, is `4.517e-5` radians (0.00259°), near `x = -0.9656`. The positive half
+  reaches `4.516e-5` near `x = 0.0800`. A closer approximation does not give BMesh's
+  normals: the weights differ by more than rounding, and an operator that
+  displaces vertices along the normals can magnify the difference.
+
+  These steps match BMesh's own function on every `f32` in `[-1, 1]`. With §11.1
+  and §11.2.1 they also gave the bits of all 92,161 face normals and 169,081
+  vertex normals of 20,000 random meshes, non-manifold and degenerate ones
+  included.
 
 - **One edge-vector per disk edge, no global cache.** Within one vertex's
   gather, the *outgoing* edge's unit vector is computed once per disk edge

@@ -94,9 +94,11 @@ the canonical-form coverage choice load-bearing.
 
 Before any consistency decision can be made, every face needs a *valid* cached
 normal, because the outward seed test (§5.1) reads `f->no`. Phase A computes each
-input face's normal from its corner positions using the standard area-weighted
-Newell accumulation of [`BMESH.md`](../BMESH.md) §11.1, including the zero-area
-all-zero fallback (§11.1.4 there) for degenerate faces.
+input face's normal from its corner positions by the recipe of
+[`BMESH.md`](../BMESH.md) §11.1 for its number of corners (a cross product for a
+triangle or a quad, Newell's method above that), including the all-zero fallback
+(§11.1.4 there) for degenerate faces. The face area that weighs the centroid of
+§5.1 is another sum, given in §11.1.3 there.
 
 This phase is independent of winding decisions: it gives each face *a* normal
 consistent with its *current* winding. Whether that winding is the one the
@@ -225,6 +227,12 @@ outward. BMesh uses a more robust **outermost-vertex** test:
    ```
    centroid = sum(area_i * centre_i) / (n * sum(area_i))
    ```
+
+   In `f32`, `1/n` is computed once. Each face adds `centre_i * ((1/n) * area_i)`,
+   in the order step 2 visits the faces, and the finished sum is multiplied by the
+   reciprocal `1 / sum(area_i)`. The areas add up in the same order. `area_i` is the
+   sum of [`BMESH.md`](../BMESH.md) §11.1.3 that takes the closing pair last. The
+   test below reads the centroid, so its rounding can decide a tie.
 
    The extra factor `1/n` is part of BMesh's result. For a one-face component it
    vanishes. For larger components it pulls the point toward the origin, so the

@@ -181,9 +181,12 @@ both of its endpoints' accumulators:
   angle between the two faces' unit normals. The edge normal is the sum of the
   two face normals, **renormalised to length `theta`** — i.e. the bisector
   direction scaled by the dihedral angle, so that sharper folds (larger
-  `theta`) weigh more heavily into the endpoints than near-flat joins. If
-  `theta` is zero (the two faces are exactly coplanar and co-oriented), the
-  bisector is undefined, so the edge contributes **nothing** to either
+  `theta`) weigh more heavily into the endpoints than near-flat joins. The scaling
+  is one factor, `sum * (theta / len)` with `len` the length of the sum, and the
+  sum becomes the zero vector when its squared length is at most `1.0e-35`
+  ([`BMESH.md`](../BMESH.md) §11.1.4). If `theta` is zero (the two faces are exactly
+  coplanar and co-oriented, or both have a zero normal), the edge contributes
+  **nothing** to either
   endpoint's accumulator, **and both endpoints are flagged as
   coplanar-edge endpoints**. This per-vertex flag is load-bearing: it is the
   single discriminator that later gates fallback-2 (§4.3, §4.4). Every vertex
@@ -191,6 +194,14 @@ both of its endpoints' accumulators:
   exactly-coplanar interior edge, and once set it is never cleared. (This is
   the exact inverse of a "did this vertex receive a contribution?" tally —
   do not conflate the two; see the note in §4.4.)
+
+  `theta` is read from the chord between the two stored normals, the measure of
+  [`INSET.md`](INSET.md) §8.2.3 with `a = f1.normal` and `b = f2.normal`. It is
+  not the approximate arccos of [`BMESH.md`](../BMESH.md) §11.2.2. The chord is
+  zero for identical normals and non-zero for normals a few units in the last
+  place apart, where a rounded dot product can get either case wrong. A face with
+  no area has a zero normal, so `theta` is `π/3` (60°) against any other face, and
+  `0` between two such faces.
 
 - **Boundary edge** (one region face `f1`): there is no second face to bisect
   against, so the edge normal is simply `f1`'s normal scaled by a fixed weight
@@ -245,7 +256,10 @@ Two distinct fallbacks exist and must not be confused:
    over the vertex's incident faces (the angle-weighted vertex normal from
    [`BMESH.md`](../BMESH.md) §11 — angle-weighted, *not* area-weighted). The
    smoothed estimate is not reliable across a non-manifold fan, so the operator
-   backs off to the plain normal.
+   backs off to the plain normal. This is the single-vertex refresh of
+   [`BMESH.md`](../BMESH.md) §11.2.5: it weighs each corner by the approximate
+   arccos of §11.2.2 there, not by the chord measure of §4.2 and §5.2, and leaves
+   the zero vector when the sum cancels.
 
    Three details of this fallback are load-bearing and easy to get wrong.
    The first two were the cause of a falsified earlier description; read them
@@ -411,12 +425,10 @@ When `n_v` and `n_f` are parallel (a flat corner), `dot = 1` and the term is
 `1` — move exactly `thickness`. As the corner bends and `n_v` tilts away from
 `n_f`, `dot` shrinks and the term grows past `1`, pushing the vertex *further*
 along its normal so the offset face still lands a perpendicular `thickness`
-out. The reciprocal carries the same near-degenerate guard the inset depth
-pass uses: when `|dot(n_v, n_f)| < EPS` (the smoothed normal is nearly
-*tangent* to the face plane) the term is pinned to `1` rather than diverging —
-this is exactly the `cos < EPS ⇒ factor = 1` guard documented at
-[`INSET.md`](INSET.md) §8.2.3, and the broader shell-factor construction is
-[`INSET.md`](INSET.md) §8.2. Note that this guard catches the *tangent*
+out. When `|dot(n_v, n_f)| < 1e-8` (the smoothed normal is nearly
+*tangent* to the face plane) the term is `1` instead. The inset depth pass has the
+same guard ([`INSET.md`](INSET.md) §8.2.3), and the broader shell-factor
+construction is [`INSET.md`](INSET.md) §8.2. Note that this guard catches the *tangent*
 (near-zero `dot`) degeneracy; it does not impose a finite upper bound between
 that threshold and parallel, so a steeply (but not tangentially) bent corner
 still produces a large term.
@@ -447,7 +459,31 @@ fn vertex_offset_distance(v: VertRef, thickness: f32) -> f32 {
 ```
 
 The corner angle is the interior wedge angle the face subtends at the vertex
-(the angle between the two face edges meeting at `v`). Weighting by it means a
+(the angle between the two face edges meeting at `v`). It is `π` minus the angle
+between the direction entering `v` and the direction leaving it, `v − p` and
+`n − v` for the previous corner `p` and the next corner `n`. Both are normalised
+([`BMESH.md`](../BMESH.md) §11.1.4), and the angle between them is the chord
+measure of [`INSET.md`](INSET.md) §8.2.3. A side with no length becomes the zero
+vector, which fixes the weight:
+
+| Sides with no length | Entering–leaving angle | Corner weighs |
+|---|---|---|
+| one | `π/3` | `2π/3` (120°), whatever the other side's direction |
+| both | `0` | `π` (180°) |
+
+Inset weighs the same two corners 60° and 0, because it applies the measure to
+the two sides as seen from `v` and does not subtract from `π`. An arccos would
+give 90° for both.
+
+`Fixture::fan_with_zero_length_corner_sides` tells these apart. With all three
+faces as the region and `thickness = 0.5`, the hub moves by `0.97516` with one
+such side, where a weight of 90° gives `0.92861`. With two such sides in face 0,
+one of them is on the spoke shared with face 1, so the hub's corner in face 1 has
+one as well. The hub's corners in faces 0, 1 and 2 then weigh 180°, 120° and 39.23°,
+where an arccos gives 90°, 90° and 39.23°, and the hub moves by `1.10582` instead of
+`1.05133`.
+
+Weighting the shell terms by the corner angle means a
 face that wraps a large share of the vertex's surround dominates the shell
 estimate, while a sliver face touching the vertex at a thin corner barely
 moves it. A vertex with `angle_sum == 0` — i.e. one that ended up with no
@@ -672,13 +708,16 @@ spine wrongly. The walls' inherited stored normals are mandatory.
 
 #### The degenerate-wall corner-angle rule
 
+This rule belongs to the fallback normal of §4.4 only. The shell weights of §5.2
+use another measure, in which a corner with one zero-length side weighs 120°.
+
 The corner angle a face subtends at the duplicate spine vertex is measured
 from vertex positions: for the face's loop at that vertex, take the two
 incident face edges — the edge *into* the vertex (from the previous corner)
-and the edge *out of* it (to the next corner) — normalise each, and take the
-angle between them (specifically `acos(−dot(in, out))`, i.e. the interior
-wedge angle). The load-bearing case is when one of those two edges is
-**zero-length**:
+and the edge *out of* it (to the next corner) — and normalise each. The interior
+wedge angle is `acos(−dot(in, out))`, where `acos` is the approximation of
+[`BMESH.md`](../BMESH.md) §11.2.2. One case matters here, when one of those two
+edges is **zero-length**:
 
 - The relevant normalisation routine maps a zero-length (sub-threshold)
   vector to the **zero vector** rather than failing. With one corner edge
@@ -768,13 +807,15 @@ kept wing after extrude's flip, [`EXTRUDE.md`](EXTRUDE.md) §4.7 ⇒ `+n_i`):
 | wall on `{0,6}` | `+n2 = (0.9487,0,−0.3162)` | `π/2` (degenerate base edge) |
 
 The exact sum is `(π/2)·[(−n0+n0) + (−n1+n1) + (−n2+n2)] = 0`. In `f32`,
-accumulated in the disk-walk order, the residual lands at `~(6e-8, 0, 0)` —
-one ULP of `x` — which the single-precision normalise blows up to the **unit
+accumulated in the disk-walk order (duplicate wing 0, the wall on `{0,2}`,
+duplicate wings 1 and 2, then the walls on `{0,6}` and `{0,4}`), the residual is
+`(1.19e-7, 0, 0)`, which the single-precision normalise blows up to the **unit
 normal `(1, 0, 0)`**. With `thickness = 0.5` and the §5 shell-factor mean (the
-weighted `1/|dot(n_v, n_f)|` over the same six faces) the duplicate of vertex
-`0` lands at `(0.6428, 0, 0)`. The duplicate of vertex `1`, whose disk has a
-different stored-normal multiset and disk order, accumulates to a residual
-that normalises to `(0.7071, 0, −0.7071)` and lands at `(0.8994, 1, −0.8994)`.
+weighted `1/|dot(n_v, n_f)|` over the three duplicate wings) the duplicate of vertex
+`0` lands at `(0.6428, 0, 0)`. The duplicate of vertex `1` has the same six stored
+normals in another order: wings 2, 1 and 0, then the walls that pair with wings 1, 2
+and 0. Its residual is `(1.19e-7, 0, −1.19e-7)`, which normalises to
+`(0.7071, 0, −0.7071)`, and it lands at `(0.8994, 1, −0.8994)`.
 Both reproduce the recorded BMesh oracle (`[0.643, 0, 0]` and
 `[0.899, 1, −0.899]`); negating the thickness mirrors both to
 `(−0.6428, 0, 0)` and `(−0.8994, 1, 0.8994)`, also matching the oracle. These

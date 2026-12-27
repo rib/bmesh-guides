@@ -2437,8 +2437,9 @@ cover the divisions:
   `1e-35` (a length of about `3.16e-18`) becomes the zero vector
   ([`../BMESH.md`](../BMESH.md) §11.1.4). The angle is then read from the
   chord between the two results `a` and `b`: `2 · asin(|a − b| / 2)` when
-  `dot(a, b) ≥ 0`, and `π − 2 · asin(|a + b| / 2)` otherwise. For two unit
-  vectors that is the ordinary angle. A zero vector makes the dot product
+  `dot(a, b) ≥ 0`, and `π − 2 · asin(|a + b| / 2)` otherwise. `asin` is the math
+  library's single-precision arcsine, with its operand clamped to `[-1, 1]`. For
+  two unit vectors that is the ordinary angle. A zero vector makes the dot product
   zero, which takes the first form:
 
   | Sides with no length | Chord `\|a − b\|` | Corner weighs |

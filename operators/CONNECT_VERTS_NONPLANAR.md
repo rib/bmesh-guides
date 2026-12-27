@@ -201,7 +201,8 @@ For one half-face the operator needs two quantities:
    discusses face normals; the n-gon-robust form is Newell's accumulation of
    cross terms around the perimeter). Crucially, the accumulation is taken over
    **only the arc's vertices** — from `l_a` to `l_b` inclusive — *not* the whole
-   face. This yields the plane the half *wants* to lie in. If the half is
+   face. The closing pair `(l_b, l_a)` is added first, as in
+   [`../BMESH.md`](../BMESH.md) §11.1.3. This yields the plane the half *wants* to lie in. If the half is
    degenerate (collinear, zero-area — Newell returns a zero-length normal) the
    diagonal is rejected for this orientation.
 

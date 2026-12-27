@@ -3584,7 +3584,7 @@ them in pass two.
   chord position is `co_flat = lerp(co_a, co_b, t)` (the §3 midpoint).
 - `no_a = v_a.no`, `no_b = v_b.no` — the endpoint **vertex** normals.
   The weighting convention here is load-bearing for floating-point parity
-  and is pinned precisely in §9.1.5: BMesh uses the **angle-weighted**
+  and is given in [`../BMESH.md`](../BMESH.md) §11.2.1: BMesh uses the **angle-weighted**
   (Thürmer–Wüthrich) vertex normal — the incident face normals summed
   with each weighted by the *interior corner angle* the vertex subtends
   in that face, then renormalised — **not** an area-weighted or a plain
@@ -3931,59 +3931,20 @@ bulge direction is read from `no_a`, `no_b`, so a backend whose
 vertex-normal weighting differs from BMesh's will bow midpoints in a
 slightly different direction even with identical positions.
 
-**The pinned convention: angle-weighted vertex normals.** BMesh computes
-each vertex normal as the sum of its incident face normals, weighted by
-the **interior corner angle** the vertex subtends in each face, then
-renormalised. This is the Thürmer–Wüthrich (angle-weighted) scheme. It is not
-area-weighted, not an unweighted sum of face normals, and not a plain average.
-Precisely, for a vertex `v`:
+**The convention is the angle-weighted vertex normal** of
+[`../BMESH.md`](../BMESH.md) §11.2.1 and §11.2.2: the sum of the unit normals of the
+faces around the vertex, each weighted by the face's corner angle there. Those
+sections give the arc cosine, the order of the sum and the fallback to the
+normalised position. A backend that follows them has the same bits in `no_a` and
+`no_b` as BMesh.
 
-```rust
-let mut n = Vec3::ZERO;
-for face_corner in faces_incident_to(v) {
-    // The two face edges meeting at this corner of v, as unit vectors.
-    let to_prev = normalize(prev_corner.co - v.co); // v -> previous corner
-    let to_next = normalize(next_corner.co - v.co); // v -> next corner
-    // Interior corner angle of the face at v.
-    let angle = acos(clamp(dot(to_prev, to_next), -1.0, 1.0));
-    n += face_corner.face.normal * angle;
-}
-let v_normal = if n != Vec3::ZERO { normalize(n) } else { Vec3::ZERO };
-```
+An A/B test should also use a fixture whose endpoint normals are unambiguous, so
+that another weighting moves the cut far beyond the position tolerance. A clean
+dihedral fold is one: the normal of a crease vert bisects the fold, and that of
+every other vert is its face's normal.
 
-Two parity-critical sub-details:
-
-- **The face normal used is the unit (already-renormalised) face normal**,
-  *not* an area-scaled face normal. Area scaling is what would make this
-  area-weighted; BMesh deliberately uses the unit face normal times the
-  corner angle, so the angle is the *only* weight. A face contributes more
-  to a vertex normal when the vertex sits at a wider corner of it, not
-  when the face is larger.
-- **The angle is the corner angle, computed from the two edge directions
-  emanating from `v`** (the previous and next corners of that face in loop
-  order). Equivalently it is `acos(−dot(e_in, e_out))` where
-  `e_in = normalize(v − prev)` and `e_out = normalize(next − v)` are the
-  in/out edge vectors in loop order — the same value, just expressed with
-  the loop-order edge vectors rather than the corner-emanating vectors.
-  BMesh clamps the dot through a safe `acos` so a degenerate (zero-length)
-  edge does not produce a NaN; an implementation should clamp likewise.
-
-A backend that reproduces this angle-weighting lands `no_a` and `no_b`
-bit-for-bit (up to float order-of-summation noise, which the `1e-5`
-position quantum absorbs after the bulge), so the §9.1.2 arc evaluates on
-identical inputs. An A/B test should additionally drive a fixture whose
-endpoint normals are unambiguous (a clean dihedral fold, where each crease
-vert is shared by exactly the two fold quads so its angle-weighted normal
-bisects the fold, and the flat verts' normals are the face normal) so any
-residual weighting disagreement shows up as a gross position mismatch
-rather than a sub-quantum drift. The canonical form already buckets verts
-by quantised position, so a divergent bulge is caught directly as a
-position mismatch — no canonical-form extension is needed for this row
-(contrast the §7.2 UV row, which needs the layer-aware canonical form).
-
-(The same angle-weighting feeds the §9.2 fractal path's `normal` basis and
-the §9.1.3 even-offset shell factor, both of which read `no_a`/`no_b`; so
-pinning the convention here pins it for those rows too.)
+The §9.2 fractal path and the §9.1.3 even-offset factor read the same `no_a` and
+`no_b`.
 
 The operator reads stored normals (§9.0), so the A/B tests refresh every vertex
 normal on both sides before it runs.
