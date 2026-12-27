@@ -42,7 +42,7 @@ Poke takes a face set and three knobs that together choose the centre point:
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `faces` | face set | (required) | The input faces. Each is processed independently in iteration order; there is no notion of a "region" or shared boundary across the input set. |
+| `faces` | face set | (required) | The input faces. Each is poked and killed in turn, in the order the caller gives them; there is no notion of a "region" or shared boundary across the input set. |
 | `center_mode` | enum | `MEAN_WEIGHTED` | Selects the formula that computes the centre vertex's *base* position from the input face. One of `MEAN_WEIGHTED`, `MEAN`, or `BOUNDS` — see §3. |
 | `offset` | float | `0.0` | Distance the centre vertex is lifted along the face's normal *after* the base position is computed. Positive values lift in the direction of the face's outward normal; negative lift in the opposite direction. |
 | `use_relative_offset` | bool | `false` | If set, multiply `offset` by the per-face average distance from the centre to its corner vertices. The lift then scales naturally with the face's overall size. See §4.2. |
@@ -51,8 +51,8 @@ The operator emits two output buffers:
 
 | Output | Type | Contents |
 |---|---|---|
-| `verts.out` | vert set | The newly-created centre vertex of every poked face — one per input face. |
-| `faces.out` | face set | The newly-created triangle faces — `n` per input face of `n` corners. Iteration order tracks the face's loop cycle order; see §5.2. |
+| `verts.out` | vert set | The newly-created centre vertex of every poked face, one per input face, in storage order (§7). |
+| `faces.out` | face set | The newly-created triangle faces, `n` per input face of `n` corners, in storage order (§7). |
 
 The input face itself does not appear in either output buffer because it has
 been killed. Its perimeter vertices and edges *do* survive — they are the
@@ -329,9 +329,9 @@ glueing the triangles together at the apex.
 
 ### 5.1 Per-face procedure
 
-For each input face `f` (taken in `faces`-set iteration order — independent
-faces are processed sequentially, but the order is arbitrary and not
-observable in the output):
+Take the input faces one at a time, in the order the caller gives them. Finish each
+one, step 8 included, before starting the next. The order decides where the new
+elements are stored (*Creation order* below). For each input face `f`:
 
 1. Compute `base_center` from `f` using the chosen `center_mode` (§3).
 2. Compute the relative-offset scale if needed (§4.2).
@@ -342,17 +342,15 @@ observable in the output):
 5. Walk the loop cycle of `f`. At each step, the current loop's vertex
    `v_i` and the next loop's vertex `v_{i+1}` together with `v_c` form
    the next triangle. For each such step:
-   - If the spoke edges `v_c–v_i` and `v_c–v_{i+1}` don't yet exist
-     (i.e. this is the first or second triangle, respectively), create
-     them. In a strict "spawn all spokes first" implementation the
-     `n` spoke edges are pre-created up-front before the triangle loop
-     starts; in a "lazy" implementation they're created on demand. Both
-     produce identical output; the up-front approach is slightly
-     cheaper because each spoke is needed by exactly two triangles and
-     creating them lazily costs a disk-cycle search to dedupe.
-   - Create the triangle face with corner verts `(v_i, v_{i+1}, v_c)` and
-     bounding edges `(perimeter_edge_i, spoke_{i+1}, spoke_i)`. The
-     winding follows from the corner order; see §5.2.
+   - Create the spoke edges `v_c–v_i` and `v_c–v_{i+1}` if they don't exist
+     yet. Creating all the spokes before the first triangle gives the same
+     result, as long as their order and stored ends are those below.
+   - Create the triangle face with corner verts `(v_i, v_{i+1}, v_c)`, its
+     first corner at `v_i`, and bounding edges
+     `(perimeter_edge_i, spoke_{i+1}, spoke_i)`. The winding follows from the
+     corner order; see §5.2. The perimeter edge is the one that
+     `BM_edge_exists(v_i, v_{i+1})` returns ([`../BMESH_API.md`](../BMESH_API.md)
+     §6). That is `f`'s own edge unless a coincident one is met first.
    - Copy face-level customdata from `f` to the new triangle (§6.2).
    - Copy the two perimeter loops' data from `f`'s loops. On the first
      triangle, blend the apex loop with the step 4 weights; on every later
@@ -360,22 +358,30 @@ observable in the output):
 6. After the loop, set `v_c.normal = f.normal` (§4.1).
 7. Apply the lift: `v_c.position += f.normal * offset * scale`.
 8. Kill `f`. This destroys `f`'s own loops as a side effect (loop slots are
-   recycled), but the perimeter edges and vertices that `f` used to share
-   with its neighbours stay alive — each one still has at least one loop on
-   it (from the spawned triangle, or from the neighbouring face that
-   already lived across the perimeter edge).
+   recycled), but every perimeter edge and vertex stays alive. A perimeter
+   edge keeps at least one loop, the spawned triangle's, unless the lookup in
+   step 5 returned a coincident edge. `f`'s own edge then loses a loop, and
+   becomes a wire edge if `f` was its only face.
 
 Step 8 runs last, because steps 5, 6 and 7 all read `f`. Step 7 runs after
 steps 4 and 5, which read `v_c`'s un-lifted position. Step 6 can run anywhere
 before step 8.
 
-Steps 5–8 are equivalent to a single Split-Face-Make-Edge invocation
-([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3) for
-*each* spoke, with an Element-Create on `v_c` first. The operator chooses
-not to phrase itself that way because the "create the triangles directly
-with the perimeter edges and spokes prebuilt" approach is simpler than
-the `n−1` chained SFME calls a strict Euler-operator decomposition would
-require, and the output is identical.
+**Creation order.** Number the corners from `f`'s first loop. For each input face, the
+new elements are created in this order:
+
+1. The centre vertex.
+2. The spokes of corners `0` to `n − 1`. Spoke 0 is stored with the centre as its first
+   endpoint and corner 0 as its second. Every later spoke is stored the other way
+   round, from its corner to the centre. Spoke 0 differs because it is the closing edge
+   of the first triangle ([`../BMESH_API.md`](../BMESH_API.md) §3).
+3. The triangles of sides `0` to `n − 1`.
+
+Triangles and spokes may be interleaved, since they are stored apart.
+
+A chain of face splits
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3) can build the same
+fan up to isomorphism. It does not give the storage order or the stored ends above.
 
 ### 5.2 Triangle winding and the spoke-edge radial
 
@@ -387,11 +393,12 @@ its loop cycle gives:
 
 - the perimeter edge (`v_i – v_{i+1}`) traversed *in the same direction as
   the input face traversed it* — the loop at `v_i` on the spawned triangle
-  uses the same edge-direction as `f`'s loop at `v_i` did. This is what
-  preserves the perimeter edge's radial-cycle invariant: the spawned
-  triangle's loop occupies exactly the slot in the perimeter edge's radial
-  cycle that `f`'s loop on that edge previously held, so the cycle's length
-  is unchanged after the swap.
+  uses the same edge-direction as `f`'s loop at `v_i` did. The new loop
+  does not take the place of `f`'s loop in the edge's radial cycle. It goes in
+  right after the radial entry and becomes the entry
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5), and
+  `f`'s loop is removed in step 8. The length of the cycle ends up as it was,
+  unless the triangle went on a coincident edge (§5.1).
 - the two spokes (`v_{i+1} – v_c` and `v_c – v_i`) traversed in
   *opposite* directions in the two adjacent triangles of the fan — the
   spoke that is `v_{i+1} → v_c` in triangle `i` is `v_c → v_{i+1}` in
@@ -422,10 +429,10 @@ faces — all isolated to the inside of the original face's footprint.
 This is what makes poke a "local" operator: it cannot disturb the mesh
 outside the footprint of any input face. Two non-adjacent input faces
 are guaranteed to produce non-interacting output; even two adjacent input
-faces (sharing a perimeter edge) produce non-interacting output, because
-the shared perimeter edge's radial cycle is unchanged by either poke
-(the shared edge has the same radial-2 cycle before and after, just with
-different loops occupying the cycle slots).
+faces (sharing a perimeter edge) produce non-interacting output: each poke
+swaps one loop on the shared edge for another, so it has two loops before and
+after. Their order in the radial cycle can change (§5.2). A coincident edge is
+the exception, since a triangle can go on that one instead (§5.1).
 
 ### 5.4 No bisector / no offset solver
 
@@ -536,6 +543,7 @@ of O(n).
 
 ```rust
 // Conceptual pattern, one input face:
+let orig_loops: Vec<LoopRef> = f.loops().collect();   // corner i's loop at i
 let v_c = create_vertex(base_center);
 let weights = mean_value_weights(f, v_c.position);    // §6.1, solved once
 blend_vertex_data(v_c, f.corner_verts(), &weights);   // §6.1
@@ -546,9 +554,10 @@ for i in 0..n {
     let tri = create_triangle((corners[i], corners[(i + 1) % n], v_c));
     copy_face_data(tri, f);                            // §6.2
 
-    // Perimeter loops copy from the input face's loops at the same verts:
-    copy_loop_data(tri.loop_at(corners[i]),       f.loop_at(corners[i]));
-    copy_loop_data(tri.loop_at(corners[(i+1)%n]), f.loop_at(corners[(i+1)%n]));
+    // Perimeter loops copy from the input face's loops at the same corners. Take
+    // those by corner number: a vertex can be at two corners of `f`.
+    copy_loop_data(tri.loop_at(corners[i]),       orig_loops[i]);
+    copy_loop_data(tri.loop_at(corners[(i+1)%n]), orig_loops[(i+1)%n]);
 
     // Apex loop: interpolate once, copy thereafter.
     let apex_loop = tri.loop_at(v_c);
@@ -601,15 +610,27 @@ centre vertex is not, and no triangle can because its spokes are not.
 The operator emits two output buffers, built from tool-flag bits
 enabled on every newly-created vertex and face as they're created:
 
-- **`verts.out`** — the centre vertices `v_c`, one per input face. Order
-  is the input-`faces`-set iteration order. The new spoke edges are *not*
-  in this buffer (no `edges.out` exists); a caller that needs them must
-  walk the disk cycle of each centre vertex.
-- **`faces.out`** — the spawned triangles, in the order they were created
-  (which is the input face's loop-cycle order, per input face,
-  concatenated across input faces). For an input face of `n` corners, its
-  contribution to this buffer is exactly `n` triangles in the order
-  matching the loop cycle. Hidden triangles are included.
+- **`verts.out`** — the centre vertices `v_c`, one per input face. The new spoke
+  edges are *not* in this buffer (no `edges.out` exists); a caller that needs them
+  must walk the disk cycle of each centre vertex.
+- **`faces.out`** — the spawned triangles, `n` for an input face of `n` corners.
+  Hidden triangles are included.
+
+Both are in storage order, not in creation order. A new element takes the slot freed
+last, and a slot past the end only when none is free. The two orders therefore differ
+in these cases:
+
+- `verts.out` follows the input order unless the mesh had free vertex slots before the
+  call.
+- `faces.out` is never in creation order when two or more faces are poked on a mesh with
+  no free face slot. Each input face is killed before the next is poked, so the next
+  face's first triangle takes its slot. On a mesh with free face slots it depends on
+  which slots are free, even for one face.
+
+Example: a fresh mesh of two quads in slots 0 and 1, poked in that order. Quad 0's
+triangles take slots 2 to 5, and slot 0 becomes free. Quad 1's take slot 0 and slots
+6 to 8. `faces.out` lists quad 1's first triangle, quad 0's four, and then quad 1's
+other three.
 
 Spoke edges are reachable but not enumerated. Killed input faces are not
 in the output (the operator does not maintain a "killed-things" buffer).
@@ -707,14 +728,12 @@ out because they're easy to get wrong:
   loop cycle visits the same vertex twice (e.g. a "figure-eight" face,
   legal in BMesh's non-manifold model). The spawned triangles
   include two triangles sharing the same `v_i = v_j` corner; the
-  spoke `v_c – v_i` would then be needed by *two* non-adjacent
-  triangles in the fan. The "pre-create n spokes" approach handles
-  this correctly because the spoke is created once and used twice;
-  the "lazy create" approach must dedupe via a disk-cycle search.
-  Either way, the spoke's radial cycle ends up with four loops on it
-  (two pairs of opposite-winding triangles), one of the rare cases
-  where poke produces a non-manifold radial. This case is exotic and
-  not worth special-casing in interactive code.
+  spoke `v_c – v_i` would then be needed at *two* corners of the fan. It is
+  created once, at the lower one: the later corner finds it by looking for an
+  edge between the vertex and `v_c`. The spoke's radial cycle ends up with
+  four loops on it (two pairs of opposite-winding triangles), one of the
+  rare cases where poke produces a non-manifold radial. This case is exotic
+  and not worth special-casing in interactive code.
 
 - **Stale face normal at call time.** The lift and the attribute
   resample both read the stored normal; see §4.1.
@@ -748,18 +767,25 @@ fn poke(mesh: &mut Mesh, params: PokeParams) -> (Vec<VertRef>, Vec<FaceRef>) {
         let weights = mean_value_weights(mesh, f, base_center); // solved once
         blend_vertex_data(mesh, v_c, &corners, &weights);
 
-        // §5.1 — pre-create n spoke edges.
-        let mut spokes: Vec<EdgeRef> = (0..n)
-            .map(|i| create_edge(mesh, v_c, corners[i]))
-            .collect();
+        // §5.1 — the n spokes. Only spoke 0 is stored from the centre out.
+        // `edge_between` is `BM_edge_exists`, with its arguments in this order.
+        let mut spokes: Vec<EdgeRef> = Vec::new();
+        for i in 0..n {
+            spokes.push(match edge_between(mesh, corners[i], v_c) {
+                Some(existing) => existing, // a vertex at two corners
+                None if i == 0 => create_edge(mesh, v_c, corners[i]),
+                None => create_edge(mesh, corners[i], v_c),
+            });
+        }
 
         // §5.1 — spawn n triangles.
         let mut center_loop_template: Option<LoopData> = None;
         for i in 0..n {
             let j = (i + 1) % n;
+            let base = edge_between(mesh, corners[i], corners[j]).unwrap();
             let tri = create_face(mesh,
                 &[corners[i], corners[j], v_c],
-                &[face_perimeter_edge_at(f, i), spokes[j], spokes[i]]);
+                &[base, spokes[j], spokes[i]]);
 
             copy_face_data(mesh, tri, f);                  // §6.2
 
@@ -799,6 +825,9 @@ fn poke(mesh: &mut Mesh, params: PokeParams) -> (Vec<VertRef>, Vec<FaceRef>) {
         out_verts.push(v_c);
     }
 
+    // §7 — storage order, not creation order.
+    sort_by_storage(mesh, &mut out_verts);
+    sort_by_storage(mesh, &mut out_faces);
     (out_verts, out_faces)
 }
 ```
@@ -824,13 +853,15 @@ Poke is linear in the input size:
 - Per input face of `n` corners: O(n) work to compute the centre, O(n)
   to create the centre vertex with interpolated data (the mean-value
   weights cost O(n)), O(n) to
-  pre-create spokes, O(n) to spawn triangles, O(n) to copy perimeter
+  create the spokes, O(n) to spawn triangles, O(n) to copy perimeter
   loop data (`2n` copies, two per triangle), O(n) for face data copies,
   O(1) per triangle for the apex loop copy (after the first), O(n) for
   multires if present, O(1) for the centre lift, O(1) for the face kill.
-  Total per input face: O(n).
+  Total per input face: O(n), plus the perimeter lookups.
+- Each perimeter lookup (§5.1) steps through the disks of the side's two
+  vertices together, so it costs at most the smaller of their two valences.
 - Across all input faces: O(sum of corner counts), i.e. linear in the
-  total number of input loops.
+  total number of input loops, plus the perimeter lookups.
 
 No allocations beyond the output buffers and a constant per-face stack
 for the corner/edge arrays. The interpolation steps' weight arrays are
@@ -840,7 +871,7 @@ O(n) per face and ideally come from a stack-allocated small-buffer (the
 The operator's hot loops are the customdata copy at each spawned
 triangle (mostly memcpy-sized copies of the loop data block) and the
 multires resampling, if active. Both are local memory-bandwidth-bound;
-poke does not allocate, search, or branch significantly per loop.
+poke does not allocate or branch significantly per loop.
 
 ---
 
@@ -856,17 +887,11 @@ operator-parameter tuple and every input mesh, the post-poke meshes are
   whose order may differ);
 - customdata values to within a small floating-point tolerance (the
   mean-value weights at the centre depend on the projection plane taken
-  from the stored face normal; see [`../BMESH.md`](../BMESH.md) §10.1);
-- the order of newly-created triangles in `faces.out` (which follows
-  the input face's loop-cycle order — but the *starting* loop of that
-  cycle is not part of the contract; an A/B test should canonicalise on
-  the face's lowest-indexed corner vertex, or accept rotations of the
-  triangle order around the fan);
-- the order of newly-created centre verts in `verts.out` (which
-  follows input-`faces`-set iteration order — the order is the
-  iteration order over the `faces` slot's buffer, which is itself
-  insertion order; A/B tests should pass `faces` in the same order to
-  both implementations).
+  from the stored face normal; see [`../BMESH.md`](../BMESH.md) §10.1).
+
+Isomorphism does not cover storage. An implementation that also matches BMesh there
+creates its elements in the order of §5.1 and fills both output buffers in the order
+of §7. To compare the two, pass `faces` in the same order to both implementations.
 
 Strong A/B cases to cover (built on fixtures from
 `bmesh-compat-tests/src/fixtures.rs`):
@@ -907,9 +932,8 @@ Strong A/B cases to cover (built on fixtures from
 - **Two non-adjacent quads, both selected.** Pins the multi-face
   case; each poke must be independent.
 - **Two adjacent quads, both selected.** Pins the shared-perimeter
-  case; the shared edge must end up with the same radial-2
-  configuration after, with one triangle from each poke's fan
-  occupying the slot.
+  case; the shared edge must end up with two loops, one from each
+  poke's fan.
 - **Concave n-gon face.** Pins the concave behaviour (the operator
   should produce the same self-intersecting fan as BMesh, even though
   the output is geometrically poor — equivalence is about matching
@@ -918,5 +942,11 @@ Strong A/B cases to cover (built on fixtures from
   best-fit-normal handling and the apex-loop interpolation under a
   projection when the corners do not lie in one plane perpendicular to the stored
   normal.
-- **Multi-face input where the per-face output ordering matters.**
-  Pins the `faces.out` ordering contract (§7).
+- **Several faces in an order that is not storage order**, on a fresh mesh
+  and on one with free slots. Pins the storage order of the new elements
+  (§5.1) and the order of both output buffers (§7).
+- **A side with a coincident edge that the lookup meets first.** Pins the
+  edge the triangle goes on (§5.1). With three faces on that edge it also
+  pins the radial order (§5.2).
+- **A face that visits a vertex twice.** Pins the single spoke at that
+  vertex (§8).
