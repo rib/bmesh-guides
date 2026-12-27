@@ -227,11 +227,18 @@ This vector — the **edge tangent**, also known as the inward normal of the
 edge in its face — is the direction the edge will translate during the
 offset solve.
 
-It is computed as `tangent = normalize(edge_dir × face_normal)`, with
+It is computed as `tangent = normalize(face_normal × edge_dir)`, with
 `edge_dir` oriented in the same direction as the seam loop's traversal (the
 *ordered* endpoints of the edge as seen from the loop). The cross-product
 sign is what guarantees the result points inward into the seam loop's face,
 not outward.
+
+`edge_dir` is the difference of the two endpoints, not a unit vector. The
+`normalize` is `normalize_or_zero` of [`../BMESH.md`](../BMESH.md) §11.1.4, applied
+once, to the product. On a face with a unit normal, an edge no longer than about
+`3.2e-18` (squared length at most `1e-35`) therefore has a zero tangent. In the
+§5.2 bisector, each of its corners then moves along the tangent of its other
+edge. Normalising `edge_dir` first would give such an edge an ordinary tangent.
 
 `face_normal` is the face's stored normal. Inset does not recompute it
 ([`../BMESH.md`](../BMESH.md) §11.3), here or in the §8 depth pass. A zero
@@ -417,19 +424,14 @@ In the two-seam case, the raw move direction is
 tvec = normalize(tangent_a + tangent_b)
 ```
 
-This bisects the angle between the two inward tangents and is correct *in
-direction* regardless of corner sharpness. But its *length* is only equal
-to the perpendicular distance from the original boundary at right-angle
-corners; at sharp corners, an offset of magnitude `thickness` along this
-bisector results in the inset boundary being *farther* from the original
-boundary than `thickness` measured perpendicularly. This is the visual bump
-that `use_even_offset` exists to eliminate.
+This bisects the angle between the two inward tangents. Moving a corner by
+`thickness` along it moves the boundary inward by only `thickness · cos(θ/2)`,
+measured perpendicular to the original edge, where `θ` is the angle between the
+tangents. The two distances agree at a straight corner. The sharper the corner,
+the narrower the inset.
 
-When `use_even_offset` is on, the bisector is multiplied by `1/cos(θ/2)`,
-where `θ` is the angle between the two inward tangents. (Equivalently:
-multiplied by `1/|tangent_a · bisector|`, since `bisector` is normalized.)
-This factor scales the displacement so the inset boundary is at
-perpendicular distance exactly `thickness` from the original boundary.
+When `use_even_offset` is on, the bisector is multiplied by `1/cos(θ/2)`, which
+puts the inset boundary at a perpendicular distance of exactly `thickness`.
 
 ```rust
 fn even_factor(tangent_a: Vec3, tangent_b: Vec3) -> f32 {
@@ -438,6 +440,27 @@ fn even_factor(tangent_a: Vec3, tangent_b: Vec3) -> f32 {
     if cos_half < 1.0e-8 { 1.0 } else { 1.0 / cos_half }
 }
 ```
+
+The guard tests the cosine. It applies at a **spike**, a corner that folds back
+on itself, where the two tangents nearly cancel and `cos_half` is about half the
+corner's angle in radians. Below `1e-8` the factor is `1`, and the corner moves
+by the plain `thickness` along the bisector. From `1e-8` up nothing limits the
+factor: at a cosine of `2^-22` (about `2.4e-7`) and a `thickness` of `2^-10`,
+the corner moves 4096 units.
+
+`normalize_or_zero` is the routine of [`../BMESH.md`](../BMESH.md) §11.1.4. If the
+squared length of `tangent_a + tangent_b` is at most `1e-35`, `mid` is zero and
+the corner has no in-plane move. `depth` still applies.
+
+Individual inset (§10) applies the same rule at every corner of the face.
+`tangent_a` is there the tangent of the edge arriving at the corner in the
+face's cycle, and `tangent_b` that of the edge leaving it. Which one is dotted
+with `mid` matters at a spike in single precision. Take a face with normal `+z`,
+a corner at the origin, and neighbours at `(1, 0, 0)` and `(1, h, 0)` with
+`h = 2^-12`. The rounded tangents are `(0, 1, 0)` and `(h, −1, 0)`, and `mid` is
+`(1, 0, 0)`. If the edge from `(1, h, 0)` arrives, `cos_half` is `h` and the
+factor is 4096. Mirror the face so that the edge on the axis arrives, and
+`cos_half` is `0` and the factor `1`.
 
 A symmetric formula handles the one-seam case (§5.6): when
 `use_even_offset` is on there, the multiplier is

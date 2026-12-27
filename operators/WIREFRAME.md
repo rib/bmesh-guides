@@ -39,7 +39,7 @@ how each one enters the geometry.
 | `offset` | float | A bias in `[-1, 1]` that slides the wire's cross-section off-centre relative to the original surface (§5.3). At `0` the tube straddles the surface symmetrically; at `±1` it sits entirely to one side. |
 | `use_replace` | bool | When set, delete the original input vertices after the wire is built (§7). When clear, the original faces' vertices are left in place even though their faces are gone. |
 | `use_boundary` | bool | When set, cap the region's open boundary edges with their own pair of struts so the wire is closed along the rim (§6). When clear, boundary edges get only the ordinary two struts and the rim is left open on its outer side. |
-| `use_even_offset` | bool | Scale each corner's inset distance by a shell-angle factor so the wire keeps an even apparent thickness through sharp corners rather than pinching (§4.3). Identical in spirit to inset's in-plane even-offset (see [`INSET.md`](INSET.md) §4.3 + §5.2). |
+| `use_even_offset` | bool | Scale each corner's inset distance by a shell-angle factor so the wire keeps an even apparent thickness through sharp corners rather than pinching (§4.3). On a planar face with a current normal it equals inset's factor ([`INSET.md`](INSET.md) §5.2), except at spikes, where the two round differently and only inset's has a guard. |
 | `use_relative_offset` | bool | Scale each vertex's inset and offset by the local edge-length scale (a degree-normalized mean — the summed lengths of edges whose far endpoint is a region vertex, divided by the vertex's full incident-edge degree — see §5.4 for the precise rule), so the wire thickness tracks the size of the surrounding geometry rather than being absolute (§5.4). |
 | `use_crease` | bool | Write an edge-crease weight onto the new "hub" edges — the radial edges joining the inset frame to the offset shell verts — so a later subdivision-surface pass keeps the wire's corners sharp (§8). |
 | `crease_weight` | float | The crease value written when `use_crease` is set (§8). |
@@ -224,27 +224,104 @@ vanishes and the frame vert stays in the face plane whatever `offset` is.
 ### 4.3 The inset direction and even-offset
 
 The **face tangent** at a corner is the unit in-plane vector that bisects the
-two edges meeting at that corner and points into the face interior. It is the
-same construction inset uses for its inward edge tangent (see
-[`INSET.md`](INSET.md) §4.3): take the two unit edge directions at the corner,
-sum them, and rotate into the face plane so the result points inward (a
-concavity check against the face normal fixes the sign).
-For a straight (collinear) corner the bisector is degenerate and the tangent
-falls back to a perpendicular taken against the face normal. Both uses read the
-face's stored normal, which the operator does not recompute
+two edges meeting at that corner and points into the face interior. Let `d_in`
+and `d_out` be the unit directions of travel into and out of the corner, in the
+face's cycle:
+
+```rust
+fn face_tangent(d_in: Vec3, d_out: Vec3, face_normal: Vec3) -> Vec3 {
+    let straight = (d_in - d_out).abs().max_element() <= 10.0 * f32::EPSILON;
+    let mut across = if straight { face_normal } else { d_in.cross(d_out) };
+    if !straight && across.dot(face_normal) < 0.0 {
+        across = -across;               // reflex corner
+    }
+    across.cross(d_in + d_out).normalize_or_zero()
+}
+```
+
+For `d_in = (1, 0, 0)` and `d_out = (0, 1, 0)` on a face with normal `+z`, the
+tangent is along `(−1, 1, 0)`. The product `d_in × d_out` is negated when its dot
+product with the face normal is negative, as at a reflex corner. A corner is
+straight when each component of `d_in` is within ten single-precision epsilons
+(about `1.19e-6`) of the same component of `d_out`. The face normal then replaces
+the product. `normalize_or_zero` is the routine of
+[`../BMESH.md`](../BMESH.md) §11.1.4, here and in the code below.
+
+The face normal is the stored one, which the operator does not recompute
 ([`../BMESH.md`](../BMESH.md) §11.3). With a zero stored normal a convex corner is
 unaffected, a reflex corner's tangent is not flipped and points out of the face,
 and a straight corner gets a zero tangent.
 
 When `use_even_offset` is set, multiply the per-corner inset distance by a
-**shell-angle factor**: `1 / cos(half_corner_deficit)`, where the corner deficit
-is `π − interior_corner_angle`. A sharp corner (small interior angle, large
-deficit) needs a longer push along the bisector to keep the wire's apparent
-width constant, exactly as in inset's in-plane even-offset (see
-[`INSET.md`](INSET.md) §5.2, building on the §4.3 tangent). The factor is
-guarded: a near-flat corner (deficit near zero) yields a factor of `1` rather
-than dividing by a near-unit cosine, and there is no upper clamp, so a very
-sharp corner produces a correspondingly large push.
+**shell-angle factor**. It is the reciprocal of the cosine of half the corner
+deficit, where the deficit is `π − corner_angle`. A sharp corner has a small
+angle and a large deficit, and needs a longer push along the bisector to keep
+the wire's apparent width constant.
+
+```rust
+fn even_factor(prev: Vec3, corner: Vec3, next: Vec3) -> f32 {
+    let half_deficit = (PI - corner_angle(prev, corner, next)) * 0.5;
+    if half_deficit < 1.0e-8 { 1.0 } else { (1.0 / half_deficit.cos()).abs() }
+}
+
+fn corner_angle(prev: Vec3, corner: Vec3, next: Vec3) -> f32 {
+    let a = (corner - prev).normalize_or_zero();
+    let b = (corner - next).normalize_or_zero();
+    if a.dot(b) >= 0.0 {
+        2.0 * ((a - b).length() / 2.0).min(1.0).asin()
+    } else {
+        PI - 2.0 * ((a + b).length() / 2.0).min(1.0).asin()
+    }
+}
+```
+
+All of it is single precision, including `PI`. The `1e-8` test is on the angle
+`half_deficit`, not on its cosine. Nothing guards a half deficit near 90°, and
+the factor has no upper limit.
+
+The arithmetic decides the result at both ends:
+
+- **Straight corner.** Next to `PI`, single-precision angles are `2^-22` apart,
+  so `half_deficit` is either zero or at least `2^-23` (about `1.2e-7`). The
+  cosine of `2^-23` rounds to 1, so the factor is exactly `1` on both sides of
+  the threshold.
+- **Spike.** Measure the angle from the chord between the unit sides, as above.
+  An arccosine of the dot product returns zero here: for a spike of `2^-12`
+  radians, `a · b` rounds to 1. As the angle goes to zero, `half_deficit` goes to
+  half of the single-precision `PI`, which is just past 90°. Its cosine is
+  `−4.37e-8`, the smallest magnitude any corner gives. The absolute value makes
+  the factor `+22877332`, its maximum.
+
+| Spike angle (radians) | `cos(half_deficit)` | Factor |
+|---|---|---|
+| `1e-3` | `5.0e-4` | `2000.3` |
+| `2^-12` | `1.22e-4` | `8194.9` |
+| `2^-20` | `4.33e-7` | `2.309e6` |
+| `2^-24` | `−4.37e-8` | `2.288e7` |
+
+The factor scales the tangent, so a zero tangent leaves the frame vert on the
+corner whatever the factor, apart from the §4.2 normal term. Three kinds of
+corner have one:
+
+- **A side with no length.** Its direction is zero, and so is `d_in × d_out`.
+- **A fold whose rounded directions are exactly opposite.** Their sum is zero.
+  This is always so when both neighbours share a position.
+- **A very narrow spike.** Before normalising, the tangent's length is about the
+  square of the spike angle. `normalize_or_zero` returns zero for a squared
+  length of at most `1e-35`, which is an angle of about `1.8e-9` or less. Only
+  directions that single precision resolves that finely can be so close to
+  opposite, such as those near an axis.
+
+Nothing else tests for a fold. Two sides along one line can have different
+lengths, and their rounded directions can then differ from opposite in the last
+bit. That is enough for a unit tangent, with the factor at or near its maximum. The
+direction of such a tangent comes from rounding, and need not follow the spike.
+For a corner at the origin of a collinear triangle:
+
+| Neighbours | Tangent | Factor |
+|---|---|---|
+| `(7, 5, 6)` and `(14, 10, 12)` | zero | no effect |
+| `(7, 5, 6)` and `(21, 15, 18)` | `(0, 1, 0)` | `22877332` |
 
 ### 4.4 The strut quads — bridging original edge to inset edge
 
@@ -527,7 +604,8 @@ of the summed rim direction with that reference normal, normalised: it lies
 across the rim, and its sign is chosen so it points away from the faces'
 interior, so the cap closes outward. The shell-angle even-offset factor, when
 enabled, uses the angle the two boundary edges subtend measured around the
-reference normal, rather than the face corner angle. With zero stored normals
+reference normal, rather than the face corner angle. The §4.3 rule turns that
+angle into the factor. With zero stored normals
 the reference normal and the boundary tangent are zero, so the boundary frame
 vert sits on the vertex (plus the §4.2 normal term, which is zero too).
 
@@ -891,6 +969,9 @@ they build on):
   is pinned by a contrast pair rather than only the "fires" side.
 - **`use_even_offset` on a sharp corner** (a folded or acute fixture) — pins the
   §4.3 shell-angle correction against a plain inset.
+- **`use_even_offset` on a spike** (`Fixture::spike_tri`) — the §4.3 table.
+  Compare positions relative to their magnitude: the frame vert lands thousands
+  of units away, where single precision is coarser than an absolute epsilon.
 - **`offset` bias** (`±1` vs `0`) — pins the §5.3 off-centre slide.
 - **`use_relative_offset` all-tagged fan** (`Fixture::irregular_quad`) — the
   lone-quad case where every corner is degree 2 and both neighbours are

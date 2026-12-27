@@ -1062,9 +1062,10 @@ rungs being cut).
 *The per-face primitive.* For one rail edge and one face incident to it,
 compute the **in-face edge tangent**: the unit vector that lies in that
 face's plane, is perpendicular to the rail edge, and points *into* the face
-interior. Concretely it is `normalize(edge_vector × face_normal)`, with the
-edge vector taken in the face's loop-winding order so the sign consistently
-points inward:
+interior. Concretely it is `normalize(face_normal × edge_vector)`, with the
+edge vector running from the edge's first vertex to its second in the face's
+loop-winding order. The code below reverses both the edge vector and the
+product, which gives the same vector:
 
 ```
    fn face_edge_tangent(rail_edge, face) -> Vec3 {
