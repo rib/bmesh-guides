@@ -243,8 +243,11 @@ For `d_in = (1, 0, 0)` and `d_out = (0, 1, 0)` on a face with normal `+z`, the
 tangent is along `(−1, 1, 0)`. The product `d_in × d_out` is negated when its dot
 product with the face normal is negative, as at a reflex corner. A corner is
 straight when each component of `d_in` is within ten single-precision epsilons
-(about `1.19e-6`) of the same component of `d_out`. The face normal then replaces
-the product. `normalize_or_zero` is the routine of
+(about `1.19e-6`) of the same component of `d_out`, the limit included. The
+face normal then replaces the product, with no check of the sign: `d_in + d_out`
+has a length of about 2 there, and with a current normal the product already points
+into the face. The tangent is perpendicular to the side and to the stored normal,
+so a tilted stale normal takes it out of the face's plane. `normalize_or_zero` is the routine of
 [`../BMESH.md`](../BMESH.md) §11.1.4, here and in the code below.
 
 The face normal is the stored one, which the operator does not recompute
@@ -594,40 +597,101 @@ vertex per boundary vertex and an extra strut pair per boundary edge.
 ### 6.1 The boundary inset-frame vert
 
 For each vertex of a boundary edge, create one extra inset-frame-style vertex
-(call it `boundary_frame[i]`, indexed by its original vertex), placed like the
-per-loop inset vert (§4.2) but using a **boundary tangent** instead of the face
-tangent. Take the boundary edges meeting at the vertex (up to two) and their
-tagged faces. The reference normal is the normalised sum of those faces' stored
-normals, which the operator does not recompute
-([`../BMESH.md`](../BMESH.md) §11.3). The boundary tangent is the cross product
-of the summed rim direction with that reference normal, normalised: it lies
-across the rim, and its sign is chosen so it points away from the faces'
-interior, so the cap closes outward. The shell-angle even-offset factor, when
-enabled, uses the angle the two boundary edges subtend measured around the
-reference normal, rather than the face corner angle. The §4.3 rule turns that
-angle into the factor. With zero stored normals
-the reference normal and the boundary tangent are zero, so the boundary frame
-vert sits on the vertex (plus the §4.2 normal term, which is zero too).
+(call it `boundary_frame[i]`, indexed by its original vertex). It is placed like
+the per-loop inset vert (§4.2), with a **boundary tangent** in place of the face
+tangent. Find that tangent in these steps:
 
-A vertex with only one boundary edge (it sits where a single boundary-edged face
-meets otherwise-interior geometry) is a degenerate case: the tangent is taken
-from that one edge alone and the even-offset factor is skipped for it (there is
-no two-edge angle to measure).
+1. **Take two boundary edges.** Walk the vertex's disk cycle from its anchor
+   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.1, §6.5) and take the
+   first two edges with the §3 boundary bit, `a` and `b`. They need not belong to
+   one face. Each has exactly one tagged face.
+2. **Average the normals.** The reference normal is the normalised sum of the two
+   faces' stored normals. If one face holds both edges, its normal counts twice.
+3. **Sum the directions of travel** along the rim, from the far end of `a`,
+   through the vertex, to the far end of `b`. Each direction is a unit vector.
+   The sum is not normalised.
+4. **Cross** that sum with the reference normal, and normalise the product.
+5. **Choose the sign.** Add the two edge tangents ([`INSET.md`](INSET.md) §4.3),
+   which point into the faces. Negate the result of step 4 if its dot product
+   with that sum is greater than zero.
+
+In the code, a `BoundaryEdge` has two fields: `face` is the edge's one tagged face,
+and `other_end` is the position of its far vertex. `edge_tangent` is the tangent of
+[`INSET.md`](INSET.md) §4.3 for that edge in that face.
+
+```rust
+fn boundary_tangent(corner: Vec3, edges: &[BoundaryEdge]) -> Vec3 {
+    let (reference, travel, into_faces) = match edges {
+        [a, b, ..] => (
+            (a.face.normal + b.face.normal).normalize_or_zero(),
+            (corner - a.other_end).normalize_or_zero()
+                + (b.other_end - corner).normalize_or_zero(),
+            edge_tangent(a) + edge_tangent(b),
+        ),
+        [a] => (a.face.normal, corner - a.other_end, edge_tangent(a)),
+        [] => unreachable!(),
+    };
+    let outward = travel.cross(reference).normalize_or_zero();
+    if outward.dot(into_faces) > 0.0 { -outward } else { outward }
+}
+```
+
+There is no straight case and no threshold. With the two edges in line, the two
+directions of travel are equal and their sum has a length of about 2, so step 4
+is at its most accurate there. The sum of the directions from the corner to the
+two far ends cancels at such a vertex and leaves only rounding. It gives no
+direction.
+
+Example: the face `(0, 0)`, `(5, 4)`, `(10, 8)`, `(−3, 14)` at `z = 0` has normal
+`+z`. At `(5, 4)` the boundary tangent is `(4, −5, 0) / √41`, out of the face, and
+the face tangent (§4.3) is its opposite. At a `thickness` of 0.5 the boundary
+frame vert is at `(5.156, 3.805)` and the inset-frame vert at `(4.844, 4.195)`.
+
+At a straight corner of one face the two tangents are opposite, up to rounding,
+whatever normal is stored. With a current normal the sign in step 5 puts the
+boundary frame vert outside the face at a reflex corner too, because it comes from
+the edge tangents and not from the corner's bisector.
+
+The stored normals are read as they are ([`../BMESH.md`](../BMESH.md) §11.3), so a
+stale one has these effects:
+
+- **Tilted by less than 90° from the true normal.** The boundary tangent turns,
+  because it is perpendicular to the reference normal. The face tangent of a bent
+  corner does not. It lies in the plane of the corner's two sides, and the stored
+  normal only chooses its sign (§4.3).
+- **More than 90° from the true normal.** Both tangents also change sides: the
+  boundary frame vert goes into the face and the inset-frame vert out of it.
+
+The boundary tangent is zero in these cases, and the boundary frame vert then sits
+on the vertex, apart from the §4.2 normal term:
+
+- The reference normal is zero: the stored normals are zero, or the two faces'
+  normals are opposite.
+- The rounded directions of travel are exactly opposite. This happens only where
+  the rim folds back on itself, and the rounding is that of the folds in §4.3.
+- The sum of the directions is parallel to the reference normal, which takes a
+  stale normal.
+
+The shell-angle even-offset factor, when enabled, uses the angle the two boundary
+edges subtend measured around the reference normal, rather than the face corner
+angle. The §4.3 rule turns that angle into the factor.
+
+A vertex with only one boundary edge uses that edge alone, as the `[a]` arm shows.
+Such a vertex needs an edge with three or more tagged faces. An example is the
+centre of a closed ring of tagged faces with one more tagged face standing on a
+spoke: that face's other edge at the centre is the only boundary edge there.
+The even-offset factor is skipped for it, because there is no two-edge angle to
+measure.
 
 Each boundary vertex gets exactly one boundary vert, created the first time a
-boundary edge touches it (a per-vertex guard prevents duplicates).
+boundary edge touches it (a per-vertex guard prevents duplicates). Which edge
+touches it first does not affect the position.
 
-This two-edge assumption is *exact* on a manifold rim, where each boundary vertex
-has precisely two boundary edges (the rim arriving and the rim leaving). On a
-non-manifold region a boundary vertex can have **more than two** boundary edges
-(e.g. the spine vertex of a radial-`k` fan, §11.4). The per-vertex guard above is
-what makes this well-defined: the single boundary vert is built and its tangent
-fixed by the **first** boundary edge to touch the vertex (and that edge's
-incident tagged face), then every later cap quad at that vertex reuses it
-unchanged. The tangent is therefore one representative direction rather than a
-multi-fork average, but it is deterministic — see §11.4 for the full treatment of
-the >2-boundary-edge cap, including why the topology is unconditional even though
-the cap *position* is a single first-touch tangent.
+On a manifold rim a boundary vertex has two boundary edges for each fan of faces
+that meets there, and one fan is the ordinary case. A vertex where fans touch,
+or the spine vertex of a radial-`k` fan (§11.4), can have more than two. Step 1
+takes the first two in the disk cycle and ignores the others. Every cap quad at
+that vertex uses the one boundary vert.
 
 ### 6.2 The boundary strut pair
 
@@ -799,10 +863,12 @@ case that distinguishes wireframe's interior tubes from its boundary caps.
 
 This is the case where the tagged region is *not* a manifold patch: an edge is
 shared by **three or more** tagged faces (a radial fan deeper than two), or a
-vertex is touched by **more than two** boundary edges. The behaviour here is
-fully determined — there is no special-casing, no rejection, and no
-input-order dependence — because every phase of §4–§6 is written per-corner and
-per-edge, so the radial fan depth simply scales the per-edge work. This section
+vertex is touched by more than two boundary edges. The behaviour here is
+fully determined. There is no special case and no rejection, because every phase of
+§4–§6 is written per-corner and per-edge, so the radial fan depth simply scales the
+per-edge work. The topology does not depend on input order. The cap position at a
+vertex with more than two boundary edges does: it follows the vertex's disk order
+(§6.1 step 1). This section
 pins exactly *how* the existing rules compose on such an input, so an implementor
 gets the same topology BMesh does without inventing a non-manifold sub-algorithm.
 
@@ -882,15 +948,13 @@ at that vertex hinge on that single boundary vert.
 The §6.1 boundary tangent is derived assuming *at most two* boundary edges meet
 at the vertex (the well-defined rim-corner case). With more than two, there is no
 canonical "tangent along the rim" — the rim forks. BMesh resolves this
-**deterministically**: the boundary vert is created the first time any boundary
-edge touches the vertex, and its tangent is fixed by the first-touch
-configuration (the first boundary edge processed at that vertex and that edge's
-incident tagged face), then reused unchanged for every subsequent cap quad at
-that vertex. The result is therefore stable and reproducible — the same input
+deterministically: §6.1 takes the first two boundary edges in the vertex's
+disk cycle, with the one tagged face of each, and every cap quad at that vertex
+uses the resulting vert. The result is therefore stable and reproducible — the same input
 always yields the same cap geometry, and the topology is unconditionally the
 counts above — but the cap's *placement* is a single representative tangent, not
 a per-fork average. An implementor reproducing BMesh must match the topology
-exactly and should treat the cap position as the §6.1 first-touch tangent rather
+exactly and should take the cap position from the §6.1 two-edge tangent rather
 than attempting a multi-edge bisector; the position is compared within the §13
 tolerance, and the well-defined axis is the topology, which is exact.
 
