@@ -127,8 +127,9 @@ the bookkeeping of earlier ones.
    For each new copy that lies on the *tagged* side, compute a direction and
    distance for it to move inward and apply that displacement.
 4. **(Optional) re-interpolate face attributes** (§7). If `use_interpolate` is
-   on, the customdata for tagged-side faces is rebaked from the snapshot
-   taken in §4.5, using the new corner positions in the source face's plane.
+   on, the customdata of every face at a seam end, tagged or not, is rebaked
+   from the snapshot taken in §4.5, using the new corner positions in that
+   face's plane.
 5. **Build wall quads** (§6). For each boundary edge's `SplitEdge` record,
    build a four-vert face spanning the original (untagged-side) edge and its
    new (tagged-side) copy. Copy or merge loop customdata across the seam.
@@ -282,9 +283,12 @@ tagged-face loops on `e_new` and all untagged-face loops on `e_old`.
 ### 4.5 (Optional) customdata snapshot
 
 If `use_interpolate` is enabled, the algorithm at this point also takes a
-snapshot of the face-corner and per-vertex-corner customdata for every face
-that is adjacent (via any vertex of any seam edge) to the seam region. The
-snapshot records, per face:
+snapshot of every face that has a corner at either end of a seam edge. The face's
+tag is not tested, so unselected faces are captured too, and one that meets the
+region only at a seam end counts. A tagged face with no corner at a seam end is not
+captured. Each face is captured once, and the order of capture does not show in the
+result: the snapshots are read back in the order given in §7. The snapshot
+records, per face:
 
 - the source face handle,
 - a deep copy of each loop's customdata block,
@@ -297,9 +301,12 @@ zero-normal frame, which keeps `x` and `y`. A face at right angles to the `xy` p
 then flattened to a segment, and even a corner that does not move can take other
 corners' values in phase four ([`../BMESH.md`](../BMESH.md) §10.1.3).
 
-The deep copies are necessary because the inset will overwrite those blocks
-during phases three through five; without a snapshot, the re-interpolation
-in phase four would see corrupted data.
+Phase four writes the layers of one face after another, and neighbouring faces
+share vertices. The deep copies let each face blend the values from before the
+inset, not those a neighbour has just written. They also serve within one face,
+whose corners are written one at a time while the later ones still need the original
+values. In phase five the far loops of the walls copy the corner blocks from before
+the offset (§6.2).
 
 The snapshot is allocated from a memory arena that the operator owns for the
 duration of the run and frees on exit.
@@ -1923,13 +1930,13 @@ of the step-5 gate:
 
 ## 7. Phase four — face re-interpolation
 
-If `use_interpolate` is enabled, the tagged faces themselves now have moved
-corners but stale per-corner attributes (the loop customdata was sampled at
-the *old* corner positions in §4.5 but the corners have since moved). Phase
-four rebakes each snapshotted face's customdata so attributes look smooth
-across the new corner geometry.
+If `use_interpolate` is enabled, phase four resamples the layers of every face
+captured in §4.5 at the face's present corners, once every vertex has been split
+and moved and before any wall is built. The faces are taken in storage order
+([`../BMESH.md`](../BMESH.md) §3), whatever their tags, their order in the input
+or the order they were captured in.
 
-For each snapshotted face:
+For each captured face:
 
 1. Project the current (post-displacement) corner positions into the
    face-local 2D plane using the frame stored in the snapshot (§4.5), so the new
@@ -1943,9 +1950,49 @@ For each snapshotted face:
    and blend every per-loop and per-vertex layer by that single weight vector
    under its per-layer policy (§10.1.4). Per-vertex attributes use the same
    weight vector as the per-loop attributes for that corner.
-3. Write the resampled values to the live face's loops and verts.
+3. Write the resampled values to the corner's loop, and to the vertex that loop
+   holds now. If §5 split the vertex, that is the copy in the face's own fan.
 
-This treats the face as a 2D polygon with attributes sampled at its *original*
+A vertex is written once by each captured face that has a corner at it, and each
+write replaces the last. It keeps the values of the face stored last among them.
+Nothing later in the operator writes vertex layers. A loop belongs to one face, so
+the order does not affect loop layers here.
+
+```text
+faces in storage order   A        B        C
+vertex v is in           A                 C
+v's layers               from A   from A   from C   <- kept
+```
+
+The face stored last can be one outside the region. Cutting the seams usually puts
+the faces outside in fans of their own, on vertices that do not move. A declined
+edge (§4.1) is not cut and keeps region faces and an outside face in one fan. If
+that fan is offset (§5), the outside face's corner moves with it, and the vertex
+keeps the outside face's result when that face is stored last.
+
+BMesh keys this order on the face index. Every operator run numbers the faces
+`0..n` in storage order before the operator's body starts, and inset adds and
+removes no face before phase four. An index left stale by an earlier edit is
+overwritten and cannot show in the result. An implementation without face indices
+can sort the captured faces by storage position, or walk the faces in storage order
+and skip those without a snapshot.
+
+The faces round a moved vertex usually disagree, because each blends its own
+corners at the new position. On a flat region with an inward offset, the vertex
+usually ends up inside one face and outside the others. Take region triangles
+`[0,1,2]` and `[0,2,3]` with corners `0 = (0,0)`, `1 = (2,0)`, `2 = (2,2)` and
+`3 = (0,2)`, and a vertex layer that is 8 at vertex 2 and 0 elsewhere. If vertex 0 moves to `(0.5, 0.25)`, `[0,1,2]` gives it
+`0.125 · 8 = 1` and `[0,2,3]` gives it `0.25 · 8 = 2`. It keeps the 2 if `[0,2,3]`
+is stored after `[0,1,2]`, and the 1 if before.
+
+A layer that is affine in position gives the same value from every face, up to
+rounding, when the captured faces at the vertex and its new position are all in one
+plane and none of those faces has zero area or an outline that touches itself.
+On a fold the last writer shows even in an affine layer. Take a layer equal to `z`,
+one face in `z = 0` and one in `x = 0`, and a shared vertex moved to
+`(0.2, 0.2, 0.2)`. The first face gives it 0 and the second 0.2.
+
+The resample treats each face as a 2D polygon with attributes sampled at its *original*
 (snapshot) corners and resampled at its new corners. The weight algorithm is
 load-bearing for lane-for-lane UV parity: it is mean value coordinates, **not**
 a triangle-fan barycentric or a bilinear quad blend — for any tagged face with
@@ -1963,11 +2010,10 @@ should expect:
   lie there too ([`../BMESH.md`](../BMESH.md) §10.1.3). The blend still runs, and it
   can change a 32-bit integer above `2^24` or a deform-weight row
   ([`../BMESH.md`](../BMESH.md) §10.1.4).
-- **Faces outside the region are rebaked too.** Every face incident to a
-  seam-edge vertex is snapshotted, on the untagged side as well, and step 3
-  writes the result back to its loops and verts. A corner that has not moved
-  gets the result above, exceptions included: `16777217` on such a face normally
-  becomes `16777216` although the inset did not move the face.
+- **Faces outside the region are rebaked too.** Step 3 writes the result back to
+  their loops and verts. A corner that has not moved gets the result above,
+  exceptions included: `16777217` on such a face normally becomes `16777216`
+  although the inset did not move the face.
 - **Corners that land on a polygon edge blend linearly along that edge.** A
   moved corner that happens to slide onto the segment between two recorded
   corners resamples as the linear blend of just those two — the
@@ -2608,7 +2654,8 @@ face is treated as its own one-face region. The phases collapse to:
    being inset rather than a snapshot of several tagged faces. The exact
    wall-corner→source-loop correspondence is in §10.1.
 4. **(Optional) re-interpolate** the source face's customdata, mirroring
-   §7 — but on a single face, with no need to over-snapshot. See §10.2.
+   §7 — but on a single face, where region inset captures every face
+   with a corner at a seam end (§4.5). See §10.2.
 
 The customdata-merge step (§6.3) is not needed for individual inset because
 adjacent wall faces meet at corners on the *outside* of the face (between
@@ -2718,7 +2765,7 @@ face — there is no behavioural difference in the resample itself, only in the
 surrounding bookkeeping:
 
 - **Snapshot scope is one face, not a neighbourhood.** Region inset
-  over-snapshots every face incident to any seam-edge vertex (§4.5), because
+  captures every face with a corner at a seam end (§4.5), because
   its seam touches several faces. Individual inset's "region" is the one
   face, and its walls draw their loop customdata from that one inset face's
   own loops (§10.1) — never from a neighbour. So the only snapshot needed is
@@ -2864,7 +2911,7 @@ fn inset_region(mesh: &mut Mesh, params: InsetRegionParams) -> Vec<FaceRef> {
     }
 
     // Phase 2: snapshot customdata, separate seams.
-    let snapshots = if params.use_interpolate { snapshot_neighbouring_faces(mesh, &split_edges) } else { Default::default() };
+    let snapshots = if params.use_interpolate { capture_faces_at_seam_ends(mesh, &split_edges) } else { Default::default() };
 
     for s in &mut split_edges {
         if !is_mesh_boundary(mesh, s.e_old) {
@@ -2892,7 +2939,8 @@ fn inset_region(mesh: &mut Mesh, params: InsetRegionParams) -> Vec<FaceRef> {
 
     // Phase 4: re-interpolate.
     if params.use_interpolate {
-        for snap in &snapshots { rebake_face_attributes(mesh, snap); }
+        // In face storage order: the last face written decides a shared vertex (§7).
+        for snap in snapshots.in_face_storage_order(mesh) { rebake_face_attributes(mesh, snap); }
     }
 
     // Phase 5: build walls.
