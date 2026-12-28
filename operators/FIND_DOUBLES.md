@@ -21,7 +21,7 @@ own seam map before a single combined weld.
 
 Find-doubles makes **no topological decision of its own** about *how* to merge —
 that is weld-verts' job. Its only decisions are geometric (which verts are
-within `dist` of each other) and a tie-break (which vert of a cluster is the
+within `dist` of each other) and a choice (which vert of a cluster is the
 survivor). Everything about how the merge then plays out — collapsed edges,
 reaped faces, duplicate faces — is inherited from weld-verts and is not the
 concern of this document.
@@ -38,8 +38,8 @@ map slot. The input mesh is unchanged on return.
 |---|---|---|---|
 | `verts` | vert set | (required) | The candidate verts to dedup. Only these verts are considered; a vert outside this set is never a source and never a target, even if it sits exactly on top of an input vert. |
 | `keep_verts` | vert set | empty | A subset of "protected" verts that may be chosen as survivors but are **never** mapped away. A keep-vert always maps to itself (so it can absorb others) and is never the *key* of a map entry. See §5. |
-| `dist` | float | (required) | The merge distance. Comparisons are made on squared distance against `dist²` to avoid the square root. The **boundary** at exactly `dist` is mode-dependent (this is load-bearing for parity — see §3.1 and §4.1): the spatial pass merges a vert at *exactly* `dist` (non-strict `≤ dist²`), while the connected pass does **not** (strict `< dist²`). |
-| `use_connected` | bool | `false` | When clear, proximity is judged purely spatially over all input verts (the §3 KD-tree pass). When set, two verts merge only if they are within `dist` **and** reachable from one another along the mesh's incidence — both across incident edges *and* across the non-edge-adjacent corners of incident n-gon faces — with every step staying within `dist` of the cluster origin (the §4 connected pass). |
+| `dist` | float | (required) | The merge distance. Comparisons are made on squared distance against `dist²` to avoid the square root. The boundary depends on the mode: the spatial pass merges a vert at exactly `dist` (`<= dist²`, §3.1), and the connected pass does not (`< dist²`, §4.1). The connected pass uses `dist²` only, so the sign of `dist` has no effect there. In the spatial pass a negative `dist` merges nothing, except where rounding hides it (§3.1). |
+| `use_connected` | bool | `false` | When clear, proximity is judged purely spatially over all input verts (the §3 k-d tree pass). When set, two verts merge only if they are within `dist` **and** reachable from one another along the mesh's incidence — both across incident edges *and* across the non-edge-adjacent corners of incident n-gon faces — with every step staying within `dist` of the cluster origin (the §4 connected pass). |
 
 The operator emits one output slot:
 
@@ -107,51 +107,138 @@ positions are within `dist`. This is the "merge by distance" behaviour: snap
 together anything that coincides geometrically, regardless of whether the verts
 were ever connected.
 
-### 3.1 The proximity structure
+### 3.1 The search tree
 
-Build a spatial index (a 3-D k-d tree is the natural choice) over the positions
-of all input verts, keyed by the vert's **index within the input set** (not its
-mesh index). The index supports the one query the algorithm needs: *given a
-radius `dist`, report all groups of points that are within `dist` of each
-other*. Conceptually this is a **duplicate-clustering** query — it walks the
-points and, for each not-yet-claimed point, gathers every other point inside
-the `dist` ball and forms a cluster.
+The pass looks verts up in a 3D search tree (a k-d tree). The order of the points in the
+tree decides which vert each search starts from, and so which vert survives and which
+cluster takes a vert that two could claim. An implementation has to build the same tree and
+walk it in the same order. All arithmetic is `f32`, without fused multiply-add.
 
-The squared-distance comparison avoids any square root in the inner loop. In
-the spatial pass the test is **non-strict**: a point is reported as a neighbour
-when `len² ≤ dist²`, so a vert sitting at *exactly* `dist` from another **does**
-cluster with it. This is the opposite boundary convention from the connected
-pass (§4.1), which uses a strict `< dist²` test and so does **not** merge a vert
-at exactly `dist`. The difference is observable only on the boundary, but it is
-load-bearing for parity — a vert placed at the threshold merges under one mode
-and not the other on the same `dist`.
+**Building it.** Make a list of points, one for each input vert in input order. Each holds
+the vert's position and its index in the input. To arrange a list on an axis, starting with
+the whole list and `x`:
 
-### 3.2 The per-vert "duplicate target" array
+1. Reorder the list with `select_middle` from
+   [`BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §7.3, by the
+   coordinate on the axis. The point at position `len / 2` (rounded down) is the node.
+2. Arrange the points before it, the low subtree, and the points after it, the high
+   subtree, each on the next axis. `x` is followed by `y`, `y` by `z` and `z` by `x`.
 
-The pass works through a single integer array `target` of length `verts_len`,
-indexed by input-set position. Each slot holds one of:
+An empty list is left alone. A list of one point is a node on `x`, at whatever depth it is.
+The tree needs no links, because the node of any subtree is at
+the middle of its part of the list.
 
-- `-1` — "not yet classified / no duplicate found" (the initial value for a
-  non-keep vert).
-- `i` (its own index) — "this vert is a survivor / a target others may map
-  onto".
-- `j` (some other index) — "this vert is a duplicate of input vert `j`"; `j` is
-  guaranteed to itself be a survivor (`target[j] == j` or `target[j] == -1`
-  before it is finalised — see §4.4).
+The arranged list is also the **search order** of §3.3 and §3.4: the low subtree, then the
+node, then the high subtree, at every level. While no two compared coordinates are equal,
+the search order depends on the positions only, whatever order the verts are given in. The
+input order matters where coordinates are equal, because `select_middle` moves equal points.
+If the input is two verts that differ only in `z`, the second is searched first.
 
-The clustering query fills this array: for each cluster it discovers, it picks
-the survivor index (per §4.4), sets that slot to point at itself, and sets
-every other cluster member's slot to the survivor's index. Slots that no
-cluster ever claims stay `-1` (they are lone verts).
+**Searching it.** A search has a centre, which is the position of one of the points. At each
+node, starting at the root, let `s` be the node's coordinate and `c` the centre's on the
+node's axis:
 
-### 3.3 Seeding keep-verts as survivors
+1. If `c + dist < s`, search the low subtree only. The node is not tested.
+2. Otherwise, if `c - dist > s`, search the high subtree only. The node is not tested.
+3. Otherwise test the node. It is found if its squared distance to the centre is
+   `<= dist * dist`. Then search the high subtree, and after it the low one.
 
-Before clustering runs, every `keep_verts` member's slot is pre-set to its own
-index (`target[i] = i`), marking it a survivor up front. This forces the
-clustering to treat a keep-vert as a fixed target: any ordinary vert that lands
-in a cluster containing a keep-vert maps onto the keep-vert rather than onto
-some other ordinary member. §5 covers the keep-vert semantics in full,
-including what happens when two keep-verts fall in the same cluster.
+The points are found in the order of these steps: a node, then its high subtree, then its
+low one. This is not the search order above. It matters only for the rounding of the sum in
+§4.4.
+
+A vert at exactly `dist` is found, unlike in the connected pass (§4.1).
+
+**What a search skips.** Steps 1 and 2 can skip a point that the test in step 3 would
+accept, for two reasons:
+
+- The sums are rounded. This matters where the difference of two coordinates is not exact in
+  `f32`: one is small next to `dist`, or they have opposite signs.
+- The squares leave the range of `f32`. With `dist` below about 2.6e-23, `dist * dist` is 0,
+  and so is the squared distance of points that are further apart than `dist` but as close as
+  that. With `dist` above about 1.8e19, `dist * dist` is infinite and step 3 accepts every
+  distance that is not NaN. Steps 1 and 2 still compare with `dist` itself, but only on the
+  axes of the nodes on the way.
+
+Two results of the rounding:
+
+- Reach can be one-sided. Take `dist` 1, vert 0 at `(-1, 0, 0)` and vert 1 at
+  `(2e-8, 0, 0)`. From vert 0, `c + dist` is 0, which is below 2e-8, so step 1 skips vert 1.
+  From vert 1, `c - dist` rounds to -1, so vert 0 is tested. The squared distance rounds to
+  1, and it is found.
+- The axis of a single point shows. Take `dist` 1, vert 0 at `(-4.4703484e-8, 0, 0)`, vert 1
+  at `(1, 0, 0)` and vert 2 at `(-5, 0, 0)`. Vert 0 is the root and 1 its high subtree. From
+  vert 0, `c + dist` rounds to a value just below 1, so vert 1 is skipped on `x`. On `y`, the
+  axis of its depth, it would be found.
+
+**When a search misses its own centre.** With finite positions and a `dist` that is not
+negative, a search always finds its own centre. It can miss it in these cases:
+
+- The centre has an infinite or NaN coordinate. Its distance to itself is NaN, which is not
+  `<= dist * dist`. If the coordinate is infinite and `dist * dist` overflows to infinity, it
+  still finds other verts.
+- Another vert has a NaN coordinate. No comparison with NaN is true, so `select_middle` can
+  leave points on the wrong side of a node, and steps 1 and 2 then skip them. The node with
+  the NaN skips nothing itself and is never found.
+- `dist` is negative. Its sign is not checked. Step 1 or 2 applies at a node unless `dist` is
+  lost in rounding, that is, unless `c + dist` and `c - dist` both round to `s`. Step 3 then
+  compares with `dist * dist`, which is not negative. So two verts at `(1, 1, 1)` merge with
+  `dist` -1e-9, and two at the origin do not.
+
+### 3.2 The per-vert target
+
+The pass fills an array `target`, indexed like the input. A slot holds one of:
+
+- `-1`: empty. A later search or flood can still claim the vert.
+- The vert's own index: it is a keep-vert, the survivor of a cluster, or a lone vert that
+  was closed by its own search (§3.4). Nothing claims it any more.
+- Another index: the vert maps onto that one.
+
+Once a slot is filled, §3.4 never changes it. The connected pass uses the same array and
+never changes a filled slot, but it leaves the slot of a lone vert empty (§4.1).
+
+### 3.3 Keep-verts take what they reach
+
+Each `keep_verts` member that is in the input gets its own index in its slot. Then a search
+around each of them claims every vert found that is not itself a keep-vert:
+
+- A vert within reach of several keep-verts maps onto the nearest of them.
+- If two are equally near by squared distance, it maps onto the one with the lower index.
+
+The order of these searches makes no difference. No centre is computed here, and a claimed
+vert claims nothing in turn.
+
+### 3.4 Clusters of the remaining verts
+
+Go through the verts in search order (§3.1). Skip a vert whose slot is filled. Any other is
+the **start** of a cluster:
+
+1. Search around it, and list every vert found whose slot is empty, in the order found. The
+   start is one of them unless the search missed it (§3.1).
+2. If the list is empty, go on to the next vert. The slot of this one stays empty.
+3. Add the start to the end of the list, whether or not it is there already.
+4. Choose the survivor from the list by §4.4, and write its index to the slot of every vert
+   in the list. The start is always in it, so its slot is always filled here.
+
+A start that finds only itself goes through steps 3 and 4 too. It is its own survivor, and
+its filled slot keeps later starts from claiming it. This matters where reach is one-sided:
+in the first example of §3.1, vert 0 is searched first and finds only itself. Vert 1 then
+reaches it, but 0 is taken, and the map is empty.
+
+A vert within reach of two starts goes to the one that comes first in search order, however
+near the other is. Reach is measured from the start only. Two members can be up to twice
+`dist` apart, and a vert that is within `dist` of the survivor but not of the start stays
+out.
+
+```
+   along x, dist = 1:
+
+      1 ------- 2 --------- 0
+      0        0.75        1.6
+
+   The search order is 1, 2, 0. Vert 1 starts, finds 2 and claims it. Vert 2 is skipped.
+   Vert 0 finds 2 and itself, but 2 is taken, so 0 stays alone. The map is { 2 -> 1 }.
+```
 
 ---
 
@@ -165,19 +252,47 @@ sheets are not edge-connected through the near region.
 
 ### 4.1 The flood from each unclaimed vert
 
-Walk the input verts in order. For each vert `i` that is not yet claimed
-(`target[i]` is `-1`, or it is its own survivor), start a **flood**:
+Go through the input verts in order. Skip a vert that maps onto another. Any other vert `i`,
+whether its slot is empty or holds its own index, is a **seed**. Flood from it:
 
-1. Record `i`'s position as the **cluster origin** `co`.
-2. Push `i` onto a work stack and treat it as the cluster's first member.
-3. While the stack is non-empty, pop a member `c` and collect every **candidate
-   neighbour** of `c` (the two stepping modes below). For each candidate `o`:
-   - If `o` is an input vert (look its index up in a vert→index map built once
-     at the start), **and** `o` is still unclaimed, **and** `o`'s position is
-     within `dist` of the *cluster origin* `co` under a **strict** test
-     (`len²(o, co) < dist²` — note the strict `<`, in contrast to the spatial
-     pass's non-strict `≤` in §3.1), then `o` joins the cluster: set
-     `target[o] = i` and push `o` onto the stack.
+1. Take `i`'s position as the cluster origin. Leave its slot as it is.
+2. Push `i` onto a work stack.
+3. While the stack is not empty, pop a vert `c` and go through its candidate neighbours (the
+   two stepping modes below). Claim a candidate `o` if it is an input vert, its slot is empty
+   and its squared distance to the origin is `< dist * dist`: set `target[o] = i` and push
+   `o`. The test is strict, unlike the spatial pass's `<=` (§3.1).
+
+**The seed's own slot** is filled only when the flood claims the seed itself. The seed is a
+candidate like any other vert, at distance 0:
+
+- A seed that claims another vert always gets its slot filled. The first vert it claims is a
+  neighbour, and when that one is popped, the seed is a candidate of it. The seed is then a
+  survivor that nothing can claim.
+- A seed that claims nothing usually keeps an empty slot, and a later flood can claim it.
+- The exception is a seed that a face of more than three sides visits twice. From one of its
+  corners the other is a candidate, so the seed claims itself. It then has a filled slot and
+  no cluster, and no later flood can claim it.
+
+A flood can therefore claim any vert with an empty slot, seeds before it in the input
+included, and it goes on through them. It neither claims nor passes through a vert whose
+slot is filled or that is not in the input.
+
+```
+   dist = 1, wire edges 0-2 and 1-2:
+
+          2 (0.6, 0.9)          0 to 2 is 1.08, 1 to 2 is 0.95, 0 to 1 is 0.9
+         / \
+        0   1
+     (0, 0) (0.9, 0)
+
+   Seed 0: its only neighbour, 2, is too far. It claims nothing and its slot stays empty.
+   Seed 1: claims 2. From 2 the candidates are 0, which is within dist of 1 and open, and
+   1 itself. Both are claimed. The map is { 0 -> 1, 2 -> 1 }.
+```
+
+The order within a flood makes no difference to the map. A flood claims every vert that it
+can reach from the seed through open input verts within `dist` of the origin, whichever it
+visits first. The order of the seeds does matter.
 
 The candidate neighbours of a stepping vert `c` come from **two** stepping
 modes, both consulted:
@@ -191,6 +306,9 @@ modes, both consulted:
   corner is already an edge-neighbour, so the face-corner step adds nothing
   there and is skipped; on a quad or larger n-gon it reaches the corner(s)
   "across the interior" of the face, which no edge connects directly to `c`.
+  If the face visits `c` more than once, do this from each of its corners,
+  leaving out only that corner and the two beside it. The other corners of `c`
+  are then candidates.
 
 The face-corner step is what lets the flood claim a vert that sits at the *far*
 corner of a shared n-gon. Two verts that are diagonally opposite across one
@@ -224,10 +342,9 @@ each point where the running distance from the previous seed first exceeds
    targetmap: b -> a, c -> a.   (d unmatched, omitted.)
 ```
 
-This is the defining behavioural difference from the spatial pass, where the
-k-d-tree clustering uses its own internal grouping radius. The two modes can
-therefore produce **different** maps on the same input and `dist`; the tests
-in §10 (and the per-row parity matrix in `BMESH_PARITY.md`) pin each independently.
+The spatial pass also measures from the start of a cluster (§3.4), but it takes the starts
+in the order of the tree instead of the input, and lets a central member survive. The two
+modes can therefore give different maps for the same input and `dist`.
 
 ### 4.3 The connectivity guard
 
@@ -242,41 +359,72 @@ What stays excluded is a vert that is close in space but genuinely
 disconnected — sharing neither an edge nor a face with the cluster.
 
 A vert with no incident edges *and* no incident face (a fully isolated input
-vert) seeds a cluster of size one and is never anyone's target or source — it
-contributes no map entry. This is the connectivity guard that distinguishes §4
-from §3, where an isolated vert can still merge with a coincident neighbour by
-pure proximity.
+vert) claims nothing and no flood reaches it, so it contributes no map entry.
+This is the connectivity guard that distinguishes §4 from §3, where an isolated
+vert can still merge with a coincident neighbour by pure proximity.
 
 ### 4.4 Choosing the survivor of a cluster
 
-The survivor is the cluster member whose map slot ends up pointing at itself;
-every other member points at the survivor. The rule differs subtly between the
-two modes, and the §3 spatial mode's rule is the more carefully specified:
+In the **connected mode** the survivor is the seed of the flood (§4.1). It need not be the
+member with the lowest index, because a flood can claim an earlier seed.
 
-- **Connected mode (§4).** The survivor is the **seed** of the flood — the
-  first unclaimed vert encountered in input order that started the cluster.
-  Members are claimed as they are reached and all point back at the seed.
+In the **spatial mode** it is the member closest to the cluster's centre, where the start
+counts twice:
 
-- **Spatial mode (§3), cluster of exactly two.** No centroid is computed; the
-  survivor is the member with the **lower input index**, for a stable,
-  order-independent choice. The higher-index member maps onto it.
+1. If the list of §3.4 has two entries, the survivor is the one with the lower index, and no
+   centre is computed. Normally the two are the start and itself, which makes a lone vert its
+   own survivor. They are different verts only if the search missed the start and found
+   exactly one other. A start that finds itself and one other gives three entries.
+2. Otherwise add up the positions of the entries in list order, from zero, and divide each
+   component by the number of entries. The start is normally there twice, so it counts twice.
+3. The survivor is the entry with the smallest squared distance to that point. Among equal
+   distances, the lowest index wins.
 
-- **Spatial mode (§3), cluster of three or more.** Compute the cluster
-  **centroid** (the average of all member positions). The survivor is the
-  member **closest** to that centroid — the "most central" vert — with the
-  **lower input index** breaking ties when two members are equidistant from the
-  centroid. (The centroid here is only a *selection* device; unlike weld-verts'
-  `use_centroid`, the survivor is **not moved** to the centroid — it keeps its
-  own position.)
+NaN distances make the order of the comparison matter. The start is the best at first, and
+each vert found is compared with the best in the order of the list. It takes over if it is
+closer, if it is equally close with a lower index, or if either distance is NaN.
 
-The centroid-closest rule for larger clusters picks a survivor near the
-geometric middle of the duplicates, which keeps the survivor's position
-representative of the group even though no averaging is applied. The
-lower-index tie-break makes the choice deterministic, which the parity contract
-(§10) requires.
+The survivor keeps its own position. The centre only selects it.
 
-If the cluster contains a keep-vert, the survivor selection is overridden — see
-§5.
+For a **pair** the centre is one third of the way from the start to the other vert, so the
+start survives. That is the vert that comes first in the search order, whichever index it
+has. There are two exceptions. Verts at the same position are equally far from the centre,
+and the lower index survives. The same can happen when two verts are only a few units in the
+last place apart, where rounding decides the distances.
+
+In a **larger cluster** the second count pulls the centre towards the start. Take `dist` 0.6
+and a triangle with vert 0 at `(0.5, 0, 0)`, vert 1 at `(0.25, 0.35, 0)` and vert 2 at the
+origin. Vert 2 has the lowest `x` and is the start. The centre is `(0.1875, 0.0875, 0)`,
+which is 0.21 from vert 2 and 0.27 from vert 1, so vert 2 survives. The plain average,
+`(0.25, 0.117, 0)`, would be closest to vert 1.
+
+**Worked example: a pair.** Five verts, with `dist` 0.01 and no keep-verts. Only 0 and 2 are
+in reach of each other:
+
+| Vert | `x` | `y` | `z` |
+|---|---|---|---|
+| 0 | -2.6120768 | -3.6108599 | -3.1296902 |
+| 1 | 1.3928604 | -3.4960785 | -1.151474 |
+| 2 | -2.6127167 | -3.614334 | -3.132866 |
+| 3 | 1.65242 | -3.3159256 | 0.9512787 |
+| 4 | -1.5601273 | -3.050827 | 2.121811 |
+
+1. By `x` the verts are 2, 0, 4, 1, 3. The middle one, 4, is the root. The low subtree holds
+   0 and 2, and the high one 1 and 3.
+2. The subtrees are split on `y`. Position `len / 2` of two points is the second, so the one
+   with the higher `y` is the node and the other is its low subtree. That puts 2 before 0,
+   and 1 before 3.
+3. The search order is 2, 0, 4, 1, 3. Vert 2 is the start of the pair, and the map is
+   `{ 0 -> 2 }`.
+
+With the positions of 0 and 2 exchanged, the search order is 0, 2, 4, 1, 3 and the map is
+`{ 2 -> 0 }`. The survivor is at the same position as before.
+
+Other verts affect the choice even when they are out of reach, because they change the axis
+that separates the pair. Put vert 0 at `(0, 0.1, 0)` and vert 1 at `(0.1, 0, 0)`, with
+`dist` 0.5. With a third vert at `(5, 1, 0)`, the root is vert 1 and `x` puts vert 0 first,
+so 0 survives. Add a fourth at `(6, 3, 0)`: the root is now vert 2, the pair is split on
+`y`, and vert 1 survives.
 
 ---
 
@@ -286,34 +434,32 @@ If the cluster contains a keep-vert, the survivor selection is overridden — se
 never be welded away. The editor uses it so that, when merging a new piece onto
 an existing model, the existing model's verts are the ones that survive.
 
-The mechanism is the §3.3 pre-seed: each keep-vert's slot is set to its own
-index before clustering. Two consequences follow:
+Each keep-vert's slot is set to its own index before any search, and no step changes such a
+slot:
 
-- **A keep-vert is never a key.** Because its slot already points at itself, no
-  clustering step overwrites it with another vert's index — the §3 / §4 passes
-  only claim slots that are still unclaimed (`-1`). So a keep-vert is never the
-  source of a map arrow. The §6 emission rule then skips any slot that points at
-  itself, so the keep-vert produces no entry.
+- **A keep-vert is never a key.** The emission rule of §6 skips a slot that holds its own
+  index.
+- **In the spatial mode, every other vert within `dist` of a keep-vert maps onto the
+  nearest one** (§3.3). This is settled before the first cluster is formed, so it does not
+  depend on which vert would have started one. A vert that is near such a claimed vert, but
+  not near the keep-vert, is not drawn in. It can still join a cluster of the verts left
+  over (§3.4), where the rule of §4.4 applies as usual.
+- **In the connected mode** a keep-vert is a seed like any other, in its place in the input
+  order (§4.1). It does not go first and nearness does not count. As its slot is filled, the
+  floods of other seeds neither claim it nor pass through it.
 
-- **An ordinary vert in a keep-vert's cluster maps onto the keep-vert.** When an
-  ordinary vert lands in a cluster that contains a pre-seeded keep-vert, the
-  clustering directs it onto the keep-vert's index rather than onto some other
-  ordinary member. The keep-vert wins the survivor role automatically because
-  it was already a survivor before clustering began.
+In the connected mode an ordinary vert beside a keep-vert can miss it. Take three verts in a
+chain of wire edges, all within `dist` of each other, with the last one kept. Vert 0 claims
+vert 1 and is then closed, and the keep-vert claims nothing: the map is `{ 1 -> 0 }`. With
+only one ordinary vert before the keep-vert, that vert claims nothing, stays open, and maps
+onto the keep-vert.
 
-When **no** keep-vert exists, the whole keep machinery is skipped: no slot is
-pre-seeded, and the §4.4 survivor rule alone decides each cluster's survivor.
+For the spatial mode, take the row in §3.4 with vert 1 as the keep-vert. Vert 2 maps onto 1.
+Vert 0 is in reach of 2 only and stays.
 
 ### 5.1 Two keep-verts in one cluster
 
-If two protected verts fall within `dist` of each other (and, in connected
-mode, are edge-linked), both were pre-seeded as their own survivors. Neither is
-ever claimed by the other (both slots are already non-`-1`), so **both
-survive** and neither maps onto the other. The two protected verts simply
-remain distinct, even though they are within merge distance — which is the
-intended meaning of "keep": a protected vert is never removed, not even by
-another protected vert. Ordinary verts near them may attach to whichever
-protected vert the clustering reaches them through.
+Two keep-verts within `dist` of each other both survive, and neither maps onto the other.
 
 ---
 
@@ -322,21 +468,20 @@ protected vert the clustering reaches them through.
 After the array `target` is fully populated, walk it once and emit the output
 map. For each input vert `i` with mesh handle `v_i`:
 
-- If `target[i] == -1` — the vert found no duplicate. **Emit nothing.** It is a
-  lone vert (others may not use it as a target either, since it was never made a
-  survivor).
-- If `target[i] == i` — the vert is a survivor (a keep-vert, or the chosen
-  survivor of a cluster). **Emit nothing.** Others map onto it, but it has no
-  arrow of its own.
+- If `target[i] == -1`, no cluster claimed the vert, and its own search found
+  nothing (§3.4, step 2) or its own flood claimed nothing (§4.1). Emit nothing.
+- If `target[i] == i`, the vert is a keep-vert, the survivor of a cluster or a
+  lone vert. Emit nothing. Others may map onto it, but it has no arrow of its
+  own.
 - Otherwise (`target[i]` is some other index `j`) — emit the map entry
   `v_i → verts[j]`: vert `i` welds onto survivor `j`.
 
 ```
-   target array after clustering (input order a, b, c, d; survivor = b):
+   target array after the spatial pass (input order a, b, c, d; survivor = b):
       a: 1   (-> b)        emit  a -> b
       b: 1   (== own idx)  emit  nothing (survivor)
       c: 1   (-> b)        emit  c -> b
-      d: -1  (no dup)      emit  nothing (lone)
+      d: 3   (== own idx)  emit  nothing (lone)
 
    targetmap.out = { a -> b, c -> b }
 ```
@@ -349,8 +494,8 @@ itself and the edge / face passes would treat its own edges as collapsing
 ([`WELD_VERTS.md`](WELD_VERTS.md) §5.1) — a bug. Find-doubles guarantees the
 map carries only genuine non-survivor → survivor arrows.
 
-If clustering found **no** duplicates at all (every slot is `-1` or a
-pre-seeded keep self-index), the map is **empty**. An empty map welded by
+If clustering found no duplicates at all (every slot is `-1` or holds its own
+index), the map is empty. An empty map welded by
 weld-verts is a no-op ([`WELD_VERTS.md`](WELD_VERTS.md) §7), so remove-doubles
 on an input with nothing within `dist` leaves the mesh unchanged.
 
@@ -360,39 +505,30 @@ on an input with nothing within `dist` leaves the mesh unchanged.
 
 Cases worth calling out:
 
-- **No verts within `dist`.** Every slot stays `-1`; the map is empty; the mesh
+- **No verts within `dist`.** No slot holds the index of another vert; the map is empty; the mesh
   (when this feeds remove-doubles) is unchanged.
 
-- **Exactly coincident verts.** Two verts at the same position have squared
-  distance `0`, which is below any positive `dist²`, so for any `dist > 0` they
-  cluster and one maps onto the other regardless of mode. This is the canonical
-  "remove exact duplicates left by a Boolean / import" use — pick any small
-  positive `dist` and the duplicates collapse.
+- **Exactly coincident verts.** Their squared distance is 0, so the spatial mode merges them
+  for any `dist` that is not negative. The connected mode merges them only for a `dist` whose
+  square is above 0, and only if they are linked (§4.3): by an edge, by a face of more than
+  three sides, or through other verts that the same flood claims. The copies that an import
+  leaves on a seam are usually not linked, so only the spatial mode removes them.
 
 - **The `dist = 0` boundary is mode-dependent.** At `dist = 0` the threshold is
   `dist² = 0`, and the spatial / connected boundary conventions (§3.1, §4.1)
   diverge: even exactly coincident verts (squared distance `0`) satisfy the
   spatial pass's non-strict `0 ≤ 0` but **fail** the connected pass's strict
   `0 < 0`. So with `dist = 0`, the spatial mode still removes exact duplicates,
-  whereas the connected mode merges **nothing** — every vert stays its own
-  survivor and the map is empty. Callers wanting to dedup exact coincidences
-  robustly across both modes should use a small positive `dist` rather than
-  relying on `0`.
+  whereas the connected mode merges nothing and the map is empty. A small
+  positive `dist` lets the connected mode merge coincident verts that are linked.
 
-- **A whole chain within `dist` of its seed.** In spatial mode, all members of
-  the `dist` ball around the cluster cluster together regardless of chain
-  length, because the k-d-tree query is purely radial. In connected mode the
-  §4.2 origin-distance test caps a cluster at the `dist` ball around its *seed*,
-  so a long chain breaks into several clusters. Same input, different maps —
-  the §10 tests (and the per-row parity matrix in `BMESH_PARITY.md`) pin both.
+- **A chain longer than `dist`.** It breaks into several clusters in both modes, because
+  distance is measured from the start (§3.4) or the seed (§4.2). The clusters can differ:
+  the spatial mode takes the starts in search order, and the connected mode in input order.
 
-- **A vert that is both close to two different clusters.** The first cluster (in
-  input / flood order) to reach an unclaimed vert claims it; once claimed, its
-  slot is no longer `-1` and no later cluster overwrites it. So cluster
-  membership is decided by *who reaches the vert first*, which makes the
-  partition deterministic given a fixed input order. This ordering dependence is
-  the one place find-doubles' output depends on input vert order; §10 treats it
-  as part of the contract a parity implementation must match.
+- **A vert close to two different clusters.** The first cluster to reach it claims it: the
+  order is that of §3.4 in the spatial mode and of §4.1 in the connected mode. A keep-vert
+  in the spatial mode is the exception (§3.3).
 
 - **Keep-vert with no nearby ordinary verts.** Pre-seeded as its own survivor,
   reached by no cluster, emitted as nothing. A no-op for that vert.
@@ -402,10 +538,8 @@ Cases worth calling out:
 
 - **Isolated input vert (no incident edges and no incident face).** In spatial
   mode it can still merge with a coincident neighbour (proximity ignores
-  connectivity). In connected mode it seeds a singleton cluster and merges with
-  nothing, because it has neither an edge nor a face to step across (§4.3). A
-  vert that has *no edge* but *does* sit on a shared n-gon is **not** isolated
-  in this sense — the face-corner step can still reach it (§4.1).
+  connectivity). In connected mode it merges with nothing, because it has
+  neither an edge nor a face to step across (§4.3).
 
 - **Vert outside the input set sitting on an input vert.** Ignored — only
   `verts` members are considered. The coincident outsider neither merges nor is
@@ -427,7 +561,6 @@ Cases worth calling out:
 fn find_doubles(mesh: &Mesh, params: FindDoublesParams) -> TargetMap {
     let verts = &params.verts;            // input verts, fixed order
     let n = verts.len();
-    let dist_sq = params.dist * params.dist;
 
     // target[i] in { -1, i, j }: see §3.2.
     let mut target = vec![-1isize; n];
@@ -443,25 +576,24 @@ fn find_doubles(mesh: &Mesh, params: FindDoublesParams) -> TargetMap {
     }
 
     if params.use_connected {
+        let dist_sq = params.dist * params.dist;
         // §4 — connected flood, distance measured to the seed origin with a
         // STRICT test (`< dist_sq`), unlike the spatial pass's `<= dist_sq`.
+        // Only the square of `dist` is used, so its sign has no effect.
         let index_of = build_vert_to_index(verts); // vert handle -> input idx
         let mut stack: Vec<usize> = Vec::new();
         for i in 0..n {
             if target[i] != -1 && target[i] != i as isize {
                 continue; // already claimed by an earlier flood
             }
-            // i is a survivor seed (own index or unclaimed).
-            if target[i] == -1 {
-                target[i] = i as isize;
-            }
+            // An empty slot stays empty until a flood claims `i`, its own included.
             let origin = position(mesh, verts[i]);
             stack.push(i);
             while let Some(c) = stack.pop() {
                 // Candidates come from BOTH stepping modes (§4.1): the verts
                 // across incident edges, and — for incident faces with more
-                // than three sides — the corners of that face not already
-                // edge-adjacent to `c`.
+                // than three sides — that face's corners across from each
+                // corner of `c`. `i` itself can be a candidate.
                 let mut try_claim = |o| {
                     let Some(oi) = index_of.get(o) else { return };
                     if target[oi] != -1 {
@@ -478,27 +610,25 @@ fn find_doubles(mesh: &Mesh, params: FindDoublesParams) -> TargetMap {
                 }
                 // Face-corner step (n-gons only; triangles add nothing).
                 for f in incident_faces(mesh, verts[c]) {
-                    if face_side_count(mesh, f) <= 3 {
+                    let ring = face_verts(mesh, f); // one entry for each corner
+                    let sides = ring.len();
+                    if sides <= 3 {
                         continue;
                     }
-                    for o in face_corners_not_edge_adjacent(mesh, f, verts[c]) {
-                        try_claim(o);
+                    for corner in (0..sides).filter(|&at| ring[at] == verts[c]) {
+                        // Leaves out `corner` and the corners before and after it.
+                        for step in 2..=sides - 2 {
+                            try_claim(ring[(corner + step) % sides]);
+                        }
                     }
                 }
             }
         }
     } else {
-        // §3 — spatial k-d-tree duplicate clustering (NON-strict `<= dist_sq`).
-        let tree = kdtree_build(verts.iter().map(|&v| position(mesh, v)));
-        // For each discovered cluster, choose a survivor (§4.4) and point
-        // every other member at it. Pre-seeded keep slots are treated as
-        // fixed survivors and win the survivor role for their cluster.
-        for_each_cluster(&tree, params.dist, &mut target, |cluster| {
-            choose_spatial_survivor(mesh, verts, cluster, &target) // §4.4
-        });
+        cluster_by_distance(mesh, verts, params.dist, &mut target); // §3, below
     }
 
-    // §6 — emit the sparse map: skip -1 (lone) and self-index (survivor).
+    // §6 — emit the sparse map: skip -1 and self-index (survivor or lone).
     let mut map = TargetMap::new();
     for i in 0..n {
         let t = target[i];
@@ -508,6 +638,127 @@ fn find_doubles(mesh: &Mesh, params: FindDoublesParams) -> TargetMap {
         map.insert(verts[i], verts[t as usize]); // v_src -> v_tar
     }
     map
+}
+```
+
+The spatial pass, with the tree of §3.1. `next_axis` goes from `x` to `y` to `z` to `x`.
+`select_middle` is the function of
+[`BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §7.3, used here over
+this 3D `Point`:
+
+```rust
+#[derive(Clone, Copy)]
+struct Point {
+    at: Vec3,
+    index: usize, // in the input
+}
+
+/// Put the list in search order.
+fn arrange(points: &mut [Point], axis: Axis) {
+    if points.is_empty() {
+        return;
+    }
+    select_middle(points, |point| point.at[axis]);
+    let middle = points.len() / 2;
+    arrange(&mut points[..middle], next_axis(axis));
+    arrange(&mut points[middle + 1..], next_axis(axis));
+}
+
+/// Call `found` with each point within `dist` of `centre` and its squared distance.
+fn search(
+    points: &[Point],
+    axis: Axis,
+    centre: Vec3,
+    dist: f32,
+    found: &mut impl FnMut(usize, f32),
+) {
+    if points.is_empty() {
+        return;
+    }
+    // A single point is on `x`.
+    let axis = if points.len() == 1 { Axis::X } else { axis };
+    let middle = points.len() / 2;
+    let node = &points[middle];
+    let (low, high) = (&points[..middle], &points[middle + 1..]);
+    if centre[axis] + dist < node.at[axis] {
+        search(low, next_axis(axis), centre, dist, found);
+    } else if centre[axis] - dist > node.at[axis] {
+        search(high, next_axis(axis), centre, dist, found);
+    } else {
+        let distance_sq = len_sq(node.at, centre); // (dx*dx + dy*dy) + dz*dz
+        if distance_sq <= dist * dist {
+            found(node.index, distance_sq);
+        }
+        search(high, next_axis(axis), centre, dist, found);
+        search(low, next_axis(axis), centre, dist, found);
+    }
+}
+
+fn cluster_by_distance(mesh: &Mesh, verts: &[Vert], dist: f32, target: &mut [isize]) {
+    let at = |i: usize| position(mesh, verts[i]);
+    let mut points: Vec<Point> =
+        (0..verts.len()).map(|i| Point { at: at(i), index: i }).collect();
+    arrange(&mut points, Axis::X);
+
+    // §3.3 — at this point only keep-verts have a filled slot.
+    let is_kept: Vec<bool> = target.iter().map(|&t| t != -1).collect();
+    let mut claims: Vec<Option<(f32, usize)>> = vec![None; verts.len()];
+    for keeper in points.iter().map(|point| point.index).filter(|&i| is_kept[i]) {
+        search(&points, Axis::X, at(keeper), dist, &mut |i, distance_sq| {
+            let claim = (distance_sq, keeper);
+            if !is_kept[i] && claims[i].is_none_or(|held| displaces(claim, held)) {
+                claims[i] = Some(claim);
+            }
+        });
+    }
+    for (slot, claim) in target.iter_mut().zip(claims) {
+        if let Some((_, keeper)) = claim {
+            *slot = keeper as isize;
+        }
+    }
+
+    // §3.4
+    for start in points.iter().map(|point| point.index) {
+        if target[start] != -1 {
+            continue;
+        }
+        let mut found = Vec::new(); // normally includes `start`
+        search(&points, Axis::X, at(start), dist, &mut |i, _| {
+            if target[i] == -1 {
+                found.push(i);
+            }
+        });
+        let survivor = match found[..] {
+            [] => continue,
+            [only] if only == start => start, // a lone vert
+            [other] => start.min(other),      // the search missed `start`
+            _ => most_central(&found, start, at),
+        };
+        for i in found.into_iter().chain([start]) {
+            target[i] = survivor as isize;
+        }
+    }
+}
+
+/// The vert closest to the centre of `found`, in which `start` has one more share (§4.4).
+fn most_central(found: &[usize], start: usize, at: impl Fn(usize) -> Vec3) -> usize {
+    let found_sum = found.iter().fold(Vec3::ZERO, |sum, &i| sum + at(i));
+    let shares = found.len() + 1;
+    let centre = (found_sum + at(start)) / shares as f32;
+    let ranked = |i: usize| (len_sq(centre, at(i)), i);
+    let (_, survivor) = found.iter().map(|&i| ranked(i)).fold(ranked(start), |held, rival| {
+        if displaces(rival, held) { rival } else { held }
+    });
+    survivor
+}
+
+/// Whether the first of two squared distances, each with its vert, wins over the second: the
+/// shorter does, then the lower index. NaN rules no vert out, so it wins, and loses to any.
+fn displaces(rival: (f32, usize), held: (f32, usize)) -> bool {
+    match rival.0.partial_cmp(&held.0) {
+        Some(order) => order.then(rival.1.cmp(&held.1)).is_lt(),
+        None => true,
+    }
 }
 ```
 
@@ -552,17 +803,14 @@ position bucketing ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)).
 
 Two subtleties make the comparison sharper than "same map":
 
-- **Survivor identity matters.** Because the survivor is chosen by a specified
-  tie-break (§4.4), two implementations must agree on *which* vert of a cluster
-  is the survivor, not merely that some vert survives. A divergent tie-break
-  produces a different *value* on every arrow of that cluster even though the
-  partition is identical. The lower-index / centroid-closest rules are therefore
-  load-bearing for parity, not cosmetic.
+- **Survivor identity matters.** Two implementations must agree on which vert of a cluster
+  survives (§4.4). Another choice changes the value of every arrow of that cluster, even
+  when the partition is the same.
 
-- **Order dependence is part of the contract.** When a vert is reachable from
-  two clusters, the input/flood order decides which claims it (§7). A parity
-  implementation must iterate the input verts in the same order and apply the
-  same "first claim wins" rule to land the same partition.
+- **Order is part of the contract.** The connected mode depends on the input order. The
+  spatial mode depends on the order of the tree in §3.1. The map is the same only if
+  the tree is built and searched as written there and every start fills its slot as in §3.4.
+  Equal distances, coincident verts, overlapping clusters and one-sided reach then agree too.
 
 Because find-doubles never mutates the mesh, the most direct A/B comparison is
 to **read back the two `targetmap` slots and compare them as vertex-pair sets**,
@@ -594,13 +842,37 @@ Strong A/B cases to cover (building on
 - **`keep_verts` protects a survivor.** A cluster of two with one member in
   `keep_verts`: the keep-vert must be the *value* of the single arrow (the
   other vert maps onto it), regardless of index order. Contrast with the same
-  cluster and **no** keep-vert, where the lower-index member is the survivor —
-  if the keep-vert is the higher index, the two runs produce arrows pointing
-  opposite directions, which pins the keep override.
+  cluster and no keep-vert, where the first in search order survives. If the
+  keep-vert is the other one, the two runs give opposite arrows.
 
-- **Target tie-break on a 3+ cluster.** A cluster of three positioned so the
-  centroid-closest member is unambiguous (and is *not* the lowest index): pins
-  the §4.4 centroid-closest survivor rule against a naive lowest-index choice.
+- **A keep-vert's reach.** An ordinary vert between two keep-verts, nearer to the one with
+  the higher index, and one that is close to a claimed vert but not to a keep-vert (§5).
+
+- **Survivor of a pair.** The worked example of §4.4, as given and with the two positions
+  exchanged. The same pair with one and with two verts far away. Two verts that differ only
+  in `z`. The higher index survives in some of these and the lower in others.
+
+- **Survivor of a 3+ cluster.** The triangle of §4.4, where the start survives because it
+  counts twice, and a cluster of coincident verts, where the lowest index does.
+
+- **Two clusters that compete for a vert.** The row of §3.4.
+
+- **Rounded reach.** The two examples of §3.1. Both maps are empty.
+
+- **Positions that are not finite.** With `dist` 1e20, vert 0 at `(1, 0, 0)` and vert 1 at
+  `(0, -inf, 0)`: 1 is searched first, misses itself and finds 0, so 0 survives. A vert with
+  a NaN coordinate among finite ones (§3.1).
+
+- **A negative `dist`.** Two verts at the origin stay apart. Two at `(1, 1, 1)` with `dist`
+  -1e-9 merge (§3.1).
+
+- **An open seed in connected mode.** The three verts of §4.1. An ordinary vert before a
+  keep-vert, alone and with a neighbour of its own (§5). A seed that a face visits twice.
+
+- **Random vertex sets.** Dense clouds, points on a lattice (equal coordinates and
+  distances), copies, small clusters far from the origin, and coordinates within a few units
+  in the last place of 0 and `±dist`, where reach is often one-sided. Each with and without
+  keep-verts.
 
 - **`use_connected` vs spatial divergence.** A fold/chain fixture where two
   verts are within `dist` spatially but not edge-connected through the near

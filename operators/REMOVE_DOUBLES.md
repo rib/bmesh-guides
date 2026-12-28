@@ -26,7 +26,7 @@ Because remove-doubles is a pure composition, **almost everything about its
 behaviour is inherited** from the two documents above and is not restated here:
 
 - The clustering decisions — which verts are within `dist`, the two proximity
-  models (`use_connected` off / on), the survivor tie-break, the boundary
+  models (`use_connected` off / on), the choice of survivor, the boundary
   conventions at exactly `dist`, the order dependence — are *all* find-doubles
   ([`FIND_DOUBLES.md`](FIND_DOUBLES.md)). (The one find-doubles knob remove-doubles
   does **not** inherit is the `keep_verts` protected set — remove-doubles has no
@@ -234,10 +234,9 @@ distance" sounds like it should land the survivor in the middle of the
 duplicates. It does **not**. Two distinct centroid notions are in play and
 neither moves the survivor:
 
-- Find-doubles uses a centroid to *select* the survivor of a 3+ cluster (the
-  member closest to the cluster centroid, [`FIND_DOUBLES.md`](FIND_DOUBLES.md)
-  §4.4). This is a **selection** device only — the chosen survivor keeps its
-  own position; nothing is averaged.
+- In the spatial mode, find-doubles selects the member closest to a centre of the
+  cluster in which one vert counts twice ([`FIND_DOUBLES.md`](FIND_DOUBLES.md)
+  §4.4). The survivor keeps its own position.
 
 - Weld-verts' `use_centroid`, if set, would *move* the survivor to the average
   of itself and its sources ([`WELD_VERTS.md`](WELD_VERTS.md) §3.3). Remove-
@@ -268,20 +267,17 @@ catalogues see [`FIND_DOUBLES.md`](FIND_DOUBLES.md) §7 (clustering) and
   bit-for-bit unchanged. This is the lower-bound contrast that makes the `dist`
   threshold observable.
 
-- **Exactly coincident verts.** Squared distance 0 is below any positive
-  `dist²`, so for any `dist > 0` they cluster and collapse to one survivor in
-  either proximity mode ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §7). This is the
-  canonical "remove exact duplicates left by an import / Boolean" use — pick any
-  small positive `dist` and the duplicates fuse. (Because `use_centroid` is off,
-  the survivor stays put — but for coincident verts that is the shared point
-  anyway, §4.)
+- **Exactly coincident verts.** For any `dist > 0` the spatial mode merges them. The
+  connected mode does so only if they share an edge or a face of more than three sides, or
+  are linked through other verts of the cluster ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §4.3
+  and §7). To remove the copies that an import leaves on a seam, use the spatial mode with a
+  small `dist`.
 
 - **`dist = 0` is mode-dependent.** The spatial pass's non-strict `≤ 0` still
   merges exactly-coincident verts; the connected pass's strict `< 0` merges
   nothing ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §7). So `remove_doubles` with
   `dist = 0` removes exact duplicates in the default (spatial) mode and is a
-  no-op in connected mode. Callers wanting robust dedup across both modes should
-  use a small positive `dist`.
+  no-op in connected mode.
 
 - **A shared edge collapses; a face reaps.** When two merged verts were the
   endpoints of a shared edge, that edge collapses to zero length and is removed,
@@ -302,15 +298,9 @@ catalogues see [`FIND_DOUBLES.md`](FIND_DOUBLES.md) §7 (clustering) and
 - **No protected verts.** Unlike standalone find-doubles, remove-doubles has no
   `keep_verts` input (§1.1), so it cannot shield any vert from being welded
   away: within a cluster, the survivor is chosen entirely by the find-doubles
-  tie-break ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §4.4), never overridden by a
+  rule ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §4.4), never overridden by a
   caller-supplied protected set. A caller who must keep a specific vert alive
   has to run find-doubles (with `keep_verts`) and weld the map itself.
-
-- **Order dependence is inherited.** When a vert is reachable from two clusters,
-  find-doubles' first-claim-wins partition decides which it joins
-  ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §7). Remove-doubles inherits that
-  determinism: a parity implementation must iterate the input verts in the same
-  order to land the same merged mesh.
 
 ---
 
@@ -345,27 +335,19 @@ survivors coincide in position). For remove-doubles that coarser comparison is
 exactly the right granularity, because the map is internal and unobservable —
 the mesh is all the caller can see.
 
-Two parity subtleties survive the composition into the mesh comparison:
+Two choices of find-doubles show in the merged mesh:
 
-- **Survivor *position* is observable** (§4): because `use_centroid` is off, the
-  survivor sits at the chosen input vert's exact position. If two
-  implementations pick *different* survivors of a near-coincident cluster (a
-  divergent find-doubles tie-break, [`FIND_DOUBLES.md`](FIND_DOUBLES.md) §4.4),
-  the merged mesh has the surviving vert at a *different location*, which the
-  canonical position bucketing catches. So the survivor tie-break is load-bearing
-  for remove-doubles too, not just for the standalone find-doubles map. (For
-  *exactly* coincident clusters this washes out — every member is at the same
-  point — so a survivor-identity pin needs a near-but-not-coincident cluster.)
+- **The survivor's position** (§4). `use_centroid` is off, so the merged vert is where the
+  survivor was. If two implementations choose different survivors from a cluster
+  ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §4.4), the merged vert is in different places and
+  the comparison fails. A cluster of coincident verts cannot show this, so a fixture for it
+  needs verts that are close but apart.
 
-- **Spatial cluster-growth order.** On *transitively overlapping* `dist`-balls
-  (a dense chain where each vert's ball reaches several neighbours), the partition
-  depends on the clustering traversal order, and two backends with different
-  spatial-index strategies can legitimately pick different survivors / partitions.
-  The find-doubles guide steers fixtures to *unambiguous* clusters for exactly
-  this reason ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §10); remove-doubles fixtures
-  should do the same — use well-separated clusters or exactly-coincident groups,
-  not dense overlapping chains, unless the implementations are known to share a
-  traversal order.
+- **The order of the clusters.** The first cluster to reach a vert claims it. The spatial
+  mode goes through the verts in the order of its search tree
+  ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §3.1), and the connected mode in input order. Both
+  orders are fully specified, so dense chains and clouds are valid fixtures. The claimed
+  vert's edges show which cluster took it, even when the same positions survive.
 
 Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
 
@@ -394,8 +376,8 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
 
 - **No protected-survivor case.** Because remove-doubles has no `keep_verts`
   input (§1.1), there is no keep-verts row to pin: the survivor of every cluster
-  is the find-doubles tie-break's choice, full stop. (A protected-survivor test
-  belongs to find-doubles, not here.)
+  is find-doubles' choice ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §4.4). (A
+  protected-survivor test belongs to find-doubles, not here.)
 
 - **Empty result is a no-op.** All input verts separated by more than `dist`: the
   mesh is unchanged. The lower-bound contrast.
@@ -408,7 +390,7 @@ Because remove-doubles is the *composed-mesh* comparison of the two
 sub-operators, the strongest pins are the ones that fire **both** halves: a
 near-coincident cluster on a shared edge exercises find-doubles' clustering
 *and* weld-verts' edge-collapse + face-reap in one shot, with the survivor
-position pinning the tie-break.
+position pinning the choice of survivor.
 
 ---
 

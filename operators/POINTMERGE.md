@@ -148,13 +148,12 @@ yields. This makes pointmerge's survivor choice an **order-dependent contract**:
 a parity implementation must iterate the input set in the same order BMesh's
 operator framework yields it, or it will pick a different survivor.
 
-Order dependence here is sharper than in find-doubles, because there it only
-decides survivor *identity within a cluster* whose members all collapse to one
-point anyway; in pointmerge the survivor is the *one element that keeps living*,
-and although its position is forced to `merge_co` (so survivor *position* is
-order-independent), its **identity** — which mesh handle persists, which per-vert
-customdata is kept, which header flags it carries — does depend on which vert was
-first. See §6 for why identity, not just position, is observable.
+In find-doubles, order decides which verts form a cluster, which cluster takes a vert that
+two could claim, and which member survives, and so where the merged vert ends up
+([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §3.4 and §4.4). In pointmerge every input vert is in
+the one cluster and the survivor's position is always `merge_co`. Order decides only the
+survivor's identity: which mesh handle persists, and whose customdata and header flags it
+keeps. §6 says why that is observable.
 
 ```
    input order (a, b, c, d), merge_co = m:

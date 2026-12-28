@@ -274,9 +274,9 @@ its Euler-operator core:
     weld-verts then consumes, the two composing to form remove-doubles. Covers
     the two proximity models (the default spatial / k-d-tree pass and the
     `use_connected` edge-flood pass, with the cluster-origin distance test that
-    makes them diverge), the `dist` squared-distance threshold, the survivor
-    tie-break (lower-index for pairs, centroid-closest with lower-index
-    tie-break for larger clusters; seed-survivor in connected mode), the
+    makes them diverge), the `dist` squared-distance threshold, the order
+    of the spatial search and the survivor it leads to (the member closest to a
+    centre that counts the starting vert twice; the seed in connected mode), the
     `keep_verts` protected-survivor set, and the **self-mapping omission** rule
     (survivors and lone verts are *absent* as keys, never written as `v → v`)
     that keeps the map flat for weld-verts. A pure query operator: it adds no
@@ -288,9 +288,9 @@ its Euler-operator core:
     which is the named *composition* of find-doubles (build the dedup map) and
     weld-verts (apply it) with no intervening edit. Almost everything is
     inherited from those two documents; this chapter covers only the
-    composition seam — the four forwarded parameters (`verts`, `keep_verts`,
-    `dist`, `use_connected`), the two pointed omissions (**no** `targetmap`
-    output, **no** `use_centroid` — the survivor keeps its own unmoved
+    composition seam — the three forwarded parameters (`verts`, `dist`,
+    `use_connected`), the three omissions (no `keep_verts` input, no `targetmap`
+    output, and no `use_centroid`, so the survivor keeps its own unmoved
     position), the direct plumbing of find-doubles' arrows into the weld's
     input slot (which gives the flat-map guarantee for free), the empty-map
     no-op, and why survivor *position* becomes observable in the composed
