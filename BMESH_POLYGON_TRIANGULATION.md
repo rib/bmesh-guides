@@ -377,8 +377,9 @@ adjacent pair of edges*, and checks both diagonals symmetrically.
 
 The operator produces actual BMesh faces, not output-slot triples. The
 loop-pair `(l_v1, l_v2)` ends up holding the diagonal endpoints; the
-two new triangles are built from `(l_v1, l_v1.next, l_v2)` and
-`(l_v2, l_v2.next, l_v1)` (cyclically). The exact rotation of the
+two new triangles are `(l_v1, l_v1.next, l_v2)` and `(l_v1, l_v2, l_v2.next)`,
+made in that order, each with `l_v1` as its first corner. For the 1–3 diagonal of the
+cycle `0 1 2 3` they are `1 2 3` and `1 3 0`. The exact rotation of the
 quad's starting loop matters: after diagonal selection the operator
 sets up four loops `(l_v1, l_v1.next, l_v2, l_v2.next)` in a fixed
 arrangement, and the per-diagonal choice between 0–2 and 1–3 amounts
@@ -512,8 +513,9 @@ area2d_signed(a, b, c) = ((b.x - c.x) * (a.y - c.y) - (a.x - c.x) * (b.y - c.y))
 ```
 
 Only the sign matters, so the halving can be dropped. At vertex 3 of the §7.1
-example the corner `(1,2)`, `(1,1)`, `(2,1)` gives `-1/2`: `CONCAVE`. The
-inclusion test of §7.3 uses the same function.
+example the corner `(1,2)`, `(1,1)`, `(2,1)` gives `-1/2`: `CONCAVE`. All of it is
+`f32`. The inclusion test of §7.3 asks for the same sign but computes it in another
+form. The two round differently, so neither can replace the other.
 
 A reflex vertex is not an ear, because its corner triangle lies outside the
 polygon at that corner; only the last-resort pick of §7.5 clips one. A
@@ -522,37 +524,126 @@ is treated specially below.
 
 ### 7.3 The point-in-triangle test
 
-Even a convex vertex is not an ear if any *other* polygon vertex falls
-inside its corner triangle. BMesh's reflex/tangential test is, for a
-candidate vertex `e` with triangle `(v_prev, v_curr, v_next)`:
+A vertex of the accepted class (§7.4) is still not an ear if another polygon vertex
+blocks it. The vertices that can block are those classed `TANGENTIAL` or `CONCAVE`.
+While at least one is left, each candidate is tested as follows. Once none is left, the
+search accepts the vertex it starts from without any test, so a convex polygon is never
+tested.
 
-For each other polygon vertex `v` whose classification is **not
-CONVEX** (reflex or tangential): check whether `v` lies inside the
-triangle by testing the three signed areas
-`sign(area2d_signed(v_prev, v_curr, v))`,
-`sign(area2d_signed(v_curr, v_next, v))`,
-`sign(area2d_signed(v_next, v_prev, v))`. If all three are non-CONCAVE (i.e.
-`>= 0`), `v` is in the triangle (closed test, including the edges)
-and the ear is rejected.
+**The inclusion test.** Let `(a, b, c)` be the candidate and the vertices after and
+before it in the walk. A point `v` blocks the candidate if it is not one of the three and
+is on the inner side of all three sides `a → b`, `b → c` and `c → a`, or on their lines:
 
-In a convex polygon every vertex is convex, so no inclusion test is needed and
-each search accepts the vertex it starts from.
-In a polygon with a small number of reflex vertices, the inclusion
-test is `O(reflex_count)` per ear candidate rather than `O(n)`.
+```rust
+fn is_on_inner_side(from: Vec2, to: Vec2, v: Vec2) -> bool {
+    let side = to - from;
+    let offset = side.x * from.y - from.x * side.y;
+    side.y * v.x - side.x * v.y + offset >= 0.0
+}
+```
 
-For polygons with at least one reflex vertex, BMesh additionally
-builds a 2D kd-tree over the reflex / tangential vertices, indexed by
-their 2D coordinates, and uses it to accelerate the inclusion test
-from `O(reflex)` per ear to `O(log reflex)` amortised. The kd-tree is
-rebuilt lazily once per polygon, and reflex vertices are removed from
-it as they're clipped away. The tree's correctness is not affected by
-removal — only its balance is, and BMesh accepts the gradual
-unbalancing rather than rebuilding.
+All of it is `f32`, without fused multiply-add. When the triangle has area, only points
+inside it or on its outline pass, up to rounding. When it has none and lies along an axis,
+all three values are exactly 0 for every point on its line, and points beyond the
+triangle's ends pass too. On a slanted line the values are 0 or close to it, and rounding
+decides which points pass.
 
-This is purely a performance optimisation. A parity implementation may
-omit the kd-tree (linear inclusion test) without changing the output
-triangles — as long as the inclusion test reaches the same yes/no
-answer for each candidate ear, the emitted triples are identical.
+BMesh does not test every point, however. It looks them up in a 2D search tree (a kd-tree)
+and misses some of those outside the triangle. Which ones depends on the rules below, so a
+face that projects to a line needs all of them. A plain loop over the non-convex vertices
+gives the same triangles only when every candidate has area.
+
+**Building the tree.** The tree is built once, before the first clip, from the
+non-convex vertices in walk order. If there are none it is not built. To build a subtree
+from a list of points on an axis, starting with `x`:
+
+1. Reorder the list with `select_middle` below, by the coordinate on the axis.
+2. The point at position `len / 2` (rounded down) is the node.
+3. The points before it form the low subtree and those after it the high subtree, both
+   on the other axis. An empty list gives no subtree.
+
+```rust
+/// Puts the point that belongs at `len / 2` there. `key` is the coordinate on the axis.
+fn select_middle(points: &mut [Point], key: impl Fn(Point) -> f32) {
+    let middle = points.len() / 2;
+    let (mut first, mut last) = (0, points.len() - 1);
+    while first < last {
+        let pivot = key(points[last]);
+        let (mut left, mut right) = (first, last - 1);
+        loop {
+            while key(points[left]) < pivot { left += 1; }
+            while right > first && key(points[right]) > pivot { right -= 1; }
+            if left >= right { break; }
+            points.swap(left, right);
+            left += 1;
+            right -= 1;
+        }
+        points.swap(left, last); // the pivot is now in its place
+        if left == middle { return; }
+        if left > middle { last = left - 1; } else { first = left + 1; }
+    }
+}
+```
+
+The selection is part of the rule because it places points with equal coordinates. On a
+face that projects to a line along `x`, every `y` is equal. A sort instead of this
+selection gives other triangles on many such faces.
+
+**Searching the tree.** Start at the root, with the bounding box of the candidate's
+triangle. At each node:
+
+1. If the node's point has not been removed, apply the inclusion test to it. The box is
+   not checked here. If the point blocks, the search ends with it.
+2. Let `s` be the point's coordinate on the node's axis. The low subtree is searched if
+   `s >= min` and the high one if `s <= max`, where `min` and `max` are the box's limits
+   on that axis.
+3. The high subtree goes first if the triangle's centre is above `s` on that axis, and
+   otherwise the low one. The centre is `(a + b + c) * (1.0 / 3.0)` in `f32`.
+
+**Removing a point.** A point leaves the tree when its vertex is clipped, by whichever
+rule of §7.4 or §7.5, and when its vertex is reclassified as `CONVEX` after a clip. The
+tree is not rebuilt:
+
+1. Mark the node as removed.
+2. If the node is the root or has two subtrees, stop. It stays, and still directs the
+   search by its coordinate.
+3. Otherwise attach its one subtree, if any, to its parent in its place.
+4. If the parent is itself marked as removed, repeat from step 2 for the parent.
+
+**The remembered point.** Each vertex remembers the last point that a search found to
+block it. When the vertex is a candidate again, that point is tested first if it is
+still in the tree, and the vertex is rejected if it blocks. If it does not, the tree is
+searched and a new hit replaces it. A remembered point can block a vertex that the
+search alone would accept, because a node is reached by other ways after removals or for
+another triangle. The order in step 3 of the search matters only for this: it decides
+which point is found first.
+
+**Worked example.** An upright hexagon with a zero stored normal is projected by dropping
+`z`:
+
+| Vertex | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| Position | `(2,0,0)` | `(3,0,1)` | `(2,0,2)` | `(1,0,2)` | `(0,0,1)` | `(1,0,0)` |
+| Projection | `(2,0)` | `(3,0)` | `(2,0)` | `(1,0)` | `(0,0)` | `(1,0)` |
+
+Every corner is tangential, so all six points go into the tree. Its shape is:
+
+```
+             0  (x = 2)
+           /   \
+     low  5     2  high     (axis y, all 0)
+         / \   /
+        3   4 1
+```
+
+Every candidate is blocked at first, and the fallback of §7.5 clips vertex 0. Node 0 has
+two subtrees and stays. The next search visits 3, 2, 1, 5 and 4. The first four are
+blocked by a point within their own range. For vertex 4 the triangle runs from `x = 0` to
+`x = 1`. The root's `x = 2` is above that, so the high subtree is skipped, and with it
+the points 1 and 2, which would pass the inclusion test. The low subtree holds only the
+triangle's own corners. Vertex 4 is therefore an ear, and the result is `{0, 1, 5}`,
+`{3, 4, 5}`, `{1, 2, 5}` and `{2, 3, 5}`. If all points were tested, vertex 4 would be
+blocked too and the fallback would clip vertex 3.
 
 ### 7.4 Ear-tip selection order
 
@@ -600,19 +691,18 @@ The ear search itself is a **two-pass** linear scan:
 
 ### 7.5 Degenerate fallbacks
 
-If both passes complete without finding any acceptable ear, the
-polygon is severely degenerate (every remaining vertex is reflex —
-this can happen when ear-clipping on a self-intersecting polygon has
-backed itself into a corner). The fallback:
+Both passes can end without an ear: every remaining vertex is reflex or blocked. This
+happens on polygons that cross themselves, on faces that project to a line, and on faces
+whose projection turns the wrong way. The fallback then scans once more:
 
-- Scan once more for any non-CONCAVE (convex or tangential) vertex
-  and return that, even though its inclusion test failed. This emits
-  a triangle that overlaps with another part of the polygon — but
-  ensures the algorithm terminates with the expected `n - 2` triples
-  and that every input vertex index appears in the output.
-- If even that fails (all remaining vertices reflex), return the last
-  vertex visited. The triangulation is geometrically wrong but
-  topologically complete.
+1. Start at the vertex where the failed search started, and go forward in walk order. The
+   scan goes forward even when the sweep of §7.4 is reversed.
+2. Clip the first vertex that is not `CONCAVE`, although its inclusion test failed or its
+   class was not accepted.
+3. If every vertex is `CONCAVE`, clip the start vertex.
+
+The clipped triangle can overlap another part of the polygon. The kernel still ends with
+`n - 2` triples, and every input vertex is in the output.
 
 This fallback is BMesh's stated policy for self-intersecting input:
 the resulting triangles will overlap, no attempt is made to detect or
@@ -686,13 +776,11 @@ A/B test that checks per-vertex order within a triple.
 
 ### 7.7 Complexity
 
-With the kd-tree optimisation enabled, the kernel runs in
-`O(n log n)` for polygons with `O(n)` reflex vertices, and `O(n)` for
-convex polygons (the convex fast-path skips inclusion testing
-entirely). Without the kd-tree the worst case is `O(n²)` — still
-acceptable for the typical 4–8-vertex faces in a modelling session,
-and BMesh enables the kd-tree only when at least one reflex vertex
-is present.
+A convex polygon takes `O(n)`, because no vertex is tested for inclusion. Any other polygon
+builds the search tree of §7.3, that is, one with at least one `TANGENTIAL` or `CONCAVE`
+vertex. The tree shortens each inclusion test from `O(n)` to about `O(log n)` on ordinary
+faces. It is not only an optimisation: when a candidate has no area, the tree decides which
+points are tested and so affects the result.
 
 ---
 
@@ -702,7 +790,8 @@ The output of §7 is a *valid* triangulation but is not necessarily
 optimal in any aesthetic sense. The ear-clipping order can produce
 long, thin slivers even on well-behaved polygons. Beautify is an
 optional post-pass that **swaps internal diagonals** to improve a
-shape metric, applied iteratively until no swap improves the score.
+shape metric, applied iteratively until no swap improves the score. On a
+face that is almost a line it may never end (§8.4).
 
 The pass takes the triangle list from §7 and the same 2D projection
 coordinates, and modifies the triangle list in place.
@@ -748,10 +837,10 @@ perimeter — and compare:
 
 ```
 fac_13 = |area(v1,v2,v3)| / (|v1-v2| + |v2-v3| + |v1-v3|)
-       + |area(v1,v3,v4)| / (|v1-v3| + |v3-v4| + |v4-v1|)
+       + |area(v1,v3,v4)| / (|v3-v4| + |v4-v1| + |v1-v3|)
 
 fac_24 = |area(v2,v3,v4)| / (|v2-v3| + |v3-v4| + |v2-v4|)
-       + |area(v2,v4,v1)| / (|v2-v4| + |v4-v1| + |v1-v2|)
+       + |area(v2,v4,v1)| / (|v4-v1| + |v1-v2| + |v2-v4|)
 
 cost = fac_24 - fac_13
 ```
@@ -760,6 +849,23 @@ cost = fac_24 - fac_13
 need to halve it, since only ratios matter.) Negative cost ⇒ swapping
 to the 1–3 diagonal improves the score; positive ⇒ the existing 2–4
 diagonal is better.
+
+Each internal edge is scored from one of its two half-edges (§8.4), which names the
+vertices:
+
+| Vertex | Position |
+|---|---|
+| `v2` | start of the scored half-edge |
+| `v1` | third corner of the scored half-edge's triangle |
+| `v4` | start of the partner half-edge |
+| `v3` | third corner of the partner's triangle |
+
+The rounding decides which costs are equal, so it is part of the rule. All of the
+arithmetic is single precision, without fused multiply-add. Take the vertices in the
+order written above, and add from left to right. The doubled area has the form given in
+[`operators/BEAUTIFY_FILL.md`](operators/BEAUTIFY_FILL.md) §4.2, "Arithmetic". A
+perimeter adds the two sides of the quad first and the diagonal last, as there.
+Scoring the same edge from its other half-edge can round to another cost.
 
 This is the **area-over-perimeter** metric: a triangle scores higher
 when it's closer to equilateral (a square has a higher area/perimeter
@@ -797,25 +903,80 @@ faces over. Triangulation never sets it: not in the n-gon pass, not for the quad
 The pass is a **priority-queue-driven greedy rotate**:
 
 1. Build a half-edge structure over the triangle list. Each triangle
-   contributes three half-edges. Pair them across shared edges; only
+   contributes three half-edges, numbered `3 * triangle + corner`, each
+   starting at its corner. Pair them across shared edges; only
    *internal* edges get a paired half-edge (boundary edges of the
    original polygon do not).
 2. Score every internal edge by the cost function in §8.2. Insert
    into a min-heap keyed by cost. Negative-cost edges (which would
    improve the triangulation) go in the heap; positive-cost ones are
    skipped.
-3. Repeat: pop the cheapest (most-negative-cost) edge from the heap.
-   If it's still a valid swap candidate (it might have been
-   invalidated by an earlier swap), perform the swap and re-score
-   the four edges that bound the two newly-formed triangles, pushing
-   any newly-favourable ones back onto the heap.
+3. Repeat: pop the cheapest (most negative) edge from the heap, swap it, and
+   re-score the four outer sides of the two new triangles, leaving out the
+   polygon's own boundary edges.
 4. Stop when the heap is empty. Read the triangle list back out of
    the half-edge structure.
 
-The pass is guaranteed to terminate because every swap strictly
-decreases the sum of per-triangle perimeters (modulo a small epsilon
-threshold the cost function applies to avoid endless near-zero
-swaps), and the sum is bounded below.
+**Equal costs.** Edges with the same cost are common. On a regular polygon many
+scores are equal in the arithmetic of §8.2, and others differ only in the last digit.
+On a concave face whose projection turns the wrong way (§7.5), or on one whose
+projection crosses itself, triangles can overlap. An edge between two that do costs
+`-FLT_MAX` unless its swap is refused (§8.3). The order in which equal costs are swapped
+decides the result, and it follows from the heap:
+
+- The heap is the array min-heap of
+  [`operators/DISSOLVE_LIMIT.md`](operators/DISSOLVE_LIMIT.md) §5.5.3, with its rules
+  for equal costs. The cheapest entry is taken with that section's `pop`.
+- An entry holds the half-edge that its edge was last scored from. The swap starts from
+  that half-edge.
+- The first scoring goes through the half-edges in number order and inserts an edge at
+  the second of its two half-edges.
+- After a swap, re-score the two outer sides of the popped half-edge's new triangle, and
+  then the two of its partner's. In each triangle, start with the side that follows the
+  swapped edge. Each side is scored from its half-edge in that triangle.
+- A re-scored edge stays in the heap or enters it only if its cost is below
+  `-1e-6 * max(area, 1)`, where `area` is the sum of the magnitudes of the four doubled
+  areas of §8.3, divided by 8. An edge already in the heap is updated in place, and its
+  entry takes the half-edge just scored, even if the cost is the same and the entry does
+  not move. A new edge is inserted. Any other edge is removed if it is in the heap. The
+  first scoring uses no such threshold: it inserts every cost below zero.
+
+**The order of the triangles.** The swap reuses the six half-edges of its two
+triangles. With `e` the swapped half-edge, `r` its partner, and `next` and `prev` taken
+before the swap, the new triangles are the cycles `e, prev(e), next(r)` and
+`r, prev(r), next(e)`. `e` now starts where `prev(r)` starts and `r` where `prev(e)`
+starts; the other four keep their start. To read the list back, go through the
+half-edges in number order. Each one whose triangle has not been read gives the next
+triangle, with that half-edge's start as its first corner.
+
+**The pass may not end.** In exact arithmetic it would. A swap out of a flipped pair lowers
+the sum of the areas' magnitudes, one out of a flat triangle lowers the number of flat
+triangles, and any other swap raises the total score. In `f32` this fails when the areas are
+themselves rounding noise, that is, when the projected face is almost a line and its
+coordinates are large compared with its width. The same triangle then gets another area,
+and even another sign, when its corners are taken in another order. The swaps can lead back
+to an earlier set of diagonals and repeat from there. The threshold on re-scored edges only
+stops swaps whose gain is below it.
+
+For example, this pentagon with a zero stored normal projects to `(x, y)`:
+
+| Corner | Position |
+|---|---|
+| 0 | `(238.02394, -449.07098, 958.9005)` |
+| 1 | `(-263.75116, 497.6097, 581.6763)` |
+| 2 | `(-476.9795, 899.8997, -498.39932)` |
+| 3 | `(48.96811, -92.38639, -737.0118)` |
+| 4 | `(182.6142, -344.5315, -68.231445)` |
+
+The doubled areas are at most about 0.06, with coordinates up to 900. Five swaps with costs
+between `-2.4e-6` and `-1.2e-5` lead back to the first diagonals, without end. In other cases
+some or all of the repeated swaps cost `-FLT_MAX`. A face can also be this thin about its own normal, so a
+stored normal that fits does not rule it out.
+
+BMesh does not return from such a face, so there is no result to match. An implementation
+should stop after a number of swaps that no finishing run reaches, and keep the triangles it
+has then. On random faces of 5 to 256 corners the longest finishing run took 992 swaps, on a
+face of 256 corners. A limit of `10 * n * n` for `n` corners is far above that.
 
 ### 8.5 When beautify runs
 

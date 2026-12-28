@@ -693,8 +693,10 @@ of its own, with:
   down, descending only into a *strictly* cheaper child (ties stay).
   When both children are cheaper than the node, it swaps with the
   cheaper one, or with the left one if they are equal.
+- `pop() -> payload` — `remove` on the root. The array's tail moves to the
+  root and sifts down as above.
 - `update(node, cost)` — sift up when strictly cheaper, sift down when
-  strictly costlier, do nothing when equal.
+  strictly costlier. When equal, the node stays where it is.
 - `peek_root()` — for the §5.2 / §6.2 step-1 gate.
 
 plus the `heap_table[input_slot] -> node` indirection of §5.3, so a

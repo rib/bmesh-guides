@@ -83,8 +83,15 @@ The operator emits two output buffers:
   across is deleted, so it is not in the slot. An edge that already had a face can
   also divide two pieces. It is not a new diagonal, so it is not flagged.
 - `faces.out` — the triangles of each cut face and the pieces merged from them, as
-  far as they are still in the mesh at the end. A face that was not cut is not in
-  the slot.
+  far as they are still in the mesh at the end. These are not in the slot:
+  - an input face that was not cut;
+  - a triangle or a piece that a merge joined into a larger piece;
+  - a triangle deleted as a double (§4.4), and the older face it doubled;
+  - an older face that doubles a merged piece (§4.3).
+
+  An older face is in the slot only if an earlier cut of the same call made it.
+
+If no input face is cut, both slots are empty.
 
 The input face itself often does not survive. The triangulation keeps it as one of the
 triangles (§4.1). A merge deletes both faces it joins and builds a new one, so the
@@ -181,24 +188,16 @@ fn process_face(mesh: &mut Mesh, f: FaceRef) -> bool {
 A face is concave iff at least one of its corners is **reflex** (interior angle
 greater than 180°, i.e. the corner turns the "wrong" way relative to the face
 normal). The per-corner test is a **signed convexity test** against the face
-normal, and it works the same way wherever the kernel reasons about corner
-convexity (it is the single-corner case of the polygon-convexity reasoning in
-[`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §5.1 /
-§7.2). Conceptually:
+normal:
 
-1. Capture the face's **stored normal** once, before triangulating, and use that
-   copy for the whole pass. The operator does not recompute it: the framework
+1. Read the face's **stored normal** once, before triangulating, and use that
+   copy for the whole pass: here, and in the merge test (§4.3). For five or more
+   corners the triangulation of §4.1 projects along the same stored normal
+   ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md)
+   §3.1). Nothing recomputes or normalises it on the way. The framework
    refreshes normals only when the operator returns
    ([`../BMESH.md`](../BMESH.md) §11.3), so the value is whatever the caller
-   left. For five or more corners the §4.1 triangulation projects in the
-   negated frame of the same stored normal
-   ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md)
-   §3.1). A zero stored normal makes every corner's dot product zero, so every
-   corner tests reflex and no diagonal passes the §4.3 merge-back test. Every
-   input face with four or more corners then comes out fully triangulated, and
-   a face of five or more corners gets the zero-normal triangulation of
-   [`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md)
-   §7.5.
+   left. The end of this section shows what a zero or an old normal does.
 2. At each corner, take the two perimeter edges meeting there as **direction
    vectors pointing away from the corner vertex** — one toward the previous
    vertex along the cycle, one toward the next.
@@ -206,18 +205,24 @@ convexity (it is the single-corner case of the polygon-convexity reasoning in
    incident directions. Its magnitude is the corner's turn; its *sign* (which
    way it points along the face-normal axis) encodes whether the corner turns
    the same way the face winds or the opposite way.
-4. Compare the corner normal's orientation to the captured face normal by their
-   dot product:
-   - **agrees** with the face normal (dot is positive) → the corner turns *with*
-     the winding and is **convex**;
-   - **opposes** it (dot is zero or negative) → the corner turns *against* the
-     winding and is **reflex** (concave).
+4. Take the dot product of the corner normal and the stored normal:
+   - above zero: the corner turns with the winding and is **convex**;
+   - zero or below, or NaN: the corner is **reflex** (concave). A straight corner is
+     therefore reflex.
 
-The cross-product factors are taken in a fixed order consistent with the face's
-winding, so a convex corner reliably yields the positive sign; using the
-opposite order would simply invert the convention. What matters is that *one*
-order is chosen and the same order is used for every corner and for the
-merge-back test (§4.3).
+In `f32`, with `here` the corner's vertex and `prev` and `next` its neighbours in
+the cycle:
+
+```rust
+fn corner_is_convex(prev: Vec3, here: Vec3, next: Vec3, stored_normal: Vec3) -> bool {
+    cross(next - here, prev - here).dot(stored_normal) > 0.0
+}
+```
+
+The comparison has no tolerance. The product shrinks with the square of the edge
+length, but its sign does not depend on the size, so a small convex face is left
+alone: a square with sides of 0.0003 has products of about 9e-8 and is not cut. The
+merge test does have a tolerance (§4.3).
 
 While testing, the operator **tags the reflex corners' verts** with a TAG mark
 and clears the mark on convex corners. This tag is consumed later by the
@@ -249,11 +254,33 @@ the *same* face with nothing in between), the tags are always consistent with
 the face currently being cut. The tag is a transient working flag, not a
 persistent attribute.
 
+**A stored normal that does not fit the face.** A new face has a zero normal until
+something computes it, and a face keeps its old normal when its vertices move. The
+rules above then give:
+
+| Stored normal | Result |
+|---|---|
+| zero | While the cross products are finite, every product is zero, so every corner is reflex and no merge passes. Every input face with four or more corners is left as triangles, convex or not. An overflow gives NaN (§4.3). |
+| opposite to the face's winding | A convex face has only reflex corners. It is cut and never merged. |
+| at a right angle to the face | As for zero, up to rounding. |
+| any other | The products decide. A folded quad that is concave about its own normal can be convex about the old one, and is then left whole. |
+
+For example, the quad `(0, 0, 0)`, `(1, 0.5, 0)`, `(2, 0, 0)`, `(1, 0.4, 1)` has a
+normal along `(0, -10, -1)`. If its last vertex moves to `(1, 1, 1)` and the normal
+is not updated, all four corners are convex about the stored normal, and the quad
+is not cut. After an update, corner 1 is reflex and the quad is cut along `{1, 3}`.
+
+With such a normal the diagonals of a face with five or more corners also differ,
+because the projection does
+([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §7.5). A
+quad's diagonal does not depend on the normal. BMesh asserts that the normal fits when it
+triangulates such a face, and a debug build with Blender's default options aborts there.
+A release build does not check, and gives the result described here.
+
 ### 3.2 Triangles and convex faces are skipped
 
-A triangle has no diagonals and cannot be concave — its three corners are always
-convex relative to its own normal — so it is excluded before the concavity test
-(the `face_len <= 3` gate). A convex `n`-gon passes the length gate but fails the
+A triangle has no diagonals, so it is excluded before the concavity test (the
+`face_len <= 3` gate), whatever its stored normal. A convex `n`-gon passes the length gate but fails the
 concavity test (no reflex corner), so it too is skipped without triangulation.
 Only faces that are **both** larger than a triangle **and** carry at least one
 reflex corner are decomposed. Everything else is a strict no-op.
@@ -351,11 +378,38 @@ fn diagonal_order_key(mesh: &Mesh, e: EdgeRef) -> (bool, f32) {
 }
 ```
 
-This ordering is part of the operator's observable contract: two
-implementations must sort the diagonals the same way to reach the same convex
-decomposition (§6). The comparison is a strict two-key lexicographic sort; ties
-(equal reflex class *and* equal squared length) are resolved by the sort's
-stability over the triangulator's diagonal-emission order.
+**Equal diagonals.** Two diagonals are equal if they are in the same reflex class
+and their squared lengths are the same `f32`. They stay in the order in which the
+triangulation reaches them:
+
+- Take the triangles in the order they are made. For five or more corners this is
+  the order of the final triple list, after beautify
+  ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §8.4).
+  The triangle that takes over the input face's handle comes last.
+- In each triangle, take the sides from its first corner, in cycle order: first to
+  second, second to third, third to first.
+- A new diagonal (§4.1) counts at the first triangle that has it as a side. Its
+  second triangle does not add it again.
+
+A quad has one diagonal, so it has no ties.
+
+The order decides the result. Take the pentagon `[0, 1, 2, 3, 4]` with its vertices
+at (0, 0), (2, 0), (1.5, 1), (2, 2) and (0, 2). It is concave at 2, and `{0, 2}` and
+`{2, 4}` have the same length. A merge across either one is allowed, and the other is
+then refused. The face's first corner decides which comes first:
+
+| First corner | Triangles in order | First diagonal | Pieces |
+|---|---|---|---|
+| 0 | `4 0 2`, `0 1 2`, `2 3 4` | `{0, 2}` | `[0, 1, 2, 4]`, `[2, 3, 4]` |
+| 1 | `0 1 2`, `2 3 4`, `2 4 0` | `{0, 2}` | `[0, 1, 2, 4]`, `[2, 3, 4]` |
+| 2 or 3 | `2 3 4`, `4 0 2`, `0 1 2` | `{2, 4}` | `[0, 1, 2]`, `[0, 2, 3, 4]` |
+| 4 | `3 4 2`, `4 0 2`, `0 1 2` | `{2, 4}` | `[0, 1, 2]`, `[0, 2, 3, 4]` |
+
+BMesh sorts with the C++ standard library's sort, which does not promise to keep
+equal elements in order. The GNU library keeps them for up to 16 diagonals, which is
+a face of up to 19 corners. For more, the order of equal diagonals belongs to the
+library, and an implementation need not match it. A stable sort gives BMesh's order
+up to that size.
 
 ### 4.3 Merge back
 
@@ -389,25 +443,22 @@ piece and to its **neighbour across `e`** on the opposite piece. On an opposite
 triangle that is the one corner not on `e`.
 
 So for each diagonal endpoint the operator takes the endpoint and those two
-neighbours and runs exactly the same signed convexity test as §3.1
-against the **captured face normal** (taken before triangulation, so it is the
-single stable reference for every corner the pass examines):
+neighbours and tests the corner against the stored normal captured in §3.1. The
+test differs from §3.1 in two ways: it has a tolerance, and it takes the cross
+product of other differences. The exact value is the same, but the `f32` rounding
+is not.
 
 ```rust
-fn join_keeps_convex(mesh: &Mesh, e: EdgeRef, face_normal: Vec3) -> bool {
+fn join_keeps_convex(mesh: &Mesh, e: EdgeRef, stored_normal: Vec3) -> bool {
     // The two diagonal endpoints, each paired with the piece whose loop on `e` starts there.
     for endpoint in e.diagonal_endpoints() {
         let endpoint_pos       = endpoint.position();
         let perimeter_neighbour = endpoint.perimeter_neighbour_pos();   // along the polygon edge
         let across              = endpoint.neighbour_across_pos();      // on the opposite piece
 
-        // Merged-corner directions leaving the endpoint, then the signed
-        // convexity test from §3.1 against the captured face normal.
-        let to_across    = across - endpoint_pos;
-        let to_neighbour = perimeter_neighbour - endpoint_pos;
-        let corner_normal = cross(to_across, to_neighbour);
+        let corner_normal = cross(endpoint_pos - across, across - perimeter_neighbour);
 
-        if dot(corner_normal, face_normal) <= EPS {
+        if dot(corner_normal, stored_normal) <= f32::EPSILON {
             return false; // the merge would leave (or create) a reflex corner here
         }
     }
@@ -415,11 +466,28 @@ fn join_keeps_convex(mesh: &Mesh, e: EdgeRef, face_normal: Vec3) -> bool {
 }
 ```
 
-The cross-product factors are ordered to match the §3.1 convention (a convex
-merged corner yields a positive dot against the face normal); the same ordering
-must be used in both places so "convex" means the same sign throughout.
+A corner passes only if its product is above the single-precision machine epsilon,
+`2^-23` or about 1.19e-7. A product equal to it fails. A convex merged corner gives a
+positive product, as in §3.1.
 
-If **both** new corners pass (`dot > EPS`), the join is performed:
+The exception is a product that is NaN, which passes, because the comparison above only
+refuses values at or below the epsilon. The pieces are merged when each of the two products
+is NaN or above the epsilon. In §3.1 a corner with a NaN product counts as reflex. So a
+concave face can be cut and merged back whole. A product is NaN when:
+
+- the normal or a position holds a NaN;
+- both halves of a component of the cross product overflow with the same sign, which leaves
+  infinity minus infinity;
+- one half overflows and the stored normal is 0 on that axis, which leaves infinity times 0
+  in the dot product.
+
+Example: the quad `(0, 0)`,
+`(5, 2)`, `(2.4, 2.2)`, `(2, 5)` with normal `(0, 0, 1)` is concave at corner 2 and is cut
+along `{0, 2}`. With its coordinates multiplied by 1e25, the merge test gives positive
+infinity at corner 0 and NaN at corner 2. The face ends as one quad, which is in
+`faces.out`, and `edges.out` is empty.
+
+If both corners pass, the join is performed:
 
 ```rust
 let (face_a, face_b) = e.adjacent_faces();
@@ -455,11 +523,15 @@ If **either** new corner fails the test, the diagonal is **kept** — no join is
 performed, `e` remains as a surviving interior divider, and it stays a live
 member of `edges.out`.
 
-The `EPS` is a small positive epsilon (the convex test uses a strict
-"comfortably greater than zero" threshold rather than exact zero, so a corner
-that the merge would leave *exactly* straight — collinear, 180° — is treated as
-not-safe-to-merge and the diagonal is kept; this avoids producing degenerate
-straight corners).
+The tolerance is absolute, and the product shrinks with the square of the edge
+length. With a unit normal this means:
+
+- A corner that the merge would leave straight, or nearly so, is refused. On a face
+  with edges of about 1, a corner whose product is 1.5e-7 is merged and one whose
+  product is 1e-7 is not.
+- A concave face whose corners all lie within about 0.0003 of each other is cut into
+  triangles and nothing is merged back. The pentagon of §4.1 scaled by 0.0002 ends as its
+  rectangle and triangle, and scaled by 0.00005 as three triangles.
 
 The merge-back never re-runs the whole pass; it is a **single greedy sweep**
 through the sorted diagonals. A diagonal that was kept is never reconsidered, and
@@ -510,7 +582,7 @@ uses the `1-3` diagonal:
   triangles.
 - The single diagonal is the only one in the merge-back order. Joining across it
   would re-create the original concave quad — the test at the reflex corner 1
-  fails (`dot <= EPS`) — so the diagonal is **kept**.
+  fails (`dot <= f32::EPSILON`) — so the diagonal is **kept**.
 - **Result:** 4 V, 4 → 5 E, 1 → 2 F. The concave quad becomes two convex
   triangles. This is identical to triangulating the quad with the 1-3 diagonal —
   exactly the render-time concave-quad rotation of
@@ -573,10 +645,11 @@ face set and input mesh, the post-operator meshes are **isomorphic per
   implementations only agree if they reproduce the same three decisions: the
   **triangulation** (which diagonals the beautify triangulator emits —
   [`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §7, §8),
-  the **diagonal order** (§4.2 reflex-class-then-longest), and the
+  the **diagonal order** (§4.2 reflex class, then longest, then the order of the
+  triangles), and the
   **merge-back convexity decisions** (§4.3). All three are deterministic
   functions of the geometry, so a faithful implementation lands the same convex
-  decomposition. This is the operator's central parity surface, and it is
+  decomposition. The geometry includes the stored normal (§3.1). This is the operator's central parity surface, and it is
   inherited from the triangulator: getting connect-verts-concave to match BMesh
   reduces almost entirely to getting the **beautify triangulation** to match
   (the parity work the `triangulate` row already covers).
