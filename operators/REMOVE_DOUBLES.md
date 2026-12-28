@@ -292,8 +292,8 @@ catalogues see [`FIND_DOUBLES.md`](FIND_DOUBLES.md) §7 (clustering) and
 - **Non-adjacent self-merge inside one face.** If find-doubles maps two
   non-adjacent corners of the same face onto one survivor, the weld's §4
   pre-split chords the face first so it never becomes self-touching
-  ([`WELD_VERTS.md`](WELD_VERTS.md) §4). The composition inherits this
-  unchanged.
+  ([`WELD_VERTS.md`](WELD_VERTS.md) §4). §4.1 there says which corners the
+  chord joins when the face visits one of the verts more than once.
 
 - **Duplicate face after merge.** If merging makes two faces' rebuilt corner
   rings coincide, the weld keeps the pre-existing face and drops the rebuilt

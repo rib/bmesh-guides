@@ -141,7 +141,7 @@ other colour:
 
 The flood fill of §4 two-colours the *eligible* subgraph this way and
 dissolves **one** colour class — the one that does **not** contain the
-arbitrary first seed (§4). The two classes are adjacent (every `a`
+first seed (§4.2). The two classes are adjacent (every `a`
 borders a `b`), so removing one class removes an **independent set**: no
 two dissolved verts share an edge. This is the central invariant, and it
 means one step does **not** strip out all the inserted detail of a prior
@@ -178,8 +178,8 @@ and the operator converges after a small number of steps (for this `4 × 4`
 grid, the result stabilises at `14 V / 25 E / 12 F` after the second
 step; see §5.3).
 
-The flood fill picks whichever class does not contain the arbitrary first
-seed; on a symmetric grid the two seed choices are mirror images of each
+The flood fill picks whichever class does not contain the first seed, which
+is the first eligible vert in storage order (§4.2). On a symmetric grid the two seed choices are mirror images of each
 other (which class of verts survives differs, the resulting topology up
 to isomorphism does not). On an irregular region the fill still
 two-colours what it can, and the dissolve only fires where a vert's local
@@ -272,9 +272,10 @@ the **opposite** colour from the vert it was reached *from*.
 ### 4.2 The alternating front expansion
 
 The fill is a breadth-first traversal of the eligible subgraph, one
-connected component at a time. Pick any unvisited eligible vert as the
-**seed** and colour it *kept* (the seed survives). Then expand outward in
-alternating waves: every unvisited eligible neighbour of a *kept* vert
+connected component at a time. Take the first unvisited eligible vert in
+storage order ([`../BMESH.md`](../BMESH.md) §3) as the **seed** and colour it
+*kept* (the seed survives). The order of the `verts` input has no effect. Then
+expand outward in alternating waves: every unvisited eligible neighbour of a *kept* vert
 becomes *removed*; every unvisited eligible neighbour of a *removed* vert
 becomes *kept*; repeat until the component is exhausted. Because the
 front advances one ring per wave and each vert is coloured the first time
@@ -412,7 +413,9 @@ coloured *removed* (§4). Each removal goes through the **single-vertex
 dissolve helper** `BM_vert_dissolve` (→ `BM_disk_dissolve` for a fan),
 **not** the set-input dissolve-verts BMOP (see the warning in the intro,
 and §5.1.1 below for why the difference matters), with an n-gon pre-pass
-laid first.
+laid first. The marked verts are taken in storage order
+([`../BMESH.md`](../BMESH.md) §3), not in the order the fill reached them, and each
+one is finished before the next is examined.
 
 ### 5.1 The per-vert surgery
 
@@ -432,11 +435,12 @@ what makes the achieved removed set independent (§4.4). When `v` still
 matches, dissolve it:
 
 - **Interior cross / interior tri-fan / boundary tee** (`v` bounds 4, 3,
-  or 2 faces). For each surrounding face that is **larger than a
-  triangle**, first lay a connecting cut across `v`'s corner of that face
+  or 2 faces). For each corner at `v` on a face **larger than a
+  triangle**, first lay a connecting cut across that corner
   — a face-split ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
-  §8) joining the two neighbours of `v` on that face — so that the corner
-  at `v` becomes a clean triangle that can be peeled off. This is the
+  §8.3) joining the two neighbours of `v` on that face — so that the corner
+  at `v` becomes a clean triangle that can be peeled off. "The corner cut"
+  below gives its corners, edge and flags. This is the
   n-gon pre-pass; on a pure quad grid every surrounding face is a quad,
   so each gets one such cut (on an all-triangle fan it is a no-op — every
   face is already a triangle). Then **dissolve `v` through the single-vert
@@ -476,6 +480,33 @@ matches, dissolve it:
   single longer wire edge. It is the edge that was not `v`'s disk anchor, and it
   keeps its own flags and customdata ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md)
   §6.6).
+
+**The corner cut.** Collect all the corners at `v` in fan order
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5) before the
+first cut. Then, for each corner `l` whose face has more than three corners at that
+moment:
+
+1. Split the face from the loop before `l` to the loop after it, with the reuse flag
+   set ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3.1). The input face keeps the triangle at `v`, and the new face gets
+   the rest. The two loops are the ones beside `l`, even where the face visits their
+   vertices more than once: with `v = 5` on `[0, 1, 2, 3, 0, 5, 2, 6]`, the triangle is
+   `[0, 5, 2]` between the second visits, and the rest is `[0, 1, 2, 3, 0, 2, 6]`.
+2. Set the flags of the edge along the cut from the two edges of the face that meet
+   at `l`. The edge is hidden, selected or a seam if either of the two is. It is sharp
+   only if both are. Only this edge's own flags change: its two ends, its faces and
+   the edges it was read from keep theirs.
+
+If an edge already joins the two neighbours, the split adopts it. That edge keeps its
+layers, but step 2 replaces its flags: a seam on it is lost if neither side is a seam.
+A new edge has default layers.
+
+A corner is cut even if one of its neighbours is itself marked *removed*.
+`use_face_split` differs here: it skips such corners
+([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4.1).
+
+If both neighbours are the same vertex, as in `(a, v, a, c)`, BMesh leaves a broken mesh
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3). Refuse the split,
+set no flags, and go on to the next corner. The dissolve of `v` then runs as usual.
 
 The n-gon pre-pass shapes how the fan welds: cutting each quad's corner
 at `v` down to a triangle first means the subsequent fan join sweeps those
@@ -1060,25 +1091,6 @@ Two unsubdivide implementations are compatible if, for every
 are **isomorphic per
 [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
-- **Seed-parity choice.** The flood fill colours whichever class does not
-  contain the arbitrary first seed (§4). On a symmetric grid the two seed
-  choices are mirror images — which verts survive differs, the result up
-  to isomorphism does not. A/B fixtures should use grids where both
-  backends' seed selection lands the removed class on the same bipartition
-  side, so the canonical comparison sees the *same* survivor set; the
-  whole-mesh `grid_n_faces(4)` case does this because both backends drive
-  the same `bms_unsubdivide` BMOP and so make the same seed choice. Avoid
-  configurations whose two seed parities produce *non-isomorphic* results
-  unless both sides' seed order matches.
-
-- **Fan-merge face identity.** Which surrounding face keeps the "original"
-  identity after a fan join, and the order the n-gon pre-pass cuts are
-  laid, are construction artefacts the canonical comparison tolerates
-  (the same tolerance [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §11 and
-  [`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §8 rely on). What is pinned is
-  the *set* of welded faces (the measured mix of triangles and quads,
-  §5.2) and the surviving verts' positions.
-
 - **Position exactness.** No vertex is created — every surviving vert
   keeps its exact input coordinate — so the surviving positions are
   bit-stable (up to the canonical position quantum), with no tolerance
@@ -1092,6 +1104,16 @@ are **isomorphic per
   `bmesh-compat-tests/src/canonical.rs` captures it; confirm the canonical
   form covers the relevant layer kind before relying on a decorated
   scaffold (the project's canonical-coverage rule).
+
+The rules fix three choices, so these must match:
+
+- **The seed** is the first eligible vert in storage order (§4.2). With another seed the
+  other class goes. On a symmetric grid that is the mirror image, and on an irregular
+  region it can be a different mesh.
+- **The order** of the removals (§5) and of the corner cuts at one vert (§5.1). It decides
+  which verts go on an odd cycle (§4.4) and where the new faces are stored.
+- **The half that keeps the face** at each corner cut: the triangle at the removed vert
+  (§5.1). The canonical comparison does not show it. A comparison in storage order does.
 
 Strong A/B cases to cover (building on the fixtures in
 `bmesh-compat-tests/src/fixtures.rs`):

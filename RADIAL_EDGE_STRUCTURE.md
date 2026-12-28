@@ -1956,8 +1956,9 @@ joins `v_target` and `v_old` does not block the merge; the `check_double`
 option of [`BMESH_API.md`](BMESH_API.md) §4 decides whether it is spliced into
 the survivor.
 
-**Postcondition / invariant.** `−1 V, −1 E`. Faces using the removed edge lose
-one corner each; the result is the topology before the corresponding SEMV.
+**Postcondition / invariant.** `−1 V, −1 E`. A face loses one corner for each side it
+has on the removed edge. That is one on most faces, and the result is then the topology
+before the corresponding SEMV. No corner is left at `v_kill`.
 
 **Surgery.**
 
@@ -1965,10 +1966,23 @@ one corner each; the result is the topology before the corresponding SEMV.
    `v_target` (across `e_kill`) and `v_old` (across `e_old`).
 2. Re-point `e_old`'s `v_kill` endpoint to `v_target` and move it into
    `v_target`'s disk cycle.
-3. For each loop on `e_kill`'s radial cycle: redirect any neighbour loop that
-   referenced `v_kill` to `v_target`, splice the loop out of its face cycle,
-   decrement the face `len`, and free the loop.
-4. Free `e_kill` and `v_kill`.
+3. For each loop on `e_kill`'s radial cycle: splice the loop out of its face cycle,
+   moving the face's first loop on to the next one if it was this one, decrement the
+   face `len`, and free the loop. A face with no loop left goes with the edge.
+4. Move every loop still at `v_kill` to `v_target`. All of them are on `e_old`.
+5. Free `e_kill` and `v_kill`.
+
+**Faces that repeat a side.** BMesh has no step 4. In step 3 it moves only the loop after
+each removed one, if that loop is at `v_kill`. This is enough when every visit to `v_kill`
+goes from one of its edges to the other. Two shapes need the full rule:
+
+- *A corner between two sides on `e_old`.* A face can run out to `v_kill` and back along
+  the kept edge, as `[1, 2, 4, 5, 2]` does at 1 when `{0, 1}` is killed. No loop beside
+  that corner is removed, so BMesh leaves it at the dead vertex and the mesh is broken.
+  With step 4 the face becomes `[0, 2, 4, 5, 2]`.
+- *A face with every side on `e_kill`*, such as `[0, 1, 0, 1]`. It loses all its corners.
+  BMesh leaves the face without a loop. If the caller asked for faces under three corners
+  to be deleted, BMesh deletes this one more than once and crashes.
 
 **Duplicate faces.** The join can leave two faces on the same edges. An option the
 caller sets then deletes the extra ones among the faces that were on `e_kill`.
@@ -2010,6 +2024,15 @@ from `m` to the first `a` goes ahead, and its new edge is parallel to that perim
 edge. A caller that has only vertices must therefore choose a loop for each before it
 splits. How it chooses belongs to that operator's guide;
 [`operators/SUBDIVIDE_EDGES.md`](operators/SUBDIVIDE_EDGES.md) §7.0.2 is one case.
+
+On the face `(a, b, a, c)` the corners on either side of `b` both sit at `a`. They are
+not adjacent, so the adjacency test lets them through. An implementation must test the
+two vertices as well, and refuse. BMesh does not test them, and what it leaves is not a
+valid mesh: with an edge reused, one side of each part runs from `a` to `a` on an edge
+that goes elsewhere, and with a new edge, that edge joins `a` to itself. There is no
+valid mesh to match right after the split. The steps that follow it in an operator can
+crash, never finish, or remove the broken part and end with a valid mesh. Each operator's
+guide says which.
 
 **Postcondition / invariant.** `+1 E, +1 F`. The original loop cycle is
 partitioned into two cycles by the new edge; the new edge's radial cycle has

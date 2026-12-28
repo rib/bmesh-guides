@@ -357,14 +357,10 @@ fn split_by_best_fold(mesh: &mut Mesh, f: FaceRef, angle_limit_cos: f32)
     // A sharper fold has a SMALLER cosine. Cut only when the fold is sharper
     // than the tolerance allows (§1 cosine convention).
     if fold_cos < angle_limit_cos {
-        // SFME (§8.3) reports refusal — it returns nothing when `l_a` and
-        // `l_b` are already adjacent corners of `f`. Here that is
-        // unreachable by construction: §3.2 only ever proposes *diagonals*
-        // (corner pairs two or more steps apart on the loop cycle), so the
-        // split always has a chord to draw. Unwrapping is therefore an
-        // internal-invariant assertion, not an error path.
-        let (f_new, e_new) = face_split(mesh, f, l_a, l_b)
-            .expect("fold diagonals are non-adjacent corners by §3.2");
+        // `l_a` and `l_b` are never adjacent (§3.2). The split refuses only
+        // when both sit at one vertex, and the face is then left whole.
+        let (f_new, e_new) = face_split(mesh, f, l_a, l_b,
+                                        /* reuse_existing_edge = */ false)?;
         flag_into_edges_out(mesh, e_new);
         flag_into_faces_out(mesh, f);     // the surviving handle
         flag_into_faces_out(mesh, f_new); // the new half
@@ -388,6 +384,25 @@ The single cut is a **face-split (SFME)**
 the new edge between the loops of `l_a` and `l_b` and divides the face into two.
 The new edge is flagged into `edges.out`; both halves into `faces.out`. The two
 halves are returned to the work stack (§3) for recursive re-examination.
+
+**Which corners.** The split takes the two loops that the search scored, `l_a` first.
+`f` keeps the corners from `l_a` up to `l_b`, and the new face gets the rest. On a face
+that visits a vertex more than once, a loop found again from its vertex can be another
+visit. Take `[0, 1, 2, 3, 0, 5, 2, 6]` with the best diagonal between the second visits
+to 0 and 2. `f` becomes the triangle `[2, 0, 5]` and the new face is
+`[0, 1, 2, 3, 0, 2, 6]`. Between the first visits, the cut would take off
+`[0, 1, 2]` instead.
+
+The split always makes a new edge. If an edge already joins the two vertices, the new
+one is parallel to it.
+
+**When both corners are at one vertex.** The search also scores two visits to the same
+vertex, and such a pair can win. Two flat triangles that share vertex 0 and are folded
+against each other, as the one face `[0, 1, 2, 0, 3, 4]`, have their best diagonal
+there. BMesh makes an edge from the vertex to itself and does not return. Refuse the
+split and leave the face whole
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3). The next best
+diagonal is not tried.
 
 ### 3.5 Triangles and flat faces are leaves
 

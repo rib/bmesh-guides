@@ -1756,8 +1756,8 @@ sweep decides at each step which element to dissolve next, and the
 sweep stops when the cheapest remaining candidate exceeds the limit.
 
 - **dissolve-verts** ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md)) —
-  vert-set input, fan-walk + per-spoke
-  `BM_faces_join_pair`. Unconditional.
+  vert-set input, one `BM_faces_join_pair` across each spoke that has two
+  faces at its turn. Unconditional.
 - **dissolve-edges** ([`DISSOLVE_EDGES.md`](DISSOLVE_EDGES.md)) —
   edge-set input, per-edge `BM_faces_join_pair`. Unconditional.
   Optional `use_verts` post-pass with a *static* angle gate (the

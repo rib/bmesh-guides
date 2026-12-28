@@ -426,7 +426,9 @@ fn BM_edge_split_n(mesh: &mut Mesh, e: Edge, cuts: usize)
 /// handling, and **inherits SFME's failure channel**: returns the new face
 /// and a loop of the new edge, or None when the split cannot be made —
 /// notably when `l_a` and `l_b` are already **adjacent** corners of `f`, so
-/// there is no diagonal to draw. On None the mesh is untouched.
+/// there is no diagonal to draw. On None the mesh is untouched. It does not
+/// refuse two corners at one vertex, and then leaves a broken mesh
+/// (RADIAL_EDGE_STRUCTURE.md §8.3).
 /// Callers that hang a boolean on the split (e.g. the vert-dissolve
 /// collapse's face-joining route, see operators/DISSOLVE_VERTS.md §6.6)
 /// are reading exactly this refusal.
@@ -591,7 +593,7 @@ fn BM_faces_join_pair(mesh: &mut Mesh, l_a: Loop, l_b: Loop, delete: bool,
 ///   a 2-valence corner, and the schedule's final step still succeeds.
 ///
 /// A genuinely non-manifold vert (bowtie, radial-≥3 spoke, ≥3 boundary spokes)
-/// is rejected up front and returns `false` with the mesh unchanged — but that
+/// is rejected up front and returns `false` with the mesh unchanged, but that
 /// is one of several `false` outcomes, not the meaning of `false`. **Callers who
 /// need to know whether `v` is gone must re-check `v`**, not the boolean. The
 /// full outcome table, indexed by which of the two reserved spokes are boundary
@@ -606,7 +608,7 @@ fn BM_faces_join_pair(mesh: &mut Mesh, l_a: Loop, l_b: Loop, delete: bool,
 /// edges differently ([`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md)
 /// §3). At a vertex with one wire edge and no face, the helper kills both, and
 /// the operator changes nothing. At a vertex with a face and a wire edge, the
-/// helper changes nothing, and the operator kills the wire edge and then goes
+/// helper changes nothing (one case with two edges apart, §6.7 there), and the operator kills the wire edge and then goes
 /// by the faces. On a boundary fan the helper often leaves the vertex (§6.7
 /// there). On an
 /// interior fan they reach the same topology if no join is refused and no union

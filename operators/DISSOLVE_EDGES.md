@@ -208,8 +208,8 @@ sub-passes:
 2. **Diagonal-split around marked verts.** For every marked vert `v`
    that is **not** already an edge-pair (i.e. currently has more than 2
    incident edges, so the marking came from "many input edges meet at
-   v" rather than from `v` already being a corner), and for every face
-   `f` incident at `v` whose corner count is `> 3`, draw the diagonal
+   v" rather than from `v` already being a corner), and for every corner
+   at `v` whose face `f` has a corner count `> 3`, draw the diagonal
    between `prev_corner_of_v` and `next_corner_of_v`, provided **neither**
    is itself a marked vert. The split runs from `next_corner_of_v` to
    `prev_corner_of_v`, with SFME's reuse flag set
@@ -218,6 +218,11 @@ sub-passes:
    dissolve-verts' `use_face_split` uses (see
    [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4.1) — same code path,
    different marking criterion.
+
+   On a face that visits a vertex more than once, the two corners are the
+   ones beside the corner being sliced, whichever visits they are. If both
+   sit at one vertex, refuse the split and leave the face.
+   [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §4.1 has the example.
 
 The diagonal split slices each surrounding n-gon into a triangle
 containing `v` plus an `(n−1)`-gon containing the rest of `f`'s

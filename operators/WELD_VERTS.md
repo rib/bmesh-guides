@@ -166,12 +166,28 @@ self-touching one.
 
 ### 4.1 Detecting the pinch
 
-For each face, walk its loop cycle. For a corner `l` whose vert is a source,
-look up its target `v_tar`. If `v_tar` is *also* a corner of the *same* face —
-i.e. the face already visits `v_tar` at some other loop `l_tar` — and `l_tar` is
-**neither `l` itself nor an immediate neighbour of `l`** on the face, then
+For each face, walk its loop cycle from its first corner. For a corner `l` whose
+vert is a source, look up its target `v_tar`, and find the first loop `l_tar` at
+`v_tar` on the same face, counting from the face's first corner. If there is one,
+and it is **neither `l` itself nor an immediate neighbour of `l`** on the face, then
 welding `l`'s vert onto `v_tar` would make the face touch `v_tar` twice across a
 non-trivial span. That is the pinch.
+
+If the test fails at `l`, go on to the next corner. The next pinch can be at another
+visit to the same source, or at another source. Only the first visit to the target is
+tested, so a corner beside it is passed over even if a later visit to the target is
+further away. Two sources that share a target are not a pinch unless the target itself
+is on the face.
+
+A vertex mapped to itself needs its own test. At a second visit to `v`, the target `v` has
+its first visit elsewhere on the face, so the rule above asks for a split with `v` at both
+ends. Pass that corner over and go on to the next one (§7).
+
+| Face | Map | Split |
+|---|---|---|
+| `[0, 1, 2, 3, 1, 4, 5]` | 1 → 0 | The first 1 is beside 0. The second 1 to 0. |
+| `[0, 1, 2, 0, 3, 4, 5, 6]` | 1 → 0, 4 → 0 | 1 is beside the first 0, and the second 0 is not tried. 4 to the first 0. |
+| `[0, 1, 2, 3, 1, 4, 7, 0, 5, 6]` | 1 → 0 | The second 1 to the first 0, not to the second. |
 
 The adjacency exclusion matters: if `l_tar` is immediately next to `l` around
 the face, the merge just shortens one edge to nothing (handled cleanly by the
@@ -182,18 +198,33 @@ self-merge needs the chord.
 
 When a pinch is found, split the face along the chord from `l` to `l_tar` using
 the face-split primitive (SFME,
-[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3). This divides
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3). Pass these two
+loops, not their vertices. The face keeps the corners from `l` up to `l_tar`, and
+the new face gets the rest. The chord is always a new edge, even if an edge already
+joins the two vertices. This divides
 the face into two sub-faces, one on each side of the chord. The merge of `l`'s
 vert onto `v_tar` now happens along the new chord's shared corner rather than
 across the interior of one face.
 
 A single face may need **several** such splits (it may have multiple
-independent corner-pairs being merged together). After cutting one chord, both
-resulting sub-faces are re-examined for further pinches and split again as
-needed — the pass repeats over each sub-face until no sub-face has a
-non-adjacent self-merge left. Each cut is one SFME call; the chord edges it
-creates are ordinary interior edges that the later edge pass will treat like any
-other.
+independent corner-pairs being merged together). After cutting one chord, repeat
+§4.1 on the original face, now shorter, and finish it before repeating it on the new
+face. Each walk starts at that face's own first corner
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3, "First loops"),
+and stops when no corner passes the test. The order decides where the new faces are
+stored. On `[0, 1, 2, 3, 1, 4, 5, 1, 6, 7]` with 1 → 0, the first chord leaves
+`[7, 0, 1, 4, 5, 1, 6]` and `[0, 1, 2, 3, 1]`, each written from its first corner, and
+the second splits the former. The
+weld ends with `[7, 0, 6]`, `[0, 2, 3]` and `[0, 4, 5]`, in storage order.
+
+A face can still visit its target twice after this, because a corner beside the first
+visit is passed over. What happens to it depends on the ring that the rebuild makes, with
+collapsed sides left out. The face is dropped if that ring still repeats a vertex (§5.3) or
+has fewer than three corners (§5.2). Otherwise it is rebuilt. With 1 → 0,
+`[0, 1, 0, 3, 4]` is not split, both sides at 1 collapse, and `[0, 3, 4]` is left.
+
+Each cut is one SFME call; the chord edges it creates are ordinary interior edges
+that the later edge pass will treat like any other.
 
 ```
    A face whose corners 0 and 3 both weld onto the same target vert T
@@ -539,7 +570,16 @@ Cases worth calling out because they are easy to get wrong:
   deletion, and being its own target does not save it. Every edge and face at
   `v` after the rewrite goes with it in §6, including those moved there from
   another source. Their other vertices stay, unless they are keys too. An entry
-  like this is not the same as leaving `v` out of the map. Bridge-loops builds
+  like this is not the same as leaving `v` out of the map.
+
+  A face that visits `v` twice, on corners that are not neighbours, must not be split
+  between them. BMesh does split it, which makes an edge from `v` to itself
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3). It then usually
+  does not return: with only 0 → 0, it hangs on `[0, 1, 2, 0, 3, 4]` alone or beside
+  other faces. Where it did finish, the self-made edge and every face at `v` were gone,
+  as this section says. Passing the corner over (§4.1) gives that result every time.
+
+  Bridge-loops builds
   one when its two loops share a vertex that falls on the same rung
   ([`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §8.2).
 

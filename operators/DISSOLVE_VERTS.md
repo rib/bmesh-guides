@@ -204,7 +204,7 @@ The single-vert helper `BM_vert_dissolve` treats wire edges differently:
 | One wire edge | Kills the edge and `v`. | No change. |
 | Two wire edges | Collapses them. The edge left keeps only its own flags. | Collapses them and combines the flags. |
 | Three or more wire edges | No change. | No change. |
-| Wire edges and at least one face | No change. | Kills the wire edges, then goes by the faces. |
+| Wire edges and at least one face | No change, except with two edges whose disk anchor is the wire one (§6.7). | Kills the wire edges, then goes by the faces. |
 
 Use the set-input operator as the oracle for wire edges.
 
@@ -496,12 +496,11 @@ produces a clean quad rather than a wider n-gon.
 ### 4.1 What the pre-pass does
 
 For every input vert `v` that has **more than two incident edges**
-(`BM_vert_is_edge_pair(v) == false`), and for every face `f` incident at
-`v` whose corner count is `> 3`:
+(`BM_vert_is_edge_pair(v) == false`), and for every corner `l` at `v`
+whose face `f` has a corner count `> 3`:
 
-- Find `f`'s loop at `v`. Its `prev` and `next` loops are at the two
-  perimeter vertices adjacent to `v` along `f`'s boundary; call them
-  `v_prev` and `v_next`.
+- Take the loops before and after `l` on `f`. Call their vertices `v_prev`
+  and `v_next`.
 - If **neither** `v_prev` nor `v_next` is itself an input vert (both
   will survive the dissolve), split `f` from the corner at `v_next` to
   the corner at `v_prev` using SFME with its reuse flag set
@@ -514,6 +513,26 @@ deliberate: if both endpoints of the diagonal will be dissolved next,
 adding the diagonal is wasted work, and worse, it would leave the
 adjacent n-gon as a temporary state the surgery has to walk through.
 The pre-pass conservatively skips such cases.
+
+**A face that visits a vertex more than once.** The split takes the two loops
+beside `l`, not the first loops of `f` at `v_prev` and `v_next`. On
+`[0, 1, 2, 3, 0, 5, 2, 6]` with input 5, both neighbours are second visits. The
+new triangle is `[0, 5, 2]` and `f` becomes `[0, 1, 2, 3, 0, 2, 6]`.
+
+If `f` visits `v` itself twice, each of those corners is tested in turn, on its face as the
+earlier slices left it. On `[v, a, v, b]` the slice at the first corner leaves `f` as a
+triangle that still has the second, so the second is not sliced.
+
+If `v_prev` and `v_next` are the same vertex, there is no diagonal to draw. BMesh
+does not test for this and leaves a broken mesh
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3). Refuse the
+split, leave the face as it is, and go on to the next corner. The dissolve that
+follows treats that face like one the pre-pass never reached.
+
+BMesh can still finish with a valid mesh, when the dissolve goes on to delete the broken
+face. The two results then differ. With faces `[0, 2, 4]`, `[3, 0, 4]`, `[1, 0, 2, 3, 2]`
+and `[2, 3, 0]` and input `[0, 3]`, BMesh leaves no face. If the cut at 3 is refused, the
+face `[2, 1, 2, 4]` is left.
 
 **The input face keeps the large part.** SFME leaves the input face on the
 boundary that runs forward from its first corner to its second. Going
@@ -1403,13 +1422,31 @@ left.
 
 #### When a face goes degenerate
 
-A face drops below 3 sides exactly when it had only 3 sides *before* the
-collapse and `v` was one of its corners — a **triangle-corner collapse**.
+A face loses one side for each side it has on `e_kill`, and goes degenerate if fewer
+than 3 are left. On a face that uses `e_kill` once, that happens exactly when it had
+3 sides before the collapse: a **triangle-corner collapse**.
 Removing `v` from a triangle's perimeter leaves a 2-gon (a face with two
 sides), which is not a valid face: BMesh's face-validity invariant
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §5.1)
-requires at least 3 sides. A face with 4+ sides drops only to 3+ and
-survives; only triangle corners bottom out.
+requires at least 3 sides. A face with 4+ sides that uses `e_kill` once drops
+only to 3+ and survives.
+
+A face that runs out to `v` and back along `e_kill` uses it twice and loses two sides, so
+a quad `[v_target, v, v_target, w]` drops to 2 and is reaped. A face with every side on
+`e_kill` loses them all and is reaped too. Reap each such face once, and leave it out of
+the duplicate test below. BMesh does neither: it deletes a face with every side on
+`e_kill` more than once, and tests the quad for a double after deleting it. On every mesh
+tried with either face it crashed or never returned. A longer face that uses `e_kill`
+twice stays, unless it has a double (*The duplicate-face kill* below).
+
+A face can also run out to `v` and back along `e_old`. It loses no side there, but its
+corner at `v` has to move to `v_target`
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.2, step 4). BMesh leaves
+that corner at the dead vertex. Its mesh is valid at the end only if the
+operator then removes the face as well. An implementation that moves the corner then
+usually gets the same mesh: with faces `[4, 1, 5, 6, 5, 6]` and `[3, 4, 1, 4]`, dissolving
+5 and 6 leaves the second face in both. The one exception found has `use_face_split` on,
+and comes from a cut between two corners at one vertex (§4), not from the collapse.
 
 ```
    before collapse of v:                 after collapse of v:
@@ -1460,6 +1497,14 @@ faces are on different edges between `v_target` and `v_old`. Faces are tested
 one at a time, in the reverse of the order in which the radial walk from
 `e_kill`'s entry meets them. If two shortened faces are each other's double,
 the first one tested is killed and the other stays.
+
+Test each shortened face once. BMesh tests a face once for every side it lost, so a face
+that used `e_kill` twice and has a double is killed by the first test and read again by
+the second, which can crash. A face can be its own double if it uses its first side twice.
+It is killed like any other. `[0, 1, 2, 3, 2]` without vertex 1 is `[0, 2, 3, 2]`, whose
+sides read the same forward from one side on `{0, 2}` and backward from the other, and
+BMesh leaves no face. `[0, 1, 2, 3, 2, 1]` without 1 is shortened to its own double too,
+but it uses `e_kill` twice, and BMesh crashes. Kill it once.
 
 For example, a quad `v_target, v, v_old, w` lies next to a triangle
 `v_target, v_old, w`, sharing the edges from `w`. Collapsing `v` shortens the
@@ -1695,13 +1740,55 @@ relying on this schedule for any vert that touches the mesh's outline;
 [`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) coarsens boundary ("tee") verts through
 this very helper.
 
-**Two edges and at most one face.** A vertex between two wire edges, or with two
-edges on one face, takes the plain collapse of §6.6 along its disk anchor, with both
-kill flags set. The corner and vertex writes are made first. The anchor is deleted and
+**Two edges and at most one face.** A vertex between two wire edges, or with no wire
+edge, two edges and a single corner on a single face, takes the plain collapse of §6.6
+along its disk anchor, with both kill flags set. The corner and vertex writes are made first. The anchor is deleted and
 the other edge moves, keeping its data. An older edge between the two outer vertices
 is spliced into the moved one and deleted, whether it is a wire edge or has faces.
 Example: dissolving vertex 0 of a lone triangle `[0, 1, 2]`, anchored on `{2, 0}`,
 leaves one wire edge from 1 to 2 with the data of `{0, 1}`.
+
+If the vertex has two edges, neither of them wire, and one face that visits it more than
+once, the helper returns false and leaves every element in place. Count corners here, not faces.
+`[0, 1, 2, 1, 2, 3]` at 1 is one case, where the face runs out and back along an edge, and
+`[0, 1, 2, 3, 2, 1]` is another, where it passes through 1 twice. In the first the manifold
+test refuses, and no value changes. The same goes for `[0, 1, 0, 2, 1, 2]` at 1, where the
+face runs back along each edge once. The second passes that test and is refused later, so
+the corner and vertex writes of §6.6 have been made and stay. The dissolve operators do not
+have this test, and collapse such a vertex (§6.6).
+
+*Two edges, one of them wire.* The other edge then has a face that runs out to the vertex
+and back along it, as `[1, 2, 3, 2]` does at 1 beside a wire edge `{1, 4}`. The disk anchor
+decides:
+
+- If the anchor is the face's edge, the helper returns false and changes nothing.
+- If the anchor is the wire edge, the helper collapses the vertex along it. The face has no
+  side on that edge, so BMesh leaves its corner at the dead vertex and the mesh is broken.
+  Move the corner to the far end (§6.6).
+
+**A refused join can leave a face reversed.** The helper's joins are the pairwise form,
+which reverses the second face before it tries the join, if the two run the same way along
+the spoke ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.5). If the join is then refused, the
+helper returns false and the reversal stays. Where the join comes before the collapse, no
+corner or vertex value has been written. On a fan whose faces each visit the vertex once this needs mixed winding. A
+face that visits it twice brings two more ways:
+
+- *Both sides of the spoke are on one face.* The join is always refused, and the face is
+  reversed if both sides run the same way. `[2, 3, 0, 2, 1, 0]` at 2, with the anchor
+  `{0, 2}`, ends as `[2, 0, 1, 2, 0, 3]`. A spoke of the halves schedule does the same:
+  `[2, 4, 0, 1, 4, 0]` and `[0, 1, 3]` at 0 end with the first face reversed.
+- *The anchor has one side.* With three edges that all share a face with the anchor, the
+  join runs across the anchor without a test for a second side, and so joins the face to
+  itself. It is refused, and the face is always reversed. `[2, 0, 3, 1, 0, 3]` at 3 ends as
+  `[2, 3, 0, 1, 3, 0]`.
+
+If the face to be reversed also runs out along an edge and back, BMesh can leave a broken
+mesh, never return or crash. Do not reproduce that.
+
+**Four or more edges that all share a face with the anchor.** There is no keep spoke, and
+none of the helper's cases applies. It changes nothing and returns true. A face has to
+visit the vertex more than once for this. `[0, 1, 2]` and `[0, 2, 3, 0, 4]` at 0, with the
+anchor `{0, 2}`, is the smallest.
 
 **Mixed winding is accepted.** The helper does not test how the faces wind. A fan with
 one face wound against the others dissolves as a consistent one does, with the same
@@ -1803,8 +1890,9 @@ The schedule is then:
    derivation go wrong: the plain route can **refuse** (leaving `v`
    3-valence in a half-merged mesh) and the joining route can **complete
    without removing `v` at all**. See "Boundary fans" below.
-3. **Join the two halves across that surviving edge**, if it still has
-   two distinct faces. On the interior-base route this re-merges the pair
+3. **Join the two halves across that surviving edge**, if that edge
+   still has two or more sides. The join takes the faces of the edge's radial entry and of the
+   loop after it, and does not ask whether there are more. On the interior-base route this re-merges the pair
    step 2's split just parted. This is the final join, and it is the one
    that decides the merged face's per-face customdata.
 
@@ -1978,8 +2066,15 @@ has a different reaction to a `v` that is not 2-valence:
     edge joined their far endpoints before, the surviving edge carries one
     face and step 3's join does not fire. Otherwise the two edges are
     spliced, the shortened face is killed if it now duplicates another
-    (§6.6), and step 3 joins across the edge if it still has two faces.
+    (§6.6), and step 3 joins across the edge if it still has two or more sides.
     `v` is gone either way. **Returns true**, unless that last join fails.
+
+    With three or more sides on the edge, the join cannot delete it, so a join that
+    succeeds adds a face and keeps both of its inputs
+    ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.6). Faces `[1, 2, 0]`, `[0, 2, 3]`,
+    `[1, 3, 4]` and `[3, 1, 5]` at 0 end as `[2, 3, 1]`, the last two as they were, and a
+    new face `[3, 4, 1, 2]`. The join reverses the second face first if the two run the
+    same way, and the reversal stays if it is then refused.
   - `R = 1` with `base` the boundary one → `v` is 3-valence → it refuses.
     **Returns false, having already merged the fan down to two faces** and
     written `v_target`'s values (§6.6, *Corner and vertex data*).
@@ -3172,10 +3267,9 @@ fn face_split_pre_pass(mesh: &mut Mesh, mark: VertMark, delete_edges: bool) {
                 // From `next(l)` to `prev(l)`: the input face keeps every
                 // corner but `v`, and the new face is the triangle (§4.1).
                 //
-                // Refusal is unreachable: the `> 3` guard means `next(l)`
-                // and `prev(l)` are separated by `l` on one side and by at
-                // least one further corner on the other, so they are never
-                // adjacent on the face (§8.3, `RADIAL_EDGE_STRUCTURE.md`).
+                // The `> 3` guard keeps the two corners from being adjacent.
+                // They can still sit at one vertex, and the split then
+                // refuses and the face is left as it is (§4.1).
                 let _ = face_split(mesh, face_of(l), next(l), prev(l),
                                    /* reuse_existing_edge = */ true);
             }

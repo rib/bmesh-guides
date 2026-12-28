@@ -350,6 +350,28 @@ If the corner passes every guard, apply the per-shape surgery in §6.2.
 
 ### 6.2 Per-shape ear surgery
 
+**Every face split in this section** runs between the two loops beside the corner under
+test, from the previous one to the next. The input face keeps the triangle, and the
+new face gets the rest. If an edge already joins the two vertices, the split
+adopts it as the diagonal
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3.1), and that
+edge is flagged for collapse.
+
+On a face that visits a vertex more than once, those loops need not be the
+first visits. Take `[0, 1, 8, 2, 3, 9, 0, 5, 2, 6, 10, 4, 7]` with an equal ear
+at 5. The split runs from the second visit to 0 to the second visit to 2, and
+the triangle is `[0, 5, 2]`. In §6.2.2 and §6.2.3, find the two loops again
+after the edge split, because one of them is now at the new vertex.
+
+**An ear with one vertex on both sides**, as in `(a, b, a, c)` at `b`, has two sides
+of the same length, because both join `a` and `b`. It is an equal ear (§6.2.1) with no
+diagonal. BMesh does not test for this. The split takes the first edge in the disk cycle
+of `a` as its diagonal, whatever that edge is, and the collapse merges that edge's ends.
+On `[0, 5, 0, 2, 3]` beside `[5, 4, 6]` and `[6, 4, 7]`, with `{0, 5}` as input, the edge
+taken is `{0, 3}`: the first face is gone, the other two stay, and the mesh is valid. On
+other meshes with such an ear BMesh crashes. An implementation that refuses the split and
+flags nothing keeps the ear, which differs from BMesh on that mesh.
+
 Three sub-cases, distinguished by the relationship between `len_prev`
 and `len_next`:
 
@@ -669,14 +691,11 @@ fn dissolve_degenerate(mesh: &mut Mesh, params: DissolveDegenerateParams) {
     }
 }
 
-// Every `face_split` below cuts between `l`'s two *neighbouring* corners.
-// The split (§8.3) refuses when its two targets are already adjacent, which
-// for this chord happens in exactly one shape: a **triangle**, where `l`'s
-// neighbours are joined by the opposite edge. Each call site here has
-// already excluded that — the equal-length branch tests the corner count
-// explicitly, and the two unequal-length branches each run an `edge_split`
-// first, which lifts the face to at least four corners. So the refusal is
-// unreachable by construction and the unwrap is an invariant assertion.
+// Every `face_split` below cuts between the two loops beside `l`, with an
+// existing edge reused. The split (§8.3) refuses two adjacent loops, which
+// happens only in a triangle, and two loops at one vertex, which happens only
+// in the equal-length branch (§6.2). BMesh does not refuse the latter. The other two branches split an edge
+// first, so the face has at least four corners and one loop is at a new vertex.
 fn apply_ear_surgery(mesh: &mut Mesh, l: LoopRef, dist: f32,
                      len_prev: f32, len_next: f32) {
     if (len_prev - len_next).abs() <= dist {
@@ -684,11 +703,11 @@ fn apply_ear_surgery(mesh: &mut Mesh, l: LoopRef, dist: f32,
         if face_corner_count(mesh, face_of(l)) == 3 {
             set_collapse_pending(mesh, loop_next_edge(mesh, l));
         } else {
-            let (_, e_split) = face_split(mesh, face_of(l),
-                                          loop_prev(mesh, l),
-                                          loop_next(mesh, l))
-                .expect("corner count > 3, so l's neighbours are non-adjacent");
-            set_collapse_pending(mesh, e_split);
+            if let Some((_, e_split)) = face_split(mesh, face_of(l),
+                                                   loop_prev(mesh, l),
+                                                   loop_next(mesh, l)) {
+                set_collapse_pending(mesh, e_split);
+            }
         }
     } else if len_prev < len_next {
         // §6.2.2 — incoming edge shorter
@@ -896,15 +915,15 @@ The dissolve family is now complete. In rough order of caller
 intent:
 
 - **[dissolve-verts](DISSOLVE_VERTS.md)** — input is a vert set;
-  remove each input vert and re-stitch each surrounding fan into one
-  face. The simplest sibling; introduces the fan walk and
-  garbage-collect machinery.
+  join faces in pairs across each spoke of the input vert that has two
+  faces at its turn ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.3), then
+  remove the vert. Introduces the garbage-collect machinery.
 - **[dissolve-edges](DISSOLVE_EDGES.md)** — input is an edge set;
   merge the face on each side of every input edge. Reuses the GC
   machinery; adds `use_verts` + `angle_threshold` post-pass.
 - **[dissolve-faces](DISSOLVE_FACES.md)** — input is a face set;
-  merge each topologically-connected island into one face. Drops the
-  fan walk; uses the many-input face-join primitive — which is *not* a
+  merge each topologically-connected island into one face. Uses the
+  many-input face-join primitive in place of pairs, which is *not* a
   chain of JFKE calls but a boundary construction plus an edge/vertex-kill
   cascade ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.2, §9.1).
 - **[dissolve-limit](DISSOLVE_LIMIT.md)** — input is a vert + edge
