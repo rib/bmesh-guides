@@ -66,6 +66,15 @@ clockwise once reversed — the same set of corner vertices, visited in the
 opposite cyclic order. The face's **implied normal** (the right-hand-rule normal
 of its winding) therefore points the other way after a reversal.
 
+[![The quad winds counterclockwise before reversal and clockwise afterward. The first arrow from a changes from right to up.](../assets/illustrations/reverse-faces-winding-light.webp)](../assets/illustrations/reverse-faces-winding-light.webp)
+
+*Each inset dot marks the start of a loop. Before reversal,
+a → b → c → d → a gives a normal out of the page (+Z).
+Afterward, a → d → c → b → a gives a normal into the page (−Z).*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    before (wound CCW, normal out of the page +Z):
 
@@ -81,6 +90,8 @@ of its winding) therefore points the other way after a reversal.
         |          v          implied normal: -Z
         a <------- b
 ```
+
+</details>
 
 The set of corner vertices is unchanged (`{a, b, c, d}`), so a comparison that
 only looks at which vertices a face *contains* — a topology-only canonical form

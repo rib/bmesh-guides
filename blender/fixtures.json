@@ -6200,6 +6200,70 @@
           "highlight_edges": [], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "reverse-faces-winding",
+      "scene": "RM.68 Reverse Faces winding",
+      "source": "operators/REVERSE_FACES.md §2",
+      "states": {
+        "before": {
+          "vertices": {
+            "a": [0, 0, 0], "b": [3, 0, 0], "c": [3, 2, 0], "d": [0, 2, 0]
+          },
+          "edges": [
+            {"id": "ab", "vertices": ["a", "b"]},
+            {"id": "bc", "vertices": ["b", "c"]},
+            {"id": "cd", "vertices": ["c", "d"]},
+            {"id": "da", "vertices": ["d", "a"]}
+          ],
+          "faces": [
+            {
+              "id": "F", "vertices": ["a", "b", "c", "d"],
+              "edges": ["ab", "bc", "cd", "da"], "loops": ["La", "Lb", "Lc", "Ld"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "a": [0, 0, 0], "b": [3, 0, 0], "c": [3, 2, 0], "d": [0, 2, 0]
+          },
+          "edges": [
+            {"id": "ab", "vertices": ["a", "b"]},
+            {"id": "bc", "vertices": ["b", "c"]},
+            {"id": "cd", "vertices": ["c", "d"]},
+            {"id": "da", "vertices": ["d", "a"]}
+          ],
+          "faces": [
+            {
+              "id": "F", "vertices": ["a", "d", "c", "b"],
+              "edges": ["da", "cd", "bc", "ab"], "loops": ["La", "Ld", "Lc", "Lb"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 8.6,
+        "resolution": [1440, 2064],
+        "model_scale": 1.5,
+        "model_offset": [-2.25, -1.8],
+        "label_size": 0.46,
+        "spatial_perimeter_inset": 0.22,
+        "label_offsets": {
+          "a": [-0.37, 0], "b": [0.37, 0], "c": [0.37, 0], "d": [-0.37, 0]
+        },
+        "before": {
+          "vertex_labels": ["a", "b", "c", "d"],
+          "face_labels": [], "edge_labels": [], "loop_labels": [],
+          "highlight_edges": [], "highlight_loops": ["La", "Lb", "Lc", "Ld"]
+        },
+        "after": {
+          "vertex_labels": ["a", "d", "c", "b"],
+          "face_labels": [], "edge_labels": [], "loop_labels": [],
+          "highlight_edges": [], "highlight_loops": ["La", "Ld", "Lc", "Lb"]
+        }
+      }
     }
   ],
   "samples": []
