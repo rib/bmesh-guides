@@ -71,6 +71,16 @@ happens, on every poked face, using the fixed scheme of §6. There is no
 For a single input face `f` with corner vertices `v0..v_{n-1}` in loop-cycle
 order, poke produces:
 
+[![Poke replaces square f with four triangles. Four spokes join v0, v1, v2 and v3 to the new centre vertex v_c.](../assets/illustrations/poke-fan-light.webp)](../assets/illustrations/poke-fan-light.webp)
+
+*Follow the square clockwise from v0 at the upper left. The top,
+right, bottom and left sides of f become the bases of t0, t1, t2
+and t3 respectively. With `MEAN_WEIGHTED`, zero offset and relative
+offset off, all four spokes meet at `v_c` in the centre of the square.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    before:                          after:
 
@@ -89,6 +99,8 @@ order, poke produces:
    one n-gon face                    n triangles fanning out from v_c
                                      (n = 4 here, for a quad input)
 ```
+
+</details>
 
 `v_c` is the freshly-created centre vertex, sitting in the interior of the
 original face (exact position controlled by `center_mode` and `offset`).

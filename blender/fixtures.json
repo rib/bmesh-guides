@@ -5974,6 +5974,98 @@
           "highlight_edges": [], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "poke-fan",
+      "scene": "RM.65 Poke fan",
+      "source": "operators/POKE.md §2",
+      "states": {
+        "before": {
+          "vertices": {
+            "v0": [-2, 2, 0], "v1": [2, 2, 0], "v2": [2, -2, 0], "v3": [-2, -2, 0]
+          },
+          "edges": [
+            {"id": "01", "vertices": ["v0", "v1"]},
+            {"id": "12", "vertices": ["v1", "v2"]},
+            {"id": "23", "vertices": ["v2", "v3"]},
+            {"id": "30", "vertices": ["v3", "v0"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["v0", "v1", "v2", "v3"],
+              "edges": ["01", "12", "23", "30"],
+              "loops": ["F0", "F1", "F2", "F3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "v0": [-2, 2, 0], "v1": [2, 2, 0], "v2": [2, -2, 0], "v3": [-2, -2, 0],
+            "v_c": [0, 0, 0]
+          },
+          "edges": [
+            {"id": "01", "vertices": ["v0", "v1"]},
+            {"id": "12", "vertices": ["v1", "v2"]},
+            {"id": "23", "vertices": ["v2", "v3"]},
+            {"id": "30", "vertices": ["v3", "v0"]},
+            {"id": "s0", "vertices": ["v_c", "v0"]},
+            {"id": "s1", "vertices": ["v1", "v_c"]},
+            {"id": "s2", "vertices": ["v2", "v_c"]},
+            {"id": "s3", "vertices": ["v3", "v_c"]}
+          ],
+          "faces": [
+            {
+              "id": "t0",
+              "vertices": ["v0", "v1", "v_c"],
+              "edges": ["01", "s1", "s0"],
+              "loops": ["A0", "B0", "C0"]
+            },
+            {
+              "id": "t1",
+              "vertices": ["v1", "v2", "v_c"],
+              "edges": ["12", "s2", "s1"],
+              "loops": ["A1", "B1", "C1"]
+            },
+            {
+              "id": "t2",
+              "vertices": ["v2", "v3", "v_c"],
+              "edges": ["23", "s3", "s2"],
+              "loops": ["A2", "B2", "C2"]
+            },
+            {
+              "id": "t3",
+              "vertices": ["v3", "v0", "v_c"],
+              "edges": ["30", "s0", "s3"],
+              "loops": ["A3", "B3", "C3"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 12.8,
+        "resolution": [1440, 2880],
+        "model_scale": 1.15,
+        "model_offset": [0, -0.29],
+        "label_size": 0.45,
+        "label_offsets": {
+          "v0": [-0.46, 0], "v1": [0.46, 0], "v2": [0.46, 0], "v3": [-0.46, 0],
+          "v_c": [0, 0.76], "f": [0, 0],
+          "t0": [0, 0], "t1": [0, 0], "t2": [0, 0], "t3": [0, 0]
+        },
+        "before": {
+          "vertex_labels": ["v0", "v1", "v2", "v3"],
+          "edge_labels": [], "face_labels": ["f"], "loop_labels": [],
+          "highlight_edges": [], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["v0", "v1", "v2", "v3", "v_c"],
+          "edge_labels": [], "face_labels": ["t0", "t1", "t2", "t3"], "loop_labels": [],
+          "highlight_edges": [], "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []
