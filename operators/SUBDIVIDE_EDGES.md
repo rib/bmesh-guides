@@ -5800,6 +5800,14 @@ the pair nearest the shared corner, and `PATH` with the pair farthest from it.
 `INNERVERT` at `N = 2`. The connects run in the order `p_2 — q_1`, `p_1 — q_2`,
 `c_2 — c_1`, `c_1 — v3`:
 
+[![INNERVERT splits one face into five quads. The two chords run p2 → c2 → q1 and p1 → c1 → q2.](../assets/illustrations/subdivide-edges-innervert-light.webp)](../assets/illustrations/subdivide-edges-innervert-light.webp)
+
+*The heavy chain runs from `c2` through `c1` to `v3`. The quad
+`p2 → v1 → q1 → c2 → p2` has a flat corner at `c2`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
   v3-----------------------------------v2
    |  \                                |
@@ -5815,6 +5823,8 @@ the pair nearest the shared corner, and `PATH` with the pair farthest from it.
    |              /           /        |
   v0-----------p1----------p2----------v1
 ```
+
+</details>
 
 `PATH` at `N = 2`, in the order `p_1 — q_2`, `p_2 — q_1`, `v0 — v2`:
 
