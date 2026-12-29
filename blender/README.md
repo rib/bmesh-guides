@@ -90,6 +90,7 @@ they do not execute automatically.
 | `RM.69 Rotate Edges diamond` | The new edge a–c replaces e. | Follow a → b → c → d → a around both diamonds. |
 | `RM.70 Rotate Edges grid` | Four of five selected edges rotate. | From 3 follow the thin edge to 4 below, then trace the two new edges from 3 to 1 and 2. |
 | `RM.71 Subdivide Edges corner cell` | Only the cell at v1 holds a cut from each shared rim. | Follow v0 → A1 → A2 → A3 → v1 → B1 → B2 → B3 → v2 in both views. |
+| `RM.72 Subdivide Edges odd fan` | The median cut joins both hubs. | Follow the heavy triangle m_2 → v2 → v3 → m_2. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -205,7 +206,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all seventy-three renders using MCP `look(image=absolute_path)` or the local
+Inspect all seventy-four renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -629,6 +630,13 @@ of [§9.5.1](../operators/SUBDIVIDE_EDGES.md#951-fully-cut-quad-the-n1-n1-grid) 
 The cell at v2 keeps G’s handle. The heavy outline marks
 the cell at v1, where A3 and B1 lie opposite each other.
 
+The sixty-seventh pair shows the three cuts in
+[Subdivide Edges §9.5.3.1](../operators/SUBDIVIDE_EDGES.md#9531-one-edge-quad-the-half-split-two-hub-fan).
+The upper view starts after the cuts on v0–v1. The first two
+spokes go to v3 and the next two to v2. Each spoke’s radial
+walk starts at the cut. The middle triangle has a heavy outline.
+The triangle at v1 keeps the parent face.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -895,6 +903,7 @@ The reversed quad renders at 1440 × 2064 as `reverse-faces-winding-light.png`.
 The diamond renders at 1440 × 2880 as `rotate-edges-diamond-light.png`.
 The grid renders at 1440 × 2880 as `rotate-edges-grid-light.png`.
 The corner cell renders at 1440 × 2880 as `subdivide-edges-corner-cell-light.png`.
+The odd fan renders at 1440 × 2880 as `subdivide-edges-odd-fan-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -923,8 +932,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `edgenet-fill-winding`, `edgenet-prepare-square`, `grid-fill-quads`,
 `holes-fill-pentagon`, `inset-one-seam`, `inset-hub`, `join-triangles-pair`,
 `poke-fan`, `recalc-shared-edge`, `remove-doubles-wires`,
-`reverse-faces-winding`, `rotate-edges-diamond`, `rotate-edges-grid`
-or `subdivide-edges-corner-cell` to inspect another pair.
+`reverse-faces-winding`, `rotate-edges-diamond`, `rotate-edges-grid`,
+`subdivide-edges-corner-cell` or `subdivide-edges-odd-fan` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

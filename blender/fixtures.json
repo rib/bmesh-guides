@@ -6580,6 +6580,81 @@
           "highlight_edges": ["r3", "r4", "cross41", "bar30"], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "subdivide-edges-odd-fan",
+      "scene": "RM.72 Subdivide Edges odd fan",
+      "source": "operators/SUBDIVIDE_EDGES.md §9.5.3.1",
+      "states": {
+        "before": {
+          "vertices": {
+            "v0": [0, 0, 0], "m_1": [0.25, 0, 0], "m_2": [0.5, 0, 0], "m_3": [0.75, 0, 0],
+            "v1": [1, 0, 0], "v2": [1, 1, 0], "v3": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "r0", "vertices": ["v0", "m_1"]},
+            {"id": "r1", "vertices": ["m_1", "m_2"]},
+            {"id": "r2", "vertices": ["m_2", "m_3"]},
+            {"id": "r3", "vertices": ["m_3", "v1"]},
+            {"id": "r4", "vertices": ["v1", "v2"]},
+            {"id": "r5", "vertices": ["v2", "v3"]},
+            {"id": "r6", "vertices": ["v3", "v0"]}
+          ],
+          "faces": [
+            {"id": "F", "vertices": ["v0", "m_1", "m_2", "m_3", "v1", "v2", "v3"], "edges": ["r0", "r1", "r2", "r3", "r4", "r5", "r6"], "loops": ["L0", "L1", "L2", "L3", "L4", "L5", "L6"]}
+          ]
+        },
+        "after": {
+          "vertices": {
+            "v0": [0, 0, 0], "m_1": [0.25, 0, 0], "m_2": [0.5, 0, 0], "m_3": [0.75, 0, 0],
+            "v1": [1, 0, 0], "v2": [1, 1, 0], "v3": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "r0", "vertices": ["v0", "m_1"]},
+            {"id": "r1", "vertices": ["m_1", "m_2"]},
+            {"id": "r2", "vertices": ["m_2", "m_3"]},
+            {"id": "r3", "vertices": ["m_3", "v1"]},
+            {"id": "r4", "vertices": ["v1", "v2"]},
+            {"id": "r5", "vertices": ["v2", "v3"]},
+            {"id": "r6", "vertices": ["v3", "v0"]},
+            {"id": "s1", "vertices": ["m_1", "v3"]},
+            {"id": "s2", "vertices": ["m_2", "v3"]},
+            {"id": "s3", "vertices": ["m_2", "v2"]},
+            {"id": "s4", "vertices": ["m_3", "v2"]}
+          ],
+          "faces": [
+            {"id": "F", "vertices": ["m_3", "v1", "v2"], "edges": ["r3", "r4", "s4"], "loops": ["L3", "L4", "down4"]},
+            {"id": "T1", "vertices": ["v0", "m_1", "v3"], "edges": ["r0", "s1", "r6"], "loops": ["L0", "up1", "L6"]},
+            {"id": "T2", "vertices": ["m_1", "m_2", "v3"], "edges": ["r1", "s2", "s1"], "loops": ["L1", "up2", "down1"]},
+            {"id": "T3", "vertices": ["v3", "m_2", "v2"], "edges": ["s2", "s3", "r5"], "loops": ["down2", "up3", "L5"]},
+            {"id": "T4", "vertices": ["m_2", "m_3", "v2"], "edges": ["r2", "s4", "s3"], "loops": ["L2", "up4", "down3"]}
+          ],
+          "radial_entries": {"s1": "up1", "s2": "up2", "s3": "up3"}
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 12.8,
+        "resolution": [1440, 2880],
+        "model_scale": 4.36,
+        "model_offset": [-2.18, -2.44],
+        "label_size": 0.46,
+        "label_offsets": {
+          "v0": [0, -0.39], "m_1": [0, -0.39], "m_2": [0, -0.39], "m_3": [0, -0.39], "v1": [0, -0.39],
+          "v2": [0, 0.39], "v3": [0, 0.39]
+        },
+        "before": {
+          "vertex_labels": ["v0", "m_1", "m_2", "m_3", "v1", "v2", "v3"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_edges": [], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["v0", "m_1", "m_2", "m_3", "v1", "v2", "v3"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_edges": ["s3", "r5", "s2"], "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []

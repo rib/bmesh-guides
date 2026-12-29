@@ -5318,6 +5318,14 @@ The fan therefore alternates between two shapes as `N` grows. For **odd**
 is no median vert, the two central cut verts hub on opposite corners, and
 the middle fragment is a **quad** `{m_{N/2}, m_{N/2+1}, v2, v3}`:
 
+[![Three cuts divide the bottom edge from v0 to v1. Four spokes split the face into five triangles. From left to right, m_1 joins v3, m_2 joins both hubs and m_3 joins v2.](../assets/illustrations/subdivide-edges-odd-fan-light.webp)](../assets/illustrations/subdivide-edges-odd-fan-light.webp)
+
+*The heavy outline follows both spokes from the median cut `m_2`.
+The uncut edge from `v2` to `v3` closes the middle triangle.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
   N = 3 (odd)  ->  4 connects, 5 fragments, all triangles
 
@@ -5327,6 +5335,8 @@ the middle fragment is a **quad** `{m_{N/2}, m_{N/2+1}, v2, v3}`:
   |     \     \       /     /     |
   v0 ---- m_1 --- m_2 --- m_3 --- v1
 ```
+
+</details>
 
 Four strokes leave the rim, and no two cross: `m_1 -> v3` and `m_2 -> v3`
 (both landing on the left hub), `m_2 -> v2` and `m_3 -> v2` (both landing on
