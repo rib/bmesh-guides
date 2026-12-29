@@ -5658,6 +5658,13 @@ At `N = 2` the median test fires no double-connect (`2j = 2` then `4`,
 never `3`), so pass 1 is `a_2–b_1` and `c_1–b_2`, and pass 2 is `a_1–c_2`
 and `a_2–c_1`:
 
+[![Pass 1 joins a2 to b1 and c1 to b2. Pass 2 joins a1 to c2 and a2 to c1, leaving two triangles and three quads.](../assets/illustrations/subdivide-edges-strip-cuts-light.webp)](../assets/illustrations/subdivide-edges-strip-cuts-light.webp)
+
+*Before the strip pass, the heavy diagonals from pass 1 cut off the corners at `v1` and `v2`. After pass 2, follow the three quads from the uncut side `v0`–`v3` across the two heavy cuts, first `a1`–`c2` and then `a2`–`c1`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    v3---c2----c1----v2
    |     |     |\\\  |
@@ -5674,6 +5681,8 @@ and `a_2–c_1`:
    pass 2:  a1–c2, a2–c1      (the two strip cuts, outside-in)
    5 fragments: 2 tris + 3 quads.
 ```
+
+</details>
 
 **The fragment set**, in full, for a lone quad at `cuts = N`. Each tuple is
 written in the parent face's winding, whose post-§3 loop cycle is
