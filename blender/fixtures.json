@@ -1530,6 +1530,58 @@
           "label_offsets": {"a": [-0.32, 0], "b": [0.32, 0], "c": [0.32, 0], "d": [0.32, 0]}
         }
       }
+    },
+    {
+      "id": "beautify-entry",
+      "scene": "RM.11 Beautify Fill entry",
+      "source": "operators/BEAUTIFY_FILL.md §2",
+      "states": {
+        "before": {
+          "vertices": {"v1": [0, 1.76, 0], "v2": [-2.32, 0, 0], "v3": [0, -1.76, 0], "v4": [2.32, 0, 0]},
+          "edges": [
+            {"id": "e12", "vertices": ["v1", "v2"]},
+            {"id": "e23", "vertices": ["v2", "v3"]},
+            {"id": "e34", "vertices": ["v3", "v4"]},
+            {"id": "e41", "vertices": ["v4", "v1"]},
+            {"id": "e", "vertices": ["v2", "v4"]}
+          ],
+          "faces": [
+            {"id": "lower", "vertices": ["v4", "v2", "v3"], "edges": ["e", "e23", "e34"], "loops": ["lower4", "lower2", "lower3"]},
+            {"id": "upper", "vertices": ["v2", "v4", "v1"], "edges": ["e", "e41", "e12"], "loops": ["upper2", "upper4", "upper1"]}
+          ],
+          "radial_entries": {"e": "upper2"}
+        },
+        "after": {
+          "vertices": {"v1": [0, 1.76, 0], "v2": [-2.32, 0, 0], "v3": [0, -1.76, 0], "v4": [2.32, 0, 0]},
+          "edges": [
+            {"id": "e12", "vertices": ["v1", "v2"]},
+            {"id": "e23", "vertices": ["v2", "v3"]},
+            {"id": "e34", "vertices": ["v3", "v4"]},
+            {"id": "e41", "vertices": ["v4", "v1"]},
+            {"id": "e13", "vertices": ["v1", "v3"]}
+          ],
+          "faces": [
+            {"id": "left", "vertices": ["v1", "v2", "v3"], "edges": ["e12", "e23", "e13"], "loops": ["left1", "left2", "left3"]},
+            {"id": "right", "vertices": ["v4", "v1", "v3"], "edges": ["e41", "e13", "e34"], "loops": ["right4", "right1", "right3"]}
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1], "ortho_scale": 9.6, "resolution": [1440, 2250],
+        "model_scale": 1, "model_offset": [0, -0.29], "label_size": 0.42,
+        "before": {
+          "vertex_labels": ["v1", "v2", "v3", "v4"], "edge_labels": [], "face_labels": [],
+          "loop_labels": [], "highlight_loops": ["upper2", "lower4"], "highlight_edges": ["e"],
+          "spatial_perimeter_inset": 0.26, "entry_edge": "e", "entry_offset": [0.624, 1.54],
+          "label_offsets": {"v1": [0.46, 0.06], "v2": [-0.4, 0], "v3": [0.46, -0.06], "v4": [0.4, 0]}
+        },
+        "after": {
+          "vertex_labels": ["v1", "v2", "v3", "v4"], "edge_labels": [], "face_labels": [],
+          "loop_labels": [], "highlight_loops": [], "highlight_edges": ["e13"],
+          "label_offsets": {"v1": [0.46, 0.06], "v2": [-0.4, 0], "v3": [0.46, -0.06], "v4": [0.4, 0]}
+        }
+      }
     }
   ],
   "samples": []

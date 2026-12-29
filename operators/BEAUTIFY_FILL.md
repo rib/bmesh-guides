@@ -151,6 +151,16 @@ diagonals.
 Name the quad's four corners so the geometry is unambiguous in the rest of this
 document:
 
+[![The entry face winds v2→v4→v1→v2 above e. The lower face winds v4→v2→v3→v4. The candidate diagonal joins the top apex v1 to the bottom apex v3.](../assets/illustrations/beautify-entry-light.webp)](../assets/illustrations/beautify-entry-light.webp)
+
+*In Before, the open pointer marks the radial entry of `e` (v2–v4).
+The filled arrows start at the inset dots and show how each face uses
+`e`, from v2 to v4 above and from v4 to v2 below. After shows the split
+along v1–v3 if `e` rotates. The tints distinguish the two faces in each view.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    The flanking quad of a rotatable edge e (its current diagonal is v2-v4):
 
@@ -163,6 +173,8 @@ document:
               v3                       candidate diagonal: v1-v3
                                        candidate triangles: (v1,v2,v3) and (v1,v3,v4)
 ```
+
+</details>
 
 The radial entry of `e` ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
 §6.2) decides which corner gets which name. The entry loop runs from `v2` to `v4`,
