@@ -873,6 +873,18 @@ the miter constructions themselves.)
 the vmesh method, but the measured numbers were taken with it). In plan (looking
 down `−z`):
 
+[![On the folded tee, E_L and E_R form one run through A, O and B. E_T from O to C forms the other.](../../assets/illustrations/bevel-tee-runs-light.webp)](../../assets/illustrations/bevel-tee-runs-light.webp)
+
+*Both oblique views show the same input mesh. The pentagon `F_low`
+rises 45° from A–O–B to R and S. Before marks all three selected
+edges with heavy strokes. After the continuation test, the heavy
+strokes trace one run along `E_L` and `E_R`. The lighter branch
+`E_T` between the flat quads still receives a bevel as a separate
+run. Expand Text diagram for the plan.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
         P(−1,1,0)      C(0,1,0)       Q(1,1,0)
            +--------------+--------------+
@@ -886,6 +898,8 @@ down `−z`):
            +-----------------------------+
        R(−1,−1,1)                     S(1,−1,1)
 ```
+
+</details>
 
 The four outer corners are lettered `P`, `Q`, `R`, `S` so that no vertex letter
 collides with an edge name (`E_L`, `E_R`, `E_T`) or a face name (`F_low`,

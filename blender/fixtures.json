@@ -3335,6 +3335,94 @@
           }
         }
       }
+    },
+    {
+      "id": "bevel-tee-runs",
+      "scene": "RM.36 Bevel tee runs",
+      "source": "operators/bevel/08-06-03-01-6-handedness.md §8.6.3.1(6) A.7",
+      "states": {
+        "before": {
+          "vertices": {
+            "A": [-1, 0, 0], "O": [0, 0, 0], "B": [1, 0, 0], "C": [0, 1, 0],
+            "P": [-1, 1, 0], "Q": [1, 1, 0], "R": [-1, -1, 1], "S": [1, -1, 1]
+          },
+          "edges": [
+            {"id": "AR", "vertices": ["A", "R"]},
+            {"id": "RS", "vertices": ["R", "S"]},
+            {"id": "SB", "vertices": ["S", "B"]},
+            {"id": "E_R", "vertices": ["B", "O"]},
+            {"id": "E_L", "vertices": ["O", "A"]},
+            {"id": "PA", "vertices": ["P", "A"]},
+            {"id": "E_T", "vertices": ["O", "C"]},
+            {"id": "CP", "vertices": ["C", "P"]},
+            {"id": "BQ", "vertices": ["B", "Q"]},
+            {"id": "QC", "vertices": ["Q", "C"]}
+          ],
+          "faces": [
+            {"id": "F_low", "vertices": ["R", "S", "B", "O", "A"], "edges": ["RS", "SB", "E_R", "E_L", "AR"], "loops": ["L0", "L1", "L2", "L3", "L4"]},
+            {"id": "F_ul", "vertices": ["A", "O", "C", "P"], "edges": ["E_L", "E_T", "CP", "PA"], "loops": ["L5", "L6", "L7", "L8"]},
+            {"id": "F_ur", "vertices": ["O", "B", "Q", "C"], "edges": ["E_R", "BQ", "QC", "E_T"], "loops": ["L9", "L10", "L11", "L12"]}
+          ]
+        },
+        "after": {
+          "vertices": {
+            "A": [-1, 0, 0], "O": [0, 0, 0], "B": [1, 0, 0], "C": [0, 1, 0],
+            "P": [-1, 1, 0], "Q": [1, 1, 0], "R": [-1, -1, 1], "S": [1, -1, 1]
+          },
+          "edges": [
+            {"id": "AR", "vertices": ["A", "R"]},
+            {"id": "RS", "vertices": ["R", "S"]},
+            {"id": "SB", "vertices": ["S", "B"]},
+            {"id": "E_R", "vertices": ["B", "O"]},
+            {"id": "E_L", "vertices": ["O", "A"]},
+            {"id": "PA", "vertices": ["P", "A"]},
+            {"id": "E_T", "vertices": ["O", "C"]},
+            {"id": "CP", "vertices": ["C", "P"]},
+            {"id": "BQ", "vertices": ["B", "Q"]},
+            {"id": "QC", "vertices": ["Q", "C"]}
+          ],
+          "faces": [
+            {"id": "F_low", "vertices": ["R", "S", "B", "O", "A"], "edges": ["RS", "SB", "E_R", "E_L", "AR"], "loops": ["L0", "L1", "L2", "L3", "L4"]},
+            {"id": "F_ul", "vertices": ["A", "O", "C", "P"], "edges": ["E_L", "E_T", "CP", "PA"], "loops": ["L5", "L6", "L7", "L8"]},
+            {"id": "F_ur", "vertices": ["O", "B", "Q", "C"], "edges": ["E_R", "BQ", "QC", "E_T"], "loops": ["L9", "L10", "L11", "L12"]}
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [6, -2, 8],
+        "camera_roll": -66.97847336,
+        "ortho_scale": 10.5,
+        "resolution": [1440, 2400],
+        "model_scale": 1.98,
+        "model_offset": [0.48, -0.49],
+        "label_size": 0.41,
+        "before": {
+          "vertex_labels": ["A", "O", "B", "C", "R", "S"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_edges": ["E_L", "E_R", "E_T"],
+          "label_offsets": {
+            "A": [-0.42, 0.08], "O": [0, -0.38], "B": [0.41, 0], "C": [0, 0.37],
+            "R": [0, -0.38], "S": [0, -0.38]
+          }
+        },
+        "after": {
+          "vertex_labels": ["A", "O", "B", "C"],
+          "edge_labels": ["E_L", "E_R", "E_T"],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_edges": ["E_L", "E_R"],
+          "edge_label_fractions": {"E_T": 0.62},
+          "label_offsets": {
+            "A": [-0.42, 0.08], "O": [0, -0.38], "B": [0.41, 0], "C": [0, 0.37],
+            "E_L": [0, 0.34], "E_R": [0, 0.34], "E_T": [0.55, 0]
+          }
+        }
+      }
     }
   ],
   "samples": []

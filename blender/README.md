@@ -54,6 +54,7 @@ they do not execute automatically.
 | `RM.33 Bevel custom stride` | The round reads every other sample of the eight-segment chain. | Output indices 0 → 1 → 2 → 3 → 4 read entries 0 → 2 → 4 → 6 → 8 above. Sampling four segments directly changes positions 2 and 3 below. |
 | `RM.34 Bevel custom turns` | At n = 4 the sharpest span gets the extra advance. | Walk P0 → P1 → P2 → P3 in both views. The heavy link joins P2 to P3 above and P0 to P1 below. |
 | `RM.35 Bevel cube ring` | Two ring corners have equal height at V. | B₀ → B₁ → B₂ → B₀ crosses e_x, e_y and e_z in order. |
+| `RM.36 Bevel tee runs` | The continuation test groups three selected edges into two runs. | A–O–B follows the crease. O–C stays in the flat faces. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -169,7 +170,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all thirty-seven renders using MCP `look(image=absolute_path)` or the local
+Inspect all thirty-eight renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -367,6 +368,13 @@ Look along the diagonal from V toward the cube centre. Each spoke
 stops at a reference mark 0.5 units from V. The lower view adds
 three isolated points at offset 0.25. The two beside e_z have
 z = −0.75.
+
+The thirty-first pair shows the two runs in
+[Bevel §8.6.3.1(6) A.7](../operators/bevel/08-06-03-01-6-handedness.md).
+Both panels use the same oblique view of the input. The pentagon
+rises at 45° from the crease A–O–B. The upper view marks all three
+selected edges. The lower view leaves the crease heavy and draws
+the separate run O–C with a lighter stroke.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -598,6 +606,7 @@ The custom jump renders at 1440 × 2400 as `bevel-custom-jump-light.png`.
 The custom stride renders at 1440 × 2400 as `bevel-custom-stride-light.png`.
 The mirrored controls render at 1440 × 2400 as `bevel-custom-turns-light.png`.
 The cube ring renders at 1440 × 2400 as `bevel-cube-ring-light.png`.
+The tee runs render at 1440 × 2400 as `bevel-tee-runs-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -615,8 +624,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bevel-terminal-gap`, `bevel-terminal-quad`, `bevel-terminal-pentagon`,
 `bevel-wire-pair`, `bevel-wire-tie`, `bevel-cut-face`, `bevel-square-patch`,
 `bevel-square-weld`, `bevel-pipe-rim`, `bevel-profile-samples`,
-`bevel-custom-jump`, `bevel-custom-stride`, `bevel-custom-turns` or
-`bevel-cube-ring` to inspect another pair.
+`bevel-custom-jump`, `bevel-custom-stride`, `bevel-custom-turns`,
+`bevel-cube-ring` or `bevel-tee-runs` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse
