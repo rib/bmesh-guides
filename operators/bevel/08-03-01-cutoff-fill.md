@@ -27,13 +27,26 @@ is precisely what must *not* run at `s == 2`.
 
 Cutoff builds two kinds of face:
 
-- **Cut face — one per sector (per boundvert `B_k`).** A flat polygon whose
+<ul markdown>
+<li markdown="block">
+
+**Cut face — one per sector (per boundvert `B_k`).** A flat polygon whose
   boundary is, in order: the **first corner vert** `C_k` (under `B_k`), then the
   whole profile chain of that sector `P_0, P_1, …, P_segments` (running from
   `B_k` across to `B_(k+1)`), then the **second corner vert** `C_(k+1)` (under
   `B_(k+1)`), closing back to `C_k`. So a cut face has `segments + 3` corners:
   the `segments + 1` chain points plus the two bottom corner verts. It is the
   flat "fold-down" face for that sector's strip.
+
+  [![The cut face follows C_k → P0 → P1 → P2 → C_(k+1) → C_k. The two top edges meet at P1.](../../assets/illustrations/bevel-cut-face-light.webp)](../../assets/illustrations/bevel-cut-face-light.webp)
+
+  *This schematic isolates one sector from outside, with `P0 = B_k`
+  on the right and `P2 = B_(k+1)` on the left. Each inset dot starts
+  an arrow along one side of the cut face. At `P1` the walk continues
+  straight along the second top edge.*
+
+  <details markdown>
+  <summary>Text diagram</summary>
 
   ```
      one cut face, segments = 2 (chain P0,P1,P2 ; corners C_k, C_(k+1)):
@@ -47,15 +60,23 @@ Cutoff builds two kinds of face:
      (segments + 3 = 5 corners)
   ```
 
+  </details>
+
   Consecutive sectors **share** a corner vert: sector `k`'s second corner
   `C_(k+1)` is sector `k+1`'s first corner. So `s` cut faces use `s` corner verts
   in total, one per boundvert, arranged in a bottom ring matching the boundvert
   ring's order.
 
-- **Bottom face — one, over the corner ring.** A single n-gon whose boundary is
+</li>
+<li markdown="block">
+
+**Bottom face — one, over the corner ring.** A single n-gon whose boundary is
   the cycle of all `s` corner verts `C_0, C_1, …, C_(s-1)` in ring order. This is
   the flat polygon "across the junction" that closes the cut from below — the cap
   of the chamfered-off corner.
+
+</li>
+</ul>
 
 > **Customdata: both face kinds here are minted *template-less* (§6.6.1.3).**
 > Unlike every other fill in this guide, cutoff hands the face-construction step
