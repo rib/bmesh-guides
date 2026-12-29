@@ -101,6 +101,7 @@ they do not execute automatically.
 | `RM.80 Subdivide Edges triangle corner` | A single cut leaves a quad and a triangle. | Follow v0 → m01 → m12 → v2 → v0 and m01 → v1 → m12 → m01. |
 | `RM.81 Triangle Fill hexagon` | Three diagonals divide a wire hexagon into four triangles. | Follow 4 → 3 → 2 → 4, 4 → 2 → 1 → 4, 5 → 4 → 1 → 5 and 5 → 1 → 0 → 5. |
 | `RM.82 Triangle Fill hole` | Six triangles surround the empty hole pqr. | Follow C → p → r → C on the outside of p–r at step 4. |
+| `RM.83 Wireframe struts` | The loop from a to b produces two quads. | The − side runs from inset_a to inset_b. The + side runs from inset_b to inset_a. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -216,7 +217,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all eighty-four renders using MCP `look(image=absolute_path)` or the local
+Inspect all eighty-five renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -708,6 +709,14 @@ the two wires. The step table gives the clockwise walks in this
 frame, leaving room in the drawing to see the narrow triangle
 Cpr beside the empty hole.
 
+The seventy-eighth pair shows the two struts in
+[Wireframe §4.4](../operators/WIREFRAME.md#44-the-strut-quads-bridging-original-edge-to-inset-edge).
+The tagged rectangle has normals along +Z. With thickness 4,
+zero bias and even offset, the inset edge lies two units
+inside the rectangle. The shell edges lie two units above
+and below it. The lower view isolates the pair for a → b.
+Both quads use the same heavy edge.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -985,6 +994,7 @@ The two passes render at 1440 × 2880 as `subdivide-edges-strip-cuts-light.png`.
 The triangle corner renders at 1440 × 2880 as `subdivide-edges-tri-corner-light.png`.
 The filled hexagon renders at 1440 × 2880 as `triangle-fill-hexagon-light.png`.
 The triangular hole renders at 1440 × 2880 as `triangle-fill-hole-light.png`.
+The strut pair renders at 1440 × 1944 as `wireframe-struts-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1018,7 +1028,7 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `subdivide-edges-fan`, `subdivide-edges-innervert`, `subdivide-edges-path`,
 `subdivide-edges-midpoint-triangle`, `subdivide-edges-quad-corner`,
 `subdivide-edges-strip-cuts`, `subdivide-edges-tri-corner`,
-`triangle-fill-hexagon` or `triangle-fill-hole` to inspect another pair.
+`triangle-fill-hexagon`, `triangle-fill-hole` or `wireframe-struts` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

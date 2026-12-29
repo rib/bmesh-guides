@@ -7434,6 +7434,85 @@
           "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "wireframe-struts",
+      "scene": "RM.83 Wireframe struts",
+      "source": "operators/WIREFRAME.md §4.4",
+      "states": {
+        "before": {
+          "vertices": {
+            "a": [-4, 0, 0], "b": [4, 0, 0], "c": [4, 6, 0], "d": [-4, 6, 0]
+          },
+          "edges": [
+            {"id": "da", "vertices": ["d", "a"]},
+            {"id": "ab", "vertices": ["a", "b"]},
+            {"id": "bc", "vertices": ["b", "c"]},
+            {"id": "cd", "vertices": ["c", "d"]}
+          ],
+          "faces": [
+            {
+              "id": "source", "vertices": ["a", "b", "c", "d"],
+              "edges": ["ab", "bc", "cd", "da"], "loops": ["La", "Lb", "Lc", "Ld"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "neg_a": [-4, 0, -2], "pos_a": [-4, 0, 2],
+            "neg_b": [4, 0, -2], "pos_b": [4, 0, 2],
+            "inset_a": [-2, 2, 0], "inset_b": [2, 2, 0]
+          },
+          "edges": [
+            {"id": "na", "vertices": ["neg_a", "inset_a"]},
+            {"id": "inset", "vertices": ["inset_a", "inset_b"]},
+            {"id": "nb", "vertices": ["inset_b", "neg_b"]},
+            {"id": "negative", "vertices": ["neg_b", "neg_a"]},
+            {"id": "pb", "vertices": ["pos_b", "inset_b"]},
+            {"id": "pa", "vertices": ["inset_a", "pos_a"]},
+            {"id": "positive", "vertices": ["pos_a", "pos_b"]}
+          ],
+          "faces": [
+            {
+              "id": "minus", "vertices": ["inset_a", "inset_b", "neg_b", "neg_a"],
+              "edges": ["inset", "nb", "negative", "na"], "loops": ["M0", "M1", "M2", "M3"]
+            },
+            {
+              "id": "plus", "vertices": ["inset_b", "inset_a", "pos_a", "pos_b"],
+              "edges": ["inset", "pa", "positive", "pb"], "loops": ["P0", "P1", "P2", "P3"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 3, 1],
+        "ortho_scale": 8.64,
+        "resolution": [1440, 1944],
+        "model_scale": 0.56,
+        "model_offset": [0, -0.16],
+        "label_size": 0.40,
+        "label_offsets": {
+          "a": [0.4, 0.05], "b": [-0.4, 0.05],
+          "pos_a": [-0.04, 0.38], "pos_b": [0.04, 0.38],
+          "neg_a": [-0.04, -0.38], "neg_b": [0.04, -0.38],
+          "inset_a": [0.99, 0.05], "inset_b": [-0.99, 0.05]
+        },
+        "before": {
+          "vertex_labels": ["a", "b"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "spatial_perimeter_inset": 0.82,
+          "winding_head_length": 0.55,
+          "highlight_loops": ["La"]
+        },
+        "after": {
+          "vertex_labels": ["inset_a", "inset_b", "neg_a", "neg_b", "pos_a", "pos_b"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_edges": ["inset"],
+          "spatial_face_insets": {"minus": 0.49, "plus": 0.39},
+          "highlight_loops": ["M0", "M1", "M2", "M3", "P0", "P1", "P2", "P3"]
+        }
+      }
     }
   ],
   "samples": []

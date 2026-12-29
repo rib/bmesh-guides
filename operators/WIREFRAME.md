@@ -349,6 +349,13 @@ loop run from corner `a` to the next corner `b` along one face edge, and let:
 
 Emit two quads, one to each side of the surface:
 
+[![The loop a → b on the tagged face produces two strut quads that share one inset edge.](../assets/illustrations/wireframe-struts-light.webp)](../assets/illustrations/wireframe-struts-light.webp)
+
+*The lower view shows only the two quads from a → b. The original face still exists. Follow the heavy edge from `inset_a` to `inset_b` on the − side and back on the + side.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    neg side                         pos side
 
@@ -358,6 +365,8 @@ Emit two quads, one to each side of the surface:
       │             │                  │             │
    neg_a ─────── neg_b              pos_b ─────── pos_a
 ```
+
+</details>
 
 That is, the `−` quad is `(inset_a, inset_b, neg_b, neg_a)` and the `+` quad is
 `(inset_b, inset_a, pos_a, pos_b)` (the windings are chosen opposite so both
