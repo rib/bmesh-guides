@@ -150,6 +150,16 @@ so the distinction stays falsifiable.)
 three-beveled-edge driver is exactly nine vertices and four quads — and the whole of
 this cycle's confusion is one vertex away from another in it:
 
+[![The eight rim edges stay in place. The lower view adds four quads around APEX. The top sample m_arc joins B_1, B_3 and APEX.](../../assets/illustrations/bevel-outer-cap-light.webp)](../../assets/illustrations/bevel-outer-cap-light.webp)
+
+*Both schematics show the symmetric octagonal bipyramid example with
+two segments, outer `ARC` and inner `SHARP`. Before shows the rim alone.
+After shows the full cap. Within the cap, three edges meet at `m_arc`.
+The four heavy edges meet at the central dot `APEX` (◆ in the text diagram).*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
   outer-miter cap: s = 3 sectors  →  ring valence s + 1 = 4      (segments = 2, even)
 
@@ -170,6 +180,8 @@ this cycle's confusion is one vertex away from another in it:
    4 quads, each  [boundvert, mid, APEX, mid] — they fan to the APEX, so
    deg(APEX) = 4 = the ring valence (s + 1);  deg(each rim mid) = 3.
 ```
+
+</details>
 
 At odd `segments` the `◆` is replaced by the central `(s + 1)`-gon of §8.5.5.5(e)
 (a **quad** at this valence), and each ring edge carries `segments − 1` rim mids

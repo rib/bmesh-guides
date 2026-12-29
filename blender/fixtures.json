@@ -3660,6 +3660,119 @@
           "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "bevel-outer-cap",
+      "scene": "RM.40 Bevel outer cap",
+      "source": "operators/bevel/08-09-05-03-outer-miter-cap.md §8.9.5.3",
+      "states": {
+        "before": {
+          "vertices": {
+            "B_1": [-1, 1, 0],
+            "m_arc": [0, 1, 0],
+            "B_3": [1, 1, 0],
+            "m_A1": [1, 0, 0],
+            "M_12": [1, -1, 0],
+            "m_A2": [0, -1, 0],
+            "M_23": [-1, -1, 0],
+            "m_A3": [-1, 0, 0]
+          },
+          "edges": [
+            {"id": "rim0", "vertices": ["B_1", "m_arc"]},
+            {"id": "rim1", "vertices": ["m_arc", "B_3"]},
+            {"id": "rim2", "vertices": ["B_3", "m_A1"]},
+            {"id": "rim3", "vertices": ["m_A1", "M_12"]},
+            {"id": "rim4", "vertices": ["M_12", "m_A2"]},
+            {"id": "rim5", "vertices": ["m_A2", "M_23"]},
+            {"id": "rim6", "vertices": ["M_23", "m_A3"]},
+            {"id": "rim7", "vertices": ["m_A3", "B_1"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "B_1": [-1, 1, 0],
+            "m_arc": [0, 1, 0],
+            "B_3": [1, 1, 0],
+            "m_A1": [1, 0, 0],
+            "M_12": [1, -1, 0],
+            "m_A2": [0, -1, 0],
+            "M_23": [-1, -1, 0],
+            "m_A3": [-1, 0, 0],
+            "APEX": [0, 0, 0]
+          },
+          "edges": [
+            {"id": "rim0", "vertices": ["B_1", "m_arc"]},
+            {"id": "rim1", "vertices": ["m_arc", "B_3"]},
+            {"id": "rim2", "vertices": ["B_3", "m_A1"]},
+            {"id": "rim3", "vertices": ["m_A1", "M_12"]},
+            {"id": "rim4", "vertices": ["M_12", "m_A2"]},
+            {"id": "rim5", "vertices": ["m_A2", "M_23"]},
+            {"id": "rim6", "vertices": ["M_23", "m_A3"]},
+            {"id": "rim7", "vertices": ["m_A3", "B_1"]},
+            {"id": "top", "vertices": ["m_arc", "APEX"]},
+            {"id": "right", "vertices": ["m_A1", "APEX"]},
+            {"id": "bottom", "vertices": ["m_A2", "APEX"]},
+            {"id": "left", "vertices": ["m_A3", "APEX"]}
+          ],
+          "faces": [
+            {
+              "id": "Q0",
+              "vertices": ["B_1", "m_A3", "APEX", "m_arc"],
+              "edges": ["rim7", "left", "top", "rim0"],
+              "loops": ["L0", "L1", "L2", "L3"]
+            },
+            {
+              "id": "Q1",
+              "vertices": ["B_3", "m_arc", "APEX", "m_A1"],
+              "edges": ["rim1", "top", "right", "rim2"],
+              "loops": ["L4", "L5", "L6", "L7"]
+            },
+            {
+              "id": "Q2",
+              "vertices": ["M_23", "m_A2", "APEX", "m_A3"],
+              "edges": ["rim5", "bottom", "left", "rim6"],
+              "loops": ["L8", "L9", "L10", "L11"]
+            },
+            {
+              "id": "Q3",
+              "vertices": ["M_12", "m_A1", "APEX", "m_A2"],
+              "edges": ["rim3", "right", "bottom", "rim4"],
+              "loops": ["L12", "L13", "L14", "L15"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 12.4,
+        "resolution": [1440, 2400],
+        "model_scale": 2.02,
+        "model_offset": [0, -0.3],
+        "label_size": 0.41,
+        "before": {
+          "vertex_labels": ["B_1", "m_arc", "B_3", "m_A1", "M_12", "m_A2", "M_23", "m_A3"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["B_1", "m_arc", "B_3", "m_A1", "M_12", "m_A2", "M_23", "m_A3", "APEX"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": [],
+          "highlight_vertices": ["APEX"],
+          "highlight_edges": ["top", "right", "bottom", "left"]
+        },
+        "label_offsets": {
+          "B_1": [0, 0.4],
+          "m_arc": [0, 0.4],
+          "B_3": [0, 0.4],
+          "m_A1": [0.77, 0],
+          "M_12": [0, -0.4],
+          "m_A2": [0, -0.4],
+          "M_23": [0, -0.4],
+          "m_A3": [-0.77, 0],
+          "APEX": [0.69, 0.36]
+        }
+      }
     }
   ],
   "samples": []
