@@ -3589,6 +3589,77 @@
           }
         }
       }
+    },
+    {
+      "id": "bevel-cube-mids",
+      "scene": "RM.39 Bevel cube mids",
+      "source": "operators/bevel/08-09-05-00-miter-profile.md §8.9.5",
+      "states": {
+        "before": {
+          "vertices": {
+            "B_0": [0.45, -1, -0.75], "B_3": [1, -0.45, -0.75],
+            "B_1": [0.75, -1, -0.45], "B_4": [0.75, -0.45, -1],
+            "B_2": [1, -0.75, -0.45], "B_5": [0.45, -0.75, -1]
+          },
+          "edges": [],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "B_0": [0.45, -1, -0.75], "B_3": [1, -0.45, -0.75],
+            "B_1": [0.75, -1, -0.45], "B_4": [0.75, -0.45, -1],
+            "B_2": [1, -0.75, -0.45], "B_5": [0.45, -0.75, -1],
+            "m_0": [0.66213, -1, -0.66213],
+            "m_1": [0.92678, -0.92678, -0.45],
+            "m_2": [1, -0.66213, -0.66213],
+            "m_3": [0.92678, -0.45, -0.92678],
+            "m_4": [0.66213, -0.66213, -1],
+            "m_5": [0.45, -0.92678, -0.92678]
+          },
+          "edges": [
+            {"id": "arc0a", "vertices": ["B_0", "m_0"]},
+            {"id": "arc0b", "vertices": ["m_0", "B_1"]},
+            {"id": "edge1a", "vertices": ["B_1", "m_1"]},
+            {"id": "edge1b", "vertices": ["m_1", "B_2"]},
+            {"id": "arc2a", "vertices": ["B_2", "m_2"]},
+            {"id": "arc2b", "vertices": ["m_2", "B_3"]},
+            {"id": "edge3a", "vertices": ["B_3", "m_3"]},
+            {"id": "edge3b", "vertices": ["m_3", "B_4"]},
+            {"id": "arc4a", "vertices": ["B_4", "m_4"]},
+            {"id": "arc4b", "vertices": ["m_4", "B_5"]},
+            {"id": "edge5a", "vertices": ["B_5", "m_5"]},
+            {"id": "edge5b", "vertices": ["m_5", "B_0"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [1, -1, -1],
+        "ortho_scale": 13.2,
+        "resolution": [1440, 2880],
+        "model_scale": 5.8,
+        "model_offset": [0, -0.45],
+        "label_size": 0.405,
+        "label_offsets": {
+          "B_0": [-0.54, 0], "B_3": [0.54, 0],
+          "B_1": [-0.24, 0.36], "B_4": [0.28, -0.36],
+          "B_2": [0.24, 0.36], "B_5": [-0.28, -0.36],
+          "m_0": [-0.56, 0.17], "m_1": [0, 0.36],
+          "m_2": [0.56, 0.17], "m_3": [0.56, -0.12],
+          "m_4": [0, -0.37], "m_5": [-0.56, -0.12]
+        },
+        "before": {
+          "vertex_labels": ["B_0", "B_1", "B_2", "B_3", "B_4", "B_5"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["B_0", "B_1", "B_2", "B_3", "B_4", "B_5", "m_0", "m_1", "m_2", "m_3", "m_4", "m_5"],
+          "highlight_vertices": ["m_0", "m_2", "m_4"],
+          "highlight_edges": ["arc0a", "arc0b", "arc2a", "arc2b", "arc4a", "arc4b"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []

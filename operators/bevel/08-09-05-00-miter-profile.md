@@ -301,6 +301,17 @@ snap (§8.5.2). Everything below uses exactly the constants pinned in §8.5.5.5,
 the whole apex is reproduced to six digits from them; there is no separate
 inner-miter fit.
 
+[![Six spread arc ends keep their positions as the ring gains one sample between each pair. From B_0 follow m_0, B_1, m_1, B_2, m_2, B_3, m_3, B_4, m_4, B_5 and m_5 back to B_0.](../../assets/illustrations/bevel-cube-mids-light.webp)](../../assets/illustrations/bevel-cube-mids-light.webp)
+
+*Both views show the same round two-segment example. Before shows the six
+positions that seed the apex. After adds the samples used to refine it.
+The larger dots on the heavy lines mark the arc samples `m_0`, `m_2` and
+`m_4`. The lighter lines follow the edge cross-sections. The indices
+follow the ring order in this calculation, with `m_5` between `B_5` and `B_0`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 The six spread arc ends (the ring boundverts, in ring order) are
 
 ```text
@@ -323,6 +334,8 @@ cross-sections**:
    m_4 = (0.66213, −0.66213, −1)        (arc,  z-face)
    m_5 = (0.45, −0.92678, −0.92678)     (edge, −x cross-section)
 ```
+
+</details>
 
 **Step 1 — seed the centre (fullness).** The boundvert centroid is
 `(0.73333, −0.73333, −0.73333)`. With the `segments = 2` circular fullness
