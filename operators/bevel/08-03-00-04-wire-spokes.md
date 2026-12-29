@@ -191,6 +191,16 @@ topology-only comparison and fail an attribute-aware one.
    the rings are mirror images across the wire's midpoint (`offset = 0.25`,
    `segments = 1`):
 
+   [![The original wire joins A to B. After the cut, two wires join matching flanks of the mirrored rings.](../../assets/illustrations/bevel-wire-tie-light.webp)](../../assets/illustrations/bevel-wire-tie-light.webp)
+
+   *This plan view isolates the wires and the two triangular fills.
+   In this example A’s visit joins the two −y flanks below and B’s
+   visit joins the two +y flanks above. Each heavy wire has squared
+   length 9. The space between them has no face.*
+
+   <details markdown>
+   <summary>Text diagram</summary>
+
    ```text
        ring A (centre (1,1,0), beveled +x)   ring B (centre (4,1,0), beveled −x)
          −y flank  (1.00, 0.75, 0)             −y flank  (4.00, 0.75, 0)
@@ -201,6 +211,8 @@ topology-only comparison and fail an attribute-aware one.
            (A −y flank ↔ B −y flank)      and      (A +y flank ↔ B +y flank)
        — a tie between pairs that differ in BOTH elements.
    ```
+
+   </details>
 
    The oracle emits **two** wire edges here: `(1, 0.75, 0)–(4, 0.75, 0)` **and**
    `(4, 1.25, 0)–(1, 1.25, 0)`. A's visit, scanning its own ring outermost, takes the

@@ -2672,6 +2672,69 @@
           "label_offsets": {"A +y": [-0.72, 0.08], "B −x": [0, 0.39], "B leg": [0, -0.43]}
         }
       }
+    },
+    {
+      "id": "bevel-wire-tie",
+      "scene": "RM.26 Bevel wire tie",
+      "source": "operators/bevel/08-03-00-04-wire-spokes.md §8.3.0.4",
+      "states": {
+        "before": {
+          "vertices": {"A": [1, 1, 0], "B": [4, 1, 0]},
+          "edges": [{"id": "wire", "vertices": ["A", "B"]}],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "A −y": [1, 0.75, 0],
+            "A +y": [1, 1.25, 0],
+            "A leg": [0.75, 1, 0],
+            "B +y": [4, 1.25, 0],
+            "B −y": [4, 0.75, 0],
+            "B leg": [4.25, 1, 0]
+          },
+          "edges": [
+            {"id": "A0", "vertices": ["A −y", "A +y"]},
+            {"id": "A1", "vertices": ["A +y", "A leg"]},
+            {"id": "A2", "vertices": ["A leg", "A −y"]},
+            {"id": "B0", "vertices": ["B +y", "B −y"]},
+            {"id": "B1", "vertices": ["B −y", "B leg"]},
+            {"id": "B2", "vertices": ["B leg", "B +y"]},
+            {"id": "visitA", "vertices": ["A −y", "B −y"]},
+            {"id": "visitB", "vertices": ["B +y", "A +y"]}
+          ],
+          "faces": [
+            {"id": "fillA", "vertices": ["A −y", "A +y", "A leg"], "edges": ["A0", "A1", "A2"], "loops": ["LA0", "LA1", "LA2"]},
+            {"id": "fillB", "vertices": ["B +y", "B −y", "B leg"], "edges": ["B0", "B1", "B2"], "loops": ["LB0", "LB1", "LB2"]}
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 7.2,
+        "resolution": [1440, 1440],
+        "model_scale": 1.8,
+        "model_offset": [-4.5, -2.13],
+        "label_size": 0.43,
+        "before": {
+          "vertex_labels": ["A", "B"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": ["wire"],
+          "highlight_loops": [],
+          "label_offsets": {"A": [0, 0.39], "B": [0, 0.39]}
+        },
+        "after": {
+          "vertex_labels": ["A +y", "B +y", "A −y", "B −y"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": ["visitA", "visitB"],
+          "highlight_loops": [],
+          "label_offsets": {"A +y": [0, 0.42], "B +y": [0, 0.42], "A −y": [0, -0.39], "B −y": [0, -0.39]}
+        }
+      }
     }
   ],
   "samples": []
