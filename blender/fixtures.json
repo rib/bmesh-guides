@@ -2952,6 +2952,70 @@
           }
         }
       }
+    },
+    {
+      "id": "bevel-pipe-rim",
+      "scene": "RM.30 Bevel pipe rim",
+      "source": "operators/bevel/08-05-05-05f6-pipe.md §8.5.5.5(f.6.1)",
+      "states": {
+        "before": {
+          "vertices": {
+            "B_(i-1)": [0, 1, 0],
+            "k=1": [0.3826834323650898, 0.9238795325112867, 0],
+            "k=2": [0.7071067811865476, 0.7071067811865476, 0],
+            "(i,1,0) = (i-1,0,3)": [0.9238795325112867, 0.3826834323650898, 0],
+            "B_i": [1, 0, 0]
+          },
+          "edges": [
+            {"id": "first", "vertices": ["B_(i-1)", "k=1"]},
+            {"id": "second", "vertices": ["k=1", "k=2"]},
+            {"id": "third", "vertices": ["k=2", "(i,1,0) = (i-1,0,3)"]},
+            {"id": "last", "vertices": ["(i,1,0) = (i-1,0,3)", "B_i"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "(i,1,0) = (i-1,0,3)": [0.9238795325112867, 0.3826834323650898, 0],
+            "B_i": [1, 0, 0]
+          },
+          "edges": [
+            {"id": "last", "vertices": ["(i,1,0) = (i-1,0,3)", "B_i"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 8,
+        "resolution": [1440, 1920],
+        "model_scale": 2.61,
+        "model_offset": [-1.355, -1.19],
+        "label_size": 0.39,
+        "before": {
+          "vertex_labels": ["B_(i-1)", "k=1", "k=2", "B_i"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_edges": ["last"],
+          "highlight_vertices": ["(i,1,0) = (i-1,0,3)"],
+          "vertex_highlight_material": "radial_entry",
+          "label_offsets": {"B_(i-1)": [-0.25, -0.38], "k=1": [0, -0.43], "k=2": [0.47, 0.19], "B_i": [0.44, 0]}
+        },
+        "after": {
+          "vertex_labels": ["(i,1,0) = (i-1,0,3)", "B_i"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_edges": ["last"],
+          "highlight_vertices": ["(i,1,0) = (i-1,0,3)"],
+          "vertex_highlight_material": "radial_entry",
+          "label_offsets": {"(i,1,0) = (i-1,0,3)": [-1.76, 0], "B_i": [0.44, 0]}
+        }
+      }
     }
   ],
   "samples": []
