@@ -95,6 +95,7 @@ they do not execute automatically.
 | `RM.74 Subdivide Edges FAN` | Two cuts on each of two adjacent edges share one hub. | Follow the heavy quad v3 → p2 → v1 → q1 → v3. |
 | `RM.75 Subdivide Edges INNERVERT` | Each chord gains a midpoint. | Follow the heavy chain c2 → c1 → v3. |
 | `RM.76 Subdivide Edges PATH` | Three parallel edges divide one face into two triangles and two quads. | Follow p1–q2, then p2–q1 and finally the heavy diagonal v0–v2. |
+| `RM.77 Subdivide Edges midpoint triangle` | Three midpoints bound a triangle. | Follow m01 → m12 → m23 → m01 beside the quad. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -210,7 +211,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all seventy-eight renders using MCP `look(image=absolute_path)` or the local
+Inspect all seventy-nine renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -663,6 +664,12 @@ to v2 last. The two quads share the first diagonal. Its
 radial walk still starts at p1 after the second split moves
 the opposite loop to the new quad.
 
+The seventy-second pair shows the three cut edges in
+[Subdivide Edges §5.3](../operators/SUBDIVIDE_EDGES.md#53-quad-three-edges-cut).
+Connect m01 to m12 and m23 to m12 to cut off the corners at
+v1 and v2. The heavy edge from m01 to m23 closes the midpoint
+triangle. The quad on its left keeps the uncut side v3–v0.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -934,6 +941,7 @@ The even fan renders at 1440 × 2880 as `subdivide-edges-even-fan-light.png`.
 The adjacent-edge fan renders at 1440 × 2880 as `subdivide-edges-fan-light.png`.
 The split chords render at 1440 × 2880 as `subdivide-edges-innervert-light.png`.
 The PATH diagonals render at 1440 × 2880 as `subdivide-edges-path-light.png`.
+The midpoint triangle renders at 1440 × 2880 as `subdivide-edges-midpoint-triangle-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -964,8 +972,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `poke-fan`, `recalc-shared-edge`, `remove-doubles-wires`,
 `reverse-faces-winding`, `rotate-edges-diamond`, `rotate-edges-grid`,
 `subdivide-edges-corner-cell`, `subdivide-edges-odd-fan`, `subdivide-edges-even-fan`,
-`subdivide-edges-fan`, `subdivide-edges-innervert` or `subdivide-edges-path`
-to inspect another pair.
+`subdivide-edges-fan`, `subdivide-edges-innervert`, `subdivide-edges-path` or
+`subdivide-edges-midpoint-triangle` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

@@ -1381,6 +1381,13 @@ run double-connects to its two flanking runs" shape is the whole of the
 general template, §9.5.3.4; at `cuts = 1` each run is a single vert and the
 three pairs above are what it degenerates to.)
 
+[![One face with three edge midpoints splits into four faces. Connect m01 to m12, then m23 to m12 and finally m01 to m23.](../assets/illustrations/subdivide-edges-midpoint-triangle-light.webp)](../assets/illustrations/subdivide-edges-midpoint-triangle-light.webp)
+
+*The heavy last edge from `m01` to `m23` separates the midpoint triangle on the right from the quad along the uncut edge `v3`–`v0`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    v3----m23----v2
    |      |\\    |
@@ -1392,6 +1399,8 @@ three pairs above are what it degenerates to.)
    |      |//    |             corner of the quad.)
    v0----m01----v1
 ```
+
+</details>
 
 The four fragments are the two peeled corner triangles `{m01, v1, m12}` and
 `{m12, v2, m23}`, the **midpoint triangle** `{m01, m12, m23}` they leave
