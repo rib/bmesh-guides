@@ -2263,6 +2263,17 @@ its first loop. The other half's first loop depends on where that loop sat:
 
 **Inverse.** Join Face, Kill Edge (§8.4).
 
+[![Quad F before and after a split along v0–v2. The upper-right triangle F follows the diagonal from v2 to v0 and the lower-left triangle f2 from v0 to v2.](assets/illustrations/radial-face-split-light.webp)](assets/illustrations/radial-face-split-light.webp)
+
+*Split Face, Make Edge (SFME) divides one face in two along a new diagonal.
+Before the split, the boundary of `F` runs v0→v1→v2→v3→v0. Afterward,
+`F` is the upper-right triangle, v0→v1→v2→v0. The new face `f2` follows
+v3→v0→v2→v3. The two new loops on the diagonal form a radial pair,
+v2→v0 on `F` and v0→v2 on `f2`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
  before: one quad face F            after: split along new edge v0–v2
 
@@ -2278,8 +2289,7 @@ its first loop. The other half's first loop depends on where that loop sat:
                                       manifold case).
 ```
 
-*Split Face, Make Edge (SFME): a new diagonal edge divides one face into two;
-its two new loops form a radial pair.*
+</details>
 
 **Radial entries — this operator moves none of them either.** SFME creates a new
 **face**, but it is *not* a loop-minting surgery in the sense of §6.5: the two
