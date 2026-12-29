@@ -75,6 +75,7 @@ they do not execute automatically.
 | `RM.54 Create UV-Sphere caps` | A single band separates two pole fans. | Follow north_pole → P(1,1) → P(1,0) → north_pole and south_pole → P(2,0) → P(2,1) → south_pole. |
 | `RM.55 Dissolve Faces survivor` | Two fins share 2–3 with f1 and f2. The join removes f1 but leaves f2 under the new octagon. | Follow f2 around 2 → 6 → 7 → 3 → 2 in both views. |
 | `RM.56 Edgeloop Fill hexagon` | One face reuses all six edges of the wire hexagon. | Walk 0 → 1 → 2 → 3 → 4 → 5 → 0 above. From the face head follow 5 → 0 → 1 → 2 → 3 → 4 → 5 below. |
+| `RM.57 Edge-Net Fill grid` | Each cell of a 2×2 wire grid gains one quad. | From the centre follow the four shared edges to the side midpoints. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -190,7 +191,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all fifty-eight renders using MCP `look(image=absolute_path)` or the local
+Inspect all fifty-nine renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -516,6 +517,13 @@ comes first in both creation and buffer order. The walk starts
 at 0 and leaves for 1. With no votes, the face keeps the walk's
 direction and its first loop runs from 5 to 0.
 
+The fifty-second pair shows the grid in the
+[Edge-Net Fill introduction](../operators/EDGENET_FILL.md).
+Both panels use the nine vertices and twelve edges of §6.2.
+The lower panel uses the final face cycles after the second cap
+flips. Only the fills change in this view. The four edges at
+vertex 4 each separate two quads.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -767,6 +775,7 @@ The bands render at 1440 × 2592 as `create-uvsphere-bands-light.png`.
 The pole triangles render at 1440 × 2880 as `create-uvsphere-caps-light.png`.
 The survivor renders at 1440 × 2592 as `dissolve-faces-survivor-light.png`.
 The wire hexagon renders at 1440 × 2592 as `edgeloop-fill-hexagon-light.png`.
+The wire grid renders at 1440 × 2880 as `edgenet-fill-grid-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -791,7 +800,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bridge-loops-shared-end`, `contextual-create-chain`, `contextual-create-cloud`,
 `create-cone-caps`, `create-cone-wall`, `create-cube-corners`,
 `create-grid-lattice`, `create-uvsphere-bands`, `create-uvsphere-caps`,
-`dissolve-faces-survivor` or `edgeloop-fill-hexagon` to inspect another pair.
+`dissolve-faces-survivor`, `edgeloop-fill-hexagon` or `edgenet-fill-grid`
+to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

@@ -17,6 +17,15 @@ several cells, rather than the boundary of a hole in an existing surface). The
 two operators' executions are otherwise near-identical, and the differences are
 small enough to enumerate exactly.
 
+[![A 2×2 wire grid above and four undivided quads on the same grid below.](../assets/illustrations/edgenet-fill-grid-light.webp)](../assets/illustrations/edgenet-fill-grid-light.webp)
+
+*Edge-net fill adds one quad per cell and reuses all nine vertices and
+twelve edges. Each of the four edges meeting at the centre now separates
+two quads.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    input: a free 2x2 lattice of wire edges      after edgenet_fill:
    (no faces yet — 9 verts, 12 wire edges)      each enclosed cell becomes a face
@@ -27,6 +36,8 @@ small enough to enumerate exactly.
       |   |   |                                 |###|###|     faces, one per
       o---o---o                                 o---o---o     enclosed cell
 ```
+
+</details>
 
 Like holes-fill, this is **not** a triangulation: each enclosed region becomes a
 single n-gon over the region's own boundary cycle, with no interior diagonal and
