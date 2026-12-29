@@ -1736,6 +1736,89 @@
           }
         }
       }
+    },
+    {
+      "id": "bevel-cap-donor",
+      "scene": "RM.14 Bevel cap donor",
+      "source": "operators/bevel/06-06-material.md §6.6.1.1",
+      "states": {
+        "before": {
+          "vertices": {
+            "A": [-4, 3, 0], "B": [0, -5, 0], "C": [4, 3, 0], "v": [0, 0, 0]
+          },
+          "edges": [
+            {"id": "AB", "vertices": ["A", "B"]},
+            {"id": "BC", "vertices": ["B", "C"]},
+            {"id": "CA", "vertices": ["C", "A"]},
+            {"id": "e[0]", "vertices": ["v", "A"]},
+            {"id": "e[1]", "vertices": ["v", "B"]},
+            {"id": "e[k-1]", "vertices": ["v", "C"]}
+          ],
+          "faces": [
+            {"id": "f_prev", "vertices": ["A", "v", "C"], "edges": ["e[0]", "e[k-1]", "CA"], "loops": ["L0", "L1", "L2"]},
+            {"id": "f_next", "vertices": ["B", "v", "A"], "edges": ["e[1]", "e[0]", "AB"], "loops": ["L3", "L4", "L5"]},
+            {"id": "f_third", "vertices": ["C", "v", "B"], "edges": ["e[k-1]", "e[1]", "BC"], "loops": ["L6", "L7", "L8"]}
+          ]
+        },
+        "after": {
+          "vertices": {
+            "A": [-4, 3, 0], "B": [0, -5, 0], "C": [4, 3, 0],
+            "r0": [-1.16, 0.87, 0], "r1": [0, -1.45, 0], "r2": [1.16, 0.87, 0]
+          },
+          "edges": [
+            {"id": "AB", "vertices": ["A", "B"]},
+            {"id": "BC", "vertices": ["B", "C"]},
+            {"id": "CA", "vertices": ["C", "A"]},
+            {"id": "e[0]", "vertices": ["r0", "A"]},
+            {"id": "e[1]", "vertices": ["r1", "B"]},
+            {"id": "e[k-1]", "vertices": ["r2", "C"]},
+            {"id": "chamfer01", "vertices": ["r0", "r1"]},
+            {"id": "chamfer12", "vertices": ["r1", "r2"]},
+            {"id": "chamfer20", "vertices": ["r2", "r0"]}
+          ],
+          "faces": [
+            {
+              "id": "cap", "vertices": ["r0", "r1", "r2"],
+              "edges": ["chamfer01", "chamfer12", "chamfer20"], "loops": ["L9", "L10", "L11"]
+            },
+            {
+              "id": "rebuiltNext", "vertices": ["B", "r1", "r0", "A"],
+              "edges": ["e[1]", "chamfer01", "e[0]", "AB"], "loops": ["L12", "L13", "L14", "L15"]
+            },
+            {
+              "id": "rebuiltThird", "vertices": ["C", "r2", "r1", "B"],
+              "edges": ["e[k-1]", "chamfer12", "e[1]", "BC"], "loops": ["L16", "L17", "L18", "L19"]
+            },
+            {
+              "id": "rebuiltPrev", "vertices": ["A", "r0", "r2", "C"],
+              "edges": ["e[0]", "chamfer20", "e[k-1]", "CA"], "loops": ["L20", "L21", "L22", "L23"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1], "ortho_scale": 13.8, "resolution": [1440, 2880],
+        "model_scale": 0.72, "model_offset": [0, 0.4], "label_size": 0.33,
+        "face_names": {"rebuiltNext": "f_next", "rebuiltThird": "f_third", "rebuiltPrev": "f_prev"},
+        "before": {
+          "vertex_labels": ["v"], "edge_labels": ["e[0]", "e[1]", "e[k-1]"],
+          "face_labels": ["f_prev", "f_next", "f_third"], "loop_labels": [],
+          "highlight_faces": ["f_prev"], "highlight_edges": ["e[0]", "e[k-1]", "CA"], "highlight_loops": [],
+          "label_offsets": {
+            "v": [0, 0.34], "e[0]": [0.15, -0.61], "e[1]": [0.36, 0.28], "e[k-1]": [-0.17, -0.72],
+            "f_prev": [0, 0], "f_next": [-0.02, 0.08], "f_third": [0.02, 0.08]
+          }
+        },
+        "after": {
+          "vertex_labels": [], "edge_labels": [],
+          "face_labels": ["cap", "rebuiltNext", "rebuiltThird", "rebuiltPrev"], "loop_labels": [],
+          "highlight_faces": ["cap"], "highlight_edges": ["chamfer01", "chamfer12", "chamfer20"], "highlight_loops": [],
+          "label_offsets": {
+            "cap": [0, 0.07], "rebuiltNext": [-0.051, 0.064], "rebuiltThird": [0.051, 0.064], "rebuiltPrev": [0, 0.015]
+          }
+        }
+      }
     }
   ],
   "samples": []

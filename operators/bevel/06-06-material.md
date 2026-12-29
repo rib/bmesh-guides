@@ -505,6 +505,19 @@ per-corner frame:
    incident faces, the winner is the one bounded by the `(e[k-1], e[0])` pair, not
    the one bounded by `(e[0], e[1])`.
 
+[![The fan around v returns from `e[k-1]` to `e[0]` across the top triangle f_prev, which donates its face attributes to the new triangular cap.](../../assets/illustrations/bevel-cap-donor-light.webp)](../../assets/illustrations/bevel-cap-donor-light.webp)
+
+*In this closed, seam-free fan, a one-segment bevel replaces `v` with a
+triangular cap. Each spoke ends at a different cap corner 1.45 units from
+`v`. The outer triangle stays fixed. The heavy outlines mark the stage 1
+copy of the entire face-attribute block from the original `f_prev` to the
+cap. For `material < 0` the cap keeps the inherited slot. For
+`material >= 0` stage 2 replaces only that slot. In both cases each
+rebuilt quad keeps its original face’s block and slot.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    (viewed from outside the corner; ⊙ = outward normal, out of page)
 
@@ -528,6 +541,8 @@ per-corner frame:
    The WINNER f_prev is the face on the "previous" (trailing) side of the
    head edge e[0] -- the wedge bounded by (e[k-1], e[0]).
 ```
+
+</details>
 
 The reason the cap takes the *previous* face rather than the *next* one is purely
 the face-construction convention: when the cap n-gon is built from its corner

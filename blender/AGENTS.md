@@ -6,17 +6,17 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains fifteen static teaching figures. They show a three-face
+The Blender file contains sixteen static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
 and a loop reversal. Two Beautify Fill scenes show the AREA example and
-how the radial entry names the corners of a quad. Two Bevel scenes show the
-edge that survives between two adjacent corner cuts and the opposite
-directions in which a rebuilt face and a cap traverse a shared chamfer.
+how the radial entry names the corners of a quad. Three Bevel scenes show
+the edge between adjacent cuts, the opposite uses of a shared chamfer
+and the original face that gives a cap its face attributes.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All eight pairs are in `figures`. Keep the empty `samples`
+`styles.json`. All nine pairs are in `figures`. Keep the empty `samples`
 list for the topology tests, which look for pairs in both lists.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
