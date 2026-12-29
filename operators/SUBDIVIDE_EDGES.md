@@ -5836,6 +5836,14 @@ the pair nearest the shared corner, and `PATH` with the pair farthest from it.
 
 `FAN` at `N = 2`, in the order `p_1 — v3`, `q_2 — v3`, `p_2 — v3`, `q_1 — v3`:
 
+[![FAN splits one face by connecting p1, q2, p2 and q1 to v3. Two triangles lie along the bottom and two along the right side.](../assets/illustrations/subdivide-edges-fan-light.webp)](../assets/illustrations/subdivide-edges-fan-light.webp)
+
+*All four spokes meet at `v3`. The heavy outline follows the quad
+`v3 → p2 → v1 → q1 → v3`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
   v3-----------------------------v2
    |\\ \ . . .                   |
@@ -5851,6 +5859,8 @@ the pair nearest the shared corner, and `PATH` with the pair farthest from it.
    |        \        \           |
   v0---------p1--------p2--------v1
 ```
+
+</details>
 
 **Counts**, for a lone quad (4 V / 4 E / 1 F). `STRAIGHT_CUT` is the strip of
 §9.5.3.3, listed for contrast.
