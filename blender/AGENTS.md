@@ -6,9 +6,9 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains four static teaching figures: a three-face radial book,
-a four-edge vertex disk, a quad's face-loop cycle, and an orthographic overview
-of all three adjacency cycles on the same repeated mesh. `build.py` creates
+The Blender file contains six static teaching figures: a three-face radial book,
+a four-edge vertex disk, a quad's face-loop cycle, and three orthographic views
+of the same mesh, one per adjacency cycle. `build.py` creates
 editable Blender scenes from `fixtures.json` and `styles.json`; `radial_topology.py` models
 only explicit construction of pristine, append-only fixtures. There is no
 operator implementation or animation system yet. Existing ASCII illustrations
@@ -103,7 +103,7 @@ requires source research. Keep third-party add-on code outside this repo.
   promoted into source or explicitly recorded as an intentional exception.
 - IDs identify semantic elements, not Blender object indices or mesh-array
   indices. Do not silently renumber existing fixtures.
-- The contextual overview repeats the same topology in three panels. Use
+- The contextual overview repeats the same topology in three scenes. Use
   `rm_panel` with the element ID to identify each depiction. Contextual cycle
   links must be derived from topology, and their source/destination metadata
   must agree with that cycle's actual traversal.

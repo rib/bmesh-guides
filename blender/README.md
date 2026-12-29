@@ -20,7 +20,9 @@ they do not execute automatically.
 | `RM.01 Radial cycle` | Inset face loops projected onto a circular radial section behind the mesh, with a smaller link diagram | `F3(loop3) → F1(loop1) → F2(loop2) → F3(loop3)` |
 | `RM.02 Disk cycle` | Four wire edges meeting at vertex `V` | `e0 → e1 → e2 → e3 → e0` |
 | `RM.03 Face loop cycle` | One quad face with four directed edge uses | `L0 → L1 → L2 → L3 → L0` |
-| `RM.04 Three cycles in context` | The same mesh repeated with a vertex, an edge, and a face as the focus | Disk at `A`, radial at `e0`, face boundary at `F1` |
+| `RM.04 Three cycles in context / disk` | Four incident edges at `A` | `e0 → e3 → e4 → e9 → e0` |
+| `RM.04 Three cycles in context / radial` | Three directed uses of `e0` | `F3(loop3) → F1(loop1) → F2(loop2) → F3(loop3)` |
+| `RM.04 Three cycles in context / face` | The boundary of the blue quad | `F1(loop1) → F1(loop2) → F1(loop3) → F1(loop4) → F1(loop1)` |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -49,7 +51,7 @@ before each target. The disk uses dark highlighted edges and a single
 dot at `A`. Route disk links with `disk_link_controls` in panel-plane
 coordinates and `disk_link_source_fractions` along the source edges.
 Both settings are keyed by the source edge ID. Orange next links in the
-right panel extend each blue winding arrow and stop short of the next
+face view extend each blue winding arrow and stop short of the next
 corner dot. Matching face tints and the vertex labels `A` and `B` connect
 the three views. Each panel's link chart marks the stored entry and shows
 the forward and reverse links between named boxes.
@@ -122,7 +124,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all four renders using MCP `look(image=absolute_path)` or the local
+Inspect all six renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -244,17 +246,24 @@ along that same side. Enable `show_cycle_links` for the face view to replace
 the thin closed outline with individual next arrows. Each arrow follows the
 inset side and stops before the next start dot.
 
-The contextual fixture has `layout: "context"` and a `panels` list. Each panel
+The contextual fixture has `layout: "context"` and a `panels` list. The
+builder gives each panel its own scene with a spatial view above its chart.
+The key shows `next` and `prev` with open chevrons. Where loops are drawn,
+a dot and a filled arrow show their direction. Each panel
 chooses a cycle `domain` / `base`, model offset, labels, perimeter insets and highlight
 colour. `model_view` and `model_roll` can reorient a panel's mesh independently
 of the overview camera. `model_rotation` rotates the placed mesh in model
-coordinates using an axis and an angle in degrees. The overview's center
+coordinates using an axis and an angle in degrees. The radial view
 uses a half-turn about the purple face ray to exchange the endpoint and
 blue and green face positions while keeping the projected fan shape.
 `face_opacity` controls the fill tint. `zoom` uniformly magnifies a panel's
 mesh, loop glyphs, labels and links before its chart is added. The panels
-share one topology. Objects
-carry `rm_panel` to distinguish repeated depictions of the same semantic ID.
+share one topology and one set of display names. Set `label_size` to
+override the spatial text size. On the oblique radial view,
+`screen_facing_heads` turns the wings of each bold arrowhead toward the
+camera so the narrow face still shows a triangle. `winding_head_length`
+limits its length. These settings preserve the start and tip on the
+inset side. Scenes and objects carry `rm_panel` to distinguish repeated depictions of the same semantic ID.
 Context link arrowheads record their cycle domain, base, source and destination.
 Disk highlights can be projected onto an annotation plane with
 `highlight_overlay` so edges behind translucent faces remain identifiable.
@@ -352,8 +361,9 @@ current scene's engine; the tested scenes use EEVEE with 256 render samples,
 orthographic cameras, Standard colour management and emission materials for
 consistent technical colours. The disk and face figures render at 1800 × 1100. The radial book uses
 2200 × 920 and writes `edge-radial-light.png` with the light preset.
-The contextual overview uses 2600 × 1000 and writes
-`three-cycles-one-mesh.png` with the light preset.
+The three overview scenes each render at 1440 × 1560. With the light preset
+they write `cycles-context-disk-light.png`, `cycles-context-radial-light.png`
+and `cycles-context-face-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,

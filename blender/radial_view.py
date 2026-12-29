@@ -196,7 +196,8 @@ def projected_entry(view, base, member, target, outward):
                    "radial_entry", 0.010, 0.058, "Cycle")
     leader["rm_entry_head"] = head.name
     label_height = view.settings.get("radial_entry_label_height", 0.23)
-    view.text("radial entry label", f"{base}.radial_start", x + offset.x, y + offset.y + label_height, 0.19,
+    view.text("radial entry label", f"{base}.radial_start", x + offset.x, y + offset.y + label_height,
+              view.settings.get("label_size", 0.19),
               "radial_entry", "CENTER", "Labels")
 
 
@@ -221,7 +222,7 @@ def projected_radial_ring(view, base, members, centre, axis, offsets, radius, lo
         label = centre + direction * (radius + 0.25 + 0.08 * max(0, screen_direction.y))
         alignment = "LEFT" if screen_direction.x > 0.6 else "RIGHT" if screen_direction.x < -0.6 else "CENTER"
         loop_text(view, f"{member}/projection label", member, loop_labels[member], *view.project(label),
-                  0.18, ink, "Labels", align=alignment)
+                  view.settings.get("label_size", 0.18), ink, "Labels", align=alignment)
     for member, successor, start, sweep in radial_sectors(members, directions, horizontal, vertical):
         gap = min(target_gap / radius, abs(sweep) * 0.20)
         extent = sweep - math.copysign(gap, sweep)

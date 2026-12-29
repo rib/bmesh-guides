@@ -92,16 +92,20 @@ def inset_perimeter(points, face_normal, inset, face):
 
 
 class Illustration:
-    def __init__(self, fixture, style, style_name, engine, view=None):
+    def __init__(self, fixture, style, style_name, engine, view=None, panel=None):
         self.fixture = fixture
         self.topology = Topology(fixture)
         self.settings = fixture["presentation"]
         self.style = style
-        self.panel_id = None
-        self.scene = mark(bpy.data.scenes.new(fixture["scene"]))
+        self.panel_id = panel["id"] if panel else None
+        suffix = f"-{self.panel_id}" if panel else ""
+        scene_name = fixture["scene"] + (f" / {self.panel_id}" if panel else "")
+        self.scene = mark(bpy.data.scenes.new(scene_name))
+        if panel:
+            self.scene["rm_panel"] = self.panel_id
         self.scene["rm_fixture"] = fixture["id"]
         self.scene["rm_style"] = style_name
-        default_filename = f"{fixture['id']}-{style_name}.png"
+        default_filename = f"{fixture['id']}{suffix}-{style_name}.png"
         self.scene["rm_render_filename"] = fixture.get("render_filenames", {}).get(style_name, default_filename)
         self.scene["rm_style_config"] = json.dumps(style, sort_keys=True)
         self.scene["rm_source"] = fixture["source"]
@@ -325,7 +329,9 @@ class Illustration:
 
     def winding_arrow(self, name, start, tip, face_normal, ink, collection, member=None):
         direction = tip - start
-        head_length = min(0.35, direction.length * 0.36)
+        head_length = min(self.settings.get("winding_head_length", 0.35), direction.length * 0.36)
+        if self.settings.get("screen_facing_heads"):
+            face_normal = self.front
         arrow = self.arrow(f"{name}/direction", [start, tip], ink, 0.022,
                            collection, member, "spatial_loop_direction", head=head_length,
                            head_side=face_normal.cross(direction))
@@ -418,7 +424,7 @@ class Illustration:
         x, y = self.project(position)
         offset = self.settings.get("label_offsets", {}).get(identity, [0, 0.2])
         obj = self.text("label/" + identity, content or identity, x + offset[0], y + offset[1],
-                        self.style["label_size"], material, "CENTER", "Labels")
+                        self.settings.get("label_size", self.style["label_size"]), material, "CENTER", "Labels")
         obj["rm_element_id"] = identity
         obj["rm_anchor_position"] = list(position)
         if domain is not None:
@@ -636,8 +642,9 @@ def build_all(style_name="light", view_overrides=None):
     engine = bpy.context.scene.render.engine
     staging_scene = clear_generated()
     scenes = [Illustration(fixture, style, style_name, engine,
-                           (view_overrides or {}).get(fixture["id"])).build()
-              for fixture in fixtures["figures"]]
+                           (view_overrides or {}).get(fixture["id"]), panel).build()
+              for fixture in fixtures["figures"]
+              for panel in fixture["presentation"].get("panels", [None])]
     embed_sources()
     if bpy.context.window:
         bpy.context.window.scene = scenes[0]

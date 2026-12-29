@@ -73,6 +73,14 @@ class TopologyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate loop"):
             Topology(fixture)
 
+    def test_portrait_overview_panels(self):
+        fixture = next(item for item in FIXTURES if item["id"] == "cycles-context")
+        presentation = fixture["presentation"]
+        width, height = presentation["resolution"]
+        self.assertLessEqual(width, height)
+        self.assertEqual([(panel["id"], panel["domain"], panel["base"]) for panel in presentation["panels"]],
+                         [("disk", "disk", "A"), ("radial", "radial", "e0"), ("face", "loop", "F0")])
+
     def test_context_views_share_topology_and_link_order(self):
         fixture = next(item for item in FIXTURES if item["id"] == "cycles-context")
         topology = Topology(fixture)

@@ -207,14 +207,12 @@ def overview_label_clearance(scene, panel_id, inverse):
             boxes[obj] = (Vector(tuple(min(point[axis] for point in points) for axis in range(2))),
                           Vector(tuple(max(point[axis] for point in points) for axis in range(2))))
     stroke_domains = {"edge", "spatial_face_perimeter", "spatial_loop_direction", "face_link_arc", "loop_projection_guide",
-                      "projected_radial_arc", "projected_radial_tick", "label_leader"}
+                      "projected_radial_arc", "projected_radial_tick", "disk_link_arc", "label_leader"}
     strokes = [(obj, [(inverse @ point).xy for point in curve_points(obj)])
                for obj in objects if obj.type == "CURVE" and obj.get("rm_domain") in stroke_domains]
     failures = []
     padding = scene.camera.data.ortho_scale / 1050
     for label, (low, high) in boxes.items():
-        if label.get("rm_domain") not in {"face_label", "loop_label", "displayed_radial_loop"}:
-            continue
         for stroke, points in strokes:
             clearance = padding + stroke.data.bevel_depth * stroke.matrix_world.to_scale().x
             margin = Vector((clearance, clearance))
@@ -362,20 +360,26 @@ def verify_link_chart(scene, objects, members, links, inverse):
     assert abs(tip.x - (low.x + high.x) / 2) < 1e-5 and 0 < tip.y - high.y < 0.12
 
 
-def verify_overview_cycle_styles(scene, snapshot, vertices, inverse):
-    radial_arcs = [obj for obj in scene.objects if obj.get("rm_domain") == "projected_radial_arc"]
-    if not radial_arcs:
-        return
-    radial_arc = radial_arcs[0]
-    radial_head = next(obj for obj in scene.objects if obj.get("rm_radial_arc") == radial_arc.name)
-    orange = radial_arc.data.materials[0]
-    for name in ("legend/link/arc", "legend/link"):
-        sample = next(obj for obj in scene.objects if obj.name.endswith(f"/Layout/{name}"))
-        assert sample.data.materials[0] == orange
+def verify_overview_cycle_styles(scene, radial_scene, snapshot, vertices, inverse):
+    radial_arc = next(obj for obj in radial_scene.objects if obj.get("rm_domain") == "projected_radial_arc")
+    radial_head = next(obj for obj in radial_scene.objects if obj.get("rm_radial_arc") == radial_arc.name)
+    orange = tuple(radial_arc.data.materials[0].diffuse_color)
+    for direction in ("next", "prev"):
+        sample = next(obj for obj in scene.objects if obj.name.endswith(f"/Layout/legend/{direction}"))
+        material = sample.data.materials[0]
+        assert scene.objects[sample["rm_chart_arc"]].data.materials[0] == material
+        if direction == "next":
+            assert tuple(material.diffuse_color) == orange
+        else:
+            assert tuple(material.diffuse_color) != orange
+        for head in scene.objects:
+            if head.get("rm_chart_direction") == direction:
+                assert head.data.materials[0] == scene.objects[head["rm_chart_arc"]].data.materials[0] == material
     for obj in scene.objects:
-        if obj.get("rm_panel") == "face" and (obj.get("rm_domain") == "face_link_arc" or obj.get("rm_face_arc")):
-            assert obj.data.materials[0] == orange, "Face next links must use the cycle orange"
-
+        if obj.get("rm_domain") == "face_link_arc" or obj.get("rm_face_arc"):
+            assert tuple(obj.data.materials[0].diffuse_color) == orange, "Face next links must use the cycle orange"
+    if scene["rm_panel"] != "disk":
+        return
     disk_objects = [obj for obj in scene.objects if obj.get("rm_panel") == "disk"]
     black_dot = next(obj for obj in disk_objects if obj.get("rm_domain") == "vertex" and obj.get("rm_highlight"))
     edges = {obj["rm_element_id"]: obj for obj in disk_objects if obj.get("rm_domain") == "edge"}
@@ -390,7 +394,7 @@ def verify_overview_cycle_styles(scene, snapshot, vertices, inverse):
             continue
         path = scene.objects[head["rm_disk_arc"]]
         groups.append((path, head))
-        assert path.data.materials[0] == head.data.materials[0] == orange
+        assert path.data.materials[0] == head.data.materials[0] and tuple(path.data.materials[0].diffuse_color) == orange
         assert path.data.bevel_depth == radial_arc.data.bevel_depth
         assert 0 < head.data.bevel_depth <= radial_head.data.bevel_depth + 1e-6
         first_wing, tip, last_wing = curve_points(head)
@@ -418,12 +422,16 @@ def verify_overview_cycle_styles(scene, snapshot, vertices, inverse):
 fixtures = json.loads((ROOT / "fixtures.json").read_text())["figures"]
 expected = {fixture["id"]: fixture for fixture in fixtures}
 scenes = [scene for scene in bpy.data.scenes if scene.get("rm_owner") == "radial-mesh-illustrations-v1"]
-assert len(scenes) == len(expected), "Managed scene count differs from fixtures"
-assert {scene["rm_fixture"] for scene in scenes} == set(expected), "Managed fixture IDs differ"
+by_panel = {(scene["rm_fixture"], scene.get("rm_panel")): scene for scene in scenes}
+assert len(by_panel) == len(scenes), "Duplicate scene for a fixture panel"
+assert set(by_panel) == {(fixture["id"], panel.get("id")) for fixture in fixtures
+                         for panel in fixture["presentation"].get("panels", [{}])}, "Managed panels differ from fixtures"
+face_colours = {}
 for scene in scenes:
     fixture = expected[scene["rm_fixture"]]
     style = scene["rm_style"]
-    default_filename = f"{fixture['id']}-{style}.png"
+    suffix = f"-{scene['rm_panel']}" if "rm_panel" in scene else ""
+    default_filename = f"{fixture['id']}{suffix}-{style}.png"
     render_filename = fixture.get("render_filenames", {}).get(style, default_filename)
     assert scene.get("rm_render_filename", default_filename) == render_filename
     assert Path(scene.render.filepath).name == render_filename
@@ -432,9 +440,12 @@ for scene in scenes:
     assert scene.camera is not None and scene.camera.type == "CAMERA", f"Missing camera: {scene.name}"
     assert scene.camera.data.type == "ORTHO", f"Expected orthographic camera: {scene.name}"
     scene.view_layers[0].update()
-    half_width = scene.camera.data.ortho_scale / 2
+    half_extent = scene.camera.data.ortho_scale / 2
     aspect = scene.render.resolution_x * scene.render.pixel_aspect_x / (scene.render.resolution_y * scene.render.pixel_aspect_y)
-    half_height = half_width / aspect
+    half_width = half_extent * min(1, aspect)
+    half_height = half_extent / max(1, aspect)
+    if "rm_panel" in scene:
+        assert aspect <= 1 and [scene.render.resolution_x, scene.render.resolution_y] == fixture["presentation"]["resolution"]
     inverse = scene.camera.rotation_quaternion.inverted()
     for obj in scene.objects:
         assert obj.get("rm_owner") == "radial-mesh-illustrations-v1", f"Unowned object: {obj.name}"
@@ -448,6 +459,8 @@ for scene in scenes:
         present = {obj.get("rm_element_id") for obj in scene.objects if obj.get("rm_domain") == domain}
         assert set(ids) <= present, f"Missing {domain} geometry: {scene.name}"
     panels = fixture["presentation"].get("panels", [fixture["presentation"]])
+    if "rm_panel" in scene:
+        panels = [panel for panel in panels if panel["id"] == scene["rm_panel"]]
     topology = module.Topology(fixture)
     vertex_positions = {(obj.get("rm_panel"), obj.get("rm_element_id")):
                         sum((obj.matrix_world @ Vector(corner) for corner in obj.bound_box), Vector()) / 8
@@ -499,17 +512,19 @@ for scene in scenes:
                 radial_names = {obj["rm_element_id"]: obj.data.body for obj in objects
                                 if obj.get("rm_domain") == "displayed_radial_loop"}
                 assert set(radial_names) == set(members)
-                for neighbour in panels:
+                for neighbour in fixture["presentation"]["panels"]:
                     if neighbour.get("domain") != "loop":
                         continue
                     loop_panel = {**fixture["presentation"], **neighbour}
+                    face_scene = by_panel[fixture["id"], loop_panel["id"]]
                     for member in set(loop_panel["loop_labels"]) & set(members):
-                        label = next(obj for obj in scene.objects if obj.type == "FONT"
+                        label = next(obj for obj in face_scene.objects if obj.type == "FONT"
                                      and obj.get("rm_panel") == loop_panel["id"] and obj.get("rm_element_id") == member)
                         assert label.data.body == radial_names[member], "Shared loop labels must match across panels"
-                        face_arrow = next(obj for obj in scene.objects if obj.get("rm_panel") == loop_panel["id"]
+                        face_arrow = next(obj for obj in face_scene.objects if obj.get("rm_panel") == loop_panel["id"]
                                           and obj.get("rm_element_id") == member and "rm_arrow_start" in obj)
-                        assert face_arrow.data.materials[0] == sides[member][2].data.materials[0], "Shared loop inks must match"
+                        radial_ink = tuple(sides[member][2].data.materials[0].diffuse_color)
+                        assert tuple(face_arrow.data.materials[0].diffuse_color) == radial_ink, "Shared loop inks must match"
     if fixture["presentation"].get("layout") == "context":
         visible_faces = set(fixture["presentation"]["face_labels"])
         for panel in panels:
@@ -517,12 +532,11 @@ for scene in scenes:
                 visible_faces.update(snapshot["loops"][member]["face"] for member in topology.cycle("radial", panel["base"]))
         face_names = {face: f"F{index}" for index, face in enumerate(
             (face for face in topology.faces if face in visible_faces), start=1)}
-        face_colours = {}
         for obj in scene.objects:
             if obj.get("rm_domain") == "face":
                 face = obj["rm_element_id"]
                 tint = tuple(obj.data.materials[0].diffuse_color)
-                assert face_colours.setdefault(face, tint) == tint, "Face hue and opacity must match across overview panels"
+                assert face_colours.setdefault((fixture["id"], face), tint) == tint, "Face hue and opacity must match across overview panels"
         failures = []
         for overrides in panels:
             panel = {**fixture["presentation"], **overrides}
@@ -538,12 +552,9 @@ for scene in scenes:
                     owner = snapshot["loops"][label["rm_element_id"]]["face"]
                     assert label.data.body.startswith(f"{face_names[owner]}(loop")
             failures.extend(overview_label_clearance(scene, panel_id, inverse))
-        swatch = next(obj for obj in scene.objects if obj.name.endswith("/Layout/legend/face"))
-        border = next(obj for obj in scene.objects if obj.name.endswith("/Layout/legend/face border"))
-        assert swatch.data.materials[0].diffuse_color[3] == 1 and curve_points(border)[0] == curve_points(border)[-1]
         assert not failures, "\n".join(failures)
         if fixture["id"] == "cycles-context":
-            verify_overview_cycle_styles(scene, snapshot, vertex_positions, inverse)
+            verify_overview_cycle_styles(scene, by_panel[fixture["id"], "radial"], snapshot, vertex_positions, inverse)
 
     layout = fixture["presentation"].get("layout")
     if layout == "radial_book":

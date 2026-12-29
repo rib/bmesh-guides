@@ -37,7 +37,7 @@ def zoom_panel(view, panel):
     point_properties = ("rm_arrow_start", "rm_arrow_end", "rm_anchor_position",
                         "rm_section_origin", "rm_guide_start", "rm_link_target")
     for obj in view.scene.objects:
-        if obj.get("rm_panel") != panel["id"]:
+        if obj == view.camera or obj.get("rm_panel") != panel["id"]:
             continue
         obj.matrix_world = transform @ obj.matrix_world
         for name in point_properties:
@@ -87,19 +87,19 @@ def chart_arrow(view, name, corners, material):
     return head
 
 
-def draw_link_chart(view, domain, base, members, centre_x, face_labels, loop_labels):
+def draw_link_chart(view, domain, base, members, face_labels, loop_labels):
     if not members:
         return
-    y = -2.36
-    half_width, half_height = 0.52, 0.19
-    centres = [centre_x + (index - (len(members) - 1) / 2) * 1.31 for index in range(len(members))]
+    y = -2.10
+    half_width, half_height = 0.61, 0.22
+    centres = [(index - (len(members) - 1) / 2) * 1.59 for index in range(len(members))]
     for member, x in zip(members, centres):
         corners = [view.screen(x + dx, y + dy, depth=3.75) for dx, dy in
                    ((-half_width, -half_height), (half_width, -half_height),
                     (half_width, half_height), (-half_width, half_height))]
         view.mesh(f"chart/{member}/box", corners, [(0, 1, 2, 3)], "panel", "Layout", member, "chart_node")
         view.stroke(f"chart/{member}/border", corners + corners[:1], "rule", 0.009, "Layout")
-        label = view.text(f"chart/{member}/label", loop_labels.get(member, member), x, y, 0.175, "ink", "CENTER")
+        label = view.text(f"chart/{member}/label", loop_labels.get(member, member), x, y, 0.255, "ink", "CENTER")
         label["rm_element_id"] = member
         label["rm_domain"] = "chart_label"
 
@@ -112,24 +112,24 @@ def draw_link_chart(view, domain, base, members, centre_x, face_labels, loop_lab
             forward = [(source_x + half_width, y + 0.095), (target_x - incoming, y + 0.095)]
             reverse = [(target_x - half_width, y - 0.095), (source_x + incoming, y - 0.095)]
         else:
-            forward = [(source_x + half_width, y - 0.10), (source_x + 0.77, y - 0.33),
-                       (source_x + 0.77, y - 0.56), (target_x - 0.77, y - 0.56),
-                       (target_x - 0.77, y - 0.33), (target_x - incoming, y - 0.10)]
-            reverse = [(target_x - half_width, y + 0.07), (target_x - 1.02, y - 0.21),
-                       (target_x - 1.02, y - 0.82), (source_x + 1.02, y - 0.82),
-                       (source_x + 1.02, y - 0.21), (source_x + incoming, y + 0.07)]
+            forward = [(source_x + half_width, y - 0.10), (source_x + 0.82, y - 0.33),
+                       (source_x + 0.82, y - 0.56), (target_x - 0.82, y - 0.56),
+                       (target_x - 0.82, y - 0.33), (target_x - incoming, y - 0.10)]
+            reverse = [(target_x - half_width, y + 0.07), (target_x - 1.05, y - 0.21),
+                       (target_x - 1.05, y - 0.82), (source_x + 1.05, y - 0.82),
+                       (source_x + 1.05, y - 0.21), (source_x + incoming, y + 0.07)]
         head = chart_arrow(view, f"chart/{member}/next", forward, "radial_next")
         head["rm_chart_from"], head["rm_chart_to"], head["rm_chart_direction"] = member, successor, "next"
         head = chart_arrow(view, f"chart/{successor}/prev", reverse, "radial_prev")
         head["rm_chart_from"], head["rm_chart_to"], head["rm_chart_direction"] = successor, member, "prev"
 
     first_x = centres[0]
-    entry = chart_arrow(view, "chart/entry", [(first_x, y + 0.48), (first_x, y + half_height + 0.055)], "radial_entry")
+    entry = chart_arrow(view, "chart/entry", [(first_x, y + 0.56), (first_x, y + half_height + 0.055)], "radial_entry")
     entry["rm_chart_entry"] = members[0]
-    view.sphere("chart/entry dot", view.screen(first_x, y + 0.48, depth=4.02), 0.044, "radial_entry", "Layout")
+    view.sphere("chart/entry dot", view.screen(first_x, y + 0.56, depth=4.02), 0.044, "radial_entry", "Layout")
     entry_field = {"disk": "disk_start", "radial": "radial_start", "loop": "loop_start"}[domain]
     base_label = face_labels.get(base, base) if domain == "loop" else base
-    view.text("chart/entry label", f"{base_label}.{entry_field}", first_x, y + 0.66, 0.17, "radial_entry", "CENTER")
+    view.text("chart/entry label", f"{base_label}.{entry_field}", first_x, y + 0.81, 0.255, "radial_entry", "CENTER")
 
 
 def build_context(view, radial):
@@ -149,35 +149,33 @@ def build_context(view, radial):
                 number += 1
             loop_labels[member] = f"{face}(loop{number})"
 
-    for panel in settings["panels"]:
-        view.panel_id = panel["id"]
-        view.settings = {**settings, **panel}
-        for index, colour in enumerate(view.style["faces"]):
-            view.materials[f"face{index}"] = view.material(f"face{index}", colour)
-        view.set_positions()
-        domain, base = panel["domain"], panel["base"]
-        members = view.topology.cycle(domain, base)
-        if domain == "radial":
-            radial["draw_mesh"](view, base, members, face_labels=face_labels)
-            radial["draw_spatial_cycle"](view, base, members, loop_labels)
+    panel = next(item for item in settings["panels"] if item["id"] == view.panel_id)
+    view.settings = {**settings, **panel}
+    view.set_positions()
+    domain, base = panel["domain"], panel["base"]
+    members = view.topology.cycle(domain, base)
+    if domain == "radial":
+        radial["draw_mesh"](view, base, members, face_labels=face_labels)
+        radial["draw_spatial_cycle"](view, base, members, loop_labels)
+    else:
+        view.surface(face_labels)
+        if domain == "loop":
+            view.draw_face_cycle(base, loop_labels)
         else:
-            view.surface(face_labels)
-            if domain == "loop":
-                view.draw_face_cycle(base, loop_labels)
-            else:
-                draw_disk_links(view, panel, members)
-        zoom_panel(view, panel)
-        centre_x = panel.get("caption_x", panel["model_offset"][0])
-        view.text("panel/title", panel["title"], centre_x, 3.41, 0.30, panel["colour"], "CENTER")
-        draw_link_chart(view, domain, base, members, centre_x, face_labels, loop_labels)
-    view.settings = settings
-    view.panel_id = None
-    for x in (-3.25, 3.25):
-        view.stroke("panel divider", [view.screen(x, 3.59), view.screen(x, -3.25)], "rule", 0.007, "Layout")
-    view.legend(-9.35, -3.50)
-    key_y = -3.50
-    key_x = -2.15
-    points = [view.screen(key_x + x, key_y + height) for x, height in ((0, 0), (0.13, 0.08),
-                                                                      (0.28, 0.10), (0.43, 0.06), (0.54, 0))]
-    view.cycle_arrow("legend/link", points, view.front, "radial_next", collection="Layout")
-    view.text("legend/name/link", "link", key_x + 0.70, key_y, 0.135, "muted")
+            draw_disk_links(view, panel, members)
+    zoom_panel(view, panel)
+    draw_link_chart(view, domain, base, members, face_labels, loop_labels)
+    draw_key(view, domain)
+
+
+def draw_key(view, domain):
+    y = -3.38
+    x = -1.57 if domain == "disk" else -2.56
+    for word, direction, material in (("next", 1, "radial_next"), ("prev", -1, "radial_prev")):
+        chart_arrow(view, f"legend/{word}", [(x - direction * 0.26, y), (x + direction * 0.26, y)], material)
+        view.text(f"legend/name/{word}", word, x + 0.43, y, 0.255, "ink")
+        x += 2.03
+    if domain != "disk":
+        view.winding_arrow("legend/loop", view.screen(x - 0.26, y), view.screen(x + 0.26, y),
+                           view.front, "face_ink0", "Layout")
+        view.text("legend/name/loop", "loop", x + 0.43, y, 0.255, "ink")

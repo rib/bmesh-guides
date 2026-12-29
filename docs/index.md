@@ -11,9 +11,9 @@ radial-edge structure as the foundation. The guides describe the data structures
 and algorithms so you can build your own radial-edge mesh library that matches
 BMesh’s behavior.
 
-[![Three views of one mesh highlight the edges around a vertex, the loops around an edge, and the loops around a face. Each view includes its directed cycle.](assets/illustrations/three-cycles-one-mesh.webp)](assets/illustrations/three-cycles-one-mesh.webp)
+[![Four dark edges meet at A. The disk starts at e0 and visits e3, e4 and e9 before returning to e0.](assets/illustrations/cycles-context-disk-light.webp)](assets/illustrations/cycles-context-disk-light.webp)
 
-*The same mesh, viewed through its three adjacency cycles.*
+*The disk at `A` starts at the shared edge `e0`. Orange arrows show the `next` links.*
 
 <details markdown>
 <summary>Text diagram</summary>
@@ -25,7 +25,18 @@ Disk at A
   A.disk_start = e0
   next  e0 -> e3 -> e4 -> e9 -> e0
   prev  e0 -> e9 -> e4 -> e3 -> e0
+```
 
+</details>
+
+[![The radial at e0 starts at F3(loop3). F3 and F1 use e0 from A to B, and F2 uses it from B to A.](assets/illustrations/cycles-context-radial-light.webp)](assets/illustrations/cycles-context-radial-light.webp)
+
+*The radial cycle links the three uses of `e0` on the same mesh. The black arrow points to the entry at `F3(loop3)`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
+```text
 Radial at e0
   F3(loop3)  A -> B
   F1(loop1)  A -> B
@@ -33,7 +44,21 @@ Radial at e0
   e0.radial_start = F3(loop3)
   next  F3(loop3) -> F1(loop1) -> F2(loop2) -> F3(loop3)
   prev  F3(loop3) -> F2(loop2) -> F1(loop1) -> F3(loop3)
+```
 
+The dotted lines project each use of `e0` to its mark on the radial
+ring.
+
+</details>
+
+[![The boundary of F1 starts at F1(loop1) and follows the four sides back to A.](assets/illustrations/cycles-context-face-light.webp)](assets/illustrations/cycles-context-face-light.webp)
+
+*The boundary of `F1` starts at `F1(loop1)` on `e0`. The next loop starts at `B`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
+```text
 Boundary of F1
   A --F1(loop1)--> B
   ^                |
@@ -46,8 +71,7 @@ Boundary of F1
   prev  F1(loop1) -> F1(loop4) -> F1(loop3) -> F1(loop2) -> F1(loop1)
 ```
 
-The dotted lines project each use of `e0` to its mark on the radial
-ring. At `F1(loop1)`, the next radial link leads to `F2(loop2)` on the
+At `F1(loop1)`, the next radial link leads to `F2(loop2)` on the
 same edge. The next boundary link leads to `F1(loop2)` at `B`.
 
 </details>

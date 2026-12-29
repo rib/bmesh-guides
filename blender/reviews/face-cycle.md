@@ -20,7 +20,7 @@ vertex, and edge in the linked-list inset.
 | Explains displaced geometry | Every thin inset side is parallel to its mesh edge. The four blue dots lie just inside their corresponding neutral corner dots. | Pass. |
 | Distinguishes different relationships | In grayscale the larger inset dots and heavy solid arrows identify winding, while thin outline strokes connect the perimeter. In the schematic the two link directions have distinct strokes and labeled samples. | Pass. |
 | Controls overlap | The nearest arrow/label pairs are `L1` and `L3` on the vertical sides. Both labels are inside the rectangle and clear of their shafts. The inset and mesh corner dots remain distinct at 960 px. | Pass. |
-| Keeps identities and style consistent | The same `L0` names the lower edge use and the first linked node. The inset outline, blue starting dots, and solid winding arrows match RM.01 and the right panel of RM.04. The schematic colors identify next and prev with its key. | Pass for the winding update. |
+| Keeps identities and style consistent | The same `L0` names the lower edge use and the first linked node. The inset outline, blue starting dots, and solid winding arrows match RM.01 and the boundary view of RM.04. The schematic colors identify next and prev with its key. | Pass for the winding update. |
 | Fits the document | Nothing clips at either review width. The inset's face/vertex/edge triplets are the smallest labels. | Pending final page width and placement. |
 
 ## Label inventory
