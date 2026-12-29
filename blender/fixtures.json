@@ -7342,6 +7342,98 @@
           ]
         }
       }
+    },
+    {
+      "id": "triangle-fill-hole",
+      "scene": "RM.82 Triangle Fill hole",
+      "source": "operators/TRIANGLE_FILL.md §1.2.4",
+      "states": {
+        "before": {
+          "vertices": {
+            "A": [0, 6, 0], "B": [6, -4, 0], "C": [-5, -5, 0],
+            "p": [-1, 1, 0], "q": [1, -1, 0], "r": [-2, -2, 0]
+          },
+          "edges": [
+            {"id": "AB", "vertices": ["A", "B"]},
+            {"id": "BC", "vertices": ["B", "C"]},
+            {"id": "CA", "vertices": ["C", "A"]},
+            {"id": "pq", "vertices": ["p", "q"]},
+            {"id": "qr", "vertices": ["q", "r"]},
+            {"id": "rp", "vertices": ["r", "p"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "A": [0, 6, 0], "B": [6, -4, 0], "C": [-5, -5, 0],
+            "p": [-1, 1, 0], "q": [1, -1, 0], "r": [-2, -2, 0]
+          },
+          "edges": [
+            {"id": "AB", "vertices": ["A", "B"]},
+            {"id": "BC", "vertices": ["B", "C"]},
+            {"id": "CA", "vertices": ["C", "A"]},
+            {"id": "pq", "vertices": ["p", "q"]},
+            {"id": "qr", "vertices": ["q", "r"]},
+            {"id": "rp", "vertices": ["r", "p"]},
+            {"id": "pC", "vertices": ["p", "C"]},
+            {"id": "Ap", "vertices": ["A", "p"]},
+            {"id": "Bp", "vertices": ["B", "p"]},
+            {"id": "rC", "vertices": ["r", "C"]},
+            {"id": "Bq", "vertices": ["B", "q"]},
+            {"id": "Br", "vertices": ["B", "r"]}
+          ],
+          "faces": [
+            {
+              "id": "f2", "vertices": ["C", "A", "p"],
+              "edges": ["CA", "Ap", "pC"], "loops": ["f2C", "f2A", "f2p"]
+            },
+            {
+              "id": "f3", "vertices": ["p", "A", "B"],
+              "edges": ["Ap", "AB", "Bp"], "loops": ["f3p", "f3A", "f3B"]
+            },
+            {
+              "id": "f4", "vertices": ["C", "p", "r"],
+              "edges": ["pC", "rp", "rC"], "loops": ["f4C", "f4p", "f4r"]
+            },
+            {
+              "id": "f5", "vertices": ["q", "p", "B"],
+              "edges": ["pq", "Bp", "Bq"], "loops": ["f5q", "f5p", "f5B"]
+            },
+            {
+              "id": "f6", "vertices": ["r", "q", "B"],
+              "edges": ["qr", "Bq", "Br"], "loops": ["f6r", "f6q", "f6B"]
+            },
+            {
+              "id": "f7", "vertices": ["C", "r", "B"],
+              "edges": ["rC", "Br", "BC"], "loops": ["f7C", "f7r", "f7B"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 12.8,
+        "resolution": [1440, 2880],
+        "model_scale": 0.42,
+        "model_offset": [-0.21, -0.56],
+        "label_size": 0.46,
+        "label_offsets": {
+          "A": [0.41, 0.02], "B": [0.39, -0.02], "C": [-0.39, 0],
+          "p": [0.34, 0.18], "q": [0, -0.37], "r": [0, -0.37]
+        },
+        "before": {
+          "vertex_labels": ["A", "B", "C", "p", "q", "r"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["A", "B", "C", "p", "q", "r"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_edges": ["pC", "Ap", "Bp", "rC", "Bq", "Br"],
+          "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []

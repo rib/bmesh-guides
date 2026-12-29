@@ -390,6 +390,13 @@ the 2D frame.
 `A (0, 6)`, `B (6, -4)`, `C (-5, -5)`; hole `p (-1, 1)`, `q (1, -1)`,
 `r (-2, -2)`. The input edges are `AB, BC, CA, pq, qr, rp`.
 
+[![The sweep fills the space between the wires A–B–C–A and p–q–r–p with six triangles, leaving p–q–r empty.](../assets/illustrations/triangle-fill-hole-light.webp)](../assets/illustrations/triangle-fill-hole-light.webp)
+
+*The six heavy edges join the two wires. Start at C and follow the edges to p, then r and back to C. This is the triangle that uses p–r from outside the hole in step 4.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
                      A                       vertex order: A p q r B C
                   ... ...
@@ -404,6 +411,8 @@ the 2D frame.
   ..                     .....................B
  C.......................
 ```
+
+</details>
 
 Every count starts at 2, so the region is plain. Fans are listed left to right by
 lower end, and `+` marks an edge the sweep added.
