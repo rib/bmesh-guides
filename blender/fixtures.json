@@ -3773,6 +3773,71 @@
           "APEX": [0.69, 0.36]
         }
       }
+    },
+    {
+      "id": "bevel-wire-star",
+      "scene": "RM.41 Bevel wire star",
+      "source": "operators/BEVEL.md introduction",
+      "states": {
+        "before": {
+          "vertices": {
+            "v": [0, 0, 0], "A": [0, 5, 0], "B": [4, -3, 0], "C": [-4, -3, 0]
+          },
+          "edges": [
+            {"id": "e0", "vertices": ["A", "v"]},
+            {"id": "e1", "vertices": ["B", "v"]},
+            {"id": "e2", "vertices": ["C", "v"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "A": [0, 5, 0], "B": [4, -3, 0], "C": [-4, -3, 0],
+            "r_0": [0, 2.5, 0], "r_1": [2, -1.5, 0], "r_2": [-2, -1.5, 0]
+          },
+          "edges": [
+            {"id": "e0", "vertices": ["A", "r_0"]},
+            {"id": "e1", "vertices": ["B", "r_1"]},
+            {"id": "e2", "vertices": ["C", "r_2"]},
+            {"id": "ring20", "vertices": ["r_2", "r_0"]},
+            {"id": "ring01", "vertices": ["r_0", "r_1"]},
+            {"id": "ring12", "vertices": ["r_1", "r_2"]}
+          ],
+          "faces": [
+            {
+              "id": "cap",
+              "vertices": ["r_0", "r_1", "r_2"],
+              "edges": ["ring01", "ring12", "ring20"],
+              "loops": ["L0", "L1", "L2"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 13.2,
+        "resolution": [1440, 2880],
+        "model_scale": 0.6,
+        "model_offset": [0, -0.95],
+        "label_size": 0.43,
+        "label_offsets": {
+          "v": [0, -0.39], "A": [0.36, 0.08], "B": [0.34, -0.08], "C": [-0.34, -0.08],
+          "e0": [-0.47, 0], "e1": [0.3, 0.4], "e2": [-0.3, 0.4],
+          "r_0": [0.57, 0.06], "r_1": [-0.19, -0.4], "r_2": [0.19, -0.4]
+        },
+        "before": {
+          "vertex_labels": ["v", "A", "B", "C"],
+          "edge_labels": ["e0", "e1", "e2"],
+          "face_labels": [], "loop_labels": [], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["A", "B", "C", "r_0", "r_1", "r_2"],
+          "edge_labels": ["e0", "e1", "e2"],
+          "face_labels": [], "loop_labels": [], "highlight_loops": [],
+          "highlight_edges": ["ring01", "ring12", "ring20"]
+        }
+      }
     }
   ],
   "samples": []

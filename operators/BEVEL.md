@@ -47,6 +47,16 @@ constructive operators stand on
 bevel adds no new Euler operator, it composes existing ones with a heavy
 placement computation.
 
+[![Three wires meet at v. After the cut, e0 joins A to r_0, e1 joins B to r_1 and e2 joins C to r_2. The three new endpoints form a triangle.](../assets/illustrations/bevel-wire-star-light.webp)](../assets/illustrations/bevel-wire-star-light.webp)
+
+*This one-segment bevel replaces `v` with a triangular cap. The three
+wires have equal length before the cut. A, B and C stay fixed as each
+wire shortens to half its length. The heavy lines mark the three new
+edges of the cap.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    a single beveled vertex of valence 3 (three incident edges), one segment
 
@@ -69,6 +79,8 @@ placement computation.
                                                             e_i now terminates
                                                             at its ring vert r_i
 ```
+
+</details>
 
 ## Contents
 

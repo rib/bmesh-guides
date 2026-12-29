@@ -59,6 +59,7 @@ they do not execute automatically.
 | `RM.38 Bevel cube hexagon` | The one-segment cap has three corners with SHARP and six with ARC. | From outside the cube follow 1 → 2 → 3 → 4 → 5 → 6 → 1 counterclockwise. |
 | `RM.39 Bevel cube mids` | Three arc samples alternate with three edge cross-section samples. | B_0 → m_0 → B_1 → m_1 → B_2 → m_2 → B_3 → m_3 → B_4 → m_4 → B_5 → m_5 → B_0 |
 | `RM.40 Bevel outer cap` | Four quads meet at APEX. | The rim follows B_1 → m_arc → B_3 → m_A1 → M_12 → m_A2 → M_23 → m_A3 → B_1. |
+| `RM.41 Bevel wire star` | A single cut replaces the hub of three wires with a triangle. | From A, B and C follow e0, e1 and e2 to v above and to r_0, r_1 and r_2 below. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -174,7 +175,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all forty-two renders using MCP `look(image=absolute_path)` or the local
+Inspect all forty-three renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -405,6 +406,11 @@ The thirty-fifth pair shows the outer ARC cap in
 Both panels use the square schematic of the text diagram. The lower
 panel joins APEX to the four rim mids. Count three edges at m_arc
 and four at APEX within the cap.
+
+The thirty-sixth pair shows the wire star in the
+[Bevel introduction](../operators/BEVEL.md). Each of the three
+wires has length 5 before the cut. An offset of 2.5 places each
+corner of the cap halfway along its wire.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -641,6 +647,7 @@ The concave chain renders at 1440 × 2400 as `bevel-concave-chain-light.png`.
 The cube caps render at 1440 × 2880 as `bevel-cube-hexagon-light.png`.
 The two-segment rim renders at 1440 × 2880 as `bevel-cube-mids-light.png`.
 The outer cap renders at 1440 × 2400 as `bevel-outer-cap-light.png`.
+The wire star renders at 1440 × 2880 as `bevel-wire-star-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -660,7 +667,7 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bevel-square-weld`, `bevel-pipe-rim`, `bevel-profile-samples`,
 `bevel-custom-jump`, `bevel-custom-stride`, `bevel-custom-turns`,
 `bevel-cube-ring`, `bevel-tee-runs`, `bevel-concave-chain`, `bevel-cube-hexagon`,
-`bevel-cube-mids` or `bevel-outer-cap` to inspect another pair.
+`bevel-cube-mids`, `bevel-outer-cap` or `bevel-wire-star` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse
