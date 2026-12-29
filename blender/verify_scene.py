@@ -191,7 +191,8 @@ def overview_label_clearance(scene, panel_id, inverse):
             points = [(inverse @ (obj.matrix_world @ Vector(corner))).xy for corner in obj.bound_box]
             boxes[obj] = (Vector(tuple(min(point[axis] for point in points) for axis in range(2))),
                           Vector(tuple(max(point[axis] for point in points) for axis in range(2))))
-    stroke_domains = {"edge", "spatial_face_perimeter", "spatial_loop_direction", "face_link_arc", "loop_projection_guide",
+    stroke_domains = {"edge", "spatial_face_perimeter", "spatial_loop_direction", "coordinate_direction",
+                      "face_link_arc", "loop_projection_guide",
                       "projected_radial_arc", "projected_radial_tick", "disk_link_arc", "label_leader"}
     strokes = [(obj, [(inverse @ point).xy for point in curve_points(obj)])
                for obj in objects if obj.type == "CURVE" and obj.get("rm_domain") in stroke_domains]
@@ -404,6 +405,60 @@ def verify_overview_cycle_styles(scene, radial_scene, snapshot, vertices, invers
     verify_disk_path_clearance(groups, inverse, padding)
 
 
+def verify_polygon_walk(scene, snapshot, settings, vertices, inverse):
+    boundary, = snapshot["faces"].values()
+    indices = [snapshot["loops"][member]["vertex"] for member in boundary]
+    scale = settings["model_scale"]
+    inset = settings["spatial_perimeter_inset"] * scale
+    for panel, title, order, sign in (("input", "Input order", indices, 1),
+                                     ("walk", "Walk for hint −1", indices[::-1], -1)):
+        objects = [obj for obj in scene.objects if obj.get("rm_panel") == panel]
+        assert not any("rm_loop_face" in obj for obj in objects)
+        labels = {obj["rm_element_id"]: obj for obj in objects if obj.get("rm_domain") == "vertex_label"}
+        notes = {"start": order[0]}
+        if panel == "walk":
+            notes["reflex"] = settings["reflex_vertex"]
+        assert sorted(obj.data.body for obj in objects if obj.type == "FONT") == sorted([title, *indices, *notes])
+        for obj in objects:
+            if obj.type == "FONT" and obj.data.body in notes:
+                vertex = notes[obj.data.body]
+                assert obj["rm_element_id"] == vertex
+                delta = inverse @ (obj.location - labels[vertex].location)
+                assert 0 < delta.x < 0.4 and abs(delta.y) < 1e-5
+        offset = Vector(settings["model_offset"])
+        if panel == "walk":
+            offset.y -= scene.camera.data.ortho_scale / 2
+        for vertex in indices:
+            expected = Vector(snapshot["vertices"][vertex]).xy * scale + offset
+            assert ((inverse @ vertices[panel, vertex]).xy - expected).length < 1e-5
+            verify_overview_label(labels[vertex], {**settings, "id": panel}, snapshot, vertices, inverse, {})
+
+        dots = {obj["rm_element_id"]: sum((obj.matrix_world @ Vector(c) for c in obj.bound_box), Vector()) / 8
+                for obj in objects if obj.get("rm_domain") == "coordinate_corner"}
+        arrows = [obj for obj in objects if "rm_arrow_start" in obj]
+        assert len(arrows) == len(indices) and set(dots) == set(indices)
+        successors = dict(zip(order, order[1:] + order[:1]))
+        assert {obj["rm_from"]: obj["rm_to"] for obj in arrows} == successors
+        for arrow in arrows:
+            source, target = arrow["rm_from"], arrow["rm_to"]
+            assert arrow["rm_domain"] == "coordinate_direction" and arrow["rm_element_id"] == source
+            edge = (vertices[panel, target] - vertices[panel, source]).normalized()
+            start, end = dots[source], dots[target]
+            assert abs(edge.xy.cross((start - vertices[panel, source]).xy) * sign - inset) < 1e-5
+            assert (end - start).normalized().dot(edge) > 0.9999
+            shaft = scene.objects[arrow.name.removesuffix("/head") + "/shaft"]
+            first, last = curve_points(shaft)
+            assert (first - start).length < 1e-5 and (last - first).normalized().dot(edge) > 0.9999
+            tip = Vector(arrow["rm_arrow_end"])
+            assert (tip - first).cross(edge).length < 1e-5
+            assert 0 < (tip - last).dot(edge) and (end - tip).dot(edge) > 0.054
+            head = [arrow.matrix_world @ point.co for point in arrow.data.vertices]
+            assert ((head[2] + head[5]) / 2 - tip).length < 1e-5
+            assert all((last - head[i]).dot(edge) > 0 for i in (0, 1, 3, 4))
+        failures = overview_label_clearance(scene, panel, inverse)
+        assert not failures, "\n".join(failures)
+
+
 fixtures = json.loads((ROOT / "fixtures.json").read_text())["figures"]
 expected = {fixture["id"]: fixture for fixture in fixtures}
 scenes = [scene for scene in bpy.data.scenes if scene.get("rm_owner") == "radial-mesh-illustrations-v1"]
@@ -429,7 +484,7 @@ for scene in scenes:
     aspect = scene.render.resolution_x * scene.render.pixel_aspect_x / (scene.render.resolution_y * scene.render.pixel_aspect_y)
     half_width = half_extent * min(1, aspect)
     half_height = half_extent / max(1, aspect)
-    if "rm_panel" in scene or fixture["presentation"].get("layout") in ("stacked", "radial_book"):
+    if "rm_panel" in scene or fixture["presentation"].get("layout") in ("stacked", "radial_book", "polygon_walk"):
         assert aspect <= 1 and [scene.render.resolution_x, scene.render.resolution_y] == fixture["presentation"]["resolution"]
     inverse = scene.camera.rotation_quaternion.inverted()
     for obj in scene.objects:
@@ -569,6 +624,8 @@ for scene in scenes:
             verify_overview_cycle_styles(scene, by_panel[fixture["id"], "radial"], snapshot, vertex_positions, inverse)
 
     layout = fixture["presentation"].get("layout")
+    if layout == "polygon_walk":
+        verify_polygon_walk(scene, snapshot, fixture["presentation"], vertex_positions, inverse)
     if layout == "radial_book":
         base = fixture["presentation"]["cycle"]["base"]
         members = topology.cycle("radial", base)

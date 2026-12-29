@@ -65,6 +65,27 @@ class TopologyTests(unittest.TestCase):
             endpoints = {loop.vertex, topology.loops[loop.next].vertex}
             self.assertEqual(endpoints, set(topology.edges[loop.edge]))
 
+    def test_polygon_walk_uses_the_same_l_in_reverse(self):
+        fixture = next(item for item in FIXTURES if item["id"] == "polygon-l-walk")
+        settings = fixture["presentation"]
+        self.assertEqual(settings["layout"], "polygon_walk")
+        self.assertNotIn("panels", settings)
+        topology = Topology(fixture)
+        indices = [topology.loops[member].vertex for member in topology.cycle("loop", "F0")]
+        self.assertEqual(indices, list("012345"))
+        self.assertEqual([topology.vertices[index] for index in indices],
+                         [[0, 0, 0], [2, 0, 0], [2, 1, 0], [1, 1, 0], [1, 2, 0], [0, 2, 0]])
+        walk = indices[::-1]
+        left_turns = []
+        for previous, vertex, following in zip(walk[-1:] + walk[:-1], walk, walk[1:] + walk[:1]):
+            (ax, ay, _), (bx, by, _), (cx, cy, _) = (topology.vertices[v] for v in (previous, vertex, following))
+            turn = (bx - ax) * (cy - by) - (by - ay) * (cx - bx)
+            self.assertNotEqual(turn, 0)
+            if turn > 0:
+                left_turns.append(vertex)
+        self.assertEqual(left_turns, ["3"])
+        self.assertEqual(settings["reflex_vertex"], left_turns[0])
+
     def test_stacked_quad_matches_the_labelled_corners(self):
         fixture = next(item for item in FIXTURES if item["id"] == "face-loop")
         topology = Topology(fixture)

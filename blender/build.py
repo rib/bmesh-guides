@@ -327,16 +327,19 @@ class Illustration:
                             material, 0.013 * size, 0.066 * size, collection)
         return path, head
 
-    def winding_arrow(self, name, start, tip, face_normal, ink, collection, member=None):
+    def winding_arrow(self, name, start, tip, face_normal, ink, collection, member=None, *, step=None):
         direction = tip - start
         head_length = min(self.settings.get("winding_head_length", 0.35), direction.length * 0.36)
         if self.settings.get("screen_facing_heads"):
             face_normal = self.front
+        identity, domain = (step[0], "coordinate") if step else (member, "spatial_loop")
         arrow = self.arrow(f"{name}/direction", [start, tip], ink, 0.022,
-                           collection, member, "spatial_loop_direction", head=head_length,
+                           collection, identity, f"{domain}_direction", head=head_length,
                            head_side=face_normal.cross(direction))
-        corner = self.sphere(f"{name}/start corner", start, 0.054, ink, collection, member, "spatial_loop_corner")
-        if member is not None:
+        corner = self.sphere(f"{name}/start corner", start, 0.054, ink, collection, identity, f"{domain}_corner")
+        if step:
+            arrow["rm_from"], arrow["rm_to"] = step
+        elif member is not None:
             loop = self.topology.loops[member]
             arrow["rm_loop_face"] = loop.face
             arrow["rm_loop_edge"] = loop.edge
@@ -595,8 +598,43 @@ class Illustration:
         for index, word in enumerate(("vertex", "edge", "face", "per-face Loop")):
             self.text("legend/name/" + word, word, x + gap * index + 0.64, y, 0.135, "muted")
 
+    def draw_polygon_walk(self):
+        face, = self.topology.faces
+        sides, face_normal = self.face_perimeter(face, set(), draw_outline=False)
+        corners = {self.topology.loops[member].vertex: start for member, (start, _) in sides.items()}
+        ink = self.face_material(face, "face_ink")
+        positions = self.positions
+        height = self.camera.data.ortho_scale / 2
+        self.stroke("divider", [self.screen(-2.5, 0), self.screen(2.5, 0)], "rule", 0.012, "Layout")
+        for panel, title, order, shift in (
+            ("input", "Input order", list(corners), 0),
+            ("walk", "Walk for hint −1", list(reversed(corners)), -height),
+        ):
+            self.panel_id = panel
+            offset = self.up * shift
+            self.positions = {vertex: point + offset for vertex, point in positions.items()}
+            self.surface()
+            self.text("order", title, 0, height + shift - 0.36, 0.46, ink, "CENTER")
+            for source, target in zip(order, order[1:] + order[:1]):
+                start, end = corners[source] + offset, corners[target] + offset
+                tip = end - (end - start).normalized() * 0.18
+                self.winding_arrow(source, start, tip, face_normal, ink, "Cycle", step=(source, target))
+            notes = {"start": order[0]}
+            if panel == "walk":
+                notes["reflex"] = self.settings["reflex_vertex"]
+            for word, vertex in notes.items():
+                anchor = Vector(self.project(self.positions[vertex])) + Vector(self.settings["label_offsets"][vertex])
+                note = self.text(word, word, anchor.x + 0.24, anchor.y, 0.37, "radial_next", collection="Labels")
+                note["rm_element_id"] = vertex
+                note["rm_domain"] = "coordinate_note"
+        self.panel_id = None
+        self.positions = positions
+
     def build(self):
         layout = self.settings.get("layout")
+        if layout == "polygon_walk":
+            self.draw_polygon_walk()
+            return self.scene
         if layout in ("radial_book", "context"):
             radial = runpy.run_path(str(ROOT / "radial_view.py"), run_name="radial_view")
             context = runpy.run_path(str(ROOT / "context_view.py"), run_name="radial_context_view")

@@ -23,6 +23,7 @@ they do not execute automatically.
 | `RM.04 Three cycles in context / disk` | Four incident edges at `A` | `e0 → e3 → e4 → e9 → e0` |
 | `RM.04 Three cycles in context / radial` | Three directed uses of `e0` | `F3(loop3) → F1(loop1) → F2(loop2) → F3(loop3)` |
 | `RM.04 Three cycles in context / face` | The boundary of the blue quad | `F1(loop1) → F1(loop2) → F1(loop3) → F1(loop4) → F1(loop1)` |
+| `RM.05 L-shaped polygon` | Input order above the walk for hint −1 | `0 → 1 → 2 → 3 → 4 → 5 → 0` and `5 → 4 → 3 → 2 → 1 → 0 → 5` |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -66,6 +67,13 @@ the forward and reverse links between named boxes.
 Disk and radial order come from the stored links. Face angles may differ
 from the stored order. The four-spoke disk fixture demonstrates that
 difference explicitly.
+
+In [polygon triangulation](../BMESH_POLYGON_TRIANGULATION.md) §7.1,
+the L uses `layout: "polygon_walk"`. Both views share one scene. The
+upper arrows follow the face's coordinate indices. The lower arrows
+visit the indices in reverse order, starting at 5. The walk turns
+left only at 3. Each arrow records the two indices in `rm_from` and
+`rm_to`. The stored face cycle stays in input order.
 
 ## Files and ownership
 
@@ -131,7 +139,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all six renders using MCP `look(image=absolute_path)` or the local
+Inspect all seven renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -375,6 +383,7 @@ with the light preset. The radial book renders at 1440 × 1900 and writes
 The three overview scenes each render at 1440 × 1560. With the light preset
 they write `cycles-context-disk-light.png`, `cycles-context-radial-light.png`
 and `cycles-context-face-light.png`.
+The two walks around the L share `polygon-l-walk-light.png` at 1440 × 2940.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,

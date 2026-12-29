@@ -6,9 +6,10 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains six static teaching figures: a three-face radial book,
-a four-edge vertex disk, a quad's face-loop cycle, and three orthographic views
-of the same mesh, one per adjacency cycle. `build.py` creates
+The Blender file contains seven static teaching figures. They show a three-face
+radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
+views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
+polygon. `build.py` creates
 editable Blender scenes from `fixtures.json` and `styles.json`; `radial_topology.py` models
 only explicit construction of pristine, append-only fixtures. There is no
 operator implementation or animation system yet. Existing ASCII illustrations
@@ -77,6 +78,10 @@ Check port 9876 before launching a second listener.
   between its radial and face-cycle panels.
 - Face cycles follow winding. Heads, disk anchors, and radial entries are
   observable identities, not arbitrary choices of a visually convenient node.
+- In the L-shaped polygon, keep the input and walk in one scene. Use
+  `rm_panel` on the objects to distinguish `input` from `walk`. The arrows
+  track coordinate indices. Reversing the walk leaves the stored loops
+  unchanged, so keep loop IDs off the reverse arrows.
 - The contextual face panel uses the same face-colored winding glyph as
   the radial panel. Matching face tints and the marked vertices `A` and
   `B` help compare the mesh across panels. The quad detail's inset shows

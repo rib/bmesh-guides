@@ -454,6 +454,13 @@ as a triangle does.
 **Worked example.** Take the L-shaped polygon with vertices 0 to 5 at `(0,0)`,
 `(2,0)`, `(2,1)`, `(1,1)`, `(1,2)`, `(0,2)`:
 
+[![The input runs counter-clockwise from 0 around the L. With hint −1 the walk starts at 5 and runs clockwise. It turns left only at 3, between 4 and 2.](assets/illustrations/polygon-l-walk-light.webp)](assets/illustrations/polygon-l-walk-light.webp)
+
+*With hint `-1`, the kernel reads the coordinates in reverse order and leaves the polygon unchanged.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
   5 ─── 4
   │     │
@@ -461,6 +468,8 @@ as a triangle does.
   │           │
   0 ───────── 1
 ```
+
+</details>
 
 | Pair | `(a.x - b.x) * (a.y + b.y)` |
 |---|---|

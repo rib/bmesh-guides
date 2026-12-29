@@ -1185,6 +1185,59 @@
         "tint_context_faces": true,
         "label_size": 0.255
       }
+    },
+    {
+      "id": "polygon-l-walk",
+      "scene": "RM.05 L-shaped polygon",
+      "source": "BMESH_POLYGON_TRIANGULATION.md §7.1",
+      "vertices": {
+        "0": [0, 0, 0],
+        "1": [2, 0, 0],
+        "2": [2, 1, 0],
+        "3": [1, 1, 0],
+        "4": [1, 2, 0],
+        "5": [0, 2, 0]
+      },
+      "edges": [
+        {"id": "e5", "vertices": ["5", "0"]},
+        {"id": "e0", "vertices": ["0", "1"]},
+        {"id": "e1", "vertices": ["1", "2"]},
+        {"id": "e2", "vertices": ["2", "3"]},
+        {"id": "e3", "vertices": ["3", "4"]},
+        {"id": "e4", "vertices": ["4", "5"]}
+      ],
+      "faces": [
+        {
+          "id": "F0",
+          "vertices": ["0", "1", "2", "3", "4", "5"],
+          "edges": ["e0", "e1", "e2", "e3", "e4", "e5"],
+          "loops": ["L0", "L1", "L2", "L3", "L4", "L5"]
+        }
+      ],
+      "presentation": {
+        "layout": "polygon_walk",
+        "view": [0, 0, 1],
+        "ortho_scale": 11.76,
+        "resolution": [1440, 2940],
+        "model_offset": [-2, 0.65],
+        "model_scale": 2,
+        "face_opacity": 0.44,
+        "spatial_perimeter_inset": 0.12,
+        "winding_head_length": 0.29,
+        "vertex_labels": ["0", "1", "2", "3", "4", "5"],
+        "edge_labels": [],
+        "face_labels": [],
+        "label_size": 0.42,
+        "label_offsets": {
+          "0": [0, -0.3],
+          "1": [0, -0.3],
+          "2": [0.3, 0],
+          "3": [0.25, 0.3],
+          "4": [0, 0.3],
+          "5": [0, 0.3]
+        },
+        "reflex_vertex": "3"
+      }
     }
   ]
 }
