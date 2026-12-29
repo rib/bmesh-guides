@@ -2045,6 +2045,16 @@ connect-carrier search does exactly that).
 
 **Inverse.** Join Edge, Kill Vert (§8.2), applied to `v_new`.
 
+[![Before and after splitting A–B at M. The highlighted edge becomes M–B. The arrows on F_top and F_bot pass through M in opposite directions.](assets/illustrations/radial-edge-split-light.webp)](assets/illustrations/radial-edge-split-light.webp)
+
+*Split Edge, Make Vert (SEMV) inserts a new vertex `M` on A–B. With A as
+the tail, `e_new` joins A to M and the original `edge` now joins M to B.
+The two inset dots at M mark one new corner per incident face.
+On `F_top`, A→B becomes A→M→B. On `F_bot`, B→A becomes B→M→A.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
  before: edge A–B, two faces        after: split (tail = A)
 
@@ -2058,8 +2068,7 @@ connect-carrier search does exactly that).
                                       corner at M.
 ```
 
-*Split Edge, Make Vert (SEMV): a new vertex `M` splits an edge in two, and each
-incident face gains a corner at `M`.*
+</details>
 
 ### 8.2 Join Edge, Kill Vert (JEKV)
 

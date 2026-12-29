@@ -1238,9 +1238,7 @@
         },
         "reflex_vertex": "3"
       }
-    }
-  ],
-  "samples": [
+    },
     {
       "id": "radial-edge-split",
       "scene": "RM.06 Edge split",
@@ -1308,7 +1306,9 @@
           }
         }
       }
-    },
+    }
+  ],
+  "samples": [
     {
       "id": "radial-face-split",
       "scene": "RM.07 Face split",

@@ -24,6 +24,7 @@ they do not execute automatically.
 | `RM.04 Three cycles in context / radial` | Three directed uses of `e0` | `F3(loop3) → F1(loop1) → F2(loop2) → F3(loop3)` |
 | `RM.04 Three cycles in context / face` | The boundary of the blue quad | `F1(loop1) → F1(loop2) → F1(loop3) → F1(loop4) → F1(loop1)` |
 | `RM.05 L-shaped polygon` | Input order above the walk for hint −1 | `0 → 1 → 2 → 3 → 4 → 5 → 0` and `5 → 4 → 3 → 2 → 1 → 0 → 5` |
+| `RM.06 Edge split` | A is the tail. M–B keeps `edge` and A–M is `e_new`. | Along the split, `F_top` changes from A→B to A→M→B and `F_bot` from B→A to B→M→A. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -139,7 +140,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all seven renders using MCP `look(image=absolute_path)` or the local
+Inspect all eight renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -210,7 +211,8 @@ are derived from the model, rather than handwritten.
 ### Compare two mesh states
 
 Use `layout: "before_after"` to place two explicit meshes in one scene.
-The samples cover [§8 of the radial edge guide](../RADIAL_EDGE_STRUCTURE.md#8-the-euler-operators).
+The published edge split and three samples cover
+[§8 of the radial edge guide](../RADIAL_EDGE_STRUCTURE.md#8-the-euler-operators).
 Each supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -412,6 +414,7 @@ The three overview scenes each render at 1440 × 1560. With the light preset
 they write `cycles-context-disk-light.png`, `cycles-context-radial-light.png`
 and `cycles-context-face-light.png`.
 The two walks around the L share `polygon-l-walk-light.png` at 1440 × 2940.
+The edge split writes `radial-edge-split-light.png` at 1440 × 2160.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -421,7 +424,7 @@ correct arrow direction, visible entries, and understandable face overlap.
 
 Only `figures` enter the published blend. To try a record from `samples`,
 run the following in Bash from the workspace root. Choose a fresh directory
-for each of `radial-edge-split`, `radial-face-split`, `radial-collapse`
+for each of `radial-face-split`, `radial-collapse`
 and `radial-loop-reverse`. The reversal also exports the review images.
 
 ```bash
