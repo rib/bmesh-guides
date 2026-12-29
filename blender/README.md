@@ -47,12 +47,14 @@ same chart and key as the overview disk. The black pointer marks `V.disk_start`.
 The orange `next` links follow attachment order. The paler `prev` links
 run in reverse. The first forward step from `e0` to `e1` crosses the hub.
 
-The quad detail uses a schematic linked-list inset. Dots denote nodes with
-named loop references in **face / vertex / edge** order. Teal arrows show
-`next`, pale arrows show `prev`, and a dark pointer marks the entry.
+The quad detail uses the same stacked layout. It keeps the fixture names
+`F0` and `L0` through `L3`. Each loop name sits inside its side, opposite
+the edge name outside. A blue dot near the starting vertex and a solid
+arrow mark one directed use. An open orange arrow leads to the next dot.
+Below the quad, `F0.loop_start` points to `L0` in the chart.
+
 In the overview, the disk and radial links share thin orange arcs
-with open chevrons and a gap
-before each target. The disk uses dark highlighted edges and a single
+with open chevrons and a gap before each target. The disk uses dark highlighted edges and a single
 dot at `A`. Route disk links with `disk_link_controls` in panel-plane
 coordinates and `disk_link_source_fractions` along the source edges.
 Both settings are keyed by the source edge ID. Orange next links in the
@@ -302,9 +304,9 @@ above its loop's box in the shared chart. The chart gives
 `draw_schematic` the horizontal positions of the boxes. The node order,
 entry pointer and links in both directions come from the topology.
 
-The contextual face panel shows the full winding with the shared inset
-perimeter and corner dots. The quad detail figure also shows the forward
-and reverse links in its schematic inset.
+The contextual face panel and the quad detail use the same inset
+winding and corner dots. Both show forward and reverse links in a chart
+below the mesh.
 
 Try the dark palette or another view without changing the default sources:
 
@@ -366,10 +368,10 @@ only the blend path. For faster review, add `--percentage 60` to the scratch
 command. Export to the guide directory requires full size. Rendering inherits the
 current scene's engine; the tested scenes use EEVEE with 256 render samples,
 orthographic cameras, Standard colour management and emission materials for
-consistent technical colours. The wire disk renders at 1440 × 1560 and writes
-`vertex-disk-light.png` with the light preset. The quad detail renders at
-1800 × 1100. The radial book uses
-1440 × 1900 and writes `edge-radial-light.png` with the light preset.
+consistent technical colours. The wire disk and quad detail render at
+1440 × 1560 and write `vertex-disk-light.png` and `face-loop-light.png`
+with the light preset. The radial book renders at 1440 × 1900 and writes
+`edge-radial-light.png`.
 The three overview scenes each render at 1440 × 1560. With the light preset
 they write `cycles-context-disk-light.png`, `cycles-context-radial-light.png`
 and `cycles-context-face-light.png`.

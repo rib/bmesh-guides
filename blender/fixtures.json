@@ -466,8 +466,6 @@
     {
       "id": "face-loop",
       "scene": "RM.03 Face loop cycle",
-      "title": "One face. Four directed edge uses.",
-      "subtitle": "Each loop starts at one vertex and follows one edge of this face.",
       "source": "RADIAL_EDGE_STRUCTURE.md §4.1–4.3 / §6.3",
       "vertices": {
         "v0": [
@@ -551,10 +549,10 @@
           1
         ],
         "model_offset": [
-          -2.9,
-          0
+          0,
+          1.3
         ],
-        "model_scale": 1,
+        "model_scale": 1.31,
         "vertex_labels": [
           "v0",
           "v1",
@@ -578,20 +576,20 @@
         ],
         "label_offsets": {
           "v0": [
-            -0.32,
-            -0.42
+            -0.33,
+            -0.19
           ],
           "v1": [
-            0.32,
-            -0.42
+            0.33,
+            -0.19
           ],
           "v2": [
-            0.32,
-            0.42
+            0.33,
+            0.19
           ],
           "v3": [
-            -0.32,
-            0.42
+            -0.33,
+            0.19
           ],
           "e0": [
             0,
@@ -610,34 +608,45 @@
             0
           ],
           "L0": [
-            0.17,
-            0.2
+            0,
+            0.26
           ],
           "L1": [
-            -0.31,
-            0.17
+            -0.33,
+            0
           ],
           "L2": [
-            -0.18,
-            -0.22
+            0,
+            -0.26
           ],
           "L3": [
             0.33,
-            -0.17
+            0
+          ],
+          "F0": [
+            0,
+            0
           ]
         },
         "cycle": {
           "domain": "loop",
-          "base": "F0",
-          "title": "FACE LOOP CYCLE",
-          "note": "List v0, v1, v2, v3: the head starts at L0.",
-          "detail": "Each edge joins l.vert to l.next.vert."
+          "base": "F0"
         },
-        "footer": "A loop is one directed edge use. A face-loop cycle links all the loops bounding that face.",
-        "muted_context": true,
+        "muted_context": false,
         "highlight_faces": [
           "F0"
-        ]
+        ],
+        "layout": "stacked",
+        "ortho_scale": 7.8,
+        "resolution": [
+          1440,
+          1560
+        ],
+        "label_size": 0.3,
+        "show_cycle_links": true,
+        "face_loop_arrow_fraction": 0.59,
+        "face_loop_label_fraction": 0.3,
+        "face_opacity": 0.44
       }
     },
     {

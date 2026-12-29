@@ -541,9 +541,9 @@ the two rules' interaction is what fixes the first loop of a vertex fan (§6.5).
 
 #### Faces and Loop Cycles — the loops around a face
 
-[![Arrows around a quadrilateral follow the four directed loops that form its boundary.](assets/illustrations/face-loop-light.webp)](assets/illustrations/face-loop-light.webp)
+[![Four loops trace the boundary of F0. Each blue dot marks the start of a directed edge use. The chart shows both walks from L0.](assets/illustrations/face-loop-light.webp)](assets/illustrations/face-loop-light.webp)
 
-*Following the face’s loop links from its stored entry traces the boundary in winding order.*
+*The boundary of `F0` starts at `L0`, which uses `e0` from `v0` to `v1`. Follow the orange arrows to the next loop.*
 
 <details markdown>
 <summary>Text diagram</summary>

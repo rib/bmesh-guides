@@ -476,6 +476,17 @@ for scene in scenes:
                 labels = [obj.data.body for obj in objects if obj.type == "FONT"]
                 expected_labels = list(snapshot["vertices"]) + 2 * members + [f"{cycle['base']}.disk_start", "next", "prev"]
                 assert sorted(labels) == sorted(expected_labels), "Wire disk needs endpoint, spoke, entry, chart and key labels"
+            if cycle["domain"] == "loop":
+                labels = [obj.data.body for obj in objects if obj.type == "FONT"]
+                expected_labels = (list(snapshot["vertices"]) + list(snapshot["edges"]) + [cycle["base"]]
+                                   + 2 * members + [f"{cycle['base']}.loop_start", "next", "prev", "loop"])
+                assert sorted(labels) == sorted(expected_labels), "Unexpected label inventory in the face chart"
+                if panel.get("show_cycle_links"):
+                    links = [obj for obj in objects if obj.get("rm_cycle_domain") == "loop"]
+                    assert len(links) == len(members)
+                    assert {link["rm_from"]: link["rm_to"] for link in links} == {
+                        member: snapshot["loops"][member]["next"] for member in members}
+                    verify_face_next_links(scene, links, sides, inverse)
         if "domain" in panel:
             members = topology.cycle(panel["domain"], panel["base"])
             links = [obj for obj in scene.objects if obj.get("rm_cycle_domain") == panel["domain"]
@@ -528,6 +539,8 @@ for scene in scenes:
                 visible_faces.update(snapshot["loops"][member]["face"] for member in topology.cycle("radial", panel["base"]))
         face_names = {face: f"F{index}" for index, face in enumerate(
             (face for face in topology.faces if face in visible_faces), start=1)}
+        if fixture["presentation"]["layout"] == "stacked":
+            face_names = {face: face for face in visible_faces}
         for obj in scene.objects:
             if obj.get("rm_domain") == "face":
                 face = obj["rm_element_id"]
@@ -545,8 +558,11 @@ for scene in scenes:
                     verify_overview_label(label, panel, snapshot, vertex_positions, inverse, face_names)
             for label in labels:
                 if label.get("rm_domain") in {"loop_label", "displayed_radial_loop"}:
-                    owner = snapshot["loops"][label["rm_element_id"]]["face"]
-                    assert label.data.body.startswith(f"{face_names[owner]}(loop")
+                    if panel["layout"] == "stacked":
+                        assert label.data.body == label["rm_element_id"]
+                    else:
+                        owner = snapshot["loops"][label["rm_element_id"]]["face"]
+                        assert label.data.body.startswith(f"{face_names[owner]}(loop")
             failures.extend(overview_label_clearance(scene, panel_id, inverse))
         assert not failures, "\n".join(failures)
         if fixture["id"] == "cycles-context":

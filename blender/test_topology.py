@@ -65,6 +65,21 @@ class TopologyTests(unittest.TestCase):
             endpoints = {loop.vertex, topology.loops[loop.next].vertex}
             self.assertEqual(endpoints, set(topology.edges[loop.edge]))
 
+    def test_stacked_quad_matches_the_labelled_corners(self):
+        fixture = next(item for item in FIXTURES if item["id"] == "face-loop")
+        topology = Topology(fixture)
+        settings = fixture["presentation"]
+        self.assertEqual(settings["layout"], "stacked")
+        self.assertEqual(settings["cycle"], {"domain": "loop", "base": "F0"})
+        self.assertEqual(settings["face_labels"], ["F0"])
+        members = topology.cycle("loop", "F0")
+        self.assertEqual(settings["loop_labels"], members)
+        for index, member in enumerate(members):
+            loop = topology.loops[member]
+            self.assertEqual((loop.face, loop.vertex, loop.edge), ("F0", f"v{index}", f"e{index}"))
+            self.assertIn(loop.vertex, settings["vertex_labels"])
+            self.assertIn(loop.edge, settings["edge_labels"])
+
     def test_wire_boundary_manifold_nonmanifold_radial_sizes(self):
         for count in range(4):
             fixture = copy.deepcopy(FIXTURES[0])
