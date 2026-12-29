@@ -1647,6 +1647,95 @@
           }
         }
       }
+    },
+    {
+      "id": "bevel-chamfer-winding",
+      "scene": "RM.13 Bevel chamfer winding",
+      "source": "operators/bevel/06-00-restitching-incident-faces.md §6.1",
+      "states": {
+        "before": {
+          "vertices": {
+            "prev": [-4, 3, 0], "next": [4, 3, 0], "third": [0, -5, 0], "v": [0, 0, 0]
+          },
+          "edges": [
+            {"id": "closing", "vertices": ["next", "prev"]},
+            {"id": "left", "vertices": ["prev", "third"]},
+            {"id": "right", "vertices": ["third", "next"]},
+            {"id": "e_i", "vertices": ["v", "next"]},
+            {"id": "e_(i+1)", "vertices": ["v", "prev"]},
+            {"id": "e_(i+2)", "vertices": ["v", "third"]}
+          ],
+          "faces": [
+            {"id": "f_i", "vertices": ["prev", "v", "next"], "edges": ["e_(i+1)", "e_i", "closing"], "loops": ["L0", "L1", "L2"]},
+            {"id": "f_(i+1)", "vertices": ["third", "v", "prev"], "edges": ["e_(i+2)", "e_(i+1)", "left"], "loops": ["L3", "L4", "L5"]},
+            {"id": "f_(i+2)", "vertices": ["next", "v", "third"], "edges": ["e_i", "e_(i+2)", "right"], "loops": ["L6", "L7", "L8"]}
+          ]
+        },
+        "after": {
+          "vertices": {
+            "prev": [-4, 3, 0], "next": [4, 3, 0], "third": [0, -5, 0],
+            "r_i": [1.28, 0.96, 0], "r_(i+1)": [-1.28, 0.96, 0], "r_(i+2)": [0, -1.6, 0]
+          },
+          "edges": [
+            {"id": "closing", "vertices": ["next", "prev"]},
+            {"id": "left", "vertices": ["prev", "third"]},
+            {"id": "right", "vertices": ["third", "next"]},
+            {"id": "e_i", "vertices": ["r_i", "next"]},
+            {"id": "e_(i+1)", "vertices": ["r_(i+1)", "prev"]},
+            {"id": "e_(i+2)", "vertices": ["r_(i+2)", "third"]},
+            {"id": "chamfer", "vertices": ["r_i", "r_(i+1)"]},
+            {"id": "chamferLeft", "vertices": ["r_(i+1)", "r_(i+2)"]},
+            {"id": "chamferRight", "vertices": ["r_(i+2)", "r_i"]}
+          ],
+          "faces": [
+            {
+              "id": "rebuilt", "vertices": ["prev", "r_(i+1)", "r_i", "next"],
+              "edges": ["e_(i+1)", "chamfer", "e_i", "closing"], "loops": ["L9", "L10", "L11", "L12"]
+            },
+            {
+              "id": "cap", "vertices": ["r_i", "r_(i+1)", "r_(i+2)"],
+              "edges": ["chamfer", "chamferLeft", "chamferRight"], "loops": ["L13", "L14", "L15"]
+            },
+            {
+              "id": "rebuiltLeft", "vertices": ["third", "r_(i+2)", "r_(i+1)", "prev"],
+              "edges": ["e_(i+2)", "chamferLeft", "e_(i+1)", "left"], "loops": ["L16", "L17", "L18", "L19"]
+            },
+            {
+              "id": "rebuiltRight", "vertices": ["next", "r_i", "r_(i+2)", "third"],
+              "edges": ["e_i", "chamferRight", "e_(i+2)", "right"], "loops": ["L20", "L21", "L22", "L23"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1], "ortho_scale": 13.28, "resolution": [1440, 2880],
+        "model_scale": 0.72, "model_offset": [0, 0.46], "label_size": 0.315,
+        "muted_context": true, "face_names": {"rebuilt": "f_i"},
+        "winding_head_length": 0.3, "face_perimeter_material": "muted", "spatial_perimeter_inset": 0.29,
+        "before": {
+          "vertex_labels": ["prev", "v", "next"], "edge_labels": ["e_(i+1)", "e_i"],
+          "face_labels": ["f_i"], "loop_labels": [],
+          "highlight_vertices": ["prev", "next", "third", "v"],
+          "highlight_edges": ["closing", "left", "right", "e_i", "e_(i+1)", "e_(i+2)"],
+          "highlight_faces": ["f_i"], "highlight_loops": ["L0", "L1"],
+          "label_offsets": {
+            "prev": [0, 0.36], "v": [0.28, -0.19], "next": [0, 0.36],
+            "e_(i+1)": [0.31, -0.825], "e_i": [-0.31, -0.58], "f_i": [0, -0.18]
+          }
+        },
+        "after": {
+          "vertex_labels": ["prev", "r_(i+1)", "r_i", "next"], "edge_labels": [],
+          "face_labels": ["rebuilt", "cap"], "loop_labels": [],
+          "highlight_vertices": ["prev", "next", "third", "r_i", "r_(i+1)", "r_(i+2)"],
+          "highlight_edges": ["closing", "left", "right", "e_i", "e_(i+1)", "e_(i+2)", "chamfer", "chamferLeft", "chamferRight"],
+          "highlight_faces": ["rebuilt", "cap"], "highlight_loops": ["L10", "L13"],
+          "label_offsets": {
+            "prev": [0, 0.36], "r_(i+1)": [-0.48, -0.25], "r_i": [0.31, -0.25], "next": [0, 0.36],
+            "rebuilt": [0, 0], "cap": [0, 0.065]
+          }
+        }
+      }
     }
   ],
   "samples": []

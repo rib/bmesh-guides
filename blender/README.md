@@ -31,6 +31,7 @@ they do not execute automatically.
 | `RM.10 Beautify Fill AREA` | In a tall diamond, the shorter a–c replaces b–d. | The outline a→b→c→d→a stays fixed. Each new triangle has the same area and a shorter perimeter. |
 | `RM.11 Beautify Fill entry` | The radial entry on e identifies the endpoints v2 and v4. The candidate diagonal joins the apexes v1 and v3. | The entry face follows v2→v4→v1→v2. The other face follows v4→v2→v3→v4. |
 | `RM.12 Bevel adjacent corners` | Cutting a and b leaves E between two new chamfers. | `prevA → a → b → nextB → prevA` becomes `prevA → r_a' → r_a → r_b → r_b' → nextB → prevA`. |
+| `RM.13 Bevel chamfer winding` | A one-segment cut at v turns three triangles into three quads around a triangular cap. | The rebuilt `f_i` follows `prev → r_(i+1) → r_i → next → prev`. The cap follows `r_i → r_(i+1) → r_(i+2) → r_i`. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -146,7 +147,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all fourteen renders using MCP `look(image=absolute_path)` or the local
+Inspect all fifteen renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -224,6 +225,10 @@ Two more pairs show the opening AREA example and the radial entry in
 §2 of [Beautify Fill](../operators/BEAUTIFY_FILL.md).
 The seventh pair shows how a quad becomes a six-sided face in
 [Bevel §6.4.3](../operators/bevel/06-00-restitching-incident-faces.md#643-re-stitching-a-face-with-two-adjacent-beveled-corners).
+The eighth pair shows the two uses of one chamfer in
+[Bevel §6.1](../operators/bevel/06-00-restitching-incident-faces.md#61-the-interior-closed-fan-case).
+`presentation.face_names` gives the rebuilt quad the label `f_i` of
+the original triangle while keeping their face IDs distinct.
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -431,6 +436,7 @@ The four radial edge pairs render at 1440 × 2160. The light preset writes
 The tall diamond renders at 1440 × 2592 as `beautify-area-light.png`.
 The wide diamond renders at 1440 × 2250 as `beautify-entry-light.png`.
 The two bevel cuts render at 1440 × 2160 as `bevel-adjacent-corners-light.png`.
+The closed fan renders at 1440 × 2880 as `bevel-chamfer-winding-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -441,7 +447,8 @@ correct arrow direction, visible entries, and understandable face overlap.
 To render one published pair, run the following in Bash from the workspace
 root. It selects `radial-loop-reverse` from `figures` in a scratch copy.
 Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
-`beautify-area`, `beautify-entry` or `bevel-adjacent-corners` to inspect another pair.
+`beautify-area`, `beautify-entry`, `bevel-adjacent-corners` or
+`bevel-chamfer-winding` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

@@ -29,6 +29,17 @@ that keeps `f_i`'s winding, because each original edge survives with its `v`-end
 re-pointed onto its own ring vert (§6.2's picture), so the ring vert adjacent to
 `next` must be `next`'s own edge's ring vert, `r_i`:
 
+[![Before the cut, f_i enters v on e_(i+1) and leaves on e_i. After the cut, f_i crosses the chamfer from r_(i+1) to r_i and the cap crosses it in reverse.](../../assets/illustrations/bevel-chamfer-winding-light.webp)](../../assets/illustrations/bevel-chamfer-winding-light.webp)
+
+*Three triangles meet at `v`. A one-segment bevel cuts each spoke 1.6 units
+from `v`, leaving three quads around a triangular cap. The inset arrows
+follow the face boundaries. In both views `f_i` closes along the outer
+edge from `next` to `prev`. The cap runs from `r_i` to `r_(i+1)`, then
+through the third ring vertex and back to `r_i`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    face f_i before:   ... prev --- v --- next ...
                                   /   \
@@ -42,6 +53,8 @@ re-pointed onto its own ring vert (§6.2's picture), so the ring vert adjacent t
                                        why the cap, running ASCENDING (§5.1),
                                        crosses it the opposite way
 ```
+
+</details>
 
 So each interior incident face gains **one corner per disk step it spans** (one
 extra vertex in its boundary) and one chamfer edge per step, and those chamfer
