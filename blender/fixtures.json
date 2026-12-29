@@ -3135,6 +3135,74 @@
           "label_offsets": {"P0": [0.5, 0], "P3": [-0.5, 0], "P4": [-0.5, 0]}
         }
       }
+    },
+    {
+      "id": "bevel-custom-stride",
+      "scene": "RM.33 Bevel custom stride",
+      "source": "operators/bevel/08-06-03-00-custom-profile.md §8.6.3.1(4).4",
+      "states": {
+        "before": {
+          "vertices": {
+            "0": [1, 0, 0],
+            "1": [0.85, 0.10, 0],
+            "2 (stride)": [0.39732, 0.22463, 0],
+            "3 (stride)": [0.08497, 0.54838, 0],
+            "4": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "first", "vertices": ["0", "1"]},
+            {"id": "stride1", "vertices": ["1", "2 (stride)"]},
+            {"id": "stride2", "vertices": ["2 (stride)", "3 (stride)"]},
+            {"id": "stride3", "vertices": ["3 (stride)", "4"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "0": [1, 0, 0],
+            "1": [0.85, 0.10, 0],
+            "2 (fresh)": [0.20000, 0.35000, 0],
+            "3 (fresh)": [0.06134, 0.65262, 0],
+            "4": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "first", "vertices": ["0", "1"]},
+            {"id": "fresh1", "vertices": ["1", "2 (fresh)"]},
+            {"id": "fresh2", "vertices": ["2 (fresh)", "3 (fresh)"]},
+            {"id": "fresh3", "vertices": ["3 (fresh)", "4"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 10.5,
+        "resolution": [1440, 2400],
+        "model_scale": 4.13,
+        "model_offset": [-2.065, -2.18],
+        "label_size": 0.41,
+        "before": {
+          "vertex_labels": ["0", "1", "2 (stride)", "3 (stride)", "4"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_vertices": ["2 (stride)"],
+          "vertex_highlight_material": "radial_entry",
+          "label_offsets": {"0": [0.4, 0], "1": [0, 0.43], "2 (stride)": [0, -0.50], "3 (stride)": [1.05, 0], "4": [-0.4, 0]}
+        },
+        "after": {
+          "vertex_labels": ["0", "1", "2 (fresh)", "3 (fresh)", "4"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_vertices": ["2 (fresh)"],
+          "vertex_highlight_material": "radial_entry",
+          "label_offsets": {"0": [0.4, 0], "1": [0, 0.43], "2 (fresh)": [0, -0.50], "3 (fresh)": [1.05, 0], "4": [-0.4, 0]}
+        }
+      }
     }
   ],
   "samples": []

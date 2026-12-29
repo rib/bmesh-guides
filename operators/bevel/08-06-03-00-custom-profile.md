@@ -1315,6 +1315,18 @@ item 3 below.
    **LATE_TURN** net of item 1 (`E = 3`), at `segments = 8`
    (`doubled_resolution = 8`), where the cascade's middle round asks for `m = 4`:
 
+   [![Samples 2 and 3 lie farther right and lower on the strided LATE_TURN chain. Samples 0, 1 and 4 coincide.](../../assets/illustrations/bevel-custom-stride-light.webp)](../../assets/illustrations/bevel-custom-stride-light.webp)
+
+   *The numbers give the output index `k`. Before shows the chain
+   the round reads at `m = 4`. A stride of 2 selects entries 0, 2,
+   4, 6 and 8 from `doubled`. After shows a fresh evaluation at `n = 4`
+   for comparison. The larger dots mark `k = 2`. Entry 4 of `doubled` gives
+   `x = 0.39732`, about 0.197 widget units to the right of the
+   fresh sample at `x = 0.20000`.*
+
+   <details markdown>
+   <summary>Text diagram</summary>
+
    ```text
    doubled, strided by doubled_resolution / m = 2  (what the round reads):
       (1,0)  (0.85,0.10)  (0.39732,0.22463)  (0.08497,0.54838)  (0,1)
@@ -1322,6 +1334,8 @@ item 3 below.
       (1,0)  (0.85,0.10)  (0.20000,0.35000)  (0.06134,0.65262)  (0,1)
                           ↑ 0.197 apart in widget x — not a rounding difference
    ```
+
+   </details>
 
    Both rows are read back from the reference in
    `bmesh-compat-tests/tests/op_bevel.rs`
