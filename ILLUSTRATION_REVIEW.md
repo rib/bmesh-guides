@@ -1,7 +1,7 @@
 # Reviewing guide illustrations
 
-An illustration supports a specific passage in a guide. Read that passage
-alongside the current figure, including any ASCII diagram it will replace.
+An illustration supports a specific passage in a guide and supplements
+its ASCII diagram. Read the passage, figure and diagram together.
 Write down the guide section, one question the figure should help answer, and
 the elements or relationships a reader needs to see. Use those as the review
 criteria for the next render.
@@ -28,6 +28,7 @@ feature you inspected. Use these results for the render under review:
 | Check | What to answer in the review |
 | --- | --- |
 | Supports the passage | What question does the figure answer? Point to the visual evidence and say what the viewer should notice first. |
+| Preserves the text diagram | Check that the linked image has descriptive alt text and an italic caption, followed by a collapsed `<details markdown>` block with `<summary>Text diagram</summary>`. With the image hidden, locate every relationship it shows in the ASCII diagram or prose. Compare labels, entry pointers and traversals through their return. |
 | Keeps only needed text | Apply the removal test to the inventory. Which titles, summaries, notes, citations, or repeated labels could disappear with the reading task intact? A visible item marked **remove** or **move to prose** fails this check until the render is revised. |
 | Identifies each label's target | Check the full text bounds of each label at reading size. Text that touches an outline, stroke, or another label fails. If a label could name two nearby marks, move it to clear space and use a leader. A leader naming an edge should meet its interior, clear of both endpoints. |
 | Uses spatial information | What incidence, winding, depth, or change in geometry can the reader locate more easily in this view? If there is an inset, what reference or traversal does it clarify? Point to a shared element in both views. |
@@ -68,10 +69,9 @@ observations with the relevant row. See the [worked radial-cycle review](blender
 
 Record the visual review and the automated scene checks separately. The
 scene checks cover topology, identities, and geometry. Base the visual
-verdict on the weakest applicable finding in each row. Compare the revised image
-and surrounding prose with the original ASCII diagram before replacing it.
-Check that every relationship the passage still needs is visible in the
-figure or explained by the text. Resolve failed checks and pending evidence
+verdict on the weakest applicable finding in each row. Check that each
+relationship needed for the reading task is visible in the figure and
+explained in the text diagram or prose. Resolve failed checks and pending evidence
 before treating the figure as ready for the guide. For render and verification commands, see the
 [Blender illustration README](blender/README.md).
 

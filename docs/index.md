@@ -15,6 +15,43 @@ BMesh’s behavior.
 
 *The same mesh, viewed through its three adjacency cycles.*
 
+<details markdown>
+<summary>Text diagram</summary>
+
+```text
+Disk at A
+  e0 joins A to B on all three quads.
+  The other edges at A are e3 on F1, e4 on F2 and e9 on F3.
+  A.disk_start = e0
+  next  e0 -> e3 -> e4 -> e9 -> e0
+  prev  e0 -> e9 -> e4 -> e3 -> e0
+
+Radial at e0
+  F3(loop3)  A -> B
+  F1(loop1)  A -> B
+  F2(loop2)  B -> A
+  e0.radial_start = F3(loop3)
+  next  F3(loop3) -> F1(loop1) -> F2(loop2) -> F3(loop3)
+  prev  F3(loop3) -> F2(loop2) -> F1(loop1) -> F3(loop3)
+
+Boundary of F1
+  A --F1(loop1)--> B
+  ^                |
+  F1(loop4)        F1(loop2)
+  |                v
+  o <--F1(loop3)-- o
+
+  F1.loop_start = F1(loop1)
+  next  F1(loop1) -> F1(loop2) -> F1(loop3) -> F1(loop4) -> F1(loop1)
+  prev  F1(loop1) -> F1(loop4) -> F1(loop3) -> F1(loop2) -> F1(loop1)
+```
+
+The dotted lines project each use of `e0` to its mark on the radial
+ring. At `F1(loop1)`, the next radial link leads to `F2(loop2)` on the
+same edge. The next boundary link leads to `F1(loop2)` at `B`.
+
+</details>
+
 ## AI Generated Content Disclaimer
 
 Most of the content in this guide is AI generated, and there's a lot of

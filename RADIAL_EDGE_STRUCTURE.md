@@ -290,11 +290,89 @@ nodes); the field relationships are what matter.
 
 *The three cycles on one mesh. The orange arrows show the links for the cycle selected in each view.*
 
+<details markdown>
+<summary>Text diagram</summary>
+
+```text
+Disk at A
+  e0 joins A to B on all three quads.
+  The other edges at A are e3 on F1, e4 on F2 and e9 on F3.
+  A.disk_start = e0
+  next  e0 -> e3 -> e4 -> e9 -> e0
+  prev  e0 -> e9 -> e4 -> e3 -> e0
+
+Radial at e0
+  F3(loop3)  A -> B
+  F1(loop1)  A -> B
+  F2(loop2)  B -> A
+  e0.radial_start = F3(loop3)
+  next  F3(loop3) -> F1(loop1) -> F2(loop2) -> F3(loop3)
+  prev  F3(loop3) -> F2(loop2) -> F1(loop1) -> F3(loop3)
+
+Boundary of F1
+  A --F1(loop1)--> B
+  ^                |
+  F1(loop4)        F1(loop2)
+  |                v
+  o <--F1(loop3)-- o
+
+  F1.loop_start = F1(loop1)
+  next  F1(loop1) -> F1(loop2) -> F1(loop3) -> F1(loop4) -> F1(loop1)
+  prev  F1(loop1) -> F1(loop4) -> F1(loop3) -> F1(loop2) -> F1(loop1)
+```
+
+The dotted lines project each use of `e0` to its mark on the radial
+ring. At `F1(loop1)`, the next radial link leads to `F2(loop2)` on the
+same edge. The next boundary link leads to `F1(loop2)` at `B`.
+
+</details>
+
 #### Vertices and Disk Cycles — the edges around a vertex
 
 [![Four edges meet at a single vertex. The directed disk links visit those edges in their stored order.](assets/illustrations/vertex-disk-light.webp)](assets/illustrations/vertex-disk-light.webp)
 
 *The disk starts at the vertex’s stored entry edge and visits the incident edges in link order.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
+```text
+          C
+          | e2
+  A--e0---V---e1--B
+          | e3
+          D
+
+  V.disk_start = e0
+  next  e0 -> e1 -> e2 -> e3 -> e0
+  prev  e0 -> e3 -> e2 -> e1 -> e0
+```
+
+The four wire edges attach in order from `e0` to `e3`. Each has an empty
+radial cycle.
+
+In this second example, `B` is above `V` and `C` is on the right. Each
+edge takes its name from its endpoints.
+
+```text
+ spatial view: edges meeting at V         disk cycle of V
+
+                                 V.disk_start --.
+                                                |
+           B                               .-> eVA -> eVB -> eVC -> eVD -.
+           |                               '-----------------------------'
+      A----V----C
+           |                               one circular, doubly linked ring;
+           D                               V stores a single entry edge, and
+                                           each edge keeps next/prev links for
+   edges eVA, eVB, eVC, eVD                *each* of its two endpoints.
+   all share vertex V
+```
+
+*Disk cycle of vertex `V`: a circular doubly linked ring through its incident
+edges.*
+
+</details>
 
 ```rust
 struct Vertex {
@@ -336,29 +414,48 @@ rule — and the matching rule for the radial cycle — is what makes a loop-fan
 a vertex; see §6.5, which an order-sensitive operator must align with to match
 this model bit-for-bit.
 
-```text
- spatial view: edges meeting at V         disk cycle of V
-
-                                 V.disk_start --.
-                                                |
-           B                               .-> eVA -> eVB -> eVC -> eVD -.
-           |                               '-----------------------------'
-      A----V----C
-           |                               one circular, doubly linked ring;
-           D                               V stores a single entry edge, and
-                                           each edge keeps next/prev links for
-   edges eVA, eVB, eVC, eVD                *each* of its two endpoints.
-   all share vertex V
-```
-
-*Disk cycle of vertex `V`: a circular doubly linked ring through its incident
-edges.*
-
 #### Edges and Radial Cycles — the loops around an edge
 
 [![Three colored faces meet at one edge. A loop from each face projects to a marked position on the directed radial cycle.](assets/illustrations/edge-radial-light.webp)](assets/illustrations/edge-radial-light.webp)
 
 *Each colored loop belongs to its own face. The projected ring shows the stored radial links between those loops.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
+```text
+  Directed uses of e0 in the inset
+  F3(loop3)  o----->o
+  F1(loop1)  o----->o
+  F2(loop2)  o<-----o
+
+  e0.radial_start = F3(loop3)
+  next  F3(loop3) -> F1(loop1) -> F2(loop2) -> F3(loop3)
+  prev  F3(loop3) -> F2(loop2) -> F1(loop1) -> F3(loop3)
+```
+
+Each inset arrow follows one quad’s winding along `e0`. The dotted lines
+project those three uses to the ring, where the arcs follow `next`.
+
+The next example shows a different edge, `e`, viewed end-on. It has
+its own radial entry.
+
+```text
+ spatial view: edge e end-on (the dot),   radial cycle of e
+ each incident face drawn as a spoke,
+ with its associated loop li
+
+   F1(loop1)                               e.radial_start --.
+       \                                                    |
+       (e)--- F2(loop2)                       .-> loop1 -> loop2 -> loop3 -.
+       /                                      '----------------------------'
+   F3(loop3)
+```
+
+*Radial cycle of edge `e`: one loop per incident face; the ring's length tells
+you whether the edge is wire, boundary, manifold, or non-manifold.*
+
+</details>
 
 ```rust
 struct Edge {
@@ -418,26 +515,61 @@ As with the disk, the radial ring's order is *construction-determined* rather
 than geometric, but it follows a **different** insertion rule from the disk — and
 the two rules' interaction is what fixes the first loop of a vertex fan (§6.5).
 
-```text
- spatial view: edge e end-on (the dot),   radial cycle of e
- each incident face drawn as a spoke,
- with its associated loop li
-
-   F1(loop1)                               e.radial_start --.
-       \                                                    |
-       (e)--- F2(loop2)                       .-> loop1 -> loop2 -> loop3 -.
-       /                                      '----------------------------'
-   F3(loop3)
-```
-
-*Radial cycle of edge `e`: one loop per incident face; the ring's length tells
-you whether the edge is wire, boundary, manifold, or non-manifold.*
-
 #### Faces and Loop Cycles — the loops around a face
 
 [![Arrows around a quadrilateral follow the four directed loops that form its boundary.](assets/illustrations/face-loop-light.webp)](assets/illustrations/face-loop-light.webp)
 
 *Following the face’s loop links from its stored entry traces the boundary in winding order.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
+```text
+       v3 <--L2/e2-- v2
+       |             ^
+     L3/e3    F0   L1/e1
+       v             |
+       v0 --L0/e0--> v1
+
+  F0.loop_start = L0
+  next  L0 -> L1 -> L2 -> L3 -> L0
+  prev  L0 -> L3 -> L2 -> L1 -> L0
+```
+
+The next diagram places `v0` at the top left. It labels `F0`
+as `face` and `L0` through `L3` as `loop0` through `loop3`.
+
+```text
+
+spatial view: a quad face
+
+     ┌─────────────e0────────▲───────┐
+     ▼                       │       ▼
+ ┌─► v0──────────loop0───────┴─────►v1 ◄─┐
+ │   ▲             ▲                 │   │
+ │   │             │                 │   │
+ │◄──┤             │                 │   │
+ │   │             │                 │   │
+ e3 loop3         face            loop1 e1
+ │   │                               │   │
+ │   │                               ├──►│
+ │   │                               │   │
+ │   │                               ▼   │
+ └─► v3◄─────┬────loop2─────────────v2 ◄─┘
+     ▲       │                       ▲
+     └───────▼─────e2────────────────┘
+
+face.loop_start ----.
+                    |
+             .-> loop0 -> loop1 -> loop2 -> loop3 -.
+             |                                     |
+              -------------------------------------
+```
+
+*Loop cycle of `face`: a circular doubly linked ring of its corner loops, in
+winding order; each loop names one vertex, one edge, and the face.*
+
+</details>
 
 ```rust
 struct Face {
@@ -518,36 +650,6 @@ the property that makes the radial pairing on a manifold edge meaningful. It
 answers *"what is the boundary of this face?"*, and per-corner attributes such
 as UVs and vertex colours live on the loops precisely because a loop is unique
 to a single (face, corner) pair.
-
-```text
-
-spatial view: a quad face
-
-     ┌─────────────e0────────▲───────┐
-     ▼                       │       ▼
- ┌─► v0──────────loop0───────┴─────►v1 ◄─┐
- │   ▲             ▲                 │   │
- │   │             │                 │   │
- │◄──┤             │                 │   │
- │   │             │                 │   │
- e3 loop3         face            loop1 e1
- │   │                               │   │
- │   │                               ├──►│
- │   │                               │   │
- │   │                               ▼   │
- └─► v3◄─────┬────loop2─────────────v2 ◄─┘
-     ▲       │                       ▲
-     └───────▼─────e2────────────────┘
-
-face.loop_start ----.
-                    |
-             .-> loop0 -> loop1 -> loop2 -> loop3 -.
-             |                                     |
-              -------------------------------------
-```
-
-*Loop cycle of `face`: a circular doubly linked ring of its corner loops, in
-winding order; each loop names one vertex, one edge, and the face.*
 
 ### 4.3 The loop as the shared node
 
