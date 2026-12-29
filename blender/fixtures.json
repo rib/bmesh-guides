@@ -4266,6 +4266,61 @@
           "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "contextual-create-cloud",
+      "scene": "RM.48 Contextual Create cloud",
+      "source": "operators/CONTEXTUAL_CREATE.md §10",
+      "states": {
+        "before": {
+          "vertices": {
+            "R": [8, 0, 0], "UR": [3, 7, 0], "UL": [-4, 5, 0],
+            "L": [-7, -1, 0], "LL": [-3, -6, 0], "LR": [3, -5, 0]
+          },
+          "edges": [],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "R": [8, 0, 0], "UR": [3, 7, 0], "UL": [-4, 5, 0],
+            "L": [-7, -1, 0], "LL": [-3, -6, 0], "LR": [3, -5, 0]
+          },
+          "edges": [
+            {"id": "e0", "vertices": ["UR", "R"]},
+            {"id": "e1", "vertices": ["R", "LR"]},
+            {"id": "e2", "vertices": ["LR", "LL"]},
+            {"id": "e3", "vertices": ["LL", "L"]},
+            {"id": "e4", "vertices": ["L", "UL"]},
+            {"id": "e5", "vertices": ["UL", "UR"]}
+          ],
+          "faces": [
+            {
+              "id": "F",
+              "vertices": ["UR", "R", "LR", "LL", "L", "UL"],
+              "edges": ["e0", "e1", "e2", "e3", "e4", "e5"],
+              "loops": ["L0", "L1", "L2", "L3", "L4", "L5"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 11.52,
+        "resolution": [1440, 2592],
+        "model_scale": 0.35,
+        "model_offset": [-0.175, -0.475],
+        "label_size": 0.48,
+        "before": {
+          "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "spatial_perimeter_inset": 0.75,
+          "highlight_loops": ["L0", "L1", "L2", "L3", "L4", "L5"]
+        }
+      }
     }
   ],
   "samples": []

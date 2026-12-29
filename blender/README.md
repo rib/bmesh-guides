@@ -66,6 +66,7 @@ they do not execute automatically.
 | `RM.45 Bridge Loops rung` | Beautify rotates one rung in the triangulated band. | Follow 0 → 1 → 2 → 4 → 3 → 0 in both views. The heavy edge changes from 1–4 to 2–3. |
 | `RM.46 Bridge Loops shared end` | Two open paths end at t. | Follow u → t above and z → w → b → t below. Only the second crosses b–t. |
 | `RM.47 Contextual Create chain` | Two new wires join v4 to the ends of an open chain. | Follow v0 → v1 → v2 → v3 in both views. Below, return to v0 through v4. |
+| `RM.48 Contextual Create cloud` | Six loose vertices become the corners of one hexagon. | From the upper right, follow UR → R → LR → LL → L → UL → UR clockwise. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -181,7 +182,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all forty-nine renders using MCP `look(image=absolute_path)` or the local
+Inspect all fifty renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -448,6 +449,12 @@ The forty-second pair shows the isolated vertex in
 The lower view adds the wires from v4 to v0 and v3. The pentagon
 has no face until the fill in §6.
 
+The forty-third pair shows a free cloud in
+[Contextual Create §10](../operators/CONTEXTUAL_CREATE.md#10-branch-7-the-vert-cloud-n-gon-last-resort).
+The reference normal points along +Z toward the camera. The angular
+sort starts at R on the right. The first loop of the new face runs
+from UR to R along the closing edge.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -690,6 +697,7 @@ The open band renders at 1440 × 1800 as `bridge-loops-open-band-light.png`.
 The rung rotation renders at 1440 × 1620 as `bridge-loops-rung-light.png`.
 The shared endpoint renders at 1440 × 1620 as `bridge-loops-shared-end-light.png`.
 The chain closure renders at 1440 × 1872 as `contextual-create-chain-light.png`.
+The cloud renders at 1440 × 2592 as `contextual-create-cloud-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -711,7 +719,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bevel-cube-ring`, `bevel-tee-runs`, `bevel-concave-chain`, `bevel-cube-hexagon`,
 `bevel-cube-mids`, `bevel-outer-cap`, `bevel-wire-star`, `bisect-edges-quad`,
 `bisect-edges-triangle`, `bridge-loops-open-band`, `bridge-loops-rung`,
-`bridge-loops-shared-end` or `contextual-create-chain` to inspect another pair.
+`bridge-loops-shared-end`, `contextual-create-chain` or `contextual-create-cloud`
+to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

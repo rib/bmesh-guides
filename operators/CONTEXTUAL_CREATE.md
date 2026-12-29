@@ -422,6 +422,13 @@ them (the input order below). Selected edges and faces play no part.
    [`FACE_ATTRIBUTE_FILL.md`](FACE_ATTRIBUTE_FILL.md) performs. Report the face
    in `faces.out`.
 
+[![The six loose vertices above form one filled hexagon below. From the rightmost corner the arrows run clockwise through the lower right, lower left, left, upper left and upper right and back to the right.](../assets/illustrations/contextual-create-cloud-light.webp)](../assets/illustrations/contextual-create-cloud-light.webp)
+
+*Seen from the tip of the reference normal, the inset arrows follow the clockwise angular sort around the centroid. No ring edge carries an existing face, so no vote reverses that order.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    loose cloud (angular sort about centroid)     one n-gon over the sorted ring
 
@@ -431,6 +438,8 @@ them (the input order below). Selected edges and faces play no part.
                                                      \#####/
                                                       o___o
 ```
+
+</details>
 
 This is the last resort: it fires only when the selection is a bare vert cloud
 that no fill or dissolve could consume. A cloud of exactly two verts is handled
