@@ -1099,6 +1099,16 @@ at `v`, which is why on even `n` the innermost vert `(0, n/2, n/2)` **is `v`
 exactly** — the original corner survives, un-rounded, at the centre of the cap. That
 is the whole point of the square profile.
 
+[![Four quads share X where the vertical k = 1 line meets the horizontal j = 1 line.](../../assets/illustrations/bevel-square-patch-light.webp)](../../assets/illustrations/bevel-square-patch-light.webp)
+
+*With four segments, each side of the planar patch has two steps (`h = 2`).
+Before shows the boundary alone. After shows all four quads. Follow
+`k = 1` down to `CL_{i-1}[1]` and `j = 1` across to `CL_i[1]`.
+Both lines pass through the same vertex `X`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
    sector i's patch,  n = 4  =>  h = 2 steps each way
 
@@ -1117,6 +1127,8 @@ is the whole point of the square profile.
      the j-column (k = 0):   B_i -> C_{i-1},  straight
      o : lattice points        X : the one interior vert (i,1,1)
 ```
+
+</details>
 
 **The patch's two far sides *are* the two centrelines** — that is the content of the
 labels above, and it is what makes the construction closed-form. The `k = h` column is

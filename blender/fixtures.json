@@ -2796,6 +2796,96 @@
           "label_offsets": {"P0": [0, 0.4], "P1": [0, 0.4], "P2": [0, 0.4], "C_k": [0, -0.4], "C_(k+1)": [0, -0.4]}
         }
       }
+    },
+    {
+      "id": "bevel-square-patch",
+      "scene": "RM.28 Bevel square patch",
+      "source": "operators/bevel/08-05-05-05e-parity-and-profile-variants.md §8.5.5.5(f.5)",
+      "states": {
+        "before": {
+          "vertices": {
+            "B_i": [-1, 1, 0],
+            "k=1": [0, 1, 0],
+            "C_i": [1, 1, 0],
+            "CL_i[1]": [1, 0, 0],
+            "v": [1, -1, 0],
+            "CL_{i-1}[1]": [0, -1, 0],
+            "C_{i-1}": [-1, -1, 0],
+            "j=1": [-1, 0, 0]
+          },
+          "edges": [
+            {"id": "rim0", "vertices": ["B_i", "k=1"]},
+            {"id": "rim1", "vertices": ["k=1", "C_i"]},
+            {"id": "rim2", "vertices": ["C_i", "CL_i[1]"]},
+            {"id": "rim3", "vertices": ["CL_i[1]", "v"]},
+            {"id": "rim4", "vertices": ["v", "CL_{i-1}[1]"]},
+            {"id": "rim5", "vertices": ["CL_{i-1}[1]", "C_{i-1}"]},
+            {"id": "rim6", "vertices": ["C_{i-1}", "j=1"]},
+            {"id": "rim7", "vertices": ["j=1", "B_i"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "B_i": [-1, 1, 0],
+            "k=1": [0, 1, 0],
+            "C_i": [1, 1, 0],
+            "CL_i[1]": [1, 0, 0],
+            "v": [1, -1, 0],
+            "CL_{i-1}[1]": [0, -1, 0],
+            "C_{i-1}": [-1, -1, 0],
+            "j=1": [-1, 0, 0],
+            "X": [0, 0, 0]
+          },
+          "edges": [
+            {"id": "rim0", "vertices": ["B_i", "k=1"]},
+            {"id": "rim1", "vertices": ["k=1", "C_i"]},
+            {"id": "rim2", "vertices": ["C_i", "CL_i[1]"]},
+            {"id": "rim3", "vertices": ["CL_i[1]", "v"]},
+            {"id": "rim4", "vertices": ["v", "CL_{i-1}[1]"]},
+            {"id": "rim5", "vertices": ["CL_{i-1}[1]", "C_{i-1}"]},
+            {"id": "rim6", "vertices": ["C_{i-1}", "j=1"]},
+            {"id": "rim7", "vertices": ["j=1", "B_i"]},
+            {"id": "top", "vertices": ["k=1", "X"]},
+            {"id": "right", "vertices": ["CL_i[1]", "X"]},
+            {"id": "bottom", "vertices": ["CL_{i-1}[1]", "X"]},
+            {"id": "left", "vertices": ["j=1", "X"]}
+          ],
+          "faces": [
+            {"id": "Q0", "vertices": ["B_i", "j=1", "X", "k=1"], "edges": ["rim7", "left", "top", "rim0"], "loops": ["L0", "L1", "L2", "L3"]},
+            {"id": "Q1", "vertices": ["C_i", "k=1", "X", "CL_i[1]"], "edges": ["rim1", "top", "right", "rim2"], "loops": ["L4", "L5", "L6", "L7"]},
+            {"id": "Q2", "vertices": ["C_{i-1}", "CL_{i-1}[1]", "X", "j=1"], "edges": ["rim5", "bottom", "left", "rim6"], "loops": ["L8", "L9", "L10", "L11"]},
+            {"id": "Q3", "vertices": ["v", "CL_i[1]", "X", "CL_{i-1}[1]"], "edges": ["rim3", "right", "bottom", "rim4"], "loops": ["L12", "L13", "L14", "L15"]}
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 12.4,
+        "resolution": [1440, 2400],
+        "model_scale": 2.02,
+        "model_offset": [-0.12, -0.3],
+        "label_size": 0.41,
+        "before": {
+          "vertex_labels": ["B_i", "k=1", "C_i", "CL_i[1]", "v", "CL_{i-1}[1]", "C_{i-1}", "j=1"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "label_offsets": {"B_i": [0, 0.4], "k=1": [0, 0.4], "C_i": [0, 0.4], "CL_i[1]": [0.86, 0], "v": [0, -0.4], "CL_{i-1}[1]": [0, -0.4], "C_{i-1}": [0, -0.4], "j=1": [-0.57, 0]}
+        },
+        "after": {
+          "vertex_labels": ["B_i", "k=1", "C_i", "CL_i[1]", "v", "CL_{i-1}[1]", "C_{i-1}", "j=1", "X"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_vertices": ["X"],
+          "highlight_edges": ["top", "right", "bottom", "left"],
+          "label_offsets": {"B_i": [0, 0.4], "k=1": [0, 0.4], "C_i": [0, 0.4], "CL_i[1]": [0.86, 0], "v": [0, -0.4], "CL_{i-1}[1]": [0, -0.4], "C_{i-1}": [0, -0.4], "j=1": [-0.57, 0], "X": [0.32, 0.32]}
+        }
+      }
     }
   ],
   "samples": []

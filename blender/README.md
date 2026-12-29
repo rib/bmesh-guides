@@ -46,6 +46,7 @@ they do not execute automatically.
 | `RM.25 Bevel wire pair` | The wire moves from the two grid centres to the closest pair of ring vertices. | The wire joins A +y to B −x and has an empty radial in both views. |
 | `RM.26 Bevel wire tie` | The mirrored rings give two closest pairs. | A’s visit joins A −y to B −y and B’s visit joins B +y to A +y. |
 | `RM.27 Bevel cut face` | P1 divides the top of one cut face into two edges. | C_k → P0 → P1 → P2 → C_(k+1) → C_k |
+| `RM.28 Bevel square patch` | Four quads meet at X. | From k = 1 go down through X to CL_{i-1}[1]. From j = 1 go right through X to CL_i[1]. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -161,7 +162,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all twenty-nine renders using MCP `look(image=absolute_path)` or the local
+Inspect all thirty renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -311,6 +312,12 @@ The twenty-second pair isolates a two-segment chain in
 [Bevel §8.3.2](../operators/bevel/08-03-01-cutoff-fill.md#832-the-faces-one-cut-face-per-sector-plus-one-bottom-face).
 The cut face keeps both chain edges. Its top arrows run left
 from P0 through P1 to P2, opposite the strip’s uses.
+
+The twenty-third pair shows the planar patch in
+[Bevel §8.5.5.5(f.5)](../operators/bevel/08-05-05-05e-parity-and-profile-variants.md).
+For four segments, the two centrelines each take two steps to v.
+The lower view joins the four side midpoints to X. Each heavy
+line consists of two mesh edges.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -534,6 +541,7 @@ and `bevel-terminal-pentagon-light.png`.
 The wire pair renders at 1440 × 2640 as `bevel-wire-pair-light.png`.
 The mirrored rings render at 1440 × 1440 as `bevel-wire-tie-light.png`.
 The cut face renders at 1440 × 1728 as `bevel-cut-face-light.png`.
+The square patch renders at 1440 × 2400 as `bevel-square-patch-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -549,7 +557,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bevel-junction-patch`, `bevel-strip-blocks`, `bevel-profile-chain`,
 `bevel-folded-tee`, `bevel-strip-winding`, `bevel-terminal-fan`,
 `bevel-terminal-gap`, `bevel-terminal-quad`, `bevel-terminal-pentagon`,
-`bevel-wire-pair`, `bevel-wire-tie` or `bevel-cut-face` to inspect another pair.
+`bevel-wire-pair`, `bevel-wire-tie`, `bevel-cut-face` or `bevel-square-patch` to
+inspect another pair.
 
 ```bash
 id=radial-loop-reverse
