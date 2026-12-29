@@ -84,6 +84,18 @@ B_(s-1)` matching the cyclic order of the sectors around the disk.
 > [§7.6.1.2](#ring-origin)'s half-disc example, whose third sector runs
 > `6 → 7 |gap| 1 → 2`.
 
+[![Around v, the counterclockwise walk runs g0, g1, u, g2, g0. The strips of g0, g1 and g2 share sides B2–B0, B0–B1 and B1–B2 of one triangle. The unbeveled edge u ends at B1.](../../assets/illustrations/bevel-junction-patch-light.webp)](../../assets/illustrations/bevel-junction-patch-light.webp)
+
+*Both views look at the junction from outside and crop the strips
+short of their far ends. The heavy lines mark the three selected spokes
+above and the patch boundary below. With equal offsets and `loop_slide`
+off, the offset lines of `g1` and `g2` meet below the old line of `u`
+in this fan. From its fixed left end, `u` slopes down to that one
+corner, `B1`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    disk around v, s = 3 beveled edges (g0, g1, g2),
    one unbeveled edge u between g1 and g2.
@@ -102,6 +114,8 @@ B_(s-1)` matching the cyclic order of the sectors around the disk.
                                     on its BACKWARD side sits B(i-1). So gi
                                     connects B(i-1) to B(i).
 ```
+
+</details>
 
 Each beveled edge `g_k` therefore has a boundvert on each of its two disk-sides:
 on its **forward** side — the sector the walk enters *after* `g_k` — sits `B_k`;

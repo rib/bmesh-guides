@@ -34,6 +34,7 @@ they do not execute automatically.
 | `RM.13 Bevel chamfer winding` | A one-segment cut at v turns three triangles into three quads around a triangular cap. | The rebuilt `f_i` follows `prev → r_(i+1) → r_i → next → prev`. The cap follows `r_i → r_(i+1) → r_(i+2) → r_i`. |
 | `RM.14 Bevel cap donor` | The cap inherits the original `f_prev` block before any material override. | The fan crosses `f_next` from `e[0]` to `e[1]`, then `f_third` to `e[k-1]` and `f_prev` back to `e[0]`. |
 | `RM.15 Bevel edge strip` | One quad replaces the cube edge E between fL and fR. | The strip shares aL–bL with fL and aR–bR with fR. Its ends join aL to aR and bL to bR. |
+| `RM.16 Bevel junction patch` | The three marked spokes give way to three strips around one triangle. | The walk `g0 → g1 → u → g2 → g0` gives the patch `B0 → B1 → B2 → B0`. Edge `u` ends at `B1`. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -149,7 +150,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all seventeen renders using MCP `look(image=absolute_path)` or the local
+Inspect all eighteen renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -240,6 +241,15 @@ The tenth pair shows the crease and strip in
 It crops the cube to the two faces that share `E` and offsets each
 strip corner by 0.5 along its leg. The heavy strokes follow `E` before
 the cut and the four sides of the strip after it.
+The eleventh pair shows the junction in
+[Bevel §7.6.1](../operators/bevel/07-06-00-multi-edge-junction.md#761-boundverts-and-their-interleaving-in-disk-order).
+The outside view looks along −Z. The spokes `g0`, `g1`, `u` and `g2`
+make angles of 0°, 140°, 180° and 260° with +X, measured counterclockwise.
+Each strip runs out to a cross section four units along its spoke.
+With offset 1 on both sides and `loop_slide` off, each pair of offset
+lines meets on the sector bisector. For sector angle θ the distance
+from `v` to that corner is `1 / sin(θ / 2)`. The lower panel uses
+`face_names` to label each strip with the name of its former spoke.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -451,6 +461,7 @@ The two bevel cuts render at 1440 × 2160 as `bevel-adjacent-corners-light.png`.
 The two closed fans render at 1440 × 2880 as `bevel-chamfer-winding-light.png`
 and `bevel-cap-donor-light.png`.
 The cube edge renders at 1440 × 3120 as `bevel-edge-strip-light.png`.
+The junction renders at 1440 × 2880 as `bevel-junction-patch-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -462,7 +473,8 @@ To render one published pair, run the following in Bash from the workspace
 root. It selects `radial-loop-reverse` from `figures` in a scratch copy.
 Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `beautify-area`, `beautify-entry`, `bevel-adjacent-corners`,
-`bevel-chamfer-winding`, `bevel-cap-donor` or `bevel-edge-strip` to inspect another pair.
+`bevel-chamfer-winding`, `bevel-cap-donor`, `bevel-edge-strip` or
+`bevel-junction-patch` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse
