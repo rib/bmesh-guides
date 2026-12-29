@@ -313,7 +313,10 @@ item 3 below.
 > item 4 answers "which `n` is requested, and which chain does each consumer
 > read" — and only item 4 mentions `doubled_resolution` or the `doubled` chain.
 
-1. **Distribute the budget across the control-point segments.** Let `E` be the
+<ol markdown>
+<li markdown="block" value="1">
+
+**Distribute the budget across the control-point segments.** Let `E` be the
    number of segments (`points − 1`). Rank the segments by **turn magnitude**,
    defined for the segment joining `P_s` to `P_{s+1}` as the angle between two
    vectors that *both point the way the curve travels along that segment*, i.e.
@@ -942,7 +945,10 @@ item 3 below.
    > close; the reference side of the rule is pinned un-ignored by the three
    > `…_oracle` arms cited above (supports, steps, and the `E = 5` net).
 
-2. **Sample each segment at even parameter.** A segment allotted `m` samples is
+</li>
+<li markdown="block" value="2">
+
+**Sample each segment at even parameter.** A segment allotted `m` samples is
    evaluated at `m + 1` Bézier points at **evenly-spaced parameter**
    `t = 0, 1/m, …, 1` (a forward-difference evaluation). Consecutive segments
    **share** their boundary sample (the `t = 1` point of one equals the `t = 0`
@@ -962,7 +968,10 @@ item 3 below.
    bevel oracle's chain is parameter-spaced, and this is what determines the
    sample positions.)
 
-3. **What the chain contains when segments are skipped (`n < E`) — there are no
+</li>
+<li markdown="block" value="3">
+
+**What the chain contains when segments are skipped (`n < E`) — there are no
    forced endpoints.** This is the branch where the chain stops being a
    corner-to-corner traversal of the curve, and the rule is *not* "sample the
    whole curve coarsely". It is worth stating mechanically, because the shape it
@@ -999,6 +1008,17 @@ item 3 below.
      selected set is non-contiguous the chain steps straight from `P[s_j]` to
      `P[s_{j+1}]`, and the control points strictly between them never appear.
 
+   [![Selected spans P0–P1 and P3–P4 yield the two chords P0–P3 and P3–P4.](../../assets/illustrations/bevel-custom-jump-light.webp)](../../assets/illustrations/bevel-custom-jump-light.webp)
+
+   *Before shows the split net’s control polygon in widget coordinates.
+   The heavy links join the endpoints of the two selected curved spans,
+   0 and 3. The thin links mark the skipped spans, 1 and 2.
+   After shows the sampled chain at `n = 2`. P3 overwrites P1 in slot 1.
+   Neither skipped span writes P2.*
+
+   <details markdown>
+   <summary>Text diagram</summary>
+
    ```text
    E = 4, n = 2, selected = {0, 3}   (segments 1 and 2 outranked)
    selected spans drawn ──solid──, skipped spans drawn ┄┄dashed┄┄
@@ -1014,6 +1034,8 @@ item 3 below.
                     t = 0 sample lands on the same chain slot and overwrites it
                P2 : never written at all — seg2 was not selected
    ```
+
+   </details>
 
    The two vanished control points vanish for **different reasons**, and
    conflating them is how the rule gets mis-stated:
@@ -1181,7 +1203,10 @@ item 3 below.
    looks right. That is the mechanism by which this defect leaks out of the branch
    it lives in.
 
-4. **The two chains, and which consumer reads which — the schedule at arbitrary
+</li>
+<li markdown="block" value="4">
+
+**The two chains, and which consumer reads which — the schedule at arbitrary
    `segments`.** Items 1–3 answer "given a requested `n`, what is the chain". This
    item answers the question a caller actually faces: **which `n` gets requested,
    how many times, and which of the resulting chains does each downstream consumer
@@ -1606,6 +1631,9 @@ item 3 below.
    bevel's chains come from items 1–3 run directly at `segments` and at
    `doubled_resolution`; there is no separate algorithm for the denser one, and
    neither is derived from the internal table.
+
+</li>
+</ol>
 
 **(5) Tie-back to the cell.** The chain produced by step (4) is in the widget's
 `(x, y)`. Mapping into the cell's `(u, v)` is the fixed swap of §8.6.3:

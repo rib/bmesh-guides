@@ -50,6 +50,7 @@ they do not execute automatically.
 | `RM.29 Bevel square-in weld` | Two sectors share the vertical leg. | Sector 0 rises from the origin to B_1. Sector 1 descends from B_1 to the origin. |
 | `RM.30 Bevel pipe rim` | The replant visits sample 3 on a four-segment chain. | Walk back one edge from B_i to (i,1,0) = (i−1,0,3). |
 | `RM.31 Bevel profile samples` | The middle sample changes sides of u + v = 1. | Follow two chords from (0,1) to (1,0) through the sample at (m,m), where m = √profile for these settings. |
+| `RM.32 Bevel custom jump` | Selected spans 0 and 3 supply three samples. | P0 → P1 → P2 → P3 → P4 becomes P0 → P3 → P4. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -165,7 +166,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all thirty-three renders using MCP `look(image=absolute_path)` or the local
+Inspect all thirty-four renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -339,6 +340,12 @@ The twenty-sixth pair compares two analytic profiles in
 At two segments the middle sample lies on u = v. Both coordinates
 are √0.1 for the concave profile and 1/√2 for the circle.
 Only the labels round these values to five decimal places.
+
+The twenty-seventh pair shows the split net in
+[Bevel §8.6.3.1(4).3](../operators/bevel/08-06-03-00-custom-profile.md#custom-profile-evaluation-model).
+The two heavy links in the control polygon identify the selected
+spans by their endpoints. In the sampled chain P3 overwrites P1
+and the sampler never writes P2.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -566,6 +573,7 @@ The square patch renders at 1440 × 2400 as `bevel-square-patch-light.png`.
 The square-in weld renders at 1440 × 2700 as `bevel-square-weld-light.png`.
 The pipe rim renders at 1440 × 1920 as `bevel-pipe-rim-light.png`.
 The profile samples render at 1440 × 2160 as `bevel-profile-samples-light.png`.
+The custom jump renders at 1440 × 2400 as `bevel-custom-jump-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -582,8 +590,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bevel-folded-tee`, `bevel-strip-winding`, `bevel-terminal-fan`,
 `bevel-terminal-gap`, `bevel-terminal-quad`, `bevel-terminal-pentagon`,
 `bevel-wire-pair`, `bevel-wire-tie`, `bevel-cut-face`, `bevel-square-patch`,
-`bevel-square-weld`, `bevel-pipe-rim` or `bevel-profile-samples` to inspect
-another pair.
+`bevel-square-weld`, `bevel-pipe-rim`, `bevel-profile-samples` or
+`bevel-custom-jump` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

@@ -3074,6 +3074,67 @@
           "label_offsets": {"(0,1)": [-0.7, 0], "(0.70711,0.70711)": [-1.88, -0.28], "(1,0)": [0.7, 0]}
         }
       }
+    },
+    {
+      "id": "bevel-custom-jump",
+      "scene": "RM.32 Bevel custom jump",
+      "source": "operators/bevel/08-06-03-00-custom-profile.md §8.6.3.1(4).3",
+      "states": {
+        "before": {
+          "vertices": {
+            "P0": [1, 0, 0],
+            "P1": [0.90, 0.40, 0],
+            "P2": [0.60, 0.55, 0],
+            "P3": [0.10, 0.60, 0],
+            "P4": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "span0", "vertices": ["P0", "P1"]},
+            {"id": "span1", "vertices": ["P1", "P2"]},
+            {"id": "span2", "vertices": ["P2", "P3"]},
+            {"id": "span3", "vertices": ["P3", "P4"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "P0": [1, 0, 0],
+            "P3": [0.10, 0.60, 0],
+            "P4": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "jump", "vertices": ["P0", "P3"]},
+            {"id": "span3", "vertices": ["P3", "P4"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 10.5,
+        "resolution": [1440, 2400],
+        "model_scale": 3.88,
+        "model_offset": [-1.94, -2.18],
+        "label_size": 0.41,
+        "before": {
+          "vertex_labels": ["P0", "P1", "P2", "P3", "P4"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_edges": ["span0", "span3"],
+          "label_offsets": {"P0": [0.5, 0], "P1": [0.5, 0], "P2": [0, 0.42], "P3": [-0.5, 0], "P4": [-0.5, 0]}
+        },
+        "after": {
+          "vertex_labels": ["P0", "P3", "P4"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "label_offsets": {"P0": [0.5, 0], "P3": [-0.5, 0], "P4": [-0.5, 0]}
+        }
+      }
     }
   ],
   "samples": []
