@@ -1557,6 +1557,14 @@ operator (split-face-make-edge): connect `m01` → `m12`, cutting straight
 across the shared corner `v1`. This is the only interior edge the pattern
 adds.
 
+[![The triangle has midpoints m01 on the base and m12 on the right side. One cut from m01 to m12 separates the corner at v1.](../assets/illustrations/subdivide-edges-tri-corner-light.webp)](../assets/illustrations/subdivide-edges-tri-corner-light.webp)
+
+*Across the heavy edge from the triangle at `v1`, the quad closes
+along its fourth side, the uncut edge `v2–v0`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
         v2                      v2
        /  \                    /    \
@@ -1564,6 +1572,8 @@ adds.
      /  f   \                /     ／ |      peel the shared corner v1
     v0 - m01 - v1           v0 - m01  v1     off as a small triangle)
 ```
+
+</details>
 
 (The `{v2,v0}` edge is uncut, so there is no `m20`; the right-hand diagram
 labels only the two midpoints that exist. The quad fragment `{v0, m01,

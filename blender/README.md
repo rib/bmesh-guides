@@ -98,6 +98,7 @@ they do not execute automatically.
 | `RM.77 Subdivide Edges midpoint triangle` | Three midpoints bound a triangle. | Follow m01 → m12 → m23 → m01 beside the quad. |
 | `RM.78 Subdivide Edges quad corner` | One edge cuts off the corner at v1. | Follow m01 → v1 → m12 → m01 and v0 → m01 → m12 → v2 → v3 → v0. |
 | `RM.79 Subdivide Edges strip cuts` | Two cuts divide an octagon into three quads. | From v0–v3 cross a1–c2 and then a2–c1 to reach the quad a2 → b1 → b2 → c1 → a2. |
+| `RM.80 Subdivide Edges triangle corner` | A single cut leaves a quad and a triangle. | Follow v0 → m01 → m12 → v2 → v0 and m01 → v1 → m12 → m01. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -213,7 +214,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all eighty-one renders using MCP `look(image=absolute_path)` or the local
+Inspect all eighty-two renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -685,6 +686,12 @@ The lower view adds the two strip cuts. The last split moves the
 loop from c2 to a1 onto D. The radial walk on the first strip cut
 still starts on C at a1.
 
+The seventy-fifth pair shows the triangle in
+[Subdivide Edges §6.2](../operators/SUBDIVIDE_EDGES.md#62-triangle-two-edges-cut).
+The two cut sides meet at v1. The heavy edge joins their midpoints
+and leaves the triangle at v1 on the original face. The new quad
+starts at v0 and closes along the uncut side from v2.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -959,6 +966,7 @@ The PATH diagonals render at 1440 × 2880 as `subdivide-edges-path-light.png`.
 The midpoint triangle renders at 1440 × 2880 as `subdivide-edges-midpoint-triangle-light.png`.
 The quad corner renders at 1440 × 2880 as `subdivide-edges-quad-corner-light.png`.
 The two passes render at 1440 × 2880 as `subdivide-edges-strip-cuts-light.png`.
+The triangle corner renders at 1440 × 2880 as `subdivide-edges-tri-corner-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -990,8 +998,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `reverse-faces-winding`, `rotate-edges-diamond`, `rotate-edges-grid`,
 `subdivide-edges-corner-cell`, `subdivide-edges-odd-fan`, `subdivide-edges-even-fan`,
 `subdivide-edges-fan`, `subdivide-edges-innervert`, `subdivide-edges-path`,
-`subdivide-edges-midpoint-triangle`, `subdivide-edges-quad-corner` or
-`subdivide-edges-strip-cuts` to inspect another pair.
+`subdivide-edges-midpoint-triangle`, `subdivide-edges-quad-corner`,
+`subdivide-edges-strip-cuts` or `subdivide-edges-tri-corner` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse
