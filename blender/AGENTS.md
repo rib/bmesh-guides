@@ -9,10 +9,11 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 The Blender file contains seven static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
-polygon. `build.py` creates
-editable Blender scenes from `fixtures.json` and `styles.json`; `radial_topology.py` models
-only explicit construction of pristine, append-only fixtures. There is no
-operator implementation or animation system yet. Existing ASCII illustrations
+polygon. `build.py` creates editable Blender scenes from `fixtures.json` and
+`styles.json`. The four samples in `fixtures.json` pair explicit states for
+edge split, face split, collapse and loop reverse. They stay outside the
+published scene list until placed. `radial_topology.py` reads static incidence
+and entries. It runs no operations or animations. Existing ASCII illustrations
 remain in place. See README for tested versions and current rendering limits.
 
 ## Resume through MCP
@@ -89,6 +90,12 @@ Check port 9876 before launching a second listener.
 - For fixtures built only by appending: disks start at the first attached
   edge; radials start at the latest attached loop; face heads start at the
   first listed corner. Refer to the guides for removal and reseating rules.
+- For `before_after`, give each state its own incidence and list loops from
+  the face head. Set `radial_entries` when an edge starts elsewhere in its
+  cycle. A wire has no entry. Keep domain and ID fixed across a change of
+  endpoints, ownership or array order. Use one scale and face palette.
+  Derive the entry pointer from the selected edge. Two loops at the same
+  vertex each start at the inset corner of their own face.
 - Loop-direction arrows, cycle links, and entry pointers have different
   meanings. Retain distinct visual treatments and a legend.
 - Per-corner attributes belong to loops; shared geometric vertices do not

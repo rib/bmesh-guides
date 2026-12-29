@@ -80,7 +80,7 @@ left only at 3. Each arrow records the two indices in `rm_from` and
 | File | Purpose |
 | --- | --- |
 | `fixtures.json` | Named vertices, explicit edges in attachment order, faces in creation order, stable corner-loop IDs, camera and annotation settings |
-| `radial_topology.py` | Blender-independent incidence model, append-only cycle construction, validation and inspectable snapshots |
+| `radial_topology.py` | Blender-independent incidence model, cycle construction, explicit radial entries, validation and snapshots |
 | `styles.json` | Light/dark palettes, stroke widths, labels and output resolution |
 | `build.py` | Shared mesh, inset perimeter, winding, and marker drawing, plus scene export and rendering |
 | `context_view.py` | Contextual panels for three cycles on the same mesh |
@@ -207,9 +207,37 @@ the most recently attached loop and its successor wraps to the first attached
 loop. Face heads start at the first listed corner. The inset entry and graph
 are derived from the model, rather than handwritten.
 
-These rules describe pristine fixtures. The model does not implement removal,
-Euler operators, or the subsequent entry reseating described by the guides.
-Do not use it as an independent BMesh oracle or as a mesh-kernel implementation.
+### Compare two mesh states
+
+Use `layout: "before_after"` to place two explicit meshes in one scene.
+The samples cover [§8 of the radial edge guide](../RADIAL_EDGE_STRUCTURE.md#8-the-euler-operators).
+Each supplies `states.before` and `states.after` with its own vertices, edges
+and faces. The builder validates both before replacing any scenes. It
+records both snapshots in `rm_topology` under the same keys and marks each
+panel's objects with `rm_panel`. The renderer reads the supplied results.
+It does not run the Euler operators.
+
+Keep IDs within each domain across the edit. In `radial-collapse`, the
+edge called `wire` joins B to R before and M to R after. In
+`radial-face-split`, two perimeter loops change owner. List each boundary
+from its head, which is at v3 for f2 in that example. Face colors follow
+IDs even when the order of faces changes.
+
+Each state can specify `radial_entries` by edge ID. For example,
+`"radial_entries": {"e12": "B"}` starts the walk at B in the reversed
+mesh. The cyclic links stay in listed order. Omit the override for a
+wire or for an edge whose last listed use is its entry.
+
+Set `view`, `ortho_scale`, `resolution`, `model_scale`, `model_offset` and
+`label_size` once in `presentation`. The offset is relative to each panel
+center. Surviving vertices have the same coordinates and appear half a
+frame height apart. Place the four label lists, `label_offsets`,
+`highlight_edges`, `highlight_loops` and inset choices under
+`presentation.before` and `presentation.after`. Use empty lists when
+no labels or loop glyphs apply. Each highlighted loop gets a dot and a
+filled arrow on its own face. `entry_edge` selects the edge whose entry
+gets a black open arrow. `entry_offset` places the word “entry” relative
+to that loop's inset dot.
 
 ### Choose the mesh focus
 
@@ -389,6 +417,41 @@ These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
 correct arrow direction, visible entries, and understandable face overlap.
 
+### Check one pair in scratch
+
+Only `figures` enter the published blend. To try a record from `samples`,
+run the following in Bash from the workspace root. Choose a fresh directory
+for each of `radial-edge-split`, `radial-face-split`, `radial-collapse`
+and `radial-loop-reverse`. The reversal also exports the review images.
+
+```bash
+id=radial-loop-reverse
+source_dir=repos/bmesh-guides/blender
+mkdir -p "${AGENT_RUNNER_TMPDIR:?}/pairs"
+dir=$(mktemp -d "$AGENT_RUNNER_TMPDIR/pairs/$id.XXXXXX")
+cp "$source_dir"/*.{py,json,md} "$dir/"
+python - "$dir/fixtures.json" "$id" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+data = json.loads(path.read_text())
+data["figures"] = [next(record for record in data["samples"] if record["id"] == sys.argv[2])]
+path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+PY
+export_args=()
+if [[ $id == radial-loop-reverse ]]; then
+    export_args=(--render-dir "$dir/renders" --export-webp "$dir/assets")
+fi
+blender --background --factory-startup --python-exit-code 1 \
+  --python "$dir/build.py" -- --style light --output "$dir/figure.blend" "${export_args[@]}"
+blender --background "$dir/figure.blend" --python-exit-code 1 --python "$dir/verify_scene.py"
+```
+
+Inspect `$dir/assets/radial-loop-reverse-light.webp` and
+`$dir/renders/radial-loop-reverse-light-phone.png`. For a guide placement,
+move that record from `samples` into `figures` and follow the publishing
+steps above. To refresh only the tracked blend after a renderer change,
+run the original `build.py` with `--style light` and no export options.
+
 ## Git LFS and future sessions
 
 The guide repo's `.gitattributes` tracks `blender/*.blend` with Git LFS. Python,
@@ -403,9 +466,8 @@ together. Use `git -C repos/bmesh-guides lfs ls-files` after staging to confirm 
 Exclude generated preview/render images from commits. Commit or push only when
 explicitly requested.
 
-Next useful additions are paired before/after figures for edge split, face
-split and winding reversal; loop-domain attribute colours; and explicit
-operation-state sequences. Animation should preserve semantic IDs across
+Future illustrations could show loop-domain attribute colours and longer
+operation sequences. Animation should preserve semantic IDs across
 snapshots and distinguish geometric movement from link/topology changes.
 Document new semantics in the guides before illustrating them. Do not present
 an interpolated render mesh as a valid intermediate topology state.

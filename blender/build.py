@@ -92,9 +92,10 @@ def inset_perimeter(points, face_normal, inset, face):
 
 
 class Illustration:
-    def __init__(self, fixture, style, style_name, engine, view=None, panel=None):
+    def __init__(self, fixture, style, style_name, engine, view=None, panel=None, states=None):
         self.fixture = fixture
-        self.topology = Topology(fixture)
+        self.states = states
+        self.topology = states["before"] if states else Topology(fixture)
         self.settings = fixture["presentation"]
         self.style = style
         self.panel_id = panel["id"] if panel else None
@@ -109,7 +110,8 @@ class Illustration:
         self.scene["rm_render_filename"] = fixture.get("render_filenames", {}).get(style_name, default_filename)
         self.scene["rm_style_config"] = json.dumps(style, sort_keys=True)
         self.scene["rm_source"] = fixture["source"]
-        self.scene["rm_topology"] = json.dumps(self.topology.snapshot(), sort_keys=True)
+        snapshot = {key: state.snapshot() for key, state in states.items()} if states else self.topology.snapshot()
+        self.scene["rm_topology"] = json.dumps(snapshot, sort_keys=True)
         self.scene["rm_presentation"] = json.dumps(self.settings, sort_keys=True)
         self.collections = {}
         for name in ("Surface", "Vertices", "Edges", "Loops", "Labels", "Cycle", "Layout"):
@@ -117,7 +119,10 @@ class Illustration:
             self.scene.collection.children.link(collection)
             self.collections[name] = collection
         self.materials = {}
-        self.face_indices = {face: index % len(style["faces"]) for index, face in enumerate(self.topology.faces)}
+        faces = self.topology.faces
+        if states:
+            faces = dict.fromkeys(face for state in states.values() for face in state.faces)
+        self.face_indices = {face: index % len(style["faces"]) for index, face in enumerate(faces)}
         for name, value in style.items():
             if isinstance(value, str) and value.startswith("#"):
                 self.materials[name] = self.material(name, value)
@@ -158,7 +163,8 @@ class Illustration:
         background.inputs[0].default_value = colour(style["background"])
         background.inputs[1].default_value = 1
         self.scene.world = world
-        self.set_positions()
+        if not states:
+            self.set_positions()
 
     def set_positions(self):
         rotation = Matrix.Identity(3).to_quaternion()
@@ -630,8 +636,57 @@ class Illustration:
         self.panel_id = None
         self.positions = positions
 
+    def draw_before_after(self):
+        settings = self.settings
+        height = self.camera.data.ortho_scale / 2
+        width = height * self.scene.render.resolution_x / self.scene.render.resolution_y
+        self.stroke("divider", [self.screen(-width * 0.9, 0), self.screen(width * 0.9, 0)],
+                    "rule", 0.012, "Layout")
+        for panel, shift in (("before", height / 2), ("after", -height / 2)):
+            self.panel_id = panel
+            self.topology = self.states[panel]
+            x, y = settings["model_offset"]
+            self.settings = {**settings, **settings[panel], "model_offset": [x, y + shift]}
+            self.set_positions()
+            self.text("state", panel.title(), 0, shift + height / 2 - 0.34, 0.45, "ink", "CENTER")
+            self.surface(settings.get("face_names"))
+            selected = set(self.settings["highlight_loops"])
+            entry = self.topology.radial_entries.get(self.settings.get("entry_edge"))
+            for face, boundary in self.topology.faces.items():
+                if selected.isdisjoint(boundary):
+                    continue
+                sides, face_normal = self.face_perimeter(face, selected)
+                ink = self.face_material(face, "face_ink")
+                for member, (start, end) in sides.items():
+                    if member not in selected:
+                        continue
+                    self.winding_arrow(member, start, start.lerp(end, 0.85), face_normal, ink, "Loops", member)
+                    if member in self.settings["loop_labels"]:
+                        self.label(member, start.lerp(end, 0.5), ink, domain="loop_label")
+                    if member == entry:
+                        self.draw_entry(member, start)
+
+    def draw_entry(self, member, corner):
+        offset = self.settings["entry_offset"]
+        target = self.screen(*self.project(corner))
+        delta = self.screen(*offset, depth=0)
+        outward = delta.normalized()
+        tip = target + outward * 0.12
+        tail = target + delta * 0.6
+        self.stroke("entry", [tail, tip], "radial_entry", 0.014, "Cycle", member, "entry_pointer")
+        self.chevron("entry head", tip + outward * 0.15, tip, self.front, "radial_entry",
+                     0.016, 0.067, "Cycle", member, "entry_head")
+        label = self.text("entry", "entry", *self.project(target + delta), self.settings["label_size"],
+                          "radial_entry", "CENTER")
+        label["rm_element_id"] = member
+        label["rm_domain"] = "entry_label"
+        label["rm_anchor_position"] = list(corner)
+
     def build(self):
         layout = self.settings.get("layout")
+        if layout == "before_after":
+            self.draw_before_after()
+            return self.scene
         if layout == "polygon_walk":
             self.draw_polygon_walk()
             return self.scene
@@ -681,12 +736,16 @@ def build_all(style_name="light", view_overrides=None):
     if fixtures["schema_version"] != 1:
         raise ValueError("Unsupported fixture schema")
     style = styles[style_name]
+    pairs = {}
     for fixture in fixtures["figures"]:
-        Topology(fixture)
+        if fixture["presentation"].get("layout") == "before_after":
+            pairs[fixture["id"]] = topology_module.pair_states(fixture)
+        else:
+            Topology(fixture)
     engine = bpy.context.scene.render.engine
     staging_scene = clear_generated()
     scenes = [Illustration(fixture, style, style_name, engine,
-                           (view_overrides or {}).get(fixture["id"]), panel).build()
+                           (view_overrides or {}).get(fixture["id"]), panel, pairs.get(fixture["id"])).build()
               for fixture in fixtures["figures"]
               for panel in fixture["presentation"].get("panels", [None])]
     embed_sources()

@@ -3,13 +3,136 @@ import json
 from pathlib import Path
 import unittest
 
-from radial_topology import Topology
+from radial_topology import Topology, pair_states
 
 
-FIXTURES = json.loads((Path(__file__).parent / "fixtures.json").read_text())["figures"]
+DATA = json.loads((Path(__file__).parent / "fixtures.json").read_text())
+FIXTURES = DATA["figures"]
+
+
+def pair(identity):
+    return next(item for item in FIXTURES + DATA["samples"] if item["id"] == identity)
 
 
 class TopologyTests(unittest.TestCase):
+    def test_pair_loop_reverse(self):
+        fixture = pair("radial-loop-reverse")
+        after = Topology(fixture["states"]["after"])
+        self.assertEqual(after.radial_entries["e12"], "B")
+        self.assertEqual(list(after.faces), ["F1", "F0"])
+        before = pair_states(fixture)["before"]
+        edges = {"e30": ("v3", "v0"), "e01": ("v0", "v1"), "e12": ("v1", "v2"),
+                 "e23": ("v2", "v3"), "e14": ("v1", "v4"), "e45": ("v4", "v5"), "e52": ("v5", "v2")}
+        face1 = ("L4 L5 L6 B", "v1 v4 v5 v2", "e14 e45 e52 e12")
+        self.assert_state(before, edges, {"F0": ("L0 A A' L3", "v0 v1 v2 v3", "e01 e12 e23 e30"), "F1": face1})
+        self.assert_state(after, edges, {"F0": ("L0 L3 A' A", "v0 v3 v2 v1", "e30 e23 e12 e01"), "F1": face1})
+        self.assertEqual(fixture["presentation"]["face_names"], {"F0": "face 0", "F1": "face 1"})
+        for key, state, other in (("before", before, "A"), ("after", after, "A'")):
+            self.assertEqual(state.cycle("radial", "e12"), ["B", other])
+            self.assert_marks(fixture, key, "v0 v1 v2 v3 v4 v5", "F0 F1", f"{other} B")
+            panel = fixture["presentation"][key]
+            self.assertCountEqual(panel["loop_labels"], [other, "B"])
+            self.assertEqual(panel["entry_edge"], "e12")
+
+    def assert_state(self, state, edges, boundaries):
+        self.assertEqual(state.edges, edges)
+        self.assertEqual(set(state.vertices), {v for ends in edges.values() for v in ends})
+        self.assertEqual(set(state.faces), set(boundaries))
+        expected = {}
+        for face, (ids, vertices, outgoing) in boundaries.items():
+            order = ids.split()
+            self.assertEqual(state.cycle("loop", face), order)
+            self.assertEqual(state.face_entries[face], order[0])
+            for member, vertex, edge, successor in zip(order, vertices.split(), outgoing.split(),
+                                                        order[1:] + order[:1], strict=True):
+                expected[member] = (face, vertex, edge, successor)
+        self.assertEqual({key: (loop.face, loop.vertex, loop.edge, loop.next) for key, loop in state.loops.items()},
+                         expected)
+
+    def assert_marks(self, fixture, key, vertices, faces, uses, edges=""):
+        settings = fixture["presentation"]
+        self.assertEqual(settings["layout"], "before_after")
+        self.assertLessEqual(*settings["resolution"])
+        panel = settings[key]
+        self.assertCountEqual(panel["vertex_labels"], vertices.split())
+        self.assertCountEqual(panel["edge_labels"], edges.split())
+        self.assertCountEqual(panel["face_labels"], faces.split())
+        self.assertCountEqual(panel["highlight_loops"], uses.split())
+
+    def test_pair_edge_split(self):
+        fixture = pair("radial-edge-split")
+        before, after = pair_states(fixture).values()
+        perimeter = {"DA": ("D", "A"), "BC": ("B", "C"), "CD": ("C", "D"),
+                     "GB": ("G", "B"), "AE": ("A", "E"), "EG": ("E", "G")}
+        self.assert_state(before, dict(perimeter, edge=("A", "B")), {
+            "F_top": ("tA tB tC tD", "A B C D", "edge BC CD DA"),
+            "F_bot": ("bB bA bE bG", "B A E G", "edge AE EG GB")})
+        self.assert_state(after, dict(perimeter, edge=("M", "B"), e_new=("A", "M")), {
+            "F_top": ("tA tM tB tC tD", "A M B C D", "e_new edge BC CD DA"),
+            "F_bot": ("bB bM bA bE bG", "B M A E G", "edge e_new AE EG GB")})
+        self.assertEqual(before.cycle("radial", "edge"), ["bB", "tA"])
+        self.assertEqual(after.cycle("radial", "edge"), ["tM", "bB"])
+        self.assertEqual(after.cycle("radial", "e_new"), ["tA", "bM"])
+        self.assertEqual(after.disk_entries["M"], "edge")
+        self.assertLess(after.vertices["A"][0], after.vertices["M"][0])
+        self.assertLess(after.vertices["M"][0], after.vertices["B"][0])
+        self.assertLess(after.vertices["E"][1], after.vertices["A"][1])
+        self.assertLess(after.vertices["A"][1], after.vertices["C"][1])
+        self.assert_marks(fixture, "before", "A B", "F_top F_bot", "tA bB", "edge")
+        self.assert_marks(fixture, "after", "A M B", "F_top F_bot", "tA tM bB bM", "edge e_new")
+
+    def test_pair_face_split(self):
+        fixture = pair("radial-face-split")
+        before, after = pair_states(fixture).values()
+        perimeter = {"e30": ("v3", "v0"), "e01": ("v0", "v1"), "e12": ("v1", "v2"), "e23": ("v2", "v3")}
+        self.assert_state(before, perimeter, {"F": ("L0 L1 L2 L3", "v0 v1 v2 v3", "e01 e12 e23 e30")})
+        self.assert_state(after, dict(perimeter, diagonal=("v0", "v2")), {
+            "F": ("L0 L1 d2", "v0 v1 v2", "e01 e12 diagonal"),
+            "f2": ("L3 d0 L2", "v3 v0 v2", "e30 diagonal e23")})
+        self.assertEqual(after.cycle("radial", "diagonal"), ["d0", "d2"])
+        self.assertLess(before.vertices["v0"][0], before.vertices["v2"][0])
+        self.assertGreater(before.vertices["v0"][1], before.vertices["v2"][1])
+        self.assert_marks(fixture, "before", "v0 v1 v2 v3", "F", "L0 L1 L2 L3")
+        self.assert_marks(fixture, "after", "v0 v1 v2 v3", "F f2", "L0 L1 L2 L3 d2 d0")
+
+    def test_pair_collapse(self):
+        fixture = pair("radial-collapse")
+        before, after = pair_states(fixture).values()
+        kept = {"MT": ("M", "T"), "MU": ("M", "U")}
+        self.assert_state(before, dict(kept, MB=("M", "B"), BT=("B", "T"), BU=("B", "U"), wire=("B", "R")), {
+            "top": ("tM tB tT", "M B T", "MB BT MT"), "bottom": ("bM bB bU", "M B U", "MB BU MU")})
+        self.assert_state(after, dict(kept, wire=("M", "R")), {})
+        self.assert_marks(fixture, "before", "M B R T U", "", "")
+        self.assert_marks(fixture, "after", "M R T U", "", "")
+        for key in ("before", "after"):
+            self.assertEqual(fixture["presentation"][key]["highlight_edges"], ["wire"])
+        for state, edges in ((before, ["wire"]), (after, ["MT", "MU", "wire"])):
+            for edge in edges:
+                self.assertEqual(state.cycle("radial", edge), [])
+                self.assertIsNone(state.radial_entries[edge])
+
+    def test_explicit_entry_rotates_only_the_walk(self):
+        fixture = FIXTURES[0]
+        state = Topology(dict(fixture, radial_entries={"e0": "L4"}))
+        self.assertEqual(state.cycle("radial", "e0"), ["L4", "L8", "L0"])
+        self.assertEqual(state.snapshot()["radial_links"], Topology(fixture).snapshot()["radial_links"])
+
+    def test_invalid_radial_entry_rejected(self):
+        for fixture, edge, member in ((FIXTURES[0], "absent", "L0"), (FIXTURES[0], "e0", "L1"),
+                                      (FIXTURES[1], "e0", None)):
+            with self.assertRaisesRegex(ValueError, "Invalid radial entry"):
+                Topology(dict(fixture, radial_entries={edge: member}))
+
+    def test_pair_rejects_drift_and_marks_on_missing_elements(self):
+        fixture = copy.deepcopy(pair("radial-collapse"))
+        fixture["states"]["after"]["vertices"]["R"][0] += 1
+        with self.assertRaisesRegex(ValueError, "Shared vertex moved"):
+            pair_states(fixture)
+        fixture = copy.deepcopy(pair("radial-collapse"))
+        fixture["presentation"]["after"]["highlight_loops"] = ["tM"]
+        with self.assertRaisesRegex(ValueError, "Invalid after highlight_loops"):
+            pair_states(fixture)
+
     def test_radial_entry_follows_last_append(self):
         topology = Topology(FIXTURES[0])
         self.assertEqual(topology.cycle("radial", "e0"), ["L8", "L0", "L4"])

@@ -14,6 +14,37 @@ class Loop:
     prev: str
 
 
+def pair_states(fixture):
+    settings = fixture["presentation"]
+    if "panels" in settings or settings["resolution"][0] > settings["resolution"][1]:
+        raise ValueError("A pair needs one square or portrait frame")
+    states = {key: Topology(fixture["states"][key]) for key in ("before", "after")}
+    for key, state in states.items():
+        panel = settings[key]
+        if {"view", "model_scale", "model_offset", "resolution", "ortho_scale"} & panel.keys():
+            raise ValueError(f"Use shared framing for {key}")
+        for domain, elements in (("vertex", state.vertices), ("edge", state.edges),
+                                 ("face", state.faces), ("loop", state.loops)):
+            plural = "vertices" if domain == "vertex" else domain + "s"
+            labels = f"{domain}_labels"
+            for option in (labels, f"highlight_{plural}"):
+                ids = panel[option] if option == labels else panel.get(option, [])
+                if len(set(ids)) != len(ids) or not set(ids) <= elements.keys():
+                    raise ValueError(f"Invalid {key} {option}: {ids}")
+        selected = panel["highlight_loops"]
+        if not set(panel["loop_labels"]).issubset(selected):
+            raise ValueError(f"Unmarked loop label in {key}")
+        if "entry_edge" in panel:
+            if state.radial_entries.get(panel["entry_edge"]) not in selected:
+                raise ValueError(f"Missing marked entry in {key}")
+            if len(panel.get("entry_offset", [])) != 2 or not any(panel["entry_offset"]):
+                raise ValueError(f"Missing entry label offset in {key}")
+    for vertex in states["before"].vertices.keys() & states["after"].vertices.keys():
+        if states["before"].vertices[vertex] != states["after"].vertices[vertex]:
+            raise ValueError(f"Shared vertex moved: {vertex}")
+    return states
+
+
 class Topology:
     def __init__(self, specification):
         self.vertices = dict(specification["vertices"])
@@ -52,6 +83,10 @@ class Topology:
                 self.radials[edges[index]].append(loop_id)
         self.disk_entries = {vertex: edges[0] if edges else None for vertex, edges in self.disks.items()}
         self.radial_entries = {edge: loops[-1] if loops else None for edge, loops in self.radials.items()}
+        for edge, entry in specification.get("radial_entries", {}).items():
+            if edge not in self.radials or entry not in self.radials[edge]:
+                raise ValueError(f"Invalid radial entry for {edge}: {entry}")
+            self.radial_entries[edge] = entry
         self.face_entries = {face: loops[0] for face, loops in self.faces.items()}
         self.validate()
 
@@ -67,7 +102,8 @@ class Topology:
             return list(self.faces[identity])
         if domain == "radial":
             attached = self.radials[identity]
-            return attached[-1:] + attached[:-1]
+            start = attached.index(self.radial_entries[identity]) if attached else 0
+            return attached[start:] + attached[:start]
         raise ValueError(f"Unknown cycle domain: {domain}")
 
     def validate(self):
