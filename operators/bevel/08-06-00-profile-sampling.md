@@ -26,12 +26,8 @@ between. The whole of [S] is "fill in those interior `(u_k, v_k)`".
 ## 8.6.1 The cross-section curve: the superellipse family
 
 For the analytic profile type (`profile_type == SUPERELLIPSE`), the cross-section
-is one quadrant of a **superellipse** in the cell's `(u, v)` coordinates:
-
-```text
-   u^r + v^r = 1,        u, v ∈ [0, 1]
-```
-
+is one quadrant of a **superellipse** in the cell's `(u, v)` coordinates,
+`u^r + v^r = 1`, `u, v ∈ [0, 1]`,
 with a single shape exponent `r > 0`. The curve runs from `(0, 1)` (the start
 corner) to `(1, 0)` (the end corner), bulging toward the `(1, 1)` corner — the
 `mid` bulge control point of §8.2.2.1 — by an amount the exponent sets:
@@ -46,6 +42,33 @@ corner) to `(1, 0)` (the end corner), bulging toward the `(1, 1)` corner — the
   toward the `(0, 0)` origin, a concave inward notch.
 - intermediate `r` between `1` and `2` (resp. `2` and large) gives the smooth
   interpolation between flat and round (resp. round and square).
+
+[![Both chains run from (0,1) to (1,0). The concave middle sample lies below the line joining the endpoints and the circular sample lies above it.](../../assets/illustrations/bevel-profile-samples-light.webp)](../../assets/illustrations/bevel-profile-samples-light.webp)
+
+*At two segments, the straight edges join three samples of each analytic
+curve. Before shows the concave profile (`profile = 0.1`), with the middle
+sample toward `(0,0)` from the chord `u + v = 1`. After shows the circular
+profile (`profile = 0.5`), with the middle sample toward `(1,1)`.
+The middle coordinates are rounded to five decimal places.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
+```text
+   u^r + v^r = 1,        u, v ∈ [0, 1]
+```
+
+Two segments, with the middle coordinates rounded to five decimal places.
+
+```text
+Before  profile = 0.1
+(0,1) → (0.31623,0.31623) → (1,0)
+
+After   profile = 0.5
+(0,1) → (0.70711,0.70711) → (1,0)
+```
+
+</details>
 
 The point on the quadrant at a given `u` is obtained by solving the constraint
 for `v`:

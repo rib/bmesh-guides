@@ -3016,6 +3016,64 @@
           "label_offsets": {"(i,1,0) = (i-1,0,3)": [-1.76, 0], "B_i": [0.44, 0]}
         }
       }
+    },
+    {
+      "id": "bevel-profile-samples",
+      "scene": "RM.31 Bevel profile samples",
+      "source": "operators/bevel/08-06-00-profile-sampling.md §8.6.1",
+      "states": {
+        "before": {
+          "vertices": {
+            "(0,1)": [0, 1, 0],
+            "(0.31623,0.31623)": [0.31622776601683794, 0.31622776601683794, 0],
+            "(1,0)": [1, 0, 0]
+          },
+          "edges": [
+            {"id": "concave0", "vertices": ["(0,1)", "(0.31623,0.31623)"]},
+            {"id": "concave1", "vertices": ["(0.31623,0.31623)", "(1,0)"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "(0,1)": [0, 1, 0],
+            "(0.70711,0.70711)": [0.7071067811865476, 0.7071067811865476, 0],
+            "(1,0)": [1, 0, 0]
+          },
+          "edges": [
+            {"id": "circle0", "vertices": ["(0,1)", "(0.70711,0.70711)"]},
+            {"id": "circle1", "vertices": ["(0.70711,0.70711)", "(1,0)"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 10.8,
+        "resolution": [1440, 2160],
+        "model_scale": 3.9,
+        "model_offset": [-1.95, -2.25],
+        "label_size": 0.4,
+        "before": {
+          "vertex_labels": ["(0,1)", "(0.31623,0.31623)", "(1,0)"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_vertices": ["(0.31623,0.31623)"],
+          "label_offsets": {"(0,1)": [-0.7, 0], "(0.31623,0.31623)": [1.88, 0.28], "(1,0)": [0.7, 0]}
+        },
+        "after": {
+          "vertex_labels": ["(0,1)", "(0.70711,0.70711)", "(1,0)"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_vertices": ["(0.70711,0.70711)"],
+          "label_offsets": {"(0,1)": [-0.7, 0], "(0.70711,0.70711)": [-1.88, -0.28], "(1,0)": [0.7, 0]}
+        }
+      }
     }
   ],
   "samples": []
