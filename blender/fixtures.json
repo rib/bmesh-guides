@@ -7513,12 +7513,10 @@
           "highlight_loops": ["M0", "M1", "M2", "M3", "P0", "P1", "P2", "P3"]
         }
       }
-    }
-  ],
-  "samples": [
+    },
     {
       "id": "bevel-pipe-clamp",
-      "scene": "Sample Pipe clamp",
+      "scene": "RM.84 Bevel pipe clamp",
       "source": "operators/bevel/08-05-05-05f6-pipe.md §8.5.5.5(f.6)",
       "vertices": {"result": [-0.200, -0.0667, 0]},
       "edges": [], "faces": [],
@@ -7543,7 +7541,9 @@
           ]
         }
       }
-    },
+    }
+  ],
+  "samples": [
     {
       "id": "find-doubles-open-seed",
       "scene": "Sample Seed circles",

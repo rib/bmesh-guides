@@ -102,6 +102,7 @@ they do not execute automatically.
 | `RM.81 Triangle Fill hexagon` | Three diagonals divide a wire hexagon into four triangles. | Follow 4 → 3 → 2 → 4, 4 → 2 → 1 → 4, 5 → 4 → 1 → 5 and 5 → 1 → 0 → 5. |
 | `RM.82 Triangle Fill hole` | Six triangles surround the empty hole pqr. | Follow C → p → r → C on the outside of p–r at step 4. |
 | `RM.83 Wireframe struts` | The loop from a to b produces two quads. | The − side runs from inset_a to inset_b. The + side runs from inset_b to inset_a. |
+| `RM.84 Bevel pipe clamp` | A square-in sample lies beyond the chord. | Follow the dashes from the cross at −0.333 to the dot at −0.200. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -217,7 +218,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all eighty-five renders using MCP `look(image=absolute_path)` or the local
+Inspect all eighty-six renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -783,12 +784,15 @@ elements. At a crossing, both paths or edges continue unbroken.
 The verifier compares the actual saved strokes, symbols and labels
 with the disk fixture.
 
-The two `samples` stay outside the published scenes.
 `bevel-pipe-clamp` shows the [pipe clamp](../operators/bevel/08-05-05-05f6-pipe.md)
 at y = −0.0667. Follow the dashed extension from the cross at
 x = −0.333 to the nearer end of the heavy span. The dot in the
 ring at −0.200 is the result. The other ring marks +0.200.
-`find-doubles-open-seed` puts a unit circle around 0, then 1,
+Use the [scratch recipe](#check-one-pair-in-scratch) with
+`id=bevel-pipe-clamp` to render this single section.
+
+The sample `find-doubles-open-seed` stays outside the published
+scenes. It puts a unit circle around 0, then 1,
 in the [Find Doubles example](../operators/FIND_DOUBLES.md).
 Both wires stay intact. Use the [scratch recipe](#check-one-pair-in-scratch)
 with the sample ID and select from `samples` in place of `figures`
@@ -1044,6 +1048,7 @@ The triangle corner renders at 1440 × 2880 as `subdivide-edges-tri-corner-light
 The filled hexagon renders at 1440 × 2880 as `triangle-fill-hexagon-light.png`.
 The triangular hole renders at 1440 × 2880 as `triangle-fill-hole-light.png`.
 The strut pair renders at 1440 × 1944 as `wireframe-struts-light.png`.
+The pipe clamp renders at 1440 × 1440 as `bevel-pipe-clamp-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,

@@ -6,12 +6,12 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains eighty-five static teaching figures. They show a three-face
+The Blender file contains eighty-six static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
 and a loop reversal. Two Beautify Fill scenes show the AREA example and
-how the radial entry names the corners of a quad. Thirty Bevel scenes show
+how the radial entry names the corners of a quad. Thirty-one Bevel scenes show
 the edge between adjacent cuts, the opposite uses of a shared chamfer,
 the original face that gives a cap its face attributes, the strip that
 replaces a cube edge, the triangle where three strips meet, the two
@@ -30,7 +30,8 @@ on mirrored control polygons, three ring corners on a cube,
 the two runs on a folded tee, the final reflection of a concave
 profile, the outward winding of the cube’s hexagonal cap, the
 alternating arc and edge samples on the two-segment rim, the four
-quads of an outer miter cap and the triangular cap of a wire star.
+quads of an outer miter cap, the triangular cap of a wire star
+and the clamp at one station of a planar pipe.
 Two Bisect edges scenes show the flat corners of a quad and a
 triangle with one or all edges cut. Three Bridge Loops scenes show
 the four new rungs between two open chains, the rotation of a
@@ -78,8 +79,8 @@ the two strut quads that share one inset edge.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
 `styles.json`. All seventy-eight published pairs are in `figures`.
-Keep the pipe clamp and seed circles in `samples` for the section
-tests. Select them only in scratch copies of the fixture file.
+The pipe clamp is a single measured section in `figures`. Keep the
+seed circles in `samples` and select them only in a scratch copy.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.
