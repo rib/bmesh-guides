@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ from mathutils.geometry import normal
 
 
 ROOT = Path(__file__).resolve().parent
+ILLUSTRATIONS = ROOT.parent / "assets" / "illustrations"
 OWNER = "radial-mesh-illustrations-v1"
 SOURCE_FILES = ("build.py", "context_view.py", "radial_view.py", "pack_asset.py", "radial_topology.py", "fixtures.json", "styles.json",
                 "verify_scene.py", "test_topology.py", "README.md", "AGENTS.md")
@@ -699,14 +701,36 @@ def render_all(directory=None, percentage=100):
     return results
 
 
+def export_figures(renders, directory=ILLUSTRATIONS):
+    target = Path(directory).resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    for render in map(Path, renders):
+        asset = target / render.with_suffix(".webp").name
+        phone = render.with_name(f"{render.stem}-phone.png")
+        subprocess.run(["magick", render, "-define", "webp:lossless=true", "-write", asset,
+                        "-resize", "780x", phone], check=True)
+        print(json.dumps({"webp": str(asset), "phone": str(phone)}))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--style", default="light")
     parser.add_argument("--render", action="store_true")
+    parser.add_argument("--render-dir", type=Path, help="PNG directory (default: blender/renders)")
+    parser.add_argument("--export-webp", nargs="?", type=Path, const=ILLUSTRATIONS, metavar="DIR",
+                        help="Render, export lossless WebPs (default: assets/illustrations) "
+                             "and write 780 px phone previews beside the PNGs")
     parser.add_argument("--percentage", type=int, default=100)
     parser.add_argument("--output", type=Path)
     options = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
+    if options.export_webp is not None:
+        if options.export_webp.resolve() == ILLUSTRATIONS and options.percentage != 100:
+            parser.error("Supply a scratch directory to --export-webp for reduced-size renders")
+        if not shutil.which("magick"):
+            parser.error("--export-webp requires ImageMagick 7 with WebP support")
     build_all(options.style)
     save_asset(options.output)
-    if options.render:
-        render_all(percentage=options.percentage)
+    if options.render or options.export_webp is not None:
+        renders = render_all(directory=options.render_dir, percentage=options.percentage)
+        if options.export_webp is not None:
+            export_figures(renders, options.export_webp)

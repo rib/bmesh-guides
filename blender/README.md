@@ -111,7 +111,7 @@ Python through `execute_blender_code`, adjusting the root for another checkout:
 ```python
 import runpy
 
-root = "/path/to/bmesh-guides/blender"
+root = "/path/to/bmesh-parity/repos/bmesh-guides/blender"
 builder = runpy.run_path(root + "/build.py", run_name="radial_illustrations")
 builder["build_all"](style_name="light")
 builder["render_all"](percentage=100)
@@ -159,7 +159,7 @@ even when its normal tool directory is read-only.
 Run this from the parent workspace.
 
 ```bash
-blender bmesh-guides/blender/radial-mesh.blend
+blender repos/bmesh-guides/blender/radial-mesh.blend
 ```
 
 The sandbox launcher shares the host's dynamic linker cache and
@@ -168,7 +168,7 @@ or Intel oneAPI on the Arch Linux setup, use these library paths.
 
 ```bash
 LD_LIBRARY_PATH="/opt/rocm/lib:/opt/intel/oneapi/compiler/latest/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-  blender bmesh-guides/blender/radial-mesh.blend
+  blender repos/bmesh-guides/blender/radial-mesh.blend
 ```
 
 Launch Blender graphically inside the same sandbox as the MCP server if you
@@ -314,17 +314,40 @@ need a deliberate rendering policy before they are used in guide figures.
 
 ## Batch generation and validation
 
-From the parent workspace root:
+Run these commands from the `bmesh-parity` workspace root. For WebP export,
+install ImageMagick 7 with WebP support and put `magick` on Blender's `PATH`.
+Set `AGENT_RUNNER_TMPDIR` to a scratch directory if running outside the runner.
+To review a build without replacing any tracked files, run
 
 ```bash
-python -m unittest discover -s bmesh-guides/blender -p test_topology.py
-blender --background --factory-startup --python bmesh-guides/blender/build.py -- --style light --render
-blender --background bmesh-guides/blender/radial-mesh.blend --python bmesh-guides/blender/verify_scene.py
+scratch="${AGENT_RUNNER_TMPDIR:?}/export-pipeline"
+blender --background --factory-startup --python-exit-code 1 \
+  --python repos/bmesh-guides/blender/build.py -- --style light \
+  --output "$scratch/figure.blend" --render-dir "$scratch/renders" \
+  --export-webp "$scratch/assets"
 ```
 
-The batch generator writes the default asset. For an experiment, supply
-`--output /absolute/path/experiment.blend` so it does not replace the tracked
-asset. `--percentage 60` produces faster review images. Rendering inherits the
+`--export-webp` renders each scene once. It writes a lossless WebP with
+the render's base name and a 780-pixel-wide PNG beside the original PNG.
+For example, inspect `assets/edge-radial-light.webp` at full size and
+`renders/edge-radial-light-phone.png` at 390 CSS pixels in the scratch
+directory. The phone copy keeps the render's aspect ratio.
+
+After review, omit the three output paths to update the tracked scene
+and all WebPs in `repos/bmesh-guides/assets/illustrations/`. The PNGs
+stay in `repos/bmesh-guides/blender/renders/` by default.
+
+```bash
+blender --background --factory-startup --python-exit-code 1 \
+  --python repos/bmesh-guides/blender/build.py -- --style light --export-webp
+python -m unittest discover -s repos/bmesh-guides/blender -p test_topology.py
+blender --background repos/bmesh-guides/blender/radial-mesh.blend \
+  --python-exit-code 1 --python repos/bmesh-guides/blender/verify_scene.py
+```
+
+Use `--render` alone for PNG renders without ImageMagick. `--output` controls
+only the blend path. For faster review, add `--percentage 60` to the scratch
+command. Export to the guide directory requires full size. Rendering inherits the
 current scene's engine; the tested scenes use EEVEE with 256 render samples,
 orthographic cameras, Standard colour management and emission materials for
 consistent technical colours. The disk and face figures render at 1800 × 1100. The radial book uses
@@ -342,10 +365,11 @@ The guide repo's `.gitattributes` tracks `blender/*.blend` with Git LFS. Python,
 JSON and Markdown remain ordinary Git files. Generated previews and renders,
 Python caches and numbered Blender backups are ignored.
 
-On a fresh checkout, run `git lfs install` and `git lfs pull`. To save a change,
+On a fresh checkout, run `git -C repos/bmesh-guides lfs install` and
+`git -C repos/bmesh-guides lfs pull`. To save a change,
 regenerate, review the images, export the blend, and inspect the source diff.
 Stage `.gitattributes`, `blender/radial-mesh.blend`, and the changed sources
-together. Use `git lfs ls-files` after staging to confirm the asset is tracked.
+together. Use `git -C repos/bmesh-guides lfs ls-files` after staging to confirm the asset is tracked.
 Exclude generated preview/render images from commits. Commit or push only when
 explicitly requested.
 

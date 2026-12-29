@@ -125,11 +125,28 @@ requires source research. Keep third-party add-on code outside this repo.
 
 ## Verification and version control
 
-From the parent workspace root, run:
+From the `bmesh-parity` workspace root, render to scratch first.
+`--export-webp` uses ImageMagick 7 (`magick` with WebP support).
 
 ```bash
-python -m unittest discover -s bmesh-guides/blender -p test_topology.py
-blender --background bmesh-guides/blender/radial-mesh.blend --python bmesh-guides/blender/verify_scene.py
+scratch="${AGENT_RUNNER_TMPDIR:?}/export-pipeline"
+blender --background --factory-startup --python-exit-code 1 \
+  --python repos/bmesh-guides/blender/build.py -- --style light \
+  --output "$scratch/figure.blend" --render-dir "$scratch/renders" \
+  --export-webp "$scratch/assets"
+```
+
+Inspect each lossless WebP under `$scratch/assets` at full size and its
+780-pixel-wide `-phone.png` beside the render under `$scratch/renders` at
+390 CSS pixels. After review, regenerate the tracked scene and all WebPs
+in `repos/bmesh-guides/assets/illustrations/` and run the checks.
+
+```bash
+blender --background --factory-startup --python-exit-code 1 \
+  --python repos/bmesh-guides/blender/build.py -- --style light --export-webp
+python -m unittest discover -s repos/bmesh-guides/blender -p test_topology.py
+blender --background repos/bmesh-guides/blender/radial-mesh.blend \
+  --python-exit-code 1 --python repos/bmesh-guides/blender/verify_scene.py
 ```
 
 In live Blender, `runpy.run_path(path_to_verify_scene_py, run_name="__main__")`
