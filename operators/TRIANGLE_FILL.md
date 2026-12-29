@@ -16,6 +16,13 @@ Where `edgeloop_fill` caps a
 *single* closed loop with one n-gon, triangle-fill is the general case: many
 edges, possibly enclosing several regions and holes, filled with triangles.
 
+[![The wire hexagon 0–1–2–3–4–5–0 gains four counterclockwise triangles with the same six vertices.](../assets/illustrations/triangle-fill-hexagon-light.webp)](../assets/illustrations/triangle-fill-hexagon-light.webp)
+
+*With beautify and dissolve off, the fill adds the three heavy diagonals 2–4, 1–4 and 1–5. Follow the arrows on either side of each diagonal. The two triangles use it in opposite directions.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    input: a closed loop of 6 edges, no face inside (the fill faces the reader)
 
@@ -27,6 +34,8 @@ edges, possibly enclosing several regions and holes, filled with triangles.
         \             /
          0 _________ 5
 ```
+
+</details>
 
 The fill engine is a scanline sweep (§1.2.4), not a constrained-Delaunay
 triangulation. It does not consume the [Constrained Delaunay triangulation

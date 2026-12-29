@@ -7257,6 +7257,91 @@
           "highlight_edges": ["s1"], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "triangle-fill-hexagon",
+      "scene": "RM.81 Triangle Fill hexagon",
+      "source": "operators/TRIANGLE_FILL.md introduction",
+      "states": {
+        "before": {
+          "vertices": {
+            "0": [-2, -4, 0], "1": [-4, 0, 0], "2": [-2, 4, 0],
+            "3": [2, 4, 0], "4": [4, 0, 0], "5": [2, -4, 0]
+          },
+          "edges": [
+            {"id": "e01", "vertices": ["0", "1"]},
+            {"id": "e12", "vertices": ["1", "2"]},
+            {"id": "e23", "vertices": ["2", "3"]},
+            {"id": "e34", "vertices": ["3", "4"]},
+            {"id": "e45", "vertices": ["4", "5"]},
+            {"id": "e50", "vertices": ["5", "0"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "0": [-2, -4, 0], "1": [-4, 0, 0], "2": [-2, 4, 0],
+            "3": [2, 4, 0], "4": [4, 0, 0], "5": [2, -4, 0]
+          },
+          "edges": [
+            {"id": "e01", "vertices": ["0", "1"]},
+            {"id": "e12", "vertices": ["1", "2"]},
+            {"id": "e23", "vertices": ["2", "3"]},
+            {"id": "e34", "vertices": ["3", "4"]},
+            {"id": "e45", "vertices": ["4", "5"]},
+            {"id": "e50", "vertices": ["5", "0"]},
+            {"id": "e24", "vertices": ["2", "4"]},
+            {"id": "e14", "vertices": ["1", "4"]},
+            {"id": "e15", "vertices": ["1", "5"]}
+          ],
+          "faces": [
+            {
+              "id": "A", "vertices": ["4", "3", "2"],
+              "edges": ["e34", "e23", "e24"], "loops": ["A4", "A3", "A2"]
+            },
+            {
+              "id": "B", "vertices": ["4", "2", "1"],
+              "edges": ["e24", "e12", "e14"], "loops": ["B4", "B2", "B1"]
+            },
+            {
+              "id": "C", "vertices": ["5", "4", "1"],
+              "edges": ["e45", "e14", "e15"], "loops": ["C5", "C4", "C1"]
+            },
+            {
+              "id": "D", "vertices": ["5", "1", "0"],
+              "edges": ["e15", "e01", "e50"], "loops": ["D5", "D1", "D0"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 12.8,
+        "resolution": [1440, 2880],
+        "model_scale": 0.55,
+        "model_offset": [0, -0.26],
+        "label_size": 0.46,
+        "label_offsets": {
+          "0": [0, -0.39], "1": [-0.38, 0], "2": [0, 0.39],
+          "3": [0, 0.39], "4": [0.38, 0], "5": [0, -0.39]
+        },
+        "before": {
+          "vertex_labels": ["0", "1", "2", "3", "4", "5"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["0", "1", "2", "3", "4", "5"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "spatial_perimeter_inset": 0.36,
+          "highlight_edges": ["e24", "e14", "e15"],
+          "highlight_loops": [
+            "A4", "A3", "A2", "B4", "B2", "B1",
+            "C5", "C4", "C1", "D5", "D1", "D0"
+          ]
+        }
+      }
     }
   ],
   "samples": []
