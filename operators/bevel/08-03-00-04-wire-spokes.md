@@ -109,7 +109,10 @@ topology-only comparison and fail an attribute-aware one.
 
 **The five things the rule pins.**
 
-1. **Which elements are candidate attachment points: boundverts, and only
+<ol markdown>
+<li markdown="block" value="1">
+
+**Which elements are candidate attachment points: boundverts, and only
    boundverts.** The attachment set is the ring's **boundverts** — `n − 1` of them at
    a terminal (§8.3.0.2's count) and `s` of them, one per sector, at a junction
    (§7.6.1). It is **not** the ring's *vertex* set: the ring also carries the
@@ -139,7 +142,10 @@ topology-only comparison and fail an attribute-aware one.
    > that position belongs to `interior_1`, and minting a pivot there is the "fan
    > trap" §8.3.0.2 exists to prevent.
 
-2. **Which boundvert: the geometrically nearest one to the wire's far end.** The
+</li>
+<li markdown="block" value="2">
+
+**Which boundvert: the geometrically nearest one to the wire's far end.** The
    metric is plain Euclidean distance between the boundvert's *final* position (after
    the width-reconciliation pass of §7.6.4 — the ring is finished before the post-pass
    runs) and the far endpoint's position. Squared distance gives the same argmin; use
@@ -155,7 +161,10 @@ topology-only comparison and fail an attribute-aware one.
    walk was anchored, which is an order-of-construction artefact of exactly the kind the
    warning below is about. Skipping the scan (leaving junction ties arbitrary) is *not*
    what this licenses.
-3. **The far end is untouched — unless it is itself beveled.** In the ordinary case
+</li>
+<li markdown="block" value="3">
+
+**The far end is untouched — unless it is itself beveled.** In the ordinary case
    the far endpoint is some other vertex of the mesh that the bevel never looks at
    (typically a valence-1 tip): it is **not** moved, not split, not consumed. If the
    far end *is* also a beveled vertex, then it too is being consumed, and the wire has
@@ -213,6 +222,16 @@ topology-only comparison and fail an attribute-aware one.
    `offset = 0.4`, the first grid's centre beveled along `+x` and the second's along
    `+y` (so the two rings are *not* translates of one another and nothing ties):
 
+   [![The wire between centres A and B moves to the +y flank of A and the −x flank of B.](../../assets/illustrations/bevel-wire-pair-light.webp)](../../assets/illustrations/bevel-wire-pair-light.webp)
+
+   *This plan view isolates the wire and the two triangular fills.
+   The heavy line joins `A +y` to `B −x` after the cut. Its squared
+   length is 0.05. Choosing `B leg` by distance to the old centre A
+   would give a squared length of 0.29.*
+
+   <details markdown>
+   <summary>Text diagram</summary>
+
    ```text
        ring A                          ring B
          −y flank  (1.0, 0.6, 0)         −x flank  (1.1, 1.6, 0)   ◀── the oracle's far end
@@ -223,8 +242,13 @@ topology-only comparison and fail an attribute-aware one.
        per-end argmin to the far old centre:  (1.0,1.4) ↔ (1.5,1.2)   d² = 0.29
    ```
 
+   </details>
+
    The oracle re-points the wire onto `(1.1, 1.6, 0)`. Scan the product.
-4. **`segments ≥ 2` changes nothing.** The boundvert count is a function of the disk
+</li>
+<li markdown="block" value="4">
+
+**`segments ≥ 2` changes nothing.** The boundvert count is a function of the disk
    alone — `n − 1` at a terminal (§8.3.0.2, "How you count"), `s` at a junction
    (§7.6.1) — and is independent of `segments`; the attachment set is that boundvert
    set; and the post-pass is the same. A larger `segments` moves the boundverts (they
@@ -232,11 +256,17 @@ topology-only comparison and fail an attribute-aware one.
    rungs *between* them) and adds interior verts to the fill, but never adds an
    attachment candidate. In particular the wire never attaches to a profile-chain
    rung, however much closer to it one might happen to lie (point 1).
-5. **Wire spokes carry nothing across the bevel.** They have no faces, hence no corner
+</li>
+<li markdown="block" value="5">
+
+**Wire spokes carry nothing across the bevel.** They have no faces, hence no corner
    run, hence no role in the seam / sharp propagation of §6.7.1.1 (which is an AND over
    a rebuilt face's corner run) and no role in the customdata donor rules of §6.6.1
    (which are keyed on faces). A wire spoke is not a donor for anything. What it does
    keep is its *own* edge attributes, per the re-point framing above.
+
+</li>
+</ol>
 
 **Is the re-pointed wire in `edges.out`?** **No.** §6.3's output rule reports a new
 edge iff it is incident to at least one **minted bevel face**, and the re-attached

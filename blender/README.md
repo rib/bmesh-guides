@@ -43,6 +43,7 @@ they do not execute automatically.
 | `RM.22 Bevel terminal gap` | The gap between leg_c and leg_a leaves one side of the triangle exposed. | The fill runs start → end → leg → start. The strip uses end → start and f3 uses leg → end. |
 | `RM.23 Bevel terminal quad` | At valence five, one segment gives a quad. | start → end → leg_1 → leg_2 → start |
 | `RM.24 Bevel terminal pentagon` | At valence six, one segment gives a pentagon. | start → end → leg_1 → leg_2 → leg_3 → start |
+| `RM.25 Bevel wire pair` | The wire moves from the two grid centres to the closest pair of ring vertices. | The wire joins A +y to B −x and has an empty radial in both views. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -158,7 +159,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all twenty-six renders using MCP `look(image=absolute_path)` or the local
+Inspect all twenty-seven renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -296,6 +297,11 @@ The eighteenth and nineteenth pairs show the whole faces in
 Both isolate the perimeter before adding a face. In the outside
 view, follow the arrows from `end` to `leg_1` on the left and
 from the last leg vertex to `start` on the right.
+The twentieth pair shows the closest pair in point 3 of
+[Bevel §8.3.0.4](../operators/bevel/08-03-00-04-wire-spokes.md).
+Both panels use one plan scale. The heavy wire joins the +y flank
+of A to the −x flank of B after the cut. The leg vertex of B is
+the alternative an independent scan would pick.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -516,6 +522,7 @@ The terminal fan renders at 1440 × 2304 as `bevel-terminal-fan-light.png`.
 The open fan renders at 1440 × 2820 as `bevel-terminal-gap-light.png`.
 The two whole faces render at 1440 × 2112 as `bevel-terminal-quad-light.png`
 and `bevel-terminal-pentagon-light.png`.
+The wire pair renders at 1440 × 2640 as `bevel-wire-pair-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -530,8 +537,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bevel-chamfer-winding`, `bevel-cap-donor`, `bevel-edge-strip`,
 `bevel-junction-patch`, `bevel-strip-blocks`, `bevel-profile-chain`,
 `bevel-folded-tee`, `bevel-strip-winding`, `bevel-terminal-fan`,
-`bevel-terminal-gap`, `bevel-terminal-quad` or `bevel-terminal-pentagon`
-to inspect another pair.
+`bevel-terminal-gap`, `bevel-terminal-quad`, `bevel-terminal-pentagon`
+or `bevel-wire-pair` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse
