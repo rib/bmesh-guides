@@ -586,6 +586,18 @@ inputs die" folklore. (It is a straight *row*, not the L of §8 and §11 —
 that shape has no chord and is a different fixture.) Verts `0..7` lie in
 the `z = 0` plane; verts `8..11` carry two quad fins out of plane.
 
+[![The join removes 1–4 and adds the octagon 0 → 1 → 2 → 6 → 7 → 3 → 4 → 5 → 0. The quad f2 still follows 2 → 6 → 7 → 3 → 2. Both fins remain on 2–3.](../assets/illustrations/dissolve-faces-survivor-light.webp)](../assets/illustrations/dissolve-faces-survivor-light.webp)
+
+*Before, the input row runs from `f0` through `f1` to `f2`.
+The fins on 2–3 extend up to 8–9 for `f3` and down to 10–11 for
+`f4`. Lines that cross without a dot pass at different depths.
+After the join, the heavy outline encloses the new octagon.
+Each inset dot starts an arrow around `f2`. This quad overlaps the
+right end of the octagon. Cleanup in §5 removes `f2`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    The row, seen face-on (z = 0). The chord {2,3} is the ONLY edge drawn
    with a doubled glyph (#). It carries two extra fins (f3 at +z, f4 at
@@ -607,6 +619,8 @@ the `z = 0` plane; verts `8..11` carry two quad fins out of plane.
    boundary; the chord {2,3} and the manifold edge {1,4} are its only
    two interior edges.
 ```
+
+</details>
 
 Classify each edge of each input face (§4.1.1):
 

@@ -73,6 +73,7 @@ they do not execute automatically.
 | `RM.52 Create Grid lattice` | Three rows of four vertices form six rectangular cells. | Follow 0 → 1 → 5 → 4 → 0 and 1 → 2 → 6 → 5 → 1 on either side of 1–5. |
 | `RM.53 Create UV-Sphere bands` | Two quads share one equatorial edge. | The upper quad follows P(2,1) → P(2,0) and the lower one P(2,0) → P(2,1). |
 | `RM.54 Create UV-Sphere caps` | A single band separates two pole fans. | Follow north_pole → P(1,1) → P(1,0) → north_pole and south_pole → P(2,0) → P(2,1) → south_pole. |
+| `RM.55 Dissolve Faces survivor` | Two fins share 2–3 with f1 and f2. The join removes f1 but leaves f2 under the new octagon. | Follow f2 around 2 → 6 → 7 → 3 → 2 in both views. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -188,7 +189,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all fifty-six renders using MCP `look(image=absolute_path)` or the local
+Inspect all fifty-seven renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -500,6 +501,13 @@ in each sector. The north triangle follows its rim to the right
 and the south triangle follows its rim to the left. The quad
 uses each edge in the opposite direction.
 
+The fiftieth pair shows the survivor in
+[Dissolve Faces §4.1.4](../operators/DISSOLVE_FACES.md#414-the-survivor-rule-and-a-worked-trace).
+The two fins on 2–3 reach 1.2 units above and below the row of
+unit quads. The heavy outline traces the new octagon. The inset
+arrows follow f2, which still shares three edges with the octagon
+before cleanup removes f2.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -749,6 +757,7 @@ The cube renders at 1440 × 3120 as `create-cube-corners-light.png`.
 The lattice renders at 1440 × 3120 as `create-grid-lattice-light.png`.
 The bands render at 1440 × 2592 as `create-uvsphere-bands-light.png`.
 The pole triangles render at 1440 × 2880 as `create-uvsphere-caps-light.png`.
+The survivor renders at 1440 × 2592 as `dissolve-faces-survivor-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -772,8 +781,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bisect-edges-triangle`, `bridge-loops-open-band`, `bridge-loops-rung`,
 `bridge-loops-shared-end`, `contextual-create-chain`, `contextual-create-cloud`,
 `create-cone-caps`, `create-cone-wall`, `create-cube-corners`,
-`create-grid-lattice`, `create-uvsphere-bands` or `create-uvsphere-caps`
-to inspect another pair.
+`create-grid-lattice`, `create-uvsphere-bands`, `create-uvsphere-caps` or
+`dissolve-faces-survivor` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse
