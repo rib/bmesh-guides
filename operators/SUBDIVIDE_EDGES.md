@@ -2826,6 +2826,14 @@ therefore reaches the fallback, which is the whole point of the shape.
 
 Now count which of `F`'s pairs any surviving cell of `G` can still carry:
 
+[![G holds all six shared cuts before the fill. In the four-by-four grid, A3 and B1 lie opposite each other in the upper-right cell.](../assets/illustrations/subdivide-edges-corner-cell-light.webp)](../assets/illustrations/subdivide-edges-corner-cell-light.webp)
+
+*The heavy outline marks the only cell of `G` with a cut from each shared rim.
+With `G` filled first, `F` lays B3–A1 and B2–A2 but drops B1–A3.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
    G's grid at N = 3 — an (N+1) x (N+1) = 4 x 4 lattice of cells.
    Rim {v0,v1} (top, shared with F)   carries cut verts A1 A2 A3, A3 nearest v1.
@@ -2851,6 +2859,8 @@ Now count which of `F`'s pairs any surviving cell of `G` can still carry:
    a pair by way of one.  The cells' other corners — G's interior grid verts and
    the cut verts of G's two UNSHARED rims — F does not carry at all.)
 ```
+
+</details>
 
 - A cell touches the `{v0,v1}` rim **or** the `{v1,v2}` rim, but only the single
   **corner cell at `v1`** touches both. That one cell carries exactly one cut

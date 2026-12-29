@@ -89,6 +89,7 @@ they do not execute automatically.
 | `RM.68 Reverse Faces winding` | The quad keeps its first corner at a. | The walk changes from a → b → c → d → a to a → d → c → b → a. |
 | `RM.69 Rotate Edges diamond` | The new edge a–c replaces e. | Follow a → b → c → d → a around both diamonds. |
 | `RM.70 Rotate Edges grid` | Four of five selected edges rotate. | From 3 follow the thin edge to 4 below, then trace the two new edges from 3 to 1 and 2. |
+| `RM.71 Subdivide Edges corner cell` | Only the cell at v1 holds a cut from each shared rim. | Follow v0 → A1 → A2 → A3 → v1 → B1 → B2 → B3 → v2 in both views. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -204,7 +205,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all seventy-two renders using MCP `look(image=absolute_path)` or the local
+Inspect all seventy-three renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -620,6 +621,14 @@ With `use_ccw` false the four rotations create edges from 6 to 4,
 4 to 2, 3 to 1 and 3 to 2, in that order. Edge 3–4 stays in
 place. Its last proposed replacement would pass through 4.
 
+The sixty-sixth pair shows G in
+[Subdivide Edges §7.1.3](../operators/SUBDIVIDE_EDGES.md#713-granularity-per-connect-not-per-face-partial-stripping-is-real).
+With three cuts per side, G has sixteen rim vertices before
+the fill. With the anchor at v0 in the upper left, the bars
+of [§9.5.1](../operators/SUBDIVIDE_EDGES.md#951-fully-cut-quad-the-n1-n1-grid) run down the page.
+The cell at v2 keeps G’s handle. The heavy outline marks
+the cell at v1, where A3 and B1 lie opposite each other.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -885,6 +894,7 @@ The two wires render at 1440 × 1440 as `remove-doubles-wires-light.png`.
 The reversed quad renders at 1440 × 2064 as `reverse-faces-winding-light.png`.
 The diamond renders at 1440 × 2880 as `rotate-edges-diamond-light.png`.
 The grid renders at 1440 × 2880 as `rotate-edges-grid-light.png`.
+The corner cell renders at 1440 × 2880 as `subdivide-edges-corner-cell-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -913,7 +923,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `edgenet-fill-winding`, `edgenet-prepare-square`, `grid-fill-quads`,
 `holes-fill-pentagon`, `inset-one-seam`, `inset-hub`, `join-triangles-pair`,
 `poke-fan`, `recalc-shared-edge`, `remove-doubles-wires`,
-`reverse-faces-winding`, `rotate-edges-diamond` or `rotate-edges-grid` to inspect another pair.
+`reverse-faces-winding`, `rotate-edges-diamond`, `rotate-edges-grid`
+or `subdivide-edges-corner-cell` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse
