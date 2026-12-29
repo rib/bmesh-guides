@@ -2462,6 +2462,154 @@
           }
         }
       }
+    },
+    {
+      "id": "bevel-terminal-quad",
+      "scene": "RM.23 Bevel terminal quad",
+      "source": "operators/bevel/08-03-00-02-terminal-fill.md §8.3.0.2",
+      "states": {
+        "before": {
+          "vertices": {
+            "start": [2.71, 1.52, 0],
+            "end": [-2.71, 1.52, 0],
+            "leg_1": [-2.71, -1.52, 0],
+            "leg_2": [2.71, -1.52, 0]
+          },
+          "edges": [
+            {"id": "e0", "vertices": ["start", "end"]},
+            {"id": "e1", "vertices": ["end", "leg_1"]},
+            {"id": "e2", "vertices": ["leg_1", "leg_2"]},
+            {"id": "e3", "vertices": ["leg_2", "start"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "start": [2.71, 1.52, 0],
+            "end": [-2.71, 1.52, 0],
+            "leg_1": [-2.71, -1.52, 0],
+            "leg_2": [2.71, -1.52, 0]
+          },
+          "edges": [
+            {"id": "e0", "vertices": ["start", "end"]},
+            {"id": "e1", "vertices": ["end", "leg_1"]},
+            {"id": "e2", "vertices": ["leg_1", "leg_2"]},
+            {"id": "e3", "vertices": ["leg_2", "start"]}
+          ],
+          "faces": [
+            {"id": "quad", "vertices": ["start", "end", "leg_1", "leg_2"], "edges": ["e0", "e1", "e2", "e3"], "loops": ["L0", "L1", "L2", "L3"]}
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 10.56,
+        "resolution": [1440, 2112],
+        "model_scale": 1,
+        "model_offset": [0, -0.31],
+        "label_size": 0.4,
+        "spatial_perimeter_inset": 0.23,
+        "winding_head_length": 0.275,
+        "before": {
+          "vertex_labels": ["start", "end", "leg_1", "leg_2"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "label_offsets": {"start": [0, 0.37], "end": [0, 0.37], "leg_1": [0, -0.37], "leg_2": [0, -0.37]}
+        },
+        "after": {
+          "vertex_labels": ["start", "end", "leg_1", "leg_2"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": ["L0", "L1", "L2", "L3"],
+          "label_offsets": {"start": [0, 0.37], "end": [0, 0.37], "leg_1": [0, -0.37], "leg_2": [0, -0.37]}
+        }
+      }
+    },
+    {
+      "id": "bevel-terminal-pentagon",
+      "scene": "RM.24 Bevel terminal pentagon",
+      "source": "operators/bevel/08-03-00-02-terminal-fill.md §8.3.0.2",
+      "states": {
+        "before": {
+          "vertices": {
+            "start": [1.55, 1.52, 0],
+            "end": [-1.55, 1.52, 0],
+            "leg_1": [-2.71, -0.44, 0],
+            "leg_2": [0, -1.52, 0],
+            "leg_3": [2.71, -0.44, 0]
+          },
+          "edges": [
+            {"id": "e0", "vertices": ["start", "end"]},
+            {"id": "e1", "vertices": ["end", "leg_1"]},
+            {"id": "e2", "vertices": ["leg_1", "leg_2"]},
+            {"id": "e3", "vertices": ["leg_2", "leg_3"]},
+            {"id": "e4", "vertices": ["leg_3", "start"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "start": [1.55, 1.52, 0],
+            "end": [-1.55, 1.52, 0],
+            "leg_1": [-2.71, -0.44, 0],
+            "leg_2": [0, -1.52, 0],
+            "leg_3": [2.71, -0.44, 0]
+          },
+          "edges": [
+            {"id": "e0", "vertices": ["start", "end"]},
+            {"id": "e1", "vertices": ["end", "leg_1"]},
+            {"id": "e2", "vertices": ["leg_1", "leg_2"]},
+            {"id": "e3", "vertices": ["leg_2", "leg_3"]},
+            {"id": "e4", "vertices": ["leg_3", "start"]}
+          ],
+          "faces": [
+            {"id": "pentagon", "vertices": ["start", "end", "leg_1", "leg_2", "leg_3"], "edges": ["e0", "e1", "e2", "e3", "e4"], "loops": ["L0", "L1", "L2", "L3", "L4"]}
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 10.56,
+        "resolution": [1440, 2112],
+        "model_scale": 1,
+        "model_offset": [0, -0.31],
+        "label_size": 0.4,
+        "spatial_perimeter_inset": 0.23,
+        "winding_head_length": 0.275,
+        "before": {
+          "vertex_labels": ["start", "end", "leg_1", "leg_2", "leg_3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "label_offsets": {
+            "start": [0, 0.37],
+            "end": [0, 0.37],
+            "leg_1": [-0.05, -0.52],
+            "leg_2": [0, -0.37],
+            "leg_3": [0.05, -0.52]
+          }
+        },
+        "after": {
+          "vertex_labels": ["start", "end", "leg_1", "leg_2", "leg_3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": ["L0", "L1", "L2", "L3", "L4"],
+          "label_offsets": {
+            "start": [0, 0.37],
+            "end": [0, 0.37],
+            "leg_1": [-0.05, -0.52],
+            "leg_2": [0, -0.37],
+            "leg_3": [0.05, -0.52]
+          }
+        }
+      }
     }
   ],
   "samples": []

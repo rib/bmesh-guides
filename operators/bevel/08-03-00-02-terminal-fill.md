@@ -223,6 +223,15 @@ numbering convention, `leg_1` sits next to **`end`** and the last leg vert
 (`leg_2` / `leg_3`) sits next to **`start`**. The diagrams fix *adjacency*, not the
 viewing side; for the face's orientation see "The winding" above:
 
+[![One quad follows start → end → leg_1 → leg_2 → start with no diagonal.](../../assets/illustrations/bevel-terminal-quad-light.webp)](../../assets/illustrations/bevel-terminal-quad-light.webp)
+
+*At valence 5 with one segment, the fill is one quad. This outside
+view isolates the ring above. Below, each inset dot starts an arrow
+along one side of the face. Follow `leg_2` back to `start`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
    valence 5, segments = 1 — FOUR boundverts (2 leg verts) ⇒ NO FAN, emit whole
 
@@ -238,6 +247,21 @@ viewing side; for the face's orientation see "The winding" above:
     start — and add the diagonal leg_2–end, splitting this into two triangles.
     BMesh does NOT do that at four boundverts. The face stays a quad.)
 
+```
+
+</details>
+
+[![One pentagon follows start → end → leg_1 → leg_2 → leg_3 → start with no diagonal.](../../assets/illustrations/bevel-terminal-pentagon-light.webp)](../../assets/illustrations/bevel-terminal-pentagon-light.webp)
+
+*At valence 6 with one segment, the fill is one pentagon. The upper
+view shows the isolated ring from outside. Each inset dot below starts
+an arrow along one side of the face. From `leg_2`, pass through
+`leg_3` to return to `start`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
+```text
 
    valence 6, segments = 1 — FIVE boundverts (3 leg verts) ⇒ NO FAN, emit whole
 
@@ -250,6 +274,8 @@ viewing side; for the face's orientation see "The winding" above:
    ring: start → end → leg_1 → leg_2 → leg_3 → (back to start)
                                             faces: 1 (no diagonals)
 ```
+
+</details>
 
 Emitting the face in the *listed* order while numbering the legs the other way round
 (putting `leg_1` next to `start`) produces a **self-intersecting, bow-tie n-gon** —

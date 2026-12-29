@@ -41,6 +41,8 @@ they do not execute automatically.
 | `RM.20 Bevel strip winding` | Four long edges join the two profile chains. | The middle quad runs P1^p → P2^q → P1^q → P2^p → P1^p. |
 | `RM.21 Bevel terminal fan` | A diagonal from leg to peak splits the terminal ring. | The left triangle follows peak → end → leg → peak and the right follows start → peak → leg → start. |
 | `RM.22 Bevel terminal gap` | The gap between leg_c and leg_a leaves one side of the triangle exposed. | The fill runs start → end → leg → start. The strip uses end → start and f3 uses leg → end. |
+| `RM.23 Bevel terminal quad` | At valence five, one segment gives a quad. | start → end → leg_1 → leg_2 → start |
+| `RM.24 Bevel terminal pentagon` | At valence six, one segment gives a pentagon. | start → end → leg_1 → leg_2 → leg_3 → start |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -156,7 +158,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all twenty-four renders using MCP `look(image=absolute_path)` or the local
+Inspect all twenty-six renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -289,6 +291,11 @@ The seventeenth pair shows the open fan in
 The local view keeps the empty sector at upper right. The heavy
 stroke marks `E` before the cut and the exposed side of the fill
 afterward. The strip and `f3` share the other two sides.
+The eighteenth and nineteenth pairs show the whole faces in
+[Bevel §8.3.0.2](../operators/bevel/08-03-00-02-terminal-fill.md#terminal-leg-numbering).
+Both isolate the perimeter before adding a face. In the outside
+view, follow the arrows from `end` to `leg_1` on the left and
+from the last leg vertex to `start` on the right.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -507,6 +514,8 @@ The folded tee renders at 1440 × 1872 as `bevel-folded-tee-light.png`.
 The strip winding renders at 1440 × 2016 as `bevel-strip-winding-light.png`.
 The terminal fan renders at 1440 × 2304 as `bevel-terminal-fan-light.png`.
 The open fan renders at 1440 × 2820 as `bevel-terminal-gap-light.png`.
+The two whole faces render at 1440 × 2112 as `bevel-terminal-quad-light.png`
+and `bevel-terminal-pentagon-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -520,8 +529,9 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `beautify-area`, `beautify-entry`, `bevel-adjacent-corners`,
 `bevel-chamfer-winding`, `bevel-cap-donor`, `bevel-edge-strip`,
 `bevel-junction-patch`, `bevel-strip-blocks`, `bevel-profile-chain`,
-`bevel-folded-tee`, `bevel-strip-winding`, `bevel-terminal-fan` or
-`bevel-terminal-gap` to inspect another pair.
+`bevel-folded-tee`, `bevel-strip-winding`, `bevel-terminal-fan`,
+`bevel-terminal-gap`, `bevel-terminal-quad` or `bevel-terminal-pentagon`
+to inspect another pair.
 
 ```bash
 id=radial-loop-reverse
