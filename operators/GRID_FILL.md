@@ -16,6 +16,15 @@ and [triangle-fill](TRIANGLE_FILL.md) tiles an arbitrary edge net with
 `(cols−1) × (rows−1)` array of quads spanning a four-sided boundary, and it is
 the only fill in the family that **creates new vertices** (the lattice interior).
 
+[![An empty square frame with eight vertices becomes four quads that meet at the new centre vertex C.](../assets/illustrations/grid-fill-quads-light.webp)](../assets/illustrations/grid-fill-quads-light.webp)
+
+*The heavy sides 0–1–2 and 3–4–5 are the input. Grid Fill finds
+the rails 0–6–3 and 2–7–5 in the mesh. It reuses all eight perimeter
+edges and joins C to 1, 7, 4 and 6. Each new edge separates two quads.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    input: two opposing open edge loops          after grid_fill:
    plus two connecting rail sides               a regular grid of quads
@@ -30,6 +39,8 @@ the only fill in the family that **creates new vertices** (the lattice interior)
    8 perimeter verts, no interior, no face      one new interior vert C,
                                                 four quads, perimeter reused
 ```
+
+</details>
 
 The single most important classification fact — the one that resolves the
 standing question in

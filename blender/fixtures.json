@@ -5375,6 +5375,104 @@
           "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "grid-fill-quads",
+      "scene": "RM.60 Grid Fill quads",
+      "source": "operators/GRID_FILL.md introduction",
+      "states": {
+        "before": {
+          "vertices": {
+            "0": [0, 0, 0], "1": [1, 0, 0], "2": [2, 0, 0],
+            "3": [0, 2, 0], "4": [1, 2, 0], "5": [2, 2, 0],
+            "6": [0, 1, 0], "7": [2, 1, 0]
+          },
+          "edges": [
+            {"id": "e01", "vertices": ["0", "1"]},
+            {"id": "e34", "vertices": ["3", "4"]},
+            {"id": "e12", "vertices": ["1", "2"]},
+            {"id": "e45", "vertices": ["4", "5"]},
+            {"id": "e06", "vertices": ["0", "6"]},
+            {"id": "e63", "vertices": ["6", "3"]},
+            {"id": "e27", "vertices": ["2", "7"]},
+            {"id": "e75", "vertices": ["7", "5"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "0": [0, 0, 0], "1": [1, 0, 0], "2": [2, 0, 0],
+            "3": [0, 2, 0], "4": [1, 2, 0], "5": [2, 2, 0],
+            "6": [0, 1, 0], "7": [2, 1, 0], "C": [1, 1, 0]
+          },
+          "edges": [
+            {"id": "e01", "vertices": ["0", "1"]},
+            {"id": "e34", "vertices": ["3", "4"]},
+            {"id": "e12", "vertices": ["1", "2"]},
+            {"id": "e45", "vertices": ["4", "5"]},
+            {"id": "e06", "vertices": ["0", "6"]},
+            {"id": "e63", "vertices": ["6", "3"]},
+            {"id": "e27", "vertices": ["2", "7"]},
+            {"id": "e75", "vertices": ["7", "5"]},
+            {"id": "eC1", "vertices": ["C", "1"]},
+            {"id": "eC7", "vertices": ["C", "7"]},
+            {"id": "eC4", "vertices": ["C", "4"]},
+            {"id": "eC6", "vertices": ["C", "6"]}
+          ],
+          "faces": [
+            {
+              "id": "f1",
+              "vertices": ["1", "C", "7", "2"],
+              "edges": ["eC1", "eC7", "e27", "e12"],
+              "loops": ["L1_1", "L1_C", "L1_7", "L1_2"]
+            },
+            {
+              "id": "f2",
+              "vertices": ["C", "4", "5", "7"],
+              "edges": ["eC4", "e45", "e75", "eC7"],
+              "loops": ["L2_C", "L2_4", "L2_5", "L2_7"]
+            },
+            {
+              "id": "f3",
+              "vertices": ["0", "6", "C", "1"],
+              "edges": ["e06", "eC6", "eC1", "e01"],
+              "loops": ["L3_0", "L3_6", "L3_C", "L3_1"]
+            },
+            {
+              "id": "f4",
+              "vertices": ["6", "3", "4", "C"],
+              "edges": ["e63", "e34", "eC4", "eC6"],
+              "loops": ["L4_6", "L4_3", "L4_4", "L4_C"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 14.3,
+        "resolution": [1440, 2880],
+        "model_scale": 2.52,
+        "model_offset": [-2.52, -2.84],
+        "label_size": 0.46,
+        "label_offsets": {
+          "0": [0, -0.36], "1": [0, -0.36], "2": [0, -0.36],
+          "3": [0, 0.36], "4": [0, 0.36], "5": [0, 0.36],
+          "6": [-0.34, 0], "7": [0.34, 0], "C": [0.28, 0.31]
+        },
+        "before": {
+          "vertex_labels": ["0", "1", "2", "3", "4", "5", "6", "7"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_edges": ["e01", "e34", "e12", "e45"],
+          "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["0", "1", "2", "3", "4", "5", "6", "7", "C"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_edges": ["e01", "e34", "e12", "e45"],
+          "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []
