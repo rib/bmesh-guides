@@ -184,6 +184,16 @@ in each component (§5.3).
 
 Two quads sharing edge `{1, 2}`, the second wound the wrong way:
 
+[![Both quads use the shared edge from 1 to 2. After the flip, A still runs from 1 to 2 and B runs from 2 to 1.](../assets/illustrations/recalc-shared-edge-light.webp)](../assets/illustrations/recalc-shared-edge-light.webp)
+
+*Each inset dot starts a face’s use of edge 1–2. Follow the solid arrow
+from the dot and the faint arrows around the rest of that face.
+Both uses start at 1. The flood keeps the seed face A unchanged and
+reverses B. A still goes from 1 to 2 while B now goes from 2 to 1.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    face A: 0 -> 1 -> 2 -> 3      (shared edge 1->2 ... A traverses 1 then 2)
    face B: 1 -> 2 -> 5 -> 4      (shared edge 1->2 ... B traverses 1 then 2)
@@ -198,6 +208,8 @@ Two quads sharing edge `{1, 2}`, the second wound the wrong way:
    face B: 1 -> 4 -> 5 -> 2      B traverses 2->1  (opposite direction)
                   -> now consistent; both normals point the same way.
 ```
+
+</details>
 
 A consistently-wound pair (B already `1 -> 4 -> 5 -> 2`) hits the
 `l.vert != l_other.vert` branch, inherits A's flip state unchanged, and is left

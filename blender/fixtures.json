@@ -6066,6 +6066,96 @@
           "highlight_edges": [], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "recalc-shared-edge",
+      "scene": "RM.66 Recalculate Face Normals",
+      "source": "operators/RECALC_FACE_NORMALS.md §4.3",
+      "states": {
+        "before": {
+          "vertices": {
+            "0": [-2, 0, 0], "1": [-1, 0, 0], "4": [0, 0, 0],
+            "3": [-2, 1, 0], "2": [-1, 1, 0], "5": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "01", "vertices": ["0", "1"]},
+            {"id": "12", "vertices": ["1", "2"]},
+            {"id": "23", "vertices": ["2", "3"]},
+            {"id": "30", "vertices": ["3", "0"]},
+            {"id": "25", "vertices": ["2", "5"]},
+            {"id": "54", "vertices": ["5", "4"]},
+            {"id": "41", "vertices": ["4", "1"]}
+          ],
+          "faces": [
+            {
+              "id": "A",
+              "vertices": ["0", "1", "2", "3"],
+              "edges": ["01", "12", "23", "30"],
+              "loops": ["A0", "A1", "A2", "A3"]
+            },
+            {
+              "id": "B",
+              "vertices": ["1", "2", "5", "4"],
+              "edges": ["12", "25", "54", "41"],
+              "loops": ["B1", "B2", "B5", "B4"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "0": [-2, 0, 0], "1": [-1, 0, 0], "4": [0, 0, 0],
+            "3": [-2, 1, 0], "2": [-1, 1, 0], "5": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "01", "vertices": ["0", "1"]},
+            {"id": "12", "vertices": ["1", "2"]},
+            {"id": "23", "vertices": ["2", "3"]},
+            {"id": "30", "vertices": ["3", "0"]},
+            {"id": "25", "vertices": ["2", "5"]},
+            {"id": "54", "vertices": ["5", "4"]},
+            {"id": "41", "vertices": ["4", "1"]}
+          ],
+          "faces": [
+            {
+              "id": "A",
+              "vertices": ["0", "1", "2", "3"],
+              "edges": ["01", "12", "23", "30"],
+              "loops": ["A0", "A1", "A2", "A3"]
+            },
+            {
+              "id": "B",
+              "vertices": ["1", "4", "5", "2"],
+              "edges": ["41", "54", "25", "12"],
+              "loops": ["B1", "B4", "B5", "B2"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 9.6,
+        "resolution": [1440, 2160],
+        "model_scale": 2.8,
+        "model_offset": [2.8, -1.7],
+        "label_size": 0.46,
+        "spatial_perimeter_inset": 0.14,
+        "label_offsets": {
+          "0": [0, -0.37], "1": [0, -0.37], "4": [0, -0.37],
+          "3": [0, 0.37], "2": [0, 0.37], "5": [0, 0.37],
+          "A": [0, 0], "B": [0, 0]
+        },
+        "before": {
+          "vertex_labels": ["0", "1", "2", "3", "4", "5"],
+          "face_labels": ["A", "B"], "edge_labels": [], "loop_labels": [],
+          "highlight_edges": [], "highlight_loops": ["A1", "B1"]
+        },
+        "after": {
+          "vertex_labels": ["0", "1", "2", "3", "4", "5"],
+          "face_labels": ["A", "B"], "edge_labels": [], "loop_labels": [],
+          "highlight_edges": [], "highlight_loops": ["A1", "B2"]
+        }
+      }
     }
   ],
   "samples": []
