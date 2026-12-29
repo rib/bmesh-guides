@@ -5756,6 +5756,149 @@
           "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "inset-hub",
+      "scene": "RM.63 Inset hub",
+      "source": "operators/INSET.md §6.3.1.1",
+      "states": {
+        "before": {
+          "vertices": {
+            "H": [0, 0, 0], "C": [0, -2, 0], "L": [-5, -2, 0], "R": [5, -2, 0],
+            "P0": [-4, 0, 0], "P1": [-3, 3, 0], "P2": [0, 4, 0],
+            "P3": [3, 3, 0], "P4": [4, 0, 0]
+          },
+          "edges": [
+            {"id": "old_A", "vertices": ["C", "L"]},
+            {"id": "old_B", "vertices": ["C", "R"]},
+            {"id": "new_A", "vertices": ["H", "P0"]},
+            {"id": "s1", "vertices": ["H", "P1"]},
+            {"id": "s2", "vertices": ["H", "P2"]},
+            {"id": "s3", "vertices": ["H", "P3"]},
+            {"id": "new_B", "vertices": ["H", "P4"]},
+            {"id": "arc0", "vertices": ["P0", "P1"]},
+            {"id": "arc1", "vertices": ["P1", "P2"]},
+            {"id": "arc2", "vertices": ["P2", "P3"]},
+            {"id": "arc3", "vertices": ["P3", "P4"]}
+          ],
+          "faces": [
+            {
+              "id": "T0",
+              "vertices": ["H", "P1", "P0"],
+              "edges": ["s1", "arc0", "new_A"],
+              "loops": ["T0_H", "T0_P1", "T0_P0"]
+            },
+            {
+              "id": "T1",
+              "vertices": ["H", "P2", "P1"],
+              "edges": ["s2", "arc1", "s1"],
+              "loops": ["T1_H", "T1_P2", "T1_P1"]
+            },
+            {
+              "id": "T2",
+              "vertices": ["H", "P3", "P2"],
+              "edges": ["s3", "arc2", "s2"],
+              "loops": ["T2_H", "T2_P3", "T2_P2"]
+            },
+            {
+              "id": "T3",
+              "vertices": ["H", "P4", "P3"],
+              "edges": ["new_B", "arc3", "s3"],
+              "loops": ["T3_H", "T3_P4", "T3_P3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "H": [0, 0, 0], "C": [0, -2, 0], "L": [-5, -2, 0], "R": [5, -2, 0],
+            "P0": [-4, 0, 0], "P1": [-3, 3, 0], "P2": [0, 4, 0],
+            "P3": [3, 3, 0], "P4": [4, 0, 0]
+          },
+          "edges": [
+            {"id": "old_A", "vertices": ["C", "L"]},
+            {"id": "old_B", "vertices": ["C", "R"]},
+            {"id": "new_A", "vertices": ["H", "P0"]},
+            {"id": "s1", "vertices": ["H", "P1"]},
+            {"id": "s2", "vertices": ["H", "P2"]},
+            {"id": "s3", "vertices": ["H", "P3"]},
+            {"id": "new_B", "vertices": ["H", "P4"]},
+            {"id": "arc0", "vertices": ["P0", "P1"]},
+            {"id": "arc1", "vertices": ["P1", "P2"]},
+            {"id": "arc2", "vertices": ["P2", "P3"]},
+            {"id": "arc3", "vertices": ["P3", "P4"]},
+            {"id": "side", "vertices": ["H", "C"]},
+            {"id": "left", "vertices": ["P0", "L"]},
+            {"id": "right", "vertices": ["P4", "R"]}
+          ],
+          "faces": [
+            {
+              "id": "T0",
+              "vertices": ["H", "P1", "P0"],
+              "edges": ["s1", "arc0", "new_A"],
+              "loops": ["T0_H", "T0_P1", "T0_P0"]
+            },
+            {
+              "id": "T1",
+              "vertices": ["H", "P2", "P1"],
+              "edges": ["s2", "arc1", "s1"],
+              "loops": ["T1_H", "T1_P2", "T1_P1"]
+            },
+            {
+              "id": "T2",
+              "vertices": ["H", "P3", "P2"],
+              "edges": ["s3", "arc2", "s2"],
+              "loops": ["T2_H", "T2_P3", "T2_P2"]
+            },
+            {
+              "id": "T3",
+              "vertices": ["H", "P4", "P3"],
+              "edges": ["new_B", "arc3", "s3"],
+              "loops": ["T3_H", "T3_P4", "T3_P3"]
+            },
+            {
+              "id": "A",
+              "vertices": ["H", "P0", "L", "C"],
+              "edges": ["new_A", "left", "old_A", "side"],
+              "loops": ["A_H", "A_P0", "A_L", "A_C"]
+            },
+            {
+              "id": "B",
+              "vertices": ["P4", "H", "C", "R"],
+              "edges": ["new_B", "side", "old_B", "right"],
+              "loops": ["B_P4", "B_H", "B_C", "B_R"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 10.5,
+        "resolution": [1440, 2016],
+        "model_scale": 0.67,
+        "model_offset": [0, -0.98],
+        "label_size": 0.45,
+        "label_offsets": {
+          "H": [0, -0.36], "C": [0, 0.36],
+          "A": [0, 0], "B": [0, 0]
+        },
+        "before": {
+          "vertex_labels": ["H", "C"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": ["new_A", "new_B"],
+          "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": [],
+          "edge_labels": [],
+          "face_labels": ["A", "B"],
+          "loop_labels": [],
+          "highlight_edges": ["new_A", "new_B"],
+          "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []

@@ -1813,6 +1813,19 @@ face inward on that wall's **arc-end inset face**. Doing this for wall A and
 for face B (the neighbouring wall) reaches the **first** and the **last**
 inset face of the tagged arc. So:
 
+[![Four inset triangles meet at the moved hub H above the original centre C. Two walls add a side at each outer end and share H–C. From wall A, cross H–C to wall B. Each heavy edge leads to an end triangle.](../assets/illustrations/inset-hub-light.webp)](../assets/illustrations/inset-hub-light.webp)
+
+*This schematic omits the four untagged triangles. Before wall construction,
+four inset triangles meet at H. The two original seam edges meet at C below.
+Afterward, the sloping sides close the outer ends of the walls. Cross the
+shared side H–C from wall A to wall B. All six faces have a corner at H.
+Cross A’s heavy `e_new` to find `behind_wall` at H on the leftmost triangle
+and B’s to find `behind_B` on the rightmost. Two triangles separate them
+along the arc. The end triangles share only H.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
         first arc-end          last arc-end
         inset face                inset face
@@ -1834,6 +1847,8 @@ inset face of the tagged arc. So:
    arc-end inset-face loops + the two wall loops shown, plus the two
    interior inset faces' hub loops, omitted here.)
 ```
+
+</details>
 
 The topological navigation above — key the invocation on the inter-wall side
 edge `side_edge` to the original centre, then cross each arc-end wall's inset
