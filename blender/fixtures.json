@@ -4214,6 +4214,58 @@
           "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "contextual-create-chain",
+      "scene": "RM.47 Contextual Create chain",
+      "source": "operators/CONTEXTUAL_CREATE.md §5",
+      "states": {
+        "before": {
+          "vertices": {
+            "v0": [0, 0, 0], "v1": [1, 0, 0], "v2": [1, 1, 0], "v3": [0, 1, 0], "v4": [-0.6, 0.5, 0]
+          },
+          "edges": [
+            {"id": "e01", "vertices": ["v0", "v1"]},
+            {"id": "e12", "vertices": ["v1", "v2"]},
+            {"id": "e23", "vertices": ["v2", "v3"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "v0": [0, 0, 0], "v1": [1, 0, 0], "v2": [1, 1, 0], "v3": [0, 1, 0], "v4": [-0.6, 0.5, 0]
+          },
+          "edges": [
+            {"id": "e01", "vertices": ["v0", "v1"]},
+            {"id": "e12", "vertices": ["v1", "v2"]},
+            {"id": "e23", "vertices": ["v2", "v3"]},
+            {"id": "e40", "vertices": ["v4", "v0"]},
+            {"id": "e43", "vertices": ["v4", "v3"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 8.32,
+        "resolution": [1440, 1872],
+        "model_scale": 2.8,
+        "model_offset": [-0.56, -1.68],
+        "label_size": 0.48,
+        "label_offsets": {
+          "v0": [-0.64, 0], "v1": [0.48, 0], "v2": [0.48, 0], "v3": [-0.64, 0], "v4": [-0.48, 0]
+        },
+        "before": {
+          "vertex_labels": ["v0", "v1", "v2", "v3", "v4"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["v0", "v1", "v2", "v3", "v4"],
+          "highlight_edges": ["e40", "e43"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []

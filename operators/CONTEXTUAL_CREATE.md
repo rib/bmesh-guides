@@ -211,6 +211,13 @@ winding of the cap §6 builds across these edges
 loop. The branch then **falls through** — it does *not* return — so the now-closed
 net is picked up by the edge-net path (§6), which caps it with one face.
 
+[![Above, v4 stands alone to the left of the open chain v0–v1–v2–v3. Below, v4 connects to both v0 and v3.](../assets/illustrations/contextual-create-chain-light.webp)](../assets/illustrations/contextual-create-chain-light.webp)
+
+*The two heavy wires close the chain through `v4`. The edge-net fill in §6 then caps the pentagon with one face.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    open chain v0-v1-v2-v3 (3 edges,             after adding v4-v3 and v4-v0
    left side v3-v0 absent) + free vert v4       (a closed pentagon net)
@@ -221,6 +228,8 @@ net is picked up by the edge-net path (§6), which caps it with one face.
                   |                                \          |     (the two new
      v0 --------- v1                             v0 --------- v1     edges close it)
 ```
+
+</details>
 
 The closure of a symmetric configuration is deterministic in *which* two edges
 are added (always `v_free` to each of the two endpoints), so there is no
