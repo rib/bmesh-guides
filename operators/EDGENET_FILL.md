@@ -298,6 +298,17 @@ out. The material and smooth state on these caps are the caller's §5 stamp
 
 **Worked example: the free 2×2 wire grid.** Nine vertices in the `z = 0` plane:
 
+[![Recalculating normals reverses the upper left quad, Cap 2. The other three caps keep their counter-clockwise winding.](../assets/illustrations/edgenet-fill-winding-light.webp)](../assets/illustrations/edgenet-fill-winding-light.webp)
+
+*View from `+z`. Before shows the caps as built. The table lists their corners.
+Each inset dot starts an arrow along the outgoing edge. The four dots
+around vertex 4 mark one corner of each cap. After recalculating normals,
+only Cap 2 reverses, following 7 → 6 → 3 → 4 → 7. It now runs 4 → 7
+opposite the seed face, Cap 3, which keeps 7 → 4.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    6 --- 7 --- 8      y = 2
    |     |     |
@@ -305,6 +316,8 @@ out. The material and smooth state on these caps are the caller's §5 stamp
    |     |     |
    0 --- 1 --- 2      y = 0
 ```
+
+</details>
 
 The twelve wire edges are created rows first, then columns: `(0,1) (1,2) (3,4)
 (4,5) (6,7) (7,8) (0,3) (3,6) (1,4) (4,7) (2,5) (5,8)`, each with the lower
