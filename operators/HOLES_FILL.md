@@ -724,6 +724,17 @@ The example below caps a pentagonal hole, split by two wire edges, with three
 triangles. Vertices `0`–`4` are the rim, and `5`–`9` are the tips of five existing
 triangles, one across each rim edge:
 
+[![Three caps fill the pentagon. Wire 0–2 becomes the edge shared by A and B, and wire 0–3 the edge shared by B and C.](../assets/illustrations/holes-fill-pentagon-light.webp)](../assets/illustrations/holes-fill-pentagon-light.webp)
+
+*The caps reuse the selected rim and both wires, shown in heavy
+strokes. At vertex 0, follow `S4@0` across 4–0 into C, across
+0–3 into B and across 0–2 into A. Across 0–1, S0 supplies A
+with face data only. The tints repeat. Use the table to identify
+the donors.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    S0 = [1,0,5]   S1 = [2,1,6]   S2 = [3,2,7]   S3 = [4,3,8]   S4 = [0,4,9]
    then wire edges (0,2) and (0,3)
@@ -739,6 +750,8 @@ triangles, one across each rim edge:
                 0 - 1
                  S0
 ```
+
+</details>
 
 The faces are built in the order listed, each creating its missing edges closing edge
 first, and the wire edges follow with `0` as their first endpoint. All five rim edges

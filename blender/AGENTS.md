@@ -6,7 +6,7 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains sixty-two static teaching figures. They show a three-face
+The Blender file contains sixty-three static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
@@ -51,10 +51,11 @@ quads that reuse the twelve edges of a wire grid and the reversal
 of the upper left quad when normals are recalculated. Edge-Net
 Prepare shows a single wire closing the left side of a square.
 Grid Fill shows four new quads meeting at the centre of an
-eight-edge wire frame.
+eight-edge wire frame. Holes Fill shows three caps sharing one
+corner of a pentagonal hole.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All fifty-five pairs are in `figures`. Keep the empty `samples`
+`styles.json`. All fifty-six pairs are in `figures`. Keep the empty `samples`
 list for the topology tests, which look for pairs in both lists.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
