@@ -94,6 +94,7 @@ they do not execute automatically.
 | `RM.73 Subdivide Edges even fan` | The middle cuts join different hubs. | Follow the heavy quad m_2 → m_3 → v2 → v3 → m_2. |
 | `RM.74 Subdivide Edges FAN` | Two cuts on each of two adjacent edges share one hub. | Follow the heavy quad v3 → p2 → v1 → q1 → v3. |
 | `RM.75 Subdivide Edges INNERVERT` | Each chord gains a midpoint. | Follow the heavy chain c2 → c1 → v3. |
+| `RM.76 Subdivide Edges PATH` | Three parallel edges divide one face into two triangles and two quads. | Follow p1–q2, then p2–q1 and finally the heavy diagonal v0–v2. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -209,7 +210,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all seventy-seven renders using MCP `look(image=absolute_path)` or the local
+Inspect all seventy-eight renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -656,6 +657,12 @@ The first chord runs p2 → c2 → q1 and the second p1 → c1 → q2.
 The heavy chain joins c2 to c1 and c1 to v3. The quad at v1
 keeps the original face and has a flat corner at c2.
 
+The seventy-first pair shows PATH in the same section.
+Connect p1 to q2, then p2 to q1. The heavy diagonal joins v0
+to v2 last. The two quads share the first diagonal. Its
+radial walk still starts at p1 after the second split moves
+the opposite loop to the new quad.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -926,6 +933,7 @@ The odd fan renders at 1440 × 2880 as `subdivide-edges-odd-fan-light.png`.
 The even fan renders at 1440 × 2880 as `subdivide-edges-even-fan-light.png`.
 The adjacent-edge fan renders at 1440 × 2880 as `subdivide-edges-fan-light.png`.
 The split chords render at 1440 × 2880 as `subdivide-edges-innervert-light.png`.
+The PATH diagonals render at 1440 × 2880 as `subdivide-edges-path-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -956,7 +964,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `poke-fan`, `recalc-shared-edge`, `remove-doubles-wires`,
 `reverse-faces-winding`, `rotate-edges-diamond`, `rotate-edges-grid`,
 `subdivide-edges-corner-cell`, `subdivide-edges-odd-fan`, `subdivide-edges-even-fan`,
-`subdivide-edges-fan` or `subdivide-edges-innervert` to inspect another pair.
+`subdivide-edges-fan`, `subdivide-edges-innervert` or `subdivide-edges-path`
+to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

@@ -5828,6 +5828,14 @@ the pair nearest the shared corner, and `PATH` with the pair farthest from it.
 
 `PATH` at `N = 2`, in the order `p_1 — q_2`, `p_2 — q_1`, `v0 — v2`:
 
+[![PATH joins p1 to q2, then p2 to q1 and finally v0 to v2. All three diagonals run parallel without interior vertices.](../assets/illustrations/subdivide-edges-path-light.webp)](../assets/illustrations/subdivide-edges-path-light.webp)
+
+*PATH adds the heavy diagonal `v0–v2` last. Between the
+corner triangles, two quads share `p1–q2`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
   v3-----------------------------------v2
    |                                /  |
@@ -5843,6 +5851,8 @@ the pair nearest the shared corner, and `PATH` with the pair farthest from it.
    |  /           /           /        |
   v0-----------p1----------p2----------v1
 ```
+
+</details>
 
 `FAN` at `N = 2`, in the order `p_1 — v3`, `q_2 — v3`, `p_2 — v3`, `q_1 — v3`:
 
