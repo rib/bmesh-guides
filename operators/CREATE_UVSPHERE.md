@@ -174,9 +174,24 @@ cleanly described from the lattice (§2.1). Index longitudes modulo `u`, so
 **Interior quad bands.** Between two adjacent interior rings `a` and `a + 1`
 (with `1 ≤ a` and `a + 1 ≤ v − 1`), each longitude `j` contributes one **quad**:
 
+[![Before follows P(2,0) → P(1,0) → P(1,1) → P(2,1) → P(2,0). After also follows P(3,0) → P(2,0) → P(2,1) → P(3,1) → P(3,0).](../assets/illustrations/create-uvsphere-bands-light.webp)](../assets/illustrations/create-uvsphere-bands-light.webp)
+
+*Both views isolate part of the same completed sphere with `u = 6`
+and `v = 4`. From outside with north up, the clockwise step from
+longitude 0 to 1 goes left on the page. This is the step called
+“right” in the index order below. Before shows the upper quad.
+After adds its neighbour to the drawing. Along the equator the
+upper arrow runs from P(2,1) to P(2,0) and the lower arrow runs
+back. Each inset dot starts an arrow.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
 band quad:  ( P(a+1, j),  P(a, j),  P(a, j+1),  P(a+1, j+1) )
 ```
+
+</details>
 
 — lower-left, upper-left, upper-right, lower-right, where "upper" is toward the
 north pole (smaller `a`) and "right" is the clockwise-next longitude (`j + 1`).

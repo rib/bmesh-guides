@@ -4681,6 +4681,93 @@
           "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "create-uvsphere-bands",
+      "scene": "RM.53 Create UV-Sphere bands",
+      "source": "operators/CREATE_UVSPHERE.md §3",
+      "states": {
+        "before": {
+          "vertices": {
+            "P(1,0)": [0, 1.4142135623730951, 1.4142135623730951],
+            "P(1,1)": [1.2247448713915892, 0.7071067811865476, 1.4142135623730951],
+            "P(2,0)": [0, 2, 0],
+            "P(2,1)": [1.7320508075688772, 1.0, 0]
+          },
+          "edges": [
+            {"id": "equator", "vertices": ["P(2,1)", "P(2,0)"]},
+            {"id": "upper_0", "vertices": ["P(2,0)", "P(1,0)"]},
+            {"id": "north", "vertices": ["P(1,0)", "P(1,1)"]},
+            {"id": "upper_1", "vertices": ["P(1,1)", "P(2,1)"]}
+          ],
+          "faces": [
+            {
+              "id": "upper",
+              "vertices": ["P(2,0)", "P(1,0)", "P(1,1)", "P(2,1)"],
+              "edges": ["upper_0", "north", "upper_1", "equator"],
+              "loops": ["U0", "U1", "U2", "U3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "P(1,0)": [0, 1.4142135623730951, 1.4142135623730951],
+            "P(1,1)": [1.2247448713915892, 0.7071067811865476, 1.4142135623730951],
+            "P(2,0)": [0, 2, 0],
+            "P(2,1)": [1.7320508075688772, 1.0, 0],
+            "P(3,0)": [0, 1.4142135623730951, -1.4142135623730951],
+            "P(3,1)": [1.2247448713915892, 0.7071067811865476, -1.4142135623730951]
+          },
+          "edges": [
+            {"id": "equator", "vertices": ["P(2,1)", "P(2,0)"]},
+            {"id": "upper_0", "vertices": ["P(2,0)", "P(1,0)"]},
+            {"id": "north", "vertices": ["P(1,0)", "P(1,1)"]},
+            {"id": "upper_1", "vertices": ["P(1,1)", "P(2,1)"]},
+            {"id": "south", "vertices": ["P(3,1)", "P(3,0)"]},
+            {"id": "lower_0", "vertices": ["P(3,0)", "P(2,0)"]},
+            {"id": "lower_1", "vertices": ["P(2,1)", "P(3,1)"]}
+          ],
+          "faces": [
+            {
+              "id": "upper",
+              "vertices": ["P(2,0)", "P(1,0)", "P(1,1)", "P(2,1)"],
+              "edges": ["upper_0", "north", "upper_1", "equator"],
+              "loops": ["U0", "U1", "U2", "U3"]
+            },
+            {
+              "id": "lower",
+              "vertices": ["P(3,0)", "P(2,0)", "P(2,1)", "P(3,1)"],
+              "edges": ["lower_0", "equator", "lower_1", "south"],
+              "loops": ["L0", "L1", "L2", "L3"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [1, 1.7320508075688772, 0],
+        "ortho_scale": 12.24,
+        "resolution": [1440, 2592],
+        "model_scale": 1.72,
+        "model_offset": [0, -0.34],
+        "label_size": 0.42,
+        "label_offsets": {
+          "P(1,0)": [0.77, 0], "P(1,1)": [-0.77, 0],
+          "P(2,0)": [0.77, 0], "P(2,1)": [-0.77, 0],
+          "P(3,0)": [0.77, 0], "P(3,1)": [-0.77, 0]
+        },
+        "spatial_perimeter_inset": 0.15,
+        "before": {
+          "vertex_labels": ["P(1,0)", "P(1,1)", "P(2,0)", "P(2,1)"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": ["U0", "U1", "U2", "U3"]
+        },
+        "after": {
+          "vertex_labels": ["P(1,0)", "P(1,1)", "P(2,0)", "P(2,1)", "P(3,0)", "P(3,1)"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": ["U0", "U1", "U2", "U3", "L0", "L1", "L2", "L3"]
+        }
+      }
     }
   ],
   "samples": []

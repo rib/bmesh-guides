@@ -71,6 +71,7 @@ they do not execute automatically.
 | `RM.50 Create Cone wall` | Two wall quads share rung 0. | Follow b_0 → t_0 → t_1 → b_1 → b_0 on the left and b_7 → t_7 → t_0 → b_0 → b_7 on the right. |
 | `RM.51 Create Cube corners` | Eight isolated vertices become the corners of six quads. | From 0 follow +x to 4, +y to 2 and +z to 1. |
 | `RM.52 Create Grid lattice` | Three rows of four vertices form six rectangular cells. | Follow 0 → 1 → 5 → 4 → 0 and 1 → 2 → 6 → 5 → 1 on either side of 1–5. |
+| `RM.53 Create UV-Sphere bands` | Two quads share one equatorial edge. | The upper quad follows P(2,1) → P(2,0) and the lower one P(2,0) → P(2,1). |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -186,7 +187,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all fifty-four renders using MCP `look(image=absolute_path)` or the local
+Inspect all fifty-five renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -485,6 +486,12 @@ With size 3 and the identity transform, the view from +z shows
 three columns of width 2 and two rows of height 3. Output indices
 5 and 6 mark the only vertices with four incident edges.
 
+The forty-eighth pair shows two bands in
+[Create UV-Sphere §3](../operators/CREATE_UVSPHERE.md#3-edge-and-face-construction).
+The sphere has radius 2, six longitude segments and four latitude
+segments. Viewed from outside with north up, longitude 1 appears
+to the left of longitude 0. Both faces wind counterclockwise.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -732,6 +739,7 @@ The cap triangles render at 1440 × 2304 as `create-cone-caps-light.png`.
 The wall renders at 1440 × 2880 as `create-cone-wall-light.png`.
 The cube renders at 1440 × 3120 as `create-cube-corners-light.png`.
 The lattice renders at 1440 × 3120 as `create-grid-lattice-light.png`.
+The bands render at 1440 × 2592 as `create-uvsphere-bands-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -754,8 +762,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bevel-cube-mids`, `bevel-outer-cap`, `bevel-wire-star`, `bisect-edges-quad`,
 `bisect-edges-triangle`, `bridge-loops-open-band`, `bridge-loops-rung`,
 `bridge-loops-shared-end`, `contextual-create-chain`, `contextual-create-cloud`,
-`create-cone-caps`, `create-cone-wall`, `create-cube-corners` or
-`create-grid-lattice` to inspect another pair.
+`create-cone-caps`, `create-cone-wall`, `create-cube-corners`,
+`create-grid-lattice` or `create-uvsphere-bands` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse
