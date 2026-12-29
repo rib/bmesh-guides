@@ -1043,6 +1043,15 @@ and loop B has the edge `(3,4)`, on a mesh with no faces:
 4. The rotation re-scores `1–3`. Its apexes are now 0 and 2, both on A, so it
    is blocked and the pass ends.
 
+[![The heavy rung changes from 1–4 to 2–3. The diagonal 1–3 and triangle on 0, 1 and 3 stay in place.](../assets/illustrations/bridge-loops-rung-light.webp)](../assets/illustrations/bridge-loops-rung-light.webp)
+
+*The heavy rung joins 1 to 4 before the beautify pass and 2 to 3
+after it. Looking down the Z axis hides the height of vertex 2,
+one unit above the other four vertices at z = 0.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    after triangulation            after beautify        (not to scale)
 
@@ -1053,6 +1062,8 @@ and loop B has the edge `(3,4)`, on a mesh with no faces:
    |   \  /    |                  |   \      \|
    0----1------2                  0----1------2
 ```
+
+</details>
 
 The result is `{0,1,3}`, `{1,2,3}`, `{2,3,4}`. Triangulating each face without
 the beautify step gives `{0,1,3}`, `{1,3,4}`, `{1,2,4}`.
