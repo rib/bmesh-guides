@@ -635,9 +635,23 @@ rim on the profile polyline (`locate(1, [0, …, 0, 1]) = N`, so `j*_rim = 0`). 
 [measured](#dyadic-is-not-sufficient) case is the other one: `g` saturates at
 `p < N`, and then
 
+[![Chain 1 reads positions 1.6 and 3.2 on row 0 for the profile and on row 2 for the reference.](../../assets/illustrations/bevel-successor-row-light.webp)](../../assets/illustrations/bevel-successor-row-light.webp)
+
+*The grid shows source positions 1 through 4 for chain 1 in the
+five-segment example below. At offset 0.25 and zero spread,
+chain 0’s table first reaches 1 at `p = 6`. Follow each dashed
+line from the profile read on row 0 (ring) to the reference read
+on row 8 − 6 = 2 (cross). The marks give the same two grid
+positions on both rows, 1.6 and 3.2.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
    j*_rim  =  N − p  >  0
 ```
+
+</details>
 
 so **chain `i`'s first `⌊segments/2⌋` emitted rim samples are lerped along source
 row `N − p` of the relaxed net instead of along the profile polyline**, where `i`

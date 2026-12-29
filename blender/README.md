@@ -104,6 +104,7 @@ they do not execute automatically.
 | `RM.83 Wireframe struts` | The loop from a to b produces two quads. | The − side runs from inset_a to inset_b. The + side runs from inset_b to inset_a. |
 | `RM.84 Bevel pipe clamp` | A square-in sample lies beyond the chord. | Follow the dashes from the cross at −0.333 to the dot at −0.200. |
 | `RM.85 Bevel closing chord` | Four and three segments give different closing terms. | Follow the heavy line from L to (m, m) above and to the midpoint of the chord below. |
+| `RM.86 Bevel successor row` | Chain 1 reads two positions on row 2. | Follow the dashes up from row 0 at 1.6 and 3.2. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -219,7 +220,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all eighty-seven renders using MCP `look(image=absolute_path)` or the local
+Inspect all eighty-eight renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -799,6 +800,12 @@ adds 0.75 to v for display. Crosses mark samples. The lower ring
 marks the perpendicular foot halfway to the mirror sample.
 Use `id=bevel-closing-chord` in the scratch recipe.
 
+`bevel-successor-row` shows the source grid in
+[Bevel §8.9.5.4(c)](../operators/bevel/08-09-05-03-outer-miter-cap.md#saturating-g-rim).
+Solid guides mark integer positions. Each dashed line joins a ring
+on the profile row to a cross on row 2 at the same fractional
+position. Use `id=bevel-successor-row` in the scratch recipe.
+
 The sample `find-doubles-open-seed` stays outside the published
 scenes. It puts a unit circle around 0, then 1,
 in the [Find Doubles example](../operators/FIND_DOUBLES.md).
@@ -1058,6 +1065,7 @@ The triangular hole renders at 1440 × 2880 as `triangle-fill-hole-light.png`.
 The strut pair renders at 1440 × 1944 as `wireframe-struts-light.png`.
 The pipe clamp renders at 1440 × 1440 as `bevel-pipe-clamp-light.png`.
 The closing chords render at 1440 × 2700 as `bevel-closing-chord-light.png`.
+The successor row renders at 1440 × 1440 as `bevel-successor-row-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,

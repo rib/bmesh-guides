@@ -7646,6 +7646,48 @@
           ]
         }
       }
+    },
+    {
+      "id": "bevel-successor-row",
+      "scene": "RM.86 Bevel successor row",
+      "source": "operators/bevel/08-09-05-03-outer-miter-cap.md §8.9.5.4(c)",
+      "vertices": {}, "edges": [], "faces": [],
+      "presentation": {
+        "layout": "measured_section",
+        "view": [0, 0, 1], "ortho_scale": 7.2, "resolution": [1440, 1440],
+        "model_scale": 1.75, "model_offset": [-3.65, -1.48], "label_size": 0.45,
+        "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+        "highlight_loops": [],
+        "section": {
+          "points": [
+            {"id": "left-0", "xy": [1, 0], "label": "row 0", "offset": [-0.81, 0]},
+            {"id": "left-1", "xy": [1, 1]},
+            {"id": "left-2", "xy": [1, 2], "label": "row 2", "offset": [-0.81, 0]},
+            {"id": "right-0", "xy": [4, 0]},
+            {"id": "right-1", "xy": [4, 1]},
+            {"id": "right-2", "xy": [4, 2]},
+            {"id": "lower-2", "xy": [2, 0]},
+            {"id": "upper-2", "xy": [2, 2]},
+            {"id": "lower-3", "xy": [3, 0]},
+            {"id": "upper-3", "xy": [3, 2]},
+            {"id": "profile-1", "xy": [1.6, 0], "mark": "ring", "label": "1.6", "offset": [0, -0.56]},
+            {"id": "profile-2", "xy": [3.2, 0], "mark": "ring", "label": "3.2", "offset": [0, -0.56]},
+            {"id": "reference-1", "xy": [1.6, 2], "mark": "cross"},
+            {"id": "reference-2", "xy": [3.2, 2], "mark": "cross"}
+          ],
+          "paths": [
+            {"id": "row-0", "role": "guide", "points": ["left-0", "right-0"]},
+            {"id": "row-1", "role": "guide", "points": ["left-1", "right-1"]},
+            {"id": "row-2", "role": "guide", "points": ["left-2", "right-2"]},
+            {"id": "column-1", "role": "guide", "points": ["left-0", "left-2"]},
+            {"id": "column-2", "role": "guide", "points": ["lower-2", "upper-2"]},
+            {"id": "column-3", "role": "guide", "points": ["lower-3", "upper-3"]},
+            {"id": "column-4", "role": "guide", "points": ["right-0", "right-2"]},
+            {"id": "pair-1", "role": "extension", "points": ["profile-1", "reference-1"]},
+            {"id": "pair-2", "role": "extension", "points": ["profile-2", "reference-2"]}
+          ]
+        }
+      }
     }
   ],
   "samples": [
