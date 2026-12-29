@@ -92,6 +92,16 @@ corners in this same order for the slot contents to match index-for-index.
 is not, so an implementation that emits corners in a different order builds
 the same cube but a different `verts.out` listing.)
 
+[![Before shows eight loose corners numbered 0 to 7. After joins them into six quads with twelve edges, three at each dot.](../assets/illustrations/create-cube-corners-light.webp)](../assets/illustrations/create-cube-corners-light.webp)
+
+*Corner 5 is closest to the viewer in both panels. From 0, step
+to 4 along +x, to 2 along +y or to 1 along +z. The lighter edges
+meet at the far corner 2. Edge 2–3 passes behind 1–5 and 2–6
+passes behind 4–5. Neither crossing adds a vertex.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
         3 ────────── 7          z
        /|           /|          |  y
@@ -101,6 +111,8 @@ the same cube but a different `verts.out` listing.)
       |/           |/
       0 ────────── 4
 ```
+
+</details>
 
 (The diagram shows the index labelling of the eight corners; edges are the
 12 cube edges. `0` is the `(−,−,−)` corner, `7` the `(+,+,+)` corner.)
