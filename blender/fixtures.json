@@ -4768,6 +4768,101 @@
           "highlight_loops": ["U0", "U1", "U2", "U3", "L0", "L1", "L2", "L3"]
         }
       }
+    },
+    {
+      "id": "create-uvsphere-caps",
+      "scene": "RM.54 Create UV-Sphere caps",
+      "source": "operators/CREATE_UVSPHERE.md §3",
+      "states": {
+        "before": {
+          "vertices": {
+            "P(1,0)": [0, 1.7320508075688772, 1],
+            "P(1,1)": [1.5, 0.8660254037844386, 1],
+            "P(2,0)": [0, 1.7320508075688772, -1],
+            "P(2,1)": [1.5, 0.8660254037844386, -1]
+          },
+          "edges": [
+            {"id": "south_rim", "vertices": ["P(2,1)", "P(2,0)"]},
+            {"id": "meridian_0", "vertices": ["P(2,0)", "P(1,0)"]},
+            {"id": "north_rim", "vertices": ["P(1,0)", "P(1,1)"]},
+            {"id": "meridian_1", "vertices": ["P(1,1)", "P(2,1)"]}
+          ],
+          "faces": [
+            {
+              "id": "band",
+              "vertices": ["P(2,0)", "P(1,0)", "P(1,1)", "P(2,1)"],
+              "edges": ["meridian_0", "north_rim", "meridian_1", "south_rim"],
+              "loops": ["Q0", "Q1", "Q2", "Q3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "P(1,0)": [0, 1.7320508075688772, 1],
+            "P(1,1)": [1.5, 0.8660254037844386, 1],
+            "P(2,0)": [0, 1.7320508075688772, -1],
+            "P(2,1)": [1.5, 0.8660254037844386, -1],
+            "north_pole": [0, 0, 2],
+            "south_pole": [0, 0, -2]
+          },
+          "edges": [
+            {"id": "south_rim", "vertices": ["P(2,1)", "P(2,0)"]},
+            {"id": "meridian_0", "vertices": ["P(2,0)", "P(1,0)"]},
+            {"id": "north_rim", "vertices": ["P(1,0)", "P(1,1)"]},
+            {"id": "meridian_1", "vertices": ["P(1,1)", "P(2,1)"]},
+            {"id": "north_0", "vertices": ["P(1,0)", "north_pole"]},
+            {"id": "north_1", "vertices": ["north_pole", "P(1,1)"]},
+            {"id": "south_1", "vertices": ["P(2,1)", "south_pole"]},
+            {"id": "south_0", "vertices": ["south_pole", "P(2,0)"]}
+          ],
+          "faces": [
+            {
+              "id": "band",
+              "vertices": ["P(2,0)", "P(1,0)", "P(1,1)", "P(2,1)"],
+              "edges": ["meridian_0", "north_rim", "meridian_1", "south_rim"],
+              "loops": ["Q0", "Q1", "Q2", "Q3"]
+            },
+            {
+              "id": "north",
+              "vertices": ["north_pole", "P(1,1)", "P(1,0)"],
+              "edges": ["north_1", "north_rim", "north_0"],
+              "loops": ["N0", "N1", "N2"]
+            },
+            {
+              "id": "south",
+              "vertices": ["south_pole", "P(2,0)", "P(2,1)"],
+              "edges": ["south_0", "south_rim", "south_1"],
+              "loops": ["S0", "S1", "S2"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [1, 1.7320508075688772, 0],
+        "ortho_scale": 13.6,
+        "resolution": [1440, 2880],
+        "model_scale": 1.41,
+        "model_offset": [0, -0.31],
+        "label_size": 0.42,
+        "label_offsets": {
+          "P(1,0)": [0.77, 0], "P(1,1)": [-0.77, 0],
+          "P(2,0)": [0.77, 0], "P(2,1)": [-0.77, 0],
+          "north_pole": [1.28, 0], "south_pole": [1.28, 0]
+        },
+        "spatial_perimeter_inset": 0.17,
+        "spatial_face_insets": {"north": 0.21, "south": 0.21},
+        "before": {
+          "vertex_labels": ["P(1,0)", "P(1,1)", "P(2,0)", "P(2,1)"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": ["Q0", "Q1", "Q2", "Q3"]
+        },
+        "after": {
+          "vertex_labels": ["P(1,0)", "P(1,1)", "P(2,0)", "P(2,1)", "north_pole", "south_pole"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": ["Q0", "Q1", "Q2", "Q3", "N0", "N1", "N2", "S0", "S1", "S2"]
+        }
+      }
     }
   ],
   "samples": []

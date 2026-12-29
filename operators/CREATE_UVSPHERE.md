@@ -205,6 +205,18 @@ rings.
 **Pole triangle fans.** The topmost and bottommost rings are joined to their
 poles by triangle fans — the pole is the apex, the ring is the fan's rim:
 
+[![Both panels follow P(2,0) → P(1,0) → P(1,1) → P(2,1) → P(2,0). After adds north_pole → P(1,1) → P(1,0) → north_pole and south_pole → P(2,0) → P(2,1) → south_pole.](../assets/illustrations/create-uvsphere-caps-light.webp)](../assets/illustrations/create-uvsphere-caps-light.webp)
+
+*Keep `u = 6` and reduce `v` from 4 to 3. One band now separates
+the pole fans. Both views show the same completed sector from
+outside with north up and longitude 1 on the left. Before isolates
+the quad. After includes the two triangles. From its inset dot,
+the north triangle’s rim arrow points right and the south
+triangle’s points left. The quad runs the other way on each rim.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
 north cap triangle (apex = north pole, rim = ring a = 1):
     ( north_pole,  P(1, j+1),  P(1, j) )
@@ -212,6 +224,8 @@ north cap triangle (apex = north pole, rim = ring a = 1):
 south cap triangle (apex = south pole, rim = ring a = v−1):
     ( south_pole,  P(v−1, j),  P(v−1, j+1) )
 ```
+
+</details>
 
 The two fans are wound in **opposite** rim orders (north `j+1 → j`, south
 `j → j+1`) precisely so both face **outward**: the north cap's normal points
