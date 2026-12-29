@@ -88,6 +88,7 @@ they do not execute automatically.
 | `RM.67 Remove Doubles wires` | Both wires collapse onto b. | Follow a–b–c above. Below, b and d remain in place with empty disks. |
 | `RM.68 Reverse Faces winding` | The quad keeps its first corner at a. | The walk changes from a → b → c → d → a to a → d → c → b → a. |
 | `RM.69 Rotate Edges diamond` | The new edge a–c replaces e. | Follow a → b → c → d → a around both diamonds. |
+| `RM.70 Rotate Edges grid` | Four of five selected edges rotate. | From 3 follow the thin edge to 4 below, then trace the two new edges from 3 to 1 and 2. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -203,7 +204,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all seventy-one renders using MCP `look(image=absolute_path)` or the local
+Inspect all seventy-two renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -613,6 +614,12 @@ The last face to attach to e is f_b. With `use_ccw` false the
 join starts at b on f_b. The split from c to a gives the left
 triangle its first corner at c and the right one at b.
 
+The sixty-fifth pair shows the grid in
+[Rotate Edges §5](../operators/ROTATE_EDGES.md#5-the-selection-sweep-interaction-worked).
+With `use_ccw` false the four rotations create edges from 6 to 4,
+4 to 2, 3 to 1 and 3 to 2, in that order. Edge 3–4 stays in
+place. Its last proposed replacement would pass through 4.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -877,6 +884,7 @@ The shared edge renders at 1440 × 2160 as `recalc-shared-edge-light.png`.
 The two wires render at 1440 × 1440 as `remove-doubles-wires-light.png`.
 The reversed quad renders at 1440 × 2064 as `reverse-faces-winding-light.png`.
 The diamond renders at 1440 × 2880 as `rotate-edges-diamond-light.png`.
+The grid renders at 1440 × 2880 as `rotate-edges-grid-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -905,7 +913,7 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `edgenet-fill-winding`, `edgenet-prepare-square`, `grid-fill-quads`,
 `holes-fill-pentagon`, `inset-one-seam`, `inset-hub`, `join-triangles-pair`,
 `poke-fan`, `recalc-shared-edge`, `remove-doubles-wires`,
-`reverse-faces-winding` or `rotate-edges-diamond` to inspect another pair.
+`reverse-faces-winding`, `rotate-edges-diamond` or `rotate-edges-grid` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

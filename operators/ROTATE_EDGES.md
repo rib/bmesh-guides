@@ -595,6 +595,16 @@ Take the 2 by 2 grid of unit cells below, each cell split into two triangles. Th
 input is `{1,5}`, `{3,7}`, `{0,4}`, `{3,4}`, `{1,4}`, in that order. The result is the
 same for both values of `use_ccw`.
 
+[![Five selected edges on the grid include 3–4. Four new edges appear below, and 3–4 stays in place.](../assets/illustrations/rotate-edges-grid-light.webp)](../assets/illustrations/rotate-edges-grid-light.webp)
+
+*Heavy strokes mark the five selected edges above and the four
+new edges below. Edge 3–4 stays in place because its final
+replacement, 2–6, would pass through vertex 4. The two heavy
+segments 2–4 and 4–6 meet at that vertex.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
      6-------7-------8
      |     / |     / |
@@ -606,6 +616,8 @@ same for both values of `use_ccw`.
      | /     | /     |
      0-------1-------2
 ```
+
+</details>
 
 | Round | Enter the heap | Pops, in order |
 |---|---|---|
