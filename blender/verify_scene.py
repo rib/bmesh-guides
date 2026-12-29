@@ -3,7 +3,7 @@
 import importlib.util
 from itertools import combinations
 import json
-from math import atan2, isfinite, tau
+from math import atan2, cos, isfinite, sin, tau
 from pathlib import Path
 import sys
 
@@ -194,12 +194,20 @@ def overview_label_clearance(scene, panel_id, inverse):
     stroke_domains = {"edge", "spatial_face_perimeter", "spatial_loop_direction", "coordinate_direction",
                       "face_link_arc", "loop_projection_guide",
                       "projected_radial_arc", "projected_radial_tick", "disk_link_arc", "label_leader",
-                      "entry_pointer", "entry_head"}
+                      "entry_pointer", "entry_head", "measurement"}
     strokes = [(obj, [(inverse @ point).xy for point in curve_points(obj)])
                for obj in objects if obj.type == "CURVE" and obj.get("rm_domain") in stroke_domains]
     failures = []
     padding = scene.camera.data.ortho_scale / 1050
+    measured = any(obj.get("rm_domain") == "measurement" for obj in objects)
     for label, (low, high) in boxes.items():
+        if measured:
+            for dot in objects:
+                if dot.get("rm_domain") == "vertex":
+                    centre = (inverse @ bounds_centre(dot)).xy
+                    if all(low[axis] - padding - dot.dimensions[axis] / 2 <= centre[axis]
+                           <= high[axis] + padding + dot.dimensions[axis] / 2 for axis in range(2)):
+                        failures.append(f"{panel_id}: {label.data.body} crowds {dot.name}")
         for stroke, points in strokes:
             clearance = padding + stroke.data.bevel_depth * stroke.matrix_world.to_scale().x
             margin = Vector((clearance, clearance))
@@ -484,16 +492,118 @@ def verify_entry(marks, member, anchor, panel, inverse):
     assert (first - tip).cross(offset) * (last - tip).cross(offset) < 0
 
 
-def verify_pair_panel(scene, key, state, panel, inverse, shift, tints):
-    objects = [obj for obj in scene.objects if obj.get("rm_panel") == key]
+def verify_section(scene, objects, state, panel, shift):
+    settings = panel["section"]
+    camera = scene.camera
+    render = scene.render
+    assert render.pixel_aspect_x == render.pixel_aspect_y and not render.use_border
+    assert camera.data.clip_start < 15 and camera.data.clip_end > 20
+    assert camera.data.sensor_fit == "AUTO" and camera.data.shift_x == camera.data.shift_y == 0
+    assert (camera.matrix_world.translation - Vector((0, 0, 20))).length < 1e-5
+    assert all((column - axis).length < 1e-5 for column, axis in zip(
+        camera.matrix_world.to_3x3().col, (Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1)))))
+    half_height = panel["ortho_scale"] / 2
+    assert abs(camera.data.ortho_scale - 2 * half_height) < 1e-5
+    half_width = half_height * render.resolution_x / render.resolution_y
+    style = json.loads((ROOT / "styles.json").read_text())[scene["rm_style"]]
+    assert style == json.loads(scene["rm_style_config"])
+    marks = {}
+    for obj in objects:
+        assert not obj.hide_render and obj.visible_get(view_layer=scene.view_layers[0]), obj.name
+        assert all(not collection.hide_render for collection in obj.users_collection), obj.name
+        assert not obj.modifiers, obj.name
+        for corner in obj.bound_box:
+            position = obj.matrix_world @ Vector(corner)
+            assert abs(position.x) <= half_width and abs(position.y - shift) <= half_height - abs(shift), obj.name
+        if obj.get("rm_domain") == "measurement":
+            identity = (obj["rm_element_id"], obj["rm_role"], obj["rm_part"])
+            assert identity not in marks, f"Duplicate measurement: {identity}"
+            marks[identity] = obj
+
+    def take(identity, role, part, material):
+        key = (identity, role, part)
+        assert key in marks, f"Missing measurement: {key}"
+        obj = marks.pop(key)
+        assert obj.active_material.name.endswith("/" + material), obj.name
+        shader, = [node for node in obj.active_material.node_tree.nodes if node.type == "EMISSION"]
+        channels = bytes.fromhex(style[material][1:])
+        for channel, encoded in zip(shader.inputs[0].default_value, channels):
+            value = encoded / 255
+            linear = value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+            assert abs(channel - linear) < 1e-5, obj.name
+        assert shader.inputs[1].default_value == 1 and shader.outputs[0].is_linked
+        assert not any(socket.is_linked for socket in shader.inputs)
+        assert (obj.matrix_world.to_scale() - Vector((1, 1, 1))).length < 1e-5
+        return obj
+
+    def stroke(identity, role, part, material, width, coords, depth=0.005):
+        obj = take(identity, role, part, material)
+        assert obj.type == "CURVE" and abs(obj.data.bevel_depth - width) < 1e-5, obj.name
+        spline, = obj.data.splines
+        assert spline.type == "POLY" and not spline.use_cyclic_u and all(p.radius == 1 for p in spline.points)
+        assert obj.data.bevel_factor_start == 0 and obj.data.bevel_factor_end == 1
+        for actual, point in zip(curve_points(obj), coords, strict=True):
+            assert (actual - Vector((*point, depth))).length < 1e-5, f"Displaced {role}: {obj.name}"
+
+    def circle(centre, radius):
+        return [centre + Vector((cos(tau * index / 64), sin(tau * index / 64))) * radius for index in range(65)]
+
+    offset = Vector(panel["model_offset"]) + Vector((0, shift))
+    scale = panel["model_scale"]
+    points = {name: offset + scale * Vector(xy) for name, xy in module.validate_section(panel, state["vertices"]).items()}
+    for item in settings["points"]:
+        identity = item["id"]
+        centre = points[identity]
+        if item.get("mark") == "ring":
+            stroke(identity, "ring", 0, "ink", 0.019, circle(centre, 0.15), 3.7)
+            if "vertex" in item:
+                dot, = [obj for obj in objects if obj.get("rm_domain") == "vertex"
+                        and obj["rm_element_id"] == item["vertex"]]
+                assert abs(dot.dimensions.x / 2) + 0.019 < 0.15, f"Ring touches {dot.name}"
+        if item.get("mark") == "cross":
+            for part, dy in enumerate((0.1, -0.1)):
+                delta = Vector((0.1, dy))
+                stroke(identity, "cross", part, "ink", 0.021, [centre - delta, centre + delta], 4)
+        if "label" in item:
+            label = take(identity, "label", 0, "ink")
+            assert label.type == "FONT" and label.data.body == item["label"]
+            assert abs(label.data.size - panel["label_size"]) < 1e-5
+            assert label.data.align_x == "CENTER" and label.data.align_y == "CENTER"
+            assert (Vector(label["rm_anchor_position"]) - Vector((*centre, 0))).length < 1e-5
+            location = centre + Vector(item["offset"])
+            assert (label.matrix_world.translation - Vector((*location, 4.15))).length < 1e-5
+            assert label.matrix_world.to_quaternion().angle < 1e-5
+    for item in settings.get("circles", []):
+        stroke(item["id"], "circle", 0, "muted", 0.011, circle(points[item["centre"]], item["radius"] * scale))
+    for path in settings.get("paths", []):
+        coords = [points[ref] for ref in path["points"]]
+        role = path["role"]
+        if role == "extension":
+            part = 0
+            for start, end in zip(coords, coords[1:]):
+                for low, high in module.extension_dashes((end - start).length):
+                    stroke(path["id"], role, part, "muted", 0.015, [start.lerp(end, low), start.lerp(end, high)])
+                    part += 1
+        else:
+            material, width = ("cycle", 0.025) if role == "span" else ("muted", 0.009)
+            stroke(path["id"], role, 0, material, width, coords)
+    assert not marks, f"Unexpected measurements: {list(marks)}"
+
+
+def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
+    objects = [obj for obj in scene.objects if obj != scene.camera and obj.get("rm_panel") == key]
+    if "section" in panel:
+        verify_section(scene, objects, state, panel, shift)
+        objects = [obj for obj in objects if obj.get("rm_domain") != "measurement"]
     marks = {}
     for obj in objects:
         identity = (obj.get("rm_domain"), obj.get("rm_element_id"), obj.type)
         assert identity not in marks and not obj.hide_render, f"Duplicate or hidden mark: {obj.name}"
         marks[identity] = obj
-    heading = marks.pop((None, None, "FONT"))
-    assert heading.data.body == key.title()
-    assert abs((inverse @ heading.matrix_world.translation).y - shift - abs(shift) + 0.34) < 1e-5
+    if key is not None:
+        heading = marks.pop((None, None, "FONT"))
+        assert heading.data.body == key.title()
+        assert abs((inverse @ heading.matrix_world.translation).y - shift - abs(shift) + 0.34) < 1e-5
     offset = Vector((*panel["model_offset"], 0))
     offset.y += shift
     positions = {v: Vector(coords) * panel["model_scale"] + inverse.inverted() @ offset
@@ -502,6 +612,10 @@ def verify_pair_panel(scene, key, state, panel, inverse, shift, tints):
     for vertex, expected_position in positions.items():
         dot = marks.pop(("vertex", vertex, "MESH"))
         assert (bounds_centre(dot) - expected_position).length < 1e-5
+        if "section" in panel:
+            factor = 1.15 if vertex in panel.get("highlight_vertices", []) else 0.6 if panel.get("muted_context") else 1
+            radius = json.loads(scene["rm_style_config"])["vertex_radius"] * factor
+            assert all(abs(size - 2 * radius) < 1e-5 for size in dot.dimensions)
     edge_radius = json.loads(scene["rm_style_config"])["edge_radius"]
     for edge, endpoints in state["edges"].items():
         stroke = marks.pop(("edge", edge, "CURVE"))
@@ -572,7 +686,7 @@ def verify_pair(scene, snapshot, settings, inverse):
     tints = {}
     for key, sign in (("before", 1), ("after", -1)):
         panel = {**settings, **settings[key], "id": key}
-        verify_pair_panel(scene, key, snapshot[key], panel, inverse, sign * settings["ortho_scale"] / 4, tints)
+        verify_mesh_panel(scene, key, snapshot[key], panel, inverse, sign * settings["ortho_scale"] / 4, tints)
 
 
 fixtures = json.loads((ROOT / "fixtures.json").read_text())["figures"]
@@ -605,7 +719,8 @@ for scene in scenes:
     aspect = scene.render.resolution_x * scene.render.pixel_aspect_x / (scene.render.resolution_y * scene.render.pixel_aspect_y)
     half_width = half_extent * min(1, aspect)
     half_height = half_extent / max(1, aspect)
-    if paired or "rm_panel" in scene or fixture["presentation"].get("layout") in ("stacked", "radial_book", "polygon_walk"):
+    if paired or "rm_panel" in scene or fixture["presentation"].get("layout") in (
+            "measured_section", "stacked", "radial_book", "polygon_walk"):
         assert aspect <= 1 and [scene.render.resolution_x, scene.render.resolution_y] == fixture["presentation"]["resolution"]
     inverse = scene.camera.rotation_quaternion.inverted()
     for obj in scene.objects:
@@ -616,6 +731,12 @@ for scene in scenes:
             if obj.type == "FONT":
                 screen = inverse @ position
                 assert abs(screen.x) <= half_width + 0.02 and abs(screen.y) <= half_height + 0.02, f"Text outside frame: {obj.name}"
+    if fixture["presentation"].get("layout") == "measured_section":
+        assert json.loads(scene["rm_presentation"]) == fixture["presentation"]
+        assert all("rm_panel" not in obj for obj in scene.objects)
+        verify_mesh_panel(scene, None, snapshot, fixture["presentation"], inverse, 0, {})
+        print(f"Verified {scene.name}: {len(scene.objects)} objects including measurements")
+        continue
     if paired:
         verify_pair(scene, snapshot, fixture["presentation"], inverse)
         print(f"Verified {scene.name}: {len(scene.objects)} objects across both states")

@@ -636,6 +636,54 @@ class Illustration:
         self.panel_id = None
         self.positions = positions
 
+    def draw_section(self):
+        section = self.settings["section"]
+        scale = self.settings["model_scale"]
+        offset = Vector(self.settings["model_offset"])
+        points = {name: Vector(xy) * scale + offset for name, xy in
+                  topology_module.section_points(section, self.topology.vertices).items()}
+
+        def identify(obj, identity, role, part=0):
+            obj["rm_domain"] = "measurement"
+            obj["rm_element_id"] = identity
+            obj["rm_role"] = role
+            obj["rm_part"] = part
+
+        for path in section.get("paths", []):
+            identity, role = path["id"], path["role"]
+            ends = [self.screen(*points[name], depth=0.005) for name in path["points"]]
+            if role == "extension":
+                part = 0
+                for start, end in zip(ends, ends[1:]):
+                    for low, high in topology_module.extension_dashes((end - start).length):
+                        dash = self.stroke(f"{identity}/{part}", [start.lerp(end, low), start.lerp(end, high)],
+                                           "muted", 0.015, "Layout")
+                        identify(dash, identity, role, part)
+                        part += 1
+            else:
+                material, radius = ("cycle", 0.025) if role == "span" else ("muted", 0.009)
+                identify(self.stroke(identity, ends, material, radius, "Layout"), identity, role)
+        for circle in section.get("circles", []):
+            obj = self.circle(circle["id"], *points[circle["centre"]], scale * circle["radius"],
+                              "muted", 0.011, "Layout", depth=0.005)
+            identify(obj, circle["id"], "circle")
+        for point in section["points"]:
+            identity = point["id"]
+            centre = points[identity]
+            if point.get("mark") == "ring":
+                identify(self.circle(identity, *centre, 0.15, "ink", 0.019, "Layout"), identity, "ring")
+            if point.get("mark") == "cross":
+                for part, dy in enumerate((0.1, -0.1)):
+                    delta = Vector((0.1, dy))
+                    ends = [self.screen(*(centre + shift)) for shift in (-delta, delta)]
+                    identify(self.stroke(f"{identity}/{part}", ends, "ink", 0.021, "Layout"), identity, "cross", part)
+            if "label" in point:
+                position = centre + Vector(point["offset"])
+                obj = self.text(identity, point["label"], *position, self.settings["label_size"],
+                                align="CENTER", collection="Labels")
+                obj["rm_anchor_position"] = [*centre, 0]
+                identify(obj, identity, "label")
+
     def draw_before_after(self):
         settings = self.settings
         height = self.camera.data.ortho_scale / 2
@@ -649,22 +697,27 @@ class Illustration:
             self.settings = {**settings, **settings[panel], "model_offset": [x, y + shift]}
             self.set_positions()
             self.text("state", panel.title(), 0, shift + height / 2 - 0.34, 0.45, "ink", "CENTER")
-            self.surface(settings.get("face_names"))
-            selected = set(self.settings["highlight_loops"])
-            entry = self.topology.radial_entries.get(self.settings.get("entry_edge"))
-            for face, boundary in self.topology.faces.items():
-                if selected.isdisjoint(boundary):
+            self.draw_mesh_panel()
+
+    def draw_mesh_panel(self):
+        self.surface(self.settings.get("face_names"))
+        if "section" in self.settings:
+            self.draw_section()
+        selected = set(self.settings["highlight_loops"])
+        entry = self.topology.radial_entries.get(self.settings.get("entry_edge"))
+        for face, boundary in self.topology.faces.items():
+            if selected.isdisjoint(boundary):
+                continue
+            sides, face_normal = self.face_perimeter(face, selected)
+            ink = self.face_material(face, "face_ink")
+            for member, (start, end) in sides.items():
+                if member not in selected:
                     continue
-                sides, face_normal = self.face_perimeter(face, selected)
-                ink = self.face_material(face, "face_ink")
-                for member, (start, end) in sides.items():
-                    if member not in selected:
-                        continue
-                    self.winding_arrow(member, start, start.lerp(end, 0.85), face_normal, ink, "Loops", member)
-                    if member in self.settings["loop_labels"]:
-                        self.label(member, start.lerp(end, 0.5), ink, domain="loop_label")
-                    if member == entry:
-                        self.draw_entry(member, start)
+                self.winding_arrow(member, start, start.lerp(end, 0.85), face_normal, ink, "Loops", member)
+                if member in self.settings["loop_labels"]:
+                    self.label(member, start.lerp(end, 0.5), ink, domain="loop_label")
+                if member == entry:
+                    self.draw_entry(member, start)
 
     def draw_entry(self, member, corner):
         offset = self.settings["entry_offset"]
@@ -686,6 +739,9 @@ class Illustration:
         layout = self.settings.get("layout")
         if layout == "before_after":
             self.draw_before_after()
+            return self.scene
+        if layout == "measured_section":
+            self.draw_mesh_panel()
             return self.scene
         if layout == "polygon_walk":
             self.draw_polygon_walk()
@@ -738,10 +794,21 @@ def build_all(style_name="light", view_overrides=None):
     style = styles[style_name]
     pairs = {}
     for fixture in fixtures["figures"]:
-        if fixture["presentation"].get("layout") == "before_after":
+        settings = fixture["presentation"]
+        paired = settings.get("layout") == "before_after"
+        measured = settings.get("layout") == "measured_section"
+        if paired:
             pairs[fixture["id"]] = topology_module.pair_states(fixture)
+            measured = any("section" in settings[key] for key in ("before", "after"))
         else:
-            Topology(fixture)
+            topology = Topology(fixture)
+            if measured:
+                topology_module.validate_section(settings, topology.vertices)
+                topology_module.validate_panel(settings, topology, "section")
+            elif "section" in settings:
+                raise ValueError("Measurements require a measured_section or before_after layout")
+        if measured and fixture["id"] in (view_overrides or {}):
+            raise ValueError("Measured sections have a fixed view")
     engine = bpy.context.scene.render.engine
     staging_scene = clear_generated()
     scenes = [Illustration(fixture, style, style_name, engine,

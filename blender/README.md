@@ -745,6 +745,55 @@ filled arrow on its own face. `entry_edge` selects the edge whose entry
 gets a black open arrow. `entry_offset` places the word “entry” relative
 to that loop's inset dot.
 
+### Measure a section
+
+Use `layout: "measured_section"` for a single XY drawing. Give it
+the same mesh and label lists as one state of a pair. An empty
+`vertices` object with empty `edges` and `faces` arrays gives a
+construction drawing. Put the marks in `presentation.section`.
+In a `before_after` figure put them in `presentation.before.section`,
+`presentation.after.section` or both.
+
+Use `view: [0, 0, 1]` and z = 0. Keep the camera and model unrotated.
+The frame is square or portrait. Multiply both coordinates by
+`model_scale`, add `model_offset`, then add the panel centre.
+One scale serves both panels and every measured radius. Positions
+are in model units. Stroke widths, symbol sizes, `label_size` and
+label offsets are in the camera plane.
+
+A section has a `points` list and optional `paths` and `circles`
+lists. Give each item its own string `id` across all three lists.
+
+- A point takes either `xy: [x, y]` or `vertex` with an existing
+  vertex ID. Omit `mark` for an invisible anchor. Use `"ring"` for
+  a hollow comparison mark and `"cross"` for a sample. A ring on
+  a vertex leaves the solid dot at its centre. To name a point,
+  give it a `label` and an `offset` pair.
+- A path lists point IDs in `points`. Use `role: "span"` for a
+  heavy measured line, `"extension"` for dashes or `"guide"` for
+  a thin line. A grid or tick uses separate guide paths. Adjacent
+  points must differ.
+- A circle takes a point ID in `centre` and a positive `radius`.
+  A unit circle has the same diameter in both panels.
+
+Measurement objects carry `rm_domain = measurement`, the item ID
+in `rm_element_id`, a role in `rm_role` and a zero-based `rm_part`
+for each stroke of a cross or dashed line. They create no mesh
+elements. At a crossing, both paths or edges continue unbroken.
+The verifier compares the actual saved strokes, symbols and labels
+with the disk fixture.
+
+The two `samples` stay outside the published scenes.
+`bevel-pipe-clamp` shows the [pipe clamp](../operators/bevel/08-05-05-05f6-pipe.md)
+at y = −0.0667. Follow the dashed extension from the cross at
+x = −0.333 to the nearer end of the heavy span. The dot in the
+ring at −0.200 is the result. The other ring marks +0.200.
+`find-doubles-open-seed` puts a unit circle around 0, then 1,
+in the [Find Doubles example](../operators/FIND_DOUBLES.md).
+Both wires stay intact. Use the [scratch recipe](#check-one-pair-in-scratch)
+with the sample ID and select from `samples` in place of `figures`
+on the right side of the assignment to `data["figures"]`.
+
 ### Choose the mesh focus
 
 Use stable element IDs in the figure or panel's presentation settings.

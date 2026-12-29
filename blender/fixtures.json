@@ -7515,5 +7515,72 @@
       }
     }
   ],
-  "samples": []
+  "samples": [
+    {
+      "id": "bevel-pipe-clamp",
+      "scene": "Sample Pipe clamp",
+      "source": "operators/bevel/08-05-05-05f6-pipe.md §8.5.5.5(f.6)",
+      "vertices": {"result": [-0.200, -0.0667, 0]},
+      "edges": [], "faces": [],
+      "presentation": {
+        "layout": "measured_section",
+        "view": [0, 0, 1], "ortho_scale": 6.4, "resolution": [1440, 1440],
+        "model_scale": 8.6, "model_offset": [0.5719, 0.57362], "label_size": 0.36,
+        "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+        "highlight_loops": [],
+        "section": {
+          "points": [
+            {"id": "base", "xy": [-0.333, -0.0667], "mark": "cross",
+             "label": "-0.333", "offset": [0, 0.5]},
+            {"id": "lower", "vertex": "result", "mark": "ring",
+             "label": "-0.200", "offset": [0, -0.5]},
+            {"id": "upper", "xy": [0.200, -0.0667], "mark": "ring",
+             "label": "+0.200", "offset": [0, 0.5]}
+          ],
+          "paths": [
+            {"id": "chord", "role": "span", "points": ["lower", "upper"]},
+            {"id": "beyond", "role": "extension", "points": ["base", "lower"]}
+          ]
+        }
+      }
+    },
+    {
+      "id": "find-doubles-open-seed",
+      "scene": "Sample Seed circles",
+      "source": "operators/FIND_DOUBLES.md §4.1",
+      "states": {
+        "before": {
+          "vertices": {"0": [0, 0, 0], "1": [0.9, 0, 0], "2": [0.6, 0.9, 0]},
+          "edges": [{"id": "02", "vertices": ["0", "2"]}, {"id": "12", "vertices": ["1", "2"]}],
+          "faces": []
+        },
+        "after": {
+          "vertices": {"0": [0, 0, 0], "1": [0.9, 0, 0], "2": [0.6, 0.9, 0]},
+          "edges": [{"id": "02", "vertices": ["0", "2"]}, {"id": "12", "vertices": ["1", "2"]}],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1], "ortho_scale": 12.8, "resolution": [1440, 2880],
+        "model_scale": 1.9, "model_offset": [-0.855, -0.25], "label_size": 0.38,
+        "before": {
+          "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [{"id": "seed", "vertex": "0"}],
+            "circles": [{"id": "range", "centre": "seed", "radius": 1}]
+          }
+        },
+        "after": {
+          "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [{"id": "seed", "vertex": "1"}],
+            "circles": [{"id": "range", "centre": "seed", "radius": 1}]
+          }
+        }
+      }
+    }
+  ]
 }

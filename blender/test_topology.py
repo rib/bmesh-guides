@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
-from radial_topology import Topology, pair_states
+from radial_topology import Topology, pair_states, validate_section
 
 
 DATA = json.loads((Path(__file__).parent / "fixtures.json").read_text())
@@ -15,6 +15,110 @@ def pair(identity):
 
 
 class TopologyTests(unittest.TestCase):
+    def test_section_invalid(self):
+        fixture = copy.deepcopy(pair("find-doubles-open-seed"))
+        fixture["presentation"]["before"]["section"]["circles"][0]["radius"] = 0
+        with self.assertRaisesRegex(ValueError, "radius"):
+            pair_states(fixture)
+
+    def test_section_clamp(self):
+        fixture = pair("bevel-pipe-clamp")
+        topology = Topology(fixture)
+        settings = fixture["presentation"]
+        points = validate_section(settings, topology.vertices)
+        self.assertEqual(set(points), {"base", "lower", "upper"})
+        for name, transverse in (("base", -0.333), ("lower", -0.200), ("upper", 0.200)):
+            self.assertAlmostEqual(points[name][1], -0.0667, places=4)
+            self.assertAlmostEqual(points[name][0], transverse, places=3)
+        section = settings["section"]
+        self.assertEqual({item["id"]: item["mark"] for item in section["points"]},
+                         {"lower": "ring", "upper": "ring", "base": "cross"})
+        paths = {item["role"]: item["points"] for item in section["paths"]}
+        self.assertEqual(paths, {"extension": ["base", "lower"], "span": ["lower", "upper"]})
+        first, last = (points[name][0] for name in paths["span"])
+        base = points["base"][0]
+        self.assertLess(base, first)
+        self.assertLess(first, last)
+        for endpoints in ((first, last), (last, first)):
+            low, high = sorted(endpoints)
+            self.assertEqual(min(max(base, low), high), topology.vertices["result"][0])
+        self.assertEqual(tuple(topology.vertices["result"][:2]), points["lower"])
+        self.assertEqual(topology.disk_entries, {"result": None})
+        self.assertFalse(topology.edges or topology.faces or topology.loops)
+        bare = Topology({"vertices": fixture["vertices"], "edges": [], "faces": []})
+        self.assertEqual(topology.snapshot(), bare.snapshot())
+
+    def test_section_circles(self):
+        fixture = pair("find-doubles-open-seed")
+        settings = fixture["presentation"]
+        without = copy.deepcopy(fixture)
+        for key in ("before", "after"):
+            del without["presentation"][key]["section"]
+        plain = pair_states(without)
+        states = pair_states(fixture)
+        self.assertEqual(states["before"].snapshot(), states["after"].snapshot())
+        for key, seed, squared in (("before", "0", 1.17), ("after", "1", 0.90)):
+            panel = settings[key]
+            state = states[key]
+            self.assertEqual(state.snapshot(), plain[key].snapshot())
+            self.assertEqual(state.edges, {"02": ("0", "2"), "12": ("1", "2")})
+            self.assertEqual(state.disks, {"0": ["02"], "1": ["12"], "2": ["02", "12"]})
+            self.assertEqual(state.radials, {"02": [], "12": []})
+            points = validate_section(settings | panel, state.vertices)
+            circle, = panel["section"]["circles"]
+            self.assertEqual(circle["radius"], 1)
+            centre = points[circle["centre"]]
+            self.assertEqual(centre, tuple(state.vertices[seed][:2]))
+            self.assertAlmostEqual(sum((x - y)**2 for x, y in zip(centre, state.vertices["2"])), squared)
+            self.assertNotIn("model_scale", panel)
+
+    def test_section_construction(self):
+        topology = Topology({"vertices": {}, "edges": [], "faces": []})
+        empty = topology.snapshot()
+        section = {
+            "points": [{"id": "a", "xy": [0, 0]}, {"id": "b", "xy": [2, 0]},
+                       {"id": "below", "xy": [1.6, -0.05]}, {"id": "above", "xy": [1.6, 0.05]},
+                       {"id": "foot", "xy": [1.6, 0], "mark": "cross", "label": "F", "offset": [0, 0.4]}],
+            "paths": [{"id": "axis", "role": "span", "points": ["a", "b"]},
+                      {"id": "tick", "role": "guide", "points": ["below", "above"]}],
+        }
+        settings = pair("bevel-pipe-clamp")["presentation"] | {
+            "section": section, "model_scale": 2, "model_offset": [-2, 0],
+        }
+        points = validate_section(settings, topology.vertices)
+        self.assertEqual(points["foot"], (1.6, 0))
+        self.assertEqual(section["paths"][0]["points"], ["a", "b"])
+        self.assertEqual(topology.snapshot(), empty)
+
+    def test_section_rejects_invalid_marks(self):
+        fixture = pair("bevel-pipe-clamp")
+        for target, changes in (("base", {"xy": [float("inf"), 0]}), ("base", {"offset": [0]}),
+                                ("base", {"mark": "vertex"}), ("base", {"vertex": "result"}),
+                                ("lower", {"vertex": "absent"}), ("lower", {"id": "base"}),
+                                ("chord", {"points": ["base", "absent"]}),
+                                ("chord", {"points": ["upper", "upper"]}),
+                                ("chord", {"id": "base"}), ("chord", {"role": "edge"})):
+            with self.subTest(target=target, changes=changes), self.assertRaises(ValueError):
+                settings = copy.deepcopy(fixture["presentation"])
+                section = settings["section"]
+                next(item for item in section["points"] + section["paths"] if item["id"] == target).update(changes)
+                validate_section(settings, fixture["vertices"])
+        for field, value in (("view", [0, 1, 0]), ("camera_roll", 90), ("model_view", [0, 0, 1]),
+                             ("model_scale", -1), ("model_scale", float("nan")), ("resolution", [1500, 900]),
+                             ("model_offset", [0, float("inf")]), ("ortho_scale", 0)):
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                validate_section(fixture["presentation"] | {field: value}, fixture["vertices"])
+        for field, value in (("radius", -1), ("radius", float("nan")), ("centre", "unknown")):
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                fixture = copy.deepcopy(pair("find-doubles-open-seed"))
+                fixture["presentation"]["after"]["section"]["circles"][0][field] = value
+                pair_states(fixture)
+        for field, value in (("model_scale", 2), ("model_rotation", {})):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                fixture = copy.deepcopy(pair("find-doubles-open-seed"))
+                fixture["presentation"]["before"][field] = value
+                pair_states(fixture)
+
     def test_pair_loop_reverse(self):
         fixture = pair("radial-loop-reverse")
         after = Topology(fixture["states"]["after"])

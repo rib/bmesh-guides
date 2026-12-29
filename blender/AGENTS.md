@@ -77,8 +77,9 @@ triangles inside a hexagon and six around a triangular hole. Wireframe shows
 the two strut quads that share one inset edge.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All seventy-eight pairs are in `figures`. Keep the empty `samples`
-list for the topology tests, which look for pairs in both lists.
+`styles.json`. All seventy-eight published pairs are in `figures`.
+Keep the pipe clamp and seed circles in `samples` for the section
+tests. Select them only in scratch copies of the fixture file.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.
@@ -163,6 +164,11 @@ Check port 9876 before launching a second listener.
   endpoints, ownership or array order. Use one scale and face palette.
   Derive the entry pointer from the selected edge. Two loops at the same
   vertex each start at the inset corner of their own face.
+- For measured sections keep +X right, +Y up, z = 0 and one scale for
+  both axes and panels. A hollow ring or a cross is a measurement mark.
+  A solid dot identifies a mesh vertex, even inside a ring. Keep guide
+  paths, extensions, spans and circles out of mesh incidence. Explain
+  the marks in the caption when using a section in a guide.
 - Loop-direction arrows, cycle links, and entry pointers have different
   meanings. Retain distinct visual treatments and a legend.
 - Per-corner attributes belong to loops; shared geometric vertices do not
