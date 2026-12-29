@@ -3992,6 +3992,82 @@
           "edge_labels": [], "face_labels": ["f"], "loop_labels": [], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "bridge-loops-open-band",
+      "scene": "RM.44 Bridge Loops open band",
+      "source": "operators/BRIDGE_LOOPS.md §2",
+      "states": {
+        "before": {
+          "vertices": {
+            "a0": [-2.7, 0.9, 0], "a1": [-0.9, 0.9, 0], "a2": [0.9, 0.9, 0], "a3": [2.7, 0.9, 0],
+            "b0": [-2.7, -0.9, 0], "b1": [-0.9, -0.9, 0], "b2": [0.9, -0.9, 0], "b3": [2.7, -0.9, 0]
+          },
+          "edges": [
+            {"id": "A01", "vertices": ["a1", "a0"]},
+            {"id": "A12", "vertices": ["a1", "a2"]},
+            {"id": "A23", "vertices": ["a2", "a3"]},
+            {"id": "B01", "vertices": ["b1", "b0"]},
+            {"id": "B12", "vertices": ["b1", "b2"]},
+            {"id": "B23", "vertices": ["b2", "b3"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "a0": [-2.7, 0.9, 0], "a1": [-0.9, 0.9, 0], "a2": [0.9, 0.9, 0], "a3": [2.7, 0.9, 0],
+            "b0": [-2.7, -0.9, 0], "b1": [-0.9, -0.9, 0], "b2": [0.9, -0.9, 0], "b3": [2.7, -0.9, 0]
+          },
+          "edges": [
+            {"id": "A01", "vertices": ["a1", "a0"]},
+            {"id": "A12", "vertices": ["a1", "a2"]},
+            {"id": "A23", "vertices": ["a2", "a3"]},
+            {"id": "B01", "vertices": ["b1", "b0"]},
+            {"id": "B12", "vertices": ["b1", "b2"]},
+            {"id": "B23", "vertices": ["b2", "b3"]},
+            {"id": "r0", "vertices": ["a0", "b0"]},
+            {"id": "r1", "vertices": ["b1", "a1"]},
+            {"id": "r2", "vertices": ["b2", "a2"]},
+            {"id": "r3", "vertices": ["b3", "a3"]}
+          ],
+          "faces": [
+            {
+              "id": "F0", "vertices": ["b0", "b1", "a1", "a0"],
+              "edges": ["B01", "r1", "A01", "r0"], "loops": ["L0", "L1", "L2", "L3"]
+            },
+            {
+              "id": "F1", "vertices": ["b1", "b2", "a2", "a1"],
+              "edges": ["B12", "r2", "A12", "r1"], "loops": ["L4", "L5", "L6", "L7"]
+            },
+            {
+              "id": "F2", "vertices": ["b2", "b3", "a3", "a2"],
+              "edges": ["B23", "r3", "A23", "r2"], "loops": ["L8", "L9", "L10", "L11"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 8.4,
+        "resolution": [1440, 1800],
+        "model_scale": 1,
+        "model_offset": [0, -0.33],
+        "label_size": 0.45,
+        "label_offsets": {
+          "a0": [0, 0.43], "a1": [0, 0.43], "a2": [0, 0.43], "a3": [0, 0.43],
+          "b0": [0, -0.43], "b1": [0, -0.43], "b2": [0, -0.43], "b3": [0, -0.43]
+        },
+        "before": {
+          "vertex_labels": ["a0", "a1", "a2", "a3", "b0", "b1", "b2", "b3"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["a0", "a1", "a2", "a3", "b0", "b1", "b2", "b3"],
+          "highlight_edges": ["r0", "r1", "r2", "r3"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []

@@ -6,7 +6,7 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains forty-five static teaching figures. They show a three-face
+The Blender file contains forty-six static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
@@ -32,10 +32,11 @@ profile, the outward winding of the cube’s hexagonal cap, the
 alternating arc and edge samples on the two-segment rim, the four
 quads of an outer miter cap and the triangular cap of a wire star.
 Two Bisect edges scenes show the flat corners of a quad and a
-triangle with one or all edges cut.
+triangle with one or all edges cut. The Bridge Loops scene shows
+the four new rungs between two open chains.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All thirty-eight pairs are in `figures`. Keep the empty `samples`
+`styles.json`. All thirty-nine pairs are in `figures`. Keep the empty `samples`
 list for the topology tests, which look for pairs in both lists.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README

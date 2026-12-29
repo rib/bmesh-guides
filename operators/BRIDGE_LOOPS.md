@@ -63,6 +63,14 @@ customdata by `merge_factor` (§8).
 Take two open four-vertex edge loops, one above the other, each a chain of
 three edges:
 
+[![Four rungs join a0 to b0, a1 to b1, a2 to b2 and a3 to b3 across two open chains.](../assets/illustrations/bridge-loops-open-band-light.webp)](../assets/illustrations/bridge-loops-open-band-light.webp)
+
+*The four heavy vertical edges are the new rungs. Each of the two
+middle rungs separates adjacent quads in the band of three.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    loop A:   a0 --- a1 --- a2 --- a3
    loop B:   b0 --- b1 --- b2 --- b3
@@ -77,6 +85,8 @@ three edges:
    four new rung edges: {a0,b0}, {a1,b1}, {a2,b2}, {a3,b3}
    (the four verticals; the loop edges already existed).
 ```
+
+</details>
 
 Each step of the band walk takes one edge of loop A (`a_i → a_{i+1}`) and
 the matching edge of loop B (`b_i → b_{i+1}`) and closes the quad between
