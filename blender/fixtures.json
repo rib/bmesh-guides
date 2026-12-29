@@ -2174,6 +2174,113 @@
           "label_offsets": {"B_0": [0, -0.59], "B_1": [0, 0.52], "w_1": [0.18, 0.44]}
         }
       }
+    },
+    {
+      "id": "bevel-strip-winding",
+      "scene": "RM.20 Bevel strip winding",
+      "source": "operators/bevel/08-03-00-00-cutoff-and-strips.md §8.3.0",
+      "states": {
+        "before": {
+          "vertices": {
+            "P0^p": [-3.18, 1.4, 0],
+            "P1^p": [-1.06, 1.4, 0],
+            "P2^p": [1.06, 1.4, 0],
+            "P3^p": [3.18, 1.4, 0],
+            "P3^q": [-3.18, -1.4, 0],
+            "P2^q": [-1.06, -1.4, 0],
+            "P1^q": [1.06, -1.4, 0],
+            "P0^q": [3.18, -1.4, 0]
+          },
+          "edges": [
+            {"id": "p0", "vertices": ["P0^p", "P1^p"]},
+            {"id": "p1", "vertices": ["P1^p", "P2^p"]},
+            {"id": "p2", "vertices": ["P2^p", "P3^p"]},
+            {"id": "q0", "vertices": ["P0^q", "P1^q"]},
+            {"id": "q1", "vertices": ["P1^q", "P2^q"]},
+            {"id": "q2", "vertices": ["P2^q", "P3^q"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "P0^p": [-3.18, 1.4, 0],
+            "P1^p": [-1.06, 1.4, 0],
+            "P2^p": [1.06, 1.4, 0],
+            "P3^p": [3.18, 1.4, 0],
+            "P3^q": [-3.18, -1.4, 0],
+            "P2^q": [-1.06, -1.4, 0],
+            "P1^q": [1.06, -1.4, 0],
+            "P0^q": [3.18, -1.4, 0]
+          },
+          "edges": [
+            {"id": "p0", "vertices": ["P0^p", "P1^p"]},
+            {"id": "p1", "vertices": ["P1^p", "P2^p"]},
+            {"id": "p2", "vertices": ["P2^p", "P3^p"]},
+            {"id": "q0", "vertices": ["P0^q", "P1^q"]},
+            {"id": "q1", "vertices": ["P1^q", "P2^q"]},
+            {"id": "q2", "vertices": ["P2^q", "P3^q"]},
+            {"id": "long0", "vertices": ["P0^p", "P3^q"]},
+            {"id": "long1", "vertices": ["P1^p", "P2^q"]},
+            {"id": "long2", "vertices": ["P2^p", "P1^q"]},
+            {"id": "long3", "vertices": ["P3^p", "P0^q"]}
+          ],
+          "faces": [
+            {"id": "quad1", "vertices": ["P0^p", "P3^q", "P2^q", "P1^p"], "edges": ["long0", "q2", "long1", "p0"], "loops": ["L0", "L1", "L2", "L3"]},
+            {"id": "quad2", "vertices": ["P1^p", "P2^q", "P1^q", "P2^p"], "edges": ["long1", "q1", "long2", "p1"], "loops": ["L4", "L5", "L6", "L7"]},
+            {"id": "quad3", "vertices": ["P2^p", "P1^q", "P0^q", "P3^p"], "edges": ["long2", "q0", "long3", "p2"], "loops": ["L8", "L9", "L10", "L11"]}
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 11.2,
+        "resolution": [1440, 2016],
+        "model_scale": 1,
+        "model_offset": [0, -0.29],
+        "label_size": 0.38,
+        "spatial_perimeter_inset": 0.27,
+        "winding_head_length": 0.29,
+        "before": {
+          "vertex_labels": ["P0^p", "P1^p", "P2^p", "P3^p", "P3^q", "P2^q", "P1^q", "P0^q"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": [],
+          "highlight_loops": [],
+          "label_offsets": {
+            "P0^p": [0, 0.4],
+            "P1^p": [0, 0.4],
+            "P2^p": [0, 0.4],
+            "P3^p": [0, 0.4],
+            "P3^q": [0, -0.37],
+            "P2^q": [0, -0.37],
+            "P1^q": [0, -0.37],
+            "P0^q": [0, -0.37]
+          }
+        },
+        "after": {
+          "vertex_labels": ["P0^p", "P1^p", "P2^p", "P3^p", "P3^q", "P2^q", "P1^q", "P0^q"],
+          "edge_labels": [],
+          "face_labels": ["quad1", "quad2", "quad3"],
+          "loop_labels": [],
+          "highlight_edges": [],
+          "highlight_loops": ["L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11"],
+          "label_offsets": {
+            "P0^p": [0, 0.4],
+            "P1^p": [0, 0.4],
+            "P2^p": [0, 0.4],
+            "P3^p": [0, 0.4],
+            "P3^q": [0, -0.37],
+            "P2^q": [0, -0.37],
+            "P1^q": [0, -0.37],
+            "P0^q": [0, -0.37],
+            "quad1": [0, 0],
+            "quad2": [0, 0],
+            "quad3": [0, 0]
+          }
+        }
+      }
     }
   ],
   "samples": []

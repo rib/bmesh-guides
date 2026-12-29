@@ -53,6 +53,17 @@ that rung `k` of the strip joins `p`'s chain sample `k` to `q`'s chain sample
 with `q`'s sample `segments`, and vice-versa). The strip is then the `segments`
 quads, one per `k` from `1` to `segments`:
 
+[![The p chain runs from P0^p to P3^p above the q chain from P3^q to P0^q. The three quads follow counterclockwise paths and traverse each shared edge in opposite directions.](../../assets/illustrations/bevel-strip-winding-light.webp)](../../assets/illustrations/bevel-strip-winding-light.webp)
+
+*Before shows the two profile chains laid out as straight rows.
+After joins sample `i` at `p` to sample `3 − i` at `q` along the
+length of `E`. Each inset dot starts a directed edge use.
+Follow its arrow around the quad. Both short sides run toward
+lower sample indices.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    strip of E at segments = 3 (4 rungs at each endpoint):
 
@@ -75,6 +86,8 @@ quads, one per `k` from `1` to `segments`:
        P_k^p              ──▶  P_(k-1)^p            ACROSS E at p, index DOWN
                                                     — closes the cycle
 ```
+
+</details>
 
 Each quad therefore has two **long** sides running along the strip — one on each
 adjacent original face's side, the *longitudinal* edges of §6.7.5.1 — and two
