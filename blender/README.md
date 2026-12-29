@@ -37,6 +37,7 @@ they do not execute automatically.
 | `RM.16 Bevel junction patch` | The three marked spokes give way to three strips around one triangle. | The walk `g0 → g1 → u → g2 → g0` gives the patch `B0 → B1 → B2 → B0`. Edge `u` ends at `B1`. |
 | `RM.17 Bevel strip blocks` | Three quads replace the cube edge E. | Edges 0 and 3 inherit E’s block. Edges 1 and 2 take the layer defaults. |
 | `RM.18 Bevel profile chain` | The same two boundverts anchor the default profile at one and three segments. | B_k → B_(k+1) becomes B_k → P1 → P2 → B_(k+1). |
+| `RM.19 Bevel folded tee` | The branch and spoke give two candidates for the same sample. | The weld joins B_0 to B_1 through w_1, the midpoint of arc_1 and chord_1. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -152,7 +153,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all twenty renders using MCP `look(image=absolute_path)` or the local
+Inspect all twenty-one renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -263,6 +264,12 @@ segments in [Bevel §8.2.2](../operators/bevel/08-02-00-boundvert-placement.md#8
 Both views show only the open chain in the unit cell. The endpoints
 stay at (0, 1) and (1, 0). The three-segment chain passes through
 `P1` and `P2` at (sin θ, cos θ) for θ = 30° and 60° respectively.
+The fourteenth pair shows the first folded tee in
+[Bevel §8.2.2.1](../operators/bevel/08-02-02-01-profile-cell.md#8221-the-profile-cell-and-its-3-d-frame).
+Both candidate paths run from `B_0` to `B_1` in the XY plane. With
+two segments the spoke gives `chord_1` at y = 0.125 and the branch
+gives `arc_1` at y = (1 − √2/2)/4. The lower view shows the shared
+chain through their midpoint `w_1`.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -477,6 +484,7 @@ The cube edge renders at 1440 × 3120 as `bevel-edge-strip-light.png`.
 The junction renders at 1440 × 2880 as `bevel-junction-patch-light.png`.
 The three-segment strip renders at 1440 × 3120 as `bevel-strip-blocks-light.png`.
 The profile chain renders at 1440 × 2640 as `bevel-profile-chain-light.png`.
+The folded tee renders at 1440 × 1872 as `bevel-folded-tee-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -489,8 +497,8 @@ root. It selects `radial-loop-reverse` from `figures` in a scratch copy.
 Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `beautify-area`, `beautify-entry`, `bevel-adjacent-corners`,
 `bevel-chamfer-winding`, `bevel-cap-donor`, `bevel-edge-strip`,
-`bevel-junction-patch`, `bevel-strip-blocks` or `bevel-profile-chain`
-to inspect another pair.
+`bevel-junction-patch`, `bevel-strip-blocks`, `bevel-profile-chain`
+or `bevel-folded-tee` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

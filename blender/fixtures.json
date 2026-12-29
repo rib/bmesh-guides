@@ -2126,6 +2126,54 @@
           }
         }
       }
+    },
+    {
+      "id": "bevel-folded-tee",
+      "scene": "RM.19 Bevel folded tee",
+      "source": "operators/bevel/08-02-02-01-profile-cell.md §8.2.2.1",
+      "states": {
+        "before": {
+          "vertices": {
+            "B_0": [-0.25, 0.25, 0], "B_1": [0.25, 0, 0],
+            "chord_1": [0, 0.125, 0], "arc_1": [0, 0.0732233047033631, 0]
+          },
+          "edges": [
+            {"id": "spoke0", "vertices": ["B_0", "chord_1"]},
+            {"id": "spoke1", "vertices": ["chord_1", "B_1"]},
+            {"id": "branch0", "vertices": ["B_0", "arc_1"]},
+            {"id": "branch1", "vertices": ["arc_1", "B_1"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "B_0": [-0.25, 0.25, 0], "B_1": [0.25, 0, 0],
+            "w_1": [0, 0.09911165235168155, 0]
+          },
+          "edges": [
+            {"id": "weld0", "vertices": ["B_0", "w_1"]},
+            {"id": "weld1", "vertices": ["w_1", "B_1"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1], "ortho_scale": 7.8, "resolution": [1440, 1872],
+        "model_scale": 10, "model_offset": [0, -1.53], "label_size": 0.4,
+        "before": {
+          "vertex_labels": ["B_0", "chord_1", "arc_1", "B_1"], "edge_labels": [],
+          "face_labels": [], "loop_labels": [], "highlight_loops": [], "highlight_edges": [],
+          "label_offsets": {
+            "B_0": [0, -0.59], "B_1": [0, 0.52], "chord_1": [0.32, 0.55], "arc_1": [-0.24, -0.49]
+          }
+        },
+        "after": {
+          "vertex_labels": ["B_0", "w_1", "B_1"], "edge_labels": [],
+          "face_labels": [], "loop_labels": [], "highlight_loops": [], "highlight_edges": [],
+          "label_offsets": {"B_0": [0, -0.59], "B_1": [0, 0.52], "w_1": [0.18, 0.44]}
+        }
+      }
     }
   ],
   "samples": []

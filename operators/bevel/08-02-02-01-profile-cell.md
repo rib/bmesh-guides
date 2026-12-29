@@ -832,6 +832,16 @@ vert.
 | `(1, 4, 0)` | `(−0.19519, 0.25, 0)` | `(0.25769, 0, 0)` | 2 | `(0.02478, 0.09911, 0)` |
 | `(1, 4, 0)` | " | " | 3 | `(−0.05365, 0.14583, 0)`, `(0.10471, 0.05841, 0)` |
 
+[![The two paths from B_0 to B_1 pass through chord_1 and arc_1. The welded chain passes through w_1 halfway between those samples.](../../assets/illustrations/bevel-folded-tee-light.webp)](../../assets/illustrations/bevel-folded-tee-light.webp)
+
+*The first row uses two segments. Before the weld, the spoke supplies
+`chord_1` on the straight path and the branch supplies `arc_1` below it.
+After the weld, both strips share one chain through the midpoint
+`w_1` at `(0, 0.09911, 0)`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 Every one of those nine welded interior verts is reproduced, to the last digit shown,
 by
 
@@ -844,7 +854,11 @@ by
 ```
 
 with `(x_t, y_t) = (sin θ_t, cos θ_t)`, `θ_t = t · 90° / segments` — the circular
-default's spacing (§8.3.6). Read the two halves: the **branch**'s cell is the
+default's spacing (§8.3.6).
+
+</details>
+
+Read the two halves: the **branch**'s cell is the
 ordinary tier-1 rescue (its `mid` lands on the chord line strictly *between* the
 endpoints, so the two axes come out exactly anti-parallel, the rescue fires, and `v`
 becomes the bulge point); the **spoke**'s cell is the zero-axis case of this
