@@ -387,7 +387,20 @@ to the ring corners, interior evenly chord-spaced. It feeds §8.2.2.1's
 
 <a id="concave-worked-chain"></a>
 
-**Worked concave chain — the falsifiable number.** At `profile = 0.1`
+**Worked concave chain — the falsifiable number.**
+
+[![Reflection moves samples 1, 2 and 3 down and left to form the notch. Samples 0 and 4 stay fixed.](../../assets/illustrations/bevel-concave-chain-light.webp)](../../assets/illustrations/bevel-concave-chain-light.webp)
+
+*At `profile = 0.1` and four segments, Before shows the working
+chain (work, second table). Step 5 reflects it across `u + v = 1`
+to give the emitted chain in After (out, first table). The corners
+stay fixed. Of the three interior samples, index 2 moves farthest.
+The larger dots mark its two positions.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
+At `profile = 0.1`
 (`r = 2·ln 2 / ln 10 = 0.602060…`, comfortably inside the concave band) and
 `segments = 4`, the emitted chain is
 
@@ -412,6 +425,8 @@ and the chain an implementation that omits step 5's un-map emits instead is
 — the *exact* anti-diagonal images of the correct samples, and off the
 superellipse by half its own scale. **Three** interior samples move, not two: the
 table above is the whole interior of the chain.
+
+</details>
 
 <a id="concave-unmap-fingerprint"></a>
 

@@ -3423,6 +3423,86 @@
           }
         }
       }
+    },
+    {
+      "id": "bevel-concave-chain",
+      "scene": "RM.37 Bevel concave chain",
+      "source": "operators/bevel/08-06-04-spacing-and-parity.md §8.6.4",
+      "states": {
+        "before": {
+          "vertices": {
+            "0": [0, 1, 0],
+            "1 (work)": [0.37077, 0.90435, 0],
+            "2 (work)": [0.68377, 0.68377, 0],
+            "3 (work)": [0.90435, 0.37077, 0],
+            "4": [1, 0, 0]
+          },
+          "edges": [
+            {"id": "work0", "vertices": ["0", "1 (work)"]},
+            {"id": "work1", "vertices": ["1 (work)", "2 (work)"]},
+            {"id": "work2", "vertices": ["2 (work)", "3 (work)"]},
+            {"id": "work3", "vertices": ["3 (work)", "4"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "0": [0, 1, 0],
+            "1 (out)": [0.09565, 0.62923, 0],
+            "2 (out)": [0.31623, 0.31623, 0],
+            "3 (out)": [0.62923, 0.09565, 0],
+            "4": [1, 0, 0]
+          },
+          "edges": [
+            {"id": "out0", "vertices": ["0", "1 (out)"]},
+            {"id": "out1", "vertices": ["1 (out)", "2 (out)"]},
+            {"id": "out2", "vertices": ["2 (out)", "3 (out)"]},
+            {"id": "out3", "vertices": ["3 (out)", "4"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 10.5,
+        "resolution": [1440, 2400],
+        "model_scale": 3.92,
+        "model_offset": [-1.96, -2.2],
+        "label_size": 0.41,
+        "before": {
+          "vertex_labels": ["0", "1 (work)", "2 (work)", "3 (work)", "4"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_vertices": ["2 (work)"],
+          "vertex_highlight_material": "radial_entry",
+          "label_offsets": {
+            "0": [-0.4, 0],
+            "1 (work)": [-0.28, -0.53],
+            "2 (work)": [0.72, 0.48],
+            "3 (work)": [-1.1, 0],
+            "4": [0.4, 0]
+          }
+        },
+        "after": {
+          "vertex_labels": ["0", "1 (out)", "2 (out)", "3 (out)", "4"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_vertices": ["2 (out)"],
+          "vertex_highlight_material": "radial_entry",
+          "label_offsets": {
+            "0": [-0.4, 0],
+            "1 (out)": [1.03, 0],
+            "2 (out)": [-0.72, -0.48],
+            "3 (out)": [0.28, 0.53],
+            "4": [0.4, 0]
+          }
+        }
+      }
     }
   ],
   "samples": []
