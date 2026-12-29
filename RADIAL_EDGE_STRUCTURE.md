@@ -2707,6 +2707,17 @@ Worked example, `two_quads_shared_edge` (face 0 = `[0,1,2,3]` built first,
 face 1 = `[1,4,5,2]` built second), flipping face 0. On the shared edge
 `{1,2}`:
 
+[![Two quads before and after reversing face 0. A points up from v1. Its replacement A' and the unchanged entry B both point down from v2.](assets/illustrations/radial-loop-reverse-light.webp)](assets/illustrations/radial-loop-reverse-light.webp)
+
+*Before the reversal, A runs v1→v2 on face 0 and B runs v2→v1 on face 1.
+Reversing face 0 puts its existing corner `A'` at v2 in A's radial slot.
+A stays at v1 and leaves the shared edge. Now `A'` and B both run v2→v1.
+The black arrow marks B as the entry in both views. The radial walk changes
+from `B→A→B` to `B→A'→B`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
    before   cycle  A -> B (-> A)    entry = B
             A = face 0's loop at v1 (runs 1 -> 2)
@@ -2718,6 +2729,8 @@ face 1 = `[1,4,5,2]` built second), flipping face 0. On the shared edge
 
    detach-and-append (wrong)        entry = A'
 ```
+
+</details>
 
 Both faces' loops on `{1,2}` now start at `v2`. The entry is still face 1.
 

@@ -1406,9 +1406,7 @@
           "label_offsets": {"M": [-0.32, 0], "T": [0, 0.28], "U": [0, -0.28], "R": [0.32, 0]}
         }
       }
-    }
-  ],
-  "samples": [
+    },
     {
       "id": "radial-loop-reverse",
       "scene": "RM.09 Loop reverse",
@@ -1483,5 +1481,6 @@
         }
       }
     }
-  ]
+  ],
+  "samples": []
 }
