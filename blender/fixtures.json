@@ -2342,6 +2342,126 @@
         },
         "winding_head_length": 0.28
       }
+    },
+    {
+      "id": "bevel-terminal-gap",
+      "scene": "RM.22 Bevel terminal gap",
+      "source": "operators/bevel/08-03-00-02-terminal-fill.md §8.3.0.2.2",
+      "states": {
+        "before": {
+          "vertices": {
+            "N": [0, 2.88, 0],
+            "NW": [-3.22, 2.88, 0],
+            "SW": [-3.22, -2.88, 0],
+            "S": [0, -2.88, 0],
+            "SE": [3.22, -2.88, 0],
+            "R": [3.22, 0, 0],
+            "W": [-3.22, 0, 0],
+            "v": [0, 0, 0]
+          },
+          "edges": [
+            {"id": "north", "vertices": ["N", "NW"]},
+            {"id": "south", "vertices": ["SW", "S"]},
+            {"id": "bottom", "vertices": ["S", "SE"]},
+            {"id": "east", "vertices": ["SE", "R"]},
+            {"id": "leg_a", "vertices": ["v", "N"]},
+            {"id": "E", "vertices": ["v", "W"]},
+            {"id": "leg_b", "vertices": ["v", "S"]},
+            {"id": "leg_c", "vertices": ["v", "R"]},
+            {"id": "upper", "vertices": ["NW", "W"]},
+            {"id": "lower", "vertices": ["W", "SW"]}
+          ],
+          "faces": [
+            {"id": "f3", "vertices": ["v", "S", "SE", "R"], "edges": ["leg_b", "bottom", "east", "leg_c"], "loops": ["f3_v", "f3_S", "f3_SE", "f3_R"]},
+            {"id": "f1", "vertices": ["v", "N", "NW", "W"], "edges": ["leg_a", "north", "upper", "E"], "loops": ["f1_v", "f1_N", "f1_NW", "f1_W"]},
+            {"id": "f2", "vertices": ["v", "W", "SW", "S"], "edges": ["E", "lower", "south", "leg_b"], "loops": ["f2_v", "f2_W", "f2_SW", "f2_S"]}
+          ]
+        },
+        "after": {
+          "vertices": {
+            "N": [0, 2.88, 0],
+            "NW": [-3.22, 2.88, 0],
+            "SW": [-3.22, -2.88, 0],
+            "S": [0, -2.88, 0],
+            "SE": [3.22, -2.88, 0],
+            "R": [3.22, 0, 0],
+            "A": [-3.22, 1.86, 0],
+            "B": [-3.22, -1.86, 0],
+            "start": [0, 1.86, 0],
+            "end": [0, -1.86, 0],
+            "leg": [1.86, 0, 0]
+          },
+          "edges": [
+            {"id": "north", "vertices": ["N", "NW"]},
+            {"id": "south", "vertices": ["SW", "S"]},
+            {"id": "bottom", "vertices": ["S", "SE"]},
+            {"id": "east", "vertices": ["SE", "R"]},
+            {"id": "leg_a", "vertices": ["start", "N"]},
+            {"id": "leg_b", "vertices": ["end", "S"]},
+            {"id": "leg_c", "vertices": ["leg", "R"]},
+            {"id": "upper", "vertices": ["NW", "A"]},
+            {"id": "lower", "vertices": ["B", "SW"]},
+            {"id": "rail1", "vertices": ["A", "start"]},
+            {"id": "rail2", "vertices": ["B", "end"]},
+            {"id": "crop", "vertices": ["A", "B"]},
+            {"id": "rung", "vertices": ["start", "end"]},
+            {"id": "join", "vertices": ["end", "leg"]},
+            {"id": "boundary", "vertices": ["leg", "start"]}
+          ],
+          "faces": [
+            {"id": "rebuilt3", "vertices": ["leg", "end", "S", "SE", "R"], "edges": ["join", "leg_b", "bottom", "east", "leg_c"], "loops": ["rebuilt3_leg", "rebuilt3_end", "rebuilt3_S", "rebuilt3_SE", "rebuilt3_R"]},
+            {"id": "fill", "vertices": ["start", "end", "leg"], "edges": ["rung", "join", "boundary"], "loops": ["fill_start", "fill_end", "fill_leg"]},
+            {"id": "rebuilt2", "vertices": ["end", "B", "SW", "S"], "edges": ["rail2", "lower", "south", "leg_b"], "loops": ["rebuilt2_end", "rebuilt2_B", "rebuilt2_SW", "rebuilt2_S"]},
+            {"id": "strip", "vertices": ["end", "start", "A", "B"], "edges": ["rung", "rail1", "crop", "rail2"], "loops": ["strip_end", "strip_start", "strip_A", "strip_B"]},
+            {"id": "rebuilt1", "vertices": ["start", "N", "NW", "A"], "edges": ["leg_a", "north", "upper", "rail1"], "loops": ["rebuilt1_start", "rebuilt1_N", "rebuilt1_NW", "rebuilt1_A"]}
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 14.1,
+        "resolution": [1440, 2820],
+        "model_scale": 1,
+        "model_offset": [0, -0.31],
+        "label_size": 0.38,
+        "face_names": {"rebuilt1": "f1", "rebuilt2": "f2", "rebuilt3": "f3"},
+        "spatial_perimeter_inset": 0.21,
+        "winding_head_length": 0.265,
+        "before": {
+          "vertex_labels": ["v"],
+          "edge_labels": ["leg_a", "E", "leg_b", "leg_c"],
+          "face_labels": ["f1", "f2", "f3"],
+          "loop_labels": [],
+          "highlight_edges": ["E"],
+          "highlight_loops": [],
+          "label_offsets": {
+            "v": [0.25, 0.27],
+            "leg_a": [0.68, 0],
+            "leg_b": [0.68, 0],
+            "leg_c": [0, 0.33],
+            "E": [0, 0.31],
+            "f1": [0, 0.08],
+            "f2": [0, -0.08],
+            "f3": [0.34, -0.08]
+          }
+        },
+        "after": {
+          "vertex_labels": ["start", "end", "leg"],
+          "edge_labels": [],
+          "face_labels": ["strip", "rebuilt3"],
+          "loop_labels": [],
+          "highlight_edges": ["boundary"],
+          "highlight_loops": ["fill_start", "fill_end", "fill_leg", "strip_end", "rebuilt3_leg"],
+          "label_offsets": {
+            "start": [0.69, 0.14],
+            "end": [-0.55, -0.34],
+            "leg": [0.25, 0.37],
+            "strip": [-0.05, 0],
+            "rebuilt3": [0.4, -0.28]
+          }
+        }
+      }
     }
   ],
   "samples": []

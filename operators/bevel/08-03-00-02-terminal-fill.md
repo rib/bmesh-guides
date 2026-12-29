@@ -706,6 +706,18 @@ are new machinery:
    boundary terminal there is no fill, and the sole ring edge `start–end` — the
    beveled strip's far rung — is the radial-1 one instead, carried by the strip.
 
+[![The gap between leg_c and leg_a leaves the leg–start edge of the fill triangle exposed. The strip shares start–end and rebuilt f3 shares end–leg.](../../assets/illustrations/bevel-terminal-gap-light.webp)](../../assets/illustrations/bevel-terminal-gap-light.webp)
+
+*This local schematic mirrors the text diagram to show the outside
+view. The heavy line marks `E` before the cut and `leg–start` afterward,
+the only boundary edge of the fill. Each inset dot starts an arrow
+along one side of the triangle. Follow the fill from `start` to `end`
+to `leg` and back to `start`. The strip and `f3` run the other way
+along their shared sides with the fill.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
    BOUNDARY TERMINAL, valence 4 (open fan: three faces, one gap), segments = 1.
    Plan view, looking down on the surface at the terminal vertex `v`.
@@ -750,6 +762,8 @@ are new machinery:
    the gap is one step of the disk cycle, and one step of the cycle is straddled by
    exactly one consecutive pair of boundverts.
 ```
+
+</details>
 
 **Why an implementation is tempted to get this wrong.** An admission gate phrased as
 "the corner walk must close" (a walk that returns to its starting face) *fails* on an
