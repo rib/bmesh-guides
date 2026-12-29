@@ -6264,6 +6264,79 @@
           "highlight_edges": [], "highlight_loops": ["La", "Ld", "Lc", "Lb"]
         }
       }
+    },
+    {
+      "id": "rotate-edges-diamond",
+      "scene": "RM.69 Rotate Edges diamond",
+      "source": "operators/ROTATE_EDGES.md §2",
+      "states": {
+        "before": {
+          "vertices": {
+            "a": [0, 2, 0], "b": [2, 0, 0], "c": [0, -2, 0], "d": [-2, 0, 0]
+          },
+          "edges": [
+            {"id": "ab", "vertices": ["a", "b"]},
+            {"id": "bc", "vertices": ["b", "c"]},
+            {"id": "cd", "vertices": ["c", "d"]},
+            {"id": "da", "vertices": ["d", "a"]},
+            {"id": "e", "vertices": ["b", "d"]}
+          ],
+          "faces": [
+            {
+              "id": "f_a", "vertices": ["a", "b", "d"],
+              "edges": ["ab", "e", "da"], "loops": ["Aa", "Ab", "Ad"]
+            },
+            {
+              "id": "f_b", "vertices": ["b", "c", "d"],
+              "edges": ["bc", "cd", "e"], "loops": ["Bb", "Bc", "Bd"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "a": [0, 2, 0], "b": [2, 0, 0], "c": [0, -2, 0], "d": [-2, 0, 0]
+          },
+          "edges": [
+            {"id": "ab", "vertices": ["a", "b"]},
+            {"id": "bc", "vertices": ["b", "c"]},
+            {"id": "cd", "vertices": ["c", "d"]},
+            {"id": "da", "vertices": ["d", "a"]},
+            {"id": "ca", "vertices": ["c", "a"]}
+          ],
+          "faces": [
+            {
+              "id": "left", "vertices": ["c", "d", "a"],
+              "edges": ["cd", "da", "ca"], "loops": ["Lc", "Ld", "La"]
+            },
+            {
+              "id": "right", "vertices": ["b", "c", "a"],
+              "edges": ["bc", "ca", "ab"], "loops": ["Rb", "Rc", "Ra"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 12.8,
+        "resolution": [1440, 2880],
+        "model_scale": 1.25,
+        "model_offset": [0, -0.29],
+        "label_size": 0.48,
+        "label_offsets": {
+          "a": [0.4, 0], "b": [0.37, 0], "c": [0.4, 0], "d": [-0.37, 0], "e": [0, 0.3]
+        },
+        "before": {
+          "vertex_labels": ["a", "b", "c", "d"],
+          "face_labels": [], "edge_labels": ["e"], "loop_labels": [],
+          "highlight_edges": ["e"], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["a", "b", "c", "d"],
+          "face_labels": [], "edge_labels": [], "loop_labels": [],
+          "highlight_edges": ["ca"], "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []

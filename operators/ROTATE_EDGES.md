@@ -67,6 +67,15 @@ A single rotation is the §9 surgery: the edge `e` and its two adjacent
 faces `f_a`, `f_b` are replaced by the two faces split along the *other*
 diagonal of the union quad.
 
+[![The horizontal diagonal e joins b and d. The new vertical diagonal joins a and c inside the same diamond.](../assets/illustrations/rotate-edges-diamond-light.webp)](../assets/illustrations/rotate-edges-diamond-light.webp)
+
+*The heavy stroke marks the shared edge. The rotation removes
+`e` (b–d) and creates a–c. The two new triangles lie to the left
+and right of a–c.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    before: edge e = {b, d} shared        after: new edge {a, c} on the
    by two triangles                      other diagonal
@@ -86,6 +95,8 @@ diagonal of the union quad.
    diagonal of the quad (a, b, c, d). The two triangles f_a = (a, b, d)
    and f_b = (b, c, d) become (a, b, c) and (a, c, d).
 ```
+
+</details>
 
 For a **set** of edges, the operator applies this surgery once per eligible
 edge. The interesting structure is *between* the rotations:
