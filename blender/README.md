@@ -82,6 +82,7 @@ they do not execute automatically.
 | `RM.61 Holes Fill pentagon` | Three triangular caps meet at vertex 0. | Follow the rim 0 → 1 → 2 → 3 → 4 → 0. At 0 trace the corner data from S4 through C and B to A. |
 | `RM.62 Inset one seam` | Both copies slide halfway along their rails. | Trace the wall from v2' → v1' → v1 → v2 → v2' between f0 and f1. |
 | `RM.63 Inset hub` | Two walls bring the corner count at H from four to six. | Cross H–C from A to B. Cross each wall’s heavy edge to reach its end triangle. |
+| `RM.64 Join Triangles pair` | The join removes the shared diagonal e and replaces t0 and t1 with one quad. | Follow 0 → 1 → 2 → 3 → 0 around the same perimeter in both views. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -197,7 +198,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all sixty-five renders using MCP `look(image=absolute_path)` or the local
+Inspect all sixty-six renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -570,6 +571,12 @@ adds the two walls and their three side edges. H–C belongs to both
 walls. The two heavy edges each belong to one wall and one end
 triangle. The drawing omits the untagged faces at C.
 
+The fifty-ninth pair shows the square in the
+[Join Triangles introduction](../operators/JOIN_TRIANGLES.md).
+Triangle t1 attaches to e last, so its loop from 2 to 0 is the
+radial entry. The join takes t1 first. Its first edge 0–1 lies
+on the perimeter, so the new quad starts at 0 and goes to 1.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -828,6 +835,7 @@ The four quads render at 1440 × 2880 as `grid-fill-quads-light.png`.
 The pentagon renders at 1440 × 2880 as `holes-fill-pentagon-light.png`.
 The single seam renders at 1440 × 2880 as `inset-one-seam-light.png`.
 The fan hub renders at 1440 × 2016 as `inset-hub-light.png`.
+The joined pair renders at 1440 × 2880 as `join-triangles-pair-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -854,7 +862,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `create-grid-lattice`, `create-uvsphere-bands`, `create-uvsphere-caps`,
 `dissolve-faces-survivor`, `edgeloop-fill-hexagon`, `edgenet-fill-grid`,
 `edgenet-fill-winding`, `edgenet-prepare-square`, `grid-fill-quads`,
-`holes-fill-pentagon`, `inset-one-seam` or `inset-hub` to inspect another pair.
+`holes-fill-pentagon`, `inset-one-seam`, `inset-hub` or `join-triangles-pair`
+to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

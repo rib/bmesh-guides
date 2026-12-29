@@ -22,6 +22,15 @@ as a new face over the pair's four outer edges and removes the shared edge and
 both triangles. The quad's four corners are the two triangles' four distinct
 corners.
 
+[![The diagonal e from 0 to 2 separates t0 at upper left from t1 at lower right. After the join one new quad fills the same square without the diagonal.](../assets/illustrations/join-triangles-pair-light.webp)](../assets/illustrations/join-triangles-pair-light.webp)
+
+*The join removes the heavy diagonal e between 0 and 2 and replaces
+t0 and t1 with one new quad. Follow the same four outer edges
+from 0 to 1 to 2 to 3 and back to 0 in both views.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    input: two triangles sharing interior edge {0, 2}      after the merge
 
@@ -37,6 +46,8 @@ corners.
    t0 = {0, 2, 3}     t1 = {0, 1, 2}                    quad = {0, 1, 2, 3}
    e = {0, 2} (the shared diagonal)                     (the diagonal is gone)
 ```
+
+</details>
 
 The headline use is **retopology cleanup**: a mesh that was triangulated for
 export, import, or boolean work is run through join-triangles to recover a
