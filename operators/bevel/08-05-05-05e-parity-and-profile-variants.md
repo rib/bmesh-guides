@@ -727,6 +727,17 @@ The two halves of sector `i`'s chain therefore lie on the **two axes bounding th
 sector**, not on an arc between them. Taking `n = 4` (`⌊n/2⌋ = 2`, `b = 0.5`), so the
 innermost sample of each half is the octant origin itself:
 
+[![Sector 0 turns at the origin and climbs to B_1. Sector 1 descends the same two edges.](../../assets/illustrations/bevel-square-weld-light.webp)](../../assets/illustrations/bevel-square-weld-light.webp)
+
+*Both views show the same three-edge corner. Before shows sector 0's
+chain from `B_0` through the origin to `B_1`. After isolates the shared
+leg. Read the last index `k` up the right column for sector 0 (2, 3, 4)
+and down the left column from `B_1` for sector 1 (0, 1, 2).
+Each row names one vertex.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
      e_1 axis                    sector i = 0, chain k = 0 … 4:
         ^
@@ -747,6 +758,8 @@ innermost sample of each half is the octant origin itself:
 
                                  one vertex each, not two coincident ones.
 ```
+
+</details>
 
 The welding rule, which is the whole topological content:
 

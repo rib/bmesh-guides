@@ -2886,6 +2886,72 @@
           "label_offsets": {"B_i": [0, 0.4], "k=1": [0, 0.4], "C_i": [0, 0.4], "CL_i[1]": [0.86, 0], "v": [0, -0.4], "CL_{i-1}[1]": [0, -0.4], "C_{i-1}": [0, -0.4], "j=1": [-0.57, 0], "X": [0.32, 0.32]}
         }
       }
+    },
+    {
+      "id": "bevel-square-weld",
+      "scene": "RM.29 Bevel square-in weld",
+      "source": "operators/bevel/08-05-05-05e-parity-and-profile-variants.md §8.5.5.5(f.4a)",
+      "states": {
+        "before": {
+          "vertices": {
+            "B_0": [1, 0, 0],
+            "k=1": [0.5, 0, 0],
+            "(1,0,2) = (0,0,2)   origin": [0, 0, 0],
+            "(1,0,1) = (0,0,3)": [0, 0.5, 0],
+            "(1,0,0) = (0,0,4)   B_1": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "run0", "vertices": ["B_0", "k=1"]},
+            {"id": "run1", "vertices": ["k=1", "(1,0,2) = (0,0,2)   origin"]},
+            {"id": "leg0", "vertices": ["(1,0,2) = (0,0,2)   origin", "(1,0,1) = (0,0,3)"]},
+            {"id": "leg1", "vertices": ["(1,0,1) = (0,0,3)", "(1,0,0) = (0,0,4)   B_1"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "(1,0,2) = (0,0,2)   origin": [0, 0, 0],
+            "(1,0,1) = (0,0,3)": [0, 0.5, 0],
+            "(1,0,0) = (0,0,4)   B_1": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "leg0", "vertices": ["(1,0,2) = (0,0,2)   origin", "(1,0,1) = (0,0,3)"]},
+            {"id": "leg1", "vertices": ["(1,0,1) = (0,0,3)", "(1,0,0) = (0,0,4)   B_1"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 12,
+        "resolution": [1440, 2700],
+        "model_scale": 4.4,
+        "model_offset": [-2.25, -2.30],
+        "label_size": 0.43,
+        "before": {
+          "vertex_labels": ["B_0", "k=1"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_edges": ["leg0", "leg1"],
+          "label_offsets": {"B_0": [0, -0.38], "k=1": [0, -0.38]}
+        },
+        "after": {
+          "vertex_labels": ["(1,0,0) = (0,0,4)   B_1", "(1,0,1) = (0,0,3)", "(1,0,2) = (0,0,2)   origin"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_edges": ["leg0", "leg1"],
+          "label_offsets": {
+            "(1,0,0) = (0,0,4)   B_1": [2.27, 0],
+            "(1,0,1) = (0,0,3)": [1.76, 0],
+            "(1,0,2) = (0,0,2)   origin": [2.43, 0]
+          }
+        }
+      }
     }
   ],
   "samples": []
