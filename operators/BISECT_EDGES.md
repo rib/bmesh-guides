@@ -104,6 +104,16 @@ mark the midpoints.*
 Bisecting one edge or all three of a triangle behaves the same way — the
 triangle keeps being one face, just with more (flat) corners:
 
+[![Face f gains a flat corner at m on the base or at m0 on the base, m1 on the right slope and m2 on the left.](../assets/illustrations/bisect-edges-triangle-light.webp)](../assets/illustrations/bisect-edges-triangle-light.webp)
+
+*Both examples start from the original triangle with one cut per
+selected edge. Before the selection changes, only the base is cut
+and `f` has four corners. After the change, all three edges are cut
+and `f` has six corners. The larger dots mark the midpoints.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    bisect 1 edge of a tri:              bisect all 3 edges of a tri:
 
@@ -118,6 +128,8 @@ triangle keeps being one face, just with more (flat) corners:
    now a quad (flat corner m).          hexagon, all three midpoints flat.
    1 face -> 1 face.                    1 face -> 1 face.
 ```
+
+</details>
 
 The common thread: **midpoint insertion is per-edge and shape-agnostic, and
 that is the entire operation.** Face corner counts grow by one per cut edge per

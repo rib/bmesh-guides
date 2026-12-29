@@ -3917,6 +3917,81 @@
           "edge_labels": [], "face_labels": ["f"], "loop_labels": [], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "bisect-edges-triangle",
+      "scene": "RM.43 Bisect edges triangle",
+      "source": "operators/BISECT_EDGES.md §2",
+      "states": {
+        "before": {
+          "vertices": {
+            "v0": [-2.2, -1.15, 0], "v1": [2.2, -1.15, 0],
+            "v2": [0, 1.15, 0], "m": [0, -1.15, 0]
+          },
+          "edges": [
+            {"id": "e20", "vertices": ["v2", "v0"]},
+            {"id": "cut0", "vertices": ["v0", "m"]},
+            {"id": "e01", "vertices": ["m", "v1"]},
+            {"id": "e12", "vertices": ["v1", "v2"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["v0", "m", "v1", "v2"],
+              "edges": ["cut0", "e01", "e12", "e20"],
+              "loops": ["L0", "Lm", "L1", "L2"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "v0": [-2.2, -1.15, 0], "v1": [2.2, -1.15, 0],
+            "v2": [0, 1.15, 0],
+            "m0": [0, -1.15, 0], "m1": [1.1, 0, 0], "m2": [-1.1, 0, 0]
+          },
+          "edges": [
+            {"id": "e20", "vertices": ["m2", "v0"]},
+            {"id": "cut0", "vertices": ["v0", "m0"]},
+            {"id": "e01", "vertices": ["m0", "v1"]},
+            {"id": "cut1", "vertices": ["v1", "m1"]},
+            {"id": "e12", "vertices": ["m1", "v2"]},
+            {"id": "cut2", "vertices": ["v2", "m2"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["v0", "m0", "v1", "m1", "v2", "m2"],
+              "edges": ["cut0", "e01", "cut1", "e12", "cut2", "e20"],
+              "loops": ["L0", "Lm0", "L1", "Lm1", "L2", "Lm2"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 9.24,
+        "resolution": [1440, 2016],
+        "model_scale": 1,
+        "model_offset": [0, -0.33],
+        "label_size": 0.45,
+        "label_offsets": {
+          "v0": [-0.53, 0], "v1": [0.53, 0], "v2": [0, 0.41],
+          "m": [0, -0.41], "m0": [0, -0.41], "m1": [0.49, 0.30],
+          "m2": [-0.49, 0.30], "f": [0, 0]
+        },
+        "before": {
+          "vertex_labels": ["v0", "m", "v1", "v2"],
+          "highlight_vertices": ["m"],
+          "face_label_weights": {"f": [1, 0, 1, 1]},
+          "edge_labels": [], "face_labels": ["f"], "loop_labels": [], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["v0", "m0", "v1", "m1", "v2", "m2"],
+          "highlight_vertices": ["m0", "m1", "m2"],
+          "edge_labels": [], "face_labels": ["f"], "loop_labels": [], "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []
