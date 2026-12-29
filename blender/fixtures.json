@@ -5023,6 +5023,74 @@
           "highlight_loops": ["L2_2", "L2_6", "L2_7", "L2_3"]
         }
       }
+    },
+    {
+      "id": "edgeloop-fill-hexagon",
+      "scene": "RM.56 Edgeloop Fill hexagon",
+      "source": "operators/EDGELOOP_FILL.md introduction",
+      "states": {
+        "before": {
+          "vertices": {
+            "0": [-2, -3, 0], "1": [-4, 0, 0], "2": [-2, 3, 0],
+            "3": [2, 3, 0], "4": [4, 0, 0], "5": [2, -3, 0]
+          },
+          "edges": [
+            {"id": "e01", "vertices": ["0", "1"]},
+            {"id": "e12", "vertices": ["1", "2"]},
+            {"id": "e23", "vertices": ["2", "3"]},
+            {"id": "e34", "vertices": ["3", "4"]},
+            {"id": "e45", "vertices": ["4", "5"]},
+            {"id": "e50", "vertices": ["5", "0"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "0": [-2, -3, 0], "1": [-4, 0, 0], "2": [-2, 3, 0],
+            "3": [2, 3, 0], "4": [4, 0, 0], "5": [2, -3, 0]
+          },
+          "edges": [
+            {"id": "e01", "vertices": ["0", "1"]},
+            {"id": "e12", "vertices": ["1", "2"]},
+            {"id": "e23", "vertices": ["2", "3"]},
+            {"id": "e34", "vertices": ["3", "4"]},
+            {"id": "e45", "vertices": ["4", "5"]},
+            {"id": "e50", "vertices": ["5", "0"]}
+          ],
+          "faces": [
+            {
+              "id": "F",
+              "vertices": ["5", "0", "1", "2", "3", "4"],
+              "edges": ["e50", "e01", "e12", "e23", "e34", "e45"],
+              "loops": ["L5", "L0", "L1", "L2", "L3", "L4"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 11.52,
+        "resolution": [1440, 2592],
+        "model_scale": 0.65,
+        "model_offset": [0, -0.30],
+        "label_size": 0.46,
+        "label_offsets": {
+          "0": [0, -0.37], "1": [-0.35, 0], "2": [0, 0.37],
+          "3": [0, 0.37], "4": [0.35, 0], "5": [0, -0.37]
+        },
+        "before": {
+          "vertex_labels": ["0", "1", "2", "3", "4", "5"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["0", "1", "2", "3", "4", "5"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "spatial_perimeter_inset": 0.4,
+          "highlight_loops": ["L5", "L0", "L1", "L2", "L3", "L4"]
+        }
+      }
     }
   ],
   "samples": []

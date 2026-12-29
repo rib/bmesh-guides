@@ -15,6 +15,19 @@ is the strict special case: the input must already be clean closed loops, and
 each loop becomes exactly **one** face. There is no fill engine, no projection
 plane, no Delaunay question — just "order the cycle, build the n-gon."
 
+[![An empty wire hexagon above and one undivided face below. Six clockwise arrows follow the same six edges.](../assets/illustrations/edgeloop-fill-hexagon-light.webp)](../assets/illustrations/edgeloop-fill-hexagon-light.webp)
+
+*View from `+z`. Create the wires in the order `(0,1)`, `(1,2)`, `(2,3)`,
+`(3,4)`, `(4,5)`, `(5,0)` and pass them in the same buffer order. The first
+pair starts the walk at 0. Edge (0,1) attached to 0 before (5,0), so the
+walk leaves for 1. No side votes. The 0–0 tie keeps the clockwise direction
+and puts the face head at 5, the last vertex before the return to 0 (§5).
+Each inset dot starts an arrow along its corner’s outgoing edge.
+Follow 5 → 0 → 1 → 2 → 3 → 4 → 5.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    input: a closed loop of 6 edges            after edgeloop_fill:
    (no face inside)                           one hexagonal n-gon
@@ -30,6 +43,8 @@ plane, no Delaunay question — just "order the cycle, build the n-gon."
    six boundary edges, no interior            one face, six corners,
                                               the six edges reused as-is
 ```
+
+</details>
 
 The single most important fact about this operator — the one that resolves a
 standing open question in
