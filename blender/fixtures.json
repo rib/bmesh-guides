@@ -4321,6 +4321,75 @@
           "highlight_loops": ["L0", "L1", "L2", "L3", "L4", "L5"]
         }
       }
+    },
+    {
+      "id": "create-cone-caps",
+      "scene": "RM.49 Create Cone caps",
+      "source": "operators/CREATE_CONE.md §3",
+      "states": {
+        "before": {
+          "vertices": {
+            "centre_bottom": [0, 0, -1.25], "b_0": [0, 2, -1.25], "b_1": [1.41421356237, 1.41421356237, -1.25],
+            "centre_top": [0, 0, 1.25], "t_0": [0, 2, 1.25], "t_1": [1.41421356237, 1.41421356237, 1.25]
+          },
+          "edges": [
+            {"id": "bottom_rim", "vertices": ["b_0", "b_1"]},
+            {"id": "top_rim", "vertices": ["t_0", "t_1"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "centre_bottom": [0, 0, -1.25], "b_0": [0, 2, -1.25], "b_1": [1.41421356237, 1.41421356237, -1.25],
+            "centre_top": [0, 0, 1.25], "t_0": [0, 2, 1.25], "t_1": [1.41421356237, 1.41421356237, 1.25]
+          },
+          "edges": [
+            {"id": "bottom_rim", "vertices": ["b_0", "b_1"]},
+            {"id": "top_rim", "vertices": ["t_0", "t_1"]},
+            {"id": "bottom_0", "vertices": ["centre_bottom", "b_0"]},
+            {"id": "bottom_1", "vertices": ["centre_bottom", "b_1"]},
+            {"id": "top_1", "vertices": ["centre_top", "t_1"]},
+            {"id": "top_0", "vertices": ["centre_top", "t_0"]}
+          ],
+          "faces": [
+            {
+              "id": "bottom",
+              "vertices": ["centre_bottom", "b_0", "b_1"],
+              "edges": ["bottom_0", "bottom_rim", "bottom_1"],
+              "loops": ["B0", "B1", "B2"]
+            },
+            {
+              "id": "top",
+              "vertices": ["centre_top", "t_1", "t_0"],
+              "edges": ["top_1", "top_rim", "top_0"],
+              "loops": ["T0", "T1", "T2"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0.92387953, -0.38268343, 1],
+        "ortho_scale": 10.88,
+        "resolution": [1440, 2304],
+        "model_scale": 1.45,
+        "model_offset": [-0.42, -0.24],
+        "label_size": 0.4,
+        "label_offsets": {
+          "centre_bottom": [-1.47, 0], "b_0": [0.5, 0], "b_1": [0.5, 0],
+          "centre_top": [-1.11, 0], "t_0": [0.5, 0], "t_1": [0.5, 0]
+        },
+        "before": {
+          "vertex_labels": ["centre_bottom", "b_0", "b_1", "centre_top", "t_0", "t_1"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["centre_bottom", "b_0", "b_1", "centre_top", "t_0", "t_1"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "spatial_perimeter_inset": 0.16,
+          "highlight_loops": ["B0", "B1", "B2", "T0", "T1", "T2"]
+        }
+      }
     }
   ],
   "samples": []

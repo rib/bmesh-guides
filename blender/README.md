@@ -67,6 +67,7 @@ they do not execute automatically.
 | `RM.46 Bridge Loops shared end` | Two open paths end at t. | Follow u → t above and z → w → b → t below. Only the second crosses b–t. |
 | `RM.47 Contextual Create chain` | Two new wires join v4 to the ends of an open chain. | Follow v0 → v1 → v2 → v3 in both views. Below, return to v0 through v4. |
 | `RM.48 Contextual Create cloud` | Six loose vertices become the corners of one hexagon. | From the upper right, follow UR → R → LR → LL → L → UL → UR clockwise. |
+| `RM.49 Create Cone caps` | Two fan triangles face outward in sector 0–1. | Follow centre_bottom → b_0 → b_1 → centre_bottom clockwise and centre_top → t_1 → t_0 → centre_top counterclockwise. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -182,7 +183,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all fifty renders using MCP `look(image=absolute_path)` or the local
+Inspect all fifty-one renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -455,6 +456,13 @@ The reference normal points along +Z toward the camera. The angular
 sort starts at R on the right. The first loop of the new face runs
 from UR to R along the closing edge.
 
+The forty-fourth pair shows the two fans in
+[Create Cone §3](../operators/CREATE_CONE.md#3-edge-and-face-construction).
+An eight-segment cylinder has both radii set to 2, depth 2.5,
+an identity transform and both cap flags set. The view from above
+isolates sector 0–1. The bottom rim arrow points down and the top
+rim arrow points up.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -698,6 +706,7 @@ The rung rotation renders at 1440 × 1620 as `bridge-loops-rung-light.png`.
 The shared endpoint renders at 1440 × 1620 as `bridge-loops-shared-end-light.png`.
 The chain closure renders at 1440 × 1872 as `contextual-create-chain-light.png`.
 The cloud renders at 1440 × 2592 as `contextual-create-cloud-light.png`.
+The cap triangles render at 1440 × 2304 as `create-cone-caps-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -719,8 +728,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bevel-cube-ring`, `bevel-tee-runs`, `bevel-concave-chain`, `bevel-cube-hexagon`,
 `bevel-cube-mids`, `bevel-outer-cap`, `bevel-wire-star`, `bisect-edges-quad`,
 `bisect-edges-triangle`, `bridge-loops-open-band`, `bridge-loops-rung`,
-`bridge-loops-shared-end`, `contextual-create-chain` or `contextual-create-cloud`
-to inspect another pair.
+`bridge-loops-shared-end`, `contextual-create-chain`, `contextual-create-cloud`
+or `create-cone-caps` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

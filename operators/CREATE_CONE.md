@@ -182,10 +182,22 @@ the wall will face inward.)
 also builds, on each end, a **cap triangle** spanning that ring's centre and the
 new ring edge:
 
+[![Seen from above, the bottom triangle runs clockwise from centre_bottom → b_0 → b_1 → centre_bottom. The top triangle runs counterclockwise from centre_top → t_1 → t_0 → centre_top.](../assets/illustrations/create-cone-caps-light.webp)](../assets/illustrations/create-cone-caps-light.webp)
+
+*Sector 0–1 of an eight-segment cylinder. Before shows each centre and
+its rim edge. After adds the two triangles to the drawing. The operator
+builds both fans and the wall together. Each inset dot starts an arrow.
+The opposite rim walks give outward normals of −Z below and +Z above.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
 bottom cap triangle:  ( centre_bottom,  b_{a-1},  b_a )
 top cap triangle:     ( centre_top,  t_a,  t_{a-1} )   ← note reversed order
 ```
+
+</details>
 
 The bottom and top cap triangles are wound in **opposite** corner orders
 (bottom `centre → b_{a-1} → b_a`, top `centre → t_a → t_{a-1}`) precisely so that
