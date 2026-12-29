@@ -64,6 +64,7 @@ they do not execute automatically.
 | `RM.43 Bisect edges triangle` | One midpoint gives four corners and three midpoints give six. | Follow v0 → m → v1 → v2 → v0 above and v0 → m0 → v1 → m1 → v2 → m2 → v0 below. |
 | `RM.44 Bridge Loops open band` | Four rungs join two open chains to form three quads. | Follow b0 → b1 → a1 → a0 → b0 on the left. Each next quad starts one step farther along B. |
 | `RM.45 Bridge Loops rung` | Beautify rotates one rung in the triangulated band. | Follow 0 → 1 → 2 → 4 → 3 → 0 in both views. The heavy edge changes from 1–4 to 2–3. |
+| `RM.46 Bridge Loops shared end` | Two open paths end at t. | Follow u → t above and z → w → b → t below. Only the second crosses b–t. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -179,7 +180,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all forty-seven renders using MCP `look(image=absolute_path)` or the local
+Inspect all forty-eight renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -436,6 +437,11 @@ The view from +Z preserves the plan positions and hides the unit
 height of vertex 2. The triangle on 0, 1 and 3 keeps its identity.
 The two faces meeting at the heavy edge have new IDs after rotation.
 
+The forty-first pair shows the shared endpoint in
+[Bridge Loops §3.4](../operators/BRIDGE_LOOPS.md#34-selections-with-a-branch-vertex).
+The six wires stay fixed. The heavy edges mark the list kept at
+step 2 above and the additional list kept at step 3 below.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -676,6 +682,7 @@ The bisected quad renders at 1440 × 2016 as `bisect-edges-quad-light.png`.
 The bisected triangle renders at 1440 × 2016 as `bisect-edges-triangle-light.png`.
 The open band renders at 1440 × 1800 as `bridge-loops-open-band-light.png`.
 The rung rotation renders at 1440 × 1620 as `bridge-loops-rung-light.png`.
+The shared endpoint renders at 1440 × 1620 as `bridge-loops-shared-end-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -696,8 +703,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bevel-custom-jump`, `bevel-custom-stride`, `bevel-custom-turns`,
 `bevel-cube-ring`, `bevel-tee-runs`, `bevel-concave-chain`, `bevel-cube-hexagon`,
 `bevel-cube-mids`, `bevel-outer-cap`, `bevel-wire-star`, `bisect-edges-quad`,
-`bisect-edges-triangle`, `bridge-loops-open-band` or `bridge-loops-rung` to
-inspect another pair.
+`bisect-edges-triangle`, `bridge-loops-open-band`, `bridge-loops-rung` or
+`bridge-loops-shared-end` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

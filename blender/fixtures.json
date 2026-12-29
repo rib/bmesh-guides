@@ -4154,6 +4154,66 @@
           "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "bridge-loops-shared-end",
+      "scene": "RM.46 Bridge Loops shared end",
+      "source": "operators/BRIDGE_LOOPS.md §3.4",
+      "states": {
+        "before": {
+          "vertices": {
+            "y": [-2.7, 0.675, 0], "x": [-1.35, 0.675, 0], "b": [0, 0.675, 0],
+            "t": [1.35, 0.675, 0], "u": [2.7, 0.675, 0], "w": [0, -0.675, 0], "z": [1.35, -0.675, 0]
+          },
+          "edges": [
+            {"id": "yx", "vertices": ["y", "x"]},
+            {"id": "xb", "vertices": ["x", "b"]},
+            {"id": "bt", "vertices": ["b", "t"]},
+            {"id": "tu", "vertices": ["t", "u"]},
+            {"id": "wz", "vertices": ["w", "z"]},
+            {"id": "bw", "vertices": ["b", "w"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "y": [-2.7, 0.675, 0], "x": [-1.35, 0.675, 0], "b": [0, 0.675, 0],
+            "t": [1.35, 0.675, 0], "u": [2.7, 0.675, 0], "w": [0, -0.675, 0], "z": [1.35, -0.675, 0]
+          },
+          "edges": [
+            {"id": "yx", "vertices": ["y", "x"]},
+            {"id": "xb", "vertices": ["x", "b"]},
+            {"id": "bt", "vertices": ["b", "t"]},
+            {"id": "tu", "vertices": ["t", "u"]},
+            {"id": "wz", "vertices": ["w", "z"]},
+            {"id": "bw", "vertices": ["b", "w"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 7.2,
+        "resolution": [1440, 1620],
+        "model_scale": 1,
+        "model_offset": [0, -0.29],
+        "label_size": 0.48,
+        "label_offsets": {
+          "y": [0, 0.46], "x": [0, 0.44], "b": [0, 0.44], "t": [0, 0.44], "u": [0, 0.44],
+          "w": [0, -0.4], "z": [0, -0.4]
+        },
+        "before": {
+          "vertex_labels": ["y", "x", "b", "t", "u", "w", "z"],
+          "highlight_edges": ["tu"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["y", "x", "b", "t", "u", "w", "z"],
+          "highlight_edges": ["wz", "bw", "bt"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []

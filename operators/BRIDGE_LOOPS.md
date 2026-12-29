@@ -306,11 +306,22 @@ Two kept loops can share a vertex. The edges
 `(y,x) (x,b) (b,t) (t,u) (w,z) (b,w)`, in that storage order, keep the open loops
 `[u, t]` and `[z, w, b, t]`:
 
+[![The paths from u and from z both end at t. Only the path from z crosses the seed edge b–t.](../assets/illustrations/bridge-loops-shared-end-light.webp)](../assets/illustrations/bridge-loops-shared-end-light.webp)
+
+*Before step 3, the heavy line shows the list `[u, t]` kept at
+step 2. After step 3, the heavy line shows the additional list
+`[z, w, b, t]`. Both lists end at `t`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    y --- x --- b --- t --- u
                |
                w --- z
 ```
+
+</details>
 
 1. Seed `(y,x)` crosses `x–b` and is discarded at `b`.
 2. Seed `(b,t)` skips `b`, which is listed, and walks from `t`. It keeps
