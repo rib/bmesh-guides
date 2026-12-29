@@ -14,6 +14,15 @@ bridge-loops between loops of unequal length
 ([`BRIDGE_LOOPS.md`](BRIDGE_LOOPS.md) §7). The BEAUTY method that triangulate has
 for n-gons is another pass, which works on triangle indices in 2D (§1.1).
 
+[![The same tall diamond split vertically along b–d before rotation and horizontally along a–c after rotation.](../assets/illustrations/beautify-area-light.webp)](../assets/illustrations/beautify-area-light.webp)
+
+*In this diamond, replacing b–d with a–c gives each new triangle the same
+area and a shorter perimeter. The area-to-perimeter ratio rises, so AREA
+prefers a–c. The tints distinguish the two triangles in each view.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    input: a strip of two triangles with a "wrong" diagonal
                                        after beautify (diagonal rotated):
@@ -32,6 +41,8 @@ for n-gons is another pass, which works on triangle indices in 2D (§1.1).
    (a,b,d) and (b,c,d); the AREA metric                   fatter, better-shaped
    prefers the other diagonal                             triangles (a,b,c)(a,c,d)
 ```
+
+</details>
 
 (When the radial entry of `b-d` is in `(a,b,d)` and that face winds `a → b → d`, the
 corners `a, b, c, d` in this figure correspond to `v1, v2, v3, v4` in §2's vertex
