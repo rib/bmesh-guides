@@ -2281,6 +2281,67 @@
           }
         }
       }
+    },
+    {
+      "id": "bevel-terminal-fan",
+      "scene": "RM.21 Bevel terminal fan",
+      "source": "operators/bevel/08-03-00-02-terminal-fill.md §8.3.0.2",
+      "states": {
+        "before": {
+          "vertices": {"peak": [0, 2.12, 0], "end": [-2.52, 0, 0], "leg": [0, -2.12, 0], "start": [2.52, 0, 0]},
+          "edges": [
+            {"id": "e23", "vertices": ["leg", "start"]},
+            {"id": "e30", "vertices": ["start", "peak"]},
+            {"id": "e01", "vertices": ["peak", "end"]},
+            {"id": "e12", "vertices": ["end", "leg"]}
+          ],
+          "faces": [
+            {"id": "F", "vertices": ["start", "peak", "end", "leg"], "edges": ["e30", "e01", "e12", "e23"], "loops": ["L3", "L0", "L1", "L2"]}
+          ]
+        },
+        "after": {
+          "vertices": {"peak": [0, 2.12, 0], "end": [-2.52, 0, 0], "leg": [0, -2.12, 0], "start": [2.52, 0, 0]},
+          "edges": [
+            {"id": "e23", "vertices": ["leg", "start"]},
+            {"id": "e30", "vertices": ["start", "peak"]},
+            {"id": "e01", "vertices": ["peak", "end"]},
+            {"id": "e12", "vertices": ["end", "leg"]},
+            {"id": "diagonal", "vertices": ["peak", "leg"]}
+          ],
+          "faces": [
+            {"id": "F", "vertices": ["peak", "end", "leg"], "edges": ["e01", "e12", "diagonal"], "loops": ["L0", "L1", "d2"]},
+            {"id": "f2", "vertices": ["start", "peak", "leg"], "edges": ["e30", "diagonal", "e23"], "loops": ["L3", "d0", "L2"]}
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 12.8,
+        "resolution": [1440, 2304],
+        "model_scale": 1,
+        "model_offset": [0, -0.3],
+        "label_size": 0.41,
+        "before": {
+          "vertex_labels": ["peak", "end", "leg", "start"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": ["L0", "L1", "L2", "L3"],
+          "spatial_perimeter_inset": 0.225,
+          "label_offsets": {"peak": [0, 0.39], "end": [-0.61, 0], "leg": [0, -0.39], "start": [0.73, 0]}
+        },
+        "after": {
+          "vertex_labels": ["peak", "end", "leg", "start"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": ["L0", "L1", "L2", "L3", "d2", "d0"],
+          "spatial_perimeter_inset": 0.225,
+          "label_offsets": {"peak": [0, 0.39], "end": [-0.61, 0], "leg": [0, -0.39], "start": [0.73, 0]}
+        },
+        "winding_head_length": 0.28
+      }
     }
   ],
   "samples": []

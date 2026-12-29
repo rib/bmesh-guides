@@ -39,6 +39,7 @@ they do not execute automatically.
 | `RM.18 Bevel profile chain` | The same two boundverts anchor the default profile at one and three segments. | B_k → B_(k+1) becomes B_k → P1 → P2 → B_(k+1). |
 | `RM.19 Bevel folded tee` | The branch and spoke give two candidates for the same sample. | The weld joins B_0 to B_1 through w_1, the midpoint of arc_1 and chord_1. |
 | `RM.20 Bevel strip winding` | Four long edges join the two profile chains. | The middle quad runs P1^p → P2^q → P1^q → P2^p → P1^p. |
+| `RM.21 Bevel terminal fan` | A diagonal from leg to peak splits the terminal ring. | The left triangle follows peak → end → leg → peak and the right follows start → peak → leg → start. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -154,7 +155,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all twenty-two renders using MCP `look(image=absolute_path)` or the local
+Inspect all twenty-three renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -277,6 +278,11 @@ lays the two chains out in rows. The upper row counts from 0 to 3
 and the lower row from 3 to 0. Four vertical edges join the matching
 columns. Each shared edge has an upward arrow on the left and a
 downward arrow on the right.
+The sixteenth pair shows the two-segment fan in
+[Bevel §8.3.0.2](../operators/bevel/08-03-00-02-terminal-fill.md#terminal-fill-winding).
+Viewed from outside, the ring runs counterclockwise from `start`
+on the right. Both triangles keep that winding. Their arrows run in
+opposite directions along the new diagonal.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -493,6 +499,7 @@ The three-segment strip renders at 1440 × 3120 as `bevel-strip-blocks-light.png
 The profile chain renders at 1440 × 2640 as `bevel-profile-chain-light.png`.
 The folded tee renders at 1440 × 1872 as `bevel-folded-tee-light.png`.
 The strip winding renders at 1440 × 2016 as `bevel-strip-winding-light.png`.
+The terminal fan renders at 1440 × 2304 as `bevel-terminal-fan-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -506,7 +513,7 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `beautify-area`, `beautify-entry`, `bevel-adjacent-corners`,
 `bevel-chamfer-winding`, `bevel-cap-donor`, `bevel-edge-strip`,
 `bevel-junction-patch`, `bevel-strip-blocks`, `bevel-profile-chain`,
-`bevel-folded-tee` or `bevel-strip-winding` to inspect another pair.
+`bevel-folded-tee`, `bevel-strip-winding` or `bevel-terminal-fan` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

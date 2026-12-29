@@ -184,6 +184,17 @@ triangle — consistent with `fill_faces(4, 1) = 1` below. At `segments = 2` the
 is the 4-gon `[start, peak, end, leg]`, split by the single diagonal `leg–peak` into
 exactly **two** triangles `(start, peak, leg)` and `(peak, end, leg)`:
 
+[![The ring runs from start through peak, end and leg back to start. The split adds a single diagonal between leg and peak.](../../assets/illustrations/bevel-terminal-fan-light.webp)](../../assets/illustrations/bevel-terminal-fan-light.webp)
+
+*This schematic shows the two-segment superellipse fan from outside,
+with `start` on the right. The three boundverts are `start`, `end` and
+`leg`. The interior chain sample is `peak`. Each inset dot starts one
+directed edge use. Along the diagonal the left arrow runs from `leg`
+to `peak` and the right arrow from `peak` to `leg`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
    valence 4, segments = 2 — ONE leg vert ⇒ FAN from it
 
@@ -198,6 +209,8 @@ exactly **two** triangles `(start, peak, leg)` and `(peak, end, leg)`:
    ring: start → peak → end → leg → (back to start);  fan pivot = leg (the
    ring's last vert), so the diagonals run leg–peak.
 ```
+
+</details>
 
 **The whole-n-gon case — four or more boundverts (valence ≥ 5, two or more leg
 verts, any `segments`).** The ring is `[start, interior_1, …, end, leg_1, …,
