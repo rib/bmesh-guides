@@ -26,6 +26,18 @@ class TopologyTests(unittest.TestCase):
         self.assertIsNone(topology.radial_entries["e0"])
         self.assertEqual(topology.cycle("radial", "e0"), [])
 
+    def test_wire_disk_chart_matches_the_spokes_at_v(self):
+        fixture = next(item for item in FIXTURES if item["id"] == "vertex-disk")
+        settings = fixture["presentation"]
+        self.assertEqual(settings["layout"], "stacked")
+        self.assertEqual(settings["cycle"], {"domain": "disk", "base": "V"})
+        topology = Topology(fixture)
+        members = topology.cycle("disk", "V")
+        self.assertEqual([topology.edges[edge] for edge in members], [("V", end) for end in "ABCD"])
+        self.assertEqual(set(settings["edge_labels"]), set(members))
+        self.assertEqual(set(settings["vertex_labels"]), set(topology.vertices))
+        self.assertTrue(all(not topology.cycle("radial", edge) for edge in members))
+
     def test_face_head_and_directed_outgoing_edge(self):
         topology = Topology(FIXTURES[2])
         self.assertEqual(topology.face_entries["F0"], "L0")

@@ -609,8 +609,14 @@ class Illustration:
         cycle = self.settings["cycle"]
         if cycle["domain"] == "loop":
             self.draw_face_cycle(cycle["base"])
-        self.diagram()
-        self.layout()
+        if layout == "stacked":
+            context = runpy.run_path(str(ROOT / "context_view.py"), run_name="radial_context_view")
+            domain, base = cycle["domain"], cycle["base"]
+            context["draw_link_chart"](self, domain, base, self.topology.cycle(domain, base), {}, {})
+            context["draw_key"](self, domain)
+        else:
+            self.diagram()
+            self.layout()
         return self.scene
 
 

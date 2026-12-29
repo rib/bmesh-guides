@@ -64,8 +64,8 @@ on blue F1, (239, 237, 247) on purple F2 and (231, 242, 239) on green
 F3 across the three renders. The darker patch where F1 covers F2 follows
 their overlap. The separate radial detail uses lighter fills (0.29) and
 a different view, with the same owners, directed uses, dotted guides and
-entry. The wire disk at V and the single quad F0 nearby have their own
-IDs and teal link keys. Here orange identifies the selected cycle across
+entry. At review time, the wire disk at V and the single quad F0 nearby
+had their own IDs and teal link keys. Here orange identifies the selected cycle across
 all three views, as the disk caption and each key show.
 
 ## Label inventory

@@ -285,8 +285,6 @@
     {
       "id": "vertex-disk",
       "scene": "RM.02 Disk cycle",
-      "title": "One vertex. Four incident edges.",
-      "subtitle": "An edge participates in a separate disk cycle at each endpoint.",
       "source": "RADIAL_EDGE_STRUCTURE.md §4.2 / §6.1 / §6.5",
       "vertices": {
         "V": [
@@ -353,10 +351,10 @@
           1
         ],
         "model_offset": [
-          -2.9,
-          0
+          0,
+          1.18
         ],
-        "model_scale": 1,
+        "model_scale": 1.14,
         "vertex_labels": [
           "V",
           "A",
@@ -374,24 +372,24 @@
         "face_labels": [],
         "label_offsets": {
           "V": [
-            -0.27,
+            -0.28,
             0.28
           ],
           "A": [
-            -0.28,
-            0.25
+            -0.31,
+            0
           ],
           "B": [
-            0.22,
-            0.25
+            0.31,
+            0
           ],
           "C": [
-            0.2,
-            0.15
+            0,
+            0.31
           ],
           "D": [
-            0.2,
-            -0.2
+            0,
+            -0.31
           ],
           "e0": [
             0,
@@ -402,23 +400,18 @@
             0.24
           ],
           "e2": [
-            0.24,
+            0.3,
             0
           ],
           "e3": [
-            0.24,
+            0.3,
             0
           ]
         },
         "cycle": {
           "domain": "disk",
-          "base": "V",
-          "title": "DISK CYCLE",
-          "note": "Attach e0, e1, e2, e3: the anchor stays on e0.",
-          "detail": "Next / prev links belong to V's endpoint slot."
+          "base": "V"
         },
-        "footer": "These are wire edges: they belong to vertex disks but have no radial loops.",
-        "muted_context": true,
         "highlight_vertices": [
           "V"
         ],
@@ -428,7 +421,16 @@
           "e2",
           "e3"
         ],
-        "highlight_material": "disk_cycle"
+        "highlight_material": "radial_entry",
+        "layout": "stacked",
+        "ortho_scale": 7.8,
+        "resolution": [
+          1440,
+          1560
+        ],
+        "label_size": 0.31,
+        "vertex_highlight_material": "radial_entry",
+        "highlight_overlay": true
       }
     },
     {

@@ -42,11 +42,16 @@ faces and their selected loops in face creation order. Blender metadata
 retains the fixture IDs. In the smaller diagram, copper `next` and pale
 `prev` arrows show the links in both directions.
 
-The disk and face detail figures use schematic linked-list insets. Inset
-dots denote nodes with named element references. Teal arrows show `next`,
-pale arrows show `prev`, and a dark pointer marks the entry. Loop references
-in these insets read **face / vertex / edge**. In the overview, the disk
-and radial links share thin orange arcs with open chevrons and a gap
+The wire disk at `V` uses `layout: "stacked"`. It places the mesh above the
+same chart and key as the overview disk. The black pointer marks `V.disk_start`.
+The orange `next` links follow attachment order. The paler `prev` links
+run in reverse. The first forward step from `e0` to `e1` crosses the hub.
+
+The quad detail uses a schematic linked-list inset. Dots denote nodes with
+named loop references in **face / vertex / edge** order. Teal arrows show
+`next`, pale arrows show `prev`, and a dark pointer marks the entry.
+In the overview, the disk and radial links share thin orange arcs
+with open chevrons and a gap
 before each target. The disk uses dark highlighted edges and a single
 dot at `A`. Route disk links with `disk_link_controls` in panel-plane
 coordinates and `disk_link_source_fractions` along the source edges.
@@ -359,7 +364,9 @@ only the blend path. For faster review, add `--percentage 60` to the scratch
 command. Export to the guide directory requires full size. Rendering inherits the
 current scene's engine; the tested scenes use EEVEE with 256 render samples,
 orthographic cameras, Standard colour management and emission materials for
-consistent technical colours. The disk and face figures render at 1800 × 1100. The radial book uses
+consistent technical colours. The wire disk renders at 1440 × 1560 and writes
+`vertex-disk-light.png` with the light preset. The quad detail renders at
+1800 × 1100. The radial book uses
 2200 × 920 and writes `edge-radial-light.png` with the light preset.
 The three overview scenes each render at 1440 × 1560. With the light preset
 they write `cycles-context-disk-light.png`, `cycles-context-radial-light.png`

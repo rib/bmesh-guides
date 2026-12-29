@@ -353,9 +353,9 @@ same edge. The next boundary link leads to `F1(loop2)` at `B`.
 
 #### Vertices and Disk Cycles — the edges around a vertex
 
-[![Four edges meet at a single vertex. The directed disk links visit those edges in their stored order.](assets/illustrations/vertex-disk-light.webp)](assets/illustrations/vertex-disk-light.webp)
+[![Four wire edges meet at V. The disk chart shows both directions from e0.](assets/illustrations/vertex-disk-light.webp)](assets/illustrations/vertex-disk-light.webp)
 
-*The disk starts at the vertex’s stored entry edge and visits the incident edges in link order.*
+*The disk at `V` starts at `e0`. Its `next` link leads to `e1` on the opposite side of `V`.*
 
 <details markdown>
 <summary>Text diagram</summary>

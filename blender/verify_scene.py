@@ -246,7 +246,7 @@ def verify_radial_stroke_clearance(objects, axis, inverse, padding):
 def verify_overview_label(label, panel, snapshot, vertices, inverse, face_names):
     domain = label["rm_domain"]
     element = label["rm_element_id"]
-    panel_id = panel["id"]
+    panel_id = panel.get("id")
     anchor = Vector(label["rm_anchor_position"])
     offset = Vector(panel.get("label_offsets", {}).get(element, [0, 0.2])) * panel.get("zoom", 1)
     assert ((inverse @ (label.matrix_world.translation - anchor)).xy - offset).length < 1e-5
@@ -444,7 +444,7 @@ for scene in scenes:
     aspect = scene.render.resolution_x * scene.render.pixel_aspect_x / (scene.render.resolution_y * scene.render.pixel_aspect_y)
     half_width = half_extent * min(1, aspect)
     half_height = half_extent / max(1, aspect)
-    if "rm_panel" in scene:
+    if "rm_panel" in scene or fixture["presentation"].get("layout") == "stacked":
         assert aspect <= 1 and [scene.render.resolution_x, scene.render.resolution_y] == fixture["presentation"]["resolution"]
     inverse = scene.camera.rotation_quaternion.inverted()
     for obj in scene.objects:
@@ -480,6 +480,17 @@ for scene in scenes:
                 fraction = panel.get("face_loop_label_fraction", 0.54)
                 assert (Vector(label["rm_anchor_position"]) - start.lerp(end, fraction)).length < 1e-5
                 assert label.data.materials[0] == glyph.data.materials[0]
+        if panel.get("layout") == "stacked":
+            members = topology.cycle(cycle["domain"], cycle["base"])
+            verify_link_chart(scene, objects, members, topology.links(members), inverse)
+            lowest_vertex = min((inverse @ vertex).y for vertex in vertex_positions.values())
+            for obj in objects:
+                if obj.get("rm_domain") == "chart_node":
+                    assert all((inverse @ (obj.matrix_world @ vertex.co)).y < lowest_vertex for vertex in obj.data.vertices)
+            if cycle["domain"] == "disk":
+                labels = [obj.data.body for obj in objects if obj.type == "FONT"]
+                expected_labels = list(snapshot["vertices"]) + 2 * members + [f"{cycle['base']}.disk_start", "next", "prev"]
+                assert sorted(labels) == sorted(expected_labels), "Wire disk needs endpoint, spoke, entry, chart and key labels"
         if "domain" in panel:
             members = topology.cycle(panel["domain"], panel["base"])
             links = [obj for obj in scene.objects if obj.get("rm_cycle_domain") == panel["domain"]
@@ -525,10 +536,10 @@ for scene in scenes:
                                           and obj.get("rm_element_id") == member and "rm_arrow_start" in obj)
                         radial_ink = tuple(sides[member][2].data.materials[0].diffuse_color)
                         assert tuple(face_arrow.data.materials[0].diffuse_color) == radial_ink, "Shared loop inks must match"
-    if fixture["presentation"].get("layout") == "context":
+    if fixture["presentation"].get("layout") in ("context", "stacked"):
         visible_faces = set(fixture["presentation"]["face_labels"])
         for panel in panels:
-            if panel["domain"] == "radial":
+            if panel.get("domain") == "radial":
                 visible_faces.update(snapshot["loops"][member]["face"] for member in topology.cycle("radial", panel["base"]))
         face_names = {face: f"F{index}" for index, face in enumerate(
             (face for face in topology.faces if face in visible_faces), start=1)}
@@ -540,7 +551,7 @@ for scene in scenes:
         failures = []
         for overrides in panels:
             panel = {**fixture["presentation"], **overrides}
-            panel_id = panel["id"]
+            panel_id = panel.get("id")
             labels = [obj for obj in scene.objects if obj.type == "FONT" and obj.get("rm_panel") == panel_id]
             for domain, key in (("vertex_label", "vertex_labels"), ("edge_label", "edge_labels"), ("face_label", "face_labels")):
                 element_labels = [label for label in labels if label.get("rm_domain") == domain]
