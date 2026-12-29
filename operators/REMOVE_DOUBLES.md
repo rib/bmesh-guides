@@ -116,6 +116,14 @@ remove-doubles has no such input); the weld is run with its only knob
 
 ## 2. The structural picture
 
+[![Wires a–b and b–c meet at b. After the weld, only the isolated vertices b and d remain.](../assets/illustrations/remove-doubles-wires-light.webp)](../assets/illustrations/remove-doubles-wires-light.webp)
+
+*In this example, Find Doubles maps `a` and `c` to `b`. Both wires
+collapse onto `b`. Vertices `b` and `d` keep their original positions.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    input verts within dist (cluster {a, b, c}), one lone vert d:
 
@@ -146,6 +154,8 @@ remove-doubles has no such input); the weld is run with its only knob
                                  survivor b (at b's own, unmoved position);
                                  d is untouched (it was never in a cluster).
 ```
+
+</details>
 
 The net effect on element counts is **weld-verts'** delta
 ([`WELD_VERTS.md`](WELD_VERTS.md) §2) driven by **find-doubles'** map: the

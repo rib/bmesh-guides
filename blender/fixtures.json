@@ -6156,6 +6156,50 @@
           "highlight_edges": [], "highlight_loops": ["A1", "B2"]
         }
       }
+    },
+    {
+      "id": "remove-doubles-wires",
+      "scene": "RM.67 Remove Doubles wires",
+      "source": "operators/REMOVE_DOUBLES.md §2",
+      "states": {
+        "before": {
+          "vertices": {
+            "b": [0, 0, 0], "a": [0, 1, 0], "c": [1, 0, 0], "d": [3, 0, 0]
+          },
+          "edges": [
+            {"id": "ab", "vertices": ["a", "b"]},
+            {"id": "bc", "vertices": ["b", "c"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {"b": [0, 0, 0], "d": [3, 0, 0]},
+          "edges": [],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 6.2,
+        "resolution": [1440, 1440],
+        "model_scale": 1.55,
+        "model_offset": [-2.325, -0.93],
+        "label_size": 0.48,
+        "label_offsets": {
+          "a": [-0.38, 0], "b": [-0.38, 0], "c": [0.38, 0], "d": [0.38, 0]
+        },
+        "before": {
+          "vertex_labels": ["a", "b", "c", "d"],
+          "face_labels": [], "edge_labels": [], "loop_labels": [],
+          "highlight_edges": [], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["b", "d"],
+          "face_labels": [], "edge_labels": [], "loop_labels": [],
+          "highlight_edges": [], "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []
