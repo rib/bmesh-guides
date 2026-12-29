@@ -4390,6 +4390,87 @@
           "highlight_loops": ["B0", "B1", "B2", "T0", "T1", "T2"]
         }
       }
+    },
+    {
+      "id": "create-cone-wall",
+      "scene": "RM.50 Create Cone wall",
+      "source": "operators/CREATE_CONE.md §3",
+      "states": {
+        "before": {
+          "vertices": {
+            "b_0": [0, 2, -1.25], "t_0": [0, 2, 1.25],
+            "b_1": [1.41421356237, 1.41421356237, -1.25], "t_1": [1.41421356237, 1.41421356237, 1.25]
+          },
+          "edges": [
+            {"id": "rung_0", "vertices": ["b_0", "t_0"]},
+            {"id": "top_rim", "vertices": ["t_0", "t_1"]},
+            {"id": "rung_1", "vertices": ["b_1", "t_1"]},
+            {"id": "bottom_rim", "vertices": ["b_0", "b_1"]}
+          ],
+          "faces": [
+            {
+              "id": "segment_1",
+              "vertices": ["b_0", "t_0", "t_1", "b_1"],
+              "edges": ["rung_0", "top_rim", "rung_1", "bottom_rim"],
+              "loops": ["S0", "S1", "S2", "S3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "b_0": [0, 2, -1.25], "t_0": [0, 2, 1.25],
+            "b_1": [1.41421356237, 1.41421356237, -1.25], "t_1": [1.41421356237, 1.41421356237, 1.25],
+            "b_7": [-1.41421356237, 1.41421356237, -1.25], "t_7": [-1.41421356237, 1.41421356237, 1.25]
+          },
+          "edges": [
+            {"id": "rung_0", "vertices": ["b_0", "t_0"]},
+            {"id": "top_rim", "vertices": ["t_0", "t_1"]},
+            {"id": "rung_1", "vertices": ["b_1", "t_1"]},
+            {"id": "bottom_rim", "vertices": ["b_0", "b_1"]},
+            {"id": "rung_7", "vertices": ["b_7", "t_7"]},
+            {"id": "top_closing", "vertices": ["t_7", "t_0"]},
+            {"id": "bottom_closing", "vertices": ["b_0", "b_7"]}
+          ],
+          "faces": [
+            {
+              "id": "segment_1",
+              "vertices": ["b_0", "t_0", "t_1", "b_1"],
+              "edges": ["rung_0", "top_rim", "rung_1", "bottom_rim"],
+              "loops": ["S0", "S1", "S2", "S3"]
+            },
+            {
+              "id": "closing",
+              "vertices": ["b_7", "t_7", "t_0", "b_0"],
+              "edges": ["rung_7", "top_closing", "rung_0", "bottom_closing"],
+              "loops": ["C0", "C1", "C2", "C3"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 1, 0.4],
+        "ortho_scale": 12.8,
+        "resolution": [1440, 2880],
+        "model_scale": 1.7,
+        "model_offset": [0, 0.8],
+        "label_size": 0.42,
+        "label_offsets": {
+          "t_0": [0, 0.4], "t_1": [0, 0.4], "t_7": [0, 0.4],
+          "b_0": [0, -0.35], "b_1": [0, -0.35], "b_7": [0, -0.35]
+        },
+        "spatial_perimeter_inset": 0.14,
+        "before": {
+          "vertex_labels": ["b_0", "t_0", "b_1", "t_1"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": ["S0", "S1", "S2", "S3"]
+        },
+        "after": {
+          "vertex_labels": ["b_0", "t_0", "b_1", "t_1", "b_7", "t_7"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": ["S0", "S1", "S2", "S3", "C0", "C1", "C2", "C3"]
+        }
+      }
     }
   ],
   "samples": []

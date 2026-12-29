@@ -158,9 +158,22 @@ requested) the two cap fans as it goes, then collapses any zero-radius ring.
 `b_a` and top vertex `t_a`), and for every `a ≥ 1`, a **side face** is built
 spanning the previous and current rungs:
 
+[![Viewed from outside, both wall quads run counterclockwise. The left follows b_0 → t_0 → t_1 → b_1 → b_0. The right follows b_7 → t_7 → t_0 → b_0 → b_7.](../assets/illustrations/create-cone-wall-light.webp)](../assets/illustrations/create-cone-wall-light.webp)
+
+*Before isolates the quad at segment 1 of an eight-segment cylinder.
+After adds the closing quad to the drawing. The sweep builds six other
+wall quads between them. Each inset dot starts an arrow. To face outward,
+the left quad climbs rung 0 from `b_0` to `t_0` and the right quad
+descends it from `t_0` to `b_0`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
 side quad at segment a:  ( b_{a-1},  t_{a-1},  t_a,  b_a )
 ```
+
+</details>
 
 a quad walking up the rung at `a-1`, across the top ring from `a-1` to `a`, down
 the rung at `a`, and back across the bottom ring. After the last segment a
