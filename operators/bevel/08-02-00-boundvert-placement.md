@@ -50,6 +50,16 @@ edge between two consecutive boundverts). The `segments − 1` interior samples 
 `segments = 1`, where the chain is just the two endpoints and the "fillet" is
 flat).
 
+[![One chord connects B_k to B_(k+1) above. Below, three edges connect the same endpoints through P1 and P2 on the circular profile.](../../assets/illustrations/bevel-profile-chain-light.webp)](../../assets/illustrations/bevel-profile-chain-light.webp)
+
+*The default profile (`profile = 0.5`) in the unit cell before fill
+resampling. Before shows one segment. After shows three, with `P1`
+and `P2` above the original chord. Each endpoint is shared with a
+neighboring chain. In the lower view, `B_k` is `P0` and `B_(k+1)` is `P3`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    one sector's patch-boundary edge at segments = 3 (4 samples):
 
@@ -59,6 +69,8 @@ flat).
       P0, P3 are ring boundverts (shared with neighbours);
       P1, P2 are new interior strip verts on the cross-section.
 ```
+
+</details>
 
 The *placement* of the interior samples `P1 … P(segments−1)` is the [S] profile
 stage (the superellipse / custom-curve evaluation). For [P] the only commitments

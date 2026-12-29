@@ -2083,6 +2083,49 @@
           }
         }
       }
+    },
+    {
+      "id": "bevel-profile-chain",
+      "scene": "RM.18 Bevel profile chain",
+      "source": "operators/bevel/08-02-00-boundvert-placement.md §8.2.2",
+      "states": {
+        "before": {
+          "vertices": {"B_k": [0, 1, 0], "B_(k+1)": [1, 0, 0]},
+          "edges": [
+            {"id": "chord", "vertices": ["B_k", "B_(k+1)"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "B_k": [0, 1, 0], "P1": [0.5, 0.866025404, 0],
+            "P2": [0.866025404, 0.5, 0], "B_(k+1)": [1, 0, 0]
+          },
+          "edges": [
+            {"id": "P0-P1", "vertices": ["B_k", "P1"]},
+            {"id": "P1-P2", "vertices": ["P1", "P2"]},
+            {"id": "P2-P3", "vertices": ["P2", "B_(k+1)"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1], "ortho_scale": 11, "resolution": [1440, 2640],
+        "model_scale": 4.05, "model_offset": [-1.96, -2.3], "label_size": 0.4,
+        "before": {
+          "vertex_labels": ["B_k", "B_(k+1)"], "edge_labels": [], "face_labels": [],
+          "loop_labels": [], "highlight_loops": [], "highlight_edges": [],
+          "label_offsets": {"B_k": [-0.53, 0], "B_(k+1)": [-0.97, 0]}
+        },
+        "after": {
+          "vertex_labels": ["B_k", "P1", "P2", "B_(k+1)"], "edge_labels": [], "face_labels": [],
+          "loop_labels": [], "highlight_loops": [], "highlight_edges": [],
+          "label_offsets": {
+            "B_k": [-0.53, 0], "P1": [0.12, 0.38], "P2": [0.46, 0.1], "B_(k+1)": [-0.97, 0]
+          }
+        }
+      }
     }
   ],
   "samples": []

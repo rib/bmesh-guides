@@ -36,6 +36,7 @@ they do not execute automatically.
 | `RM.15 Bevel edge strip` | One quad replaces the cube edge E between fL and fR. | The strip shares aL–bL with fL and aR–bR with fR. Its ends join aL to aR and bL to bR. |
 | `RM.16 Bevel junction patch` | The three marked spokes give way to three strips around one triangle. | The walk `g0 → g1 → u → g2 → g0` gives the patch `B0 → B1 → B2 → B0`. Edge `u` ends at `B1`. |
 | `RM.17 Bevel strip blocks` | Three quads replace the cube edge E. | Edges 0 and 3 inherit E’s block. Edges 1 and 2 take the layer defaults. |
+| `RM.18 Bevel profile chain` | The same two boundverts anchor the default profile at one and three segments. | B_k → B_(k+1) becomes B_k → P1 → P2 → B_(k+1). |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -151,7 +152,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all nineteen renders using MCP `look(image=absolute_path)` or the local
+Inspect all twenty renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -257,6 +258,11 @@ With offset 1 and profile 0.5, the samples lie 30° apart on a circle.
 The four numbered edges join matching samples at the two ends.
 Heavy strokes mark `E` and the copies of its attribute block on edges
 `0` and `3`, where the strip meets the rebuilt faces.
+The thirteenth pair compares the default profile at one and three
+segments in [Bevel §8.2.2](../operators/bevel/08-02-00-boundvert-placement.md#822-what-segments-2-does-introduce-the-per-boundvert-profile-chain).
+Both views show only the open chain in the unit cell. The endpoints
+stay at (0, 1) and (1, 0). The three-segment chain passes through
+`P1` and `P2` at (sin θ, cos θ) for θ = 30° and 60° respectively.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -470,6 +476,7 @@ and `bevel-cap-donor-light.png`.
 The cube edge renders at 1440 × 3120 as `bevel-edge-strip-light.png`.
 The junction renders at 1440 × 2880 as `bevel-junction-patch-light.png`.
 The three-segment strip renders at 1440 × 3120 as `bevel-strip-blocks-light.png`.
+The profile chain renders at 1440 × 2640 as `bevel-profile-chain-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -482,7 +489,8 @@ root. It selects `radial-loop-reverse` from `figures` in a scratch copy.
 Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `beautify-area`, `beautify-entry`, `bevel-adjacent-corners`,
 `bevel-chamfer-winding`, `bevel-cap-donor`, `bevel-edge-strip`,
-`bevel-junction-patch` or `bevel-strip-blocks` to inspect another pair.
+`bevel-junction-patch`, `bevel-strip-blocks` or `bevel-profile-chain`
+to inspect another pair.
 
 ```bash
 id=radial-loop-reverse
