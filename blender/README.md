@@ -30,6 +30,7 @@ they do not execute automatically.
 | `RM.09 Loop reverse` | Face 0 reverses. Its corner `A'` at v2 takes A's slot on v1–v2. | B stays the entry. The radial walk changes from `B → A → B` to `B → A' → B`. |
 | `RM.10 Beautify Fill AREA` | In a tall diamond, the shorter a–c replaces b–d. | The outline a→b→c→d→a stays fixed. Each new triangle has the same area and a shorter perimeter. |
 | `RM.11 Beautify Fill entry` | The radial entry on e identifies the endpoints v2 and v4. The candidate diagonal joins the apexes v1 and v3. | The entry face follows v2→v4→v1→v2. The other face follows v4→v2→v3→v4. |
+| `RM.12 Bevel adjacent corners` | Cutting a and b leaves E between two new chamfers. | `prevA → a → b → nextB → prevA` becomes `prevA → r_a' → r_a → r_b → r_b' → nextB → prevA`. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -145,7 +146,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all thirteen renders using MCP `look(image=absolute_path)` or the local
+Inspect all fourteen renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -221,6 +222,8 @@ and loop reversal in
 [§8 of the radial edge guide](../RADIAL_EDGE_STRUCTURE.md#8-the-euler-operators).
 Two more pairs show the opening AREA example and the radial entry in
 §2 of [Beautify Fill](../operators/BEAUTIFY_FILL.md).
+The seventh pair shows how a quad becomes a six-sided face in
+[Bevel §6.4.3](../operators/bevel/06-00-restitching-incident-faces.md#643-re-stitching-a-face-with-two-adjacent-beveled-corners).
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -427,6 +430,7 @@ The four radial edge pairs render at 1440 × 2160. The light preset writes
 `radial-collapse-light.png` and `radial-loop-reverse-light.png`.
 The tall diamond renders at 1440 × 2592 as `beautify-area-light.png`.
 The wide diamond renders at 1440 × 2250 as `beautify-entry-light.png`.
+The two bevel cuts render at 1440 × 2160 as `bevel-adjacent-corners-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -437,7 +441,7 @@ correct arrow direction, visible entries, and understandable face overlap.
 To render one published pair, run the following in Bash from the workspace
 root. It selects `radial-loop-reverse` from `figures` in a scratch copy.
 Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
-`beautify-area` or `beautify-entry` to inspect another pair.
+`beautify-area`, `beautify-entry` or `bevel-adjacent-corners` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

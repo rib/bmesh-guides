@@ -436,6 +436,16 @@ between *those*. The boundary edge `E` itself, which connected `a` to `b`, now
 connects **`r_a` to `r_b`** — it is the **surviving inner segment**. So `f`'s
 boundary, around the `E` side, goes:
 
+[![The boundary runs from prevA through a and b to nextB. After the cuts it runs from prevA through r_a', r_a, r_b and r_b' to nextB. Both walks return to prevA.](../../assets/illustrations/bevel-adjacent-corners-light.webp)](../../assets/illustrations/bevel-adjacent-corners-light.webp)
+
+*Bevel the two valence-two corners `a` and `b` of a single quad with
+one segment each. The new face has six sides. The heavy edge `E` survives as
+`r_a`–`r_b` between the two sloping chamfers. In both views the inset
+arrows follow the boundary back along `nextB`–`prevA`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    f before, around the E side:
 
@@ -455,6 +465,8 @@ boundary, around the `E` side, goes:
    where r_a' = ring vert of a's other f-edge,
          r_b' = ring vert of b's other f-edge.
 ```
+
+</details>
 
 So **`E` survives** as the segment `r_a`–`r_b`. It is *not* destroyed and rebuilt;
 it keeps the original edge's identity (and any per-edge attributes), simply

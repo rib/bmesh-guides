@@ -1582,6 +1582,71 @@
           "label_offsets": {"v1": [0.46, 0.06], "v2": [-0.4, 0], "v3": [0.46, -0.06], "v4": [0.4, 0]}
         }
       }
+    },
+    {
+      "id": "bevel-adjacent-corners",
+      "scene": "RM.12 Bevel adjacent corners",
+      "source": "operators/bevel/06-00-restitching-incident-faces.md §6.4.3",
+      "states": {
+        "before": {
+          "vertices": {
+            "prevA": [-2.2, 1.45, 0], "a": [-2.2, -1.45, 0],
+            "b": [2.2, -1.45, 0], "nextB": [2.2, 1.45, 0]
+          },
+          "edges": [
+            {"id": "closing", "vertices": ["nextB", "prevA"]},
+            {"id": "sideA", "vertices": ["prevA", "a"]},
+            {"id": "E", "vertices": ["a", "b"]},
+            {"id": "sideB", "vertices": ["b", "nextB"]}
+          ],
+          "faces": [
+            {"id": "f", "vertices": ["prevA", "a", "b", "nextB"], "edges": ["sideA", "E", "sideB", "closing"], "loops": ["L0", "L1", "L2", "L3"]}
+          ]
+        },
+        "after": {
+          "vertices": {
+            "prevA": [-2.2, 1.45, 0], "r_a'": [-2.2, -0.35, 0], "r_a": [-1.1, -1.45, 0],
+            "r_b": [1.1, -1.45, 0], "r_b'": [2.2, -0.35, 0], "nextB": [2.2, 1.45, 0]
+          },
+          "edges": [
+            {"id": "closing", "vertices": ["nextB", "prevA"]},
+            {"id": "sideA", "vertices": ["prevA", "r_a'"]},
+            {"id": "E", "vertices": ["r_a", "r_b"]},
+            {"id": "sideB", "vertices": ["r_b'", "nextB"]},
+            {"id": "chamferA", "vertices": ["r_a'", "r_a"]},
+            {"id": "chamferB", "vertices": ["r_b", "r_b'"]}
+          ],
+          "faces": [
+            {
+              "id": "rebuilt",
+              "vertices": ["prevA", "r_a'", "r_a", "r_b", "r_b'", "nextB"],
+              "edges": ["sideA", "chamferA", "E", "chamferB", "sideB", "closing"],
+              "loops": ["L4", "L5", "L6", "L7", "L8", "L9"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1], "ortho_scale": 9.6, "resolution": [1440, 2160],
+        "model_scale": 1, "model_offset": [0, -0.25], "label_size": 0.43,
+        "face_perimeter_material": "muted",
+        "before": {
+          "vertex_labels": ["prevA", "a", "b", "nextB"], "edge_labels": ["E"], "face_labels": [],
+          "loop_labels": [], "highlight_loops": ["L1"], "highlight_edges": ["E"],
+          "label_offsets": {
+            "prevA": [0, 0.36], "a": [0, -0.36], "E": [0, -0.36], "b": [0, -0.36], "nextB": [0, 0.36]
+          }
+        },
+        "after": {
+          "vertex_labels": ["prevA", "r_a'", "r_a", "r_b", "r_b'", "nextB"], "edge_labels": ["E"], "face_labels": [],
+          "loop_labels": [], "highlight_loops": ["L6"], "highlight_edges": ["E"],
+          "label_offsets": {
+            "prevA": [0, 0.36], "r_a'": [-0.54, 0], "r_a": [0, -0.36], "E": [0, -0.36],
+            "r_b": [0, -0.36], "r_b'": [0.54, 0], "nextB": [0, 0.36]
+          }
+        }
+      }
     }
   ],
   "samples": []
