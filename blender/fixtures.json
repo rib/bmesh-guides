@@ -3265,6 +3265,76 @@
           "label_offsets": {"P0": [0.5, 0], "P1 (early)": [0, -0.56], "P2 (early)": [1.15, 0], "P3": [-0.5, 0]}
         }
       }
+    },
+    {
+      "id": "bevel-cube-ring",
+      "scene": "RM.35 Bevel cube ring",
+      "source": "operators/bevel/08-06-03-01-6-handedness.md §8.6.3.1(6) A.2.1(vi)",
+      "states": {
+        "before": {
+          "vertices": {
+            "V": [1, -1, -1],
+            "crop_x": [0.5, -1, -1],
+            "crop_y": [1, -0.5, -1],
+            "crop_z": [1, -1, -0.5]
+          },
+          "edges": [
+            {"id": "e_x", "vertices": ["V", "crop_x"]},
+            {"id": "e_y", "vertices": ["V", "crop_y"]},
+            {"id": "e_z", "vertices": ["V", "crop_z"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "V": [1, -1, -1],
+            "crop_x": [0.5, -1, -1],
+            "crop_y": [1, -0.5, -1],
+            "crop_z": [1, -1, -0.5],
+            "B_0": [0.75, -1, -0.75],
+            "B_1": [0.75, -0.75, -1],
+            "B_2": [1, -0.75, -0.75]
+          },
+          "edges": [
+            {"id": "e_x", "vertices": ["V", "crop_x"]},
+            {"id": "e_y", "vertices": ["V", "crop_y"]},
+            {"id": "e_z", "vertices": ["V", "crop_z"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [1, -1, -1],
+        "ortho_scale": 10.5,
+        "resolution": [1440, 2400],
+        "model_scale": 5.95,
+        "model_offset": [0, -0.71],
+        "label_size": 0.41,
+        "before": {
+          "vertex_labels": ["V"],
+          "edge_labels": ["e_x", "e_y", "e_z"],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "edge_label_fractions": {"e_x": 0.62, "e_y": 0.62, "e_z": 0.59},
+          "label_offsets": {"V": [0, -0.43], "e_x": [-0.23, 0.39], "e_y": [0.23, 0.39], "e_z": [0.52, 0]}
+        },
+        "after": {
+          "vertex_labels": ["V", "B_0", "B_1", "B_2"],
+          "edge_labels": ["e_x", "e_y", "e_z"],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_vertices": ["B_0", "B_1", "B_2"],
+          "vertex_highlight_material": "radial_entry",
+          "edge_label_fractions": {"e_x": 0.62, "e_y": 0.62, "e_z": 0.59},
+          "label_offsets": {
+            "V": [0, -0.43], "e_x": [-0.23, 0.39], "e_y": [0.23, 0.39], "e_z": [0.52, 0],
+            "B_0": [-0.62, 0], "B_1": [0, -0.39], "B_2": [0.62, 0]
+          }
+        }
+      }
     }
   ],
   "samples": []

@@ -671,11 +671,23 @@ profile. Name the three spokes by the axis each runs along, out of `V`:
 *Ring at `V`.* Three boundverts, one per face at the corner, each the meet of the two
 beveled offsets in that face:
 
+[![At the cube corner V, B₀ and B₂ sit at equal height on either side of e_z. B₁ lies between e_x and e_y.](../../assets/illustrations/bevel-cube-ring-light.webp)](../../assets/illustrations/bevel-cube-ring-light.webp)
+
+*Before shows the first 0.5 units of each spoke from V. The three
+unlabelled end dots mark the crop. After keeps those reference
+marks and adds the three boundverts at offset 0.25, before the cap
+is built. B₀ and B₂ share `z = −0.75` across `e_z`. B₁ has `z = −1`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
   B₀ = (0.75, −1,    −0.75)   in the  y = −1  face   (between e_x and e_z)
   B₁ = (0.75, −0.75, −1   )   in the  z = −1  face   (between e_x and e_y)
   B₂ = (1,    −0.75, −0.75)   in the  x = 1   face   (between e_y and e_z)
 ```
+
+</details>
 
 In §7.6.2's canonical sense the ring runs `B₀ → B₁ → B₂ → B₀`, so by §8.2.2.1 the
 three sectors and their owners are
