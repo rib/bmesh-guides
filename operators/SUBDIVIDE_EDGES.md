@@ -1097,6 +1097,14 @@ operator (split-face-make-edge, see
 `m01` → `m12`, cutting straight across the shared corner. This is the only
 interior edge the strategy adds.
 
+[![Two adjacent sides of the quad have midpoints m01 and m12. STRAIGHT_CUT joins them with one edge across the corner at v1.](../assets/illustrations/subdivide-edges-quad-corner-light.webp)](../assets/illustrations/subdivide-edges-quad-corner-light.webp)
+
+*The heavy edge from `m01` to `m12` separates the triangle at `v1`
+from the pentagon containing `v3`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    before (post-§3 hexagon):        after STRAIGHT_CUT:
 
@@ -1108,6 +1116,8 @@ interior edge the strategy adds.
    v0 -- m01 --- v1                 v0 -- m01 --- v1
                                           (m01 → m12 cut)
 ```
+
+</details>
 
 Resulting faces — **exactly two**, no inner vert:
 
