@@ -77,6 +77,7 @@ they do not execute automatically.
 | `RM.56 Edgeloop Fill hexagon` | One face reuses all six edges of the wire hexagon. | Walk 0 → 1 → 2 → 3 → 4 → 5 → 0 above. From the face head follow 5 → 0 → 1 → 2 → 3 → 4 → 5 below. |
 | `RM.57 Edge-Net Fill grid` | Each cell of a 2×2 wire grid gains one quad. | From the centre follow the four shared edges to the side midpoints. |
 | `RM.58 Edge-Net Fill winding` | Recalculating normals reverses only Cap 2. | Follow 7 → 4 → 3 → 6 → 7 above and 7 → 6 → 3 → 4 → 7 below. |
+| `RM.59 Edge-Net Prepare square` | One straight wire closes the left side of a square. | From a follow the three sides to b. Below, return to a along the heavy edge. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -192,7 +193,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all sixty renders using MCP `look(image=absolute_path)` or the local
+Inspect all sixty-one renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -531,6 +532,12 @@ Before recalculating normals, Caps 2 and 3 both use 7 → 4.
 Afterward Cap 2 uses 4 → 7. Its head stays at 7. Each inset
 dot near the centre starts a different cap's loop at vertex 4.
 
+The fifty-fourth pair shows the one-chain case in
+[Edge-Net Prepare §5.1](../operators/EDGENET_PREPARE.md#51-one-chain-one-connecting-edge).
+The chain follows three sides of a unit square from a at bottom
+left to b at top left. The new edge stores a first and b second.
+Both panels show wires only.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -784,6 +791,7 @@ The survivor renders at 1440 × 2592 as `dissolve-faces-survivor-light.png`.
 The wire hexagon renders at 1440 × 2592 as `edgeloop-fill-hexagon-light.png`.
 The wire grid renders at 1440 × 2880 as `edgenet-fill-grid-light.png`.
 The cap windings render at 1440 × 2880 as `edgenet-fill-winding-light.png`.
+The square renders at 1440 × 2880 as `edgenet-prepare-square-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -808,8 +816,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bridge-loops-shared-end`, `contextual-create-chain`, `contextual-create-cloud`,
 `create-cone-caps`, `create-cone-wall`, `create-cube-corners`,
 `create-grid-lattice`, `create-uvsphere-bands`, `create-uvsphere-caps`,
-`dissolve-faces-survivor`, `edgeloop-fill-hexagon`, `edgenet-fill-grid` or
-`edgenet-fill-winding` to inspect another pair.
+`dissolve-faces-survivor`, `edgeloop-fill-hexagon`, `edgenet-fill-grid`,
+`edgenet-fill-winding` or `edgenet-prepare-square` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

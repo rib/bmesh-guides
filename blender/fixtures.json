@@ -5324,6 +5324,57 @@
           ]
         }
       }
+    },
+    {
+      "id": "edgenet-prepare-square",
+      "scene": "RM.59 Edge-Net Prepare square",
+      "source": "operators/EDGENET_PREPARE.md §5.1",
+      "states": {
+        "before": {
+          "vertices": {
+            "a": [0, 0, 0], "v1": [1, 0, 0], "v2": [1, 1, 0], "b": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "e01", "vertices": ["a", "v1"]},
+            {"id": "e12", "vertices": ["v1", "v2"]},
+            {"id": "e23", "vertices": ["v2", "b"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "a": [0, 0, 0], "v1": [1, 0, 0], "v2": [1, 1, 0], "b": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "e01", "vertices": ["a", "v1"]},
+            {"id": "e12", "vertices": ["v1", "v2"]},
+            {"id": "e23", "vertices": ["v2", "b"]},
+            {"id": "e03", "vertices": ["a", "b"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 12.8,
+        "resolution": [1440, 2880],
+        "model_scale": 5.2,
+        "model_offset": [-2.4, -2.9],
+        "label_size": 0.48,
+        "label_offsets": {"a": [-0.38, 0.045], "b": [-0.38, 0.005]},
+        "before": {
+          "vertex_labels": ["a", "b"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["a", "b"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_edges": ["e03"],
+          "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []

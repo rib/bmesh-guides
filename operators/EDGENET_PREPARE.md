@@ -230,12 +230,24 @@ joining its two free endpoints, turning the path into a loop. A chain of exactly
 **one edge** is left alone: its two endpoints are the ends of an existing edge, so
 "joining" them would merely duplicate that edge — prepare adds nothing (§7).
 
+[![The upper square is open on the left. In the lower square, a heavy wire joins a at bottom left to b at top left.](../assets/illustrations/edgenet-prepare-square-light.webp)](../assets/illustrations/edgenet-prepare-square-light.webp)
+
+*The chain from a to b follows three sides of a square. Prepare adds
+one straight wire a–b and keeps all four vertices. The square has
+no face. The text sketch bends the new edge to clear the chain.
+Only the dots mark vertices.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    open chain a..b  ->  add edge (a,b)  ->  closed loop
 
       a o---o---o---o b        a o---o---o---o b
                                  \___________/   <- new connecting edge a-b
 ```
+
+</details>
 
 ### 5.2 Two chains — two connecting edges, bowtie-avoided
 
