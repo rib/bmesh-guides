@@ -36,7 +36,7 @@ behind the mesh. Thin copper arcs form a circle around the projected loop
 dots. Each arc's chevron points toward the next loop's tick. A dark
 chevron from the dot labeled `e0.radial_start` stops just before the first tick.
 
-The mesh, radial circle, and link diagram use the same display names
+The radial circle and link diagram use the same display names
 `F1(loop1)`, `F2(loop2)`, and `F3(loop3)`. These names number the illustrated
 faces and their selected loops in face creation order. Blender metadata
 retains the fixture IDs. In the smaller diagram, copper `next` and pale
@@ -289,16 +289,18 @@ target tick, in model units before scaling. Short links cap the gap at
 one fifth of their arc length.
 Use `radial_winding_arrow_fractions` by loop ID to keep a winding head
 clear of an overlapping face. This adjusts its length on the inset edge.
-The oblique camera foreshortens the circle. Tune `spatial_loop_label_offsets`
-in camera coordinates after changing the view.
+The oblique camera foreshortens the circle. The book uses the same pose
+and tints as the overview. Both set `show_spatial_loop_labels` to false
+so the mesh carries only vertex, edge and face labels. Use `label_offsets`
+for the tick labels that have leaders.
 
 In the smaller inset, each boundary diagram is projected into its face plane and
 oriented with the base edge's first endpoint on the left, so opposite loop
 directions remain visible. Its highlighted segment comes from the same
-winding that supplies the faint boundary. Place the radial node below the
-segment so the radial links have room to connect directly to loop IDs. The
-node order, entry pointer, and links in both directions are derived from
-the topology.
+winding that supplies the faint boundary. Each flat face sits directly
+above its loop's box in the shared chart. The chart gives
+`draw_schematic` the horizontal positions of the boxes. The node order,
+entry pointer and links in both directions come from the topology.
 
 The contextual face panel shows the full winding with the shared inset
 perimeter and corner dots. The quad detail figure also shows the forward
@@ -367,7 +369,7 @@ orthographic cameras, Standard colour management and emission materials for
 consistent technical colours. The wire disk renders at 1440 × 1560 and writes
 `vertex-disk-light.png` with the light preset. The quad detail renders at
 1800 × 1100. The radial book uses
-2200 × 920 and writes `edge-radial-light.png` with the light preset.
+1440 × 1900 and writes `edge-radial-light.png` with the light preset.
 The three overview scenes each render at 1440 × 1560. With the light preset
 they write `cycles-context-disk-light.png`, `cycles-context-radial-light.png`
 and `cycles-context-face-light.png`.

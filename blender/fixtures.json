@@ -194,11 +194,14 @@
         ],
         "camera_roll": 55,
         "model_offset": [
-          -4.48,
-          0.0
+          -1.54,
+          1.79
         ],
-        "model_scale": 1.31,
-        "vertex_labels": [],
+        "model_scale": 0.92,
+        "vertex_labels": [
+          "A",
+          "B"
+        ],
         "edge_labels": [
           "e0"
         ],
@@ -208,23 +211,39 @@
           "F1",
           "F2"
         ],
-        "face_opacity": 0.29,
+        "face_opacity": 0.44,
         "label_offsets": {
           "e0": [
-            -1.44,
+            -0.94,
             0.0
           ],
           "F0": [
-            -0.24,
-            0.26
+            0.77,
+            -0.58
           ],
           "F1": [
-            0.08,
-            -0.17
+            1.08,
+            -0.3
           ],
           "F2": [
-            0.28,
-            0.17
+            -0.05,
+            0.025
+          ],
+          "A": [
+            -0.33,
+            -0.17
+          ],
+          "B": [
+            -0.09,
+            0.52
+          ],
+          "L4": [
+            0.35,
+            -0.53
+          ],
+          "L8": [
+            0.21,
+            0.38
           ]
         },
         "cycle": {
@@ -232,10 +251,10 @@
           "base": "e0"
         },
         "layout": "radial_book",
-        "ortho_scale": 16.8,
+        "ortho_scale": 9.5,
         "resolution": [
-          2200,
-          920
+          1440,
+          1900
         ],
         "face_label_weights": {
           "F0": [
@@ -258,28 +277,39 @@
           ]
         },
         "edge_label_fractions": {
-          "e0": 0.79
+          "e0": 0.21
         },
         "spatial_face_insets": {
-          "F0": 0.22,
-          "F1": 0.36,
-          "F2": 0.29
-        },
-        "spatial_loop_label_offsets": {
-          "L4": [
-            -0.02,
-            -0.33
-          ],
-          "L8": [
-            0.63,
-            -0.19
-          ]
+          "F0": 0.4,
+          "F1": 0.47,
+          "F2": 0.22
         },
         "leader_labels": [
-          "e0"
+          "e0",
+          "F0",
+          "F1",
+          "L4",
+          "L8"
         ],
-        "radial_projection_distance": 4.8,
-        "radial_link_target_gap": 0.065
+        "radial_projection_distance": 5.65,
+        "radial_link_target_gap": 0.096,
+        "show_spatial_loop_labels": false,
+        "radial_winding_arrow_fractions": {
+          "L4": 0.88,
+          "L0": 0.66
+        },
+        "model_rotation": {
+          "axis": [
+            0,
+            1,
+            -1.732
+          ],
+          "degrees": 180
+        },
+        "radial_entry_label_height": 0.57,
+        "winding_head_length": 0.21,
+        "screen_facing_heads": true,
+        "label_size": 0.255
       }
     },
     {

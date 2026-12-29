@@ -1,69 +1,92 @@
-# RM.01 Radial cycle review
+# RM.01 Edge radial
 
-**Render.** The light render of [RM.01 in the saved Blender asset](../radial-mesh.blend),
-generated locally at `blender/previews/edge-radial-light.png`. Reviewed at
-1200 px and 960 px wide. The grayscale check used 1200 px.
+**Visual verdict — ready.** All 12 checks pass. The inventory covers
+20 occurrences of text. Scene verification is separate.
 
-**Guide passage.** [Edges and Radial Cycles, §4.2](../../RADIAL_EDGE_STRUCTURE.md#edges-and-radial-cycles--the-loops-around-an-edge)
-and the forward walk in [§6.2](../../RADIAL_EDGE_STRUCTURE.md#62-radial-cycle--faces-around-an-edge).
-Final guide placement and caption are pending.
+## Reading task and sizes
 
-**Reading task.** Find the shared edge, identify one directed use on each
-incident face, and trace the radial cycle from the edge's stored entry.
+In [§4.2, Edges and Radial Cycles](../../RADIAL_EDGE_STRUCTURE.md#42-the-three-cycles),
+which way does each quad use e0, and where do the stored radial links lead?
+Find A and B, trace each directed use to the projected ring and match it to
+the flat face and the box below. Find both entry arrows and follow both
+walks back to their starting loop.
 
-## Checklist answers
+I inspected [edge-radial-light.webp](../../assets/illustrations/edge-radial-light.webp)
+at 1440 × 1900 and its 780 × 1029 phone copy. The WebP matched the full
+PNG pixel for pixel in RGB. I checked Chromium captures of a temporary
+copy of the guide with its existing stylesheets and the new image and
+caption. The artwork was 891 CSS px wide at 1440 × 1580 and 356 CSS px
+wide inside a 358 px border box at 390 × 844. I also inspected the phone
+artwork in grayscale at its 712 device pixels across.
 
-| Check | Answer and observation | Result and any follow-up |
+## Traces
+
+The black pointer on the ring and the one over the chart both give
+`e0.radial_start = F3(loop3)`.
+
+| Path | Visited IDs |
+| --- | --- |
+| Ring arcs and chart next | F3(loop3) → F1(loop1) → F2(loop2) → F3(loop3) |
+| Chart prev | F3(loop3) → F2(loop2) → F1(loop1) → F3(loop3) |
+
+The flat drawings keep A at the lower left and B at the lower right.
+I followed each heavy arrow along e0 and the three lighter sides back
+to its dot. The two other corners below use the IDs from
+[the fixture](../fixtures.json) to distinguish them in this audit.
+
+| Displayed use | Fixture face and loop | Winding from the dot | Projected tick |
+| --- | --- | --- | --- |
+| F3(loop3) | F2, L8 | A → B → C1 → D1 → A | Upper left, green |
+| F1(loop1) | F0, L0 | A → B → C0 → D0 → A | Right, blue |
+| F2(loop2) | F1, L4 | B → A → D2 → C2 → B | Lower left, purple |
+
+## Checklist
+
+| Check | Answer and observation | Result |
 | --- | --- | --- |
-| Supports the passage | Start at the dark shared edge. The three inset arrows identify the loops that use it. The black arrow from `e0.radial_start` points to the first loop on the projected circle. | Pass for the reviewed render. |
-| Keeps only needed text | The inventory accounts for 22 visible text objects. Each supplies an identity, an entry reference, or the meaning of a mark. The earlier endpoint names `A` and `B` were removable because the endpoint dots and arrow directions answer the reading task. | Pass. |
-| Identifies each label's target | The hardest label was `e0`. Its text sits outside the faces, and a horizontal leader ends 79% of the way along the edge from the upper-right endpoint, visibly clear of both endpoint dots. The inventory checks the other placements individually. | Pass at 1200 px. |
-| Uses spatial information | The left view shows the three faces actually meeting at one edge. The inset makes the forward and reverse links easier to follow. `F2(loop2)` appears on the reversed winding arrow, on the lower tick of the circle, and as the rightmost node of the inset. | Pass. |
-| Shows the correct topology | All three loops use `e0`, one per face. Each bold arrow begins at its inset corner. The face of `F2(loop2)` winds in the opposite direction along the edge from the other two. From the entry, the next walk is `F3(loop3)` → `F1(loop1)` → `F2(loop2)` → `F3(loop3)`. The pale inset links show the reverse walk `F3(loop3)` → `F2(loop2)` → `F1(loop1)` → `F3(loop3)`. | Pass. The sequence agrees with the saved fixture. |
-| Explains displaced geometry | Each thin inset contour follows its owning face. The dotted guides continue the inset shared-edge sides past the mesh. For example, the blue guide leaves the `F1` inset side, ends inside the circle, and lines up with the `F1(loop1)` tick. | Pass. |
-| Distinguishes different relationships | The filled arrow with a start dot matches the winding key. The open chevron at the end of each thin arc matches the radial key. The black entry arrow uses that chevron shape on a straight shaft. In grayscale the outline, filled arrows, dots, and chevrons still read as distinct marks. In the inset the captions and upper and lower paths identify the two link directions. | Pass in color and grayscale. |
-| Controls overlap | The packed area is beside `e0`, where the green and purple winding arrows approach one another. At 1200 px their heads remain distinguishable, and each has a separate start dot and perimeter. On the circle, the dotted blue guide crosses the ring and continues to a dot inside. The radial chevrons end just before their labeled target ticks. At the first tick, small gaps separate the copper tip below and the black entry tip to the right from the green tick. | Pass at 1200 px. Recheck the winding heads when the final display width is known. |
-| Keeps identities and style consistent | Like RM.03, this view uses distinct marks for mesh edges and directed winding arrows. The mesh, circle, and inset share the display names, with the original loop IDs in the asset. The overview's radial view shares the copper radial glyphs. The §4.2 passage uses the generic edge `e`, and the render uses the example ID `e0`. | Pending for guide placement. Introduce `e0` in the caption or prose and compare the radial conventions with figures that will appear nearby. |
-| Fits the document | No labels or arrows are clipped at the two widths checked. The inset's `radial prev` text is the hardest to read at 960 px. The render and the referring paragraph have been reviewed separately. | Pending. Check them together at the final page width and increase inset text if needed. |
+| Supports the passage | First locate the three heavy arrows beside A–B. The purple one points back toward A. The three flat boundaries isolate that reversal, while the chart shows how the same three uses link across faces. | Pass |
+| Preserves the text diagram | The image links to its full-size asset. The alt text identifies e0, the projections and the entry. The italic caption fixes A on the left and B on the right for the flat views. The closed `<details markdown>` with `<summary>Text diagram</summary>` gives the same three directed uses, entry and complete walks recorded above. Its prose explains the projections and starts a separate end-on example for e with its own entry. | Pass |
+| Keeps only needed text | Each face ID locates an oblique quad and identifies the corresponding flat boundary. Each qualified loop name locates a ring tick and a chart node. The repeated entry labels identify two pointers in different views. The key separates directed uses from the two links. No title, extra summary or source line occupies the render. | Pass |
+| Identifies each label's target | The e0 leader ends inside the dark edge, clear of A and B. The F1 and F2 leaders reach face interiors. F3 sits inside its own winding. Ring leaders pick out the two left ticks and F1(loop1) stands beside the right tick. No letter, parenthesis or underscore touches a stroke or another label. | Pass |
+| Uses spatial information | The three quads spread from one edge. F1 passes in front of F2 near B. Flattening each face above its own chart node makes the purple start at B visible even where the oblique view is narrow. The F2(loop2) tick and box name the same use. | Pass |
+| Shows the correct topology | e0 joins A to B. The blue and green starts pair with A and the purple one with B. Every bold segment lies on its owner's closed inset. The table above records each winding, both complete radial walks and the correspondence between display names and fixture IDs. The arcs follow stored successors. | Pass |
+| Explains displaced geometry | Each inset follows the outline of its quad. The dotted extensions reach distinct dots inside the ring and line up with their respective ticks. The flat drawings put the same edge along the bottom, with the orientation given in the caption. Each sits directly above the matching loop box. | Pass |
+| Distinguishes different relationships | The dark open next arrow matches the arcs and upper links. The paler open prev arrow matches the lower links. The loop sample has a start dot and solid head like the heavy edge uses. In grayscale the dotted projections, named ticks, black entry pointers, filled heads and separate return paths remain traceable. | Pass |
+| Controls overlap | F1 and F2 are the closest uses. In the 2× phone capture the blue and purple shafts leave about 11 device pixels of clearance, about 8 near the start dots. F2 fades behind F1 but stays distinct. The dotted lines cross the ring without forming ticks at the crossings. The lower tick label clears the purple projection. No text touches the chart frames or leaders. | Pass |
+| Keeps identities and style consistent | **Identity.** The overview and detail share A, B, e0, the same three face and loop names, tick positions and entry. **Style.** The book and flat faces share start dots, heavy filled arrows and lighter winding marks. The overview uses the same dotted guides, open link heads, black entry and two return paths. The extra space between chart nodes aligns them with their flat faces. See the tint check below. | Pass |
+| Fits the document | At 891 and 356 CSS px the portrait image sits under the radial heading. The gap below the quads separates their corners from the flat views. The tiny winding heads, rightmost loop name and both outer return bends fit inside the frame. The caption gives the endpoint convention directly below the key. | Pass |
+| Reads on a phone | At 390 CSS px the palest start was the purple dot behind F1. I could follow it to its leftward arrow and match it to the right-hand flat face. Both entry underscores, the final digits in the loop names and the lighter reverse arrowheads remained legible. The whole image fit between the heading and caption without zoom or horizontal scrolling. | Pass |
+
+The [overview](../../assets/illustrations/cycles-context-radial-light.webp)
+and detail both use 0.44 face opacity. I compared unobstructed 10 × 10 px
+patches in both oblique views and the three flat faces. Mean RGB values
+agreed within one level per channel of green (232, 242, 239) for F3,
+blue (231, 240, 248) for F1 and purple (239, 237, 247) for F2. The darker
+region in the book follows the overlap of F1 and F2.
 
 ## Label inventory
 
-Positions and clarity below refer to the 1200 px review.
-
-| Text | Occurrence | Value | Clarity | Position | Decision |
+| Text | Panel or location | Value | Clarity | Position | Decision |
 | --- | --- | --- | --- | --- | --- |
-| `e0` | Mesh, left of the edge | Identifies the base edge named by the entry field. | The leader lands on the thick shared edge, away from its endpoint dots. | In open space to the left, with a horizontal leader into the edge's interior. | Keep. |
-| `F1` | Mesh, upper-left face | Names the region that owns the first blue loop. | The fill around the label identifies the face, apart from the arrow labeled below it. | Inside the blue perimeter, away from the side and its chevrons. | Keep. |
-| `F2` | Mesh, lower-left face | Names the region with the reversed edge use. | The label belongs to the purple fill, with the loop name nearer the bold arrow. | In the lower part of the purple perimeter, above the sloping inset side. | Keep. |
-| `F3` | Mesh, right face | Identifies the owner of the entry loop. | The label sits in the green region, separated from the green loop label nearer the edge. | Inside the right half of the green perimeter. | Keep. |
-| `F1(loop1)` | Mesh, blue winding arrow | Names the directed use on the blue face for comparison with the circle. | Its nearest bold mark is the blue arrow rather than the neutral edge. | Above the blue shaft, on the face side of the arrow. | Keep. |
-| `F2(loop2)` | Mesh, purple winding arrow | Identifies the use whose direction is reversed along the shared edge. | The purple shaft is the nearest winding mark. The face name is lower down. | Below the shaft and inside the purple perimeter. | Keep. |
-| `F3(loop3)` | Mesh, green winding arrow | Maps the first radial member back to a directed edge use. | The text sits in the green strip off the matching bold arrow. The nearby purple use has its own label below. | To the right of the highlighted stretch, above the lower green outline. | Keep. |
-| `F1(loop1)` | Circle, upper-left tick | Names the destination of the first radial next link. | The blue tick is nearest the label and matches the blue projected dot. | Above and outside the tick, with clearance from the copper head that approaches just below the text. | Keep. |
-| `F2(loop2)` | Circle, lower-left tick | Names the next loop after the blue tick. | The purple tick and projected dot identify the loop. The green mesh corner below it is a separate point. | Below the purple tick, clear of the copper tip to its left and the green mesh silhouette below. | Keep. |
-| `F3(loop3)` | Circle, right tick | Names the loop referenced by `e0.radial_start`. | Both tips stop short of the tick. The black arrow approaches from the right and the copper arc from below. The text sits beside both tips. | To the right of the tick, clear of the black chevron and the copper tip below. | Keep. |
-| `e0.radial_start` | Circle, black entry dot | Tells the reader which stored reference starts the walk. | The black chevron points from the labeled dot to the green tick. The copper chevrons end their arcs near their own targets. | Above the dot in open space at the upper right. | Keep. |
-| `F3` | Inset, left face card | Names the face represented by the card attached to the first loop node. | It names the rectangular face. The qualified text below names its loop. | Centered inside the left card, above the solid direction arrow. | Keep. |
-| `F1` | Inset, middle face card | Names the face of the next linked loop. | The card encloses the name and has its own connector to the node. | Centered inside the middle card. | Keep. |
-| `F2` | Inset, right face card | Names the face whose card shows the opposite winding. | The name belongs to the card rather than the reversed arrow on its bottom edge. | Centered inside the right card. | Keep. |
-| `F3(loop3)` | Inset, left node | Identifies the target of the edge's entry pointer and the start of both walks. | The entry arrow and links meet the pill that contains the text. | Centered in the left green pill below its card. | Keep. |
-| `F1(loop1)` | Inset, middle node | Identifies the intermediate stop in the forward and reverse walks. | The label sits inside the node the links meet. | Centered in the middle blue pill below its card. | Keep. |
-| `F2(loop2)` | Inset, right node | Names the loop where the forward path wraps back to the first node. | Both wrap paths attach to the pill containing this name. | Centered in the right purple pill below its card. | Keep. |
-| `e0.radial_start` | Inset, entry pointer | Maps the spatial entry callout to the start of the schematic links. | Its dark arrow enters the first pill, separately from the copper path. | Over the short arrow to the left of the first node. | Keep. Check at final width. |
-| `radial next` | Inset, upper path | Identifies the direction of the straight copper links. | It sits above the direct forward arrow, away from the lowered reverse path. | Above the link between the first two nodes. | Keep. Check at final width. |
-| `radial prev` | Inset, lower path | Identifies the reverse links, which the larger circle omits. | Its position below the pale return arrow identifies that path. | Below the lower link between the first two nodes. | Keep. Smallest text to recheck. |
-| `per-face Loop` | Legend, winding symbol | Explains the dot and filled arrow drawn on the inset face perimeters. | Immediately follows the straight symbol. The next key uses a curved line and open head. | To the right of the dot and filled arrow, below the mesh. | Keep. |
-| `Radial next` | Legend, arc symbol | Explains the open chevrons on the projected circle. | The adjacent arc ends with the same open head as the spatial links. | To the right of the arc in the bottom key. | Keep. |
-
-### Removed in the preceding revision
-
-| Text | Occurrence | Value | Clarity | Position | Decision |
-| --- | --- | --- | --- | --- | --- |
-| `A` | Mesh, upper-right endpoint | The reading task does not name either endpoint. Its dot still shows where the edge ends. | The old text identified a vertex outside the radial traversal. | Near the upper-right endpoint and the start of the dotted guides. | Remove. |
-| `B` | Mesh, lower-left endpoint | The edge and the winding arrows are enough to read direction. Its dot still shows where the edge ends. | The old text identified a vertex outside the radial traversal. | Below and left of the lower-left endpoint. | Remove. |
-
-Scene verification and the visual inventory are separate records. The
-saved scene contains 22 text objects, which match the 22 retained rows above.
-The pending checks concern use in the guide.
+| A | Book | Identifies the two forward starts | Lower left dark endpoint of e0 | Below left of the dot outside F2 | Keep |
+| B | Book | Identifies the reversed start | Upper right dark endpoint of e0 | Above the dot and clear of the dotted guides | Keep |
+| e0 | Book | Names the shared edge | Horizontal leader reaches the dark segment | Left of A, leader ends beyond the dot in the edge interior | Keep |
+| F3 | Book | Assigns the green use | Inside the upper quad | Between the inset sides, clear of their chevrons | Keep |
+| F1 | Book | Assigns the blue use | Leader enters the narrow quad | Below right, leader reaches inside the boundary | Keep |
+| F2 | Book | Assigns the reversed use | Leader reaches the purple interior | Right of the lower quad, beyond its sloping outline | Keep |
+| e0.radial_start | Ring | Identifies the edge field selecting the first tick | Black pointer targets the green tick | Above the black dot, left of the green name | Keep |
+| F3(loop3) | Ring | Locates the entry use | Short leader points to the green tick | Above the ring with space beside the entry arrow | Keep |
+| F1(loop1) | Ring | Identifies the successor of the entry | Only tick on the right | Right of the blue tick, level with it | Keep |
+| F2(loop2) | Ring | Locates the use that links back to the entry | Short leader to the purple tick | Below the ring, away from projections | Keep |
+| F3 | Flat views | Matches the first rightward use to its quad | Inside the green perimeter | Center of left rectangle | Keep |
+| F1 | Flat views | Distinguishes the second rightward use | Inside the blue perimeter | Center of middle rectangle | Keep |
+| F2 | Flat views | Names the quad whose start is on the right | Inside the purple perimeter | Center of right rectangle | Keep |
+| e0.radial_start | Chart | Locates the first box for both walks | Vertical black pointer to F3(loop3) | Between left flat face and pointer dot | Keep |
+| F3(loop3) | Chart | Gives the starting and return node | Receives entry and inner return | First box below F3 | Keep |
+| F1(loop1) | Chart | Identifies the intermediate node on the forward walk | Between F3 and F2 uses | Middle box below F1 | Keep |
+| F2(loop2) | Chart | Identifies the first reverse step | Receives the outer return | Last box below F2 | Keep |
+| next | Key | Decodes the ring and forward links | Darker open right arrow | Right of left sample | Keep |
+| prev | Key | Decodes the reverse links | Lighter open left arrow | Right of middle sample | Keep |
+| loop | Key | Identifies one directed edge use | Blue dot and filled arrow | Right of last sample | Keep |
 
 SPDX-License-Identifier: CC0-1.0

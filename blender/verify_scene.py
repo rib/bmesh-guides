@@ -3,7 +3,7 @@
 import importlib.util
 from itertools import combinations
 import json
-from math import atan2, hypot, isfinite, tau
+from math import atan2, isfinite, tau
 from pathlib import Path
 import sys
 
@@ -102,21 +102,6 @@ def verify_projected_radial(scene, base, loop_markers, arrows, centre, axis, ent
         assert all(turn > 0 for turn in turns)
         gap = min(target_gap / radius, sweep * 0.20)
         assert abs(sweep - sum(turns) - gap) < 1e-4, "Radial arc must stop at the requested gap before its successor"
-
-
-def verify_node_contact(position, node, inverse, scale):
-    offset = (inverse @ (Vector(position) - Vector(node["rm_anchor_position"]))).xy / scale
-    rounded_end = max(0, abs(offset.x) - node["rm_node_straight_half"])
-    assert abs(hypot(rounded_end, offset.y) - node["rm_node_cap_radius"]) < 0.025
-
-
-def verify_legend_chevron(scene):
-    arc = next(obj for obj in scene.objects if obj.name.endswith("/Layout/key/radial arc"))
-    arrow = next(obj for obj in scene.objects if obj.name.endswith("/Layout/key/radial chevron"))
-    first, tip, last = curve_points(arrow)
-    points = curve_points(arc)
-    for position in ((first + last) / 2, tip):
-        assert min((position - point).length for point in points) < 1e-5
 
 
 def verify_inset_winding(objects, members, snapshot, vertex_positions, panel, panel_id):
@@ -378,7 +363,7 @@ def verify_overview_cycle_styles(scene, radial_scene, snapshot, vertices, invers
     for obj in scene.objects:
         if obj.get("rm_domain") == "face_link_arc" or obj.get("rm_face_arc"):
             assert tuple(obj.data.materials[0].diffuse_color) == orange, "Face next links must use the cycle orange"
-    if scene["rm_panel"] != "disk":
+    if scene.get("rm_panel") != "disk":
         return
     disk_objects = [obj for obj in scene.objects if obj.get("rm_panel") == "disk"]
     black_dot = next(obj for obj in disk_objects if obj.get("rm_domain") == "vertex" and obj.get("rm_highlight"))
@@ -444,7 +429,7 @@ for scene in scenes:
     aspect = scene.render.resolution_x * scene.render.pixel_aspect_x / (scene.render.resolution_y * scene.render.pixel_aspect_y)
     half_width = half_extent * min(1, aspect)
     half_height = half_extent / max(1, aspect)
-    if "rm_panel" in scene or fixture["presentation"].get("layout") == "stacked":
+    if "rm_panel" in scene or fixture["presentation"].get("layout") in ("stacked", "radial_book"):
         assert aspect <= 1 and [scene.render.resolution_x, scene.render.resolution_y] == fixture["presentation"]["resolution"]
     inverse = scene.camera.rotation_quaternion.inverted()
     for obj in scene.objects:
@@ -583,9 +568,9 @@ for scene in scenes:
                 if obj.get("rm_domain") == "vertex" and obj.get("rm_highlight")} == set(snapshot["edges"][base])
         assert {obj["rm_element_id"] for obj in scene.objects
                 if obj.get("rm_domain") == "edge" and obj.get("rm_highlight")} == {base}
-        arrows = [obj for obj in scene.objects if obj.get("rm_cycle_domain") == "radial" and obj.get("rm_panel") == "schematic"]
-        verify_radial_links(arrows, members, radial_links, base, ("next", "prev"))
-        first, last = (vertex_positions[(None, identity)] for identity in snapshot["edges"][base])
+        schematic = [obj for obj in scene.objects if obj.get("rm_panel") == "schematic"]
+        verify_link_chart(scene, schematic, members, radial_links, inverse)
+        first, last = (vertex_positions[("spatial", identity)] for identity in snapshot["edges"][base])
         midpoint = (first + last) / 2
         axis = (last - first).normalized()
         camera_normal = scene.camera.rotation_quaternion @ Vector((0, 0, 1))
@@ -608,9 +593,13 @@ for scene in scenes:
             if obj.get("rm_domain") == "loop_projection_guide":
                 guides[obj["rm_element_id"]].append(obj)
         spatial = [obj for obj in scene.objects if obj.get("rm_panel") == "spatial"]
-        sides = verify_inset_winding(spatial, members, snapshot, vertex_positions, presentation, None)
+        sides = verify_inset_winding(spatial, members, snapshot, vertex_positions, presentation, "spatial")
+        verify_radial_stroke_clearance(spatial, axis, inverse, scene.camera.data.ortho_scale / 1050)
         if members:
-            verify_legend_chevron(scene)
+            verify_overview_cycle_styles(scene, scene, snapshot, vertex_positions, inverse)
+        for panel_id in ("spatial", "schematic"):
+            failures = overview_label_clearance(scene, panel_id, inverse)
+            assert not failures, "\n".join(failures)
         visible_faces = set(presentation["face_labels"]) | {snapshot["loops"][member]["face"] for member in members}
         face_labels = {face: f"F{index}" for index, face in enumerate(
             (face for face in topology.faces if face in visible_faces), start=1)}
@@ -619,11 +608,12 @@ for scene in scenes:
         for index, member in enumerate(selected_in_order, start=1):
             expected_label = f"{face_labels[snapshot['loops'][member]['face']]}(loop{index})"
             labels = [obj.data.body for obj in scene.objects
-                      if obj.get("rm_domain") == "displayed_radial_loop" and obj.get("rm_element_id") == member]
+                      if obj.get("rm_domain") in {"displayed_radial_loop", "chart_label"}
+                      and obj.get("rm_element_id") == member]
             assert labels == [expected_label] * occurrences
-        for obj in scene.objects:
-            if obj.get("rm_domain") == "face_label":
-                assert obj.data.body == face_labels[obj["rm_element_id"]]
+        for obj in spatial:
+            if obj.get("rm_domain") in {"face_label", "vertex_label", "edge_label"}:
+                verify_overview_label(obj, {**presentation, "id": "spatial"}, snapshot, vertex_positions, inverse, face_labels)
         for member, (start, end, glyph) in sides.items():
             assert glyph["rm_loop_edge"] == base
             marker = markers[member]
@@ -642,15 +632,14 @@ for scene in scenes:
                 for point in curve_points(dash):
                     assert (point - rear_corner).cross(away).length < 1e-5
                     assert 0 < (point - rear_corner).dot(away) < (projection - rear_corner).dot(away)
-        schematic_scale = scene["rm_schematic_scale"]
-        cards = {obj["rm_card_loop"]: obj for obj in scene.objects if "rm_card_loop" in obj}
-        nodes = {obj["rm_element_id"]: obj for obj in scene.objects if obj.get("rm_domain") == "radial_loop"}
+        cards = {obj["rm_card_loop"]: obj for obj in schematic if "rm_card_loop" in obj}
+        nodes = {obj["rm_element_id"]: obj for obj in schematic if obj.get("rm_domain") == "chart_node"}
+        lowest_vertex = min((inverse @ vertex).y for vertex in vertex_positions.values())
         assert set(cards) == set(nodes) == set(members)
         for member, arrow in cards.items():
             loop = snapshot["loops"][member]
             face = loop["face"]
-            assert arrow["rm_loop_face"] == nodes[member]["rm_loop_face"] == face
-            assert arrow["rm_loop_edge"] == nodes[member]["rm_loop_edge"] == base
+            assert arrow["rm_loop_face"] == face and arrow["rm_loop_edge"] == base
             assert arrow["rm_start_vertex"] == loop["vertex"]
             prefix = arrow.name.rsplit("/boundary/", 1)[0]
             outline = scene.objects[prefix + "/boundary"]
@@ -658,6 +647,14 @@ for scene in scenes:
             assert json.loads(outline["rm_boundary_loops"]) == boundary
             points = [outline.matrix_world @ Vector(point.co[:3]) for point in outline.data.splines[0].points]
             assert len(points) == len(boundary) + 1 and (points[0] - points[-1]).length < 1e-5
+            flat = [(inverse @ point).xy for point in points]
+            node = nodes[member]
+            box = [(inverse @ (node.matrix_world @ vertex.co)).xy for vertex in node.data.vertices]
+            assert max(p.y for p in box) < min(p.y for p in flat) and max(p.y for p in flat) < lowest_vertex
+            side = boundary.index(member)
+            edge_centre = (flat[side].x + flat[side + 1].x) / 2
+            assert abs(sum(p.x for p in box) / len(box) - edge_centre) < 1e-5
+            assert scene.objects[prefix + "/face label"].data.body == face_labels[face]
             for index, corner in enumerate(boundary):
                 glyph = scene.objects[f"{prefix}/boundary/{corner}/head"]
                 assert glyph["rm_boundary_loop"] == corner and glyph["rm_boundary_owner"] == face
@@ -671,17 +668,6 @@ for scene in scenes:
                     assert (end.x > start.x) == (loop["vertex"] == snapshot["edges"][base][0])
             spatial_face = next(obj for obj in scene.objects if obj.get("rm_domain") == "face" and obj.get("rm_element_id") == face)
             assert scene.objects[prefix + "/face"].data.materials[0] == spatial_face.data.materials[0]
-            assert arrow.data.materials[0] == nodes[member].data.materials[0]
-        for arrow in arrows:
-            for property_name, member in (("rm_arrow_start", arrow["rm_from"]), ("rm_arrow_end", arrow["rm_to"])):
-                verify_node_contact(arrow[property_name], nodes[member], inverse, schematic_scale)
-        entries = [obj for obj in scene.objects if obj.get("rm_panel") == "schematic" and "rm_entry_loop" in obj]
-        if members:
-            assert len(entries) == 1
-            entry = entries[0]
-            assert entry["rm_entry_edge"] == base and entry["rm_entry_loop"] == snapshot["radial_entries"][base]
-            verify_node_contact(entry["rm_arrow_end"], nodes[entry["rm_entry_loop"]], inverse, schematic_scale)
-        else:
-            assert not entries
+            assert arrow.data.materials[0] == sides[member][2].data.materials[0]
     print(f"Verified {scene.name}: {len(scene.objects)} objects; topology, identity, camera and text bounds")
 print("Illustration scene verification passed")

@@ -599,11 +599,11 @@ class Illustration:
         layout = self.settings.get("layout")
         if layout in ("radial_book", "context"):
             radial = runpy.run_path(str(ROOT / "radial_view.py"), run_name="radial_view")
+            context = runpy.run_path(str(ROOT / "context_view.py"), run_name="radial_context_view")
             if layout == "context":
-                context = runpy.run_path(str(ROOT / "context_view.py"), run_name="radial_context_view")
                 context["build_context"](self, radial)
             else:
-                radial["build_book"](self)
+                radial["build_book"](self, context)
             return self.scene
         self.surface()
         cycle = self.settings["cycle"]

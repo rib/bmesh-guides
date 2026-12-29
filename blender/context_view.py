@@ -87,12 +87,11 @@ def chart_arrow(view, name, corners, material):
     return head
 
 
-def draw_link_chart(view, domain, base, members, face_labels, loop_labels):
+def draw_link_chart(view, domain, base, members, face_labels, loop_labels, *, y=-2.10, spacing=1.59):
     if not members:
         return
-    y = -2.10
     half_width, half_height = 0.61, 0.22
-    centres = [(index - (len(members) - 1) / 2) * 1.59 for index in range(len(members))]
+    centres = [(index - (len(members) - 1) / 2) * spacing for index in range(len(members))]
     for member, x in zip(members, centres):
         corners = [view.screen(x + dx, y + dy, depth=3.75) for dx, dy in
                    ((-half_width, -half_height), (half_width, -half_height),
@@ -130,6 +129,7 @@ def draw_link_chart(view, domain, base, members, face_labels, loop_labels):
     entry_field = {"disk": "disk_start", "radial": "radial_start", "loop": "loop_start"}[domain]
     base_label = face_labels.get(base, base) if domain == "loop" else base
     view.text("chart/entry label", f"{base_label}.{entry_field}", first_x, y + 0.81, 0.255, "radial_entry", "CENTER")
+    return centres
 
 
 def build_context(view, radial):
@@ -168,8 +168,7 @@ def build_context(view, radial):
     draw_key(view, domain)
 
 
-def draw_key(view, domain):
-    y = -3.38
+def draw_key(view, domain, *, y=-3.38):
     x = -1.57 if domain == "disk" else -2.56
     for word, direction, material in (("next", 1, "radial_next"), ("prev", -1, "radial_prev")):
         chart_arrow(view, f"legend/{word}", [(x - direction * 0.26, y), (x + direction * 0.26, y)], material)

@@ -440,9 +440,9 @@ this model bit-for-bit.
 
 #### Edges and Radial Cycles — the loops around an edge
 
-[![Three colored faces meet at one edge. A loop from each face projects to a marked position on the directed radial cycle.](assets/illustrations/edge-radial-light.webp)](assets/illustrations/edge-radial-light.webp)
+[![Three quads share e0. Dotted lines project their directed uses onto the ring. The radial walk starts at F3(loop3).](assets/illustrations/edge-radial-light.webp)](assets/illustrations/edge-radial-light.webp)
 
-*Each colored loop belongs to its own face. The projected ring shows the stored radial links between those loops.*
+*Each flat face shows `e0` with `A` on the left and `B` on the right. Only `F2` uses the edge from `B` to `A`.*
 
 <details markdown>
 <summary>Text diagram</summary>

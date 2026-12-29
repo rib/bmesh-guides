@@ -18,6 +18,23 @@ class TopologyTests(unittest.TestCase):
         self.assertEqual(topology.loops["L4"].vertex, "B")
         self.assertEqual(topology.loops["L8"].vertex, "A")
 
+    def test_radial_book_uses_the_overview_orientation(self):
+        book = next(item for item in FIXTURES if item["id"] == "edge-radial")
+        overview = next(item for item in FIXTURES if item["id"] == "cycles-context")
+        layout = book["presentation"]
+        panel = next(item for item in overview["presentation"]["panels"] if item["domain"] == "radial")
+        self.assertEqual(layout["cycle"], {"domain": panel["domain"], "base": panel["base"]})
+        self.assertEqual(layout["view"], panel["model_view"])
+        self.assertEqual(layout["camera_roll"], panel["model_roll"])
+        self.assertEqual(layout["model_rotation"], panel["model_rotation"])
+        self.assertEqual(layout["face_opacity"], overview["presentation"]["face_opacity"])
+        topology = Topology(book)
+        base = layout["cycle"]["base"]
+        self.assertEqual(topology.edges[base], ("A", "B"))
+        uses = [topology.loops[member] for member in topology.cycle("radial", base)]
+        self.assertEqual([(loop.face, loop.vertex, topology.loops[loop.next].vertex) for loop in uses],
+                         [("F2", "A", "B"), ("F0", "A", "B"), ("F1", "B", "A")])
+
     def test_disk_is_attachment_order_and_has_endpoint_slots(self):
         topology = Topology(FIXTURES[1])
         self.assertEqual(topology.cycle("disk", "V"), ["e0", "e1", "e2", "e3"])
