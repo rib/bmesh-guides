@@ -56,6 +56,7 @@ they do not execute automatically.
 | `RM.35 Bevel cube ring` | Two ring corners have equal height at V. | B₀ → B₁ → B₂ → B₀ crosses e_x, e_y and e_z in order. |
 | `RM.36 Bevel tee runs` | The continuation test groups three selected edges into two runs. | A–O–B follows the crease. O–C stays in the flat faces. |
 | `RM.37 Bevel concave chain` | The final reflection moves all three interior samples. | Follow 0 → 1 → 2 → 3 → 4 in both chains. Sample 2 moves farthest. |
+| `RM.38 Bevel cube hexagon` | The one-segment cap has three corners with SHARP and six with ARC. | From outside the cube follow 1 → 2 → 3 → 4 → 5 → 6 → 1 counterclockwise. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -171,7 +172,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all thirty-nine renders using MCP `look(image=absolute_path)` or the local
+Inspect all forty renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -382,6 +383,13 @@ The thirty-second pair compares the two chains in
 At profile 0.1 and four segments, step 5 reflects the working
 samples across u + v = 1. The larger dot marks index 2 in each
 view. Both panels use the five-decimal coordinates in the tables.
+
+The thirty-third pair compares the cube caps in
+[Bevel §8.9.3.2(g)](../operators/bevel/08-09-03-inner-miter.md#seg1-miter).
+The view looks from (1, −1, −1) toward the cube centre. Both caps
+use the same scale. The numbers on the hexagon follow the coordinate
+listing from (1, −0.45, −0.75) around to (0.75, −0.45, −1).
+The final arrow returns to the first corner.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -615,6 +623,7 @@ The mirrored controls render at 1440 × 2400 as `bevel-custom-turns-light.png`.
 The cube ring renders at 1440 × 2400 as `bevel-cube-ring-light.png`.
 The tee runs render at 1440 × 2400 as `bevel-tee-runs-light.png`.
 The concave chain renders at 1440 × 2400 as `bevel-concave-chain-light.png`.
+The cube caps render at 1440 × 2880 as `bevel-cube-hexagon-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -633,7 +642,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bevel-wire-pair`, `bevel-wire-tie`, `bevel-cut-face`, `bevel-square-patch`,
 `bevel-square-weld`, `bevel-pipe-rim`, `bevel-profile-samples`,
 `bevel-custom-jump`, `bevel-custom-stride`, `bevel-custom-turns`,
-`bevel-cube-ring`, `bevel-tee-runs` or `bevel-concave-chain` to inspect another pair.
+`bevel-cube-ring`, `bevel-tee-runs`, `bevel-concave-chain` or `bevel-cube-hexagon`
+to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

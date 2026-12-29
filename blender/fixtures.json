@@ -3503,6 +3503,92 @@
           }
         }
       }
+    },
+    {
+      "id": "bevel-cube-hexagon",
+      "scene": "RM.38 Bevel cube hexagon",
+      "source": "operators/bevel/08-09-03-inner-miter.md §8.9.3.2(g)",
+      "states": {
+        "before": {
+          "vertices": {
+            "X": [1, -0.75, -0.75],
+            "Y": [0.75, -1, -0.75],
+            "Z": [0.75, -0.75, -1]
+          },
+          "edges": [
+            {"id": "XY", "vertices": ["X", "Y"]},
+            {"id": "YZ", "vertices": ["Y", "Z"]},
+            {"id": "ZX", "vertices": ["Z", "X"]}
+          ],
+          "faces": [
+            {
+              "id": "SHARP",
+              "vertices": ["X", "Y", "Z"],
+              "edges": ["XY", "YZ", "ZX"],
+              "loops": ["LX", "LY", "LZ"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "1": [1, -0.45, -0.75],
+            "2": [1, -0.75, -0.45],
+            "3": [0.75, -1, -0.45],
+            "4": [0.45, -1, -0.75],
+            "5": [0.45, -0.75, -1],
+            "6": [0.75, -0.45, -1]
+          },
+          "edges": [
+            {"id": "e12", "vertices": ["1", "2"]},
+            {"id": "e23", "vertices": ["2", "3"]},
+            {"id": "e34", "vertices": ["3", "4"]},
+            {"id": "e45", "vertices": ["4", "5"]},
+            {"id": "e56", "vertices": ["5", "6"]},
+            {"id": "e61", "vertices": ["6", "1"]}
+          ],
+          "faces": [
+            {
+              "id": "ARC",
+              "vertices": ["1", "2", "3", "4", "5", "6"],
+              "edges": ["e12", "e23", "e34", "e45", "e56", "e61"],
+              "loops": ["L1", "L2", "L3", "L4", "L5", "L6"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [1, -1, -1],
+        "ortho_scale": 13.2,
+        "resolution": [1440, 2880],
+        "model_scale": 7,
+        "model_offset": [0, -0.39],
+        "label_size": 0.44,
+        "spatial_perimeter_inset": 0.034,
+        "winding_head_length": 0.295,
+        "before": {
+          "vertex_labels": [],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["1", "2", "3", "4", "5", "6"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": ["L1", "L2", "L3", "L4", "L5", "L6"],
+          "label_offsets": {
+            "1": [0.32, 0],
+            "2": [0.16, 0.33],
+            "3": [-0.16, 0.33],
+            "4": [-0.32, 0],
+            "5": [-0.16, -0.33],
+            "6": [0.16, -0.33]
+          }
+        }
+      }
     }
   ],
   "samples": []

@@ -403,6 +403,18 @@ no reflex sector, §8.9.1). Three non-reflex sectors, all split:
 | `SHARP` | 3 | 13 | 21 | 10 | triangle |
 | `ARC` (= `PATCH`) | 6 | 16 | 24 | 10 | hexagon |
 
+[![The SHARP triangle sits above the ARC hexagon. Arrows run counterclockwise from corner 1 on the right through 2, 3, 4, 5 and 6 and back to 1.](../../assets/illustrations/bevel-cube-hexagon-light.webp)](../../assets/illustrations/bevel-cube-hexagon-light.webp)
+
+*Both views show the one-segment patch from outside the cube at the same scale.
+Before uses `miter_inner = SHARP` and After uses `ARC`. The outward normal
+`(1, −1, −1)` points toward you. Each inset dot starts an arrow along
+one side of the hexagon. Follow the arrows counterclockwise from 1
+and back to 1. Numbers 1–6 mark the six corners in the order of the
+coordinates in the text diagram.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 The patch face is the hexagon through the six ring corners. **As emitted** — i.e.
 in the face's own loop order, which is the winding the operator writes — that
 cycle is
@@ -418,6 +430,8 @@ sense §7.6.3 requires of every patch face. Reversing this listing gives the sam
 **inward** normal `(−1, 1, 1)`, so the order above is not decorative: it is the
 winding. A canonical form that is reflection-tolerant will not catch a reversal,
 which is precisely why it is pinned here in prose.
+
+</details>
 
 These are the *same* six points §8.9.5 lists as `B_0 … B_5` for the
 `segments = 2` ring (as an unordered set — §8.9.5's listing is not claimed to be
