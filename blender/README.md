@@ -91,6 +91,7 @@ they do not execute automatically.
 | `RM.70 Rotate Edges grid` | Four of five selected edges rotate. | From 3 follow the thin edge to 4 below, then trace the two new edges from 3 to 1 and 2. |
 | `RM.71 Subdivide Edges corner cell` | Only the cell at v1 holds a cut from each shared rim. | Follow v0 → A1 → A2 → A3 → v1 → B1 → B2 → B3 → v2 in both views. |
 | `RM.72 Subdivide Edges odd fan` | The median cut joins both hubs. | Follow the heavy triangle m_2 → v2 → v3 → m_2. |
+| `RM.73 Subdivide Edges even fan` | The middle cuts join different hubs. | Follow the heavy quad m_2 → m_3 → v2 → v3 → m_2. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -206,7 +207,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all seventy-four renders using MCP `look(image=absolute_path)` or the local
+Inspect all seventy-five renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -637,6 +638,11 @@ spokes go to v3 and the next two to v2. Each spoke’s radial
 walk starts at the cut. The middle triangle has a heavy outline.
 The triangle at v1 keeps the parent face.
 
+The sixty-eighth pair shows four cuts in the same section.
+Each cut has one spoke. The heavy outline follows the span
+between the two middle cuts, their spokes and the uncut top
+edge. Two triangles lie on each side of this quad.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -904,6 +910,7 @@ The diamond renders at 1440 × 2880 as `rotate-edges-diamond-light.png`.
 The grid renders at 1440 × 2880 as `rotate-edges-grid-light.png`.
 The corner cell renders at 1440 × 2880 as `subdivide-edges-corner-cell-light.png`.
 The odd fan renders at 1440 × 2880 as `subdivide-edges-odd-fan-light.png`.
+The even fan renders at 1440 × 2880 as `subdivide-edges-even-fan-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -933,7 +940,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `holes-fill-pentagon`, `inset-one-seam`, `inset-hub`, `join-triangles-pair`,
 `poke-fan`, `recalc-shared-edge`, `remove-doubles-wires`,
 `reverse-faces-winding`, `rotate-edges-diamond`, `rotate-edges-grid`,
-`subdivide-edges-corner-cell` or `subdivide-edges-odd-fan` to inspect another pair.
+`subdivide-edges-corner-cell`, `subdivide-edges-odd-fan`
+or `subdivide-edges-even-fan` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

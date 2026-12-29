@@ -5346,6 +5346,14 @@ middle triangle `{m_2, v2, v3}`, whose third side is the uncut rim edge
 `{v3, v2}`. Drop either of `m_2`'s strokes and that triangle merges with a
 neighbour into a quad; drop them both and the fan is the wrong one.
 
+[![Four cuts divide the bottom edge from v0 to v1. The spokes from m_1 and m_2 meet at v3. Those from m_3 and m_4 meet at v2, leaving two triangles on each side of a quad.](../assets/illustrations/subdivide-edges-even-fan-light.webp)](../assets/illustrations/subdivide-edges-even-fan-light.webp)
+
+*The heavy span from `m_2` to `m_3` forms the base of the middle quad.
+The two cuts connect to different hubs, leaving the quad intact.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
   N = 4 (even) ->  4 connects, 5 fragments: 4 triangles + 1 middle QUAD
 
@@ -5357,6 +5365,8 @@ neighbour into a quad; drop them both and the fan is the wrong one.
                   \_________/
                   the m_2-m_3 span: base of the middle QUAD
 ```
+
+</details>
 
 Again four strokes, but now a *different* four: `m_1 -> v3` and `m_2 -> v3`
 (`2i = 2, 4 < N + 1 = 5`), `m_3 -> v2` and `m_4 -> v2` (`2i = 6, 8 > 5`).
