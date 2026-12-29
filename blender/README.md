@@ -80,6 +80,7 @@ they do not execute automatically.
 | `RM.59 Edge-Net Prepare square` | One straight wire closes the left side of a square. | From a follow the three sides to b. Below, return to a along the heavy edge. |
 | `RM.60 Grid Fill quads` | Four new quads meet at C. | Follow 0 → 1 → 2 → 7 → 5 → 4 → 3 → 6 → 0 in both panels. Below, trace the edges from C to 1, 7, 4 and 6. |
 | `RM.61 Holes Fill pentagon` | Three triangular caps meet at vertex 0. | Follow the rim 0 → 1 → 2 → 3 → 4 → 0. At 0 trace the corner data from S4 through C and B to A. |
+| `RM.62 Inset one seam` | Both copies slide halfway along their rails. | Trace the wall from v2' → v1' → v1 → v2 → v2' between f0 and f1. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -195,7 +196,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all sixty-three renders using MCP `look(image=absolute_path)` or the local
+Inspect all sixty-four renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -554,6 +555,13 @@ reuse all seven edges. The fixture lists A, B and C in build
 order. Read the table from C to A to follow the corner data
 at vertex 0. The three repeating tints identify no donors.
 
+The fifty-seventh pair shows the skewed example in
+[Inset §5.6](../operators/INSET.md#56-one-seam-boundary-verts-the-mesh-boundary-case).
+Only f0 is tagged. The heavy rails anchor v1 and v2 before the
+split. The seam copy anchors v1' and v2' after it. With even
+offset and thickness 1.5, the lower copy rises by 0.5 and the
+upper copy drops by 0.75. Both move 1.5 units to the left.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -810,6 +818,7 @@ The cap windings render at 1440 × 2880 as `edgenet-fill-winding-light.png`.
 The square renders at 1440 × 2880 as `edgenet-prepare-square-light.png`.
 The four quads render at 1440 × 2880 as `grid-fill-quads-light.png`.
 The pentagon renders at 1440 × 2880 as `holes-fill-pentagon-light.png`.
+The single seam renders at 1440 × 2880 as `inset-one-seam-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -835,8 +844,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `create-cone-caps`, `create-cone-wall`, `create-cube-corners`,
 `create-grid-lattice`, `create-uvsphere-bands`, `create-uvsphere-caps`,
 `dissolve-faces-survivor`, `edgeloop-fill-hexagon`, `edgenet-fill-grid`,
-`edgenet-fill-winding`, `edgenet-prepare-square`, `grid-fill-quads` or
-`holes-fill-pentagon` to inspect another pair.
+`edgenet-fill-winding`, `edgenet-prepare-square`, `grid-fill-quads`,
+`holes-fill-pentagon` or `inset-one-seam` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

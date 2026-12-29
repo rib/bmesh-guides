@@ -5649,6 +5649,113 @@
           "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "inset-one-seam",
+      "scene": "RM.62 Inset one seam",
+      "source": "operators/INSET.md §5.6",
+      "states": {
+        "before": {
+          "vertices": {
+            "v0": [-3, -1.5, 0], "v1": [0, -2.5, 0], "v2": [0, 3, 0],
+            "v3": [-3, 1.5, 0], "v4": [3, -1.5, 0], "v5": [3, 1.5, 0]
+          },
+          "edges": [
+            {"id": "rail", "vertices": ["v0", "v1"]},
+            {"id": "e23", "vertices": ["v2", "v3"]},
+            {"id": "seam", "vertices": ["v1", "v2"]},
+            {"id": "e30", "vertices": ["v3", "v0"]},
+            {"id": "e14", "vertices": ["v1", "v4"]},
+            {"id": "e45", "vertices": ["v4", "v5"]},
+            {"id": "e52", "vertices": ["v5", "v2"]}
+          ],
+          "faces": [
+            {
+              "id": "f0",
+              "vertices": ["v0", "v1", "v2", "v3"],
+              "edges": ["rail", "seam", "e23", "e30"],
+              "loops": ["A0", "A1", "A2", "A3"]
+            },
+            {
+              "id": "f1",
+              "vertices": ["v1", "v4", "v5", "v2"],
+              "edges": ["e14", "e45", "e52", "seam"],
+              "loops": ["B0", "B1", "B2", "B3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "v0": [-3, -1.5, 0], "v1": [0, -2.5, 0], "v2": [0, 3, 0],
+            "v3": [-3, 1.5, 0], "v4": [3, -1.5, 0], "v5": [3, 1.5, 0],
+            "v1'": [-1.5, -2, 0], "v2'": [-1.5, 2.25, 0]
+          },
+          "edges": [
+            {"id": "seam_copy", "vertices": ["v1'", "v2'"]},
+            {"id": "rail", "vertices": ["v0", "v1'"]},
+            {"id": "e23", "vertices": ["v2'", "v3"]},
+            {"id": "seam", "vertices": ["v1", "v2"]},
+            {"id": "e30", "vertices": ["v3", "v0"]},
+            {"id": "e14", "vertices": ["v1", "v4"]},
+            {"id": "e45", "vertices": ["v4", "v5"]},
+            {"id": "e52", "vertices": ["v5", "v2"]},
+            {"id": "e22p", "vertices": ["v2", "v2'"]},
+            {"id": "e1p1", "vertices": ["v1'", "v1"]}
+          ],
+          "faces": [
+            {
+              "id": "f0",
+              "vertices": ["v0", "v1'", "v2'", "v3"],
+              "edges": ["rail", "seam_copy", "e23", "e30"],
+              "loops": ["A0", "A1", "A2", "A3"]
+            },
+            {
+              "id": "f1",
+              "vertices": ["v1", "v4", "v5", "v2"],
+              "edges": ["e14", "e45", "e52", "seam"],
+              "loops": ["B0", "B1", "B2", "B3"]
+            },
+            {
+              "id": "wall",
+              "vertices": ["v2'", "v1'", "v1", "v2"],
+              "edges": ["seam_copy", "e1p1", "seam", "e22p"],
+              "loops": ["W0", "W1", "W2", "W3"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 14.6,
+        "resolution": [1440, 2880],
+        "model_scale": 0.94,
+        "model_offset": [0, -0.525],
+        "label_size": 0.45,
+        "label_offsets": {
+          "v0": [0, -0.4], "v1": [0, -0.36], "v2": [0, 0.36],
+          "v3": [0, 0.4], "v4": [0, -0.4], "v5": [0, 0.4],
+          "v1'": [-0.06, -0.42], "v2'": [-0.06, 0.42],
+          "rail": [-0.06, -0.44], "seam": [0.66, 0.82],
+          "f0": [0, 0], "f1": [0, 0], "wall": [0, 0]
+        },
+        "before": {
+          "vertex_labels": ["v0", "v1", "v2", "v3", "v4", "v5"],
+          "edge_labels": ["rail", "seam"],
+          "face_labels": ["f0", "f1"],
+          "loop_labels": [],
+          "highlight_edges": ["rail", "e23"],
+          "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["v0", "v1", "v2", "v3", "v1'", "v2'"],
+          "edge_labels": [],
+          "face_labels": ["f0", "f1", "wall"],
+          "loop_labels": [],
+          "highlight_edges": ["rail", "e23"],
+          "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []

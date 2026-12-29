@@ -635,6 +635,20 @@ along.
 Take two quads sharing a single interior edge, and tag **only one** of them,
 with `use_boundary` off:
 
+[![The copy of v1 slides up and left toward v0. The copy of v2 slides down and left toward v3. One wall joins the displaced edge to the original seam.](../assets/illustrations/inset-one-seam-light.webp)](../assets/illustrations/inset-one-seam-light.webp)
+
+*In this skewed example only f0 is tagged. Set thickness to 1.5
+and depth to 0. Turn on `use_even_offset` and leave `use_boundary`,
+`use_relative_offset`, `use_edge_rail` and `use_outset` off.
+Each copy slides halfway along its heavy rail. From v1, `v1'`
+moves up and left toward v0. From v2, `v2'` moves down and left
+toward v3. All six original vertices stay fixed. One wall runs
+`v2'` → `v1'` → v1 → v2 → `v2'`, sharing the displaced edge
+with f0 and the original seam with unchanged f1.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
         v3 ───────────── v2 ───────────── v5
         │                │ s                │
@@ -644,6 +658,8 @@ with `use_boundary` off:
         v0 ───────────── v1 ───────────── v4
         └──── rail ──────┘
 ```
+
+</details>
 
 The right vertical edge `v1–v2` (shared between f0 and f1) carries the
 `seam` caption; the bottom edge `v0–v1` and the top edge `v2–v3` are the
