@@ -78,6 +78,17 @@ between adjacent columns is `2 · size / nx` and between adjacent rows is
 `2 · size / ny`; these differ when the patch is non-square in segment count,
 giving rectangular (not necessarily square) cells.
 
+[![Before shows twelve loose vertices in three rows of four. After joins them into six rectangular cells in a square.](../assets/illustrations/create-grid-lattice-light.webp)](../assets/illustrations/create-grid-lattice-light.webp)
+
+*Viewed from +z with `size = 3`, the square has side 6. Each cell
+is 2 wide and 3 high. Read the `verts.out` indices left to right
+in rows 0–3, 4–7 and 8–11 from the bottom up. The first two cells
+share edge 1–5. The local corner numbers in §3 restart at 0 for
+each cell.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
 iy=ny  +----+----+----+      y = +size
        |    |    |    |
@@ -87,6 +98,8 @@ iy=0   +----+----+----+      y = −size
       ix=0      ...  ix=nx
       x=−size        x=+size      (example: nx = 3, ny = 2)
 ```
+
+</details>
 
 ### 2.2 Row-major ordering and the output slot
 

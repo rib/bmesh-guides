@@ -70,6 +70,7 @@ they do not execute automatically.
 | `RM.49 Create Cone caps` | Two fan triangles face outward in sector 0–1. | Follow centre_bottom → b_0 → b_1 → centre_bottom clockwise and centre_top → t_1 → t_0 → centre_top counterclockwise. |
 | `RM.50 Create Cone wall` | Two wall quads share rung 0. | Follow b_0 → t_0 → t_1 → b_1 → b_0 on the left and b_7 → t_7 → t_0 → b_0 → b_7 on the right. |
 | `RM.51 Create Cube corners` | Eight isolated vertices become the corners of six quads. | From 0 follow +x to 4, +y to 2 and +z to 1. |
+| `RM.52 Create Grid lattice` | Three rows of four vertices form six rectangular cells. | Follow 0 → 1 → 5 → 4 → 0 and 1 → 2 → 6 → 5 → 1 on either side of 1–5. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -185,7 +186,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all fifty-three renders using MCP `look(image=absolute_path)` or the local
+Inspect all fifty-four renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -478,6 +479,12 @@ With size 2 and the identity transform, each coordinate is −1 or
 behind the centre of the −y face. The translucent faces let the
 reader follow all three edges from 2.
 
+The forty-seventh pair shows the lattice in
+[Create Grid §2.1](../operators/CREATE_GRID.md#21-the-local-lattice).
+With size 3 and the identity transform, the view from +z shows
+three columns of width 2 and two rows of height 3. Output indices
+5 and 6 mark the only vertices with four incident edges.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -724,6 +731,7 @@ The cloud renders at 1440 × 2592 as `contextual-create-cloud-light.png`.
 The cap triangles render at 1440 × 2304 as `create-cone-caps-light.png`.
 The wall renders at 1440 × 2880 as `create-cone-wall-light.png`.
 The cube renders at 1440 × 3120 as `create-cube-corners-light.png`.
+The lattice renders at 1440 × 3120 as `create-grid-lattice-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -746,7 +754,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `bevel-cube-mids`, `bevel-outer-cap`, `bevel-wire-star`, `bisect-edges-quad`,
 `bisect-edges-triangle`, `bridge-loops-open-band`, `bridge-loops-rung`,
 `bridge-loops-shared-end`, `contextual-create-chain`, `contextual-create-cloud`,
-`create-cone-caps`, `create-cone-wall` or `create-cube-corners` to inspect another pair.
+`create-cone-caps`, `create-cone-wall`, `create-cube-corners` or
+`create-grid-lattice` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse
