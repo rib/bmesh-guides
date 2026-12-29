@@ -2573,6 +2573,19 @@ A/B-equivalent implementation must match them:
 - With `kill_degenerate_faces` clear, faces with two sides or fewer remain for
   the caller to remove.
 
+[![Two triangles share M–B before B merges onto M. The highlighted wire B–R becomes M–R. M–T and M–U stay in place and both faces disappear.](assets/illustrations/radial-collapse-light.webp)](assets/illustrations/radial-collapse-light.webp)
+
+*Join Vert, Kill Edge (JVKE) collapses M–B by merging B onto M. With
+`check_double` set, B–T and B–U splice into the existing M–T and M–U
+respectively. No M–R exists, so the highlighted wire B–R moves intact
+to M–R. The triangles (M,B,T) and (M,B,U) each become a 2-gon with both
+loops on one edge. Here `kill_degenerate_faces` is set, so the operator
+removes both faces and their loops, leaving three wires. It frees B
+because `delete` is set.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
  before: collapse edge M–B            after: B merged onto M
          (merge B onto M)
@@ -2586,11 +2599,7 @@ A/B-equivalent implementation must match them:
          U                                   U
 ```
 
-*Join Vert, Kill Edge (JVKE): collapsing edge `M`–`B` merges `B` onto `M`,
-with `check_double` set. No edge `M`–`R` exists, so `B`–`R` moves to `M`
-unchanged. `M`–`T` and `M`–`U` exist, so `B`–`T` and `B`–`U` are spliced into
-them. Each triangle (M,B,T) and (M,B,U) is left as a 2-gon with both its loops
-on one edge, which `kill_degenerate_faces` removes.*
+</details>
 
 ### 8.6 Loop reverse
 

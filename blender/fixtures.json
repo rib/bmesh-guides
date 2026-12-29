@@ -1360,9 +1360,7 @@
           "label_offsets": {"v0": [0, 0.3], "v1": [0, 0.3], "v2": [0, -0.3], "v3": [0, -0.3], "F": [0.28, 0], "f2": [-0.28, 0]}
         }
       }
-    }
-  ],
-  "samples": [
+    },
     {
       "id": "radial-collapse",
       "scene": "RM.08 Collapse",
@@ -1408,7 +1406,9 @@
           "label_offsets": {"M": [-0.32, 0], "T": [0, 0.28], "U": [0, -0.28], "R": [0.32, 0]}
         }
       }
-    },
+    }
+  ],
+  "samples": [
     {
       "id": "radial-loop-reverse",
       "scene": "RM.09 Loop reverse",
