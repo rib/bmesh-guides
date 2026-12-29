@@ -73,6 +73,16 @@ Bisecting one edge of a quad, then bisecting all four — note that, unlike
 subdivide-edges, the face is **never** re-split: the midpoints stay flat on the
 rim and the quad simply gains corners.
 
+[![Face f gains a flat corner at m on the bottom edge or at m0, m1, m2 and m3 around the rim.](../assets/illustrations/bisect-edges-quad-light.webp)](../assets/illustrations/bisect-edges-quad-light.webp)
+
+*Both examples start from the original quad. Before changing the selection,
+cut only the bottom edge to give `f` five corners. After selecting all
+four edges, cut each once to give `f` eight corners. The larger dots
+mark the midpoints.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    bisect 1 edge of a quad:             bisect all 4 edges of a quad:
 
@@ -88,6 +98,8 @@ rim and the quad simply gains corners.
    interior connect.                    on the rim. NO inner vert,
    1 face -> 1 face (5 corners).        NO connect. 1 face -> 1 face.
 ```
+
+</details>
 
 Bisecting one edge or all three of a triangle behaves the same way — the
 triangle keeps being one face, just with more (flat) corners:

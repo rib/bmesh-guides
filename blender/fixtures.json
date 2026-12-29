@@ -3838,6 +3838,85 @@
           "highlight_edges": ["ring01", "ring12", "ring20"]
         }
       }
+    },
+    {
+      "id": "bisect-edges-quad",
+      "scene": "RM.42 Bisect edges quad",
+      "source": "operators/BISECT_EDGES.md §2",
+      "states": {
+        "before": {
+          "vertices": {
+            "v0": [-2.2, -1.15, 0], "v1": [2.2, -1.15, 0],
+            "v2": [2.2, 1.15, 0], "v3": [-2.2, 1.15, 0], "m": [0, -1.15, 0]
+          },
+          "edges": [
+            {"id": "e30", "vertices": ["v3", "v0"]},
+            {"id": "cut0", "vertices": ["v0", "m"]},
+            {"id": "e01", "vertices": ["m", "v1"]},
+            {"id": "e12", "vertices": ["v1", "v2"]},
+            {"id": "e23", "vertices": ["v2", "v3"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["v0", "m", "v1", "v2", "v3"],
+              "edges": ["cut0", "e01", "e12", "e23", "e30"],
+              "loops": ["L0", "Lm", "L1", "L2", "L3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "v0": [-2.2, -1.15, 0], "v1": [2.2, -1.15, 0],
+            "v2": [2.2, 1.15, 0], "v3": [-2.2, 1.15, 0],
+            "m0": [0, -1.15, 0], "m1": [2.2, 0, 0],
+            "m2": [0, 1.15, 0], "m3": [-2.2, 0, 0]
+          },
+          "edges": [
+            {"id": "e30", "vertices": ["m3", "v0"]},
+            {"id": "cut0", "vertices": ["v0", "m0"]},
+            {"id": "e01", "vertices": ["m0", "v1"]},
+            {"id": "cut1", "vertices": ["v1", "m1"]},
+            {"id": "e12", "vertices": ["m1", "v2"]},
+            {"id": "cut2", "vertices": ["v2", "m2"]},
+            {"id": "e23", "vertices": ["m2", "v3"]},
+            {"id": "cut3", "vertices": ["v3", "m3"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["v0", "m0", "v1", "m1", "v2", "m2", "v3", "m3"],
+              "edges": ["cut0", "e01", "cut1", "e12", "cut2", "e23", "cut3", "e30"],
+              "loops": ["L0", "Lm0", "L1", "Lm1", "L2", "Lm2", "L3", "Lm3"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 9.24,
+        "resolution": [1440, 2016],
+        "model_scale": 1,
+        "model_offset": [0, -0.33],
+        "label_size": 0.45,
+        "label_offsets": {
+          "v0": [-0.53, 0], "v1": [0.53, 0], "v2": [0.53, 0], "v3": [-0.53, 0],
+          "m": [0, -0.41], "m0": [0, -0.41], "m1": [0.59, 0],
+          "m2": [0, 0.41], "m3": [-0.59, 0], "f": [0, 0]
+        },
+        "before": {
+          "vertex_labels": ["v0", "m", "v1", "v2", "v3"],
+          "highlight_vertices": ["m"],
+          "face_label_weights": {"f": [1, 0, 1, 1, 1]},
+          "edge_labels": [], "face_labels": ["f"], "loop_labels": [], "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["v0", "m0", "v1", "m1", "v2", "m2", "v3", "m3"],
+          "highlight_vertices": ["m0", "m1", "m2", "m3"],
+          "edge_labels": [], "face_labels": ["f"], "loop_labels": [], "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": []
