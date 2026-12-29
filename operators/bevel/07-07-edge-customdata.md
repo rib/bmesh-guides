@@ -46,6 +46,16 @@ The count is **two, always** — one per adjacent face side, independent of
 on the fillet interior; no original edge lies along them, so there is nothing to
 copy) and take the layer default.
 
+[![Three quads replace E between fL and fR. Edge 0 borders the rebuilt fL and edge 3 borders the rebuilt fR. Edges 1 and 2 lie inside the strip.](../../assets/illustrations/bevel-strip-blocks-light.webp)](../../assets/illustrations/bevel-strip-blocks-light.webp)
+
+*The view shows only the two cube faces beside `E` and the strip that
+replaces it. Each number sits above its edge. The heavy lines `0` and
+`3` inherit the whole per-edge attribute block from `E`. The thinner
+lines `1` and `2` take the layer defaults.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    E's strip, segments = 3, seen from above (E ran left-to-right).
    segments + 1 = 4 longitudinal lines, drawn below. The two OUTER ones
@@ -67,6 +77,8 @@ copy) and take the layer default.
    layer default. The segments - 1 = 2 interior lines are the only ones that
    default; at segments = 1 there are two lines, both outer, both inheriting.
 ```
+
+</details>
 
 ## 7.7.3 A rebuilt face's corner run: the winding-outgoing original
 
