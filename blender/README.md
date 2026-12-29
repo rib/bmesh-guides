@@ -103,6 +103,7 @@ they do not execute automatically.
 | `RM.82 Triangle Fill hole` | Six triangles surround the empty hole pqr. | Follow C → p → r → C on the outside of p–r at step 4. |
 | `RM.83 Wireframe struts` | The loop from a to b produces two quads. | The − side runs from inset_a to inset_b. The + side runs from inset_b to inset_a. |
 | `RM.84 Bevel pipe clamp` | A square-in sample lies beyond the chord. | Follow the dashes from the cross at −0.333 to the dot at −0.200. |
+| `RM.85 Bevel closing chord` | Four and three segments give different closing terms. | Follow the heavy line from L to (m, m) above and to the midpoint of the chord below. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -218,7 +219,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all eighty-six renders using MCP `look(image=absolute_path)` or the local
+Inspect all eighty-seven renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -791,6 +792,13 @@ ring at −0.200 is the result. The other ring marks +0.200.
 Use the [scratch recipe](#check-one-pair-in-scratch) with
 `id=bevel-pipe-clamp` to render this single section.
 
+`bevel-closing-chord` shows the first measurement in
+[Bevel §8.6.4](../operators/bevel/08-06-04-spacing-and-parity.md#closing-chord-term).
+Both views use the same part of the curve at r = 8. The upper view
+adds 0.75 to v for display. Crosses mark samples. The lower ring
+marks the perpendicular foot halfway to the mirror sample.
+Use `id=bevel-closing-chord` in the scratch recipe.
+
 The sample `find-doubles-open-seed` stays outside the published
 scenes. It puts a unit circle around 0, then 1,
 in the [Find Doubles example](../operators/FIND_DOUBLES.md).
@@ -1049,6 +1057,7 @@ The filled hexagon renders at 1440 × 2880 as `triangle-fill-hexagon-light.png`.
 The triangular hole renders at 1440 × 2880 as `triangle-fill-hole-light.png`.
 The strut pair renders at 1440 × 1944 as `wireframe-struts-light.png`.
 The pipe clamp renders at 1440 × 1440 as `bevel-pipe-clamp-light.png`.
+The closing chords render at 1440 × 2700 as `bevel-closing-chord-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,

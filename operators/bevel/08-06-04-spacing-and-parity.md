@@ -204,10 +204,25 @@ after step 5 has un-mapped.
      (`L = last_solved`, and `v_L > u_L` because the solved half stops before the
      diagonal). Then
 
+     [![Four segments give a closing chord from L to (m, m). Three give a span from L to the midpoint between L and its mirror.](../../assets/illustrations/bevel-closing-chord-light.webp)](../../assets/illustrations/bevel-closing-chord-light.webp)
+
+     *The heavy line measures the closing term for four segments above
+     and three below. Both views show the same part of the working curve
+     at `r = 8`, with `u` to the right and `v` up. The first measurement
+     uses the initial guess with linear spacing in `u` and `L = 1`.
+     Crosses mark samples.
+     The ring marks the perpendicular foot on `u = v`, halfway from L
+     to its mirror and off the curve.*
+
+     <details markdown>
+     <summary>Text diagram</summary>
+
      ```text
         closing = ‖(m, m) − (u_L, v_L)‖         // segments EVEN
         closing = (v_L − u_L) / √2              // segments ODD
      ```
+
+     </details>
 
      and the odd arm is exactly **half of the straddling chord**: the chord that
      crosses the diagonal runs from `(u_L, v_L)` to its mirror `(v_L, u_L)`, so
