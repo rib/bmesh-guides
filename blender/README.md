@@ -33,6 +33,7 @@ they do not execute automatically.
 | `RM.12 Bevel adjacent corners` | Cutting a and b leaves E between two new chamfers. | `prevA → a → b → nextB → prevA` becomes `prevA → r_a' → r_a → r_b → r_b' → nextB → prevA`. |
 | `RM.13 Bevel chamfer winding` | A one-segment cut at v turns three triangles into three quads around a triangular cap. | The rebuilt `f_i` follows `prev → r_(i+1) → r_i → next → prev`. The cap follows `r_i → r_(i+1) → r_(i+2) → r_i`. |
 | `RM.14 Bevel cap donor` | The cap inherits the original `f_prev` block before any material override. | The fan crosses `f_next` from `e[0]` to `e[1]`, then `f_third` to `e[k-1]` and `f_prev` back to `e[0]`. |
+| `RM.15 Bevel edge strip` | One quad replaces the cube edge E between fL and fR. | The strip shares aL–bL with fL and aR–bR with fR. Its ends join aL to aR and bL to bR. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -148,7 +149,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all sixteen renders using MCP `look(image=absolute_path)` or the local
+Inspect all seventeen renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -234,6 +235,11 @@ The ninth pair follows the seam-free fan in
 [Bevel §6.6.1.1](../operators/bevel/06-06-material.md#6611-the-representative-face-for-the-single-segment-vertex-cap).
 Heavy outlines mark the original donor and the cap. Each rebuilt quad
 keeps its original triangle’s name and tint.
+The tenth pair shows the crease and strip in
+[Bevel §7.4](../operators/bevel/07-00-isolated-edge-bevel.md#74-worked-count-delta-one-cube-edge).
+It crops the cube to the two faces that share `E` and offsets each
+strip corner by 0.5 along its leg. The heavy strokes follow `E` before
+the cut and the four sides of the strip after it.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -444,6 +450,7 @@ The wide diamond renders at 1440 × 2250 as `beautify-entry-light.png`.
 The two bevel cuts render at 1440 × 2160 as `bevel-adjacent-corners-light.png`.
 The two closed fans render at 1440 × 2880 as `bevel-chamfer-winding-light.png`
 and `bevel-cap-donor-light.png`.
+The cube edge renders at 1440 × 3120 as `bevel-edge-strip-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -455,7 +462,7 @@ To render one published pair, run the following in Bash from the workspace
 root. It selects `radial-loop-reverse` from `figures` in a scratch copy.
 Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `beautify-area`, `beautify-entry`, `bevel-adjacent-corners`,
-`bevel-chamfer-winding` or `bevel-cap-donor` to inspect another pair.
+`bevel-chamfer-winding`, `bevel-cap-donor` or `bevel-edge-strip` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

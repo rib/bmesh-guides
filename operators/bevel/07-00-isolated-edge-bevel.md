@@ -320,6 +320,15 @@ Looking straight onto the beveled edge (so `fL` is "above" and `fR` is "below"
 the crease line), the crease line `a═══b` is replaced by the strip quad, and the
 two original endpoints are each pulled apart into a left+right strip vert:
 
+[![Above, fL and fR share edge E from a to b. Below, the strip shares aL–bL with fL and aR–bR with fR. Its short ends join aL to aR and bL to bR.](../../assets/illustrations/bevel-edge-strip-light.webp)](../../assets/illustrations/bevel-edge-strip-light.webp)
+
+*The heavy lines mark `E` before the bevel and the outline of the only new face
+after it. This view omits the two hidden faces and the two faces seen edge-on.
+On the closed cube, each edge-on face shares a short end of the strip.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    before: the crease along E = {a,b}        after: the chamfer strip quad
 
@@ -335,6 +344,8 @@ two original endpoints are each pulled apart into a left+right strip vert:
 
    a,b removed; aL,aR,bL,bR new; the four-sided strip quad is the ONLY new face.
 ```
+
+</details>
 
 At a **valence-3** endpoint the corner closes for free: the one face at the
 endpoint that is neither `fL` nor `fR` — call it the *third* face — had the
