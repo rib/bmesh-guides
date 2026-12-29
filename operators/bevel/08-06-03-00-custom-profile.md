@@ -577,12 +577,26 @@ item 3 below.
    that are mirror images of each other through `y = x`, each re-ordered so it
    still runs corner-to-corner from `(1, 0)` to `(0, 1)`. Both have `E = 3`:
 
+   [![At n = 4 the extra advance goes to P2–P3 on LATE_TURN and P0–P1 on EARLY_TURN.](../../assets/illustrations/bevel-custom-turns-light.webp)](../../assets/illustrations/bevel-custom-turns-light.webp)
+
+   *At `n = 4` the heavy link joins the endpoints of the span that
+   gets two advances. Each lighter span gets one. Before shows
+   `LATE_TURN`, where span 2 wins. After shows its reflection
+   `EARLY_TURN` in reverse order, where span 0 wins. Both winning
+   spans turn 25.93° between their endpoint tangents. The control
+   polygon bends 51.86° at P2 above and P1 below.*
+
+   <details markdown>
+   <summary>Text diagram</summary>
+
    ```text
    LATE_TURN    (1, 0) → (0.85, 0.10) → (0.20, 0.35) → (0, 1)
                 control polyline turns 12.65° at P₁, 51.86° at P₂
    EARLY_TURN   (1, 0) → (0.35, 0.20) → (0.10, 0.85) → (0, 1)
                 control polyline turns 51.86° at P₁, 12.65° at P₂
    ```
+
+   </details>
 
    With step (2)'s auto handles, the measure above gives (degrees):
 

@@ -3203,6 +3203,68 @@
           "label_offsets": {"0": [0.4, 0], "1": [0, 0.43], "2 (fresh)": [0, -0.50], "3 (fresh)": [1.05, 0], "4": [-0.4, 0]}
         }
       }
+    },
+    {
+      "id": "bevel-custom-turns",
+      "scene": "RM.34 Bevel custom turns",
+      "source": "operators/bevel/08-06-03-00-custom-profile.md §8.6.3.1(4).1",
+      "states": {
+        "before": {
+          "vertices": {
+            "P0": [1, 0, 0],
+            "P1 (late)": [0.85, 0.10, 0],
+            "P2 (late)": [0.20, 0.35, 0],
+            "P3": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "late0", "vertices": ["P0", "P1 (late)"]},
+            {"id": "late1", "vertices": ["P1 (late)", "P2 (late)"]},
+            {"id": "late2", "vertices": ["P2 (late)", "P3"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {
+            "P0": [1, 0, 0],
+            "P1 (early)": [0.35, 0.20, 0],
+            "P2 (early)": [0.10, 0.85, 0],
+            "P3": [0, 1, 0]
+          },
+          "edges": [
+            {"id": "early0", "vertices": ["P0", "P1 (early)"]},
+            {"id": "early1", "vertices": ["P1 (early)", "P2 (early)"]},
+            {"id": "early2", "vertices": ["P2 (early)", "P3"]}
+          ],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 10.5,
+        "resolution": [1440, 2400],
+        "model_scale": 3.88,
+        "model_offset": [-1.94, -2.18],
+        "label_size": 0.41,
+        "before": {
+          "vertex_labels": ["P0", "P1 (late)", "P2 (late)", "P3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_edges": ["late2"],
+          "label_offsets": {"P0": [0.5, 0], "P1 (late)": [0.2, 0.54], "P2 (late)": [0, -0.57], "P3": [-0.5, 0]}
+        },
+        "after": {
+          "vertex_labels": ["P0", "P1 (early)", "P2 (early)", "P3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "highlight_edges": ["early0"],
+          "label_offsets": {"P0": [0.5, 0], "P1 (early)": [0, -0.56], "P2 (early)": [1.15, 0], "P3": [-0.5, 0]}
+        }
+      }
     }
   ],
   "samples": []
