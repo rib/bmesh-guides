@@ -355,15 +355,54 @@ leaves the triangle a quad at the row and a smaller triangle at its third vert.
 `a0–a1` and the opposite edge on row `b0–b1` has eight corners after §3.3. Suppose the
 split for row `a` comes first:
 
+[![The rail from a0' to a1' leaves f at row a and creates the six-corner face g.](../assets/illustrations/offset-rows-first-light.webp)](../assets/illustrations/offset-rows-first-light.webp)
+
+*The first rail joins `a0'` to `a1'`. The text diagram marks
+the original face `f` with an asterisk after the split. Each
+primed vertex lies on its original here. The drawing separates
+them and links each primed dot to the ring around its original
+with bent dashes.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
-   a0 === a1          a0 === a1          a0 === a1
-   |       |          |  f*   |          |  f*   |
-   a0'     a1'        a0' - a1'          a0' - a1'
-   |   f   |    -->   |       |    -->   |  h    |        * keeps the input face
-   b0'     b1'        b0'  g  b1'        b0' - b1'
-   |       |          |       |          |  g    |
-   b0 === b1          b0 === b1          b0 === b1
+   a0 === a1          a0 === a1
+   |       |          |  f*   |
+   a0'     a1'        a0' - a1'
+   |   f   |    -->   |       |
+   b0'     b1'        b0'  g  b1'
+   |       |          |       |
+   b0 === b1          b0 === b1
+
+   * keeps the input face
 ```
+
+</details>
+
+[![The second rail leaves g at row b and creates h between the rails. Face f stays at row a.](../assets/illustrations/offset-rows-second-light.webp)](../assets/illustrations/offset-rows-second-light.webp)
+
+*The upper view repeats the result of the first split.
+The heavy edge from `b0'` to `b1'` splits `g`. The gaps between
+primed vertices and their originals exist only in the drawing.
+Follow the bent dashes to the rings at the original positions.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
+```
+   a0 === a1          a0 === a1
+   |  f*   |          |  f*   |
+   a0' - a1'          a0' - a1'
+   |       |    -->   |  h    |
+   b0'  g  b1'        b0' - b1'
+   |       |          |  g    |
+   b0 === b1          b0 === b1
+
+   * keeps the input face
+```
+
+</details>
 
 The first split leaves the input face `f` at row `a`, without its tag, and makes the
 tagged face `g` with six corners. The split at row `b` acts on `g` and leaves it at row

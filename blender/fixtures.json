@@ -7768,50 +7768,145 @@
           ]
         }
       }
-    }
-  ],
-  "samples": [
+    },
     {
-      "id": "find-doubles-open-seed",
-      "scene": "Sample Seed circles",
-      "source": "operators/FIND_DOUBLES.md §4.1",
+      "id": "offset-rows-first",
+      "scene": "RM.89 Offset Edgeloops first row",
+      "source": "operators/OFFSET_EDGELOOPS.md §3.4",
       "states": {
         "before": {
-          "vertices": {"0": [0, 0, 0], "1": [0.9, 0, 0], "2": [0.6, 0.9, 0]},
-          "edges": [{"id": "02", "vertices": ["0", "2"]}, {"id": "12", "vertices": ["1", "2"]}],
-          "faces": []
+          "vertices": {
+            "a0": [-1.75, 2.18, 0],
+            "a0'": [-1.75, 2.18, 0],
+            "a1": [1.75, 2.18, 0],
+            "a1'": [1.75, 2.18, 0],
+            "b0": [-1.75, -2.18, 0],
+            "b0'": [-1.75, -2.18, 0],
+            "b1": [1.75, -2.18, 0],
+            "b1'": [1.75, -2.18, 0]
+          },
+          "edges": [
+            {"id": "a", "vertices": ["a0", "a1"]},
+            {"id": "cut-a0", "vertices": ["a0", "a0'"]},
+            {"id": "cut-a1", "vertices": ["a1", "a1'"]},
+            {"id": "b", "vertices": ["b0", "b1"]},
+            {"id": "cut-b0", "vertices": ["b0", "b0'"]},
+            {"id": "cut-b1", "vertices": ["b1", "b1'"]},
+            {"id": "left", "vertices": ["a0'", "b0'"]},
+            {"id": "right", "vertices": ["a1'", "b1'"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["a0'", "a0", "a1", "a1'", "b1'", "b1", "b0", "b0'"],
+              "edges": ["cut-a0", "a", "cut-a1", "right", "cut-b1", "b", "cut-b0", "left"],
+              "loops": ["aL", "aT", "aR", "right", "bR", "bB", "bL", "left"]
+            }
+          ]
         },
         "after": {
-          "vertices": {"0": [0, 0, 0], "1": [0.9, 0, 0], "2": [0.6, 0.9, 0]},
-          "edges": [{"id": "02", "vertices": ["0", "2"]}, {"id": "12", "vertices": ["1", "2"]}],
-          "faces": []
+          "vertices": {
+            "a0": [-1.75, 2.18, 0],
+            "a0'": [-1.75, 2.18, 0],
+            "a1": [1.75, 2.18, 0],
+            "a1'": [1.75, 2.18, 0],
+            "b0": [-1.75, -2.18, 0],
+            "b0'": [-1.75, -2.18, 0],
+            "b1": [1.75, -2.18, 0],
+            "b1'": [1.75, -2.18, 0]
+          },
+          "edges": [
+            {"id": "a", "vertices": ["a0", "a1"]},
+            {"id": "cut-a0", "vertices": ["a0", "a0'"]},
+            {"id": "cut-a1", "vertices": ["a1", "a1'"]},
+            {"id": "b", "vertices": ["b0", "b1"]},
+            {"id": "cut-b0", "vertices": ["b0", "b0'"]},
+            {"id": "cut-b1", "vertices": ["b1", "b1'"]},
+            {"id": "left", "vertices": ["a0'", "b0'"]},
+            {"id": "right", "vertices": ["a1'", "b1'"]},
+            {"id": "rail-a", "vertices": ["a0'", "a1'"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["a0'", "a0", "a1", "a1'"],
+              "edges": ["cut-a0", "a", "cut-a1", "rail-a"],
+              "loops": ["aL", "aT", "aR", "railAF"]
+            },
+            {
+              "id": "g",
+              "vertices": ["a0'", "a1'", "b1'", "b1", "b0", "b0'"],
+              "edges": ["rail-a", "right", "cut-b1", "b", "cut-b0", "left"],
+              "loops": ["railAG", "right", "bR", "bB", "bL", "left"]
+            }
+          ]
         }
       },
       "presentation": {
         "layout": "before_after",
-        "view": [0, 0, 1], "ortho_scale": 12.8, "resolution": [1440, 2880],
-        "model_scale": 1.9, "model_offset": [-0.855, -0.25], "label_size": 0.38,
+        "view": [0, 0, 1],
+        "ortho_scale": 12.8,
+        "resolution": [1440, 2880],
+        "model_scale": 1,
+        "model_offset": [0, -0.3],
+        "label_size": 0.45,
         "before": {
-          "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "vertex_labels": ["a0", "a0'", "a1", "a1'", "b0", "b0'", "b1", "b1'"],
+          "edge_labels": [],
+          "face_labels": ["f"],
+          "loop_labels": [],
           "highlight_loops": [],
-          "section": {
-            "points": [{"id": "seed", "vertex": "0"}],
-            "circles": [{"id": "range", "centre": "seed", "radius": 1}]
-          }
+          "label_offsets": {
+            "a0": [-0.77, 0],
+            "a0'": [-0.77, 0],
+            "a1": [0.77, 0],
+            "a1'": [0.77, 0],
+            "b0": [-0.77, 0],
+            "b0'": [-0.77, 0],
+            "b1": [0.77, 0],
+            "b1'": [0.77, 0],
+            "f": [0, 0],
+            "g": [0, 0],
+            "h": [0, 0]
+          },
+          "display_groups": [
+            {"id": "a0", "members": [{"vertex": "a0", "offset": [0, 0]}, {"vertex": "a0'", "offset": [0, -1.08], "bend": [-0.39, -0.54]}]},
+            {"id": "a1", "members": [{"vertex": "a1", "offset": [0, 0]}, {"vertex": "a1'", "offset": [0, -1.08], "bend": [0.39, -0.54]}]},
+            {"id": "b0", "members": [{"vertex": "b0", "offset": [0, 0]}, {"vertex": "b0'", "offset": [0, 1.08], "bend": [-0.39, 0.54]}]},
+            {"id": "b1", "members": [{"vertex": "b1", "offset": [0, 0]}, {"vertex": "b1'", "offset": [0, 1.08], "bend": [0.39, 0.54]}]}
+          ]
         },
         "after": {
-          "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "vertex_labels": ["a0", "a0'", "a1", "a1'", "b0", "b0'", "b1", "b1'"],
+          "edge_labels": [],
+          "face_labels": ["f", "g"],
+          "loop_labels": [],
           "highlight_loops": [],
-          "section": {
-            "points": [{"id": "seed", "vertex": "1"}],
-            "circles": [{"id": "range", "centre": "seed", "radius": 1}]
-          }
+          "label_offsets": {
+            "a0": [-0.77, 0],
+            "a0'": [-0.77, 0],
+            "a1": [0.77, 0],
+            "a1'": [0.77, 0],
+            "b0": [-0.77, 0],
+            "b0'": [-0.77, 0],
+            "b1": [0.77, 0],
+            "b1'": [0.77, 0],
+            "f": [0, 0],
+            "g": [0, 0],
+            "h": [0, 0]
+          },
+          "display_groups": [
+            {"id": "a0", "members": [{"vertex": "a0", "offset": [0, 0]}, {"vertex": "a0'", "offset": [0, -1.08], "bend": [-0.39, -0.54]}]},
+            {"id": "a1", "members": [{"vertex": "a1", "offset": [0, 0]}, {"vertex": "a1'", "offset": [0, -1.08], "bend": [0.39, -0.54]}]},
+            {"id": "b0", "members": [{"vertex": "b0", "offset": [0, 0]}, {"vertex": "b0'", "offset": [0, 1.08], "bend": [-0.39, 0.54]}]},
+            {"id": "b1", "members": [{"vertex": "b1", "offset": [0, 0]}, {"vertex": "b1'", "offset": [0, 1.08], "bend": [0.39, 0.54]}]}
+          ]
         }
       }
     },
     {
       "id": "offset-rows-second",
-      "scene": "Sample Second row split",
+      "scene": "RM.90 Offset Edgeloops second row",
       "source": "operators/OFFSET_EDGELOOPS.md §3.4",
       "states": {
         "before": {
@@ -7956,6 +8051,46 @@
             {"id": "b0", "members": [{"vertex": "b0", "offset": [0, 0]}, {"vertex": "b0'", "offset": [0, 1.08], "bend": [-0.39, 0.54]}]},
             {"id": "b1", "members": [{"vertex": "b1", "offset": [0, 0]}, {"vertex": "b1'", "offset": [0, 1.08], "bend": [0.39, 0.54]}]}
           ]
+        }
+      }
+    }
+  ],
+  "samples": [
+    {
+      "id": "find-doubles-open-seed",
+      "scene": "Sample Seed circles",
+      "source": "operators/FIND_DOUBLES.md §4.1",
+      "states": {
+        "before": {
+          "vertices": {"0": [0, 0, 0], "1": [0.9, 0, 0], "2": [0.6, 0.9, 0]},
+          "edges": [{"id": "02", "vertices": ["0", "2"]}, {"id": "12", "vertices": ["1", "2"]}],
+          "faces": []
+        },
+        "after": {
+          "vertices": {"0": [0, 0, 0], "1": [0.9, 0, 0], "2": [0.6, 0.9, 0]},
+          "edges": [{"id": "02", "vertices": ["0", "2"]}, {"id": "12", "vertices": ["1", "2"]}],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1], "ortho_scale": 12.8, "resolution": [1440, 2880],
+        "model_scale": 1.9, "model_offset": [-0.855, -0.25], "label_size": 0.38,
+        "before": {
+          "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [{"id": "seed", "vertex": "0"}],
+            "circles": [{"id": "range", "centre": "seed", "radius": 1}]
+          }
+        },
+        "after": {
+          "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [{"id": "seed", "vertex": "1"}],
+            "circles": [{"id": "range", "centre": "seed", "radius": 1}]
+          }
         }
       }
     },

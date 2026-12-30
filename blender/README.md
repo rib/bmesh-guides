@@ -107,6 +107,8 @@ they do not execute automatically.
 | `RM.86 Bevel successor row` | Chain 1 reads two positions on row 2. | Follow the dashes up from row 0 at 1.6 and 3.2. |
 | `RM.87 Subdivide Edge-Ring bow` | The perpendicular bow is shorter than the gap to LINEAR. | Follow the solid stroke from each SURFACE dot to its foot on the chord. |
 | `RM.88 Subdivide Edge-Ring radius` | The two interior radii increase equally. | Follow the dashes from each ring through the cross to the dot at the same height. |
+| `RM.89 Offset Edgeloops first row` | The first rail splits the eight-corner face f. | Follow a0'–a1' between f and g. |
+| `RM.90 Offset Edgeloops second row` | The second rail splits the six-corner face g. | Follow b0'–b1' between g and h. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -222,7 +224,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all ninety renders using MCP `look(image=absolute_path)` or the local
+Inspect all ninety-two renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -722,6 +724,11 @@ inside the rectangle. The shell edges lie two units above
 and below it. The lower view isolates the pair for a → b.
 Both quads use the same heavy edge.
 
+The seventy-ninth and eightieth pairs show the face between
+two rows in [Offset Edgeloops §3.4](../operators/OFFSET_EDGELOOPS.md#34-phase-4-re-split-the-touched-faces-into-rails).
+The result of the first split starts the second pair at the
+same scale. Face f stays at row a and g keeps row b.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -798,25 +805,26 @@ with visible area after displacement. The rings and dashes use
 also names its vertex in `rm_member`. The topology snapshot
 keeps every model coordinate, edge and corner.
 
-For `offset-rows-second` in [Offset Edgeloops §3.4](../operators/OFFSET_EDGELOOPS.md),
-each primed point lies on its original. The gaps at rows a and b
+In both Offset Edgeloops pairs each primed point lies on its
+original. The gaps at rows a and b
 exist only in the drawing. Follow the bent dashes back to the rings.
 The heavy edge b0'–b1' splits g and leaves h between the rails.
 
-Three more local samples check the drawing rules. `offset-cuts`
+Three local samples check the drawing rules. `offset-cuts`
 uses three then four coincident vertices in an oblique view.
 `flat-triangle` pulls the middle point off a straight edge in the
 drawing. `shell-pair` separates two dots at different depths
 under one label. These are geometry checks, each with two panels.
 
 Run `python3 -m unittest test_topology.DisplayTests` from this
-directory. To check all four samples together use the
+directory. To check the second split and all three samples use the
 [scratch recipe](#check-one-pair-in-scratch) and replace the
 assignment to `data["figures"]` with
 
 ```python
 ids = {"offset-rows-second", "offset-cuts", "flat-triangle", "shell-pair"}
-data["figures"] = [record for record in data["samples"] if record["id"] in ids]
+records = data["figures"] + data["samples"]
+data["figures"] = [record for record in records if record["id"] in ids]
 ```
 
 Omit the render and export options to verify the saved scenes
@@ -1160,6 +1168,8 @@ The closing chords render at 1440 × 2700 as `bevel-closing-chord-light.png`.
 The successor row renders at 1440 × 1440 as `bevel-successor-row-light.png`.
 The barrel bow renders at 1440 × 2016 as `subdivide-edgering-bow-light.png`.
 The two radii render at 1440 × 1680 as `subdivide-edgering-radius-light.png`.
+The two row splits render at 1440 × 2880 as `offset-rows-first-light.png`
+and `offset-rows-second-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1193,7 +1203,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `subdivide-edges-fan`, `subdivide-edges-innervert`, `subdivide-edges-path`,
 `subdivide-edges-midpoint-triangle`, `subdivide-edges-quad-corner`,
 `subdivide-edges-strip-cuts`, `subdivide-edges-tri-corner`,
-`triangle-fill-hexagon`, `triangle-fill-hole` or `wireframe-struts` to inspect another pair.
+`triangle-fill-hexagon`, `triangle-fill-hole`, `wireframe-struts`,
+`offset-rows-first` or `offset-rows-second` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse
