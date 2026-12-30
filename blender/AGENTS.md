@@ -113,7 +113,8 @@ Keep the four outline samples `crossed-strip`, `reflex-pentagon`,
 vertex name sample. The three measured samples are `face-chords`,
 `guard-heights` and `half-quad`. The three spatial samples are `petal-drops`,
 `planar-sweeps` and `pentagon-drop`. Keep the corner value sample
-`corner-pivot` there too. Select samples only in scratch.
+`corner-pivot` and the face name sample `connect-verts-hexagon`
+there too. Select samples only in scratch.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.

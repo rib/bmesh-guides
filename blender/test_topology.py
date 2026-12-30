@@ -317,6 +317,36 @@ class FaceMeasurementTests(unittest.TestCase):
             validate_section(fixture["presentation"], state.vertices, state.edges)
 
 
+class FaceNameTests(unittest.TestCase):
+    def test_surviving_cap(self):
+        fixture = copy.deepcopy(pair("connect-verts-hexagon"))
+        states = pair_states(fixture)
+        before, after = states.values()
+        self.assertEqual(before.vertices, after.vertices)
+        self.assertEqual(before.faces, {"f": tuple("L" + v for v in "012345")})
+        self.assertEqual(after.faces, {"f": ("L0", "L1", "D20"), "c2": ("D42", "L2", "L3"),
+                                       "T": ("D02", "D24", "D40"), "c3": ("L5", "D04", "L4")})
+        for index, vertex in enumerate("012345"):
+            edge = "e" + vertex + "123450"[index]
+            for state in (before, after):
+                loop = state.loops["L" + vertex]
+                self.assertEqual((loop.vertex, loop.edge), (vertex, edge))
+                self.assertEqual(state.cycle("radial", edge), [loop.id])
+        self.assertEqual(after.edges, before.edges | {"e02": ("0", "2"), "e24": ("2", "4"), "e04": ("0", "4")})
+        for chord in ("02", "24", "04"):
+            members = after.cycle("radial", "e" + chord)
+            self.assertEqual(members, ["D" + chord, "D" + chord[::-1]])
+            self.assertEqual([after.loops[member].vertex for member in members], list(chord))
+
+        settings = fixture["presentation"]
+        self.assertEqual(settings.pop("face_names"), {"f": "f"})
+        self.assertNotIn("face_names", settings["before"])
+        self.assertEqual(settings["after"].pop("face_names"), {"f": "c1"})
+        for key, state in pair_states(fixture).items():
+            self.assertCountEqual(settings[key]["face_labels"], state.faces)
+            self.assertEqual(state.snapshot(), states[key].snapshot())
+
+
 class CornerValueTests(unittest.TestCase):
     def values(self, identity):
         fixture = copy.deepcopy(pair(identity))

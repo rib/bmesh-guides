@@ -860,6 +860,19 @@ edge called `wire` joins B to R before and M to R after. In
 from its head, which is at v3 for f2 in that example. Face colors follow
 IDs even when the order of faces changes.
 
+Use `presentation.face_names` to give faces display names in both
+panels. A panel's own `face_names` replaces the whole shared map
+in that panel. Each unlisted face displays its ID. Use the ID for
+`face_labels`, label offsets and tint. Giving a face a name leaves
+it unlabelled unless `face_labels` selects it.
+
+In [Connect Verts §2](../operators/CONNECT_VERTS.md#2-the-structural-picture),
+the first split from 0 to 2 leaves f on the cap at 1. Set
+`"face_names": {"f": "c1"}` in `presentation.after` to show c1
+on the triangle 0 → 1 → 2 → 0. Select `connect-verts-hexagon`
+from `samples` in the [scratch recipe](#check-one-pair-in-scratch).
+Run `python3 -m unittest test_topology.FaceNameTests` here.
+
 Each state can specify `radial_entries` by edge ID. For example,
 `"radial_entries": {"e12": "B"}` starts the walk at B in the reversed
 mesh. The cyclic links stay in listed order. Omit the override for a
