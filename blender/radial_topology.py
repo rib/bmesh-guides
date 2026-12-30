@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from itertools import combinations
-from math import dist, hypot, isfinite
+from math import atan2, ceil, cos, degrees, dist, hypot, isfinite, sin, tau
 
 
 @dataclass(frozen=True)
@@ -23,7 +23,10 @@ def extension_dashes(length):
 
 
 def finite_number(value):
-    return type(value) in (float, int) and isfinite(value)
+    try:
+        return type(value) in (float, int) and isfinite(value)
+    except OverflowError:
+        return False
 
 
 def finite_pair(value):
@@ -245,6 +248,236 @@ def project_vertices(panel, vertices):
             for v, point in vertices.items()}
 
 
+@dataclass(frozen=True)
+class SpatialMark:
+    points: tuple
+    role: str = ""
+    normal: tuple = ()
+    degrees: float | None = None
+    label: str = ""
+    offset: tuple = ()
+
+
+def dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def cross(a, b):
+    x, y, z = a
+    u, v, w = b
+    return y*w - z*v, z*u - x*w, x*v - y*u
+
+
+def along(point, vector, factor):
+    return tuple(x + factor * y for x, y in zip(point, vector))
+
+
+def unit(vector):
+    length = hypot(*vector)
+    if not length or not isfinite(length):
+        raise ValueError("Expected a nonzero finite direction")
+    return tuple(value / length for value in vector)
+
+
+def sweep_arc(centre, start, end, normal, radius):
+    if not finite_number(radius) or radius <= 0:
+        raise ValueError("Expected a positive sweep radius")
+    first = along(start, centre, -1)
+    last = along(end, centre, -1)
+    axis = cross(first, last)
+    if not all(map(isfinite, axis)) or not isfinite(dot(first, last)):
+        raise ValueError("Nonfinite sweep")
+    if not any(last):
+        raise ValueError("A sweep needs a second ray")
+    angle = atan2(hypot(*axis), dot(first, last))
+    first = unit(first)
+    if not angle:
+        return (along(centre, first, radius),), 0.0
+    if not any(axis):
+        if abs(dot(first, normal)) > 1e-10:
+            raise ValueError("Opposite rays need a perpendicular normal")
+        axis = normal
+    elif dot(axis, normal) < 0:
+        axis = tuple(-x for x in axis)
+        angle = tau - angle
+    tangent = cross(unit(axis), first)
+    reading = degrees(angle)
+    count = ceil(reading / 5)
+    points = tuple(along(along(centre, first, radius*cos(t)), tangent, radius*sin(t))
+                   for t in (angle * i / count for i in range(count+1)))
+    return points, reading
+
+
+def skew_feet(first, second):
+    a, u = first
+    b, v = second
+    # Independent normalization can round parallel directions apart.
+    if not any(cross(u, v)):
+        raise ValueError("Parallel lines have no unique nearest pair")
+    u, v = unit(u), unit(v)
+    axis = cross(u, v)
+    divisor = dot(axis, axis)
+    if not divisor or not isfinite(divisor):
+        raise ValueError("Parallel lines have no unique nearest pair")
+    separation = along(b, a, -1)
+    return (along(a, u, dot(cross(separation, v), axis) / divisor),
+            along(b, v, dot(cross(separation, u), axis) / divisor))
+
+
+def spatial_model(items, vertices):
+    """Resolve the construction in 3D before choosing any drawing plane."""
+    marks = {}
+
+    def vector(values):
+        if not isinstance(values, (tuple, list)) or len(values) != 3 or not all(map(finite_number, values)):
+            raise ValueError("Expected three finite coordinates")
+        return tuple(values)
+
+    def point(name):
+        if (not isinstance(name, str) or name not in marks
+                or marks[name].degrees is not None or len(marks[name].points) != 1):
+            raise ValueError(f"Expected an earlier spatial point: {name}")
+        return marks[name].points[0]
+
+    def array(value, length):
+        if not isinstance(value, list) or len(value) != length:
+            raise ValueError(f"Expected {length} entries")
+        return value
+
+    def line(record):
+        anchor, direction = array(record, 2)
+        return point(anchor), vector(direction)
+
+    def add(name, mark):
+        if not isinstance(name, str) or not name.strip() or name in marks:
+            raise ValueError(f"Missing or duplicate spatial ID: {name}")
+        for position in mark.points:
+            vector(position)
+        marks[name] = mark
+
+    for position in vertices.values():
+        vector(position)
+    if not isinstance(items, list) or not items:
+        raise ValueError("Expected spatial measurements")
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("Expected a spatial record")
+        identity = item.get("id")
+        keys = item.keys() - {"id", "label", "offset"}
+        style = item.get("mark", "")
+        label = item.get("label", "")
+        normal = ()
+        angle = None
+        if "mark" in keys:
+            if style not in ("ring", "cross", "square") or not keys & {"vertex", "xyz", "drop"}:
+                raise ValueError("Expected a symbol on a spatial point")
+            keys.remove("mark")
+        if keys == {"vertex"} and isinstance(item["vertex"], str) and item["vertex"] in vertices:
+            points = (vector(vertices[item["vertex"]]),)
+        elif keys == {"xyz"}:
+            points = (vector(item["xyz"]),)
+        elif keys in ({"drop", "normal"}, {"drop", "normal", "height"}):
+            source, origin = map(point, array(item["drop"], 2))
+            normal = unit(vector(item["normal"]))
+            foot = along(source, normal, -dot(along(source, origin, -1), normal))
+            points = (foot,)
+            if "height" in keys:
+                if item["height"] is not True or "label" in item:
+                    raise ValueError("Use height: true alone to label the drop")
+                label = f"z = {foot[2]:.4f}"
+        elif keys == {"skew", "other"}:
+            first, second = skew_feet(*map(line, array(item["skew"], 2)))
+            add(item["other"], SpatialMark((second,), "cross"))
+            style, points = "ring", (first,)
+        elif keys == {"sweep", "normal", "radius"}:
+            if "label" in item:
+                raise ValueError("Sweep labels use the computed angle")
+            normal = unit(vector(item["normal"]))
+            points, angle = sweep_arc(*map(point, array(item["sweep"], 3)), normal, item["radius"])
+            style = "sweep"
+            label = f"{angle:.1f}°"
+        elif keys in ({"segment", "role"}, {"segment", "role", "length"}):
+            start, end = map(point, array(item["segment"], 2))
+            direction = unit(along(end, start, -1))
+            style = item["role"]
+            if style not in ("dash", "ray", "line", "span"):
+                raise ValueError("Unknown spatial segment style")
+            if "length" in keys:
+                length = item["length"]
+                if style != "ray" or not finite_number(length) or length <= 0:
+                    raise ValueError("Expected a positive ray length")
+                end = along(start, direction, length)
+            points = (start, end)
+        else:
+            raise ValueError(f"Invalid spatial source: {identity}")
+        if label or "label" in item or "offset" in item:
+            if (not isinstance(label, str) or not label.strip() or not label.isprintable()
+                    or not finite_pair(item.get("offset"))):
+                raise ValueError(f"Invalid spatial label: {identity}")
+        add(identity, SpatialMark(points, style, normal, angle, label, tuple(item.get("offset", ()))))
+    return marks
+
+
+@dataclass(frozen=True)
+class SpatialStroke:
+    role: str
+    coordinates: tuple
+    material: str
+    width: float
+    depth: float
+    part: int = 0
+
+
+def spatial_strokes(mark, points):
+    """Put strokes and direction cues in the camera plane."""
+    role = mark.role
+    if role in ("line", "ray", "span", "dash"):
+        start, end = points
+        if role == "dash":
+            delta = along(end, start, -1)
+            for part, interval in enumerate(extension_dashes(dist(start, end))):
+                xy = tuple(along(start, delta, t) for t in interval)
+                yield SpatialStroke(role, xy, "ink", .017, 3.1, part)
+        else:
+            material, width = ("cycle", .033) if role == "span" else ("muted", .019)
+            yield SpatialStroke(role, points, material, width, 3.1)
+    elif role == "sweep" and mark.degrees:
+        yield SpatialStroke(role, points, "cycle", .022, 3.25)
+        end = points[-1]
+        dx, dy = unit(along(end, points[-2], -1))
+        base = along(end, (dx, dy), -.15)
+        yield SpatialStroke("tip", (along(base, (-dy, dx), .08), end, along(base, (-dy, dx), -.08)),
+                            "cycle", .025, 3.3)
+    elif role == "cross":
+        for part, dy in enumerate((.1, -.1)):
+            xy = tuple(along(points[0], (.1, dy), i) for i in (-1, 1))
+            yield SpatialStroke(role, xy, "ink", .024, 3.7, part)
+    elif role == "ring":
+        xy = tuple(along(points[0], (cos(i*tau/64), sin(i*tau/64)), .15) for i in range(65))
+        yield SpatialStroke(role, xy, "ink", .024, 3.7)
+    elif role == "square":
+        xy = tuple(along(points[0], delta, .09) for delta in ((1, 1), (-1, 1), (-1, -1), (1, -1), (1, 1)))
+        yield SpatialStroke(role, xy, "ink", .019, 3.7)
+
+
+def spatial_drawing(panel, vertices):
+    validate_frame(panel)
+    unit(panel["view"])
+    for name, mark in spatial_model(panel["spatial"], vertices).items():
+        xy = project_vertices(panel, dict(enumerate(mark.points)))
+        points = tuple(along(point, panel["model_offset"], 1) for point in xy.values())
+        if any(not all(map(isfinite, position)) for position in points):
+            raise ValueError(f"Nonfinite projected mark: {name}")
+        if mark.role == "dash" and dist(*points) > 2 * panel["ortho_scale"]:
+            raise ValueError(f"Dashed line outside the frame: {name}")
+        if any(dist(a, b) < 1e-8 for a, b in zip(points, points[1:])):
+            raise ValueError(f"Collapsed spatial stroke: {name}")
+        anchor = points[len(points)//2]
+        if mark.label and not all(map(isfinite, along(anchor, mark.offset, 1))):
+            raise ValueError(f"Nonfinite spatial label: {name}")
+        yield name, mark, anchor, spatial_strokes(mark, points)
+
+
 def validate_outlines(panel, state):
     layout = panel.get("layout")
     if layout not in ("before_after", "mesh_outline"):
@@ -363,6 +596,12 @@ def pair_states(fixture):
     offsets = {}
     measured = any("section" in settings[key] for key in ("before", "after"))
     rotations = {"model_view", "model_rotation", "model_roll", "camera_roll"}
+    if any("spatial" in owner for owner in (fixture, settings, *fixture["states"].values())):
+        raise ValueError("Spatial marks belong to individual panels")
+    spatial = any("spatial" in settings[key] for key in ("before", "after"))
+    if spatial and (settings.get("layout") != "before_after" or displacing or measured
+                    or rotations & settings.keys()):
+        raise ValueError("Spatial pairs need one fixed frame without display groups or sections")
     if outlining and (displacing or measured or rotations & settings.keys()):
         raise ValueError("Outline pairs need a fixed view without measurements or display groups")
     if displacing and (measured or rotations & settings.keys()):
@@ -382,10 +621,15 @@ def pair_states(fixture):
             raise ValueError(f"Use shared framing for {key}")
         if "moved_vertices" in panel or "moved_vertices" in fixture["states"][key]:
             raise ValueError("Declare moved_vertices once in the shared presentation")
-        if (measured or displacing or declared or outlining) and rotations & panel.keys():
+        if (spatial or measured or displacing or declared or outlining) and rotations & panel.keys():
             raise ValueError(f"Use the same frame in {key}")
         if "section" in panel:
             validate_section(settings | panel, state.vertices, state.edges)
+        if "spatial" in panel:
+            for _, _, _, strokes in spatial_drawing(settings | panel, state.vertices):
+                for stroke in strokes:
+                    if any(not all(map(isfinite, xy)) for xy in stroke.coordinates):
+                        raise ValueError("Nonfinite spatial stroke")
         panel_heading(panel, key)
         validate_panel(settings | panel if "outline_faces" in panel else panel, state, key)
         offsets[key] = {}

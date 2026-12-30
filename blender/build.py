@@ -654,6 +654,31 @@ class Illustration:
         self.panel_id = None
         self.positions = positions
 
+    def draw_spatial(self):
+        def identify(obj, role, part=0):
+            obj["rm_domain"] = "measurement"
+            obj["rm_element_id"] = name
+            obj["rm_role"] = role
+            obj["rm_part"] = part
+            obj["rm_xyz"] = [value for point in mark.points for value in point]
+            if mark.normal:
+                obj["rm_normal"] = list(mark.normal)
+            if mark.degrees is not None:
+                obj["rm_degrees"] = mark.degrees
+            elif len(mark.points) == 1:
+                obj["rm_z"] = mark.points[0][2]
+
+        for name, mark, anchor, strokes in topology_module.spatial_drawing(self.settings, self.topology.vertices):
+            for stroke in strokes:
+                coords = [self.screen(*xy, depth=stroke.depth) for xy in stroke.coordinates]
+                obj = self.stroke(f"{name}/{stroke.role}/{stroke.part}", coords, stroke.material, stroke.width, "Layout")
+                identify(obj, stroke.role, stroke.part)
+            if mark.label:
+                xy = Vector(anchor) + Vector(mark.offset)
+                obj = self.text(name, mark.label, *xy, self.settings["label_size"], align="CENTER", collection="Labels")
+                obj["rm_anchor_position"] = [*anchor, 0]
+                identify(obj, "label")
+
     def draw_section(self):
         section = self.settings["section"]
         scale = self.settings["model_scale"]
@@ -762,6 +787,8 @@ class Illustration:
 
     def draw_mesh_panel(self):
         self.surface(self.settings.get("face_names"))
+        if "spatial" in self.settings:
+            self.draw_spatial()
         if "section" in self.settings:
             self.draw_section()
         selected = set(self.settings["highlight_loops"])
@@ -860,6 +887,9 @@ def build_all(style_name="light", view_overrides=None):
         paired = settings.get("layout") == "before_after"
         measured = settings.get("layout") == "measured_section"
         single_outline = settings.get("layout") == "mesh_outline"
+        if not paired and any("spatial" in owner for owner in (
+                fixture, settings, settings.get("before", {}), settings.get("after", {}), *settings.get("panels", []))):
+            raise ValueError("Spatial measurements require a before_after panel")
         if "outline_faces" in fixture or ("outline_faces" in settings and not single_outline) or any(
                 "outline_faces" in panel for panel in settings.get("panels", [])):
             raise ValueError("Declare outlines on mesh_outline views or before_after panels")
@@ -876,7 +906,7 @@ def build_all(style_name="light", view_overrides=None):
             if fixture["id"] in (view_overrides or {}) and any(
                     "display_groups" in settings[key] for key in ("before", "after")):
                 raise ValueError("Display groups have a fixed view")
-            measured = any("section" in settings[key] for key in ("before", "after"))
+            measured = any({"section", "spatial"} & settings[key].keys() for key in ("before", "after"))
         else:
             if any("vertex_names" in owner for owner in (fixture, settings, *settings.get("panels", []))):
                 raise ValueError("Vertex names require a before_after panel")

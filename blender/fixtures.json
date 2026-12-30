@@ -10469,6 +10469,329 @@
         },
         "after": {"vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []}
       }
+    },
+    {
+      "id": "petal-drops",
+      "scene": "Sample Petal drops",
+      "source": "Bevel §7.6.2",
+      "states": {
+        "before": {"vertices": {"v": [0, 0, 0]}, "edges": [], "faces": []},
+        "after": {"vertices": {"v": [0, 0, 0]}, "edges": [], "faces": []}
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0.2, -0.03, 1],
+        "ortho_scale": 12,
+        "resolution": [1440, 2160],
+        "model_scale": 7.15,
+        "model_offset": [0, -1.44],
+        "label_size": 0.43,
+        "before": {
+          "heading": "B",
+          "vertex_labels": ["v"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "label_offsets": {"v": [0.1, -0.33]},
+          "spatial": [
+            {"id": "v", "vertex": "v"},
+            {"id": "P", "xyz": [-0.3501, -0.2948, 0.0108]},
+            {"id": "first", "xyz": [0.5, 2, 0]},
+            {"id": "last", "xyz": [-2, 0.3, 0.6]},
+            {
+              "id": "foot",
+              "drop": ["P", "v"],
+              "normal": [0.14, 0.14, 0.98],
+              "mark": "cross",
+              "height": true,
+              "offset": [-0.06, 0.45]
+            },
+            {"id": "start", "segment": ["v", "first"], "role": "ray", "length": 0.43, "label": "2", "offset": [0.33, 0]},
+            {"id": "end", "segment": ["v", "last"], "role": "ray", "length": 0.43, "label": "3", "offset": [0.32, 0.03]},
+            {"id": "projection", "segment": ["v", "foot"], "role": "dash"},
+            {
+              "id": "wedge",
+              "sweep": ["v", "first", "last"],
+              "normal": [0.14, 0.14, 0.98],
+              "radius": 0.242,
+              "offset": [-0.45, -0.58]
+            },
+            {
+              "id": "drop_angle",
+              "sweep": ["v", "first", "foot"],
+              "normal": [0.14, 0.14, 0.98],
+              "radius": 0.35,
+              "offset": [0.91, 0.41]
+            }
+          ]
+        },
+        "after": {
+          "heading": "C",
+          "vertex_labels": ["v"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "label_offsets": {"v": [0.1, -0.33]},
+          "spatial": [
+            {"id": "v", "vertex": "v"},
+            {"id": "P", "xyz": [-0.3501, -0.2948, 0.0108]},
+            {"id": "first", "xyz": [-2, 0.3, 0.6]},
+            {"id": "last", "xyz": [-0.5, -2, 0]},
+            {
+              "id": "foot",
+              "drop": ["P", "v"],
+              "normal": [0.154, -0.154, 0.976],
+              "mark": "cross",
+              "height": true,
+              "offset": [-0.06, 0.45]
+            },
+            {"id": "start", "segment": ["v", "first"], "role": "ray", "length": 0.43, "label": "3", "offset": [0.32, 0.03]},
+            {"id": "end", "segment": ["v", "last"], "role": "ray", "length": 0.43, "label": "4", "offset": [-0.33, 0]},
+            {"id": "projection", "segment": ["v", "foot"], "role": "dash"},
+            {
+              "id": "wedge",
+              "sweep": ["v", "first", "last"],
+              "normal": [0.154, -0.154, 0.976],
+              "radius": 0.242,
+              "offset": [-0.61, -1.49]
+            },
+            {
+              "id": "drop_angle",
+              "sweep": ["v", "first", "foot"],
+              "normal": [0.154, -0.154, 0.976],
+              "radius": 0.35,
+              "offset": [0.12, 0.72]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "planar-sweeps",
+      "scene": "Sample Planar sweeps",
+      "source": "Bevel §8.9.1",
+      "states": {"before": {"vertices": {}, "edges": [], "faces": []}, "after": {"vertices": {}, "edges": [], "faces": []}},
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 16,
+        "resolution": [1440, 2880],
+        "model_scale": 2.6,
+        "model_offset": [0, -0.3],
+        "label_size": 0.43,
+        "before": {
+          "heading": "Narrow",
+          "vertex_labels": [],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "spatial": [
+            {"id": "v", "xyz": [0, 0, 0]},
+            {"id": "X", "xyz": [1, 0, 0]},
+            {"id": "Y", "xyz": [0, 1, 0]},
+            {"id": "back", "xyz": [-1, 0, 0]},
+            {"id": "x", "segment": ["v", "X"], "role": "ray"},
+            {"id": "y", "segment": ["v", "Y"], "role": "ray"},
+            {"id": "turn", "sweep": ["v", "X", "Y"], "normal": [0, 0, 1], "radius": 0.8, "offset": [0.5, 0.5]},
+            {"id": "limit", "sweep": ["v", "X", "back"], "normal": [0, 0, 1], "radius": 0.47, "offset": [-0.79, 0.35]}
+          ]
+        },
+        "after": {
+          "heading": "Wide",
+          "vertex_labels": [],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "spatial": [
+            {"id": "v", "xyz": [0, 0, 0]},
+            {"id": "X", "xyz": [1, 0, 0]},
+            {"id": "Y", "xyz": [0, 1, 0]},
+            {"id": "back", "xyz": [-1, 0, 0]},
+            {"id": "x", "segment": ["v", "X"], "role": "ray"},
+            {"id": "y", "segment": ["v", "Y"], "role": "ray"},
+            {"id": "turn", "sweep": ["v", "Y", "X"], "normal": [0, 0, 1], "radius": 0.8, "offset": [-0.6, -0.55]},
+            {"id": "limit", "sweep": ["v", "X", "X"], "normal": [0, 0, 1], "radius": 0.47, "offset": [0.13, -0.4]}
+          ]
+        }
+      }
+    },
+    {
+      "id": "skew-feet",
+      "scene": "Sample Skew feet",
+      "source": "Bevel §8.9.4.1",
+      "states": {"before": {"vertices": {}, "edges": [], "faces": []}, "after": {"vertices": {}, "edges": [], "faces": []}},
+      "presentation": {
+        "layout": "before_after",
+        "view": [1, 0.16, 0],
+        "ortho_scale": 16,
+        "resolution": [1440, 2880],
+        "model_scale": 13,
+        "model_offset": [0.25, -13.2],
+        "label_size": 0.43,
+        "before": {
+          "heading": "R to A1",
+          "vertex_labels": [],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "spatial": [
+            {"id": "R", "xyz": [0, -0.0183712, 1.0183712], "mark": "square", "label": "R", "offset": [0.26, 0.38]},
+            {
+              "id": "A1",
+              "xyz": [-0.1878154, 0.2084076, 0.7974759],
+              "mark": "square",
+              "label": "A1",
+              "offset": [0.21, -0.38]
+            },
+            {
+              "id": "selected",
+              "skew": [["R", [1, 1, -1]], ["A1", [0, 1.4, -1]]],
+              "other": "other",
+              "label": "mid",
+              "offset": [-0.08, 0.48]
+            },
+            {"id": "first", "segment": ["R", "selected"], "role": "line"},
+            {"id": "second", "segment": ["A1", "other"], "role": "line"},
+            {"id": "gap", "segment": ["selected", "other"], "role": "span"}
+          ]
+        },
+        "after": {
+          "heading": "B3 to R",
+          "vertex_labels": [],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "spatial": [
+            {
+              "id": "B3",
+              "xyz": [0.1878154, 0.2084076, 0.7974759],
+              "mark": "square",
+              "label": "B3",
+              "offset": [0.21, -0.38]
+            },
+            {"id": "R", "xyz": [0, -0.0183712, 1.0183712], "mark": "square", "label": "R", "offset": [0.26, 0.38]},
+            {
+              "id": "selected",
+              "skew": [["B3", [0, 1.4, -1]], ["R", [-1, 1, -1]]],
+              "other": "other",
+              "label": "mid",
+              "offset": [0.02, -0.49]
+            },
+            {"id": "first", "segment": ["B3", "selected"], "role": "line"},
+            {"id": "second", "segment": ["R", "other"], "role": "line"},
+            {"id": "gap", "segment": ["selected", "other"], "role": "span"}
+          ]
+        }
+      }
+    },
+    {
+      "id": "pentagon-drop",
+      "scene": "Sample Pentagon drop",
+      "source": "Planar Faces §2",
+      "states": {
+        "before": {
+          "vertices": {"a": [0, 2, 1], "b": [1, 1, 0], "c": [1, 0, 0], "d": [-1, 0, 0], "e": [-1, 1, 0]},
+          "edges": [
+            {"id": "ab", "vertices": ["a", "b"]},
+            {"id": "bc", "vertices": ["b", "c"]},
+            {"id": "cd", "vertices": ["c", "d"]},
+            {"id": "de", "vertices": ["d", "e"]},
+            {"id": "ea", "vertices": ["e", "a"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["a", "b", "c", "d", "e"],
+              "edges": ["ab", "bc", "cd", "de", "ea"],
+              "loops": ["La", "Lb", "Lc", "Ld", "Le"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "a": [0, 2.113397459621556, 0.6598076211353316],
+            "b": [1, 0.9133974596215562, 0.25980762113533157],
+            "c": [1, 0.01339745962155615, -0.04019237886466845],
+            "d": [-1, 0.01339745962155615, -0.04019237886466845],
+            "e": [-1, 0.9133974596215562, 0.25980762113533157]
+          },
+          "edges": [
+            {"id": "ab", "vertices": ["a", "b"]},
+            {"id": "bc", "vertices": ["b", "c"]},
+            {"id": "cd", "vertices": ["c", "d"]},
+            {"id": "de", "vertices": ["d", "e"]},
+            {"id": "ea", "vertices": ["e", "a"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["a", "b", "c", "d", "e"],
+              "edges": ["ab", "bc", "cd", "de", "ea"],
+              "loops": ["La", "Lb", "Lc", "Ld", "Le"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, -2, 1],
+        "ortho_scale": 16,
+        "resolution": [1440, 2880],
+        "model_scale": 2.45,
+        "model_offset": [0, -2.49],
+        "label_size": 0.43,
+        "before": {
+          "heading": "Before",
+          "vertex_labels": ["a", "b", "c", "d", "e"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": ["La", "Lb", "Lc", "Ld", "Le"],
+          "vertex_names": {},
+          "label_offsets": {"a": [0, 0.4], "b": [0.35, 0.12], "c": [0.3, -0.26], "d": [-0.3, -0.26], "e": [-0.35, 0.12]},
+          "outline_faces": {
+            "f": {
+              "La": {"offset": [0, -1.05], "tip": 0.7},
+              "Lb": {"offset": [-0.23, -0.1], "tip": 0.7},
+              "Lc": {"offset": [-0.23, 0.23], "tip": 0.7},
+              "Ld": {"offset": [0.23, 0.23], "tip": 0.7},
+              "Le": {"offset": [0.23, -0.1], "tip": 0.7}
+            }
+          },
+          "spatial": [
+            {"id": "source", "vertex": "a"},
+            {"id": "centre", "xyz": [0.0, 0.8301270189221933, 0.23205080756887728]},
+            {"id": "foot", "drop": ["source", "centre"], "normal": [0, 1, -3], "mark": "cross"},
+            {"id": "guide", "segment": ["source", "foot"], "role": "dash"}
+          ]
+        },
+        "after": {
+          "heading": "After",
+          "vertex_labels": ["a", "b", "c", "d", "e"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": ["La", "Lb", "Lc", "Ld", "Le"],
+          "vertex_names": {"a": "a'", "b": "b'", "c": "c'", "d": "d'", "e": "e'"},
+          "label_offsets": {"a": [0, 0.4], "b": [0.35, 0.12], "c": [0.3, -0.26], "d": [-0.3, -0.26], "e": [-0.35, 0.12]},
+          "outline_faces": {
+            "f": {
+              "La": {"offset": [0, -0.4], "tip": 0.7},
+              "Lb": {"offset": [-0.23, -0.1], "tip": 0.7},
+              "Lc": {"offset": [-0.23, 0.23], "tip": 0.7},
+              "Ld": {"offset": [0.23, 0.23], "tip": 0.7},
+              "Le": {"offset": [0.23, -0.1], "tip": 0.7}
+            }
+          }
+        },
+        "moved_vertices": ["a", "b", "c", "d", "e"]
+      }
     }
   ]
 }

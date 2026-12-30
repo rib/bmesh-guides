@@ -949,7 +949,7 @@ The empty interior gives no surface or triangulation.
 
 Choose one fixed view, scale and square or portrait frame. A pair
 may declare moving vertices. Omit model and camera rotations, view
-overrides, display groups, highlight overlays and section marks.
+overrides, display groups, highlight overlays and XY section marks.
 A single view has no heading.
 
 Run `python3 -m unittest test_topology.OutlineTests` here. For the
@@ -1174,6 +1174,69 @@ Run `python3 -m unittest test_topology.FaceMeasurementTests` here.
 - `half-quad` uses XY on the unit square in Bisect plane §2.
   Two slides locate the trace at x = 0.5 above. The lower face
   has a mesh edge between the two new vertices there.
+
+### Measure rays and projections in space
+
+Use a `spatial` list in one or both panels of a `before_after`
+pair. All XYZ values belong to the model. The panels share one
+orthographic camera, scale and offset. Omit view overrides,
+rotations, display groups and XY sections. A panel can show a
+wire or an unfilled face with its loop arrows. For a construction
+alone use empty vertices, edges and faces.
+
+Each list item has a unique `id`. Define a point before using
+it. Keep `offset` in camera-plane scene units for every label.
+For example, these records mark a drop and its height.
+
+```json
+[
+  {"id": "v", "vertex": "v"},
+  {"id": "P", "xyz": [-0.3501, -0.2948, 0.0108]},
+  {"id": "foot", "drop": ["P", "v"], "normal": [0.14, 0.14, 0.98],
+   "mark": "cross", "height": true, "offset": [-0.06, 0.45]},
+  {"id": "to_foot", "segment": ["v", "foot"], "role": "dash"}
+]
+```
+
+- Use `xyz` or `vertex` for a point. A `drop` takes a source and
+  an anchor on the plane. Remove the component from the anchor
+  to the source along the given normal. Use `height: true` to
+  print the resulting z coordinate. Leave the source unmarked
+  if its projection would overlap the foot. For a visible point,
+  choose `mark` from `ring`, `cross` and `square`. To name it,
+  use `label` with `offset` in place of an automatic height label.
+- For two skew lines, give each anchor and its direction, as in
+  `"skew": [["R", [1, 1, -1]], ["A1", [0, 1.4, -1]]]`.
+  Set `id` to the first foot's name and `other` to the second.
+  Each foot lies on its line. The segment joining them is
+  perpendicular to both directions. A ring selects the first
+  foot and a cross marks the second. Use `label` and `offset`
+  on this record to label the ring.
+- A `segment` joins two point IDs. Set `role` to `line`, `dash`,
+  `span` or `ray`. The span is heavy. A ray can take a positive
+  `length` to show only part of a direction. Its optional label
+  uses an offset from the displayed end.
+- A `sweep` lists a centre and two ray points in order. Supply
+  `normal`, positive `radius` and the angle label's `offset`
+  from the middle arc sample. If the cross of the two directions
+  points against the normal, use 360° minus the unsigned angle.
+  Sample the arc in the plane of the rays at intervals up to 5°.
+  For opposite rays supply a perpendicular normal to orient the
+  half turn. Coincident directions give a 0° label without an arc.
+
+Use the [scratch recipe](#check-one-pair-in-scratch) with these IDs
+from `samples`. Run `python3 -m unittest test_topology.SpatialTests`
+here. The saved measurement strokes carry ordered XYZ values
+in `rm_xyz` and, where applicable, `rm_normal`, `rm_degrees` and
+`rm_z`. The verifier projects them from the disk fixture and checks
+each stroke, tip and label.
+
+| Sample | Reading |
+| --- | --- |
+| `petal-drops` | The inner arc spans the wedge. The outer arc ends at the dashed ray to the plane projection. With the rounded inputs B overshoots by 47.2°. C stays inside by 34.5°. Subtract before rounding. |
+| `planar-sweeps` | Reverse the rays to compare 90° and 270°. Opposite rays give 180° and coincident rays give 0°. |
+| `skew-feet` | Follow the first named square to the ring marked mid. After reflection the first line passes through B3. The heavy span joins the feet. |
+| `pentagon-drop` | The upper dashes lead from a to its foot. All five vertices move to the plane through the original length-weighted centre. Both boundaries follow a → b → c → d → e → a. |
 
 ### Choose the mesh focus
 

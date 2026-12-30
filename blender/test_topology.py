@@ -15,6 +15,137 @@ def pair(identity):
     return next(item for item in FIXTURES + DATA["samples"] if item["id"] == identity)
 
 
+class SpatialTests(unittest.TestCase):
+    def readings(self, name):
+        import radial_topology
+
+        fixture = copy.deepcopy(pair(name))
+        states = pair_states(fixture)
+        result = []
+        for key, state in states.items():
+            items = fixture["presentation"][key].pop("spatial", [])
+            result.append(radial_topology.spatial_model(items, state.vertices) if items else {})
+        for key, state in pair_states(fixture).items():
+            self.assertEqual(state.snapshot(), states[key].snapshot())
+        return result
+
+    def test_petal_drops(self):
+        for model, foot, wedge, sweep in zip(self.readings("petal-drops"),
+                [(-.3390, -.2836, .0889), (-.3504, -.2945, .0088)], [95.277, 84.723], [142.440, 50.232]):
+            self.assertLess(dist(model["foot"].points[0], foot), .0001)
+            self.assertAlmostEqual(model["wedge"].degrees, wedge, delta=.01)
+            self.assertAlmostEqual(model["drop_angle"].degrees, sweep, delta=.01)
+            self.assertEqual(round(model["drop_angle"].degrees - model["wedge"].degrees, 1),
+                             47.2 if sweep > wedge else -34.5)
+
+    def test_planar_sweeps(self):
+        narrow, wide = self.readings("planar-sweeps")
+        for mark, angle in [(narrow["turn"], 90), (wide["turn"], 270), (narrow["limit"], 180), (wide["limit"], 0)]:
+            self.assertAlmostEqual(mark.degrees, angle, delta=1e-8)
+            self.assertEqual(len(mark.points), angle // 5 + 1)
+            for i, point in enumerate(mark.points):
+                theta = (i * 5 + (90 if angle == 270 else 0)) * pi / 180
+                radius = .8 if angle in (90, 270) else .47
+                self.assertLess(dist(point, (radius*cos(theta), radius*sin(theta), 0)), 1e-8)
+
+    def test_skew_feet(self):
+        for index, model in enumerate(self.readings("skew-feet")):
+            a, b = (model[key].points[0] for key in ("selected", "other"))
+            self.assertAlmostEqual(dist(a, b), .0892, delta=.0001)
+            if index:
+                a, b = b, a
+            sign = -1 if index else 1
+            self.assertLess(dist(a, (-.1676101*sign, -.1859813, 1.1859814)), 1e-6)
+            self.assertLess(dist(b, (-.1878154*sign, -.2364944, 1.115263)), 1e-6)
+            for foot, anchor, direction in ((a, "R", [sign, 1, -1]), (b, "B3" if index else "A1", [0, 1.4, -1])):
+                origin = model[anchor].points[0]
+                t = origin[2] - foot[2]
+                self.assertLess(dist(foot, [x + t*d for x, d in zip(origin, direction)]), 1e-8)
+                self.assertAlmostEqual(sum((x-y)*d for x, y, d in zip(a, b, direction)), 0, delta=1e-8)
+
+    def test_pentagon_drop(self):
+        model, _ = self.readings("pentagon-drop")
+        before, after = pair_states(pair("pentagon-drop")).values()
+        for state in (before, after):
+            self.assertEqual(state.face_entries, {"f": "La"})
+            for k, v in enumerate("abcde"):
+                member = state.loops["L"+v]
+                edge = v + "bcdea"[k]
+                self.assertEqual(state.edges[edge], tuple(edge))
+                self.assertEqual((member.vertex, member.edge, member.next), (v, edge, "L"+edge[1]))
+                self.assertEqual(state.cycle("radial", edge), [member.id])
+                self.assertEqual(set(state.cycle("disk", v)), {edge, "eabcd"[k]+v})
+        weights = [2*sqrt(3), 1+sqrt(3), 3, 3, 1+sqrt(3)]
+        coords = [before.vertices[name] for name in "abcde"]
+        for i, weight in enumerate(weights):
+            self.assertAlmostEqual(dist(coords[i-1], coords[i]) + dist(coords[i], coords[(i+1)%5]), weight)
+        centre = [sum(x*w for x, w in zip(col, weights))/sum(weights) for col in zip(*coords)]
+        self.assertLess(dist(model["centre"].points[0], centre), 1e-8)
+        self.assertLess(dist(model["foot"].points[0], after.vertices["a"]), 1e-8)
+        for name, (x, y, z) in after.vertices.items():
+            old_x, old_y, old_z = before.vertices[name]
+            self.assertEqual(x, old_x)
+            self.assertAlmostEqual(y-centre[1], 3*(z-centre[2]), delta=1e-8)
+            self.assertAlmostEqual(z-old_z, -3*(y-old_y), delta=1e-8)
+
+    def test_plane_transform_and_view(self):
+        from radial_topology import spatial_model
+        fixture = copy.deepcopy(pair("petal-drops"))
+        settings = fixture["presentation"]
+        settings["view"] = [3, -4, 2]
+        settings["before"]["spatial"][4]["normal"] = [1, 1, 7]
+        changed = pair_states(fixture)["before"]
+        model = spatial_model(settings["before"]["spatial"], changed.vertices)
+        old = self.readings("petal-drops")[0]
+        self.assertAlmostEqual(old["drop_angle"].degrees, model["drop_angle"].degrees, delta=1e-8)
+        self.assertLess(dist(old["foot"].points[0], model["foot"].points[0]), 1e-8)
+        points = settings["before"]["spatial"][:5]
+        points[1]["xyz"] = [x+3 for x in points[1]["xyz"]]
+        new = spatial_model(points, {"v": [3, 3, 3]})
+        self.assertLess(dist(new["foot"].points[0], [x+3 for x in model["foot"].points[0]]), 1e-8)
+
+    def test_wire_crop(self):
+        fixture = copy.deepcopy(pair("petal-drops"))
+        for key, state in fixture["states"].items():
+            points = fixture["presentation"][key]["spatial"]
+            shared = points[3 if key == "before" else 2]
+            state["vertices"]["w"] = shared.pop("xyz")
+            shared["vertex"] = "w"
+            state["edges"] = [{"id": "spoke", "vertices": ["v", "w"]}]
+        for state in pair_states(fixture).values():
+            self.assertEqual(state.disks, {"v": ["spoke"], "w": ["spoke"]})
+            self.assertEqual(state.radials, {"spoke": []})
+
+    def test_scaled_parallel_lines(self):
+        for anchor in ([2, 0, 0], [0, 0, 0]):
+            fixture = copy.deepcopy(pair("skew-feet"))
+            records = fixture["presentation"]["before"]["spatial"]
+            records[0]["xyz"] = [0, 0, 0]
+            records[1]["xyz"] = anchor
+            records[2]["skew"] = [["R", [1, 2, 3]], ["A1", [5, 10, 15]]]
+            fixture["presentation"]["before"]["spatial"] = records[:3]
+            with self.subTest(anchor=anchor), self.assertRaises(ValueError):
+                pair_states(fixture)
+
+    def test_invalid_spatial_records(self):
+        for item in [
+                {}, {"xyz": [1, 2, True]}, {"xyz": [1, 2, float("inf")]}, {"xyz": [1, 2, 3], "vertex": "v"},
+                {"vertex": "unknown"}, {"drop": ["v", "P"], "normal": [0, 0, 0]},
+                {"sweep": ["v", "v", "P"], "normal": [0, 0, 1], "radius": 1, "offset": [0, 0]},
+                {"sweep": ["v", "first", "last"], "normal": [0, 0, 1], "radius": 0, "offset": [0, 0]},
+                {"segment": ["v", "later"], "role": "line"},
+                *[{"skew": [["v", [1, 0, 0]], [other, direction]], "other": "other"}
+                  for other, direction in [("P", [0, 0, 0]), ("P", [-2, 0, 0]), ("v", [1, 0, 0])]]]:
+            fixture = copy.deepcopy(pair("petal-drops"))
+            fixture["presentation"]["before"]["spatial"].append(dict(id="bad", **item))
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                pair_states(fixture)
+        fixture = copy.deepcopy(pair("planar-sweeps"))
+        fixture["presentation"]["before"]["spatial"][-1]["normal"] = [1, 0, 0]
+        with self.assertRaises(ValueError):
+            pair_states(fixture)
+
+
 class FaceMeasurementTests(unittest.TestCase):
     def close(self, actual, expected):
         self.assertLess(dist(actual, expected), 1e-8, (actual, expected))

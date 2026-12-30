@@ -529,6 +529,62 @@ def verify_mark_stroke(obj, width):
     assert obj.data.bevel_factor_start == 0 and obj.data.bevel_factor_end == 1
 
 
+def verify_spatial(scene, objects, state, panel, inverse, shift):
+    verify_view(scene, panel)
+    camera = scene.camera.data
+    render = scene.render
+    assert render.resolution_percentage == 100 and not any(c.hide_render for c in scene.collection.children_recursive)
+    style = json.loads((ROOT / "styles.json").read_text())[scene["rm_style"]]
+    assert style == json.loads(scene["rm_style_config"])
+    marks = {}
+    half_width = camera.ortho_scale * render.resolution_x / render.resolution_y / 2
+    for obj in objects:
+        assert not obj.hide_render and obj.visible_get(view_layer=scene.view_layers[0]), obj.name
+        assert not obj.modifiers, obj.name
+        for corner in obj.bound_box:
+            point = inverse @ (obj.matrix_world @ Vector(corner))
+            assert camera.clip_start < 20 - point.z < camera.clip_end, obj.name
+            assert abs(point.x) <= half_width and abs(point.y - shift) <= abs(shift), obj.name
+        if obj.get("rm_domain") == "measurement":
+            key = (obj["rm_element_id"], obj["rm_role"], obj["rm_part"])
+            assert key not in marks, f"Duplicate measurement: {key}"
+            marks[key] = obj
+
+    def take(role, part, material):
+        key = (name, role, part)
+        assert key in marks, f"Missing spatial mark: {key}"
+        obj = marks.pop(key)
+        verify_mark_material(obj, style, material)
+        expected = [value for point in mark.points for value in point]
+        assert tuple(obj["rm_xyz"]) == tuple(expected), f"Wrong spatial coordinates: {obj.name}"
+        assert tuple(obj.get("rm_normal", ())) == mark.normal, f"Wrong normal: {obj.name}"
+        assert obj.get("rm_degrees") == mark.degrees, f"Wrong sweep: {obj.name}"
+        height = mark.points[0][2] if len(mark.points) == 1 and mark.degrees is None else None
+        assert obj.get("rm_z") == height, f"Wrong height: {obj.name}"
+        return obj
+
+    offset = Vector(panel["model_offset"])
+    offset.y += shift
+    for name, mark in module.spatial_model(panel["spatial"], state["vertices"]).items():
+        points = tuple((inverse @ Vector(p)).xy * panel["model_scale"] + offset for p in mark.points)
+        for stroke in module.spatial_strokes(mark, points):
+            obj = take(stroke.role, stroke.part, stroke.material)
+            verify_mark_stroke(obj, stroke.width)
+            for actual, xy in zip(curve_points(obj), stroke.coordinates, strict=True):
+                expected = Vector((*xy, stroke.depth))
+                assert (inverse @ actual - expected).length < 1e-5, f"Displaced spatial mark: {obj.name}"
+        if mark.label:
+            obj = take("label", 0, "ink")
+            assert obj.type == "FONT" and obj.data.body == mark.label and obj.data.align_x == obj.data.align_y == "CENTER"
+            assert abs(obj.data.size - panel["label_size"]) < 1e-5
+            anchor = points[len(points)//2]
+            assert (Vector(obj["rm_anchor_position"]) - Vector((*anchor, 0))).length < 1e-5
+            position = Vector((*(anchor + Vector(mark.offset)), 4.15))
+            assert (inverse @ obj.matrix_world.translation - position).length < 1e-5, obj.name
+            assert abs((inverse @ obj.matrix_world.to_quaternion()).w) > 1 - 1e-6
+    assert not marks, f"Unexpected spatial marks: {list(marks)}"
+
+
 def verify_section(scene, objects, state, panel, shift):
     settings = panel["section"]
     camera = scene.camera
@@ -724,6 +780,9 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
     if "display_groups" in panel:
         verify_correspondence(scene, objects, panel, inverse, shift, positions)
         objects = [obj for obj in objects if obj.get("rm_domain") != "correspondence"]
+    if "spatial" in panel:
+        verify_spatial(scene, objects, state, panel, inverse, shift)
+        objects = [obj for obj in objects if obj.get("rm_domain") != "measurement"]
     if "section" in panel:
         verify_section(scene, objects, state, panel, shift)
         objects = [obj for obj in objects if obj.get("rm_domain") != "measurement"]
@@ -757,7 +816,7 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
             scale = panel["model_scale"]
             recovered[vertex] = (centre - inverse.inverted() @ translation) / scale
             assert (recovered[vertex] - Vector(state["vertices"][vertex])).length * scale < 1e-5, dot.name
-        if outlines or "section" in panel or "display_groups" in panel:
+        if outlines or {"section", "spatial", "display_groups"} & panel.keys():
             highlight = vertex in panel.get("highlight_vertices", [])
             assert dot["rm_highlight"] == highlight
             material = panel.get("vertex_highlight_material", "ink") if highlight else (
@@ -775,7 +834,7 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
         assert stroke.active_material.name.endswith("/" + role)
         radius = edge_radius * (1.65 if highlighted else 1)
         assert abs(stroke.data.bevel_depth - radius) < 1e-5
-        if outlines or "section" in panel or "display_groups" in panel:
+        if outlines or {"section", "spatial", "display_groups"} & panel.keys():
             verify_mark_material(stroke, style, role)
             verify_mark_stroke(stroke, radius)
         for point, vertex in zip(curve_points(stroke), endpoints, strict=True):
