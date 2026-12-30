@@ -110,6 +110,7 @@ they do not execute automatically.
 | `RM.89 Offset Edgeloops first row` | The first rail splits the eight-corner face f. | Follow a0'–a1' between f and g. |
 | `RM.90 Offset Edgeloops second row` | The second rail splits the six-corner face g. | Follow b0'–b1' between g and h. |
 | `RM.91 Offset Edgeloops rail` | A split adds two vertices to the rail. | Follow the three heavy segments from r0' to r3' through r1' and r2'. |
+| `RM.92 Wireframe window` | Eight quads replace one square. | Follow i0 → i1 → i2 → i3 → i0 around the window. Each inset corner connects to both vertices of its hub. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -225,7 +226,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all ninety-three renders using MCP `look(image=absolute_path)` or the local
+Inspect all ninety-four renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -735,6 +736,15 @@ of the same section. Only the two end cuts exist before the
 split. The drawing opens the gap between the rail and the row
 so the input face remains visible.
 
+The eighty-second pair shows the replacement in
+[Wireframe §2](../operators/WIREFRAME.md#2-the-structural-picture).
+The square has side 4.6 and normals along −Z. With thickness
+2.1, zero bias, even offset and no relative scaling, each inset
+corner lies 1.05 inside both adjacent sides. The − and + vertices
+lie at z = 1.05 and −1.05. Viewed from +Z, they project to the
+same ring. The drawing shifts each − dot inward by 0.76 along
+X and 0.31 along Y. Face opacity 0.4 keeps the rear edges visible.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -1177,6 +1187,7 @@ The two radii render at 1440 × 1680 as `subdivide-edgering-radius-light.png`.
 The two row splits render at 1440 × 2880 as `offset-rows-first-light.png`
 and `offset-rows-second-light.png`.
 The three-segment rail renders at 1440 × 2880 as `offset-rail-light.png`.
+The open window renders at 1440 × 2880 as `wireframe-window-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1211,7 +1222,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `subdivide-edges-midpoint-triangle`, `subdivide-edges-quad-corner`,
 `subdivide-edges-strip-cuts`, `subdivide-edges-tri-corner`,
 `triangle-fill-hexagon`, `triangle-fill-hole`, `wireframe-struts`,
-`offset-rows-first`, `offset-rows-second` or `offset-rail` to inspect another pair.
+`offset-rows-first`, `offset-rows-second`, `offset-rail` or `wireframe-window`
+to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

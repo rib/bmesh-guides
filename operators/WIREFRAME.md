@@ -59,6 +59,19 @@ Take a single quad and run wireframe with a modest thickness and `use_replace` s
 The face is replaced by a square tube frame: the original four edges each become a
 flat strut, the struts join at the four corners, and the middle is a hollow window.
 
+[![Wireframe replaces the filled quad 0–1–2–3 with eight quads around an open window i0–i1–i2–i3. Each hub h0 through h3 has two shell vertices.](../assets/illustrations/wireframe-window-light.webp)](../assets/illustrations/wireframe-window-light.webp)
+
+*With `use_replace` set and `use_boundary` clear, two quads share
+each heavy inset edge. Follow the solid edges from each inset
+corner to both dots of its hub. The + and − vertices lie on
+opposite sides of the face along the vertex normal. Both project
+to the ring. The + dot stays inside it. Only the drawing shifts
+the − dot inward. Dashes lead back to the ring and add no edge.
+Solid edges that cross without a dot stay separate.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    before                 after (looking straight down at the face)
 
@@ -69,6 +82,8 @@ flat strut, the struts join at the four corners, and the middle is a hollow wind
    3───────────2          ║ i3─────i2 ║     the old corner locations, and i0..i3
                           h3══════════h2    are the new inset-frame corners.
 ```
+
+</details>
 
 Here `h0..h3` are the shell hub verts (the `+`/`−` pair at each original corner
 collapses to a single point in this straight-down view, §4.1) and `i0..i3` are

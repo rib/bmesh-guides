@@ -8190,6 +8190,172 @@
           "highlight_edges": ["rail-0", "rail-1", "rail-2"]
         }
       }
+    },
+    {
+      "id": "wireframe-window",
+      "scene": "RM.92 Wireframe window",
+      "source": "operators/WIREFRAME.md §2",
+      "states": {
+        "before": {
+          "vertices": {"0": [-2.3, 2.3, 0], "1": [2.3, 2.3, 0], "2": [2.3, -2.3, 0], "3": [-2.3, -2.3, 0]},
+          "edges": [
+            {"id": "3-0", "vertices": ["3", "0"]},
+            {"id": "0-1", "vertices": ["0", "1"]},
+            {"id": "1-2", "vertices": ["1", "2"]},
+            {"id": "2-3", "vertices": ["2", "3"]}
+          ],
+          "faces": [
+            {
+              "id": "source",
+              "vertices": ["0", "1", "2", "3"],
+              "edges": ["0-1", "1-2", "2-3", "3-0"],
+              "loops": ["source.0", "source.1", "source.2", "source.3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "neg0": [-2.3, 2.3, 1.05],
+            "pos0": [-2.3, 2.3, -1.05],
+            "neg1": [2.3, 2.3, 1.05],
+            "pos1": [2.3, 2.3, -1.05],
+            "neg2": [2.3, -2.3, 1.05],
+            "pos2": [2.3, -2.3, -1.05],
+            "neg3": [-2.3, -2.3, 1.05],
+            "pos3": [-2.3, -2.3, -1.05],
+            "i0": [-1.25, 1.25, 0],
+            "i1": [1.25, 1.25, 0],
+            "i2": [1.25, -1.25, 0],
+            "i3": [-1.25, -1.25, 0]
+          },
+          "edges": [
+            {"id": "neg0-i0", "vertices": ["neg0", "i0"]},
+            {"id": "i0-i1", "vertices": ["i0", "i1"]},
+            {"id": "i1-neg1", "vertices": ["i1", "neg1"]},
+            {"id": "neg1-neg0", "vertices": ["neg1", "neg0"]},
+            {"id": "pos1-i1", "vertices": ["pos1", "i1"]},
+            {"id": "i0-pos0", "vertices": ["i0", "pos0"]},
+            {"id": "pos0-pos1", "vertices": ["pos0", "pos1"]},
+            {"id": "i1-i2", "vertices": ["i1", "i2"]},
+            {"id": "i2-neg2", "vertices": ["i2", "neg2"]},
+            {"id": "neg2-neg1", "vertices": ["neg2", "neg1"]},
+            {"id": "pos2-i2", "vertices": ["pos2", "i2"]},
+            {"id": "pos1-pos2", "vertices": ["pos1", "pos2"]},
+            {"id": "i2-i3", "vertices": ["i2", "i3"]},
+            {"id": "i3-neg3", "vertices": ["i3", "neg3"]},
+            {"id": "neg3-neg2", "vertices": ["neg3", "neg2"]},
+            {"id": "pos3-i3", "vertices": ["pos3", "i3"]},
+            {"id": "pos2-pos3", "vertices": ["pos2", "pos3"]},
+            {"id": "i3-i0", "vertices": ["i3", "i0"]},
+            {"id": "neg0-neg3", "vertices": ["neg0", "neg3"]},
+            {"id": "pos3-pos0", "vertices": ["pos3", "pos0"]}
+          ],
+          "faces": [
+            {
+              "id": "minus0",
+              "vertices": ["i0", "i1", "neg1", "neg0"],
+              "edges": ["i0-i1", "i1-neg1", "neg1-neg0", "neg0-i0"],
+              "loops": ["minus0.i0", "minus0.i1", "minus0.neg1", "minus0.neg0"]
+            },
+            {
+              "id": "plus0",
+              "vertices": ["i1", "i0", "pos0", "pos1"],
+              "edges": ["i0-i1", "i0-pos0", "pos0-pos1", "pos1-i1"],
+              "loops": ["plus0.i1", "plus0.i0", "plus0.pos0", "plus0.pos1"]
+            },
+            {
+              "id": "minus1",
+              "vertices": ["i1", "i2", "neg2", "neg1"],
+              "edges": ["i1-i2", "i2-neg2", "neg2-neg1", "i1-neg1"],
+              "loops": ["minus1.i1", "minus1.i2", "minus1.neg2", "minus1.neg1"]
+            },
+            {
+              "id": "plus1",
+              "vertices": ["i2", "i1", "pos1", "pos2"],
+              "edges": ["i1-i2", "pos1-i1", "pos1-pos2", "pos2-i2"],
+              "loops": ["plus1.i2", "plus1.i1", "plus1.pos1", "plus1.pos2"]
+            },
+            {
+              "id": "minus2",
+              "vertices": ["i2", "i3", "neg3", "neg2"],
+              "edges": ["i2-i3", "i3-neg3", "neg3-neg2", "i2-neg2"],
+              "loops": ["minus2.i2", "minus2.i3", "minus2.neg3", "minus2.neg2"]
+            },
+            {
+              "id": "plus2",
+              "vertices": ["i3", "i2", "pos2", "pos3"],
+              "edges": ["i2-i3", "pos2-i2", "pos2-pos3", "pos3-i3"],
+              "loops": ["plus2.i3", "plus2.i2", "plus2.pos2", "plus2.pos3"]
+            },
+            {
+              "id": "minus3",
+              "vertices": ["i3", "i0", "neg0", "neg3"],
+              "edges": ["i3-i0", "neg0-i0", "neg0-neg3", "i3-neg3"],
+              "loops": ["minus3.i3", "minus3.i0", "minus3.neg0", "minus3.neg3"]
+            },
+            {
+              "id": "plus3",
+              "vertices": ["i0", "i3", "pos3", "pos0"],
+              "edges": ["i3-i0", "pos3-i3", "pos3-pos0", "i0-pos0"],
+              "loops": ["plus3.i0", "plus3.i3", "plus3.pos3", "plus3.pos0"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 12.8,
+        "resolution": [1440, 2880],
+        "model_scale": 1,
+        "model_offset": [0, -0.2],
+        "label_size": 0.43,
+        "face_opacity": 0.4,
+        "before": {
+          "vertex_labels": ["0", "1", "2", "3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "label_offsets": {"0": [-0.51, 0], "1": [0.51, 0], "2": [0.51, 0], "3": [-0.51, 0]}
+        },
+        "after": {
+          "vertex_labels": ["i0", "i1", "i2", "i3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "label_offsets": {"i0": [0.42, -0.36], "i1": [-0.42, -0.36], "i2": [-0.42, 0.36], "i3": [0.42, 0.36]},
+          "highlight_edges": ["i0-i1", "i1-i2", "i2-i3", "i3-i0"],
+          "highlight_vertices": ["i0", "i1", "i2", "i3"],
+          "display_groups": [
+            {
+              "id": "h0",
+              "label": "h0",
+              "label_offset": [-0.51, 0],
+              "members": [{"vertex": "neg0", "offset": [0.76, -0.31]}, {"vertex": "pos0", "offset": [0, 0]}]
+            },
+            {
+              "id": "h1",
+              "label": "h1",
+              "label_offset": [0.51, 0],
+              "members": [{"vertex": "neg1", "offset": [-0.76, -0.31]}, {"vertex": "pos1", "offset": [0, 0]}]
+            },
+            {
+              "id": "h2",
+              "label": "h2",
+              "label_offset": [0.51, 0],
+              "members": [{"vertex": "neg2", "offset": [-0.76, 0.31]}, {"vertex": "pos2", "offset": [0, 0]}]
+            },
+            {
+              "id": "h3",
+              "label": "h3",
+              "label_offset": [-0.51, 0],
+              "members": [{"vertex": "neg3", "offset": [0.76, 0.31]}, {"vertex": "pos3", "offset": [0, 0]}]
+            }
+          ]
+        }
+      }
     }
   ],
   "samples": [
