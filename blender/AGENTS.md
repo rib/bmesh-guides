@@ -6,7 +6,7 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains 111 static teaching figures. They show a three-face
+The Blender file contains 112 static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
@@ -87,8 +87,8 @@ weights. Smooth Vertices shows the centre dropping to the mean
 of its four edge neighbours. Solidify shows the three wing windings at a T-junction
 before the flip. Two Subdivide Edge-Ring scenes compare the barrel bow with
 the distance to each LINEAR point and show the radial displacement
-at two levels of a closed band. Ten Subdivide Edges scenes show
-the one cell of a four-by-four
+at two levels of a closed band. Eleven Subdivide Edges scenes show
+the two joins from one midpoint, the one cell of a four-by-four
 grid that holds cuts from both shared rims, the two spokes from the
 median cut in a five-triangle fan, the middle quad at four cuts,
 the four spokes that meet at one hub under FAN, the chain
@@ -104,7 +104,7 @@ scenes show the strut quads that share one inset edge and the four
 shell pairs around an open window.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All ninety-seven published pairs are in `figures`.
+`styles.json`. All ninety-eight published pairs are in `figures`.
 The pipe clamp, closing chord, successor row, barrel bow, radius,
 parallel seeds and planar meet each use a single measured section in `figures`. The seed circles,
 transformed quad and corner reaches each use a measured pair.
@@ -214,6 +214,8 @@ Check port 9876 before launching a second listener.
   vertices share a name. Select the sample from `samples` in scratch.
 - In `connect-verts-hexagon`, keep the same face ID f under
   the labels f and c1. The three heavy edges meet only at the stars.
+- In `subdivide-edges-one-edge`, keep the face ID f on f3 beside
+  v1. The radial entry of each heavy edge starts at m01.
 - Name alternatives with `presentation.before.heading` above and
   `presentation.after.heading` below. Each heading replaces just that
   panel’s “Before” or “After” text. Keep `before` and `after` as the

@@ -888,6 +888,15 @@ split the face is a pentagon `v0, m01, v1, v2, v3` with `m01` a flat
 subdivide), the operator connects `m01` across into the interior,
 re-splitting the quad:
 
+[![Two joins from m01 to v3 and v2 leave the original face f on the triangle f3 beside v1.](../assets/illustrations/subdivide-edges-one-edge-light.webp)](../assets/illustrations/subdivide-edges-one-edge-light.webp)
+
+*The isolated quad already has a midpoint m01 on v0–v1. With
+`use_single_edge` on, the first heavy edge joins m01 to v3 and the
+second joins m01 to v2. The triangle f3 on the right keeps f.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    v3 ---------------- v2          v3 ---------------- v2
    |                   |           | \       f2      / |
@@ -900,6 +909,8 @@ re-splitting the quad:
                                    interior to v3 and to v2;
                                    three fragments f1, f2, f3.
 ```
+
+</details>
 
 With `use_single_edge` on, the operator connects the dangling midpoint
 `m01` into the interior with **two** connecting edges — `m01`→`v3` and

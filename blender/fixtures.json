@@ -10022,6 +10022,86 @@
           "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "subdivide-edges-one-edge",
+      "scene": "RM.110 Subdivide Edges one edge",
+      "source": "operators/SUBDIVIDE_EDGES.md §5.1",
+      "states": {
+        "before": {
+          "vertices": {
+            "v0": [-2.46, -1.35, 0], "m01": [0, -1.35, 0], "v1": [2.46, -1.35, 0],
+            "v2": [2.46, 1.35, 0], "v3": [-2.46, 1.35, 0]
+          },
+          "edges": [
+            {"id": "e30", "vertices": ["v3", "v0"]},
+            {"id": "e01", "vertices": ["m01", "v1"]},
+            {"id": "e12", "vertices": ["v1", "v2"]},
+            {"id": "e23", "vertices": ["v2", "v3"]},
+            {"id": "cut0", "vertices": ["v0", "m01"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["v0", "m01", "v1", "v2", "v3"],
+              "edges": ["cut0", "e01", "e12", "e23", "e30"],
+              "loops": ["L0", "Lm", "L1", "L2", "L3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "v0": [-2.46, -1.35, 0], "m01": [0, -1.35, 0], "v1": [2.46, -1.35, 0],
+            "v2": [2.46, 1.35, 0], "v3": [-2.46, 1.35, 0]
+          },
+          "edges": [
+            {"id": "e30", "vertices": ["v3", "v0"]},
+            {"id": "e01", "vertices": ["m01", "v1"]},
+            {"id": "e12", "vertices": ["v1", "v2"]},
+            {"id": "e23", "vertices": ["v2", "v3"]},
+            {"id": "cut0", "vertices": ["v0", "m01"]},
+            {"id": "join3", "vertices": ["m01", "v3"]},
+            {"id": "join2", "vertices": ["m01", "v2"]}
+          ],
+          "faces": [
+            {"id": "f", "vertices": ["m01", "v1", "v2"], "edges": ["e01", "e12", "join2"], "loops": ["Lm", "L1", "down2"]},
+            {"id": "f1", "vertices": ["v0", "m01", "v3"], "edges": ["cut0", "join3", "e30"], "loops": ["L0", "up3", "L3"]},
+            {"id": "f2", "vertices": ["v3", "m01", "v2"], "edges": ["join3", "join2", "e23"], "loops": ["down3", "up2", "L2"]}
+          ],
+          "radial_entries": {"join3": "up3"}
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 9.6,
+        "resolution": [1440, 2160],
+        "model_scale": 1,
+        "model_offset": [0, -0.28],
+        "label_size": 0.46,
+        "label_offsets": {
+          "v0": [0, -0.39], "m01": [0, -0.39], "v1": [0, -0.39],
+          "v2": [0, 0.39], "v3": [0, 0.39],
+          "f": [0, 0], "f1": [0, 0], "f2": [0, 0]
+        },
+        "before": {
+          "vertex_labels": ["v0", "m01", "v1", "v2", "v3"],
+          "edge_labels": [],
+          "face_labels": ["f"],
+          "face_label_weights": {"f": [1, 0, 1, 1, 1]},
+          "loop_labels": [],
+          "highlight_loops": []
+        },
+        "after": {
+          "vertex_labels": ["v0", "m01", "v1", "v2", "v3"],
+          "edge_labels": [],
+          "face_labels": ["f1", "f2", "f"],
+          "face_names": {"f": "f3"},
+          "loop_labels": [],
+          "highlight_edges": ["join3", "join2"],
+          "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": [

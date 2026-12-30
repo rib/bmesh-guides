@@ -128,6 +128,7 @@ they do not execute automatically.
 | `RM.107 Reverse Colors winding` | Both operations start at v0. Reverse Faces keeps A there. Reverse Colors puts D there. | Follow v0 → v3 → v2 → v1 → v0 above and v0 → v1 → v2 → v3 → v0 below. |
 | `RM.108 Reverse UVs winding` | Reverse Faces leaves the active UV at v0 equal to A. Reverse UVs gives v0 the UV from v3. | Follow v0 → v3 → v2 → v1 → v0 above and v0 → v1 → v2 → v3 → v0 below. |
 | `RM.109 Connect Verts hexagon` | Three chords enclose T. The cap c1 at corner 1 keeps f. | Follow the heavy triangle 2 → 4 → 0 → 2 and the right cap 0 → 1 → 2 → 0. |
+| `RM.110 Subdivide Edges one edge` | Two joins from m01 split the isolated quad into three triangles. | Follow m01 → v3 then m01 → v2. The triangle m01 → v1 → v2 → m01 keeps f. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -243,7 +244,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all 111 renders using MCP `look(image=absolute_path)` or the local
+Inspect all 112 renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -854,6 +855,13 @@ The ninety-seventh pair shows the hexagon in
 The stars mark 0, 2 and 4. The three chords join those vertices
 without moving any corner. The first split from 0 to 2 leaves f
 on the triangle 0 → 1 → 2 → 0. The label c1 marks this cap.
+
+The ninety-eighth pair shows the isolated quad in
+[Subdivide Edges §5.1](../operators/SUBDIVIDE_EDGES.md#51-quad-one-edge-cut).
+The upper view starts after the cut on v0–v1. With
+`use_single_edge` on, join m01 to v3 and then to v2.
+The face f keeps the side m01–v1 and carries the label f3
+in the lower view.
 
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
@@ -1592,6 +1600,7 @@ The skew feet render at 1440 × 2880 as `skew-feet-light.png`.
 The colour comparison renders at 1440 × 1980 as `reverse-colors-winding-light.png`.
 The UV comparison renders at 1440 × 1980 as `reverse-uvs-winding-light.png`.
 The three chords render at 1440 × 2880 as `connect-verts-hexagon-light.png`.
+The two joins render at 1440 × 2160 as `subdivide-edges-one-edge-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1630,7 +1639,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `edgenet-prepare-pairings`, `find-doubles-open-seed`, `holes-fill-spurs`, `offset-caps`,
 `solidify-wings`, `transform-quad`, `triangle-fill-winding`, `laplacian-fan`,
 `laplacian-rims`, `smooth-vert-mean`, `corner-reaches`, `skew-feet`,
-`reverse-colors-winding`, `reverse-uvs-winding` or `connect-verts-hexagon`
+`reverse-colors-winding`, `reverse-uvs-winding`, `connect-verts-hexagon` or
+`subdivide-edges-one-edge`
 to inspect another pair.
 
 ```bash
