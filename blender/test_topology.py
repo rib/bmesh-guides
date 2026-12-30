@@ -15,6 +15,150 @@ def pair(identity):
     return next(item for item in FIXTURES + DATA["samples"] if item["id"] == identity)
 
 
+class LinkedDetailTests(unittest.TestCase):
+    def views(self, fixture):
+        from radial_topology import linked_views
+
+        empty = {"vertices": {}, "edges": [], "faces": []}
+        self.assertEqual(Topology(fixture).snapshot(), Topology(empty).snapshot())
+        return linked_views(fixture)
+
+    def test_angles(self):
+        from math import atan, degrees, tan
+
+        fixture = pair("sliver-angles")
+        views = self.views(fixture)
+        marks = views["overview"]
+        delta = pi / 45
+        self.assertLess(dist(marks["B_0"].source[0], (-.005/tan(delta/2), .005)), 1e-8)
+        self.assertLess(dist(marks["B_1"].source[0], (.005/sin(delta), 0)), 1e-8)
+        alpha = degrees(atan(1 / (1/sin(delta) + 1/tan(delta/2))))
+        for name, anchor, rays, angle in [("delta", "v", ("E", "branch"), 4),
+                                          ("phi", "v", ("E", "arm"), 2),
+                                          ("alpha", "B_1", ("base", "chord"), alpha)]:
+            view = views[name]
+            arc = view[name]
+            self.assertEqual(arc.ids, (anchor, *rays))
+            self.assertAlmostEqual(arc.degrees, angle, delta=1e-6)
+            self.assertGreaterEqual(len(arc.points) - 1, angle - 1e-6)
+            x, y = view[anchor].points[0]
+            for index, point in enumerate(arc.points):
+                theta = pi - angle*pi/180*index/(len(arc.points)-1)
+                self.assertLess(dist(point, (x + 5.35*cos(theta), y + 5.35*sin(theta))), 1e-8)
+        self.assertAlmostEqual(180-views["phi"]["phi"].degrees, 178, delta=1e-6)
+        self.assertEqual(views["alpha"]["alpha"].label, "alpha = 1.33°")
+
+    def test_resample(self):
+        fixture = pair("arc-resample")
+        views = self.views(fixture)
+        start = (-.36871, .24371, .42679)
+        end = (.16161, -.08839, .69823)
+        middle = (-.03661, -.08839, .89645)
+        profile = [tuple((m-a)*cos(t*pi/8) + (m-b)*sin(t*pi/8) + a+b-m
+                         for a, b, m in zip(start, end, middle)) for t in range(4, -1, -1)]
+        names = ["B_1", "Q_1", "Q_2", "Q_3", "B_3"]
+        xy = [views["overview"][name].source[0] for name in names]
+        for i in range(5):
+            for j in range(i):
+                self.assertAlmostEqual(dist(xy[i], xy[j]), dist(profile[i], profile[j]), delta=1e-8)
+        self.assertEqual(xy[2], (0, 0))
+        self.assertGreater(xy[3][0], 0)
+        self.assertEqual(xy[3][1], 0)
+        fraction = dist(start, profile[2]) / (dist(start, profile[2])+dist(end, profile[2]))
+        lengths = [dist(a, b) for a, b in zip(profile, profile[1:])]
+        offset = fraction * sum(lengths) - sum(lengths[:2])
+        sample = views["sample"]["s_1"].source[0]
+        self.assertLess(dist(sample, (offset, 0)), 1e-8)
+        self.assertAlmostEqual(offset/lengths[2], .0506, delta=.0002)
+        self.assertAlmostEqual(offset, .00803, delta=.00004)
+        self.assertEqual(views["sample"]["Q23"].ids, ("Q_2", "Q_3"))
+        self.assertGreater(views["sample"]["Q23"].source[1][0], offset)
+
+    def test_view_transforms(self):
+        for identity in ("arc-resample", "sliver-angles"):
+            fixture = copy.deepcopy(pair(identity))
+            settings = fixture["presentation"]
+            detail = settings["detail"]
+            original = self.views(fixture)
+            for item in detail["points"]:
+                if "xy" in item:
+                    item["xy"] = [coord + 17 for coord in item["xy"]]
+            translated = self.views(fixture)
+            for i, view in enumerate(detail["views"]):
+                for name, mark in translated[view["id"]].items():
+                    for a, b in zip(mark.points, original[view["id"]][name].points, strict=True):
+                        self.assertLess(dist(a, b), 1e-8)
+                if i:
+                    view["scale"] *= 1.01
+            views = self.views(fixture)
+            for index, view in enumerate(detail["views"]):
+                panel = views[view["id"]]
+                anchor = panel[view["anchor"]].source[0]
+                height = settings["ortho_scale"]/len(views)
+                x, y = view["origin"]
+                y += settings["ortho_scale"]/2 - (index+.5)*height
+                for mark in panel.values():
+                    if mark.degrees is None:
+                        for xy, uv in zip(mark.source, mark.points, strict=True):
+                            recovered = (anchor[0]+(uv[0]-x)/view["scale"], anchor[1]+(uv[1]-y)/view["scale"])
+                            self.assertLess(dist(recovered, xy), 1e-8)
+
+    def test_source_change(self):
+        fixture = copy.deepcopy(pair("sliver-angles"))
+        before = self.views(fixture)
+        fixture["presentation"]["detail"]["points"][-1]["xy"][1] *= 1.5
+        after = self.views(fixture)
+        for panel in ("overview", "delta"):
+            self.assertNotEqual(before[panel]["branch"].points, after[panel]["branch"].points)
+        self.assertGreater(after["delta"]["delta"].degrees, 5.9)
+        fixture = copy.deepcopy(pair("arc-resample"))
+        fixture["presentation"]["detail"]["points"][3]["xy"] = [.1, -.02]
+        marks = self.views(fixture)["sample"]
+        x, y = marks["s_1"].source[0]
+        self.assertAlmostEqual(x, .00506222, delta=1e-8)
+        self.assertAlmostEqual(x, -5*y)
+        self.assertLess(marks["Q23"].points[-1][1], marks["s_1"].points[0][1])
+
+    def test_invalid(self):
+        from radial_topology import linked_views
+
+        for bad in invalid_details():
+            with self.subTest(sample=bad["id"]), self.assertRaises(ValueError):
+                linked_views(bad)
+
+
+def invalid_details():
+    fixture = copy.deepcopy(pair("sliver-angles"))
+    settings = fixture["presentation"]
+    detail = settings["detail"]
+    panel = detail["views"][1]
+    for target, field, values in (
+        (fixture, "vertices", [{"v": [1, 2, 0]}]), (fixture, "detail", [{}]),
+        (settings, "view", [[1, 1, 1], [0, False, 1]]), (settings, "model_scale", [1]),
+        (settings, "layout", ["measured_section"]), (settings, "resolution", [[800, 400]]),
+        (detail, "views", [[], [{}]]), (panel, "scale", [28, -1, True, [2, 1], float("inf"), 1e308]),
+        (panel, "origin", [[0, None], [float("nan"), 0]]), (panel, "anchor", ["B_0", "absent"]),
+        (panel, "id", ["overview", None]), (panel["paths"][0], "id", ["branch", "unknown", "chord"]),
+        (panel["paths"][0], "crop", [[1, 0], [.1, .4], [0, 1.2], [0, False]]),
+        (panel["angle"], "radius", [-1, True, 7]), (panel["angle"], "rays", [["branch", "branch"], ["E", "base"]]),
+        (detail["segments"][0], "ends", [["v", "v"], ["v", "absent"], ["upper", "v"]]),
+        (detail["points"][0], "id", ["B_1", "E"]), (detail["points"][0], "xy", [[False, 0], [1e308, 0]]),
+        (detail["points"][-1], "xy", [[-.1, 0], [.1, 0]]),
+        (detail["views"][0], "marks", [detail["views"][0]["marks"][1:]]),
+    ):
+        for value in values:
+            previous = target.copy()
+            target[field] = value
+            yield fixture
+            target.clear()
+            target.update(previous)
+    fixture = copy.deepcopy(pair("arc-resample"))
+    detail = fixture["presentation"]["detail"]
+    for fraction in (True, -.1, 1.1, float("nan"), .9):
+        detail["points"][-1]["fraction"] = fraction
+        yield fixture
+
+
 class SpatialTests(unittest.TestCase):
     def readings(self, name):
         import radial_topology

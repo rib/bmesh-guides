@@ -11253,6 +11253,151 @@
           }
         }
       }
+    },
+    {
+      "id": "sliver-angles",
+      "scene": "Sample Sliver angles",
+      "source": "operators/bevel/08-03-00-03-two-boundvert-ring.md §8.3.0.3",
+      "vertices": {},
+      "edges": [],
+      "faces": [],
+      "presentation": {
+        "layout": "linked_detail",
+        "view": [0, 0, 1],
+        "resolution": [1440, 2016],
+        "ortho_scale": 11.2,
+        "label_size": 0.47,
+        "detail": {
+          "points": [
+            {"id": "v", "xy": [0, 0]},
+            {"id": "B_0", "xy": [-0.143181266414578, 0.005]},
+            {"id": "B_1", "xy": [0.07167793513101837, 0]},
+            {"id": "left", "xy": [-0.125, 0]},
+            {"id": "upper", "xy": [-0.103, 0.007202461630181572]}
+          ],
+          "segments": [
+            {"id": "E", "ends": ["v", "left"], "role": "line"},
+            {"id": "branch", "ends": ["v", "upper"], "role": "line"},
+            {"id": "arm", "ends": ["v", "B_0"], "role": "extension"},
+            {"id": "base", "ends": ["B_1", "v"], "role": "extension"},
+            {"id": "chord", "ends": ["B_1", "B_0"], "role": "span"}
+          ],
+          "views": [
+            {
+              "id": "overview",
+              "anchor": "v",
+              "origin": [1.29, -0.11],
+              "scale": 28,
+              "paths": [
+                {"id": "E", "label": "E", "offset": [0.04, -0.45]},
+                {"id": "branch", "label": "branch", "offset": [0.12, 0.52]},
+                {"id": "arm"},
+                {"id": "base"},
+                {"id": "chord"}
+              ],
+              "marks": [
+                {"id": "v", "offset": [0, -0.48], "mark": "ring"},
+                {"id": "B_0", "offset": [-0.15, 0.55], "mark": "ring"},
+                {"id": "B_1", "offset": [0, -0.48], "mark": "ring"}
+              ]
+            },
+            {
+              "id": "delta",
+              "anchor": "v",
+              "origin": [3.32, -0.17],
+              "scale": 100,
+              "paths": [
+                {"id": "E", "crop": [0, 0.5384], "label": "E", "offset": [0.42, -0.49]},
+                {"id": "branch", "crop": [0, 0.6533980582524272], "label": "branch", "offset": [0.48, 0.48]}
+              ],
+              "marks": [{"id": "v", "offset": [0, -0.49], "mark": "ring"}],
+              "angle": {"rays": ["E", "branch"], "radius": 5.35, "offset": [1.85, 0.49]}
+            },
+            {
+              "id": "phi",
+              "anchor": "v",
+              "origin": [3.32, -0.08],
+              "scale": 100,
+              "paths": [
+                {"id": "E", "crop": [0, 0.5384], "label": "E", "offset": [0.42, -0.49]},
+                {"id": "arm", "crop": [0, 0.4700335573589245], "label": "to B_0", "offset": [0.48, 0.48]}
+              ],
+              "marks": [{"id": "v", "offset": [0, -0.49], "mark": "ring"}],
+              "angle": {"rays": ["E", "arm"], "radius": 5.35, "offset": [1.85, 0.49]}
+            },
+            {
+              "id": "alpha",
+              "anchor": "B_1",
+              "origin": [3.32, -0.08],
+              "scale": 100,
+              "paths": [
+                {"id": "base", "crop": [0, 0.9389221365959267], "label": "to v", "offset": [0.42, -0.49]},
+                {"id": "chord", "crop": [0, 0.31322838173033946], "label": "to B_0", "offset": [0.48, 0.48]}
+              ],
+              "marks": [{"id": "B_1", "offset": [0, -0.49], "mark": "ring"}],
+              "angle": {"rays": ["base", "chord"], "radius": 5.35, "offset": [1.85, 0.49]}
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "arc-resample",
+      "scene": "Sample Arc resample",
+      "source": "operators/bevel/08-09-05-00-miter-profile.md §8.9.5.1",
+      "vertices": {},
+      "edges": [],
+      "faces": [],
+      "presentation": {
+        "layout": "linked_detail",
+        "view": [0, 0, 1],
+        "resolution": [1440, 1440],
+        "ortho_scale": 8.0,
+        "label_size": 0.47,
+        "detail": {
+          "points": [
+            {"id": "B_1", "xy": [-0.42299146804540577, 0.1926285647941469]},
+            {"id": "Q_1", "xy": [-0.20424109619811612, 0.0676421566557705]},
+            {"id": "Q_2", "xy": [0.0, 0.0]},
+            {"id": "Q_3", "xy": [0.15863796510292671, 0]},
+            {"id": "B_3", "xy": [0.24752160698047837, 0.06764215665576993]},
+            {"id": "s_1", "along": "Q23", "fraction": 0.05062219681799661}
+          ],
+          "segments": [
+            {"id": "Q01", "ends": ["B_1", "Q_1"], "role": "span"},
+            {"id": "Q12", "ends": ["Q_1", "Q_2"], "role": "span"},
+            {"id": "Q23", "ends": ["Q_2", "Q_3"], "role": "span"},
+            {"id": "Q34", "ends": ["Q_3", "B_3"], "role": "span"}
+          ],
+          "views": [
+            {
+              "id": "overview",
+              "anchor": "Q_2",
+              "origin": [0.85, -0.92],
+              "scale": 10,
+              "paths": [{"id": "Q01"}, {"id": "Q12"}, {"id": "Q23"}, {"id": "Q34"}],
+              "marks": [
+                {"id": "B_1", "offset": [0, 0.51], "mark": "ring"},
+                {"id": "Q_1", "offset": [0, 0.75], "mark": "ring"},
+                {"id": "Q_2", "offset": [0, -0.55], "mark": "ring"},
+                {"id": "Q_3", "offset": [0, -0.55], "mark": "ring"},
+                {"id": "B_3", "offset": [0, 0.55], "mark": "ring"}
+              ]
+            },
+            {
+              "id": "sample",
+              "anchor": "Q_2",
+              "origin": [-3.16, 0],
+              "scale": 367,
+              "paths": [{"id": "Q23", "crop": [0, 0.114], "label": "to Q_3", "offset": [-0.38, 0.58]}],
+              "marks": [
+                {"id": "Q_2", "offset": [0, -0.62], "mark": "ring"},
+                {"id": "s_1", "offset": [0, 0.59], "mark": "cross"}
+              ]
+            }
+          ]
+        }
+      }
     }
   ]
 }

@@ -540,6 +540,71 @@ def verify_mark_stroke(obj, width):
     assert obj.data.bevel_factor_start == 0 and obj.data.bevel_factor_end == 1
 
 
+def verify_linked_detail(scene, fixture, inverse):
+    settings = fixture["presentation"]
+    views = module.linked_views(fixture)
+    verify_view(scene, settings)
+    camera = scene.camera
+    height = settings["ortho_scale"]
+    width = height * settings["resolution"][0] / settings["resolution"][1]
+    assert (camera.matrix_world.translation - Vector((0, 0, 20))).length < 1e-5
+    assert abs(camera.data.ortho_scale - height) < 1e-5 and scene.render.resolution_percentage == 100
+    assert not any(c.hide_render for c in scene.collection.children_recursive)
+    assert json.loads(scene["rm_presentation"]) == settings and scene["rm_source"] == fixture["source"]
+    style = json.loads((ROOT / "styles.json").read_text())[scene["rm_style"]]
+    assert style == json.loads(scene["rm_style_config"])
+    objects = {}
+    for obj in scene.objects:
+        if obj == camera:
+            continue
+        assert obj.get("rm_domain") == "measurement" and not obj.modifiers, obj.name
+        assert not obj.hide_render and obj.visible_camera and obj.visible_get(view_layer=scene.view_layers[0]), obj.name
+        key = (obj["rm_panel"], obj["rm_element_id"], obj["rm_role"], obj["rm_part"])
+        assert key not in objects, f"Duplicate detail mark: {key}"
+        objects[key] = obj
+
+    def take(role, part, material):
+        key = (panel, name, role, part)
+        assert key in objects, f"Missing detail mark: {key}"
+        obj = objects.pop(key)
+        assert json.loads(obj["rm_sources"]) == list(mark.ids)
+        assert obj["rm_origin_id"] == view["anchor"] and obj["rm_detail_scale"] == view["scale"]
+        assert list(obj["rm_xy"]) == [coord for point in mark.source for coord in point]
+        assert obj.get("rm_degrees") == mark.degrees
+        verify_mark_material(obj, style, material)
+        for corner in obj.bound_box:
+            p = inverse @ (obj.matrix_world @ Vector(corner))
+            assert camera.data.clip_start < 20 - p.z < camera.data.clip_end
+            assert abs(p.x) <= width/2 and abs(p.y-shift) <= band/2, f"Outside detail band: {obj.name}"
+        return obj
+
+    band = height/len(views)
+    for index, view in enumerate(settings["detail"]["views"]):
+        panel = view["id"]
+        shift = height/2 - (index+.5)*band
+        for name, mark in views[panel].items():
+            for stroke in module.detail_strokes(mark):
+                obj = take(stroke.role, stroke.part, stroke.material)
+                verify_mark_stroke(obj, stroke.width)
+                assert obj.data.bevel_mode == "ROUND" and obj.data.use_fill_caps
+                for actual, xy in zip(curve_points(obj), stroke.coordinates, strict=True):
+                    expected = Vector((*xy, stroke.depth))
+                    assert (inverse @ actual - expected).length < 1e-5, f"Moved mark: {obj.name}"
+            if mark.label:
+                obj = take("label", 0, "ink")
+                assert obj.type == "FONT" and obj.data.body == mark.label
+                assert obj.data.align_x == obj.data.align_y == "CENTER" and not obj.data.shear
+                assert obj.data.offset_x == obj.data.offset_y == 0 and obj.data.font.name == "Bfont Regular"
+                assert abs(obj.data.size - settings["label_size"]) < 1e-5
+                assert (Vector(obj["rm_anchor_position"]) - Vector((*mark.anchor, 0))).length < 1e-5
+                xy = module.along(mark.anchor, mark.offset, 1)
+                assert (inverse @ obj.matrix_world.translation - Vector((*xy, 4.15))).length < 1e-5
+                assert abs((inverse @ obj.matrix_world.to_quaternion()).w) > 1 - 1e-6
+        failures = overview_label_clearance(scene, panel, inverse)
+        assert not failures, "\n".join(failures)
+    assert not objects, f"Extra detail marks: {list(objects)}"
+
+
 def verify_spatial(scene, objects, state, panel, inverse, shift):
     verify_view(scene, panel)
     camera = scene.camera.data
@@ -1009,7 +1074,7 @@ for scene in scenes:
     half_width = half_extent * min(1, aspect)
     half_height = half_extent / max(1, aspect)
     if paired or "rm_panel" in scene or fixture["presentation"].get("layout") in (
-            "measured_section", "mesh_outline", "stacked", "radial_book", "polygon_walk"):
+            "linked_detail", "measured_section", "mesh_outline", "stacked", "radial_book", "polygon_walk"):
         assert aspect <= 1 and [scene.render.resolution_x, scene.render.resolution_y] == fixture["presentation"]["resolution"]
     inverse = scene.camera.rotation_quaternion.inverted()
     for obj in scene.objects:
@@ -1020,6 +1085,10 @@ for scene in scenes:
             if obj.type == "FONT":
                 screen = inverse @ position
                 assert abs(screen.x) <= half_width + 0.02 and abs(screen.y) <= half_height + 0.02, f"Text outside frame: {obj.name}"
+    if fixture["presentation"].get("layout") == "linked_detail":
+        verify_linked_detail(scene, fixture, inverse)
+        print(f"Verified {scene.name}: {len(scene.objects)} objects in linked views")
+        continue
     if fixture["presentation"].get("layout") in ("measured_section", "mesh_outline"):
         assert json.loads(scene["rm_presentation"]) == fixture["presentation"]
         assert all("rm_panel" not in obj for obj in scene.objects)

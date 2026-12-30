@@ -115,7 +115,8 @@ Keep the four outline samples `crossed-strip`, `reflex-pentagon`,
 vertex name sample. The three measured samples are `face-chords`,
 `guard-heights` and `half-quad`. The three spatial samples are `petal-drops`,
 `planar-sweeps` and `pentagon-drop`. Keep the corner value sample
-`corner-pivot` there too. Select samples only in scratch.
+`corner-pivot` and the linked samples `sliver-angles` and
+`arc-resample` there too. Select samples only in scratch.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.
@@ -247,6 +248,13 @@ Check port 9876 before launching a second listener.
   keep both IDs and mark just one. Draw a shared line once. Shift
   both ends of each dimension equally and join them to their
   measured points with thin ticks.
+- For `linked_detail`, mark each detail's anchor in the overview.
+  Use one uniform scale per view. Preserve direction and point
+  order. Label cropped paths by their continuation. Place angle
+  readings outside the narrow wedges. In `sliver-angles`, measure
+  delta and phi at v and alpha at B_1. In `arc-resample`, preserve
+  the Q_2–Q_3 chord through the cross at s_1. The ring at Q_2
+  identifies the raw control in both views.
 - Measure spatial sweeps on the original 3D rays. Project the
   sampled arc into the shared view and point its chevron toward
   the second ray. Keep the angle and z labels in model units.

@@ -654,6 +654,35 @@ class Illustration:
         self.panel_id = None
         self.positions = positions
 
+    def draw_linked_detail(self):
+        def identify(obj, role, part=0):
+            obj["rm_domain"] = "measurement"
+            obj["rm_element_id"] = name
+            obj["rm_role"] = role
+            obj["rm_part"] = part
+            obj["rm_sources"] = json.dumps(mark.ids)
+            obj["rm_origin_id"] = view["anchor"]
+            obj["rm_detail_scale"] = float(view["scale"])
+            obj["rm_xy"] = [float(value) for point in mark.source for value in point]
+            if mark.degrees is not None:
+                obj["rm_degrees"] = mark.degrees
+
+        views = topology_module.linked_views(self.fixture)
+        for view in self.settings["detail"]["views"]:
+            self.panel_id = view["id"]
+            for name, mark in views[self.panel_id].items():
+                for stroke in topology_module.detail_strokes(mark):
+                    points = [self.screen(*p, depth=stroke.depth) for p in stroke.coordinates]
+                    obj = self.stroke(f"{name}/{stroke.role}/{stroke.part}", points,
+                                      stroke.material, stroke.width, "Layout")
+                    identify(obj, stroke.role, stroke.part)
+                if mark.label:
+                    xy = topology_module.along(mark.anchor, mark.offset, 1)
+                    obj = self.text(name, mark.label, *xy, self.settings["label_size"],
+                                    align="CENTER", collection="Labels")
+                    obj["rm_anchor_position"] = [*mark.anchor, 0]
+                    identify(obj, "label")
+
     def draw_spatial(self):
         def identify(obj, role, part=0):
             obj["rm_domain"] = "measurement"
@@ -840,6 +869,9 @@ class Illustration:
 
     def build(self):
         layout = self.settings.get("layout")
+        if layout == "linked_detail":
+            self.draw_linked_detail()
+            return self.scene
         if layout == "before_after":
             self.draw_before_after()
             return self.scene
@@ -898,6 +930,12 @@ def build_all(style_name="light", view_overrides=None):
     pairs = {}
     for fixture in fixtures["figures"]:
         settings = fixture["presentation"]
+        if settings.get("layout") == "linked_detail":
+            topology_module.linked_views(fixture)
+            if fixture["id"] in (view_overrides or {}):
+                raise ValueError("Linked details have a fixed view")
+            continue
+        topology_module.validate_detail_placement(fixture)
         paired = settings.get("layout") == "before_after"
         measured = settings.get("layout") == "measured_section"
         single_outline = settings.get("layout") == "mesh_outline"

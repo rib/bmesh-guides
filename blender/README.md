@@ -1259,6 +1259,61 @@ Run `python3 -m unittest test_topology.FaceMeasurementTests` here.
   Two slides locate the trace at x = 0.5 above. The lower face
   has a mesh edge between the two new vertices there.
 
+### Magnify a measured angle or part of a chord
+
+Use `layout: "linked_detail"` with empty `vertices`, `edges` and
+`faces`. Set `view` to [0, 0, 1]. Give the square or portrait
+frame its `resolution`, `ortho_scale` and `label_size`. Describe
+the planar construction once in `presentation.detail`.
+
+- In `points`, give each point an `id` and an `xy` pair. For a
+  sample inside a segment, give its ID and use the segment's name
+  in `along` with a `fraction` strictly between zero and one.
+- In `segments`, give each straight line an `id`, two ordered
+  `ends` naming XY points and a `role`. Use `line` for a solid
+  reference, `extension` for dashes and `span` for a heavy chord.
+- In `views`, put the `overview` first. The views occupy equal
+  bands from top to bottom. Give each an `id`, a point ID as
+  `anchor`, an `origin` pair relative to the band centre and a
+  positive `scale`. From the origin, draw each point at its XY
+  displacement from the anchor times that scale. Each detail
+  uses a larger scale than the overview. Both axes use the same
+  scale. Widths, label offsets and angle radii use camera units.
+- Each view has `paths` and `marks` lists. A path names a segment
+  by `id`. Draw its entire length in the overview. Start the
+  detail at the same named anchor on the overview. To show the
+  first tenth only, set `crop` to [0, 0.1]. Give the path a
+  `label` such as “to Q_3” and an `offset` from the displayed
+  end. For each marked point give the point `id`, a `mark`
+  of `ring` or `cross` and a label `offset`. Mark the anchor in
+  both places. A mark on a chord leaves it continuous.
+- To measure a turn, add `angle` to the view. It takes two
+  outgoing path IDs in `rays`, a positive `radius` within both
+  paths and a label `offset` from the middle arc sample. The
+  sweep follows the shorter turn from the first direction to
+  the second in steps of at most one degree. The label gives
+  the view ID and the unsigned angle to two decimal places,
+  omitting trailing zeros.
+
+All strokes and text carry `rm_domain = measurement`. The view ID
+is `rm_panel`. Follow `rm_origin_id`, `rm_sources`, `rm_xy` and
+`rm_detail_scale` to check the correspondence. Each angle carries
+`rm_degrees` before rounding. Run
+`python3 -m unittest test_topology.LinkedDetailTests` here.
+In the [scratch recipe](#check-one-pair-in-scratch) select
+these IDs from `samples`.
+
+- `sliver-angles` shows the sliver in
+  [Bevel §8.3.0.3](../operators/bevel/08-03-00-03-two-boundvert-ring.md).
+  From v compare E with the branch and then with the line to B_0.
+  From B_1 compare the extension toward v with the chord to B_0.
+  The three angles measure 4°, 2° and about 1.33°.
+- `arc-resample` shows the asymmetric reflex fan in
+  [Bevel §8.9.5.1](../operators/bevel/08-09-05-00-miter-profile.md).
+  Follow B_1 through Q_1, Q_2 and Q_3 to B_3. On the enlarged
+  start of the third chord, the ring marks Q_2 and the cross
+  marks s_1 about 5.06% of the way to Q_3.
+
 ### Measure rays and projections in space
 
 Use a `spatial` list in one or both panels of a `before_after`

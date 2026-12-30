@@ -508,6 +508,212 @@ def spatial_drawing(panel, vertices):
         yield name, mark, anchor, spatial_strokes(mark, points)
 
 
+@dataclass(frozen=True)
+class DetailMark:
+    role: str
+    ids: tuple
+    source: tuple
+    points: tuple
+    label: str = ""
+    offset: tuple = ()
+    degrees: float | None = None
+
+    @property
+    def anchor(self):
+        return self.points[len(self.points)//2]
+
+
+def detail_strokes(mark):
+    if mark.role == "arc":
+        yield SpatialStroke("arc", mark.points, "radial_next", .033, 3.5)
+    elif mark.role == "span":
+        yield SpatialStroke("span", mark.points, "cycle", .025, 3.22)
+    else:
+        yield from spatial_strokes(mark, mark.points)
+
+
+def detail_records(items):
+    records = {}
+    if not isinstance(items, list) or not items:
+        raise ValueError("Expected a nonempty list of detail records")
+    for record in items:
+        name = record.get("id") if isinstance(record, dict) else None
+        if not isinstance(name, str) or not name.isprintable() or not name or name.strip() != name or name in records:
+            raise ValueError(f"Invalid or repeated detail ID: {name}")
+        records[name] = record
+    return records
+
+
+def detail_model(detail):
+    points = detail_records(detail["points"])
+    segments = detail_records(detail["segments"])
+    if segments.keys() & points.keys():
+        raise ValueError("A segment and a point cannot share an ID")
+    xy = {}
+    for name, item in points.items():
+        if "xy" in item:
+            if item.keys() != {"id", "xy"} or not finite_pair(item["xy"]):
+                raise ValueError(f"Invalid position: {name}")
+            xy[name] = tuple(item["xy"])
+    used = set()
+    for name, segment in segments.items():
+        ends = segment["ends"]
+        if (segment.keys() != {"id", "ends", "role"} or segment["role"] not in ("line", "extension", "span")
+                or not isinstance(ends, list) or len(ends) != 2 or not all(end in xy for end in ends)):
+            raise ValueError(f"Expected a segment between two known points: {name}")
+        a, b = (xy[end] for end in ends)
+        unit(along(b, a, -1))
+        if frozenset((a, b)) in used:
+            raise ValueError(f"Duplicate segment: {name}")
+        used.add(frozenset((a, b)))
+    for name in points.keys() - xy.keys():
+        item = points[name]
+        fraction = item["fraction"]
+        if item.keys() != {"id", "along", "fraction"} or not finite_number(fraction) or not 0 < fraction < 1:
+            raise ValueError(f"Invalid interpolation: {name}")
+        a, b = (xy[end] for end in segments[item["along"]]["ends"])
+        xy[name] = along(a, along(b, a, -1), fraction)
+    return xy, segments, points
+
+
+def detail_arc(view, marks, xy, origin):
+    angle = view["angle"]
+    radius, rays = angle["radius"], angle["rays"]
+    if (angle.keys() != {"rays", "radius", "offset"} or not finite_pair(angle["offset"])
+            or not isinstance(rays, list) or len(rays) != 2 or not finite_number(radius) or radius <= 0):
+        raise ValueError("Expected a pair of rays and a positive angle radius")
+    anchor = view["anchor"]
+    directions = []
+    for name in rays:
+        ray = marks[name]
+        if len(ray.ids) != 2 or ray.ids[0] != anchor or ray.source[0] != xy[anchor] or dist(*ray.points) < radius:
+            raise ValueError("Both displayed rays must reach the arc from its centre")
+        directions.append(along(xy[ray.ids[1]], xy[anchor], -1))
+    first, last = directions
+    determinant = first[0]*last[1] - first[1]*last[0]
+    product = dot(first, last)
+    if not determinant or not isfinite(determinant) or not isfinite(product):
+        raise ValueError("Expected two noncollinear rays")
+    turn = atan2(determinant, product)
+    reading = degrees(abs(turn))
+    # Avoid a different sample count when translating a whole-degree angle.
+    count = ceil(reading + 1e-10)
+    if not reading:
+        raise ValueError("Unresolvable angle")
+    start = atan2(first[1], first[0])
+    arc = tuple(along(origin, (cos(t), sin(t)), radius) for t in (start + turn*i/count for i in range(count+1)))
+    label = f'{view["id"]} = ' + f"{reading:.2f}".rstrip("0").rstrip(".") + "°"
+    return DetailMark("arc", (anchor, *rays), (xy[anchor],), arc, label, tuple(angle["offset"]), reading)
+
+
+def detail_panel(view, xy, segments, points, shift, overview):
+    scale, anchor = view["scale"], view["anchor"]
+    if (view.keys() - {"id", "origin", "anchor", "scale", "paths", "marks", "angle"}
+            or not finite_pair(view["origin"]) or not finite_number(scale) or scale <= 0):
+        raise ValueError("Expected an origin and a positive uniform scale")
+    origin = along(view["origin"], (0, 1), shift)
+
+    def project(point):
+        return along(origin, along(point, xy[anchor], -1), scale)
+
+    marks = {}
+    visible = set()
+    limits = {}
+    paths = detail_records(view["paths"])
+    for name, item in paths.items():
+        segment = segments[name]
+        ends = tuple(segment["ends"])
+        crop = item.get("crop", [0, 1])
+        if (not finite_pair(crop) or not 0 <= crop[0] < crop[1] <= 1 or (not overview and crop != [0, 1])
+                or (overview and (name not in overview or ends[0] != anchor or crop[0] != 0))):
+            raise ValueError(f"Invalid crop or missing overview path: {name}")
+        label = item.get("label", "")
+        fields = {"id", "crop"}
+        if "label" in item:
+            if (not isinstance(label, str) or not label or not label.isprintable() or label.strip() != label
+                    or not finite_pair(item["offset"])):
+                raise ValueError(f"Expected a label and an offset: {name}")
+            fields.update(("label", "offset"))
+        if item.keys() - fields:
+            raise ValueError("Invalid path fields")
+        a, b = (xy[end] for end in ends)
+        source = tuple(along(a, along(b, a, -1), t) if t < 1 else b for t in crop)
+        role = "dash" if segment["role"] == "extension" else segment["role"]
+        marks[name] = DetailMark(role, ends, source, tuple(map(project, source)), label, tuple(item.get("offset", ())))
+        limits[name] = crop[1]
+        visible.add(ends[0])
+        if crop[1] == 1:
+            visible.add(ends[1])
+
+    for name, item in detail_records(view["marks"]).items():
+        if (item.keys() != {"id", "mark", "offset"} or not finite_pair(item["offset"])
+                or item["mark"] not in ("ring", "cross")):
+            raise ValueError(f"Expected a ring or cross and an offset: {name}")
+        if name not in visible:
+            point = points[name]
+            if "along" not in point or point["fraction"] > limits.get(point["along"], 0):
+                raise ValueError(f"Point outside the selected paths: {name}")
+        marks[name] = DetailMark(item["mark"], (name,), (xy[name],), (project(xy[name]),), name, tuple(item["offset"]))
+    if anchor not in marks or (overview and anchor not in overview):
+        raise ValueError("Show the same origin point in the overview and detail")
+    if "angle" in view:
+        marks[view["id"]] = detail_arc(view, marks, xy, origin)
+    return marks
+
+
+def validate_detail_placement(fixture):
+    settings = fixture["presentation"]
+    states = fixture.get("states", {})
+    owners = [fixture, settings, states, *states.values(), *settings.get("panels", []),
+              settings.get("before", {}), settings.get("after", {})]
+    if any("detail" in owner for owner in owners):
+        raise ValueError("Detail records require the linked_detail presentation")
+
+
+def linked_views(fixture):
+    """Resolve cropped segments and angle measurements in one coordinate system."""
+    try:
+        settings = fixture["presentation"]
+        if (fixture.keys() - {"id", "scene", "source", "vertices", "edges", "faces", "presentation", "render_filenames"}
+                or fixture["vertices"] != {} or fixture["edges"] != [] or fixture["faces"] != []):
+            raise ValueError("A linked detail uses an empty mesh")
+        if settings.keys() != {"layout", "view", "resolution", "ortho_scale", "label_size", "detail"}:
+            raise ValueError("Use one fixed linked detail camera")
+        size, height = settings["resolution"], settings["ortho_scale"]
+        if (settings["layout"] != "linked_detail" or settings["view"] != [0, 0, 1]
+                or not all(map(finite_number, settings["view"])) or not finite_pair(size)
+                or not all(type(n) is int for n in size) or not 4 <= size[0] <= size[1] <= 65536
+                or not finite_number(height) or not .001 <= height <= 1e4
+                or not finite_number(settings["label_size"]) or not 0 < settings["label_size"] <= height):
+            raise ValueError("Expected a portrait or square XY construction")
+        detail = settings["detail"]
+        if detail.keys() != {"points", "segments", "views"}:
+            raise ValueError("Expected one planar construction and its views")
+        xy, segments, points = detail_model(detail)
+        views = detail_records(detail["views"])
+        if (len(views) < 2 or next(iter(views)) != "overview" or views.keys() & (xy.keys() | segments.keys())):
+            raise ValueError("Expected an overview followed by named details")
+        result = {}
+        band = height/len(views)
+        for index, (name, view) in enumerate(views.items()):
+            shift = height/2 - (index+.5)*band
+            marks = detail_panel(view, xy, segments, points, shift, result.get("overview"))
+            if index and view["scale"] <= views["overview"]["scale"]:
+                raise ValueError("A detail must enlarge the overview")
+            for mark in marks.values():
+                coords = mark.points
+                if mark.label:
+                    coords += (along(mark.anchor, mark.offset, 1),)
+                if any(not (abs(x) <= height*size[0]/size[1]/2 and abs(y-shift) <= band/2) for x, y in coords):
+                    raise ValueError(f"Out of frame or nonfinite: {mark.ids}")
+                if any(dist(a, b) < 1e-8 for a, b in zip(mark.points, mark.points[1:])):
+                    raise ValueError(f"Collapsed path: {mark.ids}")
+            result[name] = marks
+        return result
+    except (KeyError, TypeError, AttributeError, OverflowError) as exc:
+        raise ValueError(f"Invalid linked detail: {exc}") from exc
+
+
 def validate_outlines(panel, state):
     layout = panel.get("layout")
     if layout not in ("before_after", "mesh_outline"):
