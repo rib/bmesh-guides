@@ -15,6 +15,76 @@ def pair(identity):
     return next(item for item in FIXTURES + DATA["samples"] if item["id"] == identity)
 
 
+class VertexNameTests(unittest.TestCase):
+    def test_collapse_chain(self):
+        fixture = copy.deepcopy(pair("collapse-chain"))
+        before, after = pair_states(fixture).values()
+        self.assertEqual(before.vertices, {f"v{i}": [x, 0, 0] for i, x in enumerate((0, 1, 3, 7))})
+        self.assertEqual(list(before.edges.items()), [
+            ("e0", ("v0", "v1")), ("e1", ("v1", "v2")), ("e2", ("v2", "v3"))])
+        self.assertEqual(before.disks, {"v0": ["e0"], "v1": ["e0", "e1"], "v2": ["e1", "e2"], "v3": ["e2"]})
+        self.assertEqual(before.radials, {"e0": [], "e1": [], "e2": []})
+        survivor = before.edges["e2"][0]
+        centre = sum(before.vertices[v][0] for edge in before.edges.values() for v in edge) / 6
+        self.assertEqual(after.vertices, {survivor: [centre, 0, 0]})
+        self.assertEqual(after.edges, {})
+        self.assertEqual(after.disks, {survivor: []})
+        self.assertIsNone(after.disk_entries[survivor])
+        settings = fixture["presentation"]
+        self.assertEqual(settings["moved_vertices"], [survivor])
+        self.assertEqual(settings["after"]["vertex_labels"], [survivor])
+        self.assertEqual(settings["after"].pop("vertex_names"), {survivor: "v_m"})
+        plain = pair_states(fixture)
+        self.assertEqual(before.snapshot(), plain["before"].snapshot())
+        self.assertEqual(after.snapshot(), plain["after"].snapshot())
+
+    def test_panel_vertex_names(self):
+        from radial_topology import vertex_name
+        fixture = copy.deepcopy(pair("transform-quad"))
+        upper, lower = (fixture["presentation"][key] for key in ("before", "after"))
+        for panel in (upper, lower):
+            self.assertEqual(vertex_name(panel, "0"), "0")
+        upper["vertex_names"] = {}
+        self.assertEqual(vertex_name(upper, "0"), "0")
+        lower["vertex_names"] = {"0": "c'"}
+        pair_states(fixture)
+        self.assertEqual(vertex_name(lower, "0"), "c'")
+        self.assertEqual(vertex_name(lower, "2"), "2")
+        upper["vertex_names"] = {"0": "o", "1": "o", "2": "B 2"}
+        upper["vertex_labels"] = ["0", "2"]
+        pair_states(fixture)
+        self.assertEqual([vertex_name(upper, v) for v in upper["vertex_labels"]], ["o", "B 2"])
+        self.assertEqual(vertex_name(lower, "0"), "c'")
+        del lower["vertex_names"]
+        pair_states(fixture)
+        self.assertEqual(vertex_name(lower, "0"), "0")
+
+    def test_invalid_vertex_names(self):
+        fixture = copy.deepcopy(pair("collapse-chain"))
+        lower = fixture["presentation"]["after"]
+        for names in ({"v0": "gone"}, None, [], "v2", {"v2": 1}, {"v2": ""}, {"v2": " "},
+                      {"v2": " a"}, {"v2": "a "}, {"v2": "a\nb"}, {"v2": "v\x00m"}):
+            lower["vertex_names"] = names
+            with self.subTest(names=names), self.assertRaises(ValueError):
+                pair_states(fixture)
+        lower["vertex_names"] = {"v2": "v_m"}
+        for labels in (["v_m"], ["v2", "v2"]):
+            lower["vertex_labels"] = labels
+            with self.assertRaises(ValueError):
+                pair_states(fixture)
+
+    def test_vertex_name_placement(self):
+        fixture = copy.deepcopy(pair("collapse-chain"))
+        for owner in (fixture, fixture["presentation"], *fixture["states"].values()):
+            owner["vertex_names"] = {}
+            with self.assertRaises(ValueError):
+                pair_states(fixture)
+            del owner["vertex_names"]
+        single = pair("crossed-strip")
+        with self.assertRaises(ValueError):
+            validate_panel(single["presentation"] | {"vertex_names": {}}, Topology(single), "single")
+
+
 class OutlineTests(unittest.TestCase):
     def check_mesh(self, model, vertices, edges, walks):
         state = Topology(model)

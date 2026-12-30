@@ -106,7 +106,18 @@ def panel_heading(panel, key):
     return heading
 
 
+def vertex_name(panel, vertex):
+    return panel.get("vertex_names", {}).get(vertex, vertex)
+
+
 def validate_panel(panel, state, key):
+    if "vertex_names" in panel:
+        names = panel["vertex_names"]
+        if key not in ("before", "after") or not isinstance(names, dict) or not names.keys() <= state.vertices.keys():
+            raise ValueError(f"Invalid vertex name map in {key}")
+        for vertex, name in names.items():
+            if not isinstance(name, str) or not name or not name.isprintable() or name != name.strip():
+                raise ValueError(f"Invalid name for vertex {vertex} in {key}")
     for domain, elements in (("vertex", state.vertices), ("edge", state.edges),
                              ("face", state.faces), ("loop", state.loops)):
         plural = "vertices" if domain == "vertex" else domain + "s"
@@ -262,6 +273,8 @@ def pair_states(fixture):
         raise ValueError("Display groups belong to individual panels")
     if any("outline_faces" in item for item in (fixture, settings, *fixture["states"].values())):
         raise ValueError("Outlines belong to individual panels")
+    if any("vertex_names" in item for item in (fixture, settings, *fixture["states"].values())):
+        raise ValueError("Vertex names belong to individual panels")
     outlining = any("outline_faces" in settings[key] for key in ("before", "after"))
     displacing = any("display_groups" in settings[key] for key in ("before", "after"))
     offsets = {}

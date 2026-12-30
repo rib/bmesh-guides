@@ -9435,6 +9435,57 @@
         },
         "winding_head_length": 0.25
       }
+    },
+    {
+      "id": "collapse-chain",
+      "scene": "Sample Collapse chain",
+      "source": "operators/COLLAPSE.md §§4.1–4.2",
+      "states": {
+        "before": {
+          "vertices": {"v0": [0, 0, 0], "v1": [1, 0, 0], "v2": [3, 0, 0], "v3": [7, 0, 0]},
+          "edges": [
+            {"id": "e0", "vertices": ["v0", "v1"]},
+            {"id": "e1", "vertices": ["v1", "v2"]},
+            {"id": "e2", "vertices": ["v2", "v3"]}
+          ],
+          "faces": []
+        },
+        "after": {
+          "vertices": {"v2": [2.5, 0, 0]},
+          "edges": [],
+          "faces": []
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 8.4,
+        "resolution": [1440, 1440],
+        "model_scale": 1,
+        "model_offset": [-3.5, -0.28],
+        "label_size": 0.44,
+        "moved_vertices": ["v2"],
+        "before": {
+          "vertex_labels": ["v0", "v1", "v2", "v3"],
+          "edge_labels": ["e0", "e1", "e2"],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "label_offsets": {
+            "v0": [0, -0.43], "v1": [0, -0.43], "v2": [0, -0.43], "v3": [0, -0.43],
+            "e0": [0, 0.41], "e1": [0, 0.41], "e2": [0, 0.41]
+          }
+        },
+        "after": {
+          "vertex_labels": ["v2"],
+          "vertex_names": {"v2": "v_m"},
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "label_offsets": {"v2": [0, -0.43]}
+        }
+      }
     }
   ]
 }

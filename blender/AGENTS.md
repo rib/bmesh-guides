@@ -99,7 +99,8 @@ use a single measured section in `figures`. The seed circles and
 the transformed quad each use a measured pair. Keep the three display
 group samples and the `icosphere-projection` motion sample in `samples`.
 Keep the four outline samples `crossed-strip`, `reflex-pentagon`,
-`fold-perimeter` and `fan-b` there too. Select samples only in scratch.
+`fold-perimeter` and `fan-b` there too, along with the `collapse-chain`
+vertex name sample. Select samples only in scratch.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.
@@ -191,6 +192,11 @@ Check port 9876 before launching a second listener.
   for its dot, incident edges, corners and labels. Use one view
   without rotations or overrides. Keep display offsets fixed.
   Select the sample from `samples` in a scratch copy of `fixtures.json`.
+- Set `vertex_names` inside either panel of a pair. Each omitted
+  name defaults to the ID. In `collapse-chain` the lower panel
+  maps v2 to v_m. Anchor the label to v2 at its new position.
+  Keep selections, offsets and metadata tied to IDs even when two
+  vertices share a name. Select the sample from `samples` in scratch.
 - Name alternatives with `presentation.before.heading` above and
   `presentation.after.heading` below. Each heading replaces just that
   panel’s “Before” or “After” text. Keep `before` and `after` as the

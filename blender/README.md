@@ -850,6 +850,24 @@ N appears above the chord BC after projection. Run
 To render the pair use the [scratch recipe](#check-one-pair-in-scratch)
 with `id=icosphere-projection` and select from `samples`.
 
+To change a vertex label, set `vertex_names` in `presentation.before`
+or `presentation.after`. Each panel maps its own vertex IDs to text.
+Use printable, nonempty names without surrounding whitespace.
+Missing keys display the ID. Multiple vertices can share a name.
+Keep `vertex_labels`, offsets, highlights, measurements and edge
+endpoints keyed by ID. Naming a vertex leaves it unlabelled unless
+`vertex_labels` selects it.
+
+The `collapse-chain` sample follows
+[Collapse §§4.1–4.2](../operators/COLLAPSE.md#4-survivor-and-centroid-rules).
+Visit e0, e1 and e2 in order. The first endpoint of e2, v2, survives
+at x = (0 + 1 + 1 + 3 + 3 + 7) / 6 = 2.5. The upper panel displays
+v2 at x = 3. In the lower panel `"vertex_names": {"v2": "v_m"}`
+labels the isolated vertex at its new position. Select
+`id=collapse-chain` from `samples` in the
+[scratch recipe](#check-one-pair-in-scratch). Run
+`python3 -m unittest test_topology.VertexNameTests` in this directory.
+
 Set `presentation.before.heading` to name the upper mesh and
 `presentation.after.heading` to name the lower mesh. Omit either field
 to keep “Before” or “After” in that panel. The same defaults apply to

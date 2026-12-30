@@ -520,7 +520,8 @@ class Illustration:
             vertex = self.sphere(vertex_id, position, radius, material, "Vertices", vertex_id, "vertex")
             vertex["rm_highlight"] = highlight
             if vertex_id in self.settings["vertex_labels"]:
-                self.label(vertex_id, position, domain="vertex_label")
+                name = topology_module.vertex_name(self.settings, vertex_id)
+                self.label(vertex_id, position, content=name, domain="vertex_label")
 
     def diagram(self):
         settings = self.settings["cycle"]
@@ -877,6 +878,8 @@ def build_all(style_name="light", view_overrides=None):
                 raise ValueError("Display groups have a fixed view")
             measured = any("section" in settings[key] for key in ("before", "after"))
         else:
+            if any("vertex_names" in owner for owner in (fixture, settings, *settings.get("panels", []))):
+                raise ValueError("Vertex names require a before_after panel")
             topology = Topology(fixture)
             if "display_groups" in settings:
                 raise ValueError("Display groups require a before_after panel")

@@ -263,7 +263,7 @@ def verify_overview_label(label, panel, snapshot, vertices, inverse, face_names)
     offset = Vector(panel.get("label_offsets", {}).get(element, [0, 0.2])) * panel.get("zoom", 1)
     assert ((inverse @ (label.matrix_world.translation - anchor)).xy - offset).length < 1e-5
     if domain == "vertex_label":
-        assert label.data.body == element
+        assert label.data.body == panel.get("vertex_names", {}).get(element, element), label.name
         assert (anchor - vertices[panel_id, element]).length < 1e-5
     elif domain == "edge_label":
         assert label.data.body == element
