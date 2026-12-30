@@ -49,6 +49,15 @@ no geometry.)
 Transform moves verts and nothing else. Take a unit quad and apply a transform
 that scales by 2 in `x`, translates by `+1` in `y`, and leaves `z` alone:
 
+[![The unit quad doubles in width and rises one unit. Edge 0–1 moves from y = 0 to y = 1.](../assets/illustrations/transform-quad-light.webp)](../assets/illustrations/transform-quad-light.webp)
+
+*The numbers inside the quad identify vertices. Read x along the bottom
+and y on the left. Vertex 0 moves to (0, 1), the old position of vertex 3.
+Vertex 3 moves to (0, 2).*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    before (unit quad in the z = 0 plane):
 
@@ -64,6 +73,8 @@ that scales by 2 in `x`, translates by `+1` in `y`, and leaves `z` alone:
                              same 4 verts, same 4 edges, same 1 face;
                              only the coordinates changed.
 ```
+
+</details>
 
 The element counts are **invariant**: 4 V / 4 E / 1 F before and after. The
 edge `{0, 1}` is still the edge `{0, 1}`; the face is still the same loop cycle

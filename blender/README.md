@@ -116,6 +116,7 @@ they do not execute automatically.
 | `RM.95 Holes Fill spurs` | A spur touches the selected wire hexagon at one vertex. | Follow 3 → 6 → 7 → 3 above and 5 → 6 → 7 → 5 below. |
 | `RM.96 Offset caps` | The selected edge ends at v. | Follow the cap u → r → d above and the healed edge from v to the right boundary below. |
 | `RM.97 Solidify wings` | Three input quads share one spine. | Wing 0 uses 1→0. Wings 1 and 2 both use 0→1. |
+| `RM.98 Transform quad` | A unit quad doubles in width and rises one unit. | Follow 0 → 1 → 2 → 3 → 0 counterclockwise in both views. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -231,7 +232,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all ninety-nine renders using MCP `look(image=absolute_path)` or the local
+Inspect all 100 renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -783,6 +784,12 @@ wings. In the whole input, wing 2 overlaps wing 1 in projection.
 The two 0→1 arrows stay separate because the inset on wing 2
 is larger. Face opacity 0.33 keeps the rear arrow visible.
 
+The eighty-eighth pair shows the unit quad in
+[Transform §2](../operators/TRANSFORM.md#2-the-structural-picture).
+All four vertices move. Vertex 0 reaches the old position of
+vertex 3 at (0, 1). The fixed ticks show edge 0–1 growing from
+one unit to two as it rises from y = 0 to y = 1.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -996,6 +1003,10 @@ Use `id=subdivide-edgering-radius` in the scratch recipe.
 under “Seed 0” and to vertex 1 under “Seed 1”. The squared
 distances from the centres to vertex 2 are 1.17 and 0.90.
 Use `id=find-doubles-open-seed` in the scratch recipe.
+
+`transform-quad` uses fixed XY points for the two rulers. The ticks
+stay in place as the vertices move. Use `id=transform-quad` in the
+scratch recipe.
 
 ### Choose the mesh focus
 
@@ -1262,6 +1273,7 @@ The seed circles render at 1440 × 2880 as `find-doubles-open-seed-light.png`.
 The two spurs render at 1440 × 2880 as `holes-fill-spurs-light.png`.
 The cap settings render at 1440 × 2880 as `offset-caps-light.png`.
 The input wings render at 1440 × 2880 as `solidify-wings-light.png`.
+The quad renders at 1440 × 2880 as `transform-quad-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1297,8 +1309,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `subdivide-edges-strip-cuts`, `subdivide-edges-tri-corner`,
 `triangle-fill-hexagon`, `triangle-fill-hole`, `wireframe-struts`,
 `offset-rows-first`, `offset-rows-second`, `offset-rail`, `wireframe-window`,
-`edgenet-prepare-pairings`, `find-doubles-open-seed`, `holes-fill-spurs`, `offset-caps`
-or `solidify-wings`
+`edgenet-prepare-pairings`, `find-doubles-open-seed`, `holes-fill-spurs`, `offset-caps`,
+`solidify-wings` or `transform-quad`
 to inspect another pair.
 
 ```bash

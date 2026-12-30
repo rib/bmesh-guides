@@ -8809,6 +8809,112 @@
           }
         }
       }
+    },
+    {
+      "id": "transform-quad",
+      "scene": "RM.98 Transform quad",
+      "source": "operators/TRANSFORM.md §2",
+      "states": {
+        "before": {
+          "vertices": {"0": [0, 0, 0], "1": [1, 0, 0], "2": [1, 1, 0], "3": [0, 1, 0]},
+          "edges": [
+            {"id": "e3", "vertices": ["3", "0"]},
+            {"id": "e0", "vertices": ["0", "1"]},
+            {"id": "e1", "vertices": ["1", "2"]},
+            {"id": "e2", "vertices": ["2", "3"]}
+          ],
+          "faces": [{"id": "f", "vertices": ["0", "1", "2", "3"], "edges": ["e0", "e1", "e2", "e3"], "loops": ["L0", "L1", "L2", "L3"]}]
+        },
+        "after": {
+          "vertices": {"0": [0, 1, 0], "1": [2, 1, 0], "2": [2, 2, 0], "3": [0, 2, 0]},
+          "edges": [
+            {"id": "e3", "vertices": ["3", "0"]},
+            {"id": "e0", "vertices": ["0", "1"]},
+            {"id": "e1", "vertices": ["1", "2"]},
+            {"id": "e2", "vertices": ["2", "3"]}
+          ],
+          "faces": [{"id": "f", "vertices": ["0", "1", "2", "3"], "edges": ["e0", "e1", "e2", "e3"], "loops": ["L0", "L1", "L2", "L3"]}]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 14,
+        "resolution": [1440, 2880],
+        "model_scale": 2.32,
+        "model_offset": [-1.79, -2.06],
+        "moved_vertices": ["0", "1", "2", "3"],
+        "label_size": 0.46,
+        "label_offsets": {"0": [0.35, 0.35], "1": [-0.35, 0.35], "2": [-0.35, -0.35], "3": [0.35, -0.35]},
+        "before": {
+          "vertex_labels": ["0", "1", "2", "3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": ["e0", "e1", "e2", "e3"],
+          "highlight_loops": [],
+          "section": {
+            "points": [
+              {"id": "x0", "xy": [0, -0.24]},
+              {"id": "x0out", "xy": [0, -0.36], "label": "0", "offset": [0, -0.34]},
+              {"id": "x1", "xy": [1, -0.24]},
+              {"id": "x1out", "xy": [1, -0.36], "label": "1", "offset": [0, -0.34]},
+              {"id": "x2", "xy": [2, -0.24]},
+              {"id": "x2out", "xy": [2, -0.36], "label": "2", "offset": [0, -0.34]},
+              {"id": "y0", "xy": [-0.24, 0]},
+              {"id": "y0out", "xy": [-0.36, 0], "label": "0", "offset": [-0.34, 0]},
+              {"id": "y1", "xy": [-0.24, 1]},
+              {"id": "y1out", "xy": [-0.36, 1], "label": "1", "offset": [-0.34, 0]},
+              {"id": "y2", "xy": [-0.24, 2]},
+              {"id": "y2out", "xy": [-0.36, 2], "label": "2", "offset": [-0.34, 0]}
+            ],
+            "paths": [
+              {"id": "tickx0", "role": "guide", "points": ["x0", "x0out"]},
+              {"id": "tickx1", "role": "guide", "points": ["x1", "x1out"]},
+              {"id": "tickx2", "role": "guide", "points": ["x2", "x2out"]},
+              {"id": "xScale", "role": "guide", "points": ["x0", "x2"]},
+              {"id": "ticky0", "role": "guide", "points": ["y0", "y0out"]},
+              {"id": "ticky1", "role": "guide", "points": ["y1", "y1out"]},
+              {"id": "ticky2", "role": "guide", "points": ["y2", "y2out"]},
+              {"id": "yScale", "role": "guide", "points": ["y0", "y2"]}
+            ]
+          }
+        },
+        "after": {
+          "vertex_labels": ["0", "1", "2", "3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": ["e0", "e1", "e2", "e3"],
+          "highlight_loops": [],
+          "section": {
+            "points": [
+              {"id": "x0", "xy": [0, -0.24]},
+              {"id": "x0out", "xy": [0, -0.36], "label": "0", "offset": [0, -0.34]},
+              {"id": "x1", "xy": [1, -0.24]},
+              {"id": "x1out", "xy": [1, -0.36], "label": "1", "offset": [0, -0.34]},
+              {"id": "x2", "xy": [2, -0.24]},
+              {"id": "x2out", "xy": [2, -0.36], "label": "2", "offset": [0, -0.34]},
+              {"id": "y0", "xy": [-0.24, 0]},
+              {"id": "y0out", "xy": [-0.36, 0], "label": "0", "offset": [-0.34, 0]},
+              {"id": "y1", "xy": [-0.24, 1]},
+              {"id": "y1out", "xy": [-0.36, 1], "label": "1", "offset": [-0.34, 0]},
+              {"id": "y2", "xy": [-0.24, 2]},
+              {"id": "y2out", "xy": [-0.36, 2], "label": "2", "offset": [-0.34, 0]}
+            ],
+            "paths": [
+              {"id": "tickx0", "role": "guide", "points": ["x0", "x0out"]},
+              {"id": "tickx1", "role": "guide", "points": ["x1", "x1out"]},
+              {"id": "tickx2", "role": "guide", "points": ["x2", "x2out"]},
+              {"id": "xScale", "role": "guide", "points": ["x0", "x2"]},
+              {"id": "ticky0", "role": "guide", "points": ["y0", "y0out"]},
+              {"id": "ticky1", "role": "guide", "points": ["y1", "y1out"]},
+              {"id": "ticky2", "role": "guide", "points": ["y2", "y2out"]},
+              {"id": "yScale", "role": "guide", "points": ["y0", "y2"]}
+            ]
+          }
+        }
+      }
     }
   ],
   "samples": [
