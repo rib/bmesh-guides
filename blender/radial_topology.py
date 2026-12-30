@@ -115,6 +115,8 @@ def validate_panel(panel, state, key):
             ids = panel[option] if option == labels else panel.get(option, [])
             if len(set(ids)) != len(ids) or not set(ids) <= elements.keys():
                 raise ValueError(f"Invalid {key} {option}: {ids}")
+    if panel.get("layout") == "mesh_outline" or "outline_faces" in panel:
+        validate_outlines(panel, state)
     selected = panel["highlight_loops"]
     if not set(panel["loop_labels"]).issubset(selected):
         raise ValueError(f"Unmarked loop label in {key}")
@@ -137,21 +139,70 @@ def validate_frame(panel):
         raise ValueError("Invalid display transform")
 
 
-def display_positions(panel, vertices):
-    """Return offsets and projected positions before the shared panel translation."""
-    groups = panel.get("display_groups")
-    if not isinstance(groups, list) or not groups:
-        raise ValueError("Expected display groups in the panel")
-    validate_frame(panel)
-    view, scale, frame = panel["view"], panel["model_scale"], panel["ortho_scale"]
+def project_vertices(panel, vertices):
+    view, scale = panel["view"], panel["model_scale"]
     # Match the camera's up reference. Translation cancels in the separation tests.
     x, y, z = (v / hypot(*view) for v in view)
     axis = (z, 0, -x) if abs(z) > .99 else (-y, x, 0)
     right = tuple(v / hypot(*axis) for v in axis)
     a, b, c = right
     up = (y * c - z * b, z * a - x * c, x * b - y * a)
-    projected = {v: tuple(scale * sum(i * j for i, j in zip(point, axis)) for axis in (right, up))
-                 for v, point in vertices.items()}
+    return {v: tuple(scale * sum(i * j for i, j in zip(point, axis)) for axis in (right, up))
+            for v, point in vertices.items()}
+
+
+def validate_outlines(panel, state):
+    layout = panel.get("layout")
+    if layout not in ("before_after", "mesh_outline"):
+        raise ValueError("Use outline_faces on a mesh_outline view or a before_after panel")
+    if layout == "mesh_outline" and {"before", "after", "moved_vertices", "heading", "panels"} & panel.keys():
+        raise ValueError("A single outline has no panel settings")
+    if {"model_view", "model_rotation", "model_roll", "camera_roll", "display_groups", "section",
+            "highlight_overlay"} & panel.keys():
+        raise ValueError("Outlines need a fixed view and complete edges")
+    size = panel.get("resolution")
+    if not finite_pair(size) or not all(type(n) is int for n in size) or not 0 < size[0] <= size[1]:
+        raise ValueError("Invalid outline dimensions")
+    validate_frame(panel)
+    outlines = panel.get("outline_faces")
+    if not isinstance(outlines, dict) or not outlines or not outlines.keys() <= state.faces.keys():
+        raise ValueError("Expected one or more known outline faces")
+    projected = project_vertices(panel, state.vertices)
+    for face, records in outlines.items():
+        boundary = state.faces[face]
+        if not isinstance(records, dict) or records.keys() != set(boundary):
+            raise ValueError(f"Supply one inset per loop on {face}")
+        if not records.keys() <= set(panel.get("highlight_loops", [])):
+            raise ValueError(f"Highlight every loop on {face}")
+        starts = {}
+        for member, record in records.items():
+            if not isinstance(record, dict) or record.keys() != {"offset", "tip"}:
+                raise ValueError(f"Missing or extra inset field: {member}")
+            offset, tip = record["offset"], record["tip"]
+            if not finite_pair(offset) or not any(offset) or not finite_number(tip) or not 0 < tip < 1:
+                raise ValueError(f"Invalid inset: {member}")
+            vertex = state.loops[member].vertex
+            start = tuple(a + b for a, b in zip(projected[vertex], offset))
+            if any(dist(start, point) <= dist(start, projected[vertex]) for v, point in projected.items() if v != vertex):
+                raise ValueError(f"Inset must be closest to {vertex}: {member}")
+            starts[member] = start
+        for member in boundary:
+            loop = state.loops[member]
+            source = projected[loop.vertex]
+            target = projected[state.loops[loop.next].vertex]
+            if dist(source, target) < 1e-8 or sum(
+                    (b - a) * (d - c) for a, b, c, d in zip(source, target, starts[member], starts[loop.next])) <= 0:
+                raise ValueError(f"Collapsed or reversed inset side: {member}")
+
+
+def display_positions(panel, vertices):
+    """Return offsets and projected positions before the shared panel translation."""
+    groups = panel.get("display_groups")
+    if not isinstance(groups, list) or not groups:
+        raise ValueError("Expected display groups in the panel")
+    validate_frame(panel)
+    frame = panel["ortho_scale"]
+    projected = project_vertices(panel, vertices)
     offsets = {}
     sources = {}
     for group in groups:
@@ -199,7 +250,9 @@ def display_positions(panel, vertices):
 
 def pair_states(fixture):
     settings = fixture["presentation"]
-    if "panels" in settings or settings["resolution"][0] > settings["resolution"][1]:
+    size = settings.get("resolution")
+    if ("panels" in settings or not finite_pair(size) or not all(type(n) is int for n in size)
+            or not 0 < size[0] <= size[1]):
         raise ValueError("A pair needs one square or portrait frame")
     if "heading" in settings:
         raise ValueError("Headings belong to individual panels")
@@ -207,10 +260,15 @@ def pair_states(fixture):
         raise ValueError("Put measurements in the panel that owns them")
     if "display_groups" in settings:
         raise ValueError("Display groups belong to individual panels")
+    if any("outline_faces" in item for item in (fixture, settings, *fixture["states"].values())):
+        raise ValueError("Outlines belong to individual panels")
+    outlining = any("outline_faces" in settings[key] for key in ("before", "after"))
     displacing = any("display_groups" in settings[key] for key in ("before", "after"))
     offsets = {}
     measured = any("section" in settings[key] for key in ("before", "after"))
     rotations = {"model_view", "model_rotation", "model_roll", "camera_roll"}
+    if outlining and (displacing or measured or rotations & settings.keys()):
+        raise ValueError("Outline pairs need a fixed view without measurements or display groups")
     if displacing and (measured or rotations & settings.keys()):
         raise ValueError("Use display groups without measurements or rotation")
     declared = settings.get("moved_vertices", [])
@@ -228,12 +286,12 @@ def pair_states(fixture):
             raise ValueError(f"Use shared framing for {key}")
         if "moved_vertices" in panel or "moved_vertices" in fixture["states"][key]:
             raise ValueError("Declare moved_vertices once in the shared presentation")
-        if (measured or displacing or declared) and rotations & panel.keys():
+        if (measured or displacing or declared or outlining) and rotations & panel.keys():
             raise ValueError(f"Use the same frame in {key}")
         if "section" in panel:
             validate_section(settings | panel, state.vertices)
         panel_heading(panel, key)
-        validate_panel(panel, state, key)
+        validate_panel(settings | panel if "outline_faces" in panel else panel, state, key)
         offsets[key] = {}
         if "display_groups" in panel:
             offsets[key], _ = display_positions(settings | panel, state.vertices)

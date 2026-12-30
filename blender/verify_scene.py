@@ -104,7 +104,7 @@ def verify_projected_radial(scene, base, loop_markers, arrows, centre, axis, ent
         assert abs(sweep - sum(turns) - gap) < 1e-4, "Radial arc must stop at the requested gap before its successor"
 
 
-def verify_inset_winding(objects, members, snapshot, vertex_positions, panel, panel_id):
+def verify_inset_winding(objects, members, snapshot, vertex_positions, panel, panel_id, inverse=None):
     member_set = set(members)
     glyphs = {obj["rm_element_id"]: obj for obj in objects
               if obj.get("rm_domain") == "spatial_loop_direction" and "rm_arrow_start" in obj}
@@ -125,24 +125,39 @@ def verify_inset_winding(objects, members, snapshot, vertex_positions, panel, pa
     for face in faces:
         boundary = snapshot["faces"][face]
         vertices = [vertex_positions[(panel_id, snapshot["loops"][member]["vertex"])] for member in boundary]
-        face_normal = normal(vertices)
-        inset = insets.get(face, default_inset) * scale
+        records = panel.get("outline_faces", {}).get(face)
+        if records:
+            depth = max((inverse @ point).z for point in vertex_positions.values()) + 0.25
+        else:
+            face_normal = normal(vertices)
+            inset = insets.get(face, default_inset) * scale
         if linked_sides:
             points = [Vector(dots[member]["rm_anchor_position"]) for member in boundary + boundary[:1]]
         else:
             perimeter = perimeters[face]
             points = curve_points(perimeter)
             assert json.loads(perimeter["rm_boundary_loops"]) == boundary
-            assert abs(perimeter["rm_perimeter_inset"] - inset) < 1e-5
+            if records:
+                verify_mark_stroke(perimeter, 0.009)
+            else:
+                assert abs(perimeter["rm_perimeter_inset"] - inset) < 1e-5
             assert len(points) == len(vertices) + 1 and (points[0] - points[-1]).length < 1e-5
 
         for index, member in enumerate(boundary):
             source, target = vertices[index], vertices[(index + 1) % len(vertices)]
-            winding = (target - source).normalized()
             start, end = points[index:index + 2]
-            assert (end - start).normalized().dot(winding) > 0.9999
-            assert abs((start - source).dot(face_normal.cross(winding)) - inset) < 1e-5
-            assert abs((start - source).dot(face_normal)) < 1e-5
+            if records:
+                expected = inverse @ source
+                expected.z = depth
+                expected += Vector((*records[member]["offset"], 0))
+                assert (inverse @ start - expected).length < 1e-5, f"Displaced outline: {member}"
+                winding = (end - start).normalized()
+                assert winding.dot(target - source) > 0
+            else:
+                winding = (target - source).normalized()
+                assert (end - start).normalized().dot(winding) > 0.9999
+                assert abs((start - source).dot(face_normal.cross(winding)) - inset) < 1e-5
+                assert abs((start - source).dot(face_normal)) < 1e-5
             if member in glyphs:
                 glyph = glyphs[member]
                 dot = dots[member]
@@ -153,6 +168,8 @@ def verify_inset_winding(objects, members, snapshot, vertex_positions, panel, pa
                 assert (Vector(dot["rm_anchor_position"]) - start).length < 1e-5
                 assert dot.data.materials[0] == glyph.data.materials[0]
                 tip = Vector(glyph["rm_arrow_end"]) - start
+                if records:
+                    assert (tip - (end - start) * records[member]["tip"]).length < 1e-5, member
                 assert tip.cross(winding).length < 1e-5
                 assert 0 < tip.dot(winding) < (end - start).length
                 sides[member] = (start, end, glyph)
@@ -686,6 +703,17 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
     offset.y += shift
     positions = {v: Vector(coords) * panel["model_scale"] + inverse.inverted() @ offset
                  for v, coords in state["vertices"].items()}
+    outlines = panel.get("outline_faces", {})
+    if outlines:
+        verify_view(scene, panel)
+        assert abs(scene.camera.data.ortho_scale - panel["ortho_scale"]) < 1e-5
+        assert (inverse @ scene.camera.matrix_world.translation - Vector((0, 0, 20))).length < 1e-5
+        assert scene.render.resolution_percentage == 100
+        assert all(not collection.hide_render for collection in scene.collection.children_recursive)
+        for obj in objects:
+            for point in obj.bound_box:
+                depth = 20 - (inverse @ (obj.matrix_world @ Vector(point))).z
+                assert scene.camera.data.clip_start < depth < scene.camera.data.clip_end
     if "display_groups" in panel:
         verify_correspondence(scene, objects, panel, inverse, shift, positions)
         objects = [obj for obj in objects if obj.get("rm_domain") != "correspondence"]
@@ -722,13 +750,13 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
             scale = panel["model_scale"]
             recovered[vertex] = (centre - inverse.inverted() @ translation) / scale
             assert (recovered[vertex] - Vector(state["vertices"][vertex])).length * scale < 1e-5, dot.name
-        if "display_groups" in panel:
+        if outlines or "display_groups" in panel:
             highlight = vertex in panel.get("highlight_vertices", [])
             assert dot["rm_highlight"] == highlight
             material = panel.get("vertex_highlight_material", "ink") if highlight else (
                 "context_vertex" if panel.get("muted_context") else "vertex")
             verify_mark_material(dot, style, material)
-        if "section" in panel or "display_groups" in panel:
+        if outlines or "section" in panel or "display_groups" in panel:
             factor = 1.15 if vertex in panel.get("highlight_vertices", []) else 0.6 if panel.get("muted_context") else 1
             radius = style["vertex_radius"] * factor
             assert all(abs(size - 2 * radius) < 1e-5 for size in dot.dimensions)
@@ -741,12 +769,15 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
         assert stroke.active_material.name.endswith("/" + role)
         radius = edge_radius * (1.65 if highlighted else 1)
         assert abs(stroke.data.bevel_depth - radius) < 1e-5
-        if "display_groups" in panel:
+        if outlines or "display_groups" in panel:
             verify_mark_material(stroke, style, role)
             verify_mark_stroke(stroke, radius)
         for point, vertex in zip(curve_points(stroke), endpoints, strict=True):
             assert (point - positions[vertex]).length < 1e-5, f"Displaced edge: {stroke.name}"
     for face, boundary in state["faces"].items():
+        if face in outlines:
+            assert ("face", face, "MESH") not in marks, f"Unexpected fill: {face}"
+            continue
         obj = marks.pop(("face", face, "MESH"))
         polygon, = obj.data.polygons
         for index, member in zip(polygon.vertices, boundary, strict=True):
@@ -764,7 +795,7 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
                 assert (Vector(label["rm_anchor_position"]) - first.lerp(last, fraction)).length < 1e-5
 
     selected = panel["highlight_loops"]
-    sides = verify_inset_winding(objects, selected, state, vertices, panel, key)
+    sides = verify_inset_winding(objects, selected, state, vertices, panel, key, inverse)
     for face in {state["loops"][member]["face"] for member in selected}:
         marks.pop(("spatial_face_perimeter", face, "CURVE"))
         for member in set(state["faces"][face]) - set(selected):
@@ -776,7 +807,21 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
         assert head == glyph
         shaft = marks.pop(("spatial_loop_direction", member, "CURVE"))
         assert shaft.active_material == glyph.active_material
-        verify_arrow_geometry(glyph, shaft, start, end, (end - start).normalized())
+        direction = (end - start).normalized()
+        verify_arrow_geometry(glyph, shaft, start, end, direction)
+        if glyph["rm_loop_face"] in outlines:
+            verify_mark_stroke(shaft, 0.022)
+            assert all(abs(size - 0.108) < 1e-5 for size in dot.dimensions)
+            tip = Vector(glyph["rm_arrow_end"])
+            length = min(panel.get("winding_head_length", 0.35), (tip - start).length * 0.36)
+            assert (curve_points(shaft)[-1] - (tip - direction * (0.75 * length))).length < 1e-5
+            front = Vector(panel["view"]).normalized()
+            across = front.cross(direction).normalized() * (0.36 * length)
+            base = tip - direction * length
+            expected = [point + front * side for side in (-0.022 * 0.52, 0.022 * 0.52)
+                        for point in (base + across, base - across, tip)]
+            for vertex, point in zip(glyph.data.vertices, expected, strict=True):
+                assert (glyph.matrix_world @ vertex.co - point).length < 1e-5
         if member in panel["loop_labels"]:
             label = marks.pop(("loop_label", member, "FONT"))
             assert label.data.body == member and label.active_material == glyph.active_material
@@ -837,7 +882,10 @@ for scene in scenes:
     if paired:
         snapshot = {key: state.snapshot() for key, state in module.pair_states(fixture).items()}
     else:
-        snapshot = module.Topology(fixture).snapshot()
+        topology = module.Topology(fixture)
+        if fixture["presentation"].get("layout") == "mesh_outline":
+            module.validate_panel(fixture["presentation"], topology, "single")
+        snapshot = topology.snapshot()
     snapshot = json.loads(json.dumps(snapshot))
     assert json.loads(scene["rm_topology"]) == snapshot, f"Stale topology: {scene.name}"
     assert scene.camera is not None and scene.camera.type == "CAMERA", f"Missing camera: {scene.name}"
@@ -848,7 +896,7 @@ for scene in scenes:
     half_width = half_extent * min(1, aspect)
     half_height = half_extent / max(1, aspect)
     if paired or "rm_panel" in scene or fixture["presentation"].get("layout") in (
-            "measured_section", "stacked", "radial_book", "polygon_walk"):
+            "measured_section", "mesh_outline", "stacked", "radial_book", "polygon_walk"):
         assert aspect <= 1 and [scene.render.resolution_x, scene.render.resolution_y] == fixture["presentation"]["resolution"]
     inverse = scene.camera.rotation_quaternion.inverted()
     for obj in scene.objects:
@@ -859,11 +907,11 @@ for scene in scenes:
             if obj.type == "FONT":
                 screen = inverse @ position
                 assert abs(screen.x) <= half_width + 0.02 and abs(screen.y) <= half_height + 0.02, f"Text outside frame: {obj.name}"
-    if fixture["presentation"].get("layout") == "measured_section":
+    if fixture["presentation"].get("layout") in ("measured_section", "mesh_outline"):
         assert json.loads(scene["rm_presentation"]) == fixture["presentation"]
         assert all("rm_panel" not in obj for obj in scene.objects)
         verify_mesh_panel(scene, None, snapshot, fixture["presentation"], inverse, 0, {})
-        print(f"Verified {scene.name}: {len(scene.objects)} objects including measurements")
+        print(f"Verified {scene.name}: {len(scene.objects)} objects in one panel")
         continue
     if paired:
         verify_pair(scene, snapshot, fixture["presentation"], inverse)

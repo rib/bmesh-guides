@@ -356,12 +356,23 @@ class Illustration:
     def face_perimeter(self, face, highlighted, draw_outline=True):
         boundary = self.topology.faces[face]
         points = [self.positions[self.topology.loops[member].vertex] for member in boundary]
-        face_normal = normal(points)
-        if face_normal.length < 1e-8:
-            raise ValueError(f"Cannot draw zero-area face: {face}")
-        default_inset = self.settings.get("spatial_perimeter_inset", 0.22)
-        inset = self.settings.get("spatial_face_insets", {}).get(face, default_inset) * self.settings.get("model_scale", 1)
-        perimeter = inset_perimeter(points, face_normal, inset, face)
+        records = self.settings.get("outline_faces", {}).get(face)
+        if records:
+            # A crossed boundary has no single inward normal. Project its corners onto one annotation plane.
+            face_normal = self.front
+            depth = max(position.dot(self.front) for position in self.positions.values()) + 0.25
+            perimeter = []
+            for member, point in zip(boundary, points):
+                x, y = self.project(point)
+                dx, dy = records[member]["offset"]
+                perimeter.append(self.screen(x + dx, y + dy, depth))
+        else:
+            face_normal = normal(points)
+            if face_normal.length < 1e-8:
+                raise ValueError(f"Cannot draw zero-area face: {face}")
+            default_inset = self.settings.get("spatial_perimeter_inset", 0.22)
+            inset = self.settings.get("spatial_face_insets", {}).get(face, default_inset) * self.settings.get("model_scale", 1)
+            perimeter = inset_perimeter(points, face_normal, inset, face)
         faint = self.settings.get("face_perimeter_material", self.face_material(face, "face_outline"))
         closed = perimeter + perimeter[:1]
         sides = dict(zip(boundary, zip(closed, closed[1:])))
@@ -369,7 +380,8 @@ class Illustration:
             return sides, face_normal
         outline = self.stroke(f"{face}/perimeter", closed, faint, 0.009, "Loops", face, "spatial_face_perimeter")
         outline["rm_boundary_loops"] = json.dumps(boundary)
-        outline["rm_perimeter_inset"] = inset
+        if not records:
+            outline["rm_perimeter_inset"] = inset
         for member, (start, end) in sides.items():
             if member in highlighted:
                 continue
@@ -470,8 +482,11 @@ class Illustration:
             highlight = face_id in highlighted_faces
             tint = highlight or not muted or self.settings.get("tint_context_faces", False)
             fill = self.face_material(face_id) if tint else "context_face"
-            face = self.mesh(face_id, points, [tuple(range(len(points)))], fill, "Surface", face_id, "face")
-            face["rm_highlight"] = highlight
+            if face_id not in self.settings.get("outline_faces", {}):
+                if normal(points).length < 1e-8:
+                    raise ValueError(f"Cannot draw zero-area face: {face_id}")
+                face = self.mesh(face_id, points, [tuple(range(len(points)))], fill, "Surface", face_id, "face")
+                face["rm_highlight"] = highlight
             if face_id in self.settings["face_labels"]:
                 weights = self.settings.get("face_label_weights", {}).get(face_id)
                 label_position = centre
@@ -481,8 +496,6 @@ class Illustration:
                     label_position = sum((position * weight for position, weight in zip(points, weights)), Vector()) / sum(weights)
                 ink = self.face_material(face_id, "face_ink") if highlight or not muted else "muted"
                 self.label(face_id, label_position, ink, face_tags.get(face_id), domain="face_label")
-            if normal(points).length < 1e-8:
-                raise ValueError(f"Cannot draw zero-area face: {face_id}")
         for edge_id, endpoints in self.topology.edges.items():
             points = [self.positions[vertex] for vertex in endpoints]
             highlight = edge_id in highlighted_edges
@@ -760,7 +773,8 @@ class Illustration:
             for member, (start, end) in sides.items():
                 if member not in selected:
                     continue
-                self.winding_arrow(member, start, start.lerp(end, 0.85), face_normal, ink, "Loops", member)
+                record = self.settings.get("outline_faces", {}).get(face, {}).get(member, {})
+                self.winding_arrow(member, start, start.lerp(end, record.get("tip", 0.85)), face_normal, ink, "Loops", member)
                 if member in self.settings["loop_labels"]:
                     self.label(member, start.lerp(end, 0.5), ink, domain="loop_label")
                 if member == entry:
@@ -787,7 +801,7 @@ class Illustration:
         if layout == "before_after":
             self.draw_before_after()
             return self.scene
-        if layout == "measured_section":
+        if layout in ("measured_section", "mesh_outline"):
             self.draw_mesh_panel()
             return self.scene
         if layout == "polygon_walk":
@@ -844,6 +858,13 @@ def build_all(style_name="light", view_overrides=None):
         settings = fixture["presentation"]
         paired = settings.get("layout") == "before_after"
         measured = settings.get("layout") == "measured_section"
+        single_outline = settings.get("layout") == "mesh_outline"
+        if "outline_faces" in fixture or ("outline_faces" in settings and not single_outline) or any(
+                "outline_faces" in panel for panel in settings.get("panels", [])):
+            raise ValueError("Declare outlines on mesh_outline views or before_after panels")
+        if (single_outline or paired and any("outline_faces" in settings[key] for key in ("before", "after"))) and (
+                fixture["id"] in (view_overrides or {})):
+            raise ValueError("Outline views are fixed")
         if "moved_vertices" in fixture or (not paired and any(
                 "moved_vertices" in panel for panel in (settings, *settings.get("panels", [])))):
             raise ValueError("moved_vertices requires a shared before_after presentation")
@@ -859,7 +880,9 @@ def build_all(style_name="light", view_overrides=None):
             topology = Topology(fixture)
             if "display_groups" in settings:
                 raise ValueError("Display groups require a before_after panel")
-            if measured:
+            if single_outline:
+                topology_module.validate_panel(settings, topology, "single")
+            elif measured:
                 topology_module.validate_section(settings, topology.vertices)
                 topology_module.validate_panel(settings, topology, "section")
             elif "heading" in settings:

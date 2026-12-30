@@ -9225,6 +9225,216 @@
           "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "crossed-strip",
+      "scene": "Sample Crossed strip",
+      "source": "operators/bevel/07-08-inconsistently-wound-flanks.md §7.8.3",
+      "vertices": {"cA": [1, 0, 0], "cB": [1, 1, 0], "sB": [1.2, 1, 0], "sA": [0.8, 0, 0]},
+      "edges": [
+        {"id": "cAcB", "vertices": ["cA", "cB"]},
+        {"id": "cBsB", "vertices": ["cB", "sB"]},
+        {"id": "sBsA", "vertices": ["sB", "sA"]},
+        {"id": "sAcA", "vertices": ["sA", "cA"]}
+      ],
+      "faces": [
+        {
+          "id": "strip",
+          "vertices": ["cA", "cB", "sB", "sA"],
+          "edges": ["cAcB", "cBsB", "sBsA", "sAcA"],
+          "loops": ["L0", "L1", "L2", "L3"]
+        }
+      ],
+      "presentation": {
+        "layout": "mesh_outline",
+        "view": [0, 0, 1],
+        "model_scale": 10,
+        "ortho_scale": 11,
+        "resolution": [1440, 2400],
+        "model_offset": [-10, -5],
+        "label_size": 0.39,
+        "vertex_labels": ["cA", "cB", "sB", "sA"],
+        "edge_labels": [],
+        "face_labels": [],
+        "loop_labels": [],
+        "highlight_loops": ["L0", "L1", "L2", "L3"],
+        "label_offsets": {"cA": [0.52, 0], "cB": [-0.52, 0], "sB": [0.52, 0], "sA": [-0.52, 0]},
+        "outline_faces": {
+          "strip": {
+            "L0": {"offset": [-0.23, 0.25], "tip": 0.23},
+            "L1": {"offset": [0.23, -0.25], "tip": 0.79},
+            "L2": {"offset": [-0.37, -0.25], "tip": 0.23},
+            "L3": {"offset": [0.37, 0.25], "tip": 0.79}
+          }
+        },
+        "winding_head_length": 0.24
+      }
+    },
+    {
+      "id": "reflex-pentagon",
+      "scene": "Sample Reflex pentagon",
+      "source": "operators/bevel/08-09-03-inner-miter.md §8.9.3.2(g)",
+      "vertices": {
+        "1": [-0.36801, 0.64257, 0.43587],
+        "2": [-0.1948, 0.71349, 0.43471],
+        "3": [0.1948, 0.71349, 0.43471],
+        "4": [0.36801, 0.64257, 0.43587],
+        "5": [0, -0.24495, 1.24495]
+      },
+      "edges": [
+        {"id": "12", "vertices": ["1", "2"]},
+        {"id": "23", "vertices": ["2", "3"]},
+        {"id": "34", "vertices": ["3", "4"]},
+        {"id": "45", "vertices": ["4", "5"]},
+        {"id": "51", "vertices": ["5", "1"]}
+      ],
+      "faces": [
+        {
+          "id": "patch",
+          "vertices": ["1", "2", "3", "4", "5"],
+          "edges": ["12", "23", "34", "45", "51"],
+          "loops": ["P1", "P2", "P3", "P4", "P5"]
+        }
+      ],
+      "presentation": {
+        "layout": "mesh_outline",
+        "view": [0, 0, 1],
+        "model_scale": 6,
+        "ortho_scale": 7.4,
+        "resolution": [1440, 1620],
+        "model_offset": [0, -1.32],
+        "label_size": 0.37,
+        "vertex_labels": ["1", "2", "3", "4", "5"],
+        "edge_labels": [],
+        "face_labels": [],
+        "loop_labels": [],
+        "highlight_loops": ["P1", "P2", "P3", "P4", "P5"],
+        "label_offsets": {"1": [-0.32, 0.04], "2": [-0.06, 0.31], "3": [0.06, 0.31], "4": [0.32, 0.04], "5": [0, -0.32]},
+        "outline_faces": {
+          "patch": {
+            "P1": {"offset": [0.246, -0.104], "tip": 0.8},
+            "P2": {"offset": [0.04, -0.19], "tip": 0.81},
+            "P3": {"offset": [-0.04, -0.19], "tip": 0.8},
+            "P4": {"offset": [-0.246, -0.104], "tip": 0.72},
+            "P5": {"offset": [0, 0.5], "tip": 0.72}
+          }
+        },
+        "winding_head_length": 0.285
+      }
+    },
+    {
+      "id": "fold-perimeter",
+      "scene": "Sample Fold perimeter",
+      "source": "operators/DISSOLVE_EDGES.md §5.2.5",
+      "states": {
+        "before": {
+          "vertices": {"0": [0, 0, 0], "1": [1, 0, 0], "2": [1, 1, 0], "3": [0, 1, 0], "4": [1, 0, 1], "5": [1, 1, 1]},
+          "edges": [
+            {"id": "01", "vertices": ["0", "1"]},
+            {"id": "12", "vertices": ["1", "2"]},
+            {"id": "23", "vertices": ["2", "3"]},
+            {"id": "30", "vertices": ["3", "0"]},
+            {"id": "14", "vertices": ["1", "4"]},
+            {"id": "45", "vertices": ["4", "5"]},
+            {"id": "52", "vertices": ["5", "2"]}
+          ],
+          "faces": [
+            {"id": "A", "vertices": ["0", "1", "2", "3"], "edges": ["01", "12", "23", "30"], "loops": ["A0", "A1", "A2", "A3"]},
+            {"id": "B", "vertices": ["1", "4", "5", "2"], "edges": ["14", "45", "52", "12"], "loops": ["B1", "B4", "B5", "B2"]}
+          ]
+        },
+        "after": {
+          "vertices": {"0": [0, 0, 0], "1": [1, 0, 0], "2": [1, 1, 0], "3": [0, 1, 0], "4": [1, 0, 1], "5": [1, 1, 1]},
+          "edges": [
+            {"id": "01", "vertices": ["0", "1"]},
+            {"id": "14", "vertices": ["1", "4"]},
+            {"id": "45", "vertices": ["4", "5"]},
+            {"id": "52", "vertices": ["5", "2"]},
+            {"id": "23", "vertices": ["2", "3"]},
+            {"id": "30", "vertices": ["3", "0"]}
+          ],
+          "faces": [
+            {"id": "merged", "vertices": ["0", "1", "4", "5", "2", "3"], "edges": ["01", "14", "45", "52", "23", "30"], "loops": ["A0", "B1", "B4", "B5", "A2", "A3"]}
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [-1, -2, 1],
+        "model_scale": 3.3,
+        "ortho_scale": 13,
+        "resolution": [1440, 2496],
+        "model_offset": [-0.74, -2.72],
+        "label_size": 0.37,
+        "before": {"vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []},
+        "after": {
+          "vertex_labels": [],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": ["A0", "B1", "B4", "B5", "A2", "A3"],
+          "outline_faces": {
+            "merged": {"A0": {"offset": [0.05, 0.2], "tip": 0.8}, "B1": {"offset": [-0.18, 0.14], "tip": 0.8}, "B4": {"offset": [-0.18, -0.08], "tip": 0.8}, "B5": {"offset": [0.18, -0.38], "tip": 0.8}, "A2": {"offset": [0.18, -0.15], "tip": 0.8}, "A3": {"offset": [0.39, -0.1], "tip": 0.8}}
+          }
+        }
+      }
+    },
+    {
+      "id": "fan-b",
+      "scene": "Sample Fan B",
+      "source": "operators/DISSOLVE_FACES.md §5.2",
+      "vertices": {"c": [0, 0, 0], "a": [1, 0, 0], "s": [1.5, -1, 0], "t": [0.5, -1.2, 1], "u": [0.5, -1.2, -1]},
+      "edges": [
+        {"id": "ca", "vertices": ["c", "a"]},
+        {"id": "as", "vertices": ["a", "s"]},
+        {"id": "st", "vertices": ["s", "t"]},
+        {"id": "tc", "vertices": ["t", "c"]},
+        {"id": "cu", "vertices": ["c", "u"]},
+        {"id": "us", "vertices": ["u", "s"]}
+      ],
+      "faces": [
+        {
+          "id": "T",
+          "vertices": ["c", "a", "s", "t"],
+          "edges": ["ca", "as", "st", "tc"],
+          "loops": ["Tc", "Ta", "Ts", "Tt"]
+        },
+        {
+          "id": "U",
+          "vertices": ["a", "c", "u", "s"],
+          "edges": ["ca", "cu", "us", "as"],
+          "loops": ["Ua", "Uc", "Uu", "Us"]
+        }
+      ],
+      "presentation": {
+        "layout": "mesh_outline",
+        "view": [0.4, -2, 0.3],
+        "model_scale": 3.1,
+        "ortho_scale": 7.5,
+        "resolution": [1440, 1440],
+        "model_offset": [-1.98, 0.32],
+        "label_size": 0.37,
+        "vertex_labels": [],
+        "edge_labels": [],
+        "face_labels": [],
+        "loop_labels": [],
+        "highlight_loops": ["Tc", "Ta", "Ts", "Tt", "Ua", "Uc", "Uu", "Us"],
+        "outline_faces": {
+          "T": {
+            "Tc": {"offset": [0.24, 0.19], "tip": 0.78},
+            "Ta": {"offset": [-0.02, 0.19], "tip": 0.78},
+            "Ts": {"offset": [-0.41, 0.26], "tip": 0.78},
+            "Tt": {"offset": [0.11, -0.39], "tip": 0.78}
+          },
+          "U": {
+            "Ua": {"offset": [-0.01, -0.19], "tip": 0.78},
+            "Uc": {"offset": [0.24, -0.19], "tip": 0.78},
+            "Uu": {"offset": [0.09, 0.43], "tip": 0.78},
+            "Us": {"offset": [-0.39, -0.34], "tip": 0.78}
+          }
+        },
+        "winding_head_length": 0.25
+      }
     }
   ]
 }

@@ -4,7 +4,7 @@ from math import cos, dist, hypot, pi, sin, sqrt
 from pathlib import Path
 import unittest
 
-from radial_topology import Topology, display_positions, pair_states, panel_heading, validate_section
+from radial_topology import Topology, display_positions, pair_states, panel_heading, validate_panel, validate_section
 
 
 DATA = json.loads((Path(__file__).parent / "fixtures.json").read_text())
@@ -13,6 +13,127 @@ FIXTURES = DATA["figures"]
 
 def pair(identity):
     return next(item for item in FIXTURES + DATA["samples"] if item["id"] == identity)
+
+
+class OutlineTests(unittest.TestCase):
+    def check_mesh(self, model, vertices, edges, walks):
+        state = Topology(model)
+        self.assertEqual(state.vertices, vertices)
+        self.assertEqual(state.edges, {a + b: (a, b) for a, b in edges})
+        self.assertEqual(set(state.faces), set(walks))
+        uses = {edge: [] for edge in state.edges}
+        for face, (corners, members) in walks.items():
+            self.assertEqual(state.face_entries[face], members[0])
+            self.assertEqual(state.cycle("loop", face), members)
+            for i, member in enumerate(members):
+                loop = state.loops[member]
+                start, finish = corners[i], corners[(i + 1) % len(corners)]
+                edge = start + finish if start + finish in uses else finish + start
+                self.assertEqual((loop.face, loop.vertex, loop.edge), (face, start, edge))
+                self.assertEqual((loop.prev, loop.next), (members[i - 1], members[(i + 1) % len(members)]))
+                uses[edge].append(member)
+        self.assertEqual(state.radials, uses)
+        for edge, members in uses.items():
+            self.assertEqual(state.cycle("radial", edge), members[-1:] + members[:-1])
+        if "presentation" in model:
+            bare = {key: model[key] for key in ("vertices", "edges", "faces")}
+            self.assertEqual(state.snapshot(), Topology(bare).snapshot())
+            validate_panel(model["presentation"], state, "single")
+        return state
+
+    def test_crossed_strip(self):
+        vertices = {"cA": [1, 0, 0], "cB": [1, 1, 0], "sB": [1.2, 1, 0], "sA": [.8, 0, 0]}
+        corners = list(vertices)
+        edges = list(zip(corners, corners[1:] + corners[:1]))
+        self.check_mesh(pair("crossed-strip"), vertices, edges, {"strip": (corners, ["L0", "L1", "L2", "L3"])})
+        for start, end in edges[::2]:
+            self.assertEqual([(a + b) / 2 for a, b in zip(vertices[start], vertices[end])], [1, .5, 0])
+        self.assertAlmostEqual(sum(vertices[a][0] * vertices[b][1] - vertices[a][1] * vertices[b][0]
+                                   for a, b in edges), 0)
+
+    def test_reflex_pentagon(self):
+        vertices = dict(zip("12345", [[-.36801, .64257, .43587], [-.1948, .71349, .43471],
+                                       [.1948, .71349, .43471], [.36801, .64257, .43587], [0, -.24495, 1.24495]]))
+        edges = ["12", "23", "34", "45", "51"]
+        self.check_mesh(pair("reflex-pentagon"), vertices, edges, {"patch": ("12345", ["P" + v for v in vertices])})
+        for first, second in edges:
+            x, y, _ = vertices[first]
+            dx, dy, _ = vertices[second]
+            for other in vertices.keys() - {first, second}:
+                a, b, _ = vertices[other]
+                self.assertLess((dx - x) * (b - y) - (dy - y) * (a - x), 0)
+
+    def test_fold_perimeter(self):
+        fixture = pair("fold-perimeter")
+        states = pair_states(fixture)
+        vertices = dict(zip("012345", [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [1, 0, 1], [1, 1, 1]]))
+        rim = ["01", "14", "45", "52", "23", "30"]
+        for key, edges, walks in [
+                ("before", rim + ["12"], {"A": ("0123", ["A0", "A1", "A2", "A3"]),
+                                          "B": ("1452", ["B1", "B4", "B5", "B2"])}),
+                ("after", rim, {"merged": ("014523", ["A0", "B1", "B4", "B5", "A2", "A3"])})]:
+            bare = self.check_mesh(fixture["states"][key], vertices, edges, walks)
+            self.assertEqual(bare.snapshot(), states[key].snapshot())
+
+    def test_fan_b(self):
+        fixture = copy.deepcopy(pair("fan-b"))
+        vertices = dict(zip("castu", [[0, 0, 0], [1, 0, 0], [1.5, -1, 0], [.5, -1.2, 1], [.5, -1.2, -1]]))
+        state = self.check_mesh(fixture, vertices, ["ca", "as", "st", "tc", "cu", "us"],
+                                {"T": ("cast", ["Tc", "Ta", "Ts", "Tt"]), "U": ("acus", ["Ua", "Uc", "Uu", "Us"])})
+        self.assertEqual(state.radials["ca"], ["Tc", "Ua"])
+        self.assertEqual(state.radials["as"], ["Ta", "Us"])
+        panel = fixture["presentation"]
+        del panel["outline_faces"]["U"]
+        panel["highlight_loops"] = list(state.faces["T"])
+        validate_panel(panel, state, "single")
+
+    def test_unknown_outline(self):
+        fixture = copy.deepcopy(pair("fold-perimeter"))
+        outlines = fixture["presentation"]["after"]["outline_faces"]
+        outlines["missing"] = outlines.pop("merged")
+        with self.assertRaises(ValueError):
+            pair_states(fixture)
+
+    def test_invalid_outline(self):
+        fixture = pair("crossed-strip")
+        state = Topology(fixture)
+        panel = fixture["presentation"]
+        records = panel["outline_faces"]["strip"]
+        for wrong in (None, [], {}, {"strip": []}, {"strip": {"L0": records["L0"]}},
+                      {"strip": records | {"extra": records["L1"]}}):
+            with self.subTest(outlines=wrong), self.assertRaises(ValueError):
+                validate_panel(panel | {"outline_faces": wrong}, state, "single")
+        for wrong in (None, [], {}, {"unknown": 1, **records["L0"]},
+                      *[{"offset": offset, "tip": .3} for offset in
+                        ([0, 0], [0], None, [0, False], [float("inf"), 1], [-1, .1], [-1.5, .1])],
+                      *[{"offset": [-.1, .1], "tip": tip} for tip in
+                        (0, 1, -.1, 1.1, "tip", True, float("nan"))]):
+            outlines = {"strip": records | {"L0": wrong}}
+            with self.subTest(record=wrong), self.assertRaises(ValueError):
+                validate_panel(panel | {"outline_faces": outlines}, state, "single")
+        for change in ({"highlight_loops": ["L0"]}, {"view": [0, 1, 0]}, {"view": [0, 0, 0]},
+                       {"resolution": [300, 200]}, {"heading": "First"}, {"model_scale": -1}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate_panel(panel | change, state, "single")
+        with self.assertRaises(ValueError):
+            validate_panel({k: v for k, v in panel.items() if k != "outline_faces"}, state, "single")
+
+    def test_outline_placement(self):
+        fixture = copy.deepcopy(pair("fold-perimeter"))
+        fixture["presentation"]["moved_vertices"] = ["0"]
+        fixture["states"]["after"]["vertices"]["0"][2] += .1
+        pair_states(fixture)
+        for target in (fixture, fixture["states"]["after"], fixture["presentation"], fixture["presentation"]["before"]):
+            target["outline_faces"] = {}
+            with self.assertRaises(ValueError):
+                pair_states(fixture)
+            del target["outline_faces"]
+        for target in (fixture["presentation"], fixture["presentation"]["before"], fixture["presentation"]["after"]):
+            for field in ("camera_roll", "model_view", "model_roll", "model_rotation", "section", "display_groups"):
+                target[field] = {}
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    pair_states(fixture)
+                del target[field]
 
 
 class MotionTests(unittest.TestCase):

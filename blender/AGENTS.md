@@ -98,7 +98,8 @@ The pipe clamp, closing chord, successor row, barrel bow and radius each
 use a single measured section in `figures`. The seed circles and
 the transformed quad each use a measured pair. Keep the three display
 group samples and the `icosphere-projection` motion sample in `samples`.
-Select them only in a scratch copy.
+Keep the four outline samples `crossed-strip`, `reflex-pentagon`,
+`fold-perimeter` and `fan-b` there too. Select samples only in scratch.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.
@@ -195,6 +196,14 @@ Check port 9876 before launching a second listener.
   panel’s “Before” or “After” text. Keep `before` and `after` as the
   state keys and `rm_panel` IDs. Leave headings out of element IDs,
   measurements and filenames. Only paired panels can have headings.
+- For crossed or nonplanar boundaries, use `outline_faces` on the
+  single `mesh_outline` view or the individual panel of a pair.
+  Keep the stored loop order, complete edges and original coordinates.
+  Place each inset start closest to its own projected vertex, with an
+  arrow along its outgoing side. Use separate lanes for shared uses.
+  Leave every crossing without a vertex free of dots and arrowheads.
+  Omit fills and diagonals on these faces. Review both the rim and
+  the inset through the return in grayscale.
 - For a paired display group, keep positions and incidence in the
   model. Offset each vertex in the camera plane with its edges,
   corners and labels. Draw a ring at the original projection and

@@ -859,6 +859,66 @@ interior spaces appear as written. Keep the text short enough to fit
 on one line. A shared `presentation.heading` is invalid. A single
 `measured_section` has no heading.
 
+### Draw a face without a fill
+
+Use `layout: "mesh_outline"` for a single mesh with at least one
+unfilled face. Supply the same label and highlight lists as for a
+panel of a pair. Put `outline_faces` in the presentation of the
+single view, or in the individual `before` or `after` panel of a
+`before_after` pair. Other faces keep their fills.
+
+The outer keys are face IDs. For each face give every loop one
+record and include all its loop IDs in `highlight_loops`. For
+example, the `crossed-strip` sample uses
+
+```json
+{
+  "highlight_loops": ["L0", "L1", "L2", "L3"],
+  "outline_faces": {
+    "strip": {
+      "L0": {"offset": [-0.23, 0.25], "tip": 0.23},
+      "L1": {"offset": [0.23, -0.25], "tip": 0.79},
+      "L2": {"offset": [-0.37, -0.25], "tip": 0.23},
+      "L3": {"offset": [0.37, 0.25], "tip": 0.79}
+    }
+  }
+}
+```
+
+Each `offset` moves the inset start from the projected vertex by
+[right, up] in scene units. Use a nonzero vector. The start must be
+closer to its own vertex than to any other projected vertex. The
+inset side must advance along the projected outgoing edge. A side
+seen end-on fails this check. The arrow extends from the start
+towards the next inset start. Set `tip` to a fraction strictly
+between 0 and 1 that leaves a visible gap before the next dot.
+
+The faint perimeter closes in stored loop order on a plane 0.25
+scene units in front of the nearest vertex. The renderer draws
+each mesh edge at full length and keeps every XYZ coordinate.
+The perimeter carries the face ID and the ordered loop IDs.
+The empty interior gives no surface or triangulation.
+
+Choose one fixed view, scale and square or portrait frame. A pair
+may declare moving vertices. Omit model and camera rotations, view
+overrides, display groups, highlight overlays and section marks.
+A single view has no heading.
+
+Run `python3 -m unittest test_topology.OutlineTests` here. For the
+[scratch recipe](#check-one-pair-in-scratch), select an ID from
+`samples` in place of `figures`.
+
+- `crossed-strip` follows cA → cB → sB → sA → cA in Bevel §7.8.3.
+  Inset the two starts at each end into that end’s lobe. Both
+  rail tips stop before the X. Neither rail has a vertex there.
+- `reflex-pentagon` follows 1 → 2 → 3 → 4 → 5 → 1 from +Z in
+  Bevel §8.9.3.2(g). The short sides are 1–2 and 3–4.
+- `fold-perimeter` keeps the two filled quads above the unfilled
+  perimeter 0 → 1 → 4 → 5 → 2 → 3 → 0 in Dissolve Edges §5.2.5.
+- `fan-b` isolates two quads in Dissolve Faces §5.2. Follow
+  c → a → s → t → c and a → c → u → s → a on opposite sides of
+  c–a and a–s. Each shared edge has two uses within this crop.
+
 ### Separate projected vertices in a pair
 
 Put `display_groups` in the panel that needs a wider drawing.
@@ -1141,8 +1201,8 @@ The incidence model accepts isolated vertices, wire edges and n-gons. The inset
 renderer handles zero, one, two and multiple members. Filled-face rendering
 requires nonzero area in the drawing and at least three corners.
 Use [display groups](#separate-projected-vertices-in-a-pair) to open
-a flat boundary in a pair. Self-intersecting or nonplanar fills
-still need a rendering policy.
+a flat boundary in a pair. For crossed or nonplanar faces,
+[draw the boundary without a fill](#draw-a-face-without-a-fill).
 
 ## Batch generation and validation
 
