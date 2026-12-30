@@ -650,11 +650,26 @@ Worked example — the symmetric three-quad T-junction. Take the spine running
 along `y` from `0 = (0,0,0)` to `1 = (0,1,0)`, with three quad wings off the
 shared spine edge `{0,1}`:
 
+[![Coplanar pair before the flip. Wing 0 follows the spine 1→0 and wing 1 follows it 0→1. Whole input shows wing 2 also following 0→1.](../assets/illustrations/solidify-wings-light.webp)](../assets/illustrations/solidify-wings-light.webp)
+
+*Both views show the input. Each inset dot starts a wing’s use of the
+heavy spine. Follow the arrow and the thin chevrons back to the dot.
+Wing 0 (2–3) and wing 1 (4–5) lie on opposite sides of the spine
+and traverse it in opposite directions, so both wind counterclockwise
+as seen from +z. Wing 2 (6–7) stands perpendicular to them.
+Its arrow sits farther inside its face to separate the two 0→1 uses.
+Undotted crossings add no vertices.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
 wing 0 (+x, in z=0):  verts 0,2,3,1   (2=(1,0,0),  3=(1,1,0))
 wing 1 (−x, in z=0):  verts 0,1,5,4   (4=(−1,0,0), 5=(−1,1,0))
 wing 2 (+z, in x=0):  verts 0,1,7,6   (6=(0,0,1),  7=(0,1,1))
 ```
+
+</details>
 
 Geometric face normals of the input wings (before any flip):
 `n0 = +z`, `n1 = +z` (wings 0 and 1 are **coplanar and reinforcing** — note
