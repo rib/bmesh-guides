@@ -354,23 +354,13 @@ item 3 below.
    and would manufacture a strict order between two segments this subsection calls
    tied.
 
-   That is a **total** order over the pair `(turn, index)`, so once `turn` is
-   evaluated the *reconstruction above* has no ordering question left in it. Read that
-   as a claim about the reconstruction this document recommends, not about the
-   reference: the reference reaches the same answers by handing a comparison that is
-   not an ordering to its C library's sort, and the descending-index half of the key
-   comes from that library's merge — see ["Equal
-   `turn`"](#equal-turn-ranking) below, which derives it and names a library on which
-   it does not hold. The catch is
-   that "once `turn` is evaluated" is doing real work: `turn` for a geometrically
-   straight segment is a **rounding residue**, so *which* float the measure produces
-   is itself part of the rule, and several equally natural spellings of the same
-   arithmetic produce different residues and hence a different order. Those spellings
-   are enumerated and pinned in ["Equal `turn`"](#equal-turn-ranking) below, along
-   with the index tie-break that decides genuine ties; that blockquote, not this
-   paragraph, is where the determinacy actually comes from. It is not a corner case,
-   because a straight-heavy net can tie everywhere and one stock preset ties on every
-   one of its sixteen control segments. (`turn` is the net direction change between
+   That is a total order over the pair `(turn, index)`, so once `turn` is evaluated
+   the ranking is fixed. For a geometrically straight segment `turn` is a rounding
+   residue, and algebraically equal spellings of the measure give different residues
+   and so a different order. ["Equal `turn`"](#equal-turn-ranking) below gives the
+   spelling to use and derives the descending-index half of the key. A straight-heavy
+   net can tie everywhere, and one stock preset ties on every one of its sixteen
+   control segments. (`turn` is the net direction change between
    the segment's two endpoint tangents — a bend magnitude, not a signed quantity; left
    and right turns of the same size rank equally.)
 
@@ -635,19 +625,10 @@ item 3 below.
    <a id="equal-turn-ranking"></a>
 
    > **Equal `turn` — the tie-break, and the float subtlety that decides whether
-   > two segments tie at all.** Earlier revisions of this document declared this
-   > case undefined and told implementors to measure it. It is defined and stated
-   > below — rule (b) *derived* from the reference's arithmetic, rule (a) derived from
-   > the merge sort the reference's C library runs and measured on the nets where it
-   > actually *decides* something (those nets are listed where it is stated, along with
-   > the library it depends on)
-   > — and the "undefined" reading was wrong in a way that matters:
-   > it hid a *second* rule, and an implementation that guesses the tie-break
-   > correctly but misses that second rule still diverges. The two are *logically*
-   > independent — one settles which float the measure produces, the other settles
-   > what to do when two of those floats are equal — so take them separately below.
-   > They are not independent in practice: most nets need both, and on the worked
-   > examples here they interleave within a single ranking.
+   > two segments tie at all.** Two rules apply. Rule (a) orders segments whose `turn`
+   > floats are equal. Rule (b) says which float the measure produces, and so which
+   > segments tie. Most nets need both, and on the worked examples here they
+   > interleave within a single ranking.
    >
    > **(a) The tie-break: the later segment ranks first.** When two segments'
    > `turn` values compare equal, the one with the **larger index** — the one
@@ -657,39 +638,27 @@ item 3 below.
    > descending-`turn` sort gets *ascending* index among equal scorers and
    > diverges on the first tie it meets.
    >
-   > **Where the property comes from: the merge sort of the reference's C library.**
-   > The reference does not rank on a `(turn, index)` key. It pairs each segment's
-   > score with its index, as payload the comparison never reads, and hands the array,
-   > in index order, to its C library's `qsort`. The comparison it passes is not an
+   > **Why the later segment wins.** The reference does not rank on a `(turn, index)`
+   > key. It pairs each segment's score with its index, which the comparison never
+   > reads, and merge sorts the pairs from index order. The comparison is not an
    > ordering. It answers "no preference" when the first score is *strictly* larger,
    > and "the first goes after the second" otherwise, for a smaller first score and
-   > for an equal one. It never answers "the first goes first". A sort's contract says
-   > nothing about the result under such a comparison, so the result is whatever the
-   > library's algorithm makes of those answers.
+   > for an equal one. It never answers "the first goes first".
    >
-   > On the reference build the library is the GNU C library, and its `qsort` is the
-   > merge sort [`TRIANGLE_FILL.md` §3.2](../TRIANGLE_FILL.md#32-accumulating-the-normal)
-   > names. It splits the array into a left run and a right run, sorts each, and merges
-   > them: at each step it takes the head of the left run when the comparison of the
-   > two heads answers "no preference" or "the first goes first", and the head of the
-   > right run otherwise. Under the reference's comparison the left head is therefore
-   > taken only when its score is strictly larger, and the right head on a smaller or
-   > an equal score. Rule (a) follows by induction over the merges. A run of one
-   > segment is in `(turn, index)` descending order. Take two adjacent runs that
-   > already are. The right run holds the later indices. The merge emits a larger score
-   > before a smaller one, and among equal scores it emits the right run's segments
-   > before the left run's, so the merged run is again in `(turn, index)` descending
-   > order. So is the whole array.
+   > The merge sort splits the array into a left run and a right run, sorts each, and
+   > merges them. At each step it takes the head of the right run if the comparison
+   > says that the left head goes after it, and the head of the left run otherwise.
+   > Under this comparison the left head is therefore taken only when its score is
+   > strictly larger, and the right head on a smaller or an equal score. Rule (a)
+   > follows by induction over the merges. A run of one segment is in `(turn, index)`
+   > descending order. Take two adjacent runs that already are. The right run holds
+   > the later indices. The merge emits a larger score before a smaller one, and among
+   > equal scores it emits the right run's segments before the left run's, so the
+   > merged run is again in `(turn, index)` descending order. So is the whole array,
+   > whatever the size of the net or of the tied block.
    >
-   > The GNU C library's releases 2.37 through 2.43 all sort this way. The merge needs
-   > a temporary buffer the size of the array, and the library falls back to another
-   > sort only when it cannot get one. The derivation therefore does not depend on the
-   > size of the net or of the tied block.
-   >
-   > The reference built against that library produces rule (a) in every case measured
-   > where (a) is the rule that actually *decides* — i.e. where a block survives rule
-   > (b) still tied, so something has to break it. The cases, one by one rather than
-   > as a range of sizes:
+   > The reference produces rule (a) in every case measured where (a) decides, that
+   > is, where a block is still tied after rule (b). The cases are:
    >
    > ```text
    > net / preset                 E     the tie (a) breaks
@@ -713,44 +682,14 @@ item 3 below.
    > index, precisely because its two segments are separated rather than tied. Do not
    > read a size appearing in that sweep as a size at which (a) was exercised.
    >
-   > **On a library whose sort is not that merge, the reference's own ranking
-   > departs.** Apple's C library is one, measured on macOS 27.3. With the reference's
-   > comparison its `qsort` returns the merge's order for every array of up to seven
-   > elements: all `52 609` ways of ordering and tying the scores of one to seven
-   > elements were run. At eight elements it returns a different order for every one
-   > of the `545 835` ways. Above eight it differed on every input run: all-tied
-   > scores at every size from 9 to 160, and 500 shuffles of distinct scores at each
-   > size from 9 to 64. The reference built against it therefore follows rule (a) for
-   > nets of up to seven control segments. From eight control segments its ranking is
-   > another one, tied scores or not. With eight distinct scores it is never the
-   > descending order, and with nine to 64 it was not in any shuffle run. The steps
-   > preset shows it at a stock setting. Its sixteen tied segments leave the merge as
-   > `15 14 … 1 0` and Apple's sort as `3 8 0 9 4 10 6 11 2 13 7 12 1 14 5 15`, so at
-   > `segments = 1` the chain starts at `(0.75, 0.125)`, the start of segment `3`,
-   > where rule (a) starts it at `(0, 0.875)`, the start of segment `15`.
-   >
-   > Two things follow. First, reproduce the rule **directly**, as the `(turn, index)`
-   > descending-on-both key above. Do not hand the reference's comparison to your own
-   > platform's sort, which need not be that merge. Second — and this
-   > is the claim in §8.6.3.1(4).1 that nothing you write in your own code can pin
-   > down — **the reference's ranking changes with the C library it is built
-   > against.** Everything else
-   > in this subsection — rule (b)'s residues, the allotment arithmetic, the chain
-   > construction — is fixed by IEEE-754 given the arithmetic spelled out here, and
-   > cannot drift *that* way; (a) alone can. That is not the same as saying the rest is
-   > build-independent: (b)'s residues move under a compiler that contracts
-   > multiply-adds (see the FMA item in (b) below), so a change of *toolchain* can
-   > reach them. The difference is that every such sensitivity is one your own source
-   > controls — spell the pipeline out and it is fixed — while (a)'s is not.
-   > The A/B suite is the guard: the `_oracle`
-   > arms cited below re-derive the reference's ranking from the reference itself on
-   > every run, so a library change surfaces as a failing pin rather than as silent
-   > divergence.
+   > Rank on the `(turn, index)` key above, descending on both. Do not hand the
+   > reference's comparison to another sort: a sort's contract says nothing about the
+   > result under a comparison that is not an ordering, and only the merge described
+   > here is known to give rule (a).
    >
    > **(b) A straight segment does not necessarily score exactly `0`.** This is
-   > the rule the "undefined" reading concealed, and it is the one that actually
-   > decides most straight-heavy nets. The measure of item 1 is evaluated in
-   > **single precision**, and the two tangents it compares on a vector-handled
+   > the rule that decides most straight-heavy nets. The measure of item 1 is
+   > evaluated in **single precision**, and the two tangents it compares on a vector-handled
    > segment are *the same chord reconstructed twice by two different round-trips*:
    > writing `chord = P_{s+1} − P_s`, the departure tangent is
    > `(P_s + chord·fl(1/3)) − P_s` and the arrival tangent is
@@ -917,9 +856,7 @@ item 3 below.
    > segments are taken decides the sub-chain's actual positions **and both of its
    > ends** (item 3). Rules (a) and (b) settle it: order the straight block by
    > residue, then by descending index, and cut. That leaves nothing on this branch to
-   > the implementor's discretion — subject only to the caveat (a) carries above, that
-   > its descending-index half belongs to the C library the reference is built
-   > against.
+   > the implementor's discretion.
    >
    > **This is a mainstream path, not a corner.** The **steps** preset of step (3)
    > has vector handles everywhere *and* an **axis-aligned** chord on every segment

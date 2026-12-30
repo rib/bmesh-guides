@@ -667,12 +667,15 @@ and a delete pass, driven by the per-vert side test.
   crossing verts; it is split into more than two pieces along multiple seam
   edges (one seam edge per crossing pair). The post-cut invariant still holds:
   no resulting sub-face crosses the plane. To pair the crossings the operator
-  sorts them along the cross product of the face's **stored** normal with the
-  plane normal; it does not recompute the face normal. When that cross product
-  is zero (a zero stored normal, or one parallel to the plane normal) the
-  operator has no usable sort direction and leaves the face uncut, so the
-  invariant fails for that face. Faces with exactly two crossings never read
-  the normal.
+  sorts them by ascending `position · direction`, where `direction` is the cross
+  product `face normal × plane normal`, normalized, and the face normal is the
+  **stored** one; it does not recompute it. Crossings with equal keys keep the face's
+  loop order, starting from its first loop. If the face has no corner on the plane,
+  the operator then joins the first crossing to the second, the third to the fourth,
+  and so on. When that cross product is zero (a zero stored normal, or one parallel
+  to the plane normal) the operator has no usable sort direction and leaves the face
+  uncut, so the invariant fails for that face. Faces with exactly two crossings never
+  read the normal.
 - **Empty input / no tagged geometry.** A no-op; empty `geom.out` and
   `geom_cut.out`.
 - **Loose / wire / mixed input.** A wire edge straddling the plane is cut at the

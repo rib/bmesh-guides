@@ -529,7 +529,7 @@ get `w`, and give `v` the key:
 - replaced by `2π − θ` when `w` lies counter-clockwise of `u` seen from the tip
   of the reference normal, that is when `(u × w) · reference_normal > 0`.
 
-Sort the verts by ascending key.
+Sort the verts by ascending key. Equal keys keep input order.
 
 Compute `θ` from the unit vectors `û`, `ŵ` with the half-chord arcsine form, a
 standard technique that stays accurate near `0` and `π` where `acos` of the dot
@@ -548,7 +548,8 @@ fn clockwise_key(u: Vec3, w: Vec3, reference_normal: Vec3) -> f32 {
 }
 ```
 
-- **Start.** `far_vert` has key exactly `0` and sorts first.
+- **Start.** `far_vert` has key exactly `0`. It sorts first unless a vert listed
+  before it also has key `0`.
 - **Direction.** Keys grow clockwise around the reference normal seen from its
   tip. A vert just clockwise of `far_vert` comes second; a vert just
   counter-clockwise of it has a key near `2π` and comes last. A vert exactly
@@ -557,10 +558,12 @@ fn clockwise_key(u: Vec3, w: Vec3, reference_normal: Vec3) -> f32 {
   centre vertex), `ŵ` normalizes to zero, the dot product is `0` so the first
   arm gives `2·asin(1/2)`, and the cross product is zero so the key stays
   `θ = π/3`.
-- **Ties.** The sort is not stable. Verts with equal keys lie on one ray from
-  `c` after projection, including any vert on `far_vert`'s own ray, which ties
-  `far_vert` at `0`. BMesh leaves their relative order unspecified, and the
-  polygon through them is degenerate.
+- **Ties.** Use a stable sort. Verts on one ray from `c` after projection have the
+  same key, unless rounding separates them. Equal keys are not ordered by distance
+  from `c`, so the ring can run out and back along the ray. For example, suppose
+  `geom` lists verts at distances 2, 4 and 1 along one ray, `far_vert` is the one at
+  4, and all three keys are exactly `0`. The ring then starts with the verts at 2, 4
+  and 1, in that order.
 
 ### 10.3 Building the face and its winding
 

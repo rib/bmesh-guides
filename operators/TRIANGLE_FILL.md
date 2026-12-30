@@ -509,10 +509,7 @@ winding (§3.3).
 ### 3.2 Accumulating the normal
 
 1. **Sort** the corners by magnitude, largest first. Corners of equal magnitude
-   keep visit order. BMesh sorts with the C library's `qsort`, which does not
-   promise stability, but the GNU C library's implementation used by the
-   reference build is a merge sort and keeps equal keys in order. A parity
-   implementation uses a stable sort. The first corner after sorting is the
+   keep visit order, so use a stable sort. The first corner after sorting is the
    **seed**: the corner of largest magnitude, and among equal magnitudes the
    first visited.
 2. **Accumulate.** Set the running sum to the seed's corner normal. Then walk the
@@ -984,7 +981,7 @@ The fill is deterministic, and every choice in it follows a rule above. Compare
 whole meshes: after a raw, beautified or dissolved fill, the result should be
 isomorphic to BMesh's ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)).
 
-Four things can still separate two correct implementations:
+Three things can still separate two correct implementations:
 
 - **Rounding.** On a tilted plane, vertices that are level in exact arithmetic are
   ordered by the last bits of their 2D positions, and a vertex on a triangle's
@@ -993,9 +990,6 @@ Four things can still separate two correct implementations:
   that tie, which is common when a ring's corners lie on one circle.
   [`BEAUTIFY_FILL.md`](BEAUTIFY_FILL.md) §2 and §4.2 give the corner order and the
   arithmetic.
-- **Sort ties.** Two sorts depend on the C library when keys are exactly equal:
-  the corner sort of §3.2, and the vertex order of §1.2.4 for vertices at one 2D
-  position. This guide gives the stable order.
 - **A triangle with one vertex at both ends.** BMesh builds a malformed face from it
   (§1.2.4). Whole meshes then differ if the other side leaves it out, so compare the
   sweep's triangles instead.

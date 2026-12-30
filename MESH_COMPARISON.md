@@ -213,6 +213,11 @@ occupy any particular indices.
   sides of a grid line and be treated as different. Operations whose outputs are
   sensitive to this should keep their A/B fixtures away from grid boundaries, or
   the comparison can be switched to a sort-then-threshold scheme.
+- **Sort ties.** Where a guide gives an order for equal keys, an implementation has
+  to reproduce it. A Blender build that uses its platform's own sort can order equal
+  keys differently. For a custom bevel profile it can also rank unequal scores
+  differently, because the comparison there is not an ordering
+  ([Equal `turn`](operators/bevel/08-06-03-00-custom-profile.md#equal-turn-ranking)).
 
 ### The two comparison strengths, and their actual numbers
 

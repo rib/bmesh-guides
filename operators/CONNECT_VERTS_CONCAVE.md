@@ -405,11 +405,8 @@ then refused. The face's first corner decides which comes first:
 | 2 or 3 | `2 3 4`, `4 0 2`, `0 1 2` | `{2, 4}` | `[0, 1, 2]`, `[0, 2, 3, 4]` |
 | 4 | `3 4 2`, `4 0 2`, `0 1 2` | `{2, 4}` | `[0, 1, 2]`, `[0, 2, 3, 4]` |
 
-BMesh sorts with the C++ standard library's sort, which does not promise to keep
-equal elements in order. The GNU library keeps them for up to 16 diagonals, which is
-a face of up to 19 corners. For more, the order of equal diagonals belongs to the
-library, and an implementation need not match it. A stable sort gives BMesh's order
-up to that size.
+This holds for any number of diagonals. Collect them in this order and use a stable
+sort.
 
 ### 4.3 Merge back
 
