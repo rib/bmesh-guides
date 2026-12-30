@@ -1,7 +1,8 @@
 """Explicit illustration topology; no dependency on Blender or mesh-kernel code."""
 
 from dataclasses import dataclass
-from math import isfinite
+from itertools import combinations
+from math import dist, hypot, isfinite
 
 
 @dataclass(frozen=True)
@@ -115,26 +116,105 @@ def validate_panel(panel, state, key):
             raise ValueError(f"Missing entry label offset in {key}")
 
 
+def display_positions(panel, vertices):
+    """Return offsets and projected positions before the shared panel translation."""
+    groups = panel.get("display_groups")
+    if not isinstance(groups, list) or not groups:
+        raise ValueError("Expected display groups in the panel")
+    view = panel.get("view")
+    if not isinstance(view, list) or len(view) != 3 or not all(map(finite_number, view)) or not any(view):
+        raise ValueError("Invalid display view")
+    scale = panel.get("model_scale")
+    frame = panel.get("ortho_scale")
+    if (not finite_number(frame) or frame <= 0 or not finite_number(scale) or scale <= 0
+            or not finite_number(panel.get("label_size")) or panel["label_size"] <= 0
+            or not finite_pair(panel.get("model_offset"))):
+        raise ValueError("Invalid display transform")
+    # Match the camera's up reference. Translation cancels in the separation tests.
+    x, y, z = (v / hypot(*view) for v in view)
+    axis = (z, 0, -x) if abs(z) > .99 else (-y, x, 0)
+    right = tuple(v / hypot(*axis) for v in axis)
+    a, b, c = right
+    up = (y * c - z * b, z * a - x * c, x * b - y * a)
+    projected = {v: tuple(scale * sum(i * j for i, j in zip(point, axis)) for axis in (right, up))
+                 for v, point in vertices.items()}
+    offsets = {}
+    sources = {}
+    for group in groups:
+        identity = group.get("id") if isinstance(group, dict) else None
+        if not isinstance(identity, str) or not identity.strip() or identity in sources:
+            raise ValueError(f"Missing or duplicate display group: {identity}")
+        if "label" in group or "label_offset" in group:
+            if (not isinstance(group.get("label"), str) or not group["label"].strip()
+                    or not finite_pair(group.get("label_offset"))):
+                raise ValueError(f"Invalid display label: {identity}")
+        members = group.get("members")
+        if not isinstance(members, list) or not members:
+            raise ValueError(f"Missing display members: {identity}")
+        moved = False
+        for member in members:
+            v = member.get("vertex") if isinstance(member, dict) else None
+            if not isinstance(v, str) or v not in vertices or v in offsets:
+                raise ValueError(f"Missing or duplicate display vertex: {v}")
+            if not finite_pair(member.get("offset")) or any(abs(d) > frame for d in member["offset"]):
+                raise ValueError(f"Invalid display offset: {v}")
+            delta = tuple(member["offset"])
+            if "bend" in member:
+                bend = member["bend"]
+                if (not any(delta) or not finite_pair(bend) or any(abs(d) > frame for d in bend)
+                        or hypot(*bend) <= .14 or dist(bend, delta) <= .08):
+                    raise ValueError(f"Invalid correspondence bend: {v}")
+            offsets[v] = delta
+            moved = moved or any(delta)
+            if dist(projected[v], sources.setdefault(identity, projected[v])) > 1e-5:
+                raise ValueError(f"Different projected sources: {identity}")
+        if not moved:
+            raise ValueError(f"Stationary display group: {identity}")
+    for first, second in combinations(sources.values(), 2):
+        if dist(first, second) < .32:
+            raise ValueError("Overlapping display sources")
+    displayed = {v: tuple(i + j for i, j in zip(point, offsets.get(v, (0, 0))))
+                 for v, point in projected.items()}
+    for v, delta in offsets.items():
+        if any(dist(displayed[v], point) < .16 for w, point in displayed.items() if w != v):
+            raise ValueError(f"Overlapping displayed vertices at {v}")
+        if any(delta) and any(dist(displayed[v], centre) < .24 for centre in sources.values()):
+            raise ValueError(f"Displayed point touches a source: {v}")
+    return offsets, displayed
+
+
 def pair_states(fixture):
     settings = fixture["presentation"]
     if "panels" in settings or settings["resolution"][0] > settings["resolution"][1]:
         raise ValueError("A pair needs one square or portrait frame")
     if "section" in settings:
         raise ValueError("Put measurements in the panel that owns them")
+    if "display_groups" in settings:
+        raise ValueError("Display groups belong to individual panels")
+    displacing = any("display_groups" in settings[key] for key in ("before", "after"))
+    offsets = {}
     measured = any("section" in settings[key] for key in ("before", "after"))
+    rotations = {"model_view", "model_rotation", "model_roll", "camera_roll"}
+    if displacing and (measured or rotations & settings.keys()):
+        raise ValueError("Use display groups without measurements or rotation")
     states = {key: Topology(fixture["states"][key]) for key in ("before", "after")}
     for key, state in states.items():
         panel = settings[key]
         if {"view", "model_scale", "model_offset", "resolution", "ortho_scale"} & panel.keys():
             raise ValueError(f"Use shared framing for {key}")
-        if measured and {"model_view", "model_rotation", "model_roll", "camera_roll"} & panel.keys():
+        if (measured or displacing) and rotations & panel.keys():
             raise ValueError(f"Use the same measurement frame in {key}")
         if "section" in panel:
             validate_section(settings | panel, state.vertices)
         validate_panel(panel, state, key)
+        offsets[key] = {}
+        if "display_groups" in panel:
+            offsets[key], _ = display_positions(settings | panel, state.vertices)
     for vertex in states["before"].vertices.keys() & states["after"].vertices.keys():
         if states["before"].vertices[vertex] != states["after"].vertices[vertex]:
             raise ValueError(f"Shared vertex moved: {vertex}")
+        if offsets["before"].get(vertex, (0, 0)) != offsets["after"].get(vertex, (0, 0)):
+            raise ValueError(f"Shared vertex changed display offset: {vertex}")
     return states
 
 

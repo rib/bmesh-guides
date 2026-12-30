@@ -750,6 +750,79 @@ filled arrow on its own face. `entry_edge` selects the edge whose entry
 gets a black open arrow. `entry_offset` places the word “entry” relative
 to that loop's inset dot.
 
+### Separate projected vertices in a pair
+
+Put `display_groups` in the panel that needs a wider drawing.
+Every member of a group projects to the same point before the
+offsets. The members may have different depths. The ring marks
+that projection. Dashes connect the ring to each displaced dot.
+A dot with offset [0, 0] stays inside the ring.
+
+```json
+{
+  "display_groups": [
+    {
+      "id": "a0",
+      "members": [
+        {"vertex": "a0", "offset": [0, 0]},
+        {"vertex": "a0'", "offset": [0, -1.08], "bend": [-0.39, -0.54]}
+      ]
+    }
+  ]
+}
+```
+
+Give each group a distinct ID within the panel. List each vertex
+at most once. Use [right, up] in camera-plane scene units for
+`offset` and the optional `bend`, both measured from the projected
+source. A bend routes the dashes around a real edge connecting
+the same dots. A single displaced member can show a point on an
+edge. To name the whole group, add `"label": "h0"` and
+`"label_offset": [0, 0.5]` to the group.
+
+Use one view and scale across the pair. Omit rotations, view
+overrides and measured sections. A surviving vertex keeps its
+offset in both panels. An unlisted vertex has offset [0, 0].
+Leave at least 0.32 units between ring centres, 0.16 between
+displayed dots and 0.24 from each displaced dot to any ring
+centre. Put a bend more than 0.14 from its source and more than
+0.08 from the dot. Check the dashes by eye for overlap with
+other strokes.
+
+Only the drawing moves. The offset keeps the member's depth
+and moves its incident geometry, labels and winding marks with
+it. A face of zero model area needs a simple, planar boundary
+with visible area after displacement. The rings and dashes use
+`rm_domain = correspondence`. Each mark carries the group ID in
+`rm_element_id`, the panel, role and part number. Each dash
+also names its vertex in `rm_member`. The topology snapshot
+keeps every model coordinate, edge and corner.
+
+For `offset-rows-second` in [Offset Edgeloops §3.4](../operators/OFFSET_EDGELOOPS.md),
+each primed point lies on its original. The gaps at rows a and b
+exist only in the drawing. Follow the bent dashes back to the rings.
+The heavy edge b0'–b1' splits g and leaves h between the rails.
+
+Three more local samples check the drawing rules. `offset-cuts`
+uses three then four coincident vertices in an oblique view.
+`flat-triangle` pulls the middle point off a straight edge in the
+drawing. `shell-pair` separates two dots at different depths
+under one label. These are geometry checks, each with two panels.
+
+Run `python3 -m unittest test_topology.DisplayTests` from this
+directory. To check all four samples together use the
+[scratch recipe](#check-one-pair-in-scratch) and replace the
+assignment to `data["figures"]` with
+
+```python
+ids = {"offset-rows-second", "offset-cuts", "flat-triangle", "shell-pair"}
+data["figures"] = [record for record in data["samples"] if record["id"] in ids]
+```
+
+Omit the render and export options to verify the saved scenes
+alone. For a preview of the second split set `ids` to
+`{"offset-rows-second"}` and keep the export options.
+
 ### Measure a section
 
 Use `layout: "measured_section"` for a single XY drawing. Give it
@@ -954,9 +1027,10 @@ layout suits small teaching examples; larger cycles need layout adjustments.
 
 The incidence model accepts isolated vertices, wire edges and n-gons. The inset
 renderer handles zero, one, two and multiple members. Filled-face rendering
-requires nonzero-area faces; faces with fewer than three corners are rejected.
-Self-intersecting or nonplanar polygon fills and degenerate-face illustrations
-need a deliberate rendering policy before they are used in guide figures.
+requires nonzero area in the drawing and at least three corners.
+Use [display groups](#separate-projected-vertices-in-a-pair) to open
+a flat boundary in a pair. Self-intersecting or nonplanar fills
+still need a rendering policy.
 
 ## Batch generation and validation
 

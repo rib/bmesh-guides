@@ -454,6 +454,10 @@ class Illustration:
                                 self.settings.get("leader_material", "muted"), 0.008, "Labels", identity, "label_leader")
         return obj
 
+    def vertex_radius(self, vertex):
+        selected = vertex in self.settings.get("highlight_vertices", [])
+        return self.style["vertex_radius"] * (1.15 if selected else .60 if self.settings.get("muted_context") else 1)
+
     def surface(self, face_tags=None):
         muted = self.settings.get("muted_context", False)
         highlighted_faces = set(self.settings.get("highlight_faces", []))
@@ -499,7 +503,7 @@ class Illustration:
         for vertex_id, position in self.positions.items():
             highlight = vertex_id in highlighted_vertices
             material = self.settings.get("vertex_highlight_material", "ink") if highlight else "context_vertex" if muted else "vertex"
-            radius = self.style["vertex_radius"] * (1.15 if highlight else 0.60 if muted else 1)
+            radius = self.vertex_radius(vertex_id)
             vertex = self.sphere(vertex_id, position, radius, material, "Vertices", vertex_id, "vertex")
             vertex["rm_highlight"] = highlight
             if vertex_id in self.settings["vertex_labels"]:
@@ -684,6 +688,46 @@ class Illustration:
                 obj["rm_anchor_position"] = [*centre, 0]
                 identify(obj, identity, "label")
 
+    def separate_vertices(self):
+        def mark_link(obj, role, vertex=None, part=0):
+            obj["rm_domain"] = "correspondence"
+            obj["rm_element_id"] = identity
+            obj["rm_role"] = role
+            obj["rm_part"] = part
+            if vertex is not None:
+                obj["rm_member"] = vertex
+
+        for group in self.settings["display_groups"]:
+            identity = group["id"]
+            source = self.positions[group["members"][0]["vertex"]]
+            centre = Vector(self.project(source))
+            mark_link(self.circle(identity, *centre, .14, "ink", .016, "Layout"), "source")
+            if "label" in group:
+                location = centre + Vector(group["label_offset"])
+                label = self.text(identity, group["label"], *location, self.settings["label_size"],
+                                  align="CENTER", collection="Labels")
+                label["rm_anchor_position"] = list(self.screen(*centre, depth=0))
+                mark_link(label, "label")
+            for member in group["members"]:
+                vertex = member["vertex"]
+                delta = Vector(member["offset"])
+                if not delta.length:
+                    continue
+                self.positions[vertex] += self.screen(*delta, depth=0)
+                path = [centre.copy()]
+                if "bend" in member:
+                    path.append(centre + Vector(member["bend"]))
+                path.append(centre + delta)
+                path[0] += (path[1] - path[0]).normalized() * .14
+                path[-1] -= (path[-1] - path[-2]).normalized() * self.vertex_radius(vertex)
+                part = 0
+                for start, end in zip(path, path[1:]):
+                    for low, high in topology_module.extension_dashes((end - start).length):
+                        points = [self.screen(*start.lerp(end, t), depth=3.7) for t in (low, high)]
+                        dash = self.stroke(f"{identity}/{vertex}/{part}", points, "muted", .012, "Layout")
+                        mark_link(dash, "link", vertex, part)
+                        part += 1
+
     def draw_before_after(self):
         settings = self.settings
         height = self.camera.data.ortho_scale / 2
@@ -696,6 +740,8 @@ class Illustration:
             x, y = settings["model_offset"]
             self.settings = {**settings, **settings[panel], "model_offset": [x, y + shift]}
             self.set_positions()
+            if "display_groups" in self.settings:
+                self.separate_vertices()
             self.text("state", panel.title(), 0, shift + height / 2 - 0.34, 0.45, "ink", "CENTER")
             self.draw_mesh_panel()
 
@@ -799,9 +845,14 @@ def build_all(style_name="light", view_overrides=None):
         measured = settings.get("layout") == "measured_section"
         if paired:
             pairs[fixture["id"]] = topology_module.pair_states(fixture)
+            if fixture["id"] in (view_overrides or {}) and any(
+                    "display_groups" in settings[key] for key in ("before", "after")):
+                raise ValueError("Display groups have a fixed view")
             measured = any("section" in settings[key] for key in ("before", "after"))
         else:
             topology = Topology(fixture)
+            if "display_groups" in settings:
+                raise ValueError("Display groups require a before_after panel")
             if measured:
                 topology_module.validate_section(settings, topology.vertices)
                 topology_module.validate_panel(settings, topology, "section")

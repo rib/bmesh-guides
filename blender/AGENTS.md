@@ -85,7 +85,8 @@ the two strut quads that share one inset edge.
 `styles.json`. All seventy-eight published pairs are in `figures`.
 The pipe clamp, closing chord, successor row, barrel bow and radius each
 use a single measured section in `figures`. Keep the seed circles
-in `samples` and select them only in a scratch copy.
+and four display group samples in `samples`. Select them only
+in a scratch copy.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.
@@ -170,6 +171,13 @@ Check port 9876 before launching a second listener.
   endpoints, ownership or array order. Use one scale and face palette.
   Derive the entry pointer from the selected edge. Two loops at the same
   vertex each start at the inset corner of their own face.
+- For a paired display group, keep positions and incidence in the
+  model. Offset each vertex in the camera plane with its edges,
+  corners and labels. Draw a ring at the original projection and
+  link each displaced dot to it with dashes. Bend the link when
+  a real edge joins the same endpoints. A ring on an edge adds
+  no junction. A shared group label names all its members.
+  Explain in the caption which gaps exist only in the drawing.
 - For measured sections keep +X right, +Y up, z = 0 and one scale for
   both axes and panels. A hollow ring or a cross is a measurement mark.
   A solid dot identifies a mesh vertex, even inside a ring. Keep guide

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
-from radial_topology import Topology, pair_states, validate_section
+from radial_topology import Topology, display_positions, pair_states, validate_section
 
 
 DATA = json.loads((Path(__file__).parent / "fixtures.json").read_text())
@@ -12,6 +12,177 @@ FIXTURES = DATA["figures"]
 
 def pair(identity):
     return next(item for item in FIXTURES + DATA["samples"] if item["id"] == identity)
+
+
+class DisplayTests(unittest.TestCase):
+    def read(self, identity):
+        example = pair(identity)
+        plain = copy.deepcopy(example)
+        for key in plain["states"]:
+            plain["presentation"][key].pop("display_groups")
+        states = pair_states(example)
+        for key, state in pair_states(plain).items():
+            self.assertEqual(state.snapshot(), states[key].snapshot())
+        return states.values()
+
+    def positions(self, fixture, key):
+        panel = fixture["presentation"][key]
+        vertices = fixture["states"][key]["vertices"]
+        return display_positions(fixture["presentation"] | panel, vertices)[1]
+
+    def boundary(self, state, face, walk, displayed):
+        expected = walk.split()
+        member = state.face_entries[face]
+        for v, w in zip(expected, expected[1:] + expected[:1]):
+            loop = state.loops[member]
+            self.assertEqual((loop.vertex, loop.face), (v, face))
+            self.assertEqual(set(state.edges[loop.edge]), {v, w})
+            member = loop.next
+        self.assertEqual(member, state.face_entries[face])
+        self.assertEqual(len(expected), len(state.faces[face]))
+
+        def area(points):
+            return abs(sum(points[v][0] * points[w][1] - points[w][0] * points[v][1]
+                           for v, w in zip(expected, expected[1:] + expected[:1]))) / 2
+        self.assertEqual(area(state.vertices), 0)
+        self.assertGreater(area(displayed), 0)
+
+    def test_rows(self):
+        name = "offset-rows-second"
+        before, after = self.read(name)
+        positions = self.positions(pair(name), "before")
+        self.assertEqual(positions, self.positions(pair(name), "after"))
+        for state in (before, after):
+            self.boundary(state, "f", "a0' a0 a1 a1'", positions)
+            for vertex in ("a0", "a1", "b0", "b1"):
+                self.assertEqual(state.vertices[vertex], state.vertices[vertex + "'"])
+                self.assertNotEqual(positions[vertex], positions[vertex + "'"])
+            self.assertEqual(state.edges["a"], ("a0", "a1"))
+            self.assertEqual(state.edges["rail-a"], ("a0'", "a1'"))
+            self.assertEqual(state.edges["b"], ("b0", "b1"))
+        self.assertEqual([before.loops[l].vertex for l in before.faces["g"]],
+                         ["a0'", "a1'", "b1'", "b1", "b0", "b0'"])
+        self.assertNotIn("rail-b", before.edges)
+        self.boundary(after, "g", "b1' b1 b0 b0'", positions)
+        self.assertEqual([after.loops[l].vertex for l in after.faces["h"]], ["b0'", "a0'", "a1'", "b1'"])
+        self.assertEqual(after.edges["rail-b"], ("b0'", "b1'"))
+        self.assertEqual(pair(name)["presentation"]["after"]["highlight_edges"], ["rail-b"])
+
+    def test_cuts(self):
+        before, after = self.read("offset-cuts")
+        for key, state, count in (("before", before, 3), ("after", after, 4)):
+            self.assertEqual(len(state.vertices), count)
+            self.assertEqual(len({tuple(p) for p in state.vertices.values()}), 1)
+            positions = self.positions(pair("offset-cuts"), key)
+            self.assertEqual(len(set(positions.values())), count)
+            self.assertAlmostEqual(positions["v"][0], .8 / 5 ** .5)
+            self.assertAlmostEqual(positions["u"][1] - positions["v"][1], 1.5)
+            self.assertAlmostEqual(positions["d"][1] - positions["v"][1], -1.5)
+        self.assertEqual(after.edges["ur"], ("u", "r"))
+        self.assertEqual(after.edges["rd"], ("r", "d"))
+        self.boundary(after, "upper", "v u r", positions)
+        self.boundary(after, "lower", "v r d", positions)
+
+    def test_flat_triangle(self):
+        before, after = self.read("flat-triangle")
+        positions = self.positions(pair("flat-triangle"), "before")
+        self.boundary(before, "triR", "v2 v8 v5", positions)
+        self.assertEqual(before.edges["column"], ("v2", "v8"))
+        self.assertNotIn("column", before.disks["v5"])
+        self.assertEqual(before.vertices, {"v2": [2, 0, 0], "v8": [2, 2, 0], "v5": [2, 1, 0]})
+        self.assertLess(positions["v5"][0], 2)
+        self.assertEqual(self.positions(pair("flat-triangle"), "after")["v5"], positions["v5"])
+        self.assertEqual(set(after.vertices), {"v5", "v8"})
+        self.assertFalse(after.faces)
+
+    def test_shell(self):
+        for key, state in zip(("before", "after"), self.read("shell-pair")):
+            self.assertEqual(state.vertices, {"plus": [0, 0, .5], "minus": [0, 0, -.5]})
+            self.assertFalse(state.edges)
+            self.assertEqual(self.positions(pair("shell-pair"), key), {"plus": (-.9, 0), "minus": (.9, 0)})
+            group, = pair("shell-pair")["presentation"][key]["display_groups"]
+            self.assertEqual(group["label"], "h0")
+
+    def test_rail(self):
+        row = ["r0", "r1", "r2", "r3"]
+        corners = row + [v + "'" for v in reversed(row)]
+        ids = list("ABCDEFGH")
+        vertices = {v: [int(v[1]), 0, 0] for v in corners}
+        state = {"vertices": vertices, "edges": [
+            {"id": e, "vertices": [v, w]} for e, v, w in zip(ids, corners, corners[1:] + corners[:1])],
+            "faces": [{"id": "strip", "vertices": corners, "loops": corners, "edges": ids}]}
+        groups = [{"id": v, "members": [{"vertex": v, "offset": [0, 0]},
+                                          {"vertex": v + "'", "offset": [0, -1]}]} for v in row]
+        fixture = copy.deepcopy(pair("offset-rows-second"))
+        for key in fixture["states"]:
+            fixture["states"][key] = state
+            fixture["presentation"][key] = dict.fromkeys(
+                ("vertex_labels", "edge_labels", "face_labels", "loop_labels", "highlight_loops"), [])
+            fixture["presentation"][key]["display_groups"] = groups
+        for key, mesh in pair_states(fixture).items():
+            self.assertEqual(mesh.snapshot(), Topology(state).snapshot())
+            positions = self.positions(fixture, key)
+            for v in row:
+                self.assertEqual(mesh.vertices[v], mesh.vertices[v + "'"])
+                self.assertEqual(positions[v], (int(v[1]), 0))
+                self.assertEqual(positions[v + "'"], (int(v[1]), -1))
+            self.boundary(mesh, "strip", " ".join(corners), positions)
+
+    def test_invalid_members(self):
+        for name in ("offset-rows-second", "offset-cuts", "flat-triangle", "shell-pair"):
+            for field, value in (("vertex", "unknown"), ("offset", [1]), ("offset", [0, float("nan")]),
+                                 ("offset", [False, 1]), ("offset", None), ("bend", [0, 0])):
+                with self.subTest(name=name, field=field, value=value):
+                    fixture = copy.deepcopy(pair(name))
+                    fixture["presentation"]["before"]["display_groups"][0]["members"][-1][field] = value
+                    with self.assertRaises(ValueError):
+                        pair_states(fixture)
+
+    def test_invalid_groups(self):
+        for change in (
+            lambda groups: groups.append(dict(groups[0], id="other")),
+            lambda groups: groups[0].pop("id"),
+            lambda groups: groups[0].update(id=groups[1]["id"]),
+            lambda groups: groups[0].update(members=[]),
+            lambda groups: groups[0]["members"][1].pop("vertex"),
+            lambda groups: groups[0].update(members=groups[0]["members"][:1]),
+            lambda groups: groups[0].update(label=" ", label_offset=[0, .4]),
+            lambda groups: groups[0].update(label="x", label_offset=[1, float("inf")]),
+            lambda groups: groups[0]["members"][1].update(offset=[0, 0]),
+            lambda groups: groups[0]["members"][1].update(bend=[0, -1.08]),
+            lambda groups: groups[0]["members"][1].update(offset=[.2, -1]),
+            lambda groups: groups[0]["members"][1].update(offset=[3.5, 0]),
+            lambda groups: groups[0]["members"].append(groups[1]["members"].pop()),
+        ):
+            fixture = copy.deepcopy(pair("offset-rows-second"))
+            change(fixture["presentation"]["before"]["display_groups"])
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                pair_states(fixture)
+
+    def test_shared_frame(self):
+        fixture = copy.deepcopy(pair("flat-triangle"))
+        settings = fixture["presentation"]
+        settings["after"].pop("display_groups")
+        with self.assertRaisesRegex(ValueError, "Shared vertex changed display offset"):
+            pair_states(fixture)
+        for key, value in (("section", {}), ("model_rotation", {}), ("camera_roll", 45)):
+            fixture = copy.deepcopy(pair("flat-triangle"))
+            fixture["presentation"]["after"][key] = value
+            with self.assertRaises(ValueError):
+                pair_states(fixture)
+
+    def test_projection_checks(self):
+        for offset in ([.9, 0], [.899, 0], [.05, 0]):
+            fixture = copy.deepcopy(pair("shell-pair"))
+            for key in fixture["states"]:
+                fixture["presentation"][key]["display_groups"][0]["members"][0]["offset"] = offset
+            with self.assertRaises(ValueError):
+                pair_states(fixture)
+        for key in ("before", "after"):
+            fixture["states"][key]["vertices"]["plus"][0] = 1
+            fixture["presentation"][key]["display_groups"][0]["members"][0]["offset"] = [-.9, 0]
+        with self.assertRaises(ValueError):
+            pair_states(fixture)
 
 
 class TopologyTests(unittest.TestCase):
