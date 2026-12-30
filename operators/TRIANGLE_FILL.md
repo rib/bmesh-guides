@@ -605,6 +605,16 @@ alignment step only fixes signs and the derived normal points the same way as
 the seed's corner normal. A free planar fill therefore faces the corner normal
 (§3.1) of the seed (§3.2 step 1).
 
+[![From vertex 0 the square winds counterclockwise through 1, 2, 3 and back to 0. The rectangle winds clockwise through 3, 2, 1 and back to 0.](../assets/illustrations/triangle-fill-winding-light.webp)](../assets/illustrations/triangle-fill-winding-light.webp)
+
+*The inset arrows trace two separate fills after dissolve, viewed
+from +Z. From the seed at 0, the square’s walk follows e0 to 1
+because the lengths tie and e0 comes first in disk order. The
+rectangle’s walk follows the shorter e3 to 3.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
    unit square, edges created and passed in the order
    e0 = 0-1, e1 = 1-2, e2 = 2-3, e3 = 3-0
@@ -625,6 +635,8 @@ the seed's corner normal. A free planar fill therefore faces the corner normal
                               Every fill triangle faces -Z, so the outline
                               winds 0 → 3 → 2 → 1.
 ```
+
+</details>
 
 The two shapes have the same vertex order and the same edge order, yet fill with
 opposite windings, because the seed corner's edge lengths decide the sign.

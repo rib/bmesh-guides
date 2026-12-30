@@ -6,7 +6,7 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains 100 static teaching figures. They show a three-face
+The Blender file contains 101 static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
@@ -86,13 +86,14 @@ parallel diagonals under PATH, the triangle between three edge
 midpoints, the single corner cut under STRAIGHT_CUT, the two
 passes on a quad with three cut edges and the quad left after
 cutting one corner off a triangle. Transform shows a unit quad
-doubling in width and rising one unit. Two Triangle Fill scenes show four
-triangles inside a hexagon and six around a triangular hole. Two Wireframe
+doubling in width and rising one unit. Three Triangle Fill scenes show four
+triangles inside a hexagon, six around a triangular hole and opposite
+windings on a square and a rectangle. Two Wireframe
 scenes show the strut quads that share one inset edge and the four
 shell pairs around an open window.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All eighty-eight published pairs are in `figures`.
+`styles.json`. All eighty-nine published pairs are in `figures`.
 The pipe clamp, closing chord, successor row, barrel bow and radius each
 use a single measured section in `figures`. The seed circles and
 the transformed quad each use a measured pair. Keep the three display

@@ -117,6 +117,7 @@ they do not execute automatically.
 | `RM.96 Offset caps` | The selected edge ends at v. | Follow the cap u → r → d above and the healed edge from v to the right boundary below. |
 | `RM.97 Solidify wings` | Three input quads share one spine. | Wing 0 uses 1→0. Wings 1 and 2 both use 0→1. |
 | `RM.98 Transform quad` | A unit quad doubles in width and rises one unit. | Follow 0 → 1 → 2 → 3 → 0 counterclockwise in both views. |
+| `RM.99 Triangle Fill winding` | Two free fills share the seed and input edge order. | From 0 follow 0 → 1 → 2 → 3 → 0 on the square and 0 → 3 → 2 → 1 → 0 on the rectangle. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -232,7 +233,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all 100 renders using MCP `look(image=absolute_path)` or the local
+Inspect all 101 renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -790,6 +791,13 @@ All four vertices move. Vertex 0 reaches the old position of
 vertex 3 at (0, 1). The fixed ticks show edge 0–1 growing from
 one unit to two as it rises from y = 0 to y = 1.
 
+The eighty-ninth pair compares the two dissolved outlines in
+[Triangle Fill §3.3](../operators/TRIANGLE_FILL.md#33-which-side-the-fill-faces).
+Both disks at 0 start at e0. On the square the lengths tie, so
+the first step from 0 follows e0 toward 1. On the rectangle e3
+is shorter, so the first step follows e3 toward 3. The arrows
+show winding viewed from +Z.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -1274,6 +1282,7 @@ The two spurs render at 1440 × 2880 as `holes-fill-spurs-light.png`.
 The cap settings render at 1440 × 2880 as `offset-caps-light.png`.
 The input wings render at 1440 × 2880 as `solidify-wings-light.png`.
 The quad renders at 1440 × 2880 as `transform-quad-light.png`.
+The two outlines render at 1440 × 1920 as `triangle-fill-winding-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1310,7 +1319,7 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `triangle-fill-hexagon`, `triangle-fill-hole`, `wireframe-struts`,
 `offset-rows-first`, `offset-rows-second`, `offset-rail`, `wireframe-window`,
 `edgenet-prepare-pairings`, `find-doubles-open-seed`, `holes-fill-spurs`, `offset-caps`,
-`solidify-wings` or `transform-quad`
+`solidify-wings`, `transform-quad` or `triangle-fill-winding`
 to inspect another pair.
 
 ```bash

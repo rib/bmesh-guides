@@ -8915,6 +8915,64 @@
           }
         }
       }
+    },
+    {
+      "id": "triangle-fill-winding",
+      "scene": "RM.99 Triangle Fill winding",
+      "source": "operators/TRIANGLE_FILL.md §3.3",
+      "states": {
+        "before": {
+          "vertices": {"0": [0, 0, 0], "1": [1, 0, 0], "2": [1, 1, 0], "3": [0, 1, 0]},
+          "edges": [
+            {"id": "e0", "vertices": ["0", "1"]},
+            {"id": "e1", "vertices": ["1", "2"]},
+            {"id": "e2", "vertices": ["2", "3"]},
+            {"id": "e3", "vertices": ["3", "0"]}
+          ],
+          "faces": [{"id": "f", "vertices": ["0", "1", "2", "3"], "edges": ["e0", "e1", "e2", "e3"], "loops": ["L0", "L1", "L2", "L3"]}]
+        },
+        "after": {
+          "vertices": {"0": [0, 0, 0], "1": [2, 0, 0], "2": [2, 1, 0], "3": [0, 1, 0]},
+          "edges": [
+            {"id": "e0", "vertices": ["0", "1"]},
+            {"id": "e1", "vertices": ["1", "2"]},
+            {"id": "e2", "vertices": ["2", "3"]},
+            {"id": "e3", "vertices": ["3", "0"]}
+          ],
+          "faces": [{"id": "f", "vertices": ["0", "3", "2", "1"], "edges": ["e3", "e2", "e1", "e0"], "loops": ["L0", "L3", "L2", "L1"]}]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 8.8,
+        "resolution": [1440, 1920],
+        "model_scale": 2.53,
+        "model_offset": [-2.45, -1.44],
+        "moved_vertices": ["1", "2"],
+        "label_size": 0.43,
+        "spatial_perimeter_inset": 0.115,
+        "label_offsets": {
+          "0": [-0.37, 0], "1": [0.37, 0], "2": [0.37, 0], "3": [-0.37, 0],
+          "e0": [0, -0.38], "e3": [-0.43, 0]
+        },
+        "before": {
+          "heading": "Unit square",
+          "vertex_labels": ["0", "1", "2", "3"],
+          "edge_labels": ["e0", "e3"],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": ["L0", "L1", "L2", "L3"]
+        },
+        "after": {
+          "heading": "2 × 1 rectangle",
+          "vertex_labels": ["0", "1", "2", "3"],
+          "edge_labels": ["e0", "e3"],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": ["L0", "L3", "L2", "L1"]
+        }
+      }
     }
   ],
   "samples": [
