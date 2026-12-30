@@ -130,6 +130,7 @@ they do not execute automatically.
 | `RM.109 Connect Verts hexagon` | Three chords enclose T. The cap c1 at corner 1 keeps f. | Follow the heavy triangle 2 → 4 → 0 → 2 and the right cap 0 → 1 → 2 → 0. |
 | `RM.110 Subdivide Edges one edge` | Two joins from m01 split the isolated quad into three triangles. | Follow m01 → v3 then m01 → v2. The triangle m01 → v1 → v2 → m01 keeps f. |
 | `RM.111 Bevel arc resample` | The rim sample lies on the third chord of the four-chord source. | Follow B_1 → Q_1 → Q_2 → Q_3 → B_3. Below, follow the chord from Q_2 through s_1 toward Q_3. |
+| `RM.112 Bevel sliver angles` | The chord rises less steeply than the line from v to B_0. | Compare the 4° and 2° angles at v with the 1.33° angle at B_1. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -245,7 +246,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all 113 renders using MCP `look(image=absolute_path)` or the local
+Inspect all 114 renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -1302,7 +1303,7 @@ is `rm_panel`. Follow `rm_origin_id`, `rm_sources`, `rm_xy` and
 `rm_degrees` before rounding. Run
 `python3 -m unittest test_topology.LinkedDetailTests` here.
 In the [scratch recipe](#check-one-pair-in-scratch) select
-`arc-resample` from `figures` and `sliver-angles` from `samples`.
+`arc-resample` or `sliver-angles` from `figures`.
 
 - `sliver-angles` shows the sliver in
   [Bevel §8.3.0.3](../operators/bevel/08-03-00-03-two-boundvert-ring.md).
@@ -1658,6 +1659,7 @@ The UV comparison renders at 1440 × 1980 as `reverse-uvs-winding-light.png`.
 The three chords render at 1440 × 2880 as `connect-verts-hexagon-light.png`.
 The two joins render at 1440 × 2160 as `subdivide-edges-one-edge-light.png`.
 The miter arc renders at 1440 × 1440 as `arc-resample-light.png`.
+The sliver angles render at 1440 × 2016 as `sliver-angles-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,

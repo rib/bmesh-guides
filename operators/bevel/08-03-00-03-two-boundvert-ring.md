@@ -467,13 +467,30 @@ chord.
 *Worked check (the sliver weld — measured, and it settles the question).* Take the
 asymmetric weld's folded tee and swing the beveled **branch** round onto the spoke's
 own side, so the two beveled edges enclose a sliver of `δ` degrees instead of a right
-angle; keep the collinear unbeveled leg, keep the fold. Then, exactly:
+angle; keep the collinear unbeveled leg, keep the fold.
+
+[![The sliver at v and the inclination of the chord from B_1 to B_0. The chord crosses the branch above E.](../../assets/illustrations/sliver-angles-light.webp)](../../assets/illustrations/sliver-angles-light.webp)
+
+*At offset 0.005, the rings mark `B_0`, `v` and `B_1` from left to right.
+Each enlarged view starts at the matching ring. At `v`, measure from
+`E` pointing left to the branch for delta (δ = 4°) and to the dashed
+line toward `B_0` for phi (φ = δ/2 = 2°). The apex `B_0–v–B_1` is
+178°. At `B_1`, measure from the dashed extension toward `v` to the
+solid chord toward `B_0` for alpha (α ≈ 1.33°). The chord rises
+the same distance over a longer horizontal run.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
+Then, exactly:
 
 ```text
    B_0  =  ( −offset · cot(δ/2),  offset, 0 )     the sliver sector's meet
    B_1  =  (  offset / sin δ,     0,      0 )     the leg-side meet — ON E's line
    apex angle  B_0–v–B_1  =  180° − δ/2
 ```
+
+</details>
 
 The apex is `δ/2` from straight, and **`offset` and both arm lengths cancel out of
 it** — so `δ` alone decides which side of tier 3's `2°` band the ring sits on, with
