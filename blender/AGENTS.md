@@ -6,7 +6,7 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains 110 static teaching figures. They show a three-face
+The Blender file contains 111 static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
@@ -40,6 +40,8 @@ Two Bisect edges scenes show the flat corners of a quad and a
 triangle with one or all edges cut. Three Bridge Loops scenes show
 the four new rungs between two open chains, the rotation of a
 rung between two triangles and the shared endpoint of two paths.
+Connect Verts shows three chords dividing a hexagon into a
+central triangle and three caps.
 Two Contextual Create scenes show how two wires close an open
 chain through an isolated vertex and how six loose vertices form
 a clockwise hexagon. Two Create Cone scenes show the opposite
@@ -102,7 +104,7 @@ scenes show the strut quads that share one inset edge and the four
 shell pairs around an open window.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All ninety-six published pairs are in `figures`.
+`styles.json`. All ninety-seven published pairs are in `figures`.
 The pipe clamp, closing chord, successor row, barrel bow, radius,
 parallel seeds and planar meet each use a single measured section in `figures`. The seed circles,
 transformed quad and corner reaches each use a measured pair.
@@ -113,8 +115,7 @@ Keep the four outline samples `crossed-strip`, `reflex-pentagon`,
 vertex name sample. The three measured samples are `face-chords`,
 `guard-heights` and `half-quad`. The three spatial samples are `petal-drops`,
 `planar-sweeps` and `pentagon-drop`. Keep the corner value sample
-`corner-pivot` and the face name sample `connect-verts-hexagon`
-there too. Select samples only in scratch.
+`corner-pivot` there too. Select samples only in scratch.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.
@@ -211,6 +212,8 @@ Check port 9876 before launching a second listener.
   maps v2 to v_m. Anchor the label to v2 at its new position.
   Keep selections, offsets and metadata tied to IDs even when two
   vertices share a name. Select the sample from `samples` in scratch.
+- In `connect-verts-hexagon`, keep the same face ID f under
+  the labels f and c1. The three heavy edges meet only at the stars.
 - Name alternatives with `presentation.before.heading` above and
   `presentation.after.heading` below. Each heading replaces just that
   panel’s “Before” or “After” text. Keep `before` and `after` as the

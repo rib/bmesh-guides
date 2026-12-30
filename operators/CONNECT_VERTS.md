@@ -86,6 +86,16 @@ triangle `T`; the three chords are exactly its edges (2*-4*, 4*-0*,
 (1, 3, 5) sits in its own cap, bounded by one chord plus two original
 hexagon edges:
 
+[![Three chords enclose T and leave cap c1 at vertex 1, c2 at 3 and c3 at 5.](../assets/illustrations/connect-verts-hexagon-light.webp)](../assets/illustrations/connect-verts-hexagon-light.webp)
+
+*Both views keep the six corners fixed. The stars mark the tagged vertices.
+Follow the heavy chords from 2 through 4 and 0 back to 2. The first cut
+from 0 to 2 leaves the original face f on c1, the cap at 1. The result
+sketch below rearranges the corners.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    after: inner triangle T = (2*, 4*, 0*). Its three sides ARE the
    three chords: the left side is chord 2*-4*, the right side is chord
@@ -109,6 +119,8 @@ hexagon edges:
                        \ /
                         5
 ```
+
+</details>
 
 The three chords meet pairwise only at the starred corners 0, 2, 4 and
 enclose the central triangle `T`. The three peripheral sub-faces are:

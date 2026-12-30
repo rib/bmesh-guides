@@ -127,6 +127,7 @@ they do not execute automatically.
 | `RM.106 Bevel skew feet` | The first line supplies mid in both profiles. | Trace R → ring → cross → A1 above and B3 → ring → cross → R below. |
 | `RM.107 Reverse Colors winding` | Both operations start at v0. Reverse Faces keeps A there. Reverse Colors puts D there. | Follow v0 → v3 → v2 → v1 → v0 above and v0 → v1 → v2 → v3 → v0 below. |
 | `RM.108 Reverse UVs winding` | Reverse Faces leaves the active UV at v0 equal to A. Reverse UVs gives v0 the UV from v3. | Follow v0 → v3 → v2 → v1 → v0 above and v0 → v1 → v2 → v3 → v0 below. |
+| `RM.109 Connect Verts hexagon` | Three chords enclose T. The cap c1 at corner 1 keeps f. | Follow the heavy triangle 2 → 4 → 0 → 2 and the right cap 0 → 1 → 2 → 0. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -242,7 +243,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all 110 renders using MCP `look(image=absolute_path)` or the local
+Inspect all 111 renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -848,6 +849,12 @@ Each letter identifies the active UV at its corner. From v0 the
 upper walk starts at A and reaches v3 first. The lower walk
 starts at D and reaches v1 first.
 
+The ninety-seventh pair shows the hexagon in
+[Connect Verts §2](../operators/CONNECT_VERTS.md#2-the-structural-picture).
+The stars mark 0, 2 and 4. The three chords join those vertices
+without moving any corner. The first split from 0 to 2 leaves f
+on the triangle 0 → 1 → 2 → 0. The label c1 marks this cap.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -866,11 +873,8 @@ in that panel. Each unlisted face displays its ID. Use the ID for
 `face_labels`, label offsets and tint. Giving a face a name leaves
 it unlabelled unless `face_labels` selects it.
 
-In [Connect Verts §2](../operators/CONNECT_VERTS.md#2-the-structural-picture),
-the first split from 0 to 2 leaves f on the cap at 1. Set
-`"face_names": {"f": "c1"}` in `presentation.after` to show c1
-on the triangle 0 → 1 → 2 → 0. Select `connect-verts-hexagon`
-from `samples` in the [scratch recipe](#check-one-pair-in-scratch).
+For example, `connect-verts-hexagon` sets
+`"face_names": {"f": "c1"}` in `presentation.after`.
 Run `python3 -m unittest test_topology.FaceNameTests` here.
 
 Each state can specify `radial_entries` by edge ID. For example,
@@ -1587,6 +1591,7 @@ The planar crossing renders at 1440 × 1440 as `planar-meet-light.png`.
 The skew feet render at 1440 × 2880 as `skew-feet-light.png`.
 The colour comparison renders at 1440 × 1980 as `reverse-colors-winding-light.png`.
 The UV comparison renders at 1440 × 1980 as `reverse-uvs-winding-light.png`.
+The three chords render at 1440 × 2880 as `connect-verts-hexagon-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1625,7 +1630,7 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `edgenet-prepare-pairings`, `find-doubles-open-seed`, `holes-fill-spurs`, `offset-caps`,
 `solidify-wings`, `transform-quad`, `triangle-fill-winding`, `laplacian-fan`,
 `laplacian-rims`, `smooth-vert-mean`, `corner-reaches`, `skew-feet`,
-`reverse-colors-winding` or `reverse-uvs-winding`
+`reverse-colors-winding`, `reverse-uvs-winding` or `connect-verts-hexagon`
 to inspect another pair.
 
 ```bash
