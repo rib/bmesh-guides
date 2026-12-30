@@ -109,6 +109,7 @@ they do not execute automatically.
 | `RM.88 Subdivide Edge-Ring radius` | The two interior radii increase equally. | Follow the dashes from each ring through the cross to the dot at the same height. |
 | `RM.89 Offset Edgeloops first row` | The first rail splits the eight-corner face f. | Follow a0'–a1' between f and g. |
 | `RM.90 Offset Edgeloops second row` | The second rail splits the six-corner face g. | Follow b0'–b1' between g and h. |
+| `RM.91 Offset Edgeloops rail` | A split adds two vertices to the rail. | Follow the three heavy segments from r0' to r3' through r1' and r2'. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -224,7 +225,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all ninety-two renders using MCP `look(image=absolute_path)` or the local
+Inspect all ninety-three renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -729,6 +730,11 @@ two rows in [Offset Edgeloops §3.4](../operators/OFFSET_EDGELOOPS.md#34-phase-4
 The result of the first split starts the second pair at the
 same scale. Face f stays at row a and g keeps row b.
 
+The eighty-first pair shows the three-segment rail in Case B
+of the same section. Only the two end cuts exist before the
+split. The drawing opens the gap between the rail and the row
+so the input face remains visible.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -805,7 +811,7 @@ with visible area after displacement. The rings and dashes use
 also names its vertex in `rm_member`. The topology snapshot
 keeps every model coordinate, edge and corner.
 
-In both Offset Edgeloops pairs each primed point lies on its
+In the two row splits each primed point lies on its
 original. The gaps at rows a and b
 exist only in the drawing. Follow the bent dashes back to the rings.
 The heavy edge b0'–b1' splits g and leaves h between the rails.
@@ -1170,6 +1176,7 @@ The barrel bow renders at 1440 × 2016 as `subdivide-edgering-bow-light.png`.
 The two radii render at 1440 × 1680 as `subdivide-edgering-radius-light.png`.
 The two row splits render at 1440 × 2880 as `offset-rows-first-light.png`
 and `offset-rows-second-light.png`.
+The three-segment rail renders at 1440 × 2880 as `offset-rail-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1204,7 +1211,7 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `subdivide-edges-midpoint-triangle`, `subdivide-edges-quad-corner`,
 `subdivide-edges-strip-cuts`, `subdivide-edges-tri-corner`,
 `triangle-fill-hexagon`, `triangle-fill-hole`, `wireframe-struts`,
-`offset-rows-first` or `offset-rows-second` to inspect another pair.
+`offset-rows-first`, `offset-rows-second` or `offset-rail` to inspect another pair.
 
 ```bash
 id=radial-loop-reverse

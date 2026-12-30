@@ -337,6 +337,17 @@ r(k-1)`. The two ends come from §3.3 and lie on `r0` and `rk` to within its rou
 A rail of one edge from `r0'` to `rk'` would have `k - 1` verts and `k - 1` edges too
 few.
 
+[![The split inserts r1' and r2' between r0' and r3'. The input face f stays along the row from r0 to r3.](../assets/illustrations/offset-rail-light.webp)](../assets/illustrations/offset-rail-light.webp)
+
+*The heavy rail joins the existing cuts `r0'` and `r3'` through the
+two new vertices `r1'` and `r2'`. The input face `f` stays along
+the row. The new face borders `a–b`. The drawing separates the
+primed points from their originals. Follow the dashes to the
+rings on the row. Only the two ends have solid edges to the row.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    f before the split, k = 3:            after:
 
@@ -346,6 +357,8 @@ few.
    |                     |               |      new face       |
    a ------------------- b               a ------------------- b
 ```
+
+</details>
 
 A quad along a straight row is Case B: its two edges off the row are cut, so it has
 six corners, and `k = 1`. So is a triangle along the row, with five corners. The split
