@@ -918,6 +918,15 @@ The raw 45° bulge — the value a "the arc is never resampled" reading emits �
    P(45°) = (-0.07582,  0.00888,  0.70083)          ← WRONG as an emitted vertex
 ```
 
+[![Four chords run from B_1 through Q_1, Q_2 and Q_3 to B_3 as the angle decreases from 90° to 0°. The enlarged start of the third chord shows s_1 just to the right of Q_2.](../../assets/illustrations/arc-resample-light.webp)](../../assets/illustrations/arc-resample-light.webp)
+
+*The five rings above mark the source points. The cross below marks the emitted
+rim sample `s_1`, about 5.06% of the way from `Q_2` to `Q_3`. The ring at
+`Q_2` in both views marks the raw 45° control point the cap centre uses.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 Its chord fraction along `[B_1, P(45°), B_3]` is `f = 0.6443` (not `0.5` — the
 skew). The 4-segment arc polyline, walked **from `B_1` in descending angle** (the
 convention warning above — `P(90°) = B_1`, `P(0°) = B_3`), is
@@ -934,6 +943,8 @@ P(22.5°)]` at sub-fraction `0.0506`, and the resample yields
 ```text
    s_1 = (-0.06892,  0.00524,  0.70273)             ← the oracle's emitted vertex
 ```
+
+</details>
 
 The raw bulge misses it by `0.00803` world-units — **≈ 803 position quanta**, ≈100×
 the ≤8-quantum §8.5.5.7 Tier-2 band, so it is a hard A/B failure, not a rounding. The same

@@ -6,12 +6,12 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains 112 static teaching figures. They show a three-face
+The Blender file contains 113 static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
 and a loop reversal. Two Beautify Fill scenes show the AREA example and
-how the radial entry names the corners of a quad. Thirty-seven Bevel scenes show
+how the radial entry names the corners of a quad. Thirty-eight Bevel scenes show
 the edge between adjacent cuts, the opposite uses of a shared chamfer,
 the original face that gives a cap its face attributes, the strip that
 replaces a cube edge, the triangle where three strips meet, the two
@@ -34,8 +34,9 @@ quads of an outer miter cap, the triangular cap of a wire star,
 the clamp at one station of a planar pipe, the closing distances
 for even and odd segment counts, the source row of a successor chain,
 two corner reaches meeting halfway along a spoke, both centreline
-proposals at a sharp boundvert, the planar crossing between two arcs
-and the selected feet on two pairs of skew lines.
+proposals at a sharp boundvert, the planar crossing between two arcs,
+the selected feet on two pairs of skew lines and the location
+of a resampled point on a miter arc.
 Two Bisect edges scenes show the flat corners of a quad and a
 triangle with one or all edges cut. Three Bridge Loops scenes show
 the four new rungs between two open chains, the rotation of a
@@ -108,15 +109,16 @@ shell pairs around an open window.
 The pipe clamp, closing chord, successor row, barrel bow, radius,
 parallel seeds and planar meet each use a single measured section in `figures`. The seed circles,
 transformed quad and corner reaches each use a measured pair.
-The skew feet use a spatial pair. Keep the three display
-group samples and the `icosphere-projection` motion sample in `samples`.
+The skew feet use a spatial pair. The arc resample uses a linked
+detail. Keep the three display group samples and the
+`icosphere-projection` motion sample in `samples`.
 Keep the four outline samples `crossed-strip`, `reflex-pentagon`,
 `fold-perimeter` and `fan-b` there too, along with the `collapse-chain`
 vertex name sample. The three measured samples are `face-chords`,
 `guard-heights` and `half-quad`. The three spatial samples are `petal-drops`,
 `planar-sweeps` and `pentagon-drop`. Keep the corner value sample
-`corner-pivot` and the linked samples `sliver-angles` and
-`arc-resample` there too. Select samples only in scratch.
+`corner-pivot` and the linked sample `sliver-angles` there too.
+Select samples only in scratch.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.
