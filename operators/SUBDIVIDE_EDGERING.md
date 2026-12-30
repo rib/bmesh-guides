@@ -1588,10 +1588,24 @@ pointing straight out from the centre axis. Applying
 `final = ref_co + shape_size · (placed − ref_co)` with the `SMOOTH`
 `shape_size = 1.3704` (`factor = 0.5`, table above):
 
+[![Both interior radii increase by the same amount while the heights stay at h/3 and 2h/3.](../assets/illustrations/subdivide-edgering-radius-light.webp)](../assets/illustrations/subdivide-edgering-radius-light.webp)
+
+*This section through the centre axis and the rung at angle zero
+uses `h = 2`. Follow the dashes from each ring on the axis through
+the LINEAR placement at radius 1 (cross) to the new vertex at
+radius ≈ 1.3704 (dot). The SMOOTH profile with factor 0.5 moves
+both vertices outwards at fixed heights. The solid rung joins
+the four dots. Both rim endpoints stay at radius 1.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    level 1:  (0,0,h/3)  + 1.3704·(1,0,0) = (1.3704, 0, h/3)
    level 2:  (0,0,2h/3) + 1.3704·(1,0,0) = (1.3704, 0, 2h/3)
 ```
+
+</details>
 
 At `factor = 0` the same rung's verts stay at `placed` — radius `1.0`. So the
 profile pushes both interior rings from radius `1.0` out to radius `1.3704`,

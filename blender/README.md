@@ -106,6 +106,7 @@ they do not execute automatically.
 | `RM.85 Bevel closing chord` | Four and three segments give different closing terms. | Follow the heavy line from L to (m, m) above and to the midpoint of the chord below. |
 | `RM.86 Bevel successor row` | Chain 1 reads two positions on row 2. | Follow the dashes up from row 0 at 1.6 and 3.2. |
 | `RM.87 Subdivide Edge-Ring bow` | The perpendicular bow is shorter than the gap to LINEAR. | Follow the solid stroke from each SURFACE dot to its foot on the chord. |
+| `RM.88 Subdivide Edge-Ring radius` | The two interior radii increase equally. | Follow the dashes from each ring through the cross to the dot at the same height. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -221,7 +222,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all eighty-nine renders using MCP `look(image=absolute_path)` or the local
+Inspect all ninety renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -816,6 +817,13 @@ use the same scale. Each ring marks the perpendicular projection
 of the SURFACE dot onto the chord. Use `id=subdivide-edgering-bow`
 in the scratch recipe.
 
+`subdivide-edgering-radius` shows the angle-zero rung in
+[Subdivide Edge-Ring §6.3.4](../operators/SUBDIVIDE_EDGERING.md#634-worked-shape-size-values-cuts-2).
+The section uses (radius, z) with h = 2. At both interior heights
+the cross lies at radius 1 and the dot at 37/27. The three solid
+segments join the four vertices of the rung.
+Use `id=subdivide-edgering-radius` in the scratch recipe.
+
 The sample `find-doubles-open-seed` stays outside the published
 scenes. It puts a unit circle around 0, then 1,
 in the [Find Doubles example](../operators/FIND_DOUBLES.md).
@@ -1077,6 +1085,7 @@ The pipe clamp renders at 1440 × 1440 as `bevel-pipe-clamp-light.png`.
 The closing chords render at 1440 × 2700 as `bevel-closing-chord-light.png`.
 The successor row renders at 1440 × 1440 as `bevel-successor-row-light.png`.
 The barrel bow renders at 1440 × 2016 as `subdivide-edgering-bow-light.png`.
+The two radii render at 1440 × 1680 as `subdivide-edgering-radius-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,

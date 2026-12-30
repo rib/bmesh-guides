@@ -7727,6 +7727,47 @@
           ]
         }
       }
+    },
+    {
+      "id": "subdivide-edgering-radius",
+      "scene": "RM.88 Subdivide Edge-Ring radius",
+      "source": "operators/SUBDIVIDE_EDGERING.md §6.3.4",
+      "vertices": {
+        "rim-A": [1, 0, 0],
+        "final-1": [1.37037037, 0.66666667, 0],
+        "final-2": [1.37037037, 1.33333333, 0],
+        "rim-B": [1, 2, 0]
+      },
+      "edges": [
+        {"id": "lower", "vertices": ["rim-A", "final-1"]},
+        {"id": "middle", "vertices": ["final-1", "final-2"]},
+        {"id": "upper", "vertices": ["final-2", "rim-B"]}
+      ],
+      "faces": [],
+      "presentation": {
+        "layout": "measured_section",
+        "view": [0, 0, 1], "ortho_scale": 8.4, "resolution": [1440, 1680],
+        "model_scale": 3.75, "model_offset": [-1.94, -3.75], "label_size": 0.46,
+        "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+        "highlight_loops": [],
+        "section": {
+          "points": [
+            {"id": "centre-A", "xy": [0, 0]},
+            {"id": "centre-B", "xy": [0, 2]},
+            {"id": "ref-1", "xy": [0, 0.66666667], "mark": "ring", "label": "h/3", "offset": [-0.87, 0]},
+            {"id": "ref-2", "xy": [0, 1.33333333], "mark": "ring", "label": "2h/3", "offset": [-0.87, 0]},
+            {"id": "placed-1", "xy": [1, 0.66666667], "mark": "cross"},
+            {"id": "placed-2", "xy": [1, 1.33333333], "mark": "cross"},
+            {"id": "result-1", "vertex": "final-1"},
+            {"id": "result-2", "vertex": "final-2"}
+          ],
+          "paths": [
+            {"id": "axis", "role": "guide", "points": ["centre-A", "centre-B"]},
+            {"id": "radius-1", "role": "extension", "points": ["ref-1", "placed-1", "result-1"]},
+            {"id": "radius-2", "role": "extension", "points": ["ref-2", "placed-2", "result-2"]}
+          ]
+        }
+      }
     }
   ],
   "samples": [
