@@ -92,6 +92,16 @@ reverse-colors leaves the loop cycle exactly where it is and reverses the
 **colour values**. Put the two side by side on a quad with corner→colour pairs
 `(v0→A) (v1→B) (v2→C) (v3→D)`:
 
+[![Reverse Faces goes from v0 to v3 and keeps A at v0. Reverse Colors goes from v0 to v1 and puts D at v0.](../assets/illustrations/reverse-colors-winding-light.webp)](../assets/illustrations/reverse-colors-winding-light.webp)
+
+*Both operations start from the same quad. The input walk v0 → v1 → v2 → v3 → v0
+has corner colours A, B, C, D in that order. Reverse Faces follows
+v0 → v3 → v2 → v1 → v0 and keeps A at v0. Reverse Colors follows
+v0 → v1 → v2 → v3 → v0 and puts D at v0.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    reverse_faces:  the cycle is walked the other way, but each loop keeps its
                    own colour, so the (vertex, colour) pairs are still
@@ -103,6 +113,8 @@ reverse-colors leaves the loop cycle exactly where it is and reverses the
                        (v0→D) (v1→C) (v2→B) (v3→A)
                    — same corners, mirror-image colour labelling.
 ```
+
+</details>
 
 Reverse-colors is the operator that **actually changes which colour a given
 corner carries**; reverse-faces never does.

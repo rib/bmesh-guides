@@ -6,7 +6,7 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains 108 static teaching figures. They show a three-face
+The Blender file contains 109 static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
@@ -73,7 +73,9 @@ Recalculate Face Normals shows two quads that use their shared
 edge in the same direction until the right quad reverses.
 Remove Doubles shows both wires collapsing onto b while b
 and the isolated vertex d stay in place.
-Reverse Faces shows both windings of a quad from the same corner.
+Reverse Colors compares the colours at four corners after reversing
+the face or its colours. Reverse Faces shows both windings of a quad
+from the same corner.
 Two Rotate Edges scenes show the replacement diagonal of a
 diamond and the five selected edges of a grid, four of which
 rotate. Two Smooth Laplacian Vert scenes show a fan centre dropping
@@ -99,7 +101,7 @@ scenes show the strut quads that share one inset edge and the four
 shell pairs around an open window.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All ninety-four published pairs are in `figures`.
+`styles.json`. All ninety-five published pairs are in `figures`.
 The pipe clamp, closing chord, successor row, barrel bow, radius,
 parallel seeds and planar meet each use a single measured section in `figures`. The seed circles,
 transformed quad and corner reaches each use a measured pair.
@@ -109,9 +111,8 @@ Keep the four outline samples `crossed-strip`, `reflex-pentagon`,
 `fold-perimeter` and `fan-b` there too, along with the `collapse-chain`
 vertex name sample. The three measured samples are `face-chords`,
 `guard-heights` and `half-quad`. The three spatial samples are `petal-drops`,
-`planar-sweeps` and `pentagon-drop`. Keep the two corner value samples
-`corner-pivot` and `reverse-colors-winding` there too. Select samples
-only in scratch.
+`planar-sweeps` and `pentagon-drop`. Keep the corner value sample
+`corner-pivot` there too. Select samples only in scratch.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.

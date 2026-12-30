@@ -2,7 +2,7 @@
 
 This directory contains a procedural Blender illustration system for the
 four elements and three adjacency cycles described in
-[RADIAL_EDGE_STRUCTURE.md](../RADIAL_EDGE_STRUCTURE.md). The samples include per-corner values.
+[RADIAL_EDGE_STRUCTURE.md](../RADIAL_EDGE_STRUCTURE.md). The Reverse Colors pair shows per-corner values.
 See [BMESH.md](../BMESH.md) for attribute interpolation. Start with [AGENTS.md](AGENTS.md) when resuming
 work through Blender MCP. Use the [illustration review checklist](../ILLUSTRATION_REVIEW.md)
 when preparing a figure for the guides.
@@ -124,6 +124,7 @@ they do not execute automatically.
 | `RM.104 Bevel parallel seeds` | Each parallel through B_i proposes a different centreline. | Trace the horizontal dashes to CL_i and the vertical dashes to CL_{i-1}. |
 | `RM.105 Bevel planar meet` | Two opposite offsets put the planar crossing halfway between the boundverts. | Trace E up from v through the ring. Compare the two spans of 0.2. |
 | `RM.106 Bevel skew feet` | The first line supplies mid in both profiles. | Trace R → ring → cross → A1 above and B3 → ring → cross → R below. |
+| `RM.107 Reverse Colors winding` | Both operations start at v0. Reverse Faces keeps A there. Reverse Colors puts D there. | Follow v0 → v3 → v2 → v1 → v0 above and v0 → v1 → v2 → v3 → v0 below. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -239,7 +240,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all 108 renders using MCP `look(image=absolute_path)` or the local
+Inspect all 109 renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -834,6 +835,11 @@ The ring selects the foot on the line through the start of each
 profile. Reflection takes the line through A1 to the line through
 B3. That line comes second above and first below.
 
+The ninety-fifth pair compares two results from the same quad in
+[Reverse Colors §2.1](../operators/REVERSE_COLORS.md#21-contrast-with-reverse-faces).
+Read the letters in walk order from v0. Reverse Faces gives
+A, D, C, B. Reverse Colors gives D, C, B, A.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -938,7 +944,8 @@ text position to within 0.00001 scene units.
 
 Run `python3 -m unittest test_topology.CornerValueTests` here.
 In the [scratch recipe](#check-one-pair-in-scratch), select
-either ID from `samples`.
+`corner-pivot` from `samples` and `reverse-colors-winding` from
+`figures`.
 
 - `corner-pivot` shows the ownership rule in
   [Collapse §6.2](../operators/COLLAPSE.md). In this synthetic
@@ -1555,6 +1562,7 @@ The two offsets render at 1440 × 2400 as `corner-reaches-light.png`.
 The two proposals render at 1440 × 1440 as `parallel-seeds-light.png`.
 The planar crossing renders at 1440 × 1440 as `planar-meet-light.png`.
 The skew feet render at 1440 × 2880 as `skew-feet-light.png`.
+The colour comparison renders at 1440 × 1980 as `reverse-colors-winding-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1592,7 +1600,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `offset-rows-first`, `offset-rows-second`, `offset-rail`, `wireframe-window`,
 `edgenet-prepare-pairings`, `find-doubles-open-seed`, `holes-fill-spurs`, `offset-caps`,
 `solidify-wings`, `transform-quad`, `triangle-fill-winding`, `laplacian-fan`,
-`laplacian-rims`, `smooth-vert-mean`, `corner-reaches` or `skew-feet`
+`laplacian-rims`, `smooth-vert-mean`, `corner-reaches`, `skew-feet` or
+`reverse-colors-winding`
 to inspect another pair.
 
 ```bash
