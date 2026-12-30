@@ -6,7 +6,7 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains eighty-eight static teaching figures. They show a three-face
+The Blender file contains eighty-nine static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
@@ -66,7 +66,8 @@ and the isolated vertex d stay in place.
 Reverse Faces shows both windings of a quad from the same corner.
 Two Rotate Edges scenes show the replacement diagonal of a
 diamond and the five selected edges of a grid, four of which
-rotate. Ten Subdivide Edges scenes show the one cell of a four-by-four
+rotate. Subdivide Edge-Ring compares the bow of the barrel rung
+with the distance to each LINEAR point. Ten Subdivide Edges scenes show the one cell of a four-by-four
 grid that holds cuts from both shared rims, the two spokes from the
 median cut in a five-triangle fan, the middle quad at four cuts,
 the four spokes that meet at one hub under FAN, the chain
@@ -80,9 +81,9 @@ the two strut quads that share one inset edge.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
 `styles.json`. All seventy-eight published pairs are in `figures`.
-The pipe clamp, closing chord and successor row each use a single
-measured section in `figures`. Keep the seed circles in `samples` and
-select them only in a scratch copy.
+The pipe clamp, closing chord, successor row and barrel bow each
+use a single measured section in `figures`. Keep the seed circles
+in `samples` and select them only in a scratch copy.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.

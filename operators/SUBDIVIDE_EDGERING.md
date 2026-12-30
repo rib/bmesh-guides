@@ -1157,10 +1157,25 @@ in-face edge tangents over each rim's two rail edges and negating gives
 the cubic sampled at the two interior parameters `t = 1/3, 2/3` lands the two
 inserted ring verts at:
 
+[![At each third of the barrel rung, the perpendicular bow is shorter than the gap from the SURFACE vertex to its LINEAR point.](../assets/illustrations/subdivide-edgering-bow-light.webp)](../assets/illustrations/subdivide-edgering-bow-light.webp)
+
+*Both details show the angle-zero rung at the same scale, with radius
+increasing to the right and z upwards. With two cuts, `smooth = 0.6`
+and current face normals, each dot marks a new SURFACE vertex.
+The heavy line measures the bow to the perpendicular foot on the
+chord (ring). The dashes reach the LINEAR point at the same `t`
+(cross). The ring lies below the cross at `t = 1/3` and above it
+at `t = 2/3`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    t = 1/3:   (1.59948, 0, 1.30874)
    t = 2/3:   (1.68442, 0, 1.68242)
 ```
+
+</details>
 
 against the straight-chord LINEAR points `(1.56667, 0, 1.33333)` and
 `(1.63333, 0, 1.66667)`. The point-to-point gap from each bowed vert to its

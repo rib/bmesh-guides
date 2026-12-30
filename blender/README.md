@@ -105,6 +105,7 @@ they do not execute automatically.
 | `RM.84 Bevel pipe clamp` | A square-in sample lies beyond the chord. | Follow the dashes from the cross at −0.333 to the dot at −0.200. |
 | `RM.85 Bevel closing chord` | Four and three segments give different closing terms. | Follow the heavy line from L to (m, m) above and to the midpoint of the chord below. |
 | `RM.86 Bevel successor row` | Chain 1 reads two positions on row 2. | Follow the dashes up from row 0 at 1.6 and 3.2. |
+| `RM.87 Subdivide Edge-Ring bow` | The perpendicular bow is shorter than the gap to LINEAR. | Follow the solid stroke from each SURFACE dot to its foot on the chord. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -220,7 +221,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all eighty-eight renders using MCP `look(image=absolute_path)` or the local
+Inspect all eighty-nine renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -806,6 +807,15 @@ Solid guides mark integer positions. Each dashed line joins a ring
 on the profile row to a cross on row 2 at the same fractional
 position. Use `id=bevel-successor-row` in the scratch recipe.
 
+`subdivide-edgering-bow` compares two distances on the barrel in
+[Subdivide Edge-Ring §6.2.3](../operators/SUBDIVIDE_EDGERING.md#623-surface-placement).
+In (radius, z) subtract the LINEAR point (1.5 + 0.2t, 1 + t)
+from each detail. Then shift the lower detail down by 0.032 at
+t = 1/3 and the upper one up by 0.032 at t = 2/3. Both views
+use the same scale. Each ring marks the perpendicular projection
+of the SURFACE dot onto the chord. Use `id=subdivide-edgering-bow`
+in the scratch recipe.
+
 The sample `find-doubles-open-seed` stays outside the published
 scenes. It puts a unit circle around 0, then 1,
 in the [Find Doubles example](../operators/FIND_DOUBLES.md).
@@ -1066,6 +1076,7 @@ The strut pair renders at 1440 × 1944 as `wireframe-struts-light.png`.
 The pipe clamp renders at 1440 × 1440 as `bevel-pipe-clamp-light.png`.
 The closing chords render at 1440 × 2700 as `bevel-closing-chord-light.png`.
 The successor row renders at 1440 × 1440 as `bevel-successor-row-light.png`.
+The barrel bow renders at 1440 × 2016 as `subdivide-edgering-bow-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
