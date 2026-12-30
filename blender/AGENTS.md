@@ -6,12 +6,12 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains 107 static teaching figures. They show a three-face
+The Blender file contains 108 static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
 and a loop reversal. Two Beautify Fill scenes show the AREA example and
-how the radial entry names the corners of a quad. Thirty-six Bevel scenes show
+how the radial entry names the corners of a quad. Thirty-seven Bevel scenes show
 the edge between adjacent cuts, the opposite uses of a shared chamfer,
 the original face that gives a cap its face attributes, the strip that
 replaces a cube edge, the triangle where three strips meet, the two
@@ -34,7 +34,8 @@ quads of an outer miter cap, the triangular cap of a wire star,
 the clamp at one station of a planar pipe, the closing distances
 for even and odd segment counts, the source row of a successor chain,
 two corner reaches meeting halfway along a spoke, both centreline
-proposals at a sharp boundvert and the planar crossing between two arcs.
+proposals at a sharp boundvert, the planar crossing between two arcs
+and the selected feet on two pairs of skew lines.
 Two Bisect edges scenes show the flat corners of a quad and a
 triangle with one or all edges cut. Three Bridge Loops scenes show
 the four new rungs between two open chains, the rotation of a
@@ -98,16 +99,17 @@ scenes show the strut quads that share one inset edge and the four
 shell pairs around an open window.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All ninety-three published pairs are in `figures`.
+`styles.json`. All ninety-four published pairs are in `figures`.
 The pipe clamp, closing chord, successor row, barrel bow, radius,
 parallel seeds and planar meet each use a single measured section in `figures`. The seed circles,
-transformed quad and corner reaches each use a measured pair. Keep the three display
+transformed quad and corner reaches each use a measured pair.
+The skew feet use a spatial pair. Keep the three display
 group samples and the `icosphere-projection` motion sample in `samples`.
 Keep the four outline samples `crossed-strip`, `reflex-pentagon`,
 `fold-perimeter` and `fan-b` there too, along with the `collapse-chain`
 vertex name sample. The three measured samples are `face-chords`,
-`guard-heights` and `half-quad`. The four spatial samples are `petal-drops`,
-`planar-sweeps`, `skew-feet` and `pentagon-drop`. Select samples
+`guard-heights` and `half-quad`. The three spatial samples are `petal-drops`,
+`planar-sweeps` and `pentagon-drop`. Select samples
 only in scratch.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README

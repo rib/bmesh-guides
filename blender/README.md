@@ -124,6 +124,7 @@ they do not execute automatically.
 | `RM.103 Bevel corner reaches` | The two reaches meet halfway along spoke 1–2. | Follow 0 → 1 → 2 → 3 → 0 clockwise in both views. Measure from 1 up and from 2 down. |
 | `RM.104 Bevel parallel seeds` | Each parallel through B_i proposes a different centreline. | Trace the horizontal dashes to CL_i and the vertical dashes to CL_{i-1}. |
 | `RM.105 Bevel planar meet` | Two opposite offsets put the planar crossing halfway between the boundverts. | Trace E up from v through the ring. Compare the two spans of 0.2. |
+| `RM.106 Bevel skew feet` | The first line supplies mid in both profiles. | Trace R → ring → cross → A1 above and B3 → ring → cross → R below. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -239,7 +240,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all 107 renders using MCP `look(image=absolute_path)` or the local
+Inspect all 108 renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -828,6 +829,12 @@ The ninety-third pair compares two offsets in
 The face stays intact. At d = 0.375 the two reaches leave half
 the spoke free. At d = 0.75 the feet coincide at its midpoint.
 
+The ninety-fourth pair compares two profiles in
+[Bevel §8.9.4.1](../operators/bevel/08-09-04-spread.md#8941-a-large-spread-to-offset-ratio-how-the-miter-reaches-the-8221-2-band).
+The ring selects the foot on the line through the start of each
+profile. Reflection takes the line through A1 to the line through
+B3. That line comes second above and first below.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -1224,8 +1231,9 @@ For example, these records mark a drop and its height.
   For opposite rays supply a perpendicular normal to orient the
   half turn. Coincident directions give a 0° label without an arc.
 
-Use the [scratch recipe](#check-one-pair-in-scratch) with these IDs
-from `samples`. Run `python3 -m unittest test_topology.SpatialTests`
+In the [scratch recipe](#check-one-pair-in-scratch) select `skew-feet`
+from `figures` and the other three examples from `samples`.
+Run `python3 -m unittest test_topology.SpatialTests`
 here. The saved measurement strokes carry ordered XYZ values
 in `rm_xyz` and, where applicable, `rm_normal`, `rm_degrees` and
 `rm_z`. The verifier projects them from the disk fixture and checks
@@ -1511,6 +1519,7 @@ The four quads render at 1440 × 2880 as `smooth-vert-mean-light.png`.
 The two offsets render at 1440 × 2400 as `corner-reaches-light.png`.
 The two proposals render at 1440 × 1440 as `parallel-seeds-light.png`.
 The planar crossing renders at 1440 × 1440 as `planar-meet-light.png`.
+The skew feet render at 1440 × 2880 as `skew-feet-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1548,7 +1557,7 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `offset-rows-first`, `offset-rows-second`, `offset-rail`, `wireframe-window`,
 `edgenet-prepare-pairings`, `find-doubles-open-seed`, `holes-fill-spurs`, `offset-caps`,
 `solidify-wings`, `transform-quad`, `triangle-fill-winding`, `laplacian-fan`,
-`laplacian-rims`, `smooth-vert-mean` or `corner-reaches`
+`laplacian-rims`, `smooth-vert-mean`, `corner-reaches` or `skew-feet`
 to inspect another pair.
 
 ```bash
