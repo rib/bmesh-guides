@@ -6,7 +6,7 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains 102 static teaching figures. They show a three-face
+The Blender file contains 103 static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
@@ -73,8 +73,9 @@ and the isolated vertex d stay in place.
 Reverse Faces shows both windings of a quad from the same corner.
 Two Rotate Edges scenes show the replacement diagonal of a
 diamond and the five selected edges of a grid, four of which
-rotate. Smooth Laplacian Vert shows the centre of a six-triangle
-fan dropping halfway to the rim plane. Solidify shows the three wing windings at a T-junction
+rotate. Two Smooth Laplacian Vert scenes show a fan centre dropping
+halfway to the rim plane and four boundary vertices with no length
+weights. Solidify shows the three wing windings at a T-junction
 before the flip. Two Subdivide Edge-Ring scenes compare the barrel bow with
 the distance to each LINEAR point and show the radial displacement
 at two levels of a closed band. Ten Subdivide Edges scenes show
@@ -94,7 +95,7 @@ scenes show the strut quads that share one inset edge and the four
 shell pairs around an open window.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All ninety published pairs are in `figures`.
+`styles.json`. All ninety-one published pairs are in `figures`.
 The pipe clamp, closing chord, successor row, barrel bow and radius each
 use a single measured section in `figures`. The seed circles and
 the transformed quad each use a measured pair. Keep the three display

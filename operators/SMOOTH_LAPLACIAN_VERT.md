@@ -795,6 +795,18 @@ off-diagonals vanish, and each boundary row is the identity, so the rim stays pu
 *and* feeds its real position to the interior. Locking the rim instead (leaving it
 out of `verts`) does **not** achieve this: it feeds the interior the origin (§3.2).
 
+[![Selected faces surround one unselected quad with four b vertices. Only the outer edges supply length weights, and none touch a b vertex.](../assets/illustrations/laplacian-rims-light.webp)](../assets/illustrations/laplacian-rims-light.webp)
+
+*All vertices are free and all edge selection flags are clear.
+Above, ■ marks a selected face and □ the unselected face.
+Below, only the heavy edges supply length weights.
+Both `o` and `b` take boundary rows. Every edge at `b` has two faces,
+so `length_sum` and `length_scale` are zero there. The two
+unlettered dots (●) take cotangent rows.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    selected region (■) vs one unselected cell (□); the three vert classes:
 
@@ -812,6 +824,8 @@ out of `verts`) does **not** achieve this: it feeds the interior the origin (§3
    edge, so each contributes nothing to its own length_sum — the §6.3 guard, not
    a length weight, is what keeps their rows finite.
 ```
+
+</details>
 
 A parity implementation must classify boundary the same way (topological-rim
 **or** region-rim), draw the length weights from the **narrower** topological-rim
