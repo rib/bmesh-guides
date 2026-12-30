@@ -277,6 +277,18 @@ A flood can therefore claim any vert with an empty slot, seeds before it in the 
 included, and it goes on through them. It neither claims nor passes through a vert whose
 slot is filled or that is not in the input.
 
+[![Wires 0–2 and 1–2 meet at vertex 2, outside the unit circle around 0 above and inside the unit circle around 1 below.](../assets/illustrations/find-doubles-open-seed-light.webp)](../assets/illustrations/find-doubles-open-seed-light.webp)
+
+*Each candidate must lie strictly inside the seed’s unit circle.
+Vertex 1 lies inside the first circle, but no edge joins 0 to 1.
+The only neighbour of 0 is 2, outside the circle, so 0 stays open.
+Seed 1 claims 2. From 2 it claims both 0 and itself, measuring
+both distances from 1. The map `{0 → 1, 2 → 1}` omits survivor 1
+as a key. The mesh stays unchanged.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    dist = 1, wire edges 0-2 and 1-2:
 
@@ -289,6 +301,8 @@ slot is filled or that is not in the input.
    Seed 1: claims 2. From 2 the candidates are 0, which is within dist of 1 and open, and
    1 itself. Both are claimed. The map is { 0 -> 1, 2 -> 1 }.
 ```
+
+</details>
 
 The order within a flood makes no difference to the map. A flood claims every vert that it
 can reach from the seed through open input verts within `dist` of the origin, whichever it

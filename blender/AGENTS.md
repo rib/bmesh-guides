@@ -6,7 +6,7 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains ninety-five static teaching figures. They show a three-face
+The Blender file contains ninety-six static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
@@ -53,6 +53,8 @@ quads that reuse the twelve edges of a wire grid and the reversal
 of the upper left quad when normals are recalculated. Two Edge-Net
 Prepare scenes show a single wire closing the left side of a square
 and the two ways to join a pair of open chains.
+Find Doubles shows how the second seed reaches the first
+through their only common neighbour.
 Grid Fill shows four new quads meeting at the centre of an
 eight-edge wire frame. Holes Fill shows three caps sharing one
 corner of a pentagonal hole. Two Inset scenes show two corners
@@ -86,10 +88,11 @@ scenes show the strut quads that share one inset edge and the four
 shell pairs around an open window.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All eighty-three published pairs are in `figures`.
+`styles.json`. All eighty-four published pairs are in `figures`.
 The pipe clamp, closing chord, successor row, barrel bow and radius each
-use a single measured section in `figures`. Keep the seed circles and
-three display group samples in `samples`. Select them only in a scratch copy.
+use a single measured section in `figures`. The seed circles share
+one measured pair. Keep the three display group samples in `samples`.
+Select them only in a scratch copy.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.

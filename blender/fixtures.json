@@ -8401,12 +8401,10 @@
           "highlight_edges": ["ad", "bc"], "highlight_loops": []
         }
       }
-    }
-  ],
-  "samples": [
+    },
     {
       "id": "find-doubles-open-seed",
-      "scene": "Sample Seed circles",
+      "scene": "RM.94 Find Doubles open seed",
       "source": "operators/FIND_DOUBLES.md §4.1",
       "states": {
         "before": {
@@ -8423,10 +8421,11 @@
       "presentation": {
         "layout": "before_after",
         "view": [0, 0, 1], "ortho_scale": 12.8, "resolution": [1440, 2880],
-        "model_scale": 1.9, "model_offset": [-0.855, -0.25], "label_size": 0.38,
+        "model_scale": 1.9, "model_offset": [-0.855, -0.25], "label_size": 0.42,
+        "label_offsets": {"0": [0.13, -0.39], "1": [-0.13, -0.39], "2": [0.42, -0.16]},
         "before": {
           "heading": "Seed 0",
-          "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "vertex_labels": ["0", "1", "2"], "edge_labels": [], "face_labels": [], "loop_labels": [],
           "highlight_loops": [],
           "section": {
             "points": [{"id": "seed", "vertex": "0"}],
@@ -8435,7 +8434,7 @@
         },
         "after": {
           "heading": "Seed 1",
-          "vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "vertex_labels": ["0", "1", "2"], "edge_labels": [], "face_labels": [], "loop_labels": [],
           "highlight_loops": [],
           "section": {
             "points": [{"id": "seed", "vertex": "1"}],
@@ -8443,7 +8442,9 @@
           }
         }
       }
-    },
+    }
+  ],
+  "samples": [
     {
       "id": "offset-cuts",
       "scene": "Sample Coincident cuts",

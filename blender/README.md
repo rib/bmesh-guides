@@ -112,6 +112,7 @@ they do not execute automatically.
 | `RM.91 Offset Edgeloops rail` | A split adds two vertices to the rail. | Follow the three heavy segments from r0' to r3' through r1' and r2'. |
 | `RM.92 Wireframe window` | Eight quads replace one square. | Follow i0 → i1 → i2 → i3 → i0 around the window. Each inset corner connects to both vertices of its hub. |
 | `RM.93 Edge-Net Prepare pairings` | Two pairs of wires can close the same two chains. | Follow a → b → d → c → a in the clean ring and a → b → c → d → a in the bowtie. |
+| `RM.94 Find Doubles open seed` | Only the second unit circle contains vertex 2. | From 1 follow the wire to 2. From 2 the flood reaches both 0 and 1. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -227,7 +228,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all ninety-five renders using MCP `look(image=absolute_path)` or the local
+Inspect all ninety-six renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -752,6 +753,12 @@ The heavy wires join a–c and b–d under “Clean ring” and a–d and b–c
 under “Bowtie”. Only the four dots are vertices. The diagonals cross
 without joining.
 
+The eighty-fourth pair compares the unit circles in
+[Find Doubles §4.1](../operators/FIND_DOUBLES.md#41-the-flood-from-each-unclaimed-vert).
+The wires and vertices stay fixed. Vertex 2 lies outside
+the circle centred on 0 and inside the one centred on 1.
+Neither crossing in the first view adds a vertex.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -937,13 +944,10 @@ the cross lies at radius 1 and the dot at 37/27. The three solid
 segments join the four vertices of the rung.
 Use `id=subdivide-edgering-radius` in the scratch recipe.
 
-The sample `find-doubles-open-seed` stays outside the published
-scenes. It puts a unit circle around vertex 0 under “Seed 0” and
-around vertex 1 under “Seed 1”
-in the [Find Doubles example](../operators/FIND_DOUBLES.md).
-Both wires stay intact. Use the [scratch recipe](#check-one-pair-in-scratch)
-with the sample ID and select from `samples` in place of `figures`
-on the right side of the assignment to `data["figures"]`.
+`find-doubles-open-seed` anchors a unit circle to vertex 0
+under “Seed 0” and to vertex 1 under “Seed 1”. The squared
+distances from the centres to vertex 2 are 1.17 and 0.90.
+Use `id=find-doubles-open-seed` in the scratch recipe.
 
 ### Choose the mesh focus
 
@@ -1206,6 +1210,7 @@ and `offset-rows-second-light.png`.
 The three-segment rail renders at 1440 × 2880 as `offset-rail-light.png`.
 The open window renders at 1440 × 2880 as `wireframe-window-light.png`.
 The two pairings render at 1440 × 2304 as `edgenet-prepare-pairings-light.png`.
+The seed circles render at 1440 × 2880 as `find-doubles-open-seed-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1240,8 +1245,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `subdivide-edges-midpoint-triangle`, `subdivide-edges-quad-corner`,
 `subdivide-edges-strip-cuts`, `subdivide-edges-tri-corner`,
 `triangle-fill-hexagon`, `triangle-fill-hole`, `wireframe-struts`,
-`offset-rows-first`, `offset-rows-second`, `offset-rail`, `wireframe-window`
-or `edgenet-prepare-pairings`
+`offset-rows-first`, `offset-rows-second`, `offset-rail`, `wireframe-window`,
+`edgenet-prepare-pairings` or `find-doubles-open-seed`
 to inspect another pair.
 
 ```bash
@@ -1264,7 +1269,7 @@ blender --background "$dir/figure.blend" --python-exit-code 1 --python "$dir/ver
 ```
 
 Inspect `$dir/assets/$id-light.webp` and `$dir/renders/$id-light-phone.png`.
-For a sample, set `id=find-doubles-open-seed` and replace the selection line with
+For a sample, set `id=offset-cuts` and replace the selection line with
 `data["figures"] = [next(record for record in data["samples"] if record["id"] == sys.argv[2])]`.
 This selects one sample for the scratch build only.
 
