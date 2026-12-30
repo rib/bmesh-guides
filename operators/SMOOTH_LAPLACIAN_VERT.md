@@ -79,6 +79,19 @@ toward a position determined by its neighbours **weighted by the cotangents of
 the angles opposite the spokes** — flat, well-shaped neighbourhoods barely move;
 sharply-curved ones move more, and along the local mean-curvature direction:
 
+[![The centre drops from height 1 to ½ above a fixed hexagonal rim. All six spokes still meet at the same vertex.](../assets/illustrations/laplacian-fan-light.webp)](../assets/illustrations/laplacian-fan-light.webp)
+
+*Compare the centre dot with the line through `n0` and `n3`.
+Here the rim is a regular hexagon of side 1 in the xy plane.
+Select all six faces, free all seven vertices and set `lambda_border = 0`
+to hold the rim. Enable all axes and turn off volume preservation.
+Let A be the ring area at `c`, counting each triangle’s area three
+times (§4.2). With `lambda_factor = 4A`, one solve halves the height
+from 1 at `c` to ½ at `c'`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    before (c is a bump above its 1-ring):
 
@@ -96,6 +109,8 @@ sharply-curved ones move more, and along the local mean-curvature direction:
          \  /   \  /          L the area-normalised cotangent Laplacian.
           n5 ___ n4           Topology, edges, faces, attributes unchanged.
 ```
+
+</details>
 
 The element counts are **invariant**: every vert/edge/face/loop and every
 incidence is exactly as it was. The neighbours `n0..n5` do not move if they are
