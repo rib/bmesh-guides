@@ -87,8 +87,8 @@ shell pairs around an open window.
 `build.py` creates editable Blender scenes from `fixtures.json` and
 `styles.json`. All eighty-two published pairs are in `figures`.
 The pipe clamp, closing chord, successor row, barrel bow and radius each
-use a single measured section in `figures`. Keep the seed circles
-and three display group samples in `samples`. Select them only
+use a single measured section in `figures`. Keep the Edge-Net Prepare
+pairings, seed circles and three display group samples in `samples`. Select them only
 in a scratch copy.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
@@ -174,6 +174,11 @@ Check port 9876 before launching a second listener.
   endpoints, ownership or array order. Use one scale and face palette.
   Derive the entry pointer from the selected edge. Two loops at the same
   vertex each start at the inset corner of their own face.
+- Name alternatives with `presentation.before.heading` above and
+  `presentation.after.heading` below. Each heading replaces just that
+  panel’s “Before” or “After” text. Keep `before` and `after` as the
+  state keys and `rm_panel` IDs. Leave headings out of element IDs,
+  measurements and filenames. Only paired panels can have headings.
 - For a paired display group, keep positions and incidence in the
   model. Offset each vertex in the camera plane with its edges,
   corners and labels. Draw a ring at the original projection and

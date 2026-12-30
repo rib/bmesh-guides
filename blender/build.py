@@ -742,7 +742,8 @@ class Illustration:
             self.set_positions()
             if "display_groups" in self.settings:
                 self.separate_vertices()
-            self.text("state", panel.title(), 0, shift + height / 2 - 0.34, 0.45, "ink", "CENTER")
+            heading = topology_module.panel_heading(settings[panel], panel)
+            self.text("state", heading, 0, shift + height / 2 - 0.34, 0.45, "ink", "CENTER")
             self.draw_mesh_panel()
 
     def draw_mesh_panel(self):
@@ -856,6 +857,8 @@ def build_all(style_name="light", view_overrides=None):
             if measured:
                 topology_module.validate_section(settings, topology.vertices)
                 topology_module.validate_panel(settings, topology, "section")
+            elif "heading" in settings:
+                raise ValueError("Headings require a before_after panel")
             elif "section" in settings:
                 raise ValueError("Measurements require a measured_section or before_after layout")
         if measured and fixture["id"] in (view_overrides or {}):

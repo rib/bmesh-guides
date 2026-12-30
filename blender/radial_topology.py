@@ -81,6 +81,8 @@ def section_points(section, vertices):
 
 
 def validate_section(settings, vertices):
+    if "heading" in settings and settings.get("layout") != "before_after":
+        raise ValueError("A single section cannot have a heading")
     if settings.get("view") != [0, 0, 1] or settings.get("camera_roll", 0) or (
             {"model_view", "model_rotation", "model_roll", "panels"} & settings.keys()):
         raise ValueError("A measured section needs an unrotated +Z view")
@@ -95,6 +97,13 @@ def validate_section(settings, vertices):
     if any(position[2] != 0 for position in vertices.values()):
         raise ValueError("Section vertices must lie in the XY plane")
     return section_points(settings.get("section"), vertices)
+
+
+def panel_heading(panel, key):
+    heading = panel.get("heading", key.title())
+    if not isinstance(heading, str) or not heading or not heading.isprintable() or heading != heading.strip():
+        raise ValueError(f"Invalid {key} heading: {heading!r}")
+    return heading
 
 
 def validate_panel(panel, state, key):
@@ -187,6 +196,8 @@ def pair_states(fixture):
     settings = fixture["presentation"]
     if "panels" in settings or settings["resolution"][0] > settings["resolution"][1]:
         raise ValueError("A pair needs one square or portrait frame")
+    if "heading" in settings:
+        raise ValueError("Headings belong to individual panels")
     if "section" in settings:
         raise ValueError("Put measurements in the panel that owns them")
     if "display_groups" in settings:
@@ -206,6 +217,7 @@ def pair_states(fixture):
             raise ValueError(f"Use the same measurement frame in {key}")
         if "section" in panel:
             validate_section(settings | panel, state.vertices)
+        panel_heading(panel, key)
         validate_panel(panel, state, key)
         offsets[key] = {}
         if "display_groups" in panel:

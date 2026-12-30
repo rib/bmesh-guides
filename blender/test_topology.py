@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
-from radial_topology import Topology, display_positions, pair_states, validate_section
+from radial_topology import Topology, display_positions, pair_states, panel_heading, validate_section
 
 
 DATA = json.loads((Path(__file__).parent / "fixtures.json").read_text())
@@ -186,6 +186,60 @@ class DisplayTests(unittest.TestCase):
 
 
 class TopologyTests(unittest.TestCase):
+    def test_panel_headings(self):
+        for upper, lower, expected in (
+            (None, None, ("Before", "After")),
+            ("First cuts", None, ("First cuts", "After")),
+            (None, "Reverse UVs", ("Before", "Reverse UVs")),
+            ("1 × 1", "UVs  (2)", ("1 × 1", "UVs  (2)")),
+        ):
+            with self.subTest(upper=upper, lower=lower):
+                fixture = copy.deepcopy(pair("offset-cuts"))
+                settings = fixture["presentation"]
+                if upper is not None:
+                    settings["before"]["heading"] = upper
+                if lower is not None:
+                    settings["after"]["heading"] = lower
+                original = copy.deepcopy(settings)
+                pair_states(fixture)
+                self.assertEqual(tuple(panel_heading(settings[key], key) for key in ("before", "after")), expected)
+                self.assertEqual(settings, original)
+
+    def test_invalid_panel_heading(self):
+        for key in ("before", "after"):
+            for value in (None, False, 1, [], {}, "", " ", " A", "A ", "A\tB", "A\nB", "A\rB", "A\0B", "A\x7fB"):
+                with self.subTest(key=key, value=value):
+                    fixture = copy.deepcopy(pair("edgenet-prepare-pairings"))
+                    fixture["presentation"][key]["heading"] = value
+                    with self.assertRaisesRegex(ValueError, "heading"):
+                        pair_states(fixture)
+        fixture = copy.deepcopy(pair("radial-loop-reverse"))
+        fixture["presentation"]["heading"] = "Shared"
+        with self.assertRaises(ValueError):
+            pair_states(fixture)
+        section = pair("bevel-pipe-clamp")
+        with self.assertRaisesRegex(ValueError, "heading"):
+            validate_section(section["presentation"] | {"heading": "Single"}, section["vertices"])
+
+    def test_edgenet_prepare_pairings(self):
+        fixture = pair("edgenet-prepare-pairings")
+        plain = copy.deepcopy(fixture)
+        for key in ("before", "after"):
+            del plain["presentation"][key]["heading"]
+        defaults = pair_states(plain)
+        states = pair_states(fixture)
+        for key, heading, bridges in (("before", "Clean ring", ["ac", "bd"]), ("after", "Bowtie", ["ad", "bc"])):
+            panel = fixture["presentation"][key]
+            self.assertEqual(panel_heading(panel, key), heading)
+            self.assertEqual(panel["highlight_edges"], bridges)
+            self.assertCountEqual(panel["vertex_labels"], "abcd")
+            state = states[key]
+            self.assertEqual(state.vertices, {"a": [0, 9, 0], "b": [11, 9, 0], "c": [0, 0, 0], "d": [11, 0, 0]})
+            self.assertEqual(state.edges, {edge: tuple(edge) for edge in ["ab", "cd", *bridges]})
+            self.assertEqual(state.faces, {})
+            self.assertEqual(state.radials, {edge: [] for edge in state.edges})
+            self.assertEqual(state.snapshot(), defaults[key].snapshot())
+
     def test_section_invalid(self):
         fixture = copy.deepcopy(pair("find-doubles-open-seed"))
         fixture["presentation"]["before"]["section"]["circles"][0]["radius"] = 0
@@ -230,6 +284,7 @@ class TopologyTests(unittest.TestCase):
         self.assertEqual(states["before"].snapshot(), states["after"].snapshot())
         for key, seed, squared in (("before", "0", 1.17), ("after", "1", 0.90)):
             panel = settings[key]
+            self.assertEqual(panel_heading(panel, key), "Seed " + seed)
             state = states[key]
             self.assertEqual(state.snapshot(), plain[key].snapshot())
             self.assertEqual(state.edges, {"02": ("0", "2"), "12": ("1", "2")})

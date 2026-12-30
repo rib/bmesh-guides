@@ -691,11 +691,18 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
         identity = (obj.get("rm_domain"), obj.get("rm_element_id"), obj.type)
         assert identity not in marks and not obj.hide_render, f"Duplicate or hidden mark: {obj.name}"
         marks[identity] = obj
-    if key is not None:
-        heading = marks.pop((None, None, "FONT"))
-        assert heading.data.body == key.title()
-        assert abs((inverse @ heading.matrix_world.translation).y - shift - abs(shift) + 0.34) < 1e-5
     style = json.loads(scene["rm_style_config"])
+    if key is not None:
+        heading = marks.pop((None, None, "FONT"), None)
+        assert heading is not None, f"Missing heading in {key}"
+        expected = panel.get("heading", "Before" if key == "before" else "After")
+        assert heading.data.body == expected, f"Wrong {key} heading: {heading.data.body!r}"
+        centre = Vector((0, shift + abs(shift) - 0.34, 4.15))
+        assert (inverse @ heading.matrix_world.translation - centre).length < 1e-5, f"Displaced {key} heading"
+        assert abs(heading.data.size - 0.45) < 1e-5
+        assert heading.data.align_x == heading.data.align_y == "CENTER"
+        assert abs((inverse @ heading.matrix_world.to_quaternion()).w) > 1 - 1e-6
+        verify_mark_material(heading, style, "ink")
     vertices = {(key, v): position for v, position in positions.items()}
     for vertex, expected_position in positions.items():
         dot = marks.pop(("vertex", vertex, "MESH"))

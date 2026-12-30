@@ -773,6 +773,20 @@ filled arrow on its own face. `entry_edge` selects the edge whose entry
 gets a black open arrow. `entry_offset` places the word “entry” relative
 to that loop's inset dot.
 
+Set `presentation.before.heading` to name the upper mesh and
+`presentation.after.heading` to name the lower mesh. Omit either field
+to keep “Before” or “After” in that panel. The same defaults apply to
+pairs with measurements or display groups. Use a nonempty, printable
+string without leading or trailing whitespace. Case, punctuation and
+interior spaces appear as written. Keep the text short enough to fit
+on one line. A shared `presentation.heading` is invalid. A single
+`measured_section` has no heading.
+
+The `edgenet-prepare-pairings` sample compares the two ways to join
+the chains in [Edge-Net Prepare §5.2](../operators/EDGENET_PREPARE.md).
+Under “Clean ring”, follow a–b–d–c–a. Under “Bowtie”, follow a–b–c–d–a.
+Only the four dots are vertices. The diagonals cross without joining.
+
 ### Separate projected vertices in a pair
 
 Put `display_groups` in the panel that needs a wider drawing.
@@ -922,7 +936,8 @@ segments join the four vertices of the rung.
 Use `id=subdivide-edgering-radius` in the scratch recipe.
 
 The sample `find-doubles-open-seed` stays outside the published
-scenes. It puts a unit circle around 0, then 1,
+scenes. It puts a unit circle around vertex 0 under “Seed 0” and
+around vertex 1 under “Seed 1”
 in the [Find Doubles example](../operators/FIND_DOUBLES.md).
 Both wires stay intact. Use the [scratch recipe](#check-one-pair-in-scratch)
 with the sample ID and select from `samples` in place of `figures`
@@ -1245,6 +1260,11 @@ blender --background "$dir/figure.blend" --python-exit-code 1 --python "$dir/ver
 ```
 
 Inspect `$dir/assets/$id-light.webp` and `$dir/renders/$id-light-phone.png`.
+For a sample, set `id=edgenet-prepare-pairings` or
+`id=find-doubles-open-seed` and replace the selection line with
+`data["figures"] = [next(record for record in data["samples"] if record["id"] == sys.argv[2])]`.
+This selects one sample for the scratch build only.
+
 To refresh only the tracked blend after a renderer change,
 run the original `build.py` with `--style light` and no export options.
 
