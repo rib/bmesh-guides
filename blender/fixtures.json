@@ -8968,6 +8968,99 @@
           ]
         }
       }
+    },
+    {
+      "id": "icosphere-projection",
+      "scene": "Sample Icosphere projection",
+      "source": "operators/CREATE_ICOSPHERE.md §3",
+      "states": {
+        "before": {
+          "vertices": {
+            "A": [0, 0, 1],
+            "B": [0.723606798, -0.525731112, 0.447213595],
+            "C": [0.723606798, 0.525731112, 0.447213595],
+            "M": [0.361803399, -0.262865556, 0.723606798],
+            "N": [0.723606798, 0, 0.447213595],
+            "P": [0.361803399, 0.262865556, 0.723606798]
+          },
+          "edges": [
+            {"id": "AM", "vertices": ["A", "M"]},
+            {"id": "MB", "vertices": ["M", "B"]},
+            {"id": "BN", "vertices": ["B", "N"]},
+            {"id": "NC", "vertices": ["N", "C"]},
+            {"id": "CP", "vertices": ["C", "P"]},
+            {"id": "PA", "vertices": ["P", "A"]},
+            {"id": "MN", "vertices": ["M", "N"]},
+            {"id": "NP", "vertices": ["N", "P"]},
+            {"id": "PM", "vertices": ["P", "M"]}
+          ],
+          "faces": [
+            {"id": "top", "vertices": ["A", "M", "P"], "edges": ["AM", "PM", "PA"], "loops": ["tA", "tM", "tP"]},
+            {"id": "left", "vertices": ["B", "N", "M"], "edges": ["BN", "MN", "MB"], "loops": ["lB", "lN", "lM"]},
+            {"id": "right", "vertices": ["C", "P", "N"], "edges": ["CP", "NP", "NC"], "loops": ["rC", "rP", "rN"]},
+            {"id": "centre", "vertices": ["M", "N", "P"], "edges": ["MN", "NP", "PM"], "loops": ["cM", "cN", "cP"]}
+          ]
+        },
+        "after": {
+          "vertices": {
+            "A": [0, 0, 1],
+            "B": [0.723606798, -0.525731112, 0.447213595],
+            "C": [0.723606798, 0.525731112, 0.447213595],
+            "M": [0.425325404, -0.309016994, 0.850650808],
+            "N": [0.850650808, 0, 0.525731112],
+            "P": [0.425325404, 0.309016994, 0.850650808]
+          },
+          "edges": [
+            {"id": "AM", "vertices": ["A", "M"]},
+            {"id": "MB", "vertices": ["M", "B"]},
+            {"id": "BN", "vertices": ["B", "N"]},
+            {"id": "NC", "vertices": ["N", "C"]},
+            {"id": "CP", "vertices": ["C", "P"]},
+            {"id": "PA", "vertices": ["P", "A"]},
+            {"id": "MN", "vertices": ["M", "N"]},
+            {"id": "NP", "vertices": ["N", "P"]},
+            {"id": "PM", "vertices": ["P", "M"]}
+          ],
+          "faces": [
+            {"id": "top", "vertices": ["A", "M", "P"], "edges": ["AM", "PM", "PA"], "loops": ["tA", "tM", "tP"]},
+            {"id": "left", "vertices": ["B", "N", "M"], "edges": ["BN", "MN", "MB"], "loops": ["lB", "lN", "lM"]},
+            {"id": "right", "vertices": ["C", "P", "N"], "edges": ["CP", "NP", "NC"], "loops": ["rC", "rP", "rN"]},
+            {"id": "centre", "vertices": ["M", "N", "P"], "edges": ["MN", "NP", "PM"], "loops": ["cM", "cN", "cP"]}
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [8, 0, 1],
+        "ortho_scale": 12.8,
+        "resolution": [1440, 2304],
+        "model_scale": 6.1,
+        "model_offset": [0, -4.43],
+        "moved_vertices": ["M", "N", "P"],
+        "label_size": 0.46,
+        "label_offsets": {
+          "A": [0, 0.42], "B": [-0.39, -0.18], "C": [0.39, -0.18],
+          "M": [-0.39, 0.29], "N": [0, -0.43], "P": [0.39, 0.29]
+        },
+        "before": {
+          "heading": "Chord midpoints",
+          "vertex_labels": ["A", "B", "C", "M", "N", "P"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": ["MN", "NP", "PM"],
+          "highlight_loops": []
+        },
+        "after": {
+          "heading": "On the sphere",
+          "vertex_labels": ["A", "B", "C", "M", "N", "P"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": ["MN", "NP", "PM"],
+          "highlight_loops": []
+        }
+      }
     }
   ]
 }

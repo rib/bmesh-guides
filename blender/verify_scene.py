@@ -598,7 +598,7 @@ def verify_section(scene, objects, state, panel, shift):
     assert not marks, f"Unexpected measurements: {list(marks)}"
 
 
-def verify_correspondence(scene, objects, panel, inverse, shift, positions):
+def verify_view(scene, panel):
     camera = scene.camera
     render = scene.render
     assert render.pixel_aspect_x == render.pixel_aspect_y and not render.use_border
@@ -608,6 +608,12 @@ def verify_correspondence(scene, objects, panel, inverse, shift, positions):
     right = up.cross(front).normalized()
     for column, expected in zip(camera.matrix_world.to_3x3().col, (right, front.cross(right), front)):
         assert (column - expected).length < 1e-5
+
+
+def verify_correspondence(scene, objects, panel, inverse, shift, positions):
+    verify_view(scene, panel)
+    camera = scene.camera
+    render = scene.render
     style = json.loads((ROOT / "styles.json").read_text())[scene["rm_style"]]
     assert style == json.loads(scene["rm_style_config"])
     half_width = panel["ortho_scale"] * render.resolution_x / (2 * render.resolution_y)
@@ -704,9 +710,18 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
         assert abs((inverse @ heading.matrix_world.to_quaternion()).w) > 1 - 1e-6
         verify_mark_material(heading, style, "ink")
     vertices = {(key, v): position for v, position in positions.items()}
+    offsets = {member["vertex"]: member["offset"] for group in panel.get("display_groups", [])
+               for member in group["members"]}
+    recovered = {}
     for vertex, expected_position in positions.items():
         dot = marks.pop(("vertex", vertex, "MESH"))
-        assert (bounds_centre(dot) - expected_position).length < 1e-5, f"Displaced dot: {dot.name}"
+        centre = bounds_centre(dot)
+        assert (centre - expected_position).length < 1e-5, f"Displaced dot: {dot.name}"
+        if panel.get("moved_vertices"):
+            translation = offset + Vector((*offsets.get(vertex, (0, 0)), 0))
+            scale = panel["model_scale"]
+            recovered[vertex] = (centre - inverse.inverted() @ translation) / scale
+            assert (recovered[vertex] - Vector(state["vertices"][vertex])).length * scale < 1e-5, dot.name
         if "display_groups" in panel:
             highlight = vertex in panel.get("highlight_vertices", [])
             assert dot["rm_highlight"] == highlight
@@ -777,6 +792,7 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
     assert not marks, f"Unexpected marks in {key}: {list(marks)}"
     failures = overview_label_clearance(scene, key, inverse)
     assert not failures, "\n".join(failures)
+    return recovered
 
 
 def verify_pair(scene, snapshot, settings, inverse):
@@ -788,9 +804,17 @@ def verify_pair(scene, snapshot, settings, inverse):
     divider, = unassigned
     assert divider.name.endswith("/Layout/divider") and "rm_panel" not in divider
     tints = {}
+    recovered = {}
+    if settings.get("moved_vertices"):
+        verify_view(scene, settings)
     for key, sign in (("before", 1), ("after", -1)):
         panel = {**settings, **settings[key], "id": key}
-        verify_mesh_panel(scene, key, snapshot[key], panel, inverse, sign * settings["ortho_scale"] / 4, tints)
+        shift = sign * settings["ortho_scale"] / 4
+        recovered[key] = verify_mesh_panel(scene, key, snapshot[key], panel, inverse, shift, tints)
+    for vertex in recovered["before"].keys() & recovered["after"].keys():
+        actual = recovered["after"][vertex] - recovered["before"][vertex]
+        expected = Vector(snapshot["after"]["vertices"][vertex]) - Vector(snapshot["before"]["vertices"][vertex])
+        assert (actual - expected).length * settings["model_scale"] < 1e-5, f"Wrong motion: {vertex}"
 
 
 fixtures = json.loads((ROOT / "fixtures.json").read_text())["figures"]

@@ -844,8 +844,13 @@ def build_all(style_name="light", view_overrides=None):
         settings = fixture["presentation"]
         paired = settings.get("layout") == "before_after"
         measured = settings.get("layout") == "measured_section"
+        if "moved_vertices" in fixture or (not paired and any(
+                "moved_vertices" in panel for panel in (settings, *settings.get("panels", [])))):
+            raise ValueError("moved_vertices requires a shared before_after presentation")
         if paired:
             pairs[fixture["id"]] = topology_module.pair_states(fixture)
+            if fixture["id"] in (view_overrides or {}) and settings.get("moved_vertices"):
+                raise ValueError("Moving vertices have a fixed view")
             if fixture["id"] in (view_overrides or {}) and any(
                     "display_groups" in settings[key] for key in ("before", "after")):
                 raise ValueError("Display groups have a fixed view")

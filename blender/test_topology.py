@@ -1,5 +1,6 @@
 import copy
 import json
+from math import cos, dist, hypot, pi, sin, sqrt
 from pathlib import Path
 import unittest
 
@@ -12,6 +13,101 @@ FIXTURES = DATA["figures"]
 
 def pair(identity):
     return next(item for item in FIXTURES + DATA["samples"] if item["id"] == identity)
+
+
+class MotionTests(unittest.TestCase):
+    def test_icosphere_projection(self):
+        fixture = pair("icosphere-projection")
+        states = pair_states(fixture)
+        self.assertEqual(fixture["presentation"]["moved_vertices"], ["M", "N", "P"])
+        ring = 2 / sqrt(5)
+        corners = {"A": (0, 0, 1), "B": (ring * cos(pi / 5), -ring * sin(pi / 5), 1 / sqrt(5)),
+                   "C": (ring * cos(pi / 5), ring * sin(pi / 5), 1 / sqrt(5))}
+        rim = ("AM", "MB", "BN", "NC", "CP", "PA")
+        inside = ("MN", "NP", "PM")
+        for key, state in states.items():
+            self.assertEqual(set(state.vertices), set("ABCMNP"))
+            self.assertCountEqual(fixture["presentation"][key]["vertex_labels"], "ABCMNP")
+            expected = corners.copy()
+            for vertex, start, end in ("MAB", "NBC", "PCA"):
+                midpoint = [(a + b) / 2 for a, b in zip(corners[start], corners[end])]
+                length = hypot(*midpoint) if key == "after" else 1
+                expected[vertex] = [component / length for component in midpoint]
+            for vertex, position in expected.items():
+                self.assertLess(dist(state.vertices[vertex], position), 1e-6)
+            self.assertEqual(state.edges, {edge: tuple(edge) for edge in rim + inside})
+            for edge in rim + inside:
+                self.assertEqual(len(state.radials[edge]), 1 if edge in rim else 2)
+            self.assertEqual(len(state.loops), 12)
+            walks = ["".join(state.loops[loop].vertex for loop in face) for face in state.faces.values()]
+            self.assertCountEqual(walks, ["AMP", "BNM", "CPN", "MNP"])
+        before, after = (state.snapshot() for state in states.values())
+        self.assertEqual(before | {"vertices": after["vertices"]}, after)
+
+    def test_motion_declarations(self):
+        fixture = copy.deepcopy(pair("radial-collapse"))
+        settings = fixture["presentation"]
+        plain = pair_states(fixture)
+        settings["moved_vertices"] = []
+        self.assertEqual(pair_states(fixture)["after"].snapshot(), plain["after"].snapshot())
+        fixture["states"]["after"]["vertices"]["M"][2] = 0.001
+        settings["moved_vertices"] = ["M"]
+        before, after = pair_states(fixture).values()
+        self.assertEqual(before.vertices["M"][2], 0)
+        self.assertEqual(after.vertices["M"][2], 0.001)
+        self.assertEqual(before.edges["wire"], ("B", "R"))
+        self.assertEqual(after.edges["wire"], ("M", "R"))
+        fixture = copy.deepcopy(pair("edgenet-prepare-pairings"))
+        fixture["presentation"]["moved_vertices"] = list("dcba")
+        original = fixture["states"]["before"]["vertices"]
+        fixture["states"]["after"]["vertices"] = {v: original[w] for v, w in zip("abcd", "bcda")}
+        self.assertEqual(pair_states(fixture)["after"].vertices["a"], original["b"])
+
+    def test_motion_section_anchor(self):
+        fixture = copy.deepcopy(pair("find-doubles-open-seed"))
+        settings = fixture["presentation"]
+        settings["moved_vertices"] = ["1"]
+        fixture["states"]["after"]["vertices"]["1"] = [0.8, -0.1, 0]
+        lower = pair_states(fixture)["after"]
+        panel = settings | settings["after"]
+        points = validate_section(panel, lower.vertices)
+        self.assertEqual(points[panel["section"]["circles"][0]["centre"]], (0.8, -0.1))
+
+    def test_invalid_motion(self):
+        fixture = copy.deepcopy(pair("radial-collapse"))
+        for invalid in (["R"], ["B"], ["missing"], None, {}, "R", [3], [[]], [""], ["  "]):
+            fixture["presentation"]["moved_vertices"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                pair_states(fixture)
+        fixture = copy.deepcopy(pair("radial-edge-split"))
+        fixture["presentation"]["moved_vertices"] = ["M"]
+        with self.assertRaises(ValueError):
+            pair_states(fixture)
+        for panel in ("before", "after"):
+            fixture = copy.deepcopy(pair("radial-collapse"))
+            fixture["presentation"][panel]["moved_vertices"] = []
+            with self.assertRaises(ValueError):
+                pair_states(fixture)
+        fixture = copy.deepcopy(pair("icosphere-projection"))
+        for invalid in ([], ["M", "N"], ["M", "N", "P", "P"], ["A", "M", "N", "P"]):
+            fixture["presentation"]["moved_vertices"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                pair_states(fixture)
+
+    def test_motion_frame(self):
+        for key in (None, "before", "after"):
+            for field in ("model_view", "model_rotation", "model_roll", "camera_roll"):
+                settings = copy.deepcopy(pair("icosphere-projection")["presentation"])
+                (settings[key] if key else settings)[field] = 0
+                with self.subTest(panel=key, field=field), self.assertRaises(ValueError):
+                    pair_states(pair("icosphere-projection") | {"presentation": settings})
+        fixture = copy.deepcopy(pair("shell-pair"))
+        fixture["presentation"]["moved_vertices"] = ["plus"]
+        fixture["states"]["after"]["vertices"]["plus"][2] += 0.5
+        pair_states(fixture)
+        fixture["presentation"]["after"]["display_groups"][0]["members"][0]["offset"][0] -= 0.1
+        with self.assertRaisesRegex(ValueError, "changed display offset"):
+            pair_states(fixture)
 
 
 class DisplayTests(unittest.TestCase):

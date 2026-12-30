@@ -125,11 +125,7 @@ def validate_panel(panel, state, key):
             raise ValueError(f"Missing entry label offset in {key}")
 
 
-def display_positions(panel, vertices):
-    """Return offsets and projected positions before the shared panel translation."""
-    groups = panel.get("display_groups")
-    if not isinstance(groups, list) or not groups:
-        raise ValueError("Expected display groups in the panel")
+def validate_frame(panel):
     view = panel.get("view")
     if not isinstance(view, list) or len(view) != 3 or not all(map(finite_number, view)) or not any(view):
         raise ValueError("Invalid display view")
@@ -139,6 +135,15 @@ def display_positions(panel, vertices):
             or not finite_number(panel.get("label_size")) or panel["label_size"] <= 0
             or not finite_pair(panel.get("model_offset"))):
         raise ValueError("Invalid display transform")
+
+
+def display_positions(panel, vertices):
+    """Return offsets and projected positions before the shared panel translation."""
+    groups = panel.get("display_groups")
+    if not isinstance(groups, list) or not groups:
+        raise ValueError("Expected display groups in the panel")
+    validate_frame(panel)
+    view, scale, frame = panel["view"], panel["model_scale"], panel["ortho_scale"]
     # Match the camera's up reference. Translation cancels in the separation tests.
     x, y, z = (v / hypot(*view) for v in view)
     axis = (z, 0, -x) if abs(z) > .99 else (-y, x, 0)
@@ -208,13 +213,23 @@ def pair_states(fixture):
     rotations = {"model_view", "model_rotation", "model_roll", "camera_roll"}
     if displacing and (measured or rotations & settings.keys()):
         raise ValueError("Use display groups without measurements or rotation")
+    declared = settings.get("moved_vertices", [])
+    if (not isinstance(declared, list) or any(not isinstance(v, str) or not v.strip() for v in declared)
+            or len(set(declared)) != len(declared)):
+        raise ValueError("moved_vertices must be a list of unique nonblank vertex IDs")
+    if declared:
+        if rotations & settings.keys():
+            raise ValueError("Moving vertices require a shared view without rotation")
+        validate_frame(settings)
     states = {key: Topology(fixture["states"][key]) for key in ("before", "after")}
     for key, state in states.items():
         panel = settings[key]
         if {"view", "model_scale", "model_offset", "resolution", "ortho_scale"} & panel.keys():
             raise ValueError(f"Use shared framing for {key}")
-        if (measured or displacing) and rotations & panel.keys():
-            raise ValueError(f"Use the same measurement frame in {key}")
+        if "moved_vertices" in panel or "moved_vertices" in fixture["states"][key]:
+            raise ValueError("Declare moved_vertices once in the shared presentation")
+        if (measured or displacing or declared) and rotations & panel.keys():
+            raise ValueError(f"Use the same frame in {key}")
         if "section" in panel:
             validate_section(settings | panel, state.vertices)
         panel_heading(panel, key)
@@ -222,9 +237,14 @@ def pair_states(fixture):
         offsets[key] = {}
         if "display_groups" in panel:
             offsets[key], _ = display_positions(settings | panel, state.vertices)
-    for vertex in states["before"].vertices.keys() & states["after"].vertices.keys():
-        if states["before"].vertices[vertex] != states["after"].vertices[vertex]:
-            raise ValueError(f"Shared vertex moved: {vertex}")
+    before, after = states["before"].vertices, states["after"].vertices
+    shared = before.keys() & after.keys()
+    moved = {vertex for vertex in shared if before[vertex] != after[vertex]}
+    if missing := moved.difference(declared):
+        raise ValueError(f"Shared vertex moved: {min(missing)}")
+    if extra := set(declared) - moved:
+        raise ValueError(f"Expected a moving shared vertex: {min(extra)}")
+    for vertex in shared:
         if offsets["before"].get(vertex, (0, 0)) != offsets["after"].get(vertex, (0, 0)):
             raise ValueError(f"Shared vertex changed display offset: {vertex}")
     return states

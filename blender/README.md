@@ -802,14 +802,38 @@ wire or for an edge whose last listed use is its entry.
 
 Set `view`, `ortho_scale`, `resolution`, `model_scale`, `model_offset` and
 `label_size` once in `presentation`. The offset is relative to each panel
-center. Surviving vertices have the same coordinates and appear half a
-frame height apart. Place the four label lists, `label_offsets`,
+centre. By default, surviving vertices keep their coordinates and
+appear half a frame height apart. Place the four label lists, `label_offsets`,
 `highlight_edges`, `highlight_loops` and inset choices under
 `presentation.before` and `presentation.after`. Use empty lists when
 no labels or loop glyphs apply. Each highlighted loop gets a dot and a
 filled arrow on its own face. `entry_edge` selects the edge whose entry
 gets a black open arrow. `entry_offset` places the word “entry” relative
 to that loop's inset dot.
+
+When a vertex moves, keep its ID and give each state its own XYZ
+coordinates. In the shared `presentation`, list exactly the IDs
+present in both states whose coordinates differ, in any order.
+For example, `"moved_vertices": ["M", "N", "P"]` moves three points.
+Use each ID once as a nonblank string. Omit the field or use `[]`
+when all shared vertices stay fixed. Leave new and removed vertices
+out of the list. Only `before_after` accepts this field.
+
+Use a single `view` for a moving pair. Omit camera roll, model
+rotations, `model_view`, `model_roll` and view overrides. The dot,
+incident geometry, labels and any measurement anchored to the
+vertex follow its position in each state. Display offsets apply
+after projection and stay the same for each surviving vertex.
+
+The `icosphere-projection` sample shows one top triangle from
+[Create Icosphere §3](../operators/CREATE_ICOSPHERE.md#3-subdivision-to-a-geodesic-sphere).
+A, B and C stay on the unit sphere. M, N and P move from the midpoints
+of AB, BC and CA along rays from the origin to the sphere. The heavy
+triangle M–N–P–M keeps all three neighbours. Viewed from (8, 0, 1),
+N appears above the chord BC after projection. Run
+`python3 -m unittest test_topology.MotionTests` in this directory.
+To render the pair use the [scratch recipe](#check-one-pair-in-scratch)
+with `id=icosphere-projection` and select from `samples`.
 
 Set `presentation.before.heading` to name the upper mesh and
 `presentation.after.heading` to name the lower mesh. Omit either field

@@ -94,7 +94,8 @@ shell pairs around an open window.
 `styles.json`. All eighty-seven published pairs are in `figures`.
 The pipe clamp, closing chord, successor row, barrel bow and radius each
 use a single measured section in `figures`. The seed circles share
-one measured pair. Keep the three display group samples in `samples`.
+one measured pair. Keep the three display group samples and the
+`icosphere-projection` motion sample in `samples`.
 Select them only in a scratch copy.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
@@ -180,6 +181,13 @@ Check port 9876 before launching a second listener.
   endpoints, ownership or array order. Use one scale and face palette.
   Derive the entry pointer from the selected edge. Two loops at the same
   vertex each start at the inset corner of their own face.
+- In a pair, `presentation.moved_vertices` lists the shared IDs whose
+  XYZ coordinates change. For example, the `icosphere-projection`
+  sample lists `["M", "N", "P"]`. Omission or `[]` fixes all shared
+  positions. Keep each vertex ID and use its own panel’s coordinates
+  for its dot, incident edges, corners and labels. Use one view
+  without rotations or overrides. Keep display offsets fixed.
+  Select the sample from `samples` in a scratch copy of `fixtures.json`.
 - Name alternatives with `presentation.before.heading` above and
   `presentation.after.heading` below. Each heading replaces just that
   panel’s “Before” or “After” text. Keep `before` and `after` as the
