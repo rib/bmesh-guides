@@ -44,6 +44,24 @@ side follows it), `near_neighbour` is the spoke across the open fan's faceless
 gap step (§7.6.1.1) and only the corner reach below applies. Beveled edges are
 manifold (§2.1), so a visit of a beveled spoke always has its `f`.
 
+[![The perpendicular feet of x_near and x_far lie a quarter of the way from opposite ends of 1–2 at d = 0.375. They coincide at the midpoint at d = 0.75.](../../assets/illustrations/corner-reaches-light.webp)](../../assets/illustrations/corner-reaches-light.webp)
+
+*Both views show the same visit on the cuboid’s unmodified 2 × 1.5
+face `f` on the −z side (§7.10.5). From +Z, follow 0 → 1 → 2 → 3 → 0
+clockwise. Spoke `s` runs up from `v = 1` to `w = 2` with `f` on its
+right. The near neighbour is 0–1 and the far neighbour is 2–3.
+Bevel all four edges with unit weight under `OFFSET`. The dashes
+show the three lines offset inward by `d`. Follow each cross left
+to its perpendicular foot on `s` (a ring). The spans on the left
+measure `meet_near` up from 1 and `meet_far` down from 2. Both
+corners are right angles, so each reach equals `d`. Above,
+1.5 − 2 × 0.375 = 0.75 remains between the feet. Below, the two
+crosses coincide and the reaches cover the whole spoke
+(0.75 + 0.75 = 1.5).*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```text
    one visit: spoke s from v up to w; the face f lies to the right of s
 
@@ -62,6 +80,8 @@ manifold (§2.1), so a visit of a beveled spoke always has its `f`.
    meet_near: distance along s from v to the foot of x_near
    meet_far:  distance along s from w to the foot of x_far
 ```
+
+</details>
 
 A visit's limit is the smallest of up to three candidates: the corner reach and
 one slide per side.

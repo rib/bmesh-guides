@@ -9486,6 +9486,147 @@
           "highlight_vertices": ["c"]
         }
       }
+    },
+    {
+      "id": "corner-reaches",
+      "scene": "RM.103 Bevel corner reaches",
+      "source": "operators/bevel/07-10-edge-clamp-overlap.md §7.10.1",
+      "states": {
+        "before": {
+          "vertices": {"0": [2, 0, 0], "1": [0, 0, 0], "2": [0, 1.5, 0], "3": [2, 1.5, 0]},
+          "edges": [
+            {"id": "near", "vertices": ["0", "1"]},
+            {"id": "s", "vertices": ["1", "2"]},
+            {"id": "far", "vertices": ["2", "3"]},
+            {"id": "rim", "vertices": ["3", "0"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["0", "1", "2", "3"],
+              "edges": ["near", "s", "far", "rim"],
+              "loops": ["L0", "L1", "L2", "L3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {"0": [2, 0, 0], "1": [0, 0, 0], "2": [0, 1.5, 0], "3": [2, 1.5, 0]},
+          "edges": [
+            {"id": "near", "vertices": ["0", "1"]},
+            {"id": "s", "vertices": ["1", "2"]},
+            {"id": "far", "vertices": ["2", "3"]},
+            {"id": "rim", "vertices": ["3", "0"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["0", "1", "2", "3"],
+              "edges": ["near", "s", "far", "rim"],
+              "loops": ["L0", "L1", "L2", "L3"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 14,
+        "resolution": [1440, 2400],
+        "model_scale": 3,
+        "model_offset": [-2.79, -2.55],
+        "label_size": 0.42,
+        "before": {
+          "vertex_labels": ["0", "1", "2", "3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [
+              {"id": "v", "vertex": "1"},
+              {"id": "w", "vertex": "2"},
+              {
+                "id": "near",
+                "meet": [{"edge": "s", "left": -0.375}, {"edge": "near", "left": -0.375}],
+                "mark": "cross",
+                "label": "x_near",
+                "offset": [0.83, 0.37]
+              },
+              {"id": "foot_v", "foot": {"point": "near", "edge": "s"}, "mark": "ring"},
+              {"id": "end_v", "meet": [{"edge": "near", "left": -0.375}, {"edge": "rim"}]},
+              {"id": "limit_v", "shift": {"point": "v", "by": [-0.23, 0]}},
+              {"id": "tick_v", "shift": {"point": "foot_v", "by": [-0.23, 0]}},
+              {
+                "id": "far",
+                "meet": [{"edge": "s", "left": -0.375}, {"edge": "far", "left": -0.375}],
+                "mark": "cross",
+                "label": "x_far",
+                "offset": [0.83, -0.37]
+              },
+              {"id": "foot_w", "foot": {"point": "far", "edge": "s"}, "mark": "ring"},
+              {"id": "end_w", "meet": [{"edge": "far", "left": -0.375}, {"edge": "rim"}]},
+              {"id": "limit_w", "shift": {"point": "w", "by": [-0.23, 0]}},
+              {"id": "tick_w", "shift": {"point": "foot_w", "by": [-0.23, 0]}},
+              {"id": "bottom", "meet": [{"edge": "s", "left": -0.375}, {"edge": "near"}]},
+              {"id": "top", "meet": [{"edge": "s", "left": -0.375}, {"edge": "far"}]}
+            ],
+            "paths": [
+              {"id": "offset_v", "role": "extension", "points": ["foot_v", "near", "end_v"]},
+              {"id": "base_v", "role": "guide", "points": ["v", "limit_v"]},
+              {"id": "reach_v", "role": "span", "points": ["limit_v", "tick_v"]},
+              {"id": "guide_v", "role": "guide", "points": ["foot_v", "tick_v"]},
+              {"id": "offset_w", "role": "extension", "points": ["foot_w", "far", "end_w"]},
+              {"id": "base_w", "role": "guide", "points": ["w", "limit_w"]},
+              {"id": "reach_w", "role": "span", "points": ["limit_w", "tick_w"]},
+              {"id": "guide_w", "role": "guide", "points": ["foot_w", "tick_w"]},
+              {"id": "spoke", "role": "extension", "points": ["bottom", "top"]}
+            ]
+          },
+          "heading": "d = 0.375",
+          "label_offsets": {"0": [0.24, -0.28], "1": [0, -0.36], "2": [0, 0.36], "3": [0.24, 0.28]}
+        },
+        "after": {
+          "vertex_labels": ["0", "1", "2", "3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [
+              {"id": "v", "vertex": "1"},
+              {"id": "w", "vertex": "2"},
+              {
+                "id": "near",
+                "meet": [{"edge": "s", "left": -0.75}, {"edge": "near", "left": -0.75}],
+                "mark": "cross",
+                "label": "x_near = x_far",
+                "offset": [1.48, 0.37]
+              },
+              {"id": "foot_v", "foot": {"point": "near", "edge": "s"}, "mark": "ring"},
+              {"id": "end_v", "meet": [{"edge": "near", "left": -0.75}, {"edge": "rim"}]},
+              {"id": "limit_v", "shift": {"point": "v", "by": [-0.23, 0]}},
+              {"id": "tick_v", "shift": {"point": "foot_v", "by": [-0.23, 0]}},
+              {"id": "far", "meet": [{"edge": "s", "left": -0.75}, {"edge": "far", "left": -0.75}]},
+              {"id": "foot_w", "foot": {"point": "far", "edge": "s"}},
+              {"id": "limit_w", "shift": {"point": "w", "by": [-0.23, 0]}},
+              {"id": "tick_w", "shift": {"point": "foot_w", "by": [-0.23, 0]}},
+              {"id": "bottom", "meet": [{"edge": "s", "left": -0.75}, {"edge": "near"}]},
+              {"id": "top", "meet": [{"edge": "s", "left": -0.75}, {"edge": "far"}]}
+            ],
+            "paths": [
+              {"id": "offset_v", "role": "extension", "points": ["foot_v", "near", "end_v"]},
+              {"id": "base_v", "role": "guide", "points": ["v", "limit_v"]},
+              {"id": "reach_v", "role": "span", "points": ["limit_v", "tick_v"]},
+              {"id": "guide_v", "role": "guide", "points": ["foot_v", "tick_v"]},
+              {"id": "base_w", "role": "guide", "points": ["w", "limit_w"]},
+              {"id": "reach_w", "role": "span", "points": ["limit_w", "tick_w"]},
+              {"id": "spoke", "role": "extension", "points": ["bottom", "top"]}
+            ]
+          },
+          "heading": "d = 0.75",
+          "label_offsets": {"0": [0.24, -0.28], "1": [0, -0.36], "2": [0, 0.36], "3": [0.24, 0.28]}
+        }
+      }
     }
   ],
   "samples": [
@@ -10103,147 +10244,6 @@
           },
           "heading": "w_h = 0.6",
           "label_offsets": {"0": [-0.33, -0.28], "1": [0.33, -0.28], "2": [0.33, 0.28], "3": [-0.33, 0.28]}
-        }
-      }
-    },
-    {
-      "id": "corner-reaches",
-      "scene": "Sample Corner reaches",
-      "source": "Bevel §7.10.1",
-      "states": {
-        "before": {
-          "vertices": {"0": [2, 0, 0], "1": [0, 0, 0], "2": [0, 1.5, 0], "3": [2, 1.5, 0]},
-          "edges": [
-            {"id": "near", "vertices": ["0", "1"]},
-            {"id": "s", "vertices": ["1", "2"]},
-            {"id": "far", "vertices": ["2", "3"]},
-            {"id": "rim", "vertices": ["3", "0"]}
-          ],
-          "faces": [
-            {
-              "id": "f",
-              "vertices": ["0", "1", "2", "3"],
-              "edges": ["near", "s", "far", "rim"],
-              "loops": ["L0", "L1", "L2", "L3"]
-            }
-          ]
-        },
-        "after": {
-          "vertices": {"0": [2, 0, 0], "1": [0, 0, 0], "2": [0, 1.5, 0], "3": [2, 1.5, 0]},
-          "edges": [
-            {"id": "near", "vertices": ["0", "1"]},
-            {"id": "s", "vertices": ["1", "2"]},
-            {"id": "far", "vertices": ["2", "3"]},
-            {"id": "rim", "vertices": ["3", "0"]}
-          ],
-          "faces": [
-            {
-              "id": "f",
-              "vertices": ["0", "1", "2", "3"],
-              "edges": ["near", "s", "far", "rim"],
-              "loops": ["L0", "L1", "L2", "L3"]
-            }
-          ]
-        }
-      },
-      "presentation": {
-        "layout": "before_after",
-        "view": [0, 0, 1],
-        "ortho_scale": 14,
-        "resolution": [1440, 2400],
-        "model_scale": 3,
-        "model_offset": [-2.79, -2.55],
-        "label_size": 0.42,
-        "before": {
-          "vertex_labels": ["0", "1", "2", "3"],
-          "edge_labels": [],
-          "face_labels": [],
-          "loop_labels": [],
-          "highlight_loops": [],
-          "section": {
-            "points": [
-              {"id": "v", "vertex": "1"},
-              {"id": "w", "vertex": "2"},
-              {
-                "id": "near",
-                "meet": [{"edge": "s", "left": -0.375}, {"edge": "near", "left": -0.375}],
-                "mark": "cross",
-                "label": "x_near",
-                "offset": [0.83, 0.37]
-              },
-              {"id": "foot_v", "foot": {"point": "near", "edge": "s"}, "mark": "ring"},
-              {"id": "end_v", "meet": [{"edge": "near", "left": -0.375}, {"edge": "rim"}]},
-              {"id": "limit_v", "shift": {"point": "v", "by": [-0.23, 0]}},
-              {"id": "tick_v", "shift": {"point": "foot_v", "by": [-0.23, 0]}},
-              {
-                "id": "far",
-                "meet": [{"edge": "s", "left": -0.375}, {"edge": "far", "left": -0.375}],
-                "mark": "cross",
-                "label": "x_far",
-                "offset": [0.83, -0.37]
-              },
-              {"id": "foot_w", "foot": {"point": "far", "edge": "s"}, "mark": "ring"},
-              {"id": "end_w", "meet": [{"edge": "far", "left": -0.375}, {"edge": "rim"}]},
-              {"id": "limit_w", "shift": {"point": "w", "by": [-0.23, 0]}},
-              {"id": "tick_w", "shift": {"point": "foot_w", "by": [-0.23, 0]}},
-              {"id": "bottom", "meet": [{"edge": "s", "left": -0.375}, {"edge": "near"}]},
-              {"id": "top", "meet": [{"edge": "s", "left": -0.375}, {"edge": "far"}]}
-            ],
-            "paths": [
-              {"id": "offset_v", "role": "extension", "points": ["foot_v", "near", "end_v"]},
-              {"id": "base_v", "role": "guide", "points": ["v", "limit_v"]},
-              {"id": "reach_v", "role": "span", "points": ["limit_v", "tick_v"]},
-              {"id": "guide_v", "role": "guide", "points": ["foot_v", "tick_v"]},
-              {"id": "offset_w", "role": "extension", "points": ["foot_w", "far", "end_w"]},
-              {"id": "base_w", "role": "guide", "points": ["w", "limit_w"]},
-              {"id": "reach_w", "role": "span", "points": ["limit_w", "tick_w"]},
-              {"id": "guide_w", "role": "guide", "points": ["foot_w", "tick_w"]},
-              {"id": "spoke", "role": "extension", "points": ["bottom", "top"]}
-            ]
-          },
-          "heading": "d = 0.375",
-          "label_offsets": {"0": [0.24, -0.28], "1": [0, -0.36], "2": [0, 0.36], "3": [0.24, 0.28]}
-        },
-        "after": {
-          "vertex_labels": ["0", "1", "2", "3"],
-          "edge_labels": [],
-          "face_labels": [],
-          "loop_labels": [],
-          "highlight_loops": [],
-          "section": {
-            "points": [
-              {"id": "v", "vertex": "1"},
-              {"id": "w", "vertex": "2"},
-              {
-                "id": "near",
-                "meet": [{"edge": "s", "left": -0.75}, {"edge": "near", "left": -0.75}],
-                "mark": "cross",
-                "label": "x_near = x_far",
-                "offset": [1.48, 0.37]
-              },
-              {"id": "foot_v", "foot": {"point": "near", "edge": "s"}, "mark": "ring"},
-              {"id": "end_v", "meet": [{"edge": "near", "left": -0.75}, {"edge": "rim"}]},
-              {"id": "limit_v", "shift": {"point": "v", "by": [-0.23, 0]}},
-              {"id": "tick_v", "shift": {"point": "foot_v", "by": [-0.23, 0]}},
-              {"id": "far", "meet": [{"edge": "s", "left": -0.75}, {"edge": "far", "left": -0.75}]},
-              {"id": "foot_w", "foot": {"point": "far", "edge": "s"}},
-              {"id": "limit_w", "shift": {"point": "w", "by": [-0.23, 0]}},
-              {"id": "tick_w", "shift": {"point": "foot_w", "by": [-0.23, 0]}},
-              {"id": "bottom", "meet": [{"edge": "s", "left": -0.75}, {"edge": "near"}]},
-              {"id": "top", "meet": [{"edge": "s", "left": -0.75}, {"edge": "far"}]}
-            ],
-            "paths": [
-              {"id": "offset_v", "role": "extension", "points": ["foot_v", "near", "end_v"]},
-              {"id": "base_v", "role": "guide", "points": ["v", "limit_v"]},
-              {"id": "reach_v", "role": "span", "points": ["limit_v", "tick_v"]},
-              {"id": "guide_v", "role": "guide", "points": ["foot_v", "tick_v"]},
-              {"id": "base_w", "role": "guide", "points": ["w", "limit_w"]},
-              {"id": "reach_w", "role": "span", "points": ["limit_w", "tick_w"]},
-              {"id": "spoke", "role": "extension", "points": ["bottom", "top"]}
-            ]
-          },
-          "heading": "d = 0.75",
-          "label_offsets": {"0": [0.24, -0.28], "1": [0, -0.36], "2": [0, 0.36], "3": [0.24, 0.28]}
         }
       }
     },

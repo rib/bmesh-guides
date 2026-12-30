@@ -121,6 +121,7 @@ they do not execute automatically.
 | `RM.100 Laplacian fan` | One solve halves the height of the centre above a fixed hexagon. | Follow n0 → n1 → n2 → n3 → n4 → n5 → n0 in both panels. |
 | `RM.101 Laplacian rims` | Four boundary vertices receive no length weights. | Follow the fourteen heavy edges back to the upper left. None reach the four b vertices. |
 | `RM.102 Smooth Vertices mean` | The centre drops to the mean of four neighbours. | Follow the heavy edges from c to n0, n1, n2 and n3 in both panels. |
+| `RM.103 Bevel corner reaches` | The two reaches meet halfway along spoke 1–2. | Follow 0 → 1 → 2 → 3 → 0 clockwise in both views. Measure from 1 up and from 2 down. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -236,7 +237,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all 104 renders using MCP `look(image=absolute_path)` or the local
+Inspect all 105 renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -820,6 +821,11 @@ The upper quads are nonplanar. Both panels show the four
 outlines and their counterclockwise walks without fills.
 The lower panel labels the centre `c'`.
 
+The ninety-third pair compares two offsets in
+[Bevel §7.10.1](../operators/bevel/07-10-edge-clamp-overlap.md#7101-the-visits).
+The face stays intact. At d = 0.375 the two reaches leave half
+the spoke free. At d = 0.75 the feet coincide at its midpoint.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -1136,7 +1142,8 @@ value moves it right. Alternatively, add `"through": "B"` to take
 a parallel through B. Both lines need a direction and their
 intersection must be unique. All inputs and results must be finite.
 
-Select from `samples` in the [scratch recipe](#check-one-pair-in-scratch).
+In the [scratch recipe](#check-one-pair-in-scratch), select
+`corner-reaches` from `figures` and the other five examples from `samples`.
 Run `python3 -m unittest test_topology.FaceMeasurementTests` here.
 
 - `face-chords` uses local (u, v) on the rectangle in Bevel §§7.9.3
@@ -1431,6 +1438,7 @@ The two outlines render at 1440 × 1920 as `triangle-fill-winding-light.png`.
 The fan renders at 1440 × 2592 as `laplacian-fan-light.png`.
 The grid renders at 1440 × 2592 as `laplacian-rims-light.png`.
 The four quads render at 1440 × 2880 as `smooth-vert-mean-light.png`.
+The two offsets render at 1440 × 2400 as `corner-reaches-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1468,7 +1476,7 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `offset-rows-first`, `offset-rows-second`, `offset-rail`, `wireframe-window`,
 `edgenet-prepare-pairings`, `find-doubles-open-seed`, `holes-fill-spurs`, `offset-caps`,
 `solidify-wings`, `transform-quad`, `triangle-fill-winding`, `laplacian-fan`,
-`laplacian-rims` or `smooth-vert-mean`
+`laplacian-rims`, `smooth-vert-mean` or `corner-reaches`
 to inspect another pair.
 
 ```bash
