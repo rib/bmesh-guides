@@ -1648,7 +1648,13 @@ to collapse along:
    destroys it. Note this is a purely topological choice — no geometry,
    no angles, no "widest corner" heuristic.
 2. Merge **every** face still incident at `v` into one, with the merge's
-   deleting mode on (`BM_faces_join`, §6.5). It has a double of the merged face
+   deleting mode on (`BM_faces_join`, §6.5). The list has one entry for each
+   corner at `v`, so a face that visits `v` twice is in it twice. It starts with the
+   face on the radial entry of the first edge, in disk order from `v`'s disk anchor,
+   that has a face. With fewer than two entries, skip the merge and return nothing.
+   A repeated face makes the merge fail if it has a boundary edge or is the only face
+   in the list ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.6), and what the merge
+   had found stays marked. It has a double of the merged face
    reported and leaves it alone ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.2),
    so step 3 works on the merged face, never on the double. If the merge fails,
    the route stops here. The merge swallows every
@@ -1666,7 +1672,7 @@ to collapse along:
 | Outcome | Returned | Mesh |
 |---|---|---|
 | The merge fails | nothing | the faces at `v`, its edges and `v` stay; the corner and vertex writes stay too |
-| The merge succeeds and the split refuses | nothing | merged, with no new edge |
+| The merge succeeds, and the split refuses or a target is not on the merged face | nothing | merged, with no new edge |
 | Both succeed | the new edge | merged and split again |
 
 The merge fails, for example, when `v` has only two faces with the same edges: every
@@ -1740,6 +1746,28 @@ relying on this schedule for any vert that touches the mesh's outline;
 [`UNSUBDIVIDE.md`](UNSUBDIVIDE.md) coarsens boundary ("tee") verts through
 this very helper.
 
+**Order of the tests.** The helper takes the first case that applies:
+
+1. `v` has no edge or one. It is deleted with the edge and any face on it. Returns true.
+2. `v` is not a fan. If it has two edges and its disk anchor is wire, collapse along the
+   anchor (*Two edges, one of them wire* below). Otherwise change nothing and return false.
+3. `v` has two edges and one corner. Collapse along the anchor.
+4. Some spoke shares no face with the anchor. The first in disk order is the keep spoke, and
+   the halves schedule below runs.
+5. There is no keep spoke. With two or three edges, take *Low-valence special cases* at the
+   end of this section. With four or more, change nothing and return true.
+
+In cases 2 and 3, and in the three-edge branch of case 5, the collapse along the anchor returns
+true. The collapse is refused, and the helper returns false, in two cases: both edges at `v`
+run to the same vertex (§6.6), or, in the three-edge branch, `v` does not have exactly two edges
+after the join (*Marked spokes*). Case 2 also covers two wire edges.
+
+`v` is a fan if each of its edges has one or two sides, at most two have one, and a walk from
+corner to corner across the two-sided edges reaches every corner at `v`. Count sides and
+corners, not faces. An edge with both sides on one face is crossed like any other, and a face
+that visits `v` twice has two corners to reach. Such a face is no reason to refuse in advance:
+the schedule runs until a join is refused, and the joins made by then stay.
+
 **Two edges and at most one face.** A vertex between two wire edges, or with no wire
 edge, two edges and a single corner on a single face, takes the plain collapse of §6.6
 along its disk anchor, with both kill flags set. The corner and vertex writes are made first. The anchor is deleted and
@@ -1754,7 +1782,10 @@ once, the helper returns false and leaves every element in place. Count corners 
 `[0, 1, 2, 3, 2, 1]` is another, where it passes through 1 twice. In the first the manifold
 test refuses, and no value changes. The same goes for `[0, 1, 0, 2, 1, 2]` at 1, where the
 face runs back along each edge once. The second passes that test and is refused later, so
-the corner and vertex writes of §6.6 have been made and stay. The dissolve operators do not
+the corner and vertex writes of §6.6 have been made and stay. That refusal comes from a merge
+whose list has the face twice, so it leaves marks as well: dissolving 3 on
+`[1, 3, 2, 4, 1, 3, 2, 5]` marks vertex 3, and a later join of that face with `[4, 2, 0]`
+leaves 3 and its two edges in place. The dissolve operators do not
 have this test, and collapse such a vertex (§6.6).
 
 *Two edges, one of them wire.* The other edge then has a face that runs out to the vertex
@@ -1762,33 +1793,121 @@ and back along it, as `[1, 2, 3, 2]` does at 1 beside a wire edge `{1, 4}`. The 
 decides:
 
 - If the anchor is the face's edge, the helper returns false and changes nothing.
-- If the anchor is the wire edge, the helper collapses the vertex along it. The face has no
-  side on that edge, so BMesh leaves its corner at the dead vertex and the mesh is broken.
-  Move the corner to the far end (§6.6).
+- If the anchor is the wire edge, the helper collapses the vertex along it and returns true.
+  The face has no side on that edge, so BMesh leaves its corner at the dead vertex and the
+  mesh is broken. Move the corner to the far end (§6.6): the face becomes `[4, 2, 3, 2]`.
 
-**A refused join can leave a face reversed.** The helper's joins are the pairwise form,
-which reverses the second face before it tries the join, if the two run the same way along
-the spoke ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.5). If the join is then refused, the
-helper returns false and the reversal stays. Where the join comes before the collapse, no
-corner or vertex value has been written. On a fan whose faces each visit the vertex once this needs mixed winding. A
-face that visits it twice brings two more ways:
+**The pairwise step.** Every join the helper makes across an edge is the same step, before the
+collapse and after it:
 
-- *Both sides of the spoke are on one face.* The join is always refused, and the face is
-  reversed if both sides run the same way. `[2, 3, 0, 2, 1, 0]` at 2, with the anchor
-  `{0, 2}`, ends as `[2, 0, 1, 2, 0, 3]`. A spoke of the halves schedule does the same:
-  `[2, 4, 0, 1, 4, 0]` and `[0, 1, 3]` at 0 end with the first face reversed.
-- *The anchor has one side.* With three edges that all share a face with the anchor, the
-  join runs across the anchor without a test for a second side, and so joins the face to
-  itself. It is refused, and the face is always reversed. `[2, 0, 3, 1, 0, 3]` at 3 ends as
-  `[2, 3, 0, 1, 3, 0]`.
+1. Take two loops: the edge's radial entry, and the loop after it in the radial cycle. On an
+   edge with one side these are the same loop.
+2. If both start at the same vertex, reverse the second loop's face
+   ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.5).
+3. If the two loops are on one face, the join is refused. Otherwise join the first loop's face
+   with the second's, in that order, in the deleting mode, and leave a double alone
+   (§6.6). Other faces on the edge do not matter to the step.
 
-If the face to be reversed also runs out along an edge and back, BMesh can leave a broken
-mesh, never return or crash. Do not reproduce that.
+The face reversed in step 2 can also run out along an edge and back. BMesh can then leave a
+broken mesh, never return or crash. Reverse the face as
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.6 describes and go on to step 3.
+The join decides the answer as usual. `[1, 2, 0, 3, 2]` and `[3, 4, 0]` at 3 are joined to
+`[2, 4, 0]`, and the helper returns true, where BMesh never returns.
 
-**Four or more edges that all share a face with the anchor.** There is no keep spoke, and
-none of the helper's cases applies. It changes nothing and returns true. A face has to
-visit the vertex more than once for this. `[0, 1, 2]` and `[0, 2, 3, 0, 4]` at 0, with the
-anchor `{0, 2}`, is the smallest.
+If the join is refused, the helper returns false at once. The reversal stays, and so do the
+marks on the edges and vertices that the join would have deleted
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Marks left by a join*). A
+join refused on one face leaves marks too. Dissolve 2 on `[2, 3, 0, 2, 1, 0]` and `[0, 1, 4]`,
+which is refused, and then 1. The second call joins the two faces to `[2, 4, 0, 3]` and leaves
+`{0, 2}` as a wire edge. Without the first call it deletes `{0, 2}`.
+
+**What the step does where a face visits the vertex twice.**
+
+- *Both sides of the edge are on one face.* `[2, 3, 0, 2, 1, 0]` at 2, with the anchor
+  `{0, 2}`, ends as `[2, 0, 1, 2, 0, 3]`. If the two sides run opposite ways, nothing changes.
+- *A spoke of the halves schedule.* The scan of step 1 takes any spoke with exactly two sides,
+  so it can come to one with both on one face. `[2, 4, 0, 1, 4, 0]` and `[0, 1, 3]` at 0 end
+  with the first face reversed. Joins made before that stay: with `[0, 2, 1]`, `[0, 2, 3]` and
+  `[3, 0, 4, 5, 0, 4]` at 0, the first two faces are joined to `[2, 3, 0, 1]` across `{0, 2}`,
+  and the third is then reversed at `{0, 4}`.
+- *The anchor has one side.* With three edges and no keep spoke, the step runs across the
+  anchor without a test for a second side. The face is always reversed, and the join refused.
+  `[2, 0, 3, 1, 0, 3]` at 3 ends as `[2, 3, 0, 1, 3, 0]`.
+
+In all of these the join comes before the collapse, so no corner or vertex value has been
+written.
+
+**A join can delete a reserved spoke, or `v`.** A join deletes every edge that only its two faces use
+([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.3). That can include a second spoke, for example
+one that a face runs out along and back. It also deletes a vertex buried between the two. The
+scan reads the disk again after each join and
+goes on with what is left:
+
+- *A spoke other than the base spoke* does not change the rest of the schedule. `[1, 0, 4]` and `[0, 2, 4, 0, 3]` at 0
+  have the base spoke `{0, 1}` and the keep spoke `{0, 3}`. The join across `{0, 4}` deletes
+  `{0, 3}` and vertex 3 too. Vertex 0 is left with two edges, and the collapse gives
+  `[1, 2, 4]`. The helper returns true.
+- *The base spoke* does not stop the scan either. `[1, 5, 3, 1, 4]`, `[5, 2, 1]` and
+  `[1, 0, 2, 3]` at 1, with the base spoke `{1, 4}`, are joined across `{1, 5}`, which also
+  deletes the base spoke. The next join, across `{1, 3}`, is refused, and the helper returns
+  false with `[1, 0, 2, 3]` and `[5, 2, 1, 3]`. If no join is refused, BMesh goes on to
+  collapse the deleted edge, and crashes, never returns or leaves a broken mesh. Return false
+  there and keep the joins.
+- *`v` itself* is deleted if both sides of each of its edges are on the two joined faces.
+  This can happen in the scan and in the three-edge join of *Low-valence special cases*. BMesh
+  goes on with the dead vertex and never leaves a valid mesh. After each join before the
+  collapse, test whether `v` is alive. If it is not, stop, return false and keep the joins.
+  `[0, 1, 2]` and `[0, 3, 2, 1, 3, 1]` at 1 have three edges at 1 and end as `[0, 3, 2]`.
+  `[1, 4, 0, 1, 3, 0]` and `[2, 1, 4, 3, 1]` at 1 have four, and end in the scan as
+  `[4, 3, 0]`. Do not make this test after the last join. If `v` is still there, that join does
+  not delete it, and the join's own result is the answer.
+
+**Marked spokes.** A deleting join leaves a marked edge or vertex in the mesh
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Marks left by a join*). The
+marks can come from an earlier direct call of the helper or of the face join, or from an
+earlier dissolve in the same operator run. They change the result in the three places below.
+
+- *The join across a scanned spoke deletes nothing,* because the spoke is marked, or a buried
+  vertex at either end of it is. Both faces stay, and
+  the union is added beside them. The spoke still has two sides, but every spoke on the
+  union's outline has gained one. The scan restarts as usual. If a spoke with one side is now
+  up to two and comes earlier in the disk, it is taken next. If the scan picks the same spoke
+  twice running, with no other join between, stop before the second join: return false and keep
+  the joins. BMesh never returns there, because each
+  further join adds another copy of the union and no spoke can drop back to two sides.
+  Example: `[3, 8, 4, 0]`, `[0, 4, 9, 5]`, `[1, 6, 2, 0]`, `[0, 2, 7, 3]` and `[10, 11, 12]`.
+  A direct join of the last three is refused and marks `{0, 2}`. At 0 the base spoke is
+  `{0, 3}` and the keep spoke `{0, 5}`. The scan joins across `{0, 4}` and then `{0, 2}`,
+  which adds `[2, 7, 3, 0, 1, 6]`. Spoke `{0, 1}` now has two sides and comes before `{0, 2}`.
+  The join across it deletes vertices 1 and 6 and both its faces, and leaves `[2, 7, 3, 0]`.
+  The next join, across `{0, 2}`, is refused, because the two faces there have the same edges.
+  The helper returns false with `[2, 7, 3, 0]`, `[0, 3, 7, 2]`, `[10, 11, 12]` and
+  `[4, 9, 5, 0, 3, 8]`.
+- *The base spoke is marked, and a join leaves it wire.* The collapse takes the face-joining
+  route of §6.6, which it leaves only for a base with exactly one side. The two targets are
+  still the far ends of `base` and of its disk successor. The donor of the merge is the face
+  on the radial entry of the first spoke, in disk order from `base`, that has a face.
+  Example: `[2, 6, 3, 0, 2, 7, 1, 0]`, `[0, 3, 8, 4]` and `[0, 4, 9, 5]`. Dissolving 2 is
+  refused with both sides of `{0, 2}` on the first face, and marks that edge. At 0 it is the
+  base spoke, with the keep spoke `{0, 4}`. The join across `{0, 3}` leaves `{0, 2}` wire. The
+  collapse merges the two faces that are left, splits the result between 2 and 1 and joins it
+  again. The helper returns true with `[1, 7, 2, 6, 3, 8, 4, 9, 5, 0]`, and vertex 0 stays on it.
+
+  If the merge has fewer than two corners at `v` to work on, for example because the wire
+  base is the only spoke left, no join is tried. The collapse returns nothing after its vertex
+  write, and the helper returns false.
+- *The three-edge branch joins across a marked anchor,* or one with a marked buried vertex at
+  either end. The anchor stays, so `v` still has three edges. The collapse makes its corner and
+  vertex writes and is then refused. The helper returns false, and the join stays. Example:
+`[0, 1, 5, 2]`, `[0, 2, 6, 3]`, `[0, 3, 7, 1]` and `[8, 9, 10]`, where a direct join of the
+  first, second and fourth is refused and marks `{0, 2}`. Dissolving 0 then leaves the four
+  faces and adds `[2, 6, 3, 0, 1, 5]`. A marked `v` that the join would bury stays in the same
+  way.
+
+**Four or more edges that all share a face with the anchor.** This is case 5 above. A face has
+to visit the vertex more than once for it. `[0, 1, 2]` and `[0, 2, 3, 0, 4]` at 0, with the
+anchor `{0, 2}`, is the smallest. No join is tried, so nothing is reversed even if one face has
+both sides of a spoke.
 
 **Mixed winding is accepted.** The helper does not test how the faces wind. A fan with
 one face wound against the others dissolves as a consistent one does, with the same
@@ -1850,10 +1969,11 @@ The schedule is then:
 
 1. **Merge each half.** Repeatedly: scan the disk forward from the
    anchor, take the **first** spoke that is neither base nor keep and
-   still has two faces, join its two flanking faces, and **restart the
-   scan from the anchor**. Each join deletes the spoke it fired on, so
-   the scan makes progress. Stop when no spoke qualifies. Each half
-   is now a single face; the mesh has exactly two faces at `v`.
+   has exactly two sides, run the pairwise step across it, and **restart
+   the scan from the anchor**. Stop when no spoke qualifies. Each join
+   deletes the spoke it fired on, unless an earlier join left a mark
+   there (*Marked spokes* below). Without marks each half is now a
+   single face, and an interior fan has exactly two faces at `v`.
 
    The delete is not a contradiction of §6.3, where each join **leaves**
    its spoke standing as a wire edge: the two paths pass the join's
@@ -1870,7 +1990,9 @@ The schedule is then:
    of the primitive (§6.6), and that form has two mutually exclusive
    routes, selected by whether the base spoke is a **boundary** edge:
    - **Base is interior** (which is *every* spoke of a fully-interior
-     fan): the **face-joining route** of §6.6 — merge every face still
+     fan): the **face-joining route** of §6.6. A base that a mark has left
+     wire, or that has more than two sides, takes it too (*Marked spokes*
+     below). Merge every face still
      incident at `v` into one, then re-split the result between the far
      endpoints of `base` and of `base`'s disk successor. No JEKV runs on
      this route; `v` goes away only if the merge orphans it.
@@ -1891,8 +2013,8 @@ The schedule is then:
    3-valence in a half-merged mesh) and the joining route can **complete
    without removing `v` at all**. See "Boundary fans" below.
 3. **Join the two halves across that surviving edge**, if that edge
-   still has two or more sides. The join takes the faces of the edge's radial entry and of the
-   loop after it, and does not ask whether there are more. On the interior-base route this re-merges the pair
+   still has two or more sides. This is the pairwise step above, whatever the number
+   of sides. On the interior-base route this re-merges the pair
    step 2's split just parted. This is the final join, and it is the one
    that decides the merged face's per-face customdata.
 
@@ -2053,7 +2175,8 @@ spokes to place `base` and `keep` in every configuration:
 ##### Step 2 branches on whether `base` is a boundary edge
 
 The collapse (§6.6) is entered with `base` as the edge to collapse along,
-and the helper asks it to join faces **exactly when `base` is interior**.
+and the helper asks it to join faces **unless `base` has exactly one side**.
+Without marks that means when `base` is interior.
 That single bit picks between two entirely different surgeries — and each
 has a different reaction to a `v` that is not 2-valence:
 
@@ -2069,12 +2192,31 @@ has a different reaction to a `v` that is not 2-valence:
     (§6.6), and step 3 joins across the edge if it still has two or more sides.
     `v` is gone either way. **Returns true**, unless that last join fails.
 
-    With three or more sides on the edge, the join cannot delete it, so a join that
-    succeeds adds a face and keeps both of its inputs
+    Which two faces the last join takes follows from the splice, which puts the older
+    edge's loops on the moved one in radial order
+    ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.7). The loop moved last is
+    the entry, and the shortened face comes after it. So the join takes the face moved
+    last and then the shortened face. If the shortened face has been killed, the second is
+    the first of the moved faces that is left.
+
+    With three or more sides on the edge, the join does not delete it. If the two faces share
+    nothing else, a join that succeeds adds a face and keeps both of its inputs
     ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.1.6). Faces `[1, 2, 0]`, `[0, 2, 3]`,
     `[1, 3, 4]` and `[3, 1, 5]` at 0 end as `[2, 3, 1]`, the last two as they were, and a
-    new face `[3, 4, 1, 2]`. The join reverses the second face first if the two run the
-    same way, and the reversal stays if it is then refused.
+    new face `[3, 4, 1, 2]`. The helper returns true. Three variants:
+
+    - *Reversed first.* With `[3, 1, 4]` and `[1, 3, 5]` as the outer faces, the shortened
+      face ends as `[2, 1, 3]` and the new face is `[1, 4, 3, 2]`.
+    - *Refused.* With `[3, 1, 5, 2, 6]` and `[1, 3, 4]`, vertex 2 would be on the outline
+      twice. The shortened face ends as `[2, 1, 3]`, no face is added, and the helper returns
+      false, although `v` is gone.
+    - *Shortened face killed.* With `[1, 2, 3]`, `[1, 3, 4]` and `[3, 1, 5]`, the shortened
+      face doubles the first and dies. The join takes the other two and adds
+      `[3, 4, 1, 5]`.
+
+    Two sides can also be left on one face. `[1, 5, 2]`, `[1, 3, 1, 0]` and `[3, 2, 5, 1]` at
+    2 end with the second face alone, on both sides of `{1, 3}`. The join is refused, and the
+    helper returns false.
   - `R = 1` with `base` the boundary one → `v` is 3-valence → it refuses.
     **Returns false, having already merged the fan down to two faces** and
     written `v_target`'s values (§6.6, *Corner and vertex data*).
@@ -2202,7 +2344,7 @@ Two donor questions, answered by the same entry-reseat rule (§6.3):
 >
 > | `R` | `base` | outcome | returns |
 > |---|---|---|---|
-> | 2 | boundary | **clean dissolve**: `k` faces → 1 merged face, `v` removed, `base`+`keep` fuse. `−1 V, −k E, −(k−1) F` | `true` |
+> | 2 | boundary | **clean dissolve**: `k` faces → 1 merged face, `v` removed, `base`+`keep` fuse. `−1 V, −k E, −(k−1) F` if no edge joined their far ends before | `true`, unless a last join is refused |
 > | 1 | boundary | fan merged **down to 2 faces** (hinged across the interior `keep`); `v` survives, 3-valence; nothing collapsed | `false` |
 > | 1 | interior | fan merged **entirely** into **one merged face** of `Σᵢ nᵢ − 2(k−1)` corners (`k + 2` iff every fan face is a triangle); `v` survives as a 2-valence corner of it | `true` iff the two split targets are **non-adjacent** on the merged face (see below) |
 > | 0 | interior | same as the row above (the scan just stops one face earlier; the collapse's merge finishes the job) | same as the row above |
@@ -2492,19 +2634,19 @@ read off the last-created face on the base spoke.
 > 4**. Confirmed against the oracle.
 
 **Low-valence special cases — the no-keep branch.** When the disk walk
-finds *no* keep spoke — i.e. **every** spoke shares a face with the anchor
-— the helper cannot reserve anything and takes a dedicated branch instead
-of the halves schedule. This happens at 3 incident spokes (and at 2, where
-there is nothing to reserve), and note it is reached by **any** such vert,
-interior or boundary: a two-face *boundary* fan whose anchor is its
+finds *no* keep spoke, **every** spoke shares a face with the anchor. With two
+or three edges at `v`, the helper then takes a dedicated branch instead of the
+halves schedule. With four or more it changes nothing and returns true (case 5
+of *Order of the tests*). Interior and boundary verts both reach the branch: a two-face *boundary* fan whose anchor is its
 interior spoke lands here (branch (ii) of "Boundary fans" above), because
 each of its two boundary spokes shares that fan's one face with the anchor.
 The branch is:
 
 - **Valence 3.** One pairwise join across the anchor spoke (donor = the
   anchor's entry face, by the universal rule), and then the collapse —
-  and that is the whole branch. There is **no post-collapse join**. The
-  join takes `v` to 2-valence in both reachable shapes, but *what the
+  and that is the whole branch. There is **no post-collapse join**. If the
+  join deletes `v`, stop there and return false (*A join can delete a reserved
+  spoke, or `v`* above). Otherwise, without marks, it leaves `v` 2-valent in both reachable shapes, but *what the
   collapse then finds at `v` differs*, and so does the endgame.
 
   Two things hold across **both** shapes, and it is worth stating them

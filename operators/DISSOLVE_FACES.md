@@ -801,15 +801,29 @@ singleton row is about a merge that never happens, not about this guard.
 The two are different statements at different surfaces.)
 
 **The array's entries must also be distinct.** The primitive takes the
-input as a *set* of faces and does not de-duplicate it. Under
-`delete = true` a repeated entry is harmless — the classification builds a
-membership set, and the cascades kill each collected element once, so a
-duplicate is idempotent. Under `delete = false` it is **not**: the by-name
-kill walks the array, so a face listed twice is killed twice, and the
-second kill operates on a freed handle. Distinctness is a precondition of
-the *whole* call, but it only bites in one of the two modes — which is why
-it belongs beside the arity guard rather than in the mode's own
-description. The region walker (§3.3) emits each face once, so an operator
+input as a *set* of faces and does not de-duplicate it. A face listed twice
+puts each of its boundary edges on the outline twice. No cycle can use an
+edge twice, so the join is refused, in either mode and calling form, if the repeated face has
+a boundary edge. An edge is one if the input faces, each counted once, have exactly one side
+on it (§4.1.1). An edge with both its sides on the repeated face is therefore not one, even if
+no other input face uses it. What the join collected stays marked, as after any
+refused join. This holds for a direct caller too: `[0, 1, 2]` listed twice is refused, and so is
+that list with `[2, 1, 3]` added.
+
+- *The list holds one face only, repeated.* The join is always refused. If every edge has both
+  sides on the face, there is no outline, which is a refusal as well. The pairwise join
+  across an edge with both sides on one face is this case (§4.5,
+  [`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.7).
+- *The list has other faces, and the repeated face has no boundary edge.* The repeat adds
+  nothing to the outline, and the join goes as without it. The deleting mode kills each
+  collected element once, so `[0, 1, 2]`, `[1, 0, 3, 4]`, `[2, 1, 4, 5]`, `[0, 2, 5, 3]` and the first again give
+  `[3, 4, 5]`. So do `[0, 1, 3, 1, 2]`, `[1, 0, 4, 5]`, `[2, 1, 5, 6]`, `[0, 2, 6, 4]` and the
+  first again, which give `[4, 5, 6]`: both sides of `{1, 3}` are on the first face, and the join
+  deletes vertex 3 with the edge. The non-deleting mode kills the face twice, the second time
+  through a freed handle. In that mode a port should refuse any list with a repeat, before it
+  changes the mesh.
+
+The region walker (§3.3) emits each face once, so an operator
 that sources its array from the walker satisfies this for free; a
 hand-built array does not.
 
@@ -2373,8 +2387,9 @@ fn faces_join(mesh: &mut Mesh, region: &[FaceRef],
     // with the union has no interior edge, so it is in no kill-set's incidence
     // and cannot be in the array of a connected region (§4.1.7 point 3).
     //
-    // `region` must hold DISTINCT faces (§4.1.6): the by-name arm would
-    // otherwise kill a repeated entry twice.
+    // `region` should hold DISTINCT faces (§4.1.6). A repeat with a boundary
+    // edge, or of the only face, has already failed above. The by-name arm
+    // would kill any other repeat twice, so refuse it before the union is built.
     match delete {
         Delete::Yes => {
             for e in kill_edges { kill_edge(mesh, e); }  // takes e's radial faces

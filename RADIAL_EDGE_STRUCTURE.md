@@ -2693,6 +2693,18 @@ links, and a later walk of them can miss a loop or never end. If another face us
 edge just before the way out, the links of that edge can break too. A port should use the
 rule above and not reproduce this.
 
+*The entry on such an edge.* Where the face's first corner is the one where the way back ends and
+BMesh's links stay valid, a port follows BMesh's entry, which can differ from the rule above.
+Where BMesh breaks the links, there is nothing to match, and a port uses the rule above for the
+links and the entry. BMesh walks the loops from the face's first
+corner, and wherever a loop is its edge's entry at that moment, the next loop in the original
+order becomes the entry. If the way out held the entry, the way back gets it, and then passes
+it on as the walk reaches it. The entry ends on the loop at the corner where the way back ends,
+one loop further than by the rule above. If the way back held the entry, the two rules agree.
+Example: `[2, 3, 0, 2, 4]` is reversed to `[2, 4, 2, 0, 3]`. With the entry of `{2, 4}` on the
+loop from 2 to 4, BMesh leaves it on the first corner, and the rule above on the corner at 4.
+A port leaves it on the first corner too.
+
 A layout that stores a fixed radial head rather than the entry (the
 implementation note under "Where a new radial loop splices in", §6.5) must
 substitute the stored head the same way: if the departing loop was the head,
@@ -3801,9 +3813,9 @@ across direct calls, or between two joins of one run.
 
 The mesh ends with five faces, and `edges.out` lists `{1, 5}` and `{0, 5}`.
 
-No other operator shows a mark. Runs of `beautify_fill` on 20,000 random triangle
-rings confirm its row. The other rows follow from the operators' definitions and
-have not been tested by a run.
+No other operator is known to show a mark. Runs of `beautify_fill` on 20,000 random
+triangle rings confirm its row. For `unsubdivide` a visible mark is not ruled out. The
+other rows follow from the operators' definitions and have not been tested by a run.
 
 | Operator | Why no mark shows |
 |---|---|
@@ -3812,7 +3824,7 @@ have not been tested by a run.
 | `dissolve_faces` | it joins each region once |
 | `join_triangles` | a join fails only on two triangles over the same three vertices |
 | `connect_verts_concave` | the pieces it joins meet only along the diagonal between them |
-| `unsubdivide` | it first cuts the larger faces at the vertex down to triangles, and the triangles of a fan meet only along its spokes |
+| `unsubdivide` | the joins at a vertex are of triangles that meet only along its spokes, so none of them fails. The last join at a boundary vertex can fail ([`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.7) and leave marks for the rest of the run. In 12,000 random meshes built around such a join, 698 ended with it refused and none showed a mark |
 
 *Callers.* None of them writes edge, face or corner data on the result.
 
@@ -3833,7 +3845,7 @@ The cases are those of the single-vertex helper. The set-input operator treats
 wire edges differently
 ([`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §3).
 
-- *No edge, or one wire edge* — delete the vertex, and the edge with it.
+- *No edge, or one edge* — delete the vertex, with the edge and any face on it.
 - *Wire edges only, two* — merge them, as for degree 2 below.
 - *Wire edges only, three or more* — decline and change nothing.
 - *Degree 2* — merge its two edges into one with JEKV (§8.2); incident faces
@@ -3851,7 +3863,8 @@ wire edges differently
   No JEKV runs. The result is one face spanning the former fan with the
   vertex's corner gone.
   [`operators/DISSOLVE_VERTS.md`](operators/DISSOLVE_VERTS.md) §6.7 defines the
-  reserved spokes and gives the schedule.
+  reserved spokes and gives the schedule. The three steps assume that no face visits
+  the vertex twice. §6.7 there also covers a face that does.
 
   With three spokes every spoke shares a face with the anchor, so there is no
   `keep` spoke. The fan takes one pairwise deleting join across the anchor

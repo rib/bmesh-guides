@@ -531,8 +531,9 @@ fn BM_edge_rotate(mesh: &mut Mesh, e: Edge, counter_clockwise: bool,
 /// and so is left alone by both modes, but the two modes leave *different
 /// radial cycles* on it. In either mode the kills run **last**, after the
 /// per-corner attribute transfer has read its sources off the input faces'
-/// loops. The by-name arm additionally requires the face array to hold
-/// **distinct** entries — a repeated face would be killed twice.
+/// loops. The face array must hold **distinct** entries. A repeated face makes the
+/// join fail in either mode if it has a boundary edge, or if it is the only face in
+/// the array. Otherwise the by-name arm kills it twice.
 ///
 /// **Neither mode is "the" mode.** `delete = true` is what a caller wanting a
 /// tidy mesh in one call passes (`dissolve_faces`, and the join-triangles
@@ -587,10 +588,13 @@ fn BM_faces_join_pair(mesh: &mut Mesh, l_a: Loop, l_b: Loop, delete: bool,
 /// - It returns **`false` on perfectly manifold input** — a boundary triangle
 ///   fan whose reserved spokes fall the wrong way is merged (wholly or partly)
 ///   and *then* the schedule's collapse refuses, so the caller gets `false`
-///   over an **already-destroyed** fan. `false` never means "nothing happened".
+///   over an **already-destroyed** fan. `false` does not
+///   mean that nothing happened.
 /// - It returns **`true` without removing the vertex** — on a boundary fan of
 ///   quads the whole fan merges into one face, `v` survives on its perimeter as
-///   a 2-valence corner, and the schedule's final step still succeeds.
+///   a 2-valence corner, and the schedule's final step still succeeds. It also
+///   returns `true` with nothing changed where four or more edges at `v` all
+///   share a face with the disk anchor.
 ///
 /// A genuinely non-manifold vert (bowtie, radial-≥3 spoke, ≥3 boundary spokes)
 /// is rejected up front and returns `false` with the mesh unchanged, but that

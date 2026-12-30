@@ -211,6 +211,11 @@ operator also rejects a face-bounded shape if a face **already exists** with
 exactly the vert's neighbours as its corners, in the order of the vert's disk
 cycle, either way round.
 
+List the neighbours once for each edge, not once for each vertex. If two edges at the vert run to
+the same neighbour, it is in the list twice, and only a face that visits it twice can match.
+Example: a vert with edges to 2 and 3 and two edges to 0 is not rejected because of a triangle
+`[0, 2, 3]`.
+
 For three neighbours any order fits. For four, the disk order has to be the
 ring's. Disk order is attachment order, so it can differ, and the test then
 misses a quad on the neighbours. Example: four triangles around vertex 1 over the
@@ -543,11 +548,34 @@ single interior spoke**:
 
 Either way the donor is that single join's. The exception is a tee whose two
 outer neighbours were already joined by an edge. The collapse splices the two
-edges, and with a boundary anchor the helper then joins across the edge if two
-faces are left on it. The donor of that join is the face on the edge's radial
-entry. The second step of §7.2 is an example. And that covers every tee unsubdivide produces: **§3's**
-eligibility table *defines* a boundary tee as 2 boundary spokes + 1 interior
-spoke, i.e. exactly a two-face fan.
+edges, and with a boundary anchor the helper then joins across the edge if two or
+more sides are left on it ([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.7, `R = 2`).
+The donor of that join is the face on the edge's radial
+entry. The second step of §7.2 is an example with two sides. With three, the join adds
+a face and keeps the others: `[1, 2, 0]`, `[0, 2, 3]`, `[1, 3, 4]` and `[3, 1, 5]` with 0 and
+2 tagged lose vertex 2 and end as `[3, 4, 1, 0]`, `[1, 3, 4]`, `[3, 1, 5]` and `[1, 0, 3]`. If
+the join is refused, the triangle can stay reversed. Unsubdivide does not read the helper's
+answer.
+
+The two anchor cases cover every tee: §3's table defines one as two boundary spokes and one
+interior spoke, which is a two-face fan.
+
+After the corner cuts each corner at `v` is on a triangle of its own, except a corner
+`(a, v, a)`, which a port does not cut. Without such a corner, unsubdivide does not reach the
+helper's rules for a face that visits `v` twice, for four or more edges that all share a face
+with the anchor, or for a join that deletes a second spoke or `v`
+([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.7). It never reaches the rule for a wire edge
+beside a face, because §3 accepts no vertex with both.
+
+*Two edges from `v` to the same neighbour.* A join at `v` can then be refused, because the union
+would visit that neighbour twice. Example: `v` = 1 has one edge to 0, one to 2 and two to 3, in
+the triangles `[1, 0, 3]`, `[1, 0, 3]`, `[1, 3, 2]` and `[1, 2, 3]`, each on its own edges
+between 0 and 3 and between 2 and 3. The first two run the same way along `{0, 1}`, so the first
+is reversed to `[1, 3, 0]`. The join is refused and `v` stays.
+
+At a corner `(a, v, a)` BMesh's cut leaves a broken mesh. If the corner's two sides are one
+edge, `v` is not a fan, and the helper returns false and changes nothing. If they are two edges
+between the same vertices, `v` can still be a fan, and §6.7 applies in full.
 
 What this does **not** license is generalising to a **larger** boundary fan.
 §6.7's rule turns on `R`, and at a fan of three or more faces the usual build
