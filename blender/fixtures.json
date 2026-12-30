@@ -9627,6 +9627,42 @@
           "label_offsets": {"0": [0.24, -0.28], "1": [0, -0.36], "2": [0, 0.36], "3": [0.24, 0.28]}
         }
       }
+    },
+    {
+      "id": "parallel-seeds",
+      "scene": "RM.104 Bevel parallel seeds",
+      "source": "operators/bevel/08-05-05-05e-parity-and-profile-variants.md §8.5.5.5(f.5)",
+      "vertices": {"v": [0, 0, 0], "A": [2, 0, 0], "C": [0, 2, 0]},
+      "edges": [{"id": "in", "vertices": ["v", "A"]}, {"id": "out", "vertices": ["v", "C"]}],
+      "faces": [],
+      "presentation": {
+        "layout": "measured_section",
+        "view": [0, 0, 1],
+        "ortho_scale": 8,
+        "resolution": [1440, 1440],
+        "model_scale": 3,
+        "model_offset": [-2.5, -3.02],
+        "label_size": 0.47,
+        "vertex_labels": ["v"],
+        "label_offsets": {"v": [-0.29, -0.29]},
+        "edge_labels": [],
+        "face_labels": [],
+        "loop_labels": [],
+        "highlight_loops": [],
+        "section": {
+          "points": [
+            {"id": "B", "xy": [0.6, 0.6], "mark": "cross", "label": "B_i", "offset": [0.52, 0.31]},
+            {"id": "first", "meet": [{"edge": "in", "through": "B"}, {"edge": "out"}], "mark": "ring", "label": "CL_i", "offset": [-0.8, 0]},
+            {"id": "second", "meet": [{"edge": "out", "through": "B"}, {"edge": "in"}], "mark": "ring", "label": "CL_{i-1}", "offset": [0, -0.48]},
+            {"id": "in_label", "slide": {"edge": "in", "from": "v", "distance": 1.5}, "label": "edge_in(i)", "offset": [0, -0.48]},
+            {"id": "out_label", "slide": {"edge": "out", "from": "v", "distance": 1.5}, "label": "edge_out(i)", "offset": [1.49, 0]}
+          ],
+          "paths": [
+            {"id": "parallel_in", "role": "extension", "points": ["B", "first"]},
+            {"id": "parallel_out", "role": "extension", "points": ["B", "second"]}
+          ]
+        }
+      }
     }
   ],
   "samples": [
@@ -10244,39 +10280,6 @@
           },
           "heading": "w_h = 0.6",
           "label_offsets": {"0": [-0.33, -0.28], "1": [0.33, -0.28], "2": [0.33, 0.28], "3": [-0.33, 0.28]}
-        }
-      }
-    },
-    {
-      "id": "parallel-seeds",
-      "scene": "Sample Parallel seeds",
-      "source": "Bevel §8.5.5.5(f.5)",
-      "vertices": {"v": [0, 0, 0], "A": [2, 0, 0], "C": [0, 2, 0]},
-      "edges": [{"id": "in", "vertices": ["v", "A"]}, {"id": "out", "vertices": ["v", "C"]}],
-      "faces": [],
-      "presentation": {
-        "layout": "measured_section",
-        "view": [0, 0, 1],
-        "ortho_scale": 8.4,
-        "resolution": [1440, 1440],
-        "model_scale": 3,
-        "model_offset": [-3, -3],
-        "label_size": 0.42,
-        "vertex_labels": [],
-        "edge_labels": [],
-        "face_labels": [],
-        "loop_labels": [],
-        "highlight_loops": [],
-        "section": {
-          "points": [
-            {"id": "B", "xy": [0.6, 0.6], "mark": "cross"},
-            {"id": "first", "meet": [{"edge": "in", "through": "B"}, {"edge": "out"}], "mark": "ring"},
-            {"id": "second", "meet": [{"edge": "out", "through": "B"}, {"edge": "in"}], "mark": "ring"}
-          ],
-          "paths": [
-            {"id": "parallel_in", "role": "extension", "points": ["B", "first"]},
-            {"id": "parallel_out", "role": "extension", "points": ["B", "second"]}
-          ]
         }
       }
     },

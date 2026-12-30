@@ -1252,6 +1252,20 @@ or an arc never gets a sharp evaluation):
    A boundvert that passes proposes a candidate for **both** adjacent centrelines,
    one per bounding edge, and this is the case the name "parallel offset" is about:
 
+   [![From B_i the horizontal parallel reaches the ring for CL_i on edge_out(i). The vertical parallel reaches the ring for CL_{i-1} on edge_in(i).](../../assets/illustrations/parallel-seeds-light.webp)](../../assets/illustrations/parallel-seeds-light.webp)
+
+   *This plan view shows two edges at a sharp planar junction.
+   From `v` at (0, 0), `edge_in(i)` runs to (2, 0) and `edge_out(i)`
+   to (0, 2). The unit directions toward `v` are −X and −Y. Their
+   cross product points along the reference face normal +Z, so
+   the sector is non-reflex (§8.9.1). Follow the dashes from the
+   cross at `B_i` (0.6, 0.6) left to (0, 0.6) for `CL_i` and down
+   to (0.6, 0) for `CL_{i-1}`. Each ring marks a proposal on an
+   intact edge. Arbitration follows later.*
+
+   <details markdown>
+   <summary>Text diagram</summary>
+
    ```text
       candidate for CL_i        (the sector AFTER B_i):
           line of edge_out(i)   ∩   line through B_i parallel to edge_in(i)
@@ -1259,6 +1273,8 @@ or an arc never gets a sharp evaluation):
       candidate for CL_{i-1}    (the sector BEFORE B_i):
           line of edge_in(i)    ∩   line through B_i parallel to edge_out(i)
    ```
+
+   </details>
 
    Each candidate is the point **on the bounding edge's own line**, computed as the
    foot of the closest approach between that edge's line and the companion parallel

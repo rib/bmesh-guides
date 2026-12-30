@@ -122,6 +122,7 @@ they do not execute automatically.
 | `RM.101 Laplacian rims` | Four boundary vertices receive no length weights. | Follow the fourteen heavy edges back to the upper left. None reach the four b vertices. |
 | `RM.102 Smooth Vertices mean` | The centre drops to the mean of four neighbours. | Follow the heavy edges from c to n0, n1, n2 and n3 in both panels. |
 | `RM.103 Bevel corner reaches` | The two reaches meet halfway along spoke 1–2. | Follow 0 → 1 → 2 → 3 → 0 clockwise in both views. Measure from 1 up and from 2 down. |
+| `RM.104 Bevel parallel seeds` | Each parallel through B_i proposes a different centreline. | Trace the horizontal dashes to CL_i and the vertical dashes to CL_{i-1}. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -237,7 +238,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all 105 renders using MCP `look(image=absolute_path)` or the local
+Inspect all 106 renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -1143,7 +1144,8 @@ a parallel through B. Both lines need a direction and their
 intersection must be unique. All inputs and results must be finite.
 
 In the [scratch recipe](#check-one-pair-in-scratch), select
-`corner-reaches` from `figures` and the other five examples from `samples`.
+`corner-reaches` and `parallel-seeds` from `figures` and the other four
+examples from `samples`.
 Run `python3 -m unittest test_topology.FaceMeasurementTests` here.
 
 - `face-chords` uses local (u, v) on the rectangle in Bevel §§7.9.3
@@ -1156,10 +1158,13 @@ Run `python3 -m unittest test_topology.FaceMeasurementTests` here.
   to the right of the directed side. From each cross, follow the horizontal
   dashes to the ring on 1–2. The spans on the left measure from
   1 and 2. At d = 0.75 one ring marks both feet.
-- `parallel-seeds` and `planar-meet` use XY in Bevel §8.5.5.5(f.5).
-  In the first, the two parallels through B at (0.6, 0.6) reach
-  the opposite wires. In the second, equal spans of 0.2 meet at
-  (0, 0.3) on the intact spoke.
+- `parallel-seeds` uses XY in
+  [Bevel §8.5.5.5(f.5)](../operators/bevel/08-05-05-05e-parity-and-profile-variants.md#centreline-seeds).
+  From B_i at (0.6, 0.6) trace the horizontal parallel to the ring
+  on the out edge and the vertical parallel to the ring on the in
+  edge. Use `id=parallel-seeds` in the scratch recipe.
+- `planar-meet` uses XY in the same section. Equal spans of 0.2
+  meet at (0, 0.3) on the intact spoke.
 - `guard-heights` uses (u, z) in Bevel §8.7.7.5. Set u = y + 1
   above and u = 1 − x below. At u = 0 the upper crossing stays
   at z = 0.05. The lower one reaches 0.35 on the extension.
@@ -1439,6 +1444,7 @@ The fan renders at 1440 × 2592 as `laplacian-fan-light.png`.
 The grid renders at 1440 × 2592 as `laplacian-rims-light.png`.
 The four quads render at 1440 × 2880 as `smooth-vert-mean-light.png`.
 The two offsets render at 1440 × 2400 as `corner-reaches-light.png`.
+The two proposals render at 1440 × 1440 as `parallel-seeds-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
