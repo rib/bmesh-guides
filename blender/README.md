@@ -120,6 +120,7 @@ they do not execute automatically.
 | `RM.99 Triangle Fill winding` | Two free fills share the seed and input edge order. | From 0 follow 0 → 1 → 2 → 3 → 0 on the square and 0 → 3 → 2 → 1 → 0 on the rectangle. |
 | `RM.100 Laplacian fan` | One solve halves the height of the centre above a fixed hexagon. | Follow n0 → n1 → n2 → n3 → n4 → n5 → n0 in both panels. |
 | `RM.101 Laplacian rims` | Four boundary vertices receive no length weights. | Follow the fourteen heavy edges back to the upper left. None reach the four b vertices. |
+| `RM.102 Smooth Vertices mean` | The centre drops to the mean of four neighbours. | Follow the heavy edges from c to n0, n1, n2 and n3 in both panels. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -235,7 +236,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all 103 renders using MCP `look(image=absolute_path)` or the local
+Inspect all 104 renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -812,6 +813,13 @@ Both panels use the same grid. The four b vertices surround the
 unselected face. Only o vertices touch the fourteen heavy edges
 that supply length weights.
 
+The ninety-second pair shows the four quads in
+[Smooth Vertices §2](../operators/SMOOTH_VERT.md#2-the-structural-picture).
+The perimeter stays at z = 0. Only c moves, from z = 1 to z = 0.
+The upper quads are nonplanar. Both panels show the four
+outlines and their counterclockwise walks without fills.
+The lower panel labels the centre `c'`.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -1377,6 +1385,7 @@ The quad renders at 1440 × 2880 as `transform-quad-light.png`.
 The two outlines render at 1440 × 1920 as `triangle-fill-winding-light.png`.
 The fan renders at 1440 × 2592 as `laplacian-fan-light.png`.
 The grid renders at 1440 × 2592 as `laplacian-rims-light.png`.
+The four quads render at 1440 × 2880 as `smooth-vert-mean-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1413,8 +1422,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `triangle-fill-hexagon`, `triangle-fill-hole`, `wireframe-struts`,
 `offset-rows-first`, `offset-rows-second`, `offset-rail`, `wireframe-window`,
 `edgenet-prepare-pairings`, `find-doubles-open-seed`, `holes-fill-spurs`, `offset-caps`,
-`solidify-wings`, `transform-quad`, `triangle-fill-winding`, `laplacian-fan` or
-`laplacian-rims`
+`solidify-wings`, `transform-quad`, `triangle-fill-winding`, `laplacian-fan`,
+`laplacian-rims` or `smooth-vert-mean`
 to inspect another pair.
 
 ```bash

@@ -62,6 +62,19 @@ Smooth-vert moves verts and nothing else. Take a small interior vert `c` of a
 non-flat quad grid, with four edge-neighbours `n0..n3`. One smoothing pass with
 `factor = 1` and all axes enabled drops `c` onto the centroid of `n0..n3`:
 
+[![The four heavy edges join c to n0, n1, n2 and n3. The centre drops to their mean at c' while all eight outer vertices stay fixed.](../assets/illustrations/smooth-vert-mean-light.webp)](../assets/illustrations/smooth-vert-mean-light.webp)
+
+*On this unit-spaced 3 × 3 grid, the eight outer vertices lie at
+z = 0. Smooth only `c` once with `factor = 1`, all axes enabled
+and mirror clipping off. Each heavy edge contributes its far
+endpoint once. No edge joins `c` to an outer corner, so the four
+corners contribute nothing. The centre drops from (1, 1, 1) to
+(1, 1, 0) at `c'`. Each inset dot starts an arrow along one side
+of a quad. Follow the arrows counterclockwise around each quad.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    before (c sits above the average of its 4 neighbours):
 
@@ -79,6 +92,8 @@ non-flat quad grid, with four edge-neighbours `n0..n3`. One smoothing pass with
           |                 same 4 edges to c', same incident faces;
           n3                 only c's coordinate changed.
 ```
+
+</details>
 
 The element counts are **invariant**: every vert/edge/face/loop and every
 incidence is exactly as it was. The neighbours `n0..n3` are not in the smoothed
