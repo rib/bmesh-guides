@@ -497,6 +497,17 @@ and are the selection. The seed is `(0,1)`, with near root `0` and far root `1`.
 The near front claims `5` and `4`, the far front `2` and `3`, and the connecting
 edge is `(3,4)`.
 
+[![Both inputs have the selected wire hexagon 0–1–2–3–4–5–0 and the triangle 0–2–4–0. The second face is the spur 3–6–7–3 above and 5–6–7–5 below.](../assets/illustrations/holes-fill-spurs-light.webp)](../assets/illustrations/holes-fill-spurs-light.webp)
+
+*The heavy strokes mark the six selected wires. In both inputs the
+only face inside the hexagon is triangle 0–2–4–0. Above, the spur
+3–6–7–3 extends to the left, with 6 above 7. Below, the spur
+5–6–7–5 extends to the lower right, with 6 below and to the left
+of 7. Each spur touches the hexagon at just one vertex.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
         2 ------- 1
        /           \        near half-path:  0, 5, 4
@@ -504,6 +515,8 @@ edge is `(3,4)`.
        \           /        (the triangle [0,2,4] and the spur are not drawn)
         4 ------- 5
 ```
+
+</details>
 
 In the first mesh `5` has one onward edge, so chain continuation (§4.2) processes `4`
 before `3`. In the second, the spur's two edges at `5` also count as candidates, so `4`

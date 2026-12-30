@@ -8442,6 +8442,96 @@
           }
         }
       }
+    },
+    {
+      "id": "holes-fill-spurs",
+      "scene": "RM.95 Holes Fill spurs",
+      "source": "operators/HOLES_FILL.md §4.4",
+      "states": {
+        "before": {
+          "vertices": {
+            "0": [2, 0, 0], "1": [1, 2, 0], "2": [-1, 2, 0],
+            "3": [-2, 0, 0], "4": [-1, -2, 0], "5": [1, -2, 0],
+            "s3_6": [-4, 1, 0], "s3_7": [-4, -1, 0]
+          },
+          "edges": [
+            {"id": "e40", "vertices": ["4", "0"]},
+            {"id": "e02", "vertices": ["0", "2"]},
+            {"id": "e24", "vertices": ["2", "4"]},
+            {"id": "s3_73", "vertices": ["s3_7", "3"]},
+            {"id": "s3_36", "vertices": ["3", "s3_6"]},
+            {"id": "s3_67", "vertices": ["s3_6", "s3_7"]},
+            {"id": "e01", "vertices": ["0", "1"]},
+            {"id": "e12", "vertices": ["1", "2"]},
+            {"id": "e23", "vertices": ["2", "3"]},
+            {"id": "e34", "vertices": ["3", "4"]},
+            {"id": "e45", "vertices": ["4", "5"]},
+            {"id": "e50", "vertices": ["5", "0"]}
+          ],
+          "faces": [
+            {
+              "id": "triangle", "vertices": ["0", "2", "4"],
+              "edges": ["e02", "e24", "e40"], "loops": ["T0", "T2", "T4"]
+            },
+            {
+              "id": "spur", "vertices": ["3", "s3_6", "s3_7"],
+              "edges": ["s3_36", "s3_67", "s3_73"], "loops": ["S3_3", "S3_6", "S3_7"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "0": [2, 0, 0], "1": [1, 2, 0], "2": [-1, 2, 0],
+            "3": [-2, 0, 0], "4": [-1, -2, 0], "5": [1, -2, 0],
+            "s5_6": [2, -4, 0], "s5_7": [3, -3, 0]
+          },
+          "edges": [
+            {"id": "e40", "vertices": ["4", "0"]},
+            {"id": "e02", "vertices": ["0", "2"]},
+            {"id": "e24", "vertices": ["2", "4"]},
+            {"id": "s5_75", "vertices": ["s5_7", "5"]},
+            {"id": "s5_56", "vertices": ["5", "s5_6"]},
+            {"id": "s5_67", "vertices": ["s5_6", "s5_7"]},
+            {"id": "e01", "vertices": ["0", "1"]},
+            {"id": "e12", "vertices": ["1", "2"]},
+            {"id": "e23", "vertices": ["2", "3"]},
+            {"id": "e34", "vertices": ["3", "4"]},
+            {"id": "e45", "vertices": ["4", "5"]},
+            {"id": "e50", "vertices": ["5", "0"]}
+          ],
+          "faces": [
+            {
+              "id": "triangle", "vertices": ["0", "2", "4"],
+              "edges": ["e02", "e24", "e40"], "loops": ["T0", "T2", "T4"]
+            },
+            {
+              "id": "spur", "vertices": ["5", "s5_6", "s5_7"],
+              "edges": ["s5_56", "s5_67", "s5_75"], "loops": ["S5_5", "S5_6", "S5_7"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1], "ortho_scale": 12.8, "resolution": [1440, 2880],
+        "model_scale": 0.83, "model_offset": [0.415, 0.34], "label_size": 0.42,
+        "label_offsets": {
+          "0": [0.36, 0], "1": [0.2, 0.32], "2": [-0.2, 0.32],
+          "3": [-0.16, 0.39], "4": [-0.2, -0.32], "5": [-0.2, -0.36]
+        },
+        "before": {
+          "heading": "Spur at 3",
+          "vertex_labels": ["0", "1", "2", "3", "4", "5"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_edges": ["e01", "e12", "e23", "e34", "e45", "e50"], "highlight_loops": []
+        },
+        "after": {
+          "heading": "Spur at 5",
+          "vertex_labels": ["0", "1", "2", "3", "4", "5"],
+          "edge_labels": [], "face_labels": [], "loop_labels": [],
+          "highlight_edges": ["e01", "e12", "e23", "e34", "e45", "e50"], "highlight_loops": []
+        }
+      }
     }
   ],
   "samples": [

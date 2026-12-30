@@ -113,6 +113,7 @@ they do not execute automatically.
 | `RM.92 Wireframe window` | Eight quads replace one square. | Follow i0 → i1 → i2 → i3 → i0 around the window. Each inset corner connects to both vertices of its hub. |
 | `RM.93 Edge-Net Prepare pairings` | Two pairs of wires can close the same two chains. | Follow a → b → d → c → a in the clean ring and a → b → c → d → a in the bowtie. |
 | `RM.94 Find Doubles open seed` | Only the second unit circle contains vertex 2. | From 1 follow the wire to 2. From 2 the flood reaches both 0 and 1. |
+| `RM.95 Holes Fill spurs` | A spur touches the selected wire hexagon at one vertex. | Follow 3 → 6 → 7 → 3 above and 5 → 6 → 7 → 5 below. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -228,7 +229,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all ninety-six renders using MCP `look(image=absolute_path)` or the local
+Inspect all ninety-seven renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -759,6 +760,13 @@ The wires and vertices stay fixed. Vertex 2 lies outside
 the circle centred on 0 and inside the one centred on 1.
 Neither crossing in the first view adds a vertex.
 
+The eighty-fifth pair compares the inputs in
+[Holes Fill §4.4](../operators/HOLES_FILL.md#44-the-overlap-test).
+The six heavy wires surround triangle 0–2–4–0 in both views.
+The spur meets vertex 3 on the left or 5 at lower right.
+Each mesh numbers its two outer tips 6 and 7. Their fixture IDs
+start with `s3_` in the upper view and `s5_` in the lower view.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -1211,6 +1219,7 @@ The three-segment rail renders at 1440 × 2880 as `offset-rail-light.png`.
 The open window renders at 1440 × 2880 as `wireframe-window-light.png`.
 The two pairings render at 1440 × 2304 as `edgenet-prepare-pairings-light.png`.
 The seed circles render at 1440 × 2880 as `find-doubles-open-seed-light.png`.
+The two spurs render at 1440 × 2880 as `holes-fill-spurs-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1246,7 +1255,7 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `subdivide-edges-strip-cuts`, `subdivide-edges-tri-corner`,
 `triangle-fill-hexagon`, `triangle-fill-hole`, `wireframe-struts`,
 `offset-rows-first`, `offset-rows-second`, `offset-rail`, `wireframe-window`,
-`edgenet-prepare-pairings` or `find-doubles-open-seed`
+`edgenet-prepare-pairings`, `find-doubles-open-seed` or `holes-fill-spurs`
 to inspect another pair.
 
 ```bash
