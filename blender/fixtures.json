@@ -8356,12 +8356,10 @@
           ]
         }
       }
-    }
-  ],
-  "samples": [
+    },
     {
       "id": "edgenet-prepare-pairings",
-      "scene": "Sample Edge-Net Prepare pairings",
+      "scene": "RM.93 Edge-Net Prepare pairings",
       "source": "operators/EDGENET_PREPARE.md §5.2",
       "states": {
         "before": {
@@ -8403,7 +8401,9 @@
           "highlight_edges": ["ad", "bc"], "highlight_loops": []
         }
       }
-    },
+    }
+  ],
+  "samples": [
     {
       "id": "find-doubles-open-seed",
       "scene": "Sample Seed circles",

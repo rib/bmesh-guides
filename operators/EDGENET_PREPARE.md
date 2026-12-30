@@ -267,6 +267,16 @@ For each quad, take the dot product of its two triangles' unit normals. It is
 the quad folds or crosses itself in a **bowtie**. The pairing with the larger dot
 product wins. A tie keeps `{a–c, b–d}`.
 
+[![Clean ring joins a–c and b–d on the left and right. Bowtie joins a–d and b–c across the diagonals.](../assets/illustrations/edgenet-prepare-pairings-light.webp)](../assets/illustrations/edgenet-prepare-pairings-light.webp)
+
+*The thin horizontal wires a–b and c–d are the two input chains
+omitted from the text sketch. The heavy wires show the two possible
+pairs of connecting edges. At X the bowtie’s wires cross without
+a vertex. For these four corners, Prepare chooses the clean ring.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    ends a,b (chain 1) and c,d (chain 2). Two ways to close, each adding
    exactly two edges:
@@ -292,6 +302,8 @@ product wins. A tie keeps `{a–c, b–d}`.
    pairing whose two triangles have the larger normal dot) and discards the
    bowtie.
 ```
+
+</details>
 
 Having chosen the pairing, the operator creates the two connecting edges between
 the matched endpoints. Because both diagonals leave `a`, the pairing can depend on

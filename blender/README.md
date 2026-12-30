@@ -111,6 +111,7 @@ they do not execute automatically.
 | `RM.90 Offset Edgeloops second row` | The second rail splits the six-corner face g. | Follow b0'–b1' between g and h. |
 | `RM.91 Offset Edgeloops rail` | A split adds two vertices to the rail. | Follow the three heavy segments from r0' to r3' through r1' and r2'. |
 | `RM.92 Wireframe window` | Eight quads replace one square. | Follow i0 → i1 → i2 → i3 → i0 around the window. Each inset corner connects to both vertices of its hub. |
+| `RM.93 Edge-Net Prepare pairings` | Two pairs of wires can close the same two chains. | Follow a → b → d → c → a in the clean ring and a → b → c → d → a in the bowtie. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -226,7 +227,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all ninety-four renders using MCP `look(image=absolute_path)` or the local
+Inspect all ninety-five renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -745,6 +746,12 @@ lie at z = 1.05 and −1.05. Viewed from +Z, they project to the
 same ring. The drawing shifts each − dot inward by 0.76 along
 X and 0.31 along Y. Face opacity 0.4 keeps the rear edges visible.
 
+The eighty-third pair compares the two ways to join the chains in
+[Edge-Net Prepare §5.2](../operators/EDGENET_PREPARE.md#52-two-chains-two-connecting-edges-bowtie-avoided).
+The heavy wires join a–c and b–d under “Clean ring” and a–d and b–c
+under “Bowtie”. Only the four dots are vertices. The diagonals cross
+without joining.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -781,11 +788,6 @@ string without leading or trailing whitespace. Case, punctuation and
 interior spaces appear as written. Keep the text short enough to fit
 on one line. A shared `presentation.heading` is invalid. A single
 `measured_section` has no heading.
-
-The `edgenet-prepare-pairings` sample compares the two ways to join
-the chains in [Edge-Net Prepare §5.2](../operators/EDGENET_PREPARE.md).
-Under “Clean ring”, follow a–b–d–c–a. Under “Bowtie”, follow a–b–c–d–a.
-Only the four dots are vertices. The diagonals cross without joining.
 
 ### Separate projected vertices in a pair
 
@@ -1203,6 +1205,7 @@ The two row splits render at 1440 × 2880 as `offset-rows-first-light.png`
 and `offset-rows-second-light.png`.
 The three-segment rail renders at 1440 × 2880 as `offset-rail-light.png`.
 The open window renders at 1440 × 2880 as `wireframe-window-light.png`.
+The two pairings render at 1440 × 2304 as `edgenet-prepare-pairings-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1237,7 +1240,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `subdivide-edges-midpoint-triangle`, `subdivide-edges-quad-corner`,
 `subdivide-edges-strip-cuts`, `subdivide-edges-tri-corner`,
 `triangle-fill-hexagon`, `triangle-fill-hole`, `wireframe-struts`,
-`offset-rows-first`, `offset-rows-second`, `offset-rail` or `wireframe-window`
+`offset-rows-first`, `offset-rows-second`, `offset-rail`, `wireframe-window`
+or `edgenet-prepare-pairings`
 to inspect another pair.
 
 ```bash
@@ -1260,8 +1264,7 @@ blender --background "$dir/figure.blend" --python-exit-code 1 --python "$dir/ver
 ```
 
 Inspect `$dir/assets/$id-light.webp` and `$dir/renders/$id-light-phone.png`.
-For a sample, set `id=edgenet-prepare-pairings` or
-`id=find-doubles-open-seed` and replace the selection line with
+For a sample, set `id=find-doubles-open-seed` and replace the selection line with
 `data["figures"] = [next(record for record in data["samples"] if record["id"] == sys.argv[2])]`.
 This selects one sample for the scratch build only.
 
