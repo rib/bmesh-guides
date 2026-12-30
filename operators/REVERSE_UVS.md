@@ -89,6 +89,16 @@ but they move *different things*:
 Put the two side by side on a quad with corner→UV pairs
 `(v0→A), (v1→B), (v2→C), (v3→D)`:
 
+[![Reverse Faces goes from v0 to v3 and keeps UV A at v0. Reverse UVs goes from v0 to v1 and puts UV D at v0.](../assets/illustrations/reverse-uvs-winding-light.webp)](../assets/illustrations/reverse-uvs-winding-light.webp)
+
+*Both operations start from the same quad. The input walk v0 → v1 → v2 → v3 → v0
+has values A, B, C, D on the active UV layer in that order. Reverse Faces follows
+v0 → v3 → v2 → v1 → v0 and keeps A at v0. Reverse UVs follows
+v0 → v1 → v2 → v3 → v0 and puts D at v0.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    reverse_faces:  the cycle is walked the other way, but each loop keeps its
                    own UV, so the (vertex, UV) pairs are still
@@ -101,6 +111,8 @@ Put the two side by side on a quad with corner→UV pairs
                        (v0→D) (v1→C) (v2→B) (v3→A)
                    — same corners, mirror-image UV labelling.
 ```
+
+</details>
 
 So reverse-uvs is the operator that **actually changes which UV a given corner
 carries**; reverse-faces never does (it only changes the traversal order).

@@ -2,7 +2,8 @@
 
 This directory contains a procedural Blender illustration system for the
 four elements and three adjacency cycles described in
-[RADIAL_EDGE_STRUCTURE.md](../RADIAL_EDGE_STRUCTURE.md). The Reverse Colors pair shows per-corner values.
+[RADIAL_EDGE_STRUCTURE.md](../RADIAL_EDGE_STRUCTURE.md). Reverse Colors and
+Reverse UVs show per-corner values.
 See [BMESH.md](../BMESH.md) for attribute interpolation. Start with [AGENTS.md](AGENTS.md) when resuming
 work through Blender MCP. Use the [illustration review checklist](../ILLUSTRATION_REVIEW.md)
 when preparing a figure for the guides.
@@ -125,6 +126,7 @@ they do not execute automatically.
 | `RM.105 Bevel planar meet` | Two opposite offsets put the planar crossing halfway between the boundverts. | Trace E up from v through the ring. Compare the two spans of 0.2. |
 | `RM.106 Bevel skew feet` | The first line supplies mid in both profiles. | Trace R → ring → cross → A1 above and B3 → ring → cross → R below. |
 | `RM.107 Reverse Colors winding` | Both operations start at v0. Reverse Faces keeps A there. Reverse Colors puts D there. | Follow v0 → v3 → v2 → v1 → v0 above and v0 → v1 → v2 → v3 → v0 below. |
+| `RM.108 Reverse UVs winding` | Reverse Faces leaves the active UV at v0 equal to A. Reverse UVs gives v0 the UV from v3. | Follow v0 → v3 → v2 → v1 → v0 above and v0 → v1 → v2 → v3 → v0 below. |
 
 Generate local review images using the rendering workflow below. Preview and
 render images are excluded from Git. The guide also has ASCII figures.
@@ -240,7 +242,7 @@ Import the builder again in each MCP call: execution variables do not persist
 between calls. Do not invoke it with `run_name="__main__"` through MCP, because
 that routes through the command-line argument parser.
 
-Inspect all 109 renders using MCP `look(image=absolute_path)` or the local
+Inspect all 110 renders using MCP `look(image=absolute_path)` or the local
 image viewer. A viewport screenshot is useful for interaction but does not
 replace checking actual renders. To update the reviewed previews, render into
 `root + "/previews"`; scratch renders go into `renders/` by default.
@@ -840,6 +842,12 @@ The ninety-fifth pair compares two results from the same quad in
 Read the letters in walk order from v0. Reverse Faces gives
 A, D, C, B. Reverse Colors gives D, C, B, A.
 
+The ninety-sixth pair uses the same quad for
+[Reverse UVs §2.1](../operators/REVERSE_UVS.md#21-contrast-with-reverse-faces).
+Each letter identifies the active UV at its corner. From v0 the
+upper walk starts at A and reaches v3 first. The lower walk
+starts at D and reaches v1 first.
+
 Each pair supplies `states.before` and `states.after` with its own vertices, edges
 and faces. The builder validates both before replacing any scenes. It
 records both snapshots in `rm_topology` under the same keys and marks each
@@ -944,8 +952,8 @@ text position to within 0.00001 scene units.
 
 Run `python3 -m unittest test_topology.CornerValueTests` here.
 In the [scratch recipe](#check-one-pair-in-scratch), select
-`corner-pivot` from `samples` and `reverse-colors-winding` from
-`figures`.
+`corner-pivot` from `samples`. Select `reverse-colors-winding` and
+`reverse-uvs-winding` from `figures`.
 
 - `corner-pivot` shows the ownership rule in
   [Collapse §6.2](../operators/COLLAPSE.md). In this synthetic
@@ -955,6 +963,8 @@ In the [scratch recipe](#check-one-pair-in-scratch), select
   [Reverse Colors §2.1](../operators/REVERSE_COLORS.md#21-contrast-with-reverse-faces).
   From v0 follow the upper arrow to v3 and the lower one to v1.
   The upper walk keeps A at v0. The lower walk puts D there.
+- `reverse-uvs-winding` uses the same walks and labels for the
+  active UV layer.
 
 ### Draw a face without a fill
 
@@ -1563,6 +1573,7 @@ The two proposals render at 1440 × 1440 as `parallel-seeds-light.png`.
 The planar crossing renders at 1440 × 1440 as `planar-meet-light.png`.
 The skew feet render at 1440 × 2880 as `skew-feet-light.png`.
 The colour comparison renders at 1440 × 1980 as `reverse-colors-winding-light.png`.
+The UV comparison renders at 1440 × 1980 as `reverse-uvs-winding-light.png`.
 
 These checks validate documentation assets; they do not change `loopmesh` or
 replace its A/B parity tests. Visual review must still verify label readability,
@@ -1600,8 +1611,8 @@ Set `id` to `radial-edge-split`, `radial-face-split`, `radial-collapse`,
 `offset-rows-first`, `offset-rows-second`, `offset-rail`, `wireframe-window`,
 `edgenet-prepare-pairings`, `find-doubles-open-seed`, `holes-fill-spurs`, `offset-caps`,
 `solidify-wings`, `transform-quad`, `triangle-fill-winding`, `laplacian-fan`,
-`laplacian-rims`, `smooth-vert-mean`, `corner-reaches`, `skew-feet` or
-`reverse-colors-winding`
+`laplacian-rims`, `smooth-vert-mean`, `corner-reaches`, `skew-feet`,
+`reverse-colors-winding` or `reverse-uvs-winding`
 to inspect another pair.
 
 ```bash

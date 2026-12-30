@@ -9854,6 +9854,89 @@
           }
         }
       }
+    },
+    {
+      "id": "reverse-uvs-winding",
+      "scene": "RM.108 Reverse UVs winding",
+      "source": "operators/REVERSE_UVS.md §2.1",
+      "states": {
+        "before": {
+          "vertices": {"v0": [0, 0, 0], "v1": [3, 0, 0], "v2": [3, 2, 0], "v3": [0, 2, 0]},
+          "edges": [
+            {"id": "e0", "vertices": ["v0", "v1"]},
+            {"id": "e1", "vertices": ["v1", "v2"]},
+            {"id": "e2", "vertices": ["v2", "v3"]},
+            {"id": "e3", "vertices": ["v3", "v0"]}
+          ],
+          "faces": [
+            {
+              "id": "F",
+              "vertices": ["v0", "v3", "v2", "v1"],
+              "edges": ["e3", "e2", "e1", "e0"],
+              "loops": ["L0", "L3", "L2", "L1"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {"v0": [0, 0, 0], "v1": [3, 0, 0], "v2": [3, 2, 0], "v3": [0, 2, 0]},
+          "edges": [
+            {"id": "e0", "vertices": ["v0", "v1"]},
+            {"id": "e1", "vertices": ["v1", "v2"]},
+            {"id": "e2", "vertices": ["v2", "v3"]},
+            {"id": "e3", "vertices": ["v3", "v0"]}
+          ],
+          "faces": [
+            {
+              "id": "F",
+              "vertices": ["v0", "v1", "v2", "v3"],
+              "edges": ["e0", "e1", "e2", "e3"],
+              "loops": ["L0", "L1", "L2", "L3"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 8.6,
+        "resolution": [1440, 1980],
+        "model_scale": 1.5,
+        "model_offset": [-2.25, -1.8],
+        "label_size": 0.46,
+        "spatial_perimeter_inset": 0.22,
+        "before": {
+          "heading": "Reverse Faces",
+          "vertex_labels": ["v0", "v1", "v2", "v3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": [],
+          "highlight_loops": ["L0", "L3", "L2", "L1"],
+          "label_offsets": {"v0": [-0.46, 0], "v1": [0.46, 0], "v2": [0.46, 0], "v3": [-0.46, 0]},
+          "corner_values": {
+            "L0": {"text": "A", "offset": [0.39, 0.39]},
+            "L1": {"text": "B", "offset": [-0.39, 0.39]},
+            "L2": {"text": "C", "offset": [-0.39, -0.39]},
+            "L3": {"text": "D", "offset": [0.39, -0.39]}
+          }
+        },
+        "after": {
+          "heading": "Reverse UVs",
+          "vertex_labels": ["v0", "v1", "v2", "v3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": [],
+          "highlight_loops": ["L0", "L1", "L2", "L3"],
+          "label_offsets": {"v0": [-0.46, 0], "v1": [0.46, 0], "v2": [0.46, 0], "v3": [-0.46, 0]},
+          "corner_values": {
+            "L0": {"text": "D", "offset": [0.39, 0.39]},
+            "L1": {"text": "C", "offset": [-0.39, 0.39]},
+            "L2": {"text": "B", "offset": [-0.39, -0.39]},
+            "L3": {"text": "A", "offset": [0.39, -0.39]}
+          }
+        }
+      }
     }
   ],
   "samples": [

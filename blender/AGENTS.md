@@ -6,7 +6,7 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains 109 static teaching figures. They show a three-face
+The Blender file contains 110 static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
@@ -75,7 +75,8 @@ Remove Doubles shows both wires collapsing onto b while b
 and the isolated vertex d stay in place.
 Reverse Colors compares the colours at four corners after reversing
 the face or its colours. Reverse Faces shows both windings of a quad
-from the same corner.
+from the same corner. Reverse UVs shows the active UV at each
+corner after reversing the face or reversing that layer.
 Two Rotate Edges scenes show the replacement diagonal of a
 diamond and the five selected edges of a grid, four of which
 rotate. Two Smooth Laplacian Vert scenes show a fan centre dropping
@@ -101,7 +102,7 @@ scenes show the strut quads that share one inset edge and the four
 shell pairs around an open window.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All ninety-five published pairs are in `figures`.
+`styles.json`. All ninety-six published pairs are in `figures`.
 The pipe clamp, closing chord, successor row, barrel bow, radius,
 parallel seeds and planar meet each use a single measured section in `figures`. The seed circles,
 transformed quad and corner reaches each use a measured pair.
@@ -254,7 +255,8 @@ Check port 9876 before launching a second listener.
   start dot. Use separate labels for equal values on distinct loops,
   even at a shared vertex. Preserve the inset winding and arrowheads.
   In `corner-pivot` trace the two uses of the heavy edge in opposite
-  directions. In `reverse-colors-winding` keep L0 at v0 in both views.
+  directions. In `reverse-colors-winding` and `reverse-uvs-winding`
+  keep L0 at v0 in both views.
 - Illustration offsets and annotation-plane projection are presentation.
   Preserve the underlying incidence and explain displaced or exploded views.
 
