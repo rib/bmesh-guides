@@ -6,7 +6,7 @@ This directory belongs to the standalone `bmesh-guides` Git repo.
 
 ## Current scope
 
-The Blender file contains ninety-seven static teaching figures. They show a three-face
+The Blender file contains ninety-eight static teaching figures. They show a three-face
 radial book, a four-edge vertex disk, a quad's face-loop cycle, three orthographic
 views of the same mesh (one per adjacency cycle) and two walks around an L-shaped
 polygon. Four more scenes show an edge split, a face split, an edge collapse
@@ -61,9 +61,10 @@ one corner of a pentagonal hole and two possible spur locations
 on a wire hexagon. Two Inset scenes show two corners
 sliding along different rails at one seam and two walls meeting
 at the moved hub of a fan. Join Triangles shows one new quad
-on the four outer edges of two triangles. Three Offset Edgeloops
-scenes show both splits of a face between rows and the three
-segments of a rail along one row. Poke shows four
+on the four outer edges of two triangles. Four Offset Edgeloops
+scenes show both splits of a face between rows, the three
+segments of a rail along one row and the two cap settings at
+an endpoint. Poke shows four
 triangles sharing one new vertex at the centre of a square.
 Recalculate Face Normals shows two quads that use their shared
 edge in the same direction until the right quad reverses.
@@ -89,7 +90,7 @@ scenes show the strut quads that share one inset edge and the four
 shell pairs around an open window.
 
 `build.py` creates editable Blender scenes from `fixtures.json` and
-`styles.json`. All eighty-five published pairs are in `figures`.
+`styles.json`. All eighty-six published pairs are in `figures`.
 The pipe clamp, closing chord, successor row, barrel bow and radius each
 use a single measured section in `figures`. The seed circles share
 one measured pair. Keep the three display group samples in `samples`.

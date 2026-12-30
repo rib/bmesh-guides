@@ -8532,6 +8532,195 @@
           "highlight_edges": ["e01", "e12", "e23", "e34", "e45", "e50"], "highlight_loops": []
         }
       }
+    },
+    {
+      "id": "offset-caps",
+      "scene": "RM.96 Offset caps",
+      "source": "operators/OFFSET_EDGELOOPS.md §5",
+      "states": {
+        "before": {
+          "vertices": {
+            "A": [-2.54, 2.46, 0],
+            "B": [0, 2.46, 0],
+            "C": [2.54, 2.46, 0],
+            "L": [-2.54, 0, 0],
+            "v": [0, 0, 0],
+            "R": [2.54, 0, 0],
+            "D": [-2.54, -2.46, 0],
+            "E": [0, -2.46, 0],
+            "F": [2.54, -2.46, 0],
+            "p": [-2.54, 0, 0],
+            "q": [-2.54, 0, 0],
+            "u": [0, 0, 0],
+            "d": [0, 0, 0],
+            "r": [0, 0, 0]
+          },
+          "edges": [
+            {"id": "AB", "vertices": ["A", "B"]},
+            {"id": "BC", "vertices": ["B", "C"]},
+            {"id": "CR", "vertices": ["C", "R"]},
+            {"id": "RF", "vertices": ["R", "F"]},
+            {"id": "FE", "vertices": ["F", "E"]},
+            {"id": "ED", "vertices": ["E", "D"]},
+            {"id": "Lv", "vertices": ["L", "v"]},
+            {"id": "Lp", "vertices": ["L", "p"]},
+            {"id": "Lq", "vertices": ["L", "q"]},
+            {"id": "vu", "vertices": ["v", "u"]},
+            {"id": "vd", "vertices": ["v", "d"]},
+            {"id": "Ap", "vertices": ["A", "p"]},
+            {"id": "Dq", "vertices": ["D", "q"]},
+            {"id": "Bu", "vertices": ["B", "u"]},
+            {"id": "Ed", "vertices": ["E", "d"]},
+            {"id": "pu", "vertices": ["p", "u"]},
+            {"id": "qd", "vertices": ["q", "d"]},
+            {"id": "far", "vertices": ["R", "r"]},
+            {"id": "vr", "vertices": ["v", "r"]},
+            {"id": "ur", "vertices": ["u", "r"]},
+            {"id": "rd", "vertices": ["r", "d"]}
+          ],
+          "faces": [
+            {"id": "upper-left", "vertices": ["L", "v", "u", "p"], "edges": ["Lv", "vu", "pu", "Lp"], "loops": ["Lv", "vu", "up", "pL"]},
+            {"id": "lower-left", "vertices": ["v", "L", "q", "d"], "edges": ["Lv", "Lq", "qd", "vd"], "loops": ["vL", "Lq", "qd", "dv"]},
+            {"id": "above-rail", "vertices": ["p", "u", "B", "A"], "edges": ["pu", "Bu", "AB", "Ap"], "loops": ["pu", "uB", "BA", "Ap"]},
+            {"id": "below-rail", "vertices": ["q", "D", "E", "d"], "edges": ["Dq", "ED", "Ed", "qd"], "loops": ["qD", "DE", "Ed", "dq"]},
+            {"id": "upper-right", "vertices": ["v", "r", "u"], "edges": ["vr", "ur", "vu"], "loops": ["vr", "ru", "uv"]},
+            {"id": "lower-right", "vertices": ["v", "d", "r"], "edges": ["vd", "rd", "vr"], "loops": ["vd", "dr", "rv"]},
+            {
+              "id": "above-cap",
+              "vertices": ["r", "R", "C", "B", "u"],
+              "edges": ["far", "CR", "BC", "Bu", "ur"],
+              "loops": ["rR", "RC", "CB", "Bu", "ur"]
+            },
+            {
+              "id": "below-cap",
+              "vertices": ["d", "E", "F", "R", "r"],
+              "edges": ["Ed", "FE", "RF", "far", "rd"],
+              "loops": ["dE", "EF", "FR", "Rr", "rd"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "A": [-2.54, 2.46, 0],
+            "B": [0, 2.46, 0],
+            "C": [2.54, 2.46, 0],
+            "L": [-2.54, 0, 0],
+            "v": [0, 0, 0],
+            "R": [2.54, 0, 0],
+            "D": [-2.54, -2.46, 0],
+            "E": [0, -2.46, 0],
+            "F": [2.54, -2.46, 0],
+            "p": [-2.54, 0, 0],
+            "q": [-2.54, 0, 0],
+            "u": [0, 0, 0],
+            "d": [0, 0, 0]
+          },
+          "edges": [
+            {"id": "AB", "vertices": ["A", "B"]},
+            {"id": "BC", "vertices": ["B", "C"]},
+            {"id": "CR", "vertices": ["C", "R"]},
+            {"id": "RF", "vertices": ["R", "F"]},
+            {"id": "FE", "vertices": ["F", "E"]},
+            {"id": "ED", "vertices": ["E", "D"]},
+            {"id": "Lv", "vertices": ["L", "v"]},
+            {"id": "Lp", "vertices": ["L", "p"]},
+            {"id": "Lq", "vertices": ["L", "q"]},
+            {"id": "vu", "vertices": ["v", "u"]},
+            {"id": "vd", "vertices": ["v", "d"]},
+            {"id": "Ap", "vertices": ["A", "p"]},
+            {"id": "Dq", "vertices": ["D", "q"]},
+            {"id": "Bu", "vertices": ["B", "u"]},
+            {"id": "Ed", "vertices": ["E", "d"]},
+            {"id": "pu", "vertices": ["p", "u"]},
+            {"id": "qd", "vertices": ["q", "d"]},
+            {"id": "far", "vertices": ["R", "v"]}
+          ],
+          "faces": [
+            {"id": "upper-left", "vertices": ["L", "v", "u", "p"], "edges": ["Lv", "vu", "pu", "Lp"], "loops": ["Lv", "vu", "up", "pL"]},
+            {"id": "lower-left", "vertices": ["v", "L", "q", "d"], "edges": ["Lv", "Lq", "qd", "vd"], "loops": ["vL", "Lq", "qd", "dv"]},
+            {"id": "above-rail", "vertices": ["p", "u", "B", "A"], "edges": ["pu", "Bu", "AB", "Ap"], "loops": ["pu", "uB", "BA", "Ap"]},
+            {"id": "below-rail", "vertices": ["q", "D", "E", "d"], "edges": ["Dq", "ED", "Ed", "qd"], "loops": ["qD", "DE", "Ed", "dq"]},
+            {
+              "id": "upper-right",
+              "vertices": ["v", "R", "C", "B", "u"],
+              "edges": ["far", "CR", "BC", "Bu", "vu"],
+              "loops": ["rR", "RC", "CB", "Bu", "uv"]
+            },
+            {
+              "id": "lower-right",
+              "vertices": ["v", "d", "E", "F", "R"],
+              "edges": ["vd", "Ed", "FE", "RF", "far"],
+              "loops": ["vd", "dE", "EF", "FR", "Rr"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 12.8,
+        "resolution": [1440, 2880],
+        "model_scale": 1,
+        "model_offset": [0, -0.29],
+        "label_size": 0.48,
+        "before": {
+          "heading": "use_cap_endpoint = true",
+          "vertex_labels": ["u", "v", "d", "r"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": ["Lv"],
+          "highlight_loops": [],
+          "label_offsets": {"u": [0.34, 0.2], "v": [0.335, 0.365], "d": [0.34, -0.23], "r": [0.31, 0.34]},
+          "display_groups": [
+            {
+              "id": "L",
+              "members": [
+                {"vertex": "L", "offset": [0, 0]},
+                {"vertex": "p", "offset": [0, 1.34], "bend": [-0.4, 0.67]},
+                {"vertex": "q", "offset": [0, -1.34], "bend": [-0.4, -0.67]}
+              ]
+            },
+            {
+              "id": "v",
+              "members": [
+                {"vertex": "v", "offset": [0, 0]},
+                {"vertex": "u", "offset": [0, 1.34], "bend": [-0.4, 0.67]},
+                {"vertex": "d", "offset": [0, -1.34], "bend": [-0.4, -0.67]},
+                {"vertex": "r", "offset": [1.34, 0], "bend": [0.67, -0.34]}
+              ]
+            }
+          ]
+        },
+        "after": {
+          "heading": "use_cap_endpoint = false",
+          "vertex_labels": ["u", "v", "d"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": ["Lv"],
+          "highlight_loops": [],
+          "label_offsets": {"u": [0.34, 0.2], "v": [0.335, 0.365], "d": [0.34, -0.23]},
+          "display_groups": [
+            {
+              "id": "L",
+              "members": [
+                {"vertex": "L", "offset": [0, 0]},
+                {"vertex": "p", "offset": [0, 1.34], "bend": [-0.4, 0.67]},
+                {"vertex": "q", "offset": [0, -1.34], "bend": [-0.4, -0.67]}
+              ]
+            },
+            {
+              "id": "v",
+              "members": [
+                {"vertex": "v", "offset": [0, 0]},
+                {"vertex": "u", "offset": [0, 1.34], "bend": [-0.4, 0.67]},
+                {"vertex": "d", "offset": [0, -1.34], "bend": [-0.4, -0.67]}
+              ]
+            }
+          ]
+        }
+      }
     }
   ],
   "samples": [

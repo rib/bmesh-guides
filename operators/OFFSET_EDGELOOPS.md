@@ -489,6 +489,17 @@ parameter decides what happens in the faces round it that have no selected edge 
 Below, the selected edge `===` ends at `v`, and `u`, `r` and `d` are the cuts on the
 three other edges at `v`. They lie on `v` and are drawn apart from it.
 
+[![With the cap, u–r–d joins the rails around v. Without it, one healed edge runs from v to the right boundary.](../assets/illustrations/offset-caps-light.webp)](../assets/illustrations/offset-caps-light.webp)
+
+*The heavy selected edge ends at `v`. With `use_cap_endpoint = true`,
+the cap joins `u` to `d` through `r`. The two triangles share `v–r`.
+With `false`, healing removes `r` and the rails end separately at
+`u` and `d`. Only the drawing separates the cuts. Follow the bent
+dashes from each cut to the ring at its position on the selection.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
 ```
    use_cap_endpoint = true          use_cap_endpoint = false
 
@@ -504,6 +515,8 @@ three other edges at `v`. They lie on `v` and are drawn apart from it.
 
    u-r and r-d are cap edges        r is healed, u and d stay
 ```
+
+</details>
 
 An end on the mesh boundary can have no face without a selected edge. It then has
 nothing to cap, and no cut to heal unless a wire edge meets it.
