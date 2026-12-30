@@ -10792,6 +10792,219 @@
         },
         "moved_vertices": ["a", "b", "c", "d", "e"]
       }
+    },
+    {
+      "id": "corner-pivot",
+      "scene": "Sample Corner pivot",
+      "source": "operators/COLLAPSE.md §6.2 (synthetic)",
+      "states": {
+        "before": {
+          "vertices": {
+            "v0": [-2.45, 0, 0],
+            "v1": [0.52, 0, 0],
+            "a1": [0.17, 2, 0],
+            "a0": [-2.45, 2, 0],
+            "b0": [-2.45, -2, 0],
+            "b1": [0.17, -2, 0]
+          },
+          "edges": [
+            {"id": "e", "vertices": ["v0", "v1"]},
+            {"id": "ea1", "vertices": ["v1", "a1"]},
+            {"id": "ea2", "vertices": ["a1", "a0"]},
+            {"id": "ea3", "vertices": ["a0", "v0"]},
+            {"id": "eb1", "vertices": ["v0", "b0"]},
+            {"id": "eb2", "vertices": ["b0", "b1"]},
+            {"id": "eb3", "vertices": ["b1", "v1"]}
+          ],
+          "faces": [
+            {
+              "id": "f_a",
+              "vertices": ["v0", "v1", "a1", "a0"],
+              "edges": ["e", "ea1", "ea2", "ea3"],
+              "loops": ["A0", "A1", "A2", "A3"]
+            },
+            {
+              "id": "f_b",
+              "vertices": ["v1", "v0", "b0", "b1"],
+              "edges": ["e", "eb1", "eb2", "eb3"],
+              "loops": ["B1", "B0", "B2", "B3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {
+            "v0": [-2.45, 0, 0],
+            "v1": [0.52, 0, 0],
+            "a1": [0.17, 2, 0],
+            "a0": [-2.45, 2, 0],
+            "b0": [-2.45, -2, 0],
+            "b1": [0.17, -2, 0],
+            "c0": [2.15, -1.46, 0],
+            "c1": [3.08, 0, 0],
+            "c2": [2.15, 1.46, 0]
+          },
+          "edges": [
+            {"id": "e", "vertices": ["v0", "v1"]},
+            {"id": "ea1", "vertices": ["v1", "a1"]},
+            {"id": "ea2", "vertices": ["a1", "a0"]},
+            {"id": "ea3", "vertices": ["a0", "v0"]},
+            {"id": "eb1", "vertices": ["v0", "b0"]},
+            {"id": "eb2", "vertices": ["b0", "b1"]},
+            {"id": "eb3", "vertices": ["b1", "v1"]},
+            {"id": "ec1", "vertices": ["v1", "c0"]},
+            {"id": "ec2", "vertices": ["c0", "c1"]},
+            {"id": "ec3", "vertices": ["c1", "c2"]},
+            {"id": "ec4", "vertices": ["c2", "v1"]}
+          ],
+          "faces": [
+            {
+              "id": "f_a",
+              "vertices": ["v0", "v1", "a1", "a0"],
+              "edges": ["e", "ea1", "ea2", "ea3"],
+              "loops": ["A0", "A1", "A2", "A3"]
+            },
+            {
+              "id": "f_b",
+              "vertices": ["v1", "v0", "b0", "b1"],
+              "edges": ["e", "eb1", "eb2", "eb3"],
+              "loops": ["B1", "B0", "B2", "B3"]
+            },
+            {
+              "id": "f_c",
+              "vertices": ["v1", "c0", "c1", "c2"],
+              "edges": ["ec1", "ec2", "ec3", "ec4"],
+              "loops": ["C1", "C2", "C3", "C4"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 10.4,
+        "resolution": [1440, 2304],
+        "model_scale": 1,
+        "model_offset": [0, -0.33],
+        "label_size": 0.415,
+        "spatial_perimeter_inset": 0.21,
+        "winding_head_length": 0.29,
+        "before": {
+          "heading": "Two faces",
+          "vertex_labels": ["v0", "v1"],
+          "edge_labels": [],
+          "face_labels": ["f_a", "f_b"],
+          "loop_labels": [],
+          "highlight_edges": ["e"],
+          "highlight_loops": ["A0", "A1", "A2", "A3", "B1", "B0", "B2", "B3"],
+          "label_offsets": {"v0": [-0.44, 0], "v1": [0.28, 0.71], "f_a": [0, 0.32], "f_b": [0, -0.32]},
+          "corner_values": {
+            "A0": {"text": "[a]", "offset": [0.4, 0.4]},
+            "A1": {"text": "[a]", "offset": [-0.45, 0.4]},
+            "B0": {"text": "[a]", "offset": [0.4, -0.4]},
+            "B1": {"text": "[a]", "offset": [-0.45, -0.4]}
+          }
+        },
+        "after": {
+          "heading": "Three faces",
+          "vertex_labels": ["v0", "v1"],
+          "edge_labels": [],
+          "face_labels": ["f_a", "f_b", "f_c"],
+          "loop_labels": [],
+          "highlight_edges": ["e"],
+          "highlight_loops": ["A0", "A1", "A2", "A3", "B1", "B0", "B2", "B3", "C1", "C2", "C3", "C4"],
+          "label_offsets": {"v0": [-0.44, 0], "v1": [0.28, 0.71], "f_a": [0, 0.32], "f_b": [0, -0.32], "f_c": [0.27, 0]},
+          "corner_values": {
+            "A0": {"text": "[a]", "offset": [0.4, 0.4]},
+            "A1": {"text": "[a]", "offset": [-0.45, 0.4]},
+            "B0": {"text": "[a]", "offset": [0.4, -0.4]},
+            "B1": {"text": "[a]", "offset": [-0.45, -0.4]},
+            "C1": {"text": "[b]", "offset": [0.64, 0]}
+          }
+        }
+      }
+    },
+    {
+      "id": "reverse-colors-winding",
+      "scene": "Sample Reverse Colors winding",
+      "source": "operators/REVERSE_COLORS.md §2.1",
+      "states": {
+        "before": {
+          "vertices": {"v0": [0, 0, 0], "v1": [3, 0, 0], "v2": [3, 2, 0], "v3": [0, 2, 0]},
+          "edges": [
+            {"id": "e0", "vertices": ["v0", "v1"]},
+            {"id": "e1", "vertices": ["v1", "v2"]},
+            {"id": "e2", "vertices": ["v2", "v3"]},
+            {"id": "e3", "vertices": ["v3", "v0"]}
+          ],
+          "faces": [
+            {
+              "id": "F",
+              "vertices": ["v0", "v3", "v2", "v1"],
+              "edges": ["e3", "e2", "e1", "e0"],
+              "loops": ["L0", "L3", "L2", "L1"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {"v0": [0, 0, 0], "v1": [3, 0, 0], "v2": [3, 2, 0], "v3": [0, 2, 0]},
+          "edges": [
+            {"id": "e0", "vertices": ["v0", "v1"]},
+            {"id": "e1", "vertices": ["v1", "v2"]},
+            {"id": "e2", "vertices": ["v2", "v3"]},
+            {"id": "e3", "vertices": ["v3", "v0"]}
+          ],
+          "faces": [
+            {
+              "id": "F",
+              "vertices": ["v0", "v1", "v2", "v3"],
+              "edges": ["e0", "e1", "e2", "e3"],
+              "loops": ["L0", "L1", "L2", "L3"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 8.6,
+        "resolution": [1440, 1980],
+        "model_scale": 1.5,
+        "model_offset": [-2.25, -1.8],
+        "label_size": 0.46,
+        "spatial_perimeter_inset": 0.22,
+        "before": {
+          "heading": "Reverse Faces",
+          "vertex_labels": ["v0", "v1", "v2", "v3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": [],
+          "highlight_loops": ["L0", "L3", "L2", "L1"],
+          "label_offsets": {"v0": [-0.46, 0], "v1": [0.46, 0], "v2": [0.46, 0], "v3": [-0.46, 0]},
+          "corner_values": {
+            "L0": {"text": "A", "offset": [0.39, 0.39]},
+            "L1": {"text": "B", "offset": [-0.39, 0.39]},
+            "L2": {"text": "C", "offset": [-0.39, -0.39]},
+            "L3": {"text": "D", "offset": [0.39, -0.39]}
+          }
+        },
+        "after": {
+          "heading": "Reverse Colors",
+          "vertex_labels": ["v0", "v1", "v2", "v3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_edges": [],
+          "highlight_loops": ["L0", "L1", "L2", "L3"],
+          "label_offsets": {"v0": [-0.46, 0], "v1": [0.46, 0], "v2": [0.46, 0], "v3": [-0.46, 0]},
+          "corner_values": {
+            "L0": {"text": "D", "offset": [0.39, 0.39]},
+            "L1": {"text": "C", "offset": [-0.39, 0.39]},
+            "L2": {"text": "B", "offset": [-0.39, -0.39]},
+            "L3": {"text": "A", "offset": [0.39, -0.39]}
+          }
+        }
+      }
     }
   ]
 }

@@ -196,7 +196,37 @@ def vertex_name(panel, vertex):
     return panel.get("vertex_names", {}).get(vertex, vertex)
 
 
+def validate_corner_placement(fixture):
+    settings = fixture["presentation"]
+    states = fixture.get("states", {})
+    owners = [fixture, settings, states, *states.values(), *settings.get("panels", [])]
+    if settings.get("layout") != "before_after":
+        owners.extend(settings.get(key, {}) for key in ("before", "after"))
+    if any("corner_values" in owner for owner in owners):
+        raise ValueError("Corner values belong to individual before_after panels")
+
+
+def validate_corner_values(panel, state, key):
+    values = panel["corner_values"]
+    if key not in ("before", "after") or not isinstance(values, dict):
+        raise ValueError(f"Invalid corner value map in {key}")
+    for member, record in values.items():
+        if member not in state.loops or member not in panel["highlight_loops"]:
+            raise ValueError(f"Expected a highlighted loop in {key}: {member}")
+        if state.loops[member].face in panel.get("outline_faces", {}):
+            raise ValueError(f"Corner {member} needs a filled face")
+        if not isinstance(record, dict) or record.keys() != {"text", "offset"}:
+            raise ValueError(f"Expected text and offset for {member}")
+        text, offset = record["text"], record["offset"]
+        if not isinstance(text, str) or not text or not text.isprintable() or text != text.strip():
+            raise ValueError(f"Invalid corner text for {member}")
+        if not finite_pair(offset) or not any(offset):
+            raise ValueError(f"Invalid corner offset for {member}")
+
+
 def validate_panel(panel, state, key):
+    if "corner_values" in panel:
+        validate_corner_values(panel, state, key)
     if "vertex_names" in panel:
         names = panel["vertex_names"]
         if key not in ("before", "after") or not isinstance(names, dict) or not names.keys() <= state.vertices.keys():
@@ -576,6 +606,7 @@ def display_positions(panel, vertices):
 
 
 def pair_states(fixture):
+    validate_corner_placement(fixture)
     settings = fixture["presentation"]
     size = settings.get("resolution")
     if ("panels" in settings or not finite_pair(size) or not all(type(n) is int for n in size)

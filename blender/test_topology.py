@@ -317,6 +317,108 @@ class FaceMeasurementTests(unittest.TestCase):
             validate_section(fixture["presentation"], state.vertices, state.edges)
 
 
+class CornerValueTests(unittest.TestCase):
+    def values(self, identity):
+        fixture = copy.deepcopy(pair(identity))
+        states = pair_states(fixture)
+        readings = {}
+        for key, state in states.items():
+            panel = fixture["presentation"][key]
+            self.assertCountEqual(panel["highlight_loops"], state.loops)
+            for member, record in panel.pop("corner_values").items():
+                loop = state.loops[member]
+                readings[key, member] = (loop.face, loop.vertex, loop.edge, record["text"])
+        for key, state in pair_states(fixture).items():
+            self.assertEqual(state.snapshot(), states[key].snapshot())
+        return states, readings
+
+    def test_pivot(self):
+        states, values = self.values("corner-pivot")
+        expected = {}
+        for key, state in states.items():
+            self.assertEqual(state.cycle("loop", "f_a"), "A0 A1 A2 A3".split())
+            self.assertEqual(state.cycle("loop", "f_b"), "B1 B0 B2 B3".split())
+            self.assertEqual(state.radials["e"], ["A0", "B1"])
+            self.assertEqual(pair("corner-pivot")["presentation"][key]["highlight_edges"], ["e"])
+            expected[key, "A0"] = ("f_a", "v0", "e", "[a]")
+            expected[key, "A1"] = ("f_a", "v1", "ea1", "[a]")
+            expected[key, "B1"] = ("f_b", "v1", "e", "[a]")
+            expected[key, "B0"] = ("f_b", "v0", "eb1", "[a]")
+        self.assertNotIn("f_c", states["before"].faces)
+        after = states["after"]
+        self.assertEqual(after.cycle("loop", "f_c"), "C1 C2 C3 C4".split())
+        self.assertEqual({after.loops[loop].vertex for loop in after.faces["f_c"]}
+                         & states["before"].vertices.keys(), {"v1"})
+        expected["after", "C1"] = ("f_c", "v1", "ec1", "[b]")
+        self.assertEqual(values, expected)
+
+    def test_winding(self):
+        states, values = self.values("reverse-colors-winding")
+        expected = {}
+        for key, order, letters in (("before", "0321", "ABCD"), ("after", "0123", "DCBA")):
+            self.assertEqual(states[key].cycle("loop", "F"), ["L" + index for index in order])
+            for index, text in enumerate(letters):
+                edge = (index - 1) % 4 if key == "before" else index
+                expected[key, f"L{index}"] = ("F", f"v{index}", f"e{edge}", text)
+        self.assertEqual(values, expected)
+
+    def test_partial_selection(self):
+        fixture = copy.deepcopy(pair("corner-pivot"))
+        settings = fixture["presentation"]
+        before, after = pair_states(fixture).values()
+        settings["before"]["corner_values"] = {}
+        panel = settings["after"]
+        panel["corner_values"] = {"B0": {"text": "A B", "offset": [0.3, -0.5]}}
+        panel["vertex_names"] = {"v0": "M"}
+        panel["loop_labels"] = ["B1"]
+        self.assertEqual(pair_states(fixture)["after"].snapshot(), after.snapshot())
+        del settings["before"]["corner_values"]
+        self.assertEqual(pair_states(fixture)["before"].snapshot(), before.snapshot())
+
+    def test_missing_loop(self):
+        fixture = copy.deepcopy(pair("reverse-colors-winding"))
+        values = fixture["presentation"]["before"]["corner_values"]
+        values["missing"] = values.pop("L0")
+        with self.assertRaises(ValueError):
+            pair_states(fixture)
+
+    def test_invalid_records(self):
+        fixture = copy.deepcopy(pair("corner-pivot"))
+        panel = fixture["presentation"]["before"]
+        record = panel["corner_values"]["A0"]
+        for records in ([], None, {"A0": None}, {"A0": {}}, {"A0": {"text": "A"}},
+                        {"A0": {"offset": [1, 0]}}, {"A0": record | {"face": "f_b"}}):
+            panel["corner_values"] = records
+            with self.assertRaises(ValueError):
+                pair_states(fixture)
+        for field, invalid in (("text", [None, 0, "", " A", "A ", "A\nB"]),
+                               ("offset", [[], None, [0], [0, 0], [1, 2, 3], [True, 1], ["1", 0],
+                                           [0, float("nan")], [float("inf"), 0]])):
+            for value in invalid:
+                panel["corner_values"] = {"A0": record | {field: value}}
+                with self.assertRaises(ValueError):
+                    pair_states(fixture)
+        panel["corner_values"] = {"A0": record}
+        panel["highlight_loops"].remove("A0")
+        with self.assertRaises(ValueError):
+            pair_states(fixture)
+        outline = copy.deepcopy(pair("fold-perimeter"))
+        outline["presentation"]["after"]["corner_values"] = {"A0": record}
+        with self.assertRaises(ValueError):
+            pair_states(outline)
+
+    def test_placement(self):
+        fixture = copy.deepcopy(pair("corner-pivot"))
+        for owner in (fixture, fixture["presentation"], fixture["states"], *fixture["states"].values()):
+            owner["corner_values"] = {}
+            with self.assertRaises(ValueError):
+                pair_states(fixture)
+            del owner["corner_values"]
+        single = pair("crossed-strip")
+        with self.assertRaises(ValueError):
+            validate_panel(single["presentation"] | {"corner_values": {}}, Topology(single), "single")
+
+
 class VertexNameTests(unittest.TestCase):
     def test_collapse_chain(self):
         fixture = copy.deepcopy(pair("collapse-chain"))

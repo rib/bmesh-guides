@@ -200,24 +200,32 @@ def overlaps_box(first, last, low, high):
     return True
 
 
+def projected_bounds(obj, inverse):
+    points = [(inverse @ (obj.matrix_world @ Vector(corner))).xy for corner in obj.bound_box]
+    return tuple(Vector(tuple(limit(point[axis] for point in points) for axis in range(2)))
+                 for limit in (min, max))
+
+
 def overview_label_clearance(scene, panel_id, inverse):
     objects = [obj for obj in scene.objects if obj.get("rm_panel") == panel_id]
-    boxes = {}
-    for obj in objects:
-        if obj.type == "FONT":
-            points = [(inverse @ (obj.matrix_world @ Vector(corner))).xy for corner in obj.bound_box]
-            boxes[obj] = (Vector(tuple(min(point[axis] for point in points) for axis in range(2))),
-                          Vector(tuple(max(point[axis] for point in points) for axis in range(2))))
+    boxes = {obj: projected_bounds(obj, inverse) for obj in objects if obj.type == "FONT"}
     stroke_domains = {"edge", "spatial_face_perimeter", "spatial_loop_direction", "coordinate_direction",
                       "face_link_arc", "loop_projection_guide",
                       "projected_radial_arc", "projected_radial_tick", "disk_link_arc", "label_leader",
                       "entry_pointer", "entry_head", "measurement", "correspondence"}
+    if any(label.get("rm_domain") == "corner_value" for label in boxes):
+        stroke_domains.add("spatial_perimeter_winding")
+        for obj in objects:
+            if obj.type == "MESH" and obj.get("rm_domain") in ("vertex", "spatial_loop_corner", "spatial_loop_direction"):
+                boxes[obj] = projected_bounds(obj, inverse)
     strokes = [(obj, [(inverse @ point).xy for point in curve_points(obj)])
                for obj in objects if obj.type == "CURVE" and obj.get("rm_domain") in stroke_domains]
     failures = []
     padding = scene.camera.data.ortho_scale / 1050
     measured = any(obj.get("rm_domain") in ("measurement", "correspondence") for obj in objects)
     for label, (low, high) in boxes.items():
+        if label.type != "FONT":
+            continue
         if measured:
             for dot in objects:
                 if dot.get("rm_domain") == "vertex":
@@ -231,9 +239,12 @@ def overview_label_clearance(scene, panel_id, inverse):
             if any(overlaps_box(first, last, low - margin, high + margin) for first, last in zip(points, points[1:])):
                 failures.append(f"{panel_id}: {label.data.body} crowds {stroke.name}")
         for other, (other_low, other_high) in boxes.items():
-            if other != label and all(low[axis] - padding <= other_high[axis]
-                                      and high[axis] + padding >= other_low[axis] for axis in range(2)):
-                failures.append(f"{panel_id}: {label.data.body} crowds {other.data.body}")
+            if other == label or (other.type != "FONT" and label.get("rm_domain") != "corner_value"):
+                continue
+            if all(low[axis] - padding <= other_high[axis] and high[axis] + padding >= other_low[axis]
+                   for axis in range(2)):
+                name = other.data.body if other.type == "FONT" else other.name
+                failures.append(f"{panel_id}: {label.data.body} crowds {name}")
     return failures
 
 
@@ -760,6 +771,41 @@ def verify_correspondence(scene, objects, panel, inverse, shift, positions):
     assert not marks, f"Unexpected correspondence: {list(marks)}"
 
 
+def verify_corner_values(scene, marks, state, panel, inverse, sides, positions, style):
+    assert style == json.loads((ROOT / "styles.json").read_text())[scene["rm_style"]]
+    assert all(not collection.hide_render for collection in scene.collection.children_recursive)
+    starts = {member: (inverse @ side[0]).xy for member, side in sides.items()}
+    for member, record in panel["corner_values"].items():
+        label = marks.pop(("corner_value", member, "FONT"))
+        assert label.visible_get(view_layer=scene.view_layers[0]) and label.visible_camera
+        assert not label.modifiers and not label.data.shear
+        assert label.data.offset_x == label.data.offset_y == 0 and label.data.font.name == "Bfont Regular"
+        assert label.data.body == record["text"], label.name
+        assert label.data.align_x == label.data.align_y == "CENTER"
+        assert abs(label.data.size - panel.get("label_size", style["label_size"])) < 1e-5
+        assert abs((inverse @ label.matrix_world.to_quaternion()).w) > 1 - 1e-6
+        verify_mark_material(label, style, "ink")
+        loop = state["loops"][member]
+        assert label["rm_loop_face"] == loop["face"] and label["rm_start_vertex"] == loop["vertex"]
+        assert (Vector(label["rm_anchor_position"]) - sides[member][0]).length < 1e-5
+        centre = starts[member] + Vector(record["offset"])
+        expected = Vector((*centre, 4.15))
+        assert (inverse @ label.matrix_world.translation - expected).length < 1e-5, label.name
+        assert scene.camera.data.clip_start < 20 - expected.z < scene.camera.data.clip_end
+
+        # The stroke check excludes boundary crossings, so one interior point suffices.
+        low, high = projected_bounds(label, inverse)
+        middle = (low + high) / 2
+        distance = (middle - starts[member]).length
+        assert all((middle - start).length > distance for other, start in starts.items() if other != member), label.name
+        vertices = [(inverse @ positions[state["loops"][corner]["vertex"]]).xy
+                    for corner in state["faces"][loop["face"]]]
+        crossings = sum(first.x + (middle.y - first.y) * (last.x - first.x) / (last.y - first.y) > middle.x
+                        for first, last in zip(vertices, vertices[1:] + vertices[:1])
+                        if (first.y > middle.y) != (last.y > middle.y))
+        assert crossings % 2, f"Corner value outside face: {label.name}"
+
+
 def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
     objects = [obj for obj in scene.objects if obj != scene.camera and obj.get("rm_panel") == key]
     offset = Vector((*panel["model_offset"], 0))
@@ -861,6 +907,8 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
 
     selected = panel["highlight_loops"]
     sides = verify_inset_winding(objects, selected, state, vertices, panel, key, inverse)
+    if panel.get("corner_values"):
+        verify_corner_values(scene, marks, state, panel, inverse, sides, positions, style)
     for face in {state["loops"][member]["face"] for member in selected}:
         marks.pop(("spatial_face_perimeter", face, "CURVE"))
         for member in set(state["faces"][face]) - set(selected):

@@ -805,8 +805,22 @@ class Illustration:
                 self.winding_arrow(member, start, start.lerp(end, record.get("tip", 0.85)), face_normal, ink, "Loops", member)
                 if member in self.settings["loop_labels"]:
                     self.label(member, start.lerp(end, 0.5), ink, domain="loop_label")
+                if member in self.settings.get("corner_values", {}):
+                    self.draw_corner_value(self.topology.loops[member], start)
                 if member == entry:
                     self.draw_entry(member, start)
+
+    def draw_corner_value(self, loop, start):
+        record = self.settings["corner_values"][loop.id]
+        x, y = self.project(start)
+        dx, dy = record["offset"]
+        label = self.text("value/" + loop.id, record["text"], x + dx, y + dy,
+                          self.settings.get("label_size", self.style["label_size"]), "ink", "CENTER", "Labels")
+        label["rm_domain"] = "corner_value"
+        label["rm_element_id"] = loop.id
+        label["rm_loop_face"] = loop.face
+        label["rm_start_vertex"] = loop.vertex
+        label["rm_anchor_position"] = list(start)
 
     def draw_entry(self, member, corner):
         offset = self.settings["entry_offset"]
@@ -908,6 +922,7 @@ def build_all(style_name="light", view_overrides=None):
                 raise ValueError("Display groups have a fixed view")
             measured = any({"section", "spatial"} & settings[key].keys() for key in ("before", "after"))
         else:
+            topology_module.validate_corner_placement(fixture)
             if any("vertex_names" in owner for owner in (fixture, settings, *settings.get("panels", []))):
                 raise ValueError("Vertex names require a before_after panel")
             topology = Topology(fixture)

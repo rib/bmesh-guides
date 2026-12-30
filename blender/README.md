@@ -2,9 +2,8 @@
 
 This directory contains a procedural Blender illustration system for the
 four elements and three adjacency cycles described in
-[RADIAL_EDGE_STRUCTURE.md](../RADIAL_EDGE_STRUCTURE.md). The engineering topics
-in [BMESH.md](../BMESH.md), including per-corner attributes and interpolation,
-are future illustration subjects. Start with [AGENTS.md](AGENTS.md) when resuming
+[RADIAL_EDGE_STRUCTURE.md](../RADIAL_EDGE_STRUCTURE.md). The samples include per-corner values.
+See [BMESH.md](../BMESH.md) for attribute interpolation. Start with [AGENTS.md](AGENTS.md) when resuming
 work through Blender MCP. Use the [illustration review checklist](../ILLUSTRATION_REVIEW.md)
 when preparing a figure for the guides.
 
@@ -913,6 +912,42 @@ string without leading or trailing whitespace. Case, punctuation and
 interior spaces appear as written. Keep the text short enough to fit
 on one line. A shared `presentation.heading` is invalid. A single
 `measured_section` has no heading.
+
+### Label a value at a face corner
+
+In either panel of a pair, use `corner_values` to label a subset of
+`highlight_loops` on filled faces. For example, put this field in
+`presentation.before` to place A beside the start dot of L0.
+
+```json
+{"corner_values": {"L0": {"text": "A", "offset": [0.39, 0.39]}}}
+```
+
+Use printable text without surrounding whitespace and a nonzero
+[right, up] offset from the projected dot in scene units. Keep the
+text inside the face, closest to its own start and clear of the
+winding arrows. Use the loop ID even if the vertex label changes.
+Omitting the field or using `{}` leaves the panel without values.
+The `loop_labels` list controls loop names independently.
+
+Each value has `rm_domain = corner_value`. Its `rm_panel` and
+`rm_element_id` identify the panel and loop. The loop supplies
+`rm_loop_face` and `rm_start_vertex`. The 3D inset start is
+`rm_anchor_position`. The scene check compares the anchor and
+text position to within 0.00001 scene units.
+
+Run `python3 -m unittest test_topology.CornerValueTests` here.
+In the [scratch recipe](#check-one-pair-in-scratch), select
+either ID from `samples`.
+
+- `corner-pivot` shows the ownership rule in
+  [Collapse §6.2](../operators/COLLAPSE.md). In this synthetic
+  example both faces along the heavy edge have [a] at v1. The
+  third face meets them only at v1 and has [b] there.
+- `reverse-colors-winding` compares the two results in
+  [Reverse Colors §2.1](../operators/REVERSE_COLORS.md#21-contrast-with-reverse-faces).
+  From v0 follow the upper arrow to v3 and the lower one to v1.
+  The upper walk keeps A at v0. The lower walk puts D there.
 
 ### Draw a face without a fill
 

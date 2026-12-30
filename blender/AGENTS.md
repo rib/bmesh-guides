@@ -109,7 +109,8 @@ Keep the four outline samples `crossed-strip`, `reflex-pentagon`,
 `fold-perimeter` and `fan-b` there too, along with the `collapse-chain`
 vertex name sample. The three measured samples are `face-chords`,
 `guard-heights` and `half-quad`. The three spatial samples are `petal-drops`,
-`planar-sweeps` and `pentagon-drop`. Select samples
+`planar-sweeps` and `pentagon-drop`. Keep the two corner value samples
+`corner-pivot` and `reverse-colors-winding` there too. Select samples
 only in scratch.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
@@ -247,8 +248,12 @@ Check port 9876 before launching a second listener.
   Keep all construction marks separate from the mesh.
 - Loop-direction arrows, cycle links, and entry pointers have different
   meanings. Retain distinct visual treatments and a legend.
-- Per-corner attributes belong to loops; shared geometric vertices do not
-  force their loop attributes to agree.
+- Each corner value belongs to one loop. In either panel of a pair,
+  place its label inside the filled face beside the highlighted
+  start dot. Use separate labels for equal values on distinct loops,
+  even at a shared vertex. Preserve the inset winding and arrowheads.
+  In `corner-pivot` trace the two uses of the heavy edge in opposite
+  directions. In `reverse-colors-winding` keep L0 at v0 in both views.
 - Illustration offsets and annotation-plane projection are presentation.
   Preserve the underlying incidence and explain displaced or exploded views.
 
