@@ -534,6 +534,7 @@ def verify_section(scene, objects, state, panel, shift):
     camera = scene.camera
     render = scene.render
     assert render.pixel_aspect_x == render.pixel_aspect_y and not render.use_border
+    assert render.resolution_percentage == 100 and not any(c.hide_render for c in scene.collection.children_recursive)
     assert camera.data.clip_start < 15 and camera.data.clip_end > 20
     assert camera.data.sensor_fit == "AUTO" and camera.data.shift_x == camera.data.shift_y == 0
     assert (camera.matrix_world.translation - Vector((0, 0, 20))).length < 1e-5
@@ -567,7 +568,12 @@ def verify_section(scene, objects, state, panel, shift):
     def stroke(identity, role, part, material, width, coords, depth=0.005):
         obj = take(identity, role, part, material)
         verify_mark_stroke(obj, width)
-        for actual, point in zip(curve_points(obj), coords, strict=True):
+        vertices = curve_points(obj)
+        if role == "span":
+            actual_length = sum((b - a).length for a, b in zip(vertices, vertices[1:]))
+            expected_length = sum((b - a).length for a, b in zip(coords, coords[1:]))
+            assert abs(actual_length - expected_length) < 1e-5, f"Wrong span length: {obj.name}"
+        for actual, point in zip(vertices, coords, strict=True):
             assert (actual - Vector((*point, depth))).length < 1e-5, f"Displaced {role}: {obj.name}"
 
     def circle(centre, radius):
@@ -575,7 +581,8 @@ def verify_section(scene, objects, state, panel, shift):
 
     offset = Vector(panel["model_offset"]) + Vector((0, shift))
     scale = panel["model_scale"]
-    points = {name: offset + scale * Vector(xy) for name, xy in module.validate_section(panel, state["vertices"]).items()}
+    resolved = module.validate_section(panel, state["vertices"], state["edges"])
+    points = {name: offset + scale * Vector(xy) for name, xy in resolved.items()}
     for item in settings["points"]:
         identity = item["id"]
         centre = points[identity]
@@ -750,13 +757,12 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
             scale = panel["model_scale"]
             recovered[vertex] = (centre - inverse.inverted() @ translation) / scale
             assert (recovered[vertex] - Vector(state["vertices"][vertex])).length * scale < 1e-5, dot.name
-        if outlines or "display_groups" in panel:
+        if outlines or "section" in panel or "display_groups" in panel:
             highlight = vertex in panel.get("highlight_vertices", [])
             assert dot["rm_highlight"] == highlight
             material = panel.get("vertex_highlight_material", "ink") if highlight else (
                 "context_vertex" if panel.get("muted_context") else "vertex")
             verify_mark_material(dot, style, material)
-        if outlines or "section" in panel or "display_groups" in panel:
             factor = 1.15 if vertex in panel.get("highlight_vertices", []) else 0.6 if panel.get("muted_context") else 1
             radius = style["vertex_radius"] * factor
             assert all(abs(size - 2 * radius) < 1e-5 for size in dot.dimensions)
@@ -769,7 +775,7 @@ def verify_mesh_panel(scene, key, state, panel, inverse, shift, tints):
         assert stroke.active_material.name.endswith("/" + role)
         radius = edge_radius * (1.65 if highlighted else 1)
         assert abs(stroke.data.bevel_depth - radius) < 1e-5
-        if outlines or "display_groups" in panel:
+        if outlines or "section" in panel or "display_groups" in panel:
             verify_mark_material(stroke, style, role)
             verify_mark_stroke(stroke, radius)
         for point, vertex in zip(curve_points(stroke), endpoints, strict=True):

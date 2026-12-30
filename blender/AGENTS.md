@@ -103,7 +103,9 @@ the transformed quad each use a measured pair. Keep the three display
 group samples and the `icosphere-projection` motion sample in `samples`.
 Keep the four outline samples `crossed-strip`, `reflex-pentagon`,
 `fold-perimeter` and `fan-b` there too, along with the `collapse-chain`
-vertex name sample. Select samples only in scratch.
+vertex name sample. The six measured samples are `face-chords`,
+`corner-reaches`, `parallel-seeds`, `planar-meet`, `guard-heights`
+and `half-quad`. Select samples only in scratch.
 `radial_topology.py` reads static incidence and entries. It runs no operations
 or animations. Existing ASCII illustrations remain in place. See README
 for tested versions and current rendering limits.
@@ -225,6 +227,12 @@ Check port 9876 before launching a second listener.
   A solid dot identifies a mesh vertex, even inside a ring. Keep guide
   paths, extensions, spans and circles out of mesh incidence. Explain
   the marks in the caption when using a section in a guide.
+- Anchor slides, meets and feet to the edges they measure. Keep
+  the whole edge visible through each hollow ring. Use dashes for
+  offset lines and crosses for their meets. If two meets coincide,
+  keep both IDs and mark just one. Draw a shared line once. Shift
+  both ends of each dimension equally and join them to their
+  measured points with thin ticks.
 - Loop-direction arrows, cycle links, and entry pointers have different
   meanings. Retain distinct visual treatments and a legend.
 - Per-corner attributes belong to loops; shared geometric vertices do not

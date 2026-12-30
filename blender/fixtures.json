@@ -9999,6 +9999,469 @@
           "label_offsets": {"v2": [0, -0.43]}
         }
       }
+    },
+    {
+      "id": "face-chords",
+      "scene": "Sample Face chords",
+      "source": "Bevel §§7.9.3, 8.7.7.3",
+      "states": {
+        "before": {
+          "vertices": {"0": [0, 0, 0], "1": [2, 0, 0], "2": [2, 1.5, 0], "3": [0, 1.5, 0]},
+          "edges": [
+            {"id": "g", "vertices": ["0", "1"]},
+            {"id": "b_g", "vertices": ["1", "2"]},
+            {"id": "b_h", "vertices": ["2", "3"]},
+            {"id": "h", "vertices": ["3", "0"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["0", "1", "2", "3"],
+              "edges": ["g", "b_g", "b_h", "h"],
+              "loops": ["L0", "L1", "L2", "L3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {"0": [0, 0, 0], "1": [2, 0, 0], "2": [2, 1.5, 0], "3": [0, 1.5, 0]},
+          "edges": [
+            {"id": "g", "vertices": ["0", "1"]},
+            {"id": "b_g", "vertices": ["1", "2"]},
+            {"id": "b_h", "vertices": ["2", "3"]},
+            {"id": "h", "vertices": ["3", "0"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["0", "1", "2", "3"],
+              "edges": ["g", "b_g", "b_h", "h"],
+              "loops": ["L0", "L1", "L2", "L3"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 14,
+        "resolution": [1440, 2400],
+        "model_scale": 3,
+        "model_offset": [-3, -2.55],
+        "label_size": 0.42,
+        "before": {
+          "vertex_labels": ["0", "1", "2", "3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [
+              {"id": "left", "slide": {"edge": "h", "from": "0", "distance": 0.3}, "mark": "ring"},
+              {"id": "right", "slide": {"edge": "b_g", "from": "1", "distance": 0.3}, "mark": "ring"},
+              {"id": "bottom", "slide": {"edge": "g", "from": "0", "distance": 0.4}, "mark": "ring"},
+              {"id": "top", "slide": {"edge": "b_h", "from": "3", "distance": 0.4}, "mark": "ring"},
+              {
+                "id": "crossing",
+                "meet": [["left", "right"], ["bottom", "top"]],
+                "mark": "cross",
+                "label": "B_k",
+                "offset": [0.51, 0.35]
+              }
+            ],
+            "paths": [
+              {"id": "line_g", "role": "extension", "points": ["left", "right"]},
+              {"id": "line_h", "role": "extension", "points": ["bottom", "top"]}
+            ]
+          },
+          "heading": "w_h = 1",
+          "label_offsets": {"0": [-0.33, -0.28], "1": [0.33, -0.28], "2": [0.33, 0.28], "3": [-0.33, 0.28]}
+        },
+        "after": {
+          "vertex_labels": ["0", "1", "2", "3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [
+              {"id": "left", "slide": {"edge": "h", "from": "0", "distance": 0.3}, "mark": "ring"},
+              {"id": "right", "slide": {"edge": "b_g", "from": "1", "distance": 0.3}, "mark": "ring"},
+              {"id": "bottom", "slide": {"edge": "g", "from": "0", "distance": 0.24}, "mark": "ring"},
+              {"id": "top", "slide": {"edge": "b_h", "from": "3", "distance": 0.24}, "mark": "ring"},
+              {
+                "id": "crossing",
+                "meet": [["left", "right"], ["bottom", "top"]],
+                "mark": "cross",
+                "label": "B_k",
+                "offset": [0.51, 0.35]
+              }
+            ],
+            "paths": [
+              {"id": "line_g", "role": "extension", "points": ["left", "right"]},
+              {"id": "line_h", "role": "extension", "points": ["bottom", "top"]}
+            ]
+          },
+          "heading": "w_h = 0.6",
+          "label_offsets": {"0": [-0.33, -0.28], "1": [0.33, -0.28], "2": [0.33, 0.28], "3": [-0.33, 0.28]}
+        }
+      }
+    },
+    {
+      "id": "corner-reaches",
+      "scene": "Sample Corner reaches",
+      "source": "Bevel §7.10.1",
+      "states": {
+        "before": {
+          "vertices": {"0": [2, 0, 0], "1": [0, 0, 0], "2": [0, 1.5, 0], "3": [2, 1.5, 0]},
+          "edges": [
+            {"id": "near", "vertices": ["0", "1"]},
+            {"id": "s", "vertices": ["1", "2"]},
+            {"id": "far", "vertices": ["2", "3"]},
+            {"id": "rim", "vertices": ["3", "0"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["0", "1", "2", "3"],
+              "edges": ["near", "s", "far", "rim"],
+              "loops": ["L0", "L1", "L2", "L3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {"0": [2, 0, 0], "1": [0, 0, 0], "2": [0, 1.5, 0], "3": [2, 1.5, 0]},
+          "edges": [
+            {"id": "near", "vertices": ["0", "1"]},
+            {"id": "s", "vertices": ["1", "2"]},
+            {"id": "far", "vertices": ["2", "3"]},
+            {"id": "rim", "vertices": ["3", "0"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["0", "1", "2", "3"],
+              "edges": ["near", "s", "far", "rim"],
+              "loops": ["L0", "L1", "L2", "L3"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 14,
+        "resolution": [1440, 2400],
+        "model_scale": 3,
+        "model_offset": [-2.79, -2.55],
+        "label_size": 0.42,
+        "before": {
+          "vertex_labels": ["0", "1", "2", "3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [
+              {"id": "v", "vertex": "1"},
+              {"id": "w", "vertex": "2"},
+              {
+                "id": "near",
+                "meet": [{"edge": "s", "left": -0.375}, {"edge": "near", "left": -0.375}],
+                "mark": "cross",
+                "label": "x_near",
+                "offset": [0.83, 0.37]
+              },
+              {"id": "foot_v", "foot": {"point": "near", "edge": "s"}, "mark": "ring"},
+              {"id": "end_v", "meet": [{"edge": "near", "left": -0.375}, {"edge": "rim"}]},
+              {"id": "limit_v", "shift": {"point": "v", "by": [-0.23, 0]}},
+              {"id": "tick_v", "shift": {"point": "foot_v", "by": [-0.23, 0]}},
+              {
+                "id": "far",
+                "meet": [{"edge": "s", "left": -0.375}, {"edge": "far", "left": -0.375}],
+                "mark": "cross",
+                "label": "x_far",
+                "offset": [0.83, -0.37]
+              },
+              {"id": "foot_w", "foot": {"point": "far", "edge": "s"}, "mark": "ring"},
+              {"id": "end_w", "meet": [{"edge": "far", "left": -0.375}, {"edge": "rim"}]},
+              {"id": "limit_w", "shift": {"point": "w", "by": [-0.23, 0]}},
+              {"id": "tick_w", "shift": {"point": "foot_w", "by": [-0.23, 0]}},
+              {"id": "bottom", "meet": [{"edge": "s", "left": -0.375}, {"edge": "near"}]},
+              {"id": "top", "meet": [{"edge": "s", "left": -0.375}, {"edge": "far"}]}
+            ],
+            "paths": [
+              {"id": "offset_v", "role": "extension", "points": ["foot_v", "near", "end_v"]},
+              {"id": "base_v", "role": "guide", "points": ["v", "limit_v"]},
+              {"id": "reach_v", "role": "span", "points": ["limit_v", "tick_v"]},
+              {"id": "guide_v", "role": "guide", "points": ["foot_v", "tick_v"]},
+              {"id": "offset_w", "role": "extension", "points": ["foot_w", "far", "end_w"]},
+              {"id": "base_w", "role": "guide", "points": ["w", "limit_w"]},
+              {"id": "reach_w", "role": "span", "points": ["limit_w", "tick_w"]},
+              {"id": "guide_w", "role": "guide", "points": ["foot_w", "tick_w"]},
+              {"id": "spoke", "role": "extension", "points": ["bottom", "top"]}
+            ]
+          },
+          "heading": "d = 0.375",
+          "label_offsets": {"0": [0.24, -0.28], "1": [0, -0.36], "2": [0, 0.36], "3": [0.24, 0.28]}
+        },
+        "after": {
+          "vertex_labels": ["0", "1", "2", "3"],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [
+              {"id": "v", "vertex": "1"},
+              {"id": "w", "vertex": "2"},
+              {
+                "id": "near",
+                "meet": [{"edge": "s", "left": -0.75}, {"edge": "near", "left": -0.75}],
+                "mark": "cross",
+                "label": "x_near = x_far",
+                "offset": [1.48, 0.37]
+              },
+              {"id": "foot_v", "foot": {"point": "near", "edge": "s"}, "mark": "ring"},
+              {"id": "end_v", "meet": [{"edge": "near", "left": -0.75}, {"edge": "rim"}]},
+              {"id": "limit_v", "shift": {"point": "v", "by": [-0.23, 0]}},
+              {"id": "tick_v", "shift": {"point": "foot_v", "by": [-0.23, 0]}},
+              {"id": "far", "meet": [{"edge": "s", "left": -0.75}, {"edge": "far", "left": -0.75}]},
+              {"id": "foot_w", "foot": {"point": "far", "edge": "s"}},
+              {"id": "limit_w", "shift": {"point": "w", "by": [-0.23, 0]}},
+              {"id": "tick_w", "shift": {"point": "foot_w", "by": [-0.23, 0]}},
+              {"id": "bottom", "meet": [{"edge": "s", "left": -0.75}, {"edge": "near"}]},
+              {"id": "top", "meet": [{"edge": "s", "left": -0.75}, {"edge": "far"}]}
+            ],
+            "paths": [
+              {"id": "offset_v", "role": "extension", "points": ["foot_v", "near", "end_v"]},
+              {"id": "base_v", "role": "guide", "points": ["v", "limit_v"]},
+              {"id": "reach_v", "role": "span", "points": ["limit_v", "tick_v"]},
+              {"id": "guide_v", "role": "guide", "points": ["foot_v", "tick_v"]},
+              {"id": "base_w", "role": "guide", "points": ["w", "limit_w"]},
+              {"id": "reach_w", "role": "span", "points": ["limit_w", "tick_w"]},
+              {"id": "spoke", "role": "extension", "points": ["bottom", "top"]}
+            ]
+          },
+          "heading": "d = 0.75",
+          "label_offsets": {"0": [0.24, -0.28], "1": [0, -0.36], "2": [0, 0.36], "3": [0.24, 0.28]}
+        }
+      }
+    },
+    {
+      "id": "parallel-seeds",
+      "scene": "Sample Parallel seeds",
+      "source": "Bevel §8.5.5.5(f.5)",
+      "vertices": {"v": [0, 0, 0], "A": [2, 0, 0], "C": [0, 2, 0]},
+      "edges": [{"id": "in", "vertices": ["v", "A"]}, {"id": "out", "vertices": ["v", "C"]}],
+      "faces": [],
+      "presentation": {
+        "layout": "measured_section",
+        "view": [0, 0, 1],
+        "ortho_scale": 8.4,
+        "resolution": [1440, 1440],
+        "model_scale": 3,
+        "model_offset": [-3, -3],
+        "label_size": 0.42,
+        "vertex_labels": [],
+        "edge_labels": [],
+        "face_labels": [],
+        "loop_labels": [],
+        "highlight_loops": [],
+        "section": {
+          "points": [
+            {"id": "B", "xy": [0.6, 0.6], "mark": "cross"},
+            {"id": "first", "meet": [{"edge": "in", "through": "B"}, {"edge": "out"}], "mark": "ring"},
+            {"id": "second", "meet": [{"edge": "out", "through": "B"}, {"edge": "in"}], "mark": "ring"}
+          ],
+          "paths": [
+            {"id": "parallel_in", "role": "extension", "points": ["B", "first"]},
+            {"id": "parallel_out", "role": "extension", "points": ["B", "second"]}
+          ]
+        }
+      }
+    },
+    {
+      "id": "planar-meet",
+      "scene": "Sample Planar meet",
+      "source": "Bevel §8.5.5.5(f.5)",
+      "vertices": {"v": [0, 0, 0], "w": [0, 1, 0]},
+      "edges": [{"id": "E", "vertices": ["v", "w"]}],
+      "faces": [],
+      "presentation": {
+        "layout": "measured_section",
+        "view": [0, 0, 1],
+        "ortho_scale": 8.4,
+        "resolution": [1440, 1440],
+        "model_scale": 6,
+        "model_offset": [0, -3],
+        "label_size": 0.42,
+        "vertex_labels": [],
+        "edge_labels": [],
+        "face_labels": [],
+        "loop_labels": [],
+        "highlight_loops": [],
+        "section": {
+          "points": [
+            {"id": "left", "xy": [-0.2, 0.3], "mark": "cross"},
+            {"id": "right", "xy": [0.2, 0.3], "mark": "cross"},
+            {"id": "mid", "meet": [["left", "right"], {"edge": "E"}], "mark": "ring"}
+          ],
+          "paths": [
+            {"id": "a", "role": "span", "points": ["left", "mid"]},
+            {"id": "b", "role": "span", "points": ["mid", "right"]}
+          ]
+        }
+      }
+    },
+    {
+      "id": "guard-heights",
+      "scene": "Sample Guard heights",
+      "source": "Bevel §8.7.7.5",
+      "states": {
+        "before": {
+          "vertices": {"0": [0, -0.25, 0], "3": [2, -0.25, 0], "7": [2, 0.25, 0], "4": [0, 0.25, 0]},
+          "edges": [
+            {"id": "03", "vertices": ["0", "3"]},
+            {"id": "37", "vertices": ["3", "7"]},
+            {"id": "74", "vertices": ["7", "4"]},
+            {"id": "04", "vertices": ["0", "4"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["0", "3", "7", "4"],
+              "edges": ["03", "37", "74", "04"],
+              "loops": ["L0", "L3", "L7", "L4"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {"0": [0, -0.25, 0], "4": [0, 0.25, 0], "5": [2, 0.25, 0], "1": [2, -0.25, 0]},
+          "edges": [
+            {"id": "04", "vertices": ["0", "4"]},
+            {"id": "45", "vertices": ["4", "5"]},
+            {"id": "51", "vertices": ["5", "1"]},
+            {"id": "01", "vertices": ["0", "1"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["0", "4", "5", "1"],
+              "edges": ["04", "45", "51", "01"],
+              "loops": ["L0", "L4", "L5", "L1"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 8.4,
+        "resolution": [1440, 1440],
+        "model_scale": 3.4,
+        "model_offset": [-3.4, -0.4],
+        "label_size": 0.42,
+        "before": {
+          "vertex_labels": [],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [
+              {"id": "hit", "meet": [{"edge": "03", "left": 0.3}, {"edge": "04"}], "mark": "cross"},
+              {"id": "right", "shift": {"point": "hit", "by": [2, 0]}},
+              {"id": "snap", "foot": {"edge": "04", "point": "hit", "clamp": true}}
+            ],
+            "paths": [{"id": "height", "role": "extension", "points": ["hit", "right"]}]
+          },
+          "heading": "x = 1"
+        },
+        "after": {
+          "vertex_labels": [],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [
+              {"id": "hit", "meet": [{"edge": "01", "left": 0.6}, {"edge": "04"}], "mark": "cross"},
+              {"id": "right", "shift": {"point": "hit", "by": [2, 0]}},
+              {"id": "snap", "foot": {"edge": "04", "point": "hit", "clamp": true}, "mark": "ring"}
+            ],
+            "paths": [
+              {"id": "height", "role": "extension", "points": ["hit", "right"]},
+              {"id": "past", "role": "extension", "points": ["snap", "hit"]}
+            ]
+          },
+          "heading": "y = −1"
+        }
+      }
+    },
+    {
+      "id": "half-quad",
+      "scene": "Sample Half quad",
+      "source": "Bisect plane §2",
+      "states": {
+        "before": {
+          "vertices": {"0": [0, 0, 0], "1": [1, 0, 0], "2": [1, 1, 0], "3": [0, 1, 0]},
+          "edges": [
+            {"id": "base", "vertices": ["0", "1"]},
+            {"id": "right", "vertices": ["1", "2"]},
+            {"id": "top", "vertices": ["2", "3"]},
+            {"id": "left", "vertices": ["3", "0"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["0", "1", "2", "3"],
+              "edges": ["base", "right", "top", "left"],
+              "loops": ["L0", "L1", "L2", "L3"]
+            }
+          ]
+        },
+        "after": {
+          "vertices": {"0": [0, 0, 0], "s0": [0.5, 0, 0], "s1": [0.5, 1, 0], "3": [0, 1, 0]},
+          "edges": [
+            {"id": "base", "vertices": ["0", "s0"]},
+            {"id": "cut", "vertices": ["s0", "s1"]},
+            {"id": "top", "vertices": ["s1", "3"]},
+            {"id": "left", "vertices": ["3", "0"]}
+          ],
+          "faces": [
+            {
+              "id": "f",
+              "vertices": ["0", "s0", "s1", "3"],
+              "edges": ["base", "cut", "top", "left"],
+              "loops": ["L0", "Ls0", "Ls1", "L3"]
+            }
+          ]
+        }
+      },
+      "presentation": {
+        "layout": "before_after",
+        "view": [0, 0, 1],
+        "ortho_scale": 14,
+        "resolution": [1440, 2400],
+        "model_scale": 4.6,
+        "model_offset": [-2.3, -2.65],
+        "label_size": 0.42,
+        "before": {
+          "vertex_labels": [],
+          "edge_labels": [],
+          "face_labels": [],
+          "loop_labels": [],
+          "highlight_loops": [],
+          "section": {
+            "points": [
+              {"id": "p0", "slide": {"edge": "base", "from": "0", "distance": 0.5}, "mark": "ring"},
+              {"id": "p1", "slide": {"edge": "top", "from": "3", "distance": 0.5}, "mark": "ring"}
+            ],
+            "paths": [{"id": "trace", "role": "extension", "points": ["p0", "p1"]}]
+          }
+        },
+        "after": {"vertex_labels": [], "edge_labels": [], "face_labels": [], "loop_labels": [], "highlight_loops": []}
+      }
     }
   ]
 }

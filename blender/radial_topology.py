@@ -30,7 +30,95 @@ def finite_pair(value):
     return isinstance(value, list) and len(value) == 2 and all(map(finite_number, value))
 
 
-def section_points(section, vertices):
+def section_point(point, vertices, edges, positions):
+    sources = point.keys() - {"id", "label", "offset", "mark"}
+    if len(sources) != 1:
+        raise ValueError(f"Supply one source for {point['id']}")
+    source = sources.pop()
+    spec = point[source]
+
+    def anchor(name):
+        if not isinstance(name, str) or name not in positions:
+            raise ValueError(f"Expected an earlier point: {name}")
+        return positions[name]
+
+    def direction(start, end):
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        length = hypot(dx, dy)
+        if not length or not isfinite(length):
+            raise ValueError("Expected a finite nonzero direction")
+        return dx, dy, length
+
+    def edge(name):
+        if not isinstance(name, str) or not edges or name not in edges:
+            raise ValueError(f"Unknown section edge: {name}")
+        first, last = edges[name]
+        return tuple(vertices[first][:2]), tuple(vertices[last][:2])
+
+    def line(item):
+        if isinstance(item, list) and len(item) == 2:
+            start, end = map(anchor, item)
+            dx, dy, _ = direction(start, end)
+        elif isinstance(item, dict) and item.keys() in ({"edge"}, {"edge", "left"}, {"edge", "through"}):
+            start, end = edge(item["edge"])
+            dx, dy, length = direction(start, end)
+            if "through" in item:
+                start = anchor(item["through"])
+            elif "left" in item:
+                if not finite_number(item["left"]):
+                    raise ValueError("Expected a signed offset")
+                start = start[0] - dy / length * item["left"], start[1] + dx / length * item["left"]
+        else:
+            raise ValueError(f"Invalid supporting line: {item}")
+        return start, dx, dy
+
+    if source == "xy" and finite_pair(spec):
+        return tuple(spec)
+    if source == "vertex" and isinstance(spec, str) and spec in vertices:
+        return tuple(vertices[spec][:2])
+    if source == "meet" and isinstance(spec, list) and len(spec) == 2:
+        (start, dx, dy), (other, ux, uy) = map(line, spec)
+        determinant = dx * uy - dy * ux
+        if not determinant or not isfinite(determinant):
+            raise ValueError("Lines need a unique finite intersection")
+        fraction = ((other[0] - start[0]) * uy - (other[1] - start[1]) * ux) / determinant
+        return start[0] + fraction * dx, start[1] + fraction * dy
+    if not isinstance(spec, dict):
+        raise ValueError(f"Invalid {source} source for {point['id']}")
+    if source == "slide" and spec.keys() == {"edge", "from", "distance"}:
+        start, end = edge(spec["edge"])
+        first, last = edges[spec["edge"]]
+        if spec["from"] == last:
+            start, end = end, start
+        elif spec["from"] != first:
+            raise ValueError("A slide must start at an endpoint")
+        dx, dy, length = direction(start, end)
+        distance = spec["distance"]
+        if not finite_number(distance) or not 0 <= distance <= length:
+            raise ValueError("Slide outside the edge")
+        if distance == length:
+            return end
+        return start[0] + dx * (distance / length), start[1] + dy * (distance / length)
+    if source == "foot" and spec.keys() in ({"point", "edge"}, {"point", "edge", "clamp"}):
+        x, y = anchor(spec["point"])
+        start, end = edge(spec["edge"])
+        dx, dy, length = direction(start, end)
+        clamp = spec.get("clamp", False)
+        if type(clamp) is not bool:
+            raise ValueError("Expected a boolean clamp")
+        distance = (x - start[0]) * (dx / length) + (y - start[1]) * (dy / length)
+        if not isfinite(distance):
+            raise ValueError("Invalid projection")
+        if clamp and not 0 < distance < length:
+            return start if distance <= 0 else end
+        return start[0] + distance * (dx / length), start[1] + distance * (dy / length)
+    if source == "shift" and spec.keys() == {"point", "by"} and finite_pair(spec["by"]):
+        x, y = anchor(spec["point"])
+        return x + spec["by"][0], y + spec["by"][1]
+    raise ValueError(f"Invalid {source} source for {point['id']}")
+
+
+def section_points(section, vertices, edges=None):
     if not isinstance(section, dict) or not section.get("points"):
         raise ValueError("A section needs named points")
     ids = set()
@@ -47,17 +135,10 @@ def section_points(section, vertices):
     positions = {}
     for point in section["points"]:
         identity = point["id"]
-        if ("xy" in point) == ("vertex" in point):
-            raise ValueError(f"Supply one source for {identity}")
-        if "vertex" in point:
-            vertex = point["vertex"]
-            if not isinstance(vertex, str) or vertex not in vertices:
-                raise ValueError(f"Unknown section vertex: {vertex}")
-            positions[identity] = tuple(vertices[vertex][:2])
-        else:
-            if not finite_pair(point["xy"]):
-                raise ValueError(f"Invalid section coordinates: {identity}")
-            positions[identity] = tuple(point["xy"])
+        position = section_point(point, vertices, edges, positions)
+        if not all(map(finite_number, position)):
+            raise ValueError(f"Invalid section coordinates: {identity}")
+        positions[identity] = position
         if point.get("mark") not in (None, "ring", "cross"):
             raise ValueError(f"Unknown comparison mark: {identity}")
         if "label" in point or "offset" in point:
@@ -80,10 +161,11 @@ def section_points(section, vertices):
     return positions
 
 
-def validate_section(settings, vertices):
+def validate_section(settings, vertices, edges=None):
     if "heading" in settings and settings.get("layout") != "before_after":
         raise ValueError("A single section cannot have a heading")
-    if settings.get("view") != [0, 0, 1] or settings.get("camera_roll", 0) or (
+    view = settings.get("view")
+    if view != [0, 0, 1] or not all(map(finite_number, view)) or settings.get("camera_roll", 0) or (
             {"model_view", "model_rotation", "model_roll", "panels"} & settings.keys()):
         raise ValueError("A measured section needs an unrotated +Z view")
     size = settings.get("resolution")
@@ -94,9 +176,10 @@ def validate_section(settings, vertices):
             raise ValueError(f"Invalid section {key}")
     if not finite_pair(settings.get("model_offset")):
         raise ValueError("Invalid section offset")
-    if any(position[2] != 0 for position in vertices.values()):
+    if any(len(position) != 3 or not all(map(finite_number, position)) or position[2] != 0
+           for position in vertices.values()):
         raise ValueError("Section vertices must lie in the XY plane")
-    return section_points(settings.get("section"), vertices)
+    return section_points(settings.get("section"), vertices, edges)
 
 
 def panel_heading(panel, key):
@@ -302,7 +385,7 @@ def pair_states(fixture):
         if (measured or displacing or declared or outlining) and rotations & panel.keys():
             raise ValueError(f"Use the same frame in {key}")
         if "section" in panel:
-            validate_section(settings | panel, state.vertices)
+            validate_section(settings | panel, state.vertices, state.edges)
         panel_heading(panel, key)
         validate_panel(settings | panel if "outline_faces" in panel else panel, state, key)
         offsets[key] = {}

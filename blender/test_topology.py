@@ -15,6 +15,177 @@ def pair(identity):
     return next(item for item in FIXTURES + DATA["samples"] if item["id"] == identity)
 
 
+class FaceMeasurementTests(unittest.TestCase):
+    def close(self, actual, expected):
+        self.assertLess(dist(actual, expected), 1e-8, (actual, expected))
+
+    def panels(self, name, walks):
+        fixture = pair(name)
+        bare = copy.deepcopy(fixture)
+        settings = fixture["presentation"]
+        if "states" in fixture:
+            states = pair_states(fixture)
+            for key in states:
+                bare["presentation"][key].pop("section", None)
+            unmarked = pair_states(bare)
+        else:
+            states = {None: Topology(fixture)}
+            del bare["presentation"]["section"]
+            unmarked = {None: Topology(bare)}
+        positions = []
+        for (key, state), walk in zip(states.items(), walks, strict=True):
+            panel = settings | settings[key] if key else settings
+            points = validate_section(panel, state.vertices, state.edges) if "section" in panel else {}
+            positions.append(points)
+            self.assertEqual(state.snapshot(), unmarked[key].snapshot())
+            if walk:
+                self.assertEqual(set(state.vertices), set(walk))
+                self.assertEqual(set(state.faces), {"f"})
+                cycle = state.cycle("loop", "f")
+                self.assertEqual(state.face_entries["f"], cycle[0])
+                self.assertEqual(len(state.edges), len(walk))
+                for i, (vertex, member) in enumerate(zip(walk, cycle, strict=True)):
+                    loop = state.loops[member]
+                    self.assertEqual((loop.face, loop.vertex, loop.next, loop.prev),
+                                     ("f", vertex, cycle[(i+1) % len(walk)], cycle[i-1]))
+                    self.assertEqual(set(state.edges[loop.edge]), {vertex, walk[(i+1) % len(walk)]})
+                    self.assertEqual(state.cycle("radial", loop.edge), [member])
+            else:
+                self.assertFalse(state.faces or state.loops)
+                self.assertTrue(all(not uses for uses in state.radials.values()))
+            for vertex in state.vertices:
+                incident = [edge for edge, ends in state.edges.items() if vertex in ends]
+                self.assertEqual(state.cycle("disk", vertex), incident)
+                self.assertEqual(state.disk_entries[vertex], incident[0])
+        return positions
+
+    def test_face_chords(self):
+        top, bottom = self.panels("face-chords", ["0123", "0123"])
+        for state in pair_states(pair("face-chords")).values():
+            self.assertEqual(state.vertices, {"0": [0, 0, 0], "1": [2, 0, 0], "2": [2, 1.5, 0], "3": [0, 1.5, 0]})
+        for points, width, world_x in [(top, .4, .6), (bottom, .24, .76)]:
+            self.close(points["left"], (0, .3))
+            self.close(points["right"], (2, .3))
+            self.close(points["bottom"], (width, 0))
+            self.close(points["top"], (width, 1.5))
+            u, v = points["crossing"]
+            self.close((1-u, v-.75, -.5), (world_x, -.45, -.5))
+
+    def test_corner_reaches(self):
+        top, bottom = self.panels("corner-reaches", ["0123", "0123"])
+        for state in pair_states(pair("corner-reaches")).values():
+            self.assertEqual(state.vertices, {"0": [2, 0, 0], "1": [0, 0, 0], "2": [0, 1.5, 0], "3": [2, 1.5, 0]})
+        for points, distance in [(top, .375), (bottom, .75)]:
+            self.close(points["bottom"], (distance, 0))
+            self.close(points["top"], (distance, 1.5))
+            for end, meet, base, y in [("v", "near", 0, distance), ("w", "far", 1.5, 1.5-distance)]:
+                self.close(points[meet], (distance, y))
+                self.close(points["foot_"+end], (0, y))
+                self.close(points["limit_"+end], (-.23, base))
+                self.close(points["tick_"+end], (-.23, y))
+                self.assertAlmostEqual(dist(points["limit_"+end], points["tick_"+end]), distance, delta=1e-8)
+        for name in ("near", "far"):
+            self.close(bottom[name], (.75, .75))
+
+    def test_parallel_seeds(self):
+        points, = self.panels("parallel-seeds", [None])
+        mesh = Topology(pair("parallel-seeds"))
+        self.assertEqual(mesh.edges, {"in": ("v", "A"), "out": ("v", "C")})
+        self.assertEqual(mesh.vertices, {"v": [0, 0, 0], "A": [2, 0, 0], "C": [0, 2, 0]})
+        self.close(points["B"], (.6, .6))
+        self.close(points["first"], (0, .6))
+        self.close(points["second"], (.6, 0))
+
+    def test_planar_meet(self):
+        points, = self.panels("planar-meet", [None])
+        mesh = Topology(pair("planar-meet"))
+        self.assertEqual(mesh.edges, {"E": ("v", "w")})
+        self.assertEqual(mesh.vertices, {"v": [0, 0, 0], "w": [0, 1, 0]})
+        for name, x in [("left", -.2), ("mid", 0), ("right", .2)]:
+            self.close(points[name], (x, .3))
+
+    def test_guard_heights(self):
+        top, bottom = self.panels("guard-heights", ["0374", "0451"])
+        for state in pair_states(pair("guard-heights")).values():
+            self.assertEqual(state.edges["04"], ("0", "4"))
+            self.assertEqual(state.vertices["0"], [0, -.25, 0])
+            self.assertEqual(state.vertices["4"], [0, .25, 0])
+        for points, height, result in [(top, .05, .05), (bottom, .35, .25)]:
+            self.close(points["hit"], (0, height))
+            self.close(points["right"], (2, height))
+            self.close(points["snap"], (0, result))
+
+    def test_half_quad(self):
+        top, bottom = self.panels("half-quad", ["0123", ["0", "s0", "s1", "3"]])
+        self.assertEqual(bottom, {})
+        after = pair_states(pair("half-quad"))["after"]
+        self.assertEqual(after.edges["cut"], ("s0", "s1"))
+        for y in (0, 1):
+            self.close(top[f"p{y}"], (.5, y))
+            self.close(after.vertices[f"s{y}"], (.5, y, 0))
+
+    def test_slanted_edge(self):
+        fixture = copy.deepcopy(pair("planar-meet"))
+        section = fixture["presentation"]
+        section["section"] = {"points": [
+            {"id": "slide", "slide": {"edge": "E", "from": "w", "distance": 2.5}},
+            {"id": "offset", "shift": {"point": "slide", "by": [-.8, .6]}},
+            {"id": "foot", "foot": {"point": "offset", "edge": "E"}},
+            {"id": "meet", "meet": [{"edge": "E", "left": 1}, ["slide", "offset"]]}]}
+        for end in [(3, 4), (6, 8)]:
+            fixture["vertices"]["w"] = [*end, 0]
+            state = Topology(fixture)
+            points = validate_section(section, state.vertices, state.edges)
+            for key in ("slide", "foot"):
+                self.close(points[key], (end[0]-1.5, end[1]-2))
+            self.close(points["meet"], (end[0]-2.3, end[1]-1.4))
+
+    def test_supporting_line_beyond_segment(self):
+        fixture = pair("planar-meet")
+        state = Topology(fixture)
+        for height, endpoint in [(-.25, 0), (1.5, 1)]:
+            settings = fixture["presentation"] | {"section": {"points": [
+                {"id": "point", "xy": [.5, height]},
+                {"id": "free", "foot": {"point": "point", "edge": "E"}},
+                {"id": "snap", "foot": {"point": "point", "edge": "E", "clamp": True}}]}}
+            points = validate_section(settings, state.vertices, state.edges)
+            self.close(points["free"], (0, height))
+            self.close(points["snap"], (0, endpoint))
+
+    def test_invalid_construction(self):
+        edge = {"edge": "g"}
+        slide = {**edge, "from": "0", "distance": .4}
+        cases = [{"slide": slide | {"distance": distance}} for distance in (-1, 2.1, True, float("inf"))]
+        cases.extend([
+            {}, {"slide": slide, "vertex": "0"}, {"slide": None},
+            {"slide": slide | {"edge": "unknown"}}, {"slide": slide | {"from": "3"}},
+            {"foot": {"point": "left", "edge": "g", "clamp": 1}},
+            {"shift": {"point": "left", "by": [False, 1]}},
+            {"shift": {"point": "left", "by": [float("nan"), 1]}},
+            {"meet": [edge]}, {"meet": [edge, edge]}, {"meet": [edge, {"edge": "b_h"}]},
+            {"meet": [edge, {"edge": "h", "left": 0, "through": "right"}]},
+            {"meet": [edge, {"edge": "h", "left": False}]},
+            {"meet": [edge, {"edge": "h", "through": "crossing"}]},
+            {"meet": [edge, ["left", "unknown"]]}, {"meet": [edge, ["left", "left"]]},
+        ])
+        for source in cases:
+            fixture = copy.deepcopy(pair("face-chords"))
+            fixture["presentation"]["before"]["section"]["points"][-1] = {"id": "crossing", **source}
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                pair_states(fixture)
+        fixture = copy.deepcopy(pair("face-chords"))
+        fixture["presentation"]["before"]["section"]["points"] += [
+            {"id": "large", "xy": [1e308, 0]},
+            {"id": "overflow", "shift": {"point": "large", "by": [1e308, 0]}}]
+        with self.assertRaises(ValueError):
+            pair_states(fixture)
+        fixture = copy.deepcopy(pair("planar-meet"))
+        fixture["vertices"]["w"] = [0, 0, 0]
+        state = Topology(fixture)
+        with self.assertRaises(ValueError):
+            validate_section(fixture["presentation"], state.vertices, state.edges)
+
+
 class VertexNameTests(unittest.TestCase):
     def test_collapse_chain(self):
         fixture = copy.deepcopy(pair("collapse-chain"))

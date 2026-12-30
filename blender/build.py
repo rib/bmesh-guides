@@ -659,7 +659,7 @@ class Illustration:
         scale = self.settings["model_scale"]
         offset = Vector(self.settings["model_offset"])
         points = {name: Vector(xy) * scale + offset for name, xy in
-                  topology_module.section_points(section, self.topology.vertices).items()}
+                  topology_module.section_points(section, self.topology.vertices, self.topology.edges).items()}
 
         def identify(obj, identity, role, part=0):
             obj["rm_domain"] = "measurement"
@@ -886,7 +886,7 @@ def build_all(style_name="light", view_overrides=None):
             if single_outline:
                 topology_module.validate_panel(settings, topology, "single")
             elif measured:
-                topology_module.validate_section(settings, topology.vertices)
+                topology_module.validate_section(settings, topology.vertices, topology.edges)
                 topology_module.validate_panel(settings, topology, "section")
             elif "heading" in settings:
                 raise ValueError("Headings require a before_after panel")

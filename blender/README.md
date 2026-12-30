@@ -1052,8 +1052,8 @@ label offsets are in the camera plane.
 A section has a `points` list and optional `paths` and `circles`
 lists. Give each item its own string `id` across all three lists.
 
-- A point takes either `xy: [x, y]` or `vertex` with an existing
-  vertex ID. Omit `mark` for an invisible anchor. Use `"ring"` for
+- Use `xy: [x, y]`, `vertex` with an existing vertex ID or one of
+  the constructions below. Omit `mark` for an invisible anchor. Use `"ring"` for
   a hollow comparison mark and `"cross"` for a sample. A ring on
   a vertex leaves the solid dot at its centre. To name a point,
   give it a `label` and an `offset` pair.
@@ -1115,6 +1115,51 @@ Use `id=find-doubles-open-seed` in the scratch recipe.
 `transform-quad` uses fixed XY points for the two rulers. The ticks
 stay in place as the vertices move. Use `id=transform-quad` in the
 scratch recipe.
+
+#### Measure from mesh edges
+
+Give each point exactly one source. A construction can use a point
+listed earlier in the same section. Edge names refer to the mesh in
+that panel. Changing an endpoint moves the construction with it.
+
+| Point source | Position |
+| --- | --- |
+| `"slide": {"edge": "g", "from": "0", "distance": 0.4}` | Walk 0.4 units along g from its endpoint 0. Either endpoint can start the walk. The distance must lie between zero and the edge length, inclusive. |
+| `"meet": [["left", "right"], ["bottom", "top"]]` | Intersect the two lines through these pairs of points. Each line extends beyond the segment. |
+| `"foot": {"point": "near", "edge": "s"}` | Drop a perpendicular from near to the line of s. Add `"clamp": true` inside the foot to keep the nearest point on the segment. |
+| `"shift": {"point": "v", "by": [-0.23, 0]}` | Add the vector to v in model coordinates. Shift both ends equally to draw a dimension beside the mesh. |
+
+Either line in a meet can take the form `{"edge": "s"}`. Add
+`"left": 0.375` inside that object to offset the line to the left
+as you walk from the first listed endpoint to the second. A negative
+value moves it right. Alternatively, add `"through": "B"` to take
+a parallel through B. Both lines need a direction and their
+intersection must be unique. All inputs and results must be finite.
+
+Select from `samples` in the [scratch recipe](#check-one-pair-in-scratch).
+Run `python3 -m unittest test_topology.FaceMeasurementTests` here.
+
+- `face-chords` uses local (u, v) on the rectangle in Bevel §§7.9.3
+  and 8.7.7.3. World position is (1 − u, v − 0.75, −0.5).
+  Rings mark the slides. As w_h drops from 1 to 0.6 the cross
+  moves left on the page from u = 0.4 to 0.24. World x rises
+  from 0.60 to 0.76. Both horizontal chords stay at v = 0.3.
+- `corner-reaches` shows the face in Bevel §7.10.1 from +Z.
+  Follow 0 → 1 → 2 → 3 → 0 clockwise. Each offset lies
+  to the right of the directed side. From each cross, follow the horizontal
+  dashes to the ring on 1–2. The spans on the left measure from
+  1 and 2. At d = 0.75 one ring marks both feet.
+- `parallel-seeds` and `planar-meet` use XY in Bevel §8.5.5.5(f.5).
+  In the first, the two parallels through B at (0.6, 0.6) reach
+  the opposite wires. In the second, equal spans of 0.2 meet at
+  (0, 0.3) on the intact spoke.
+- `guard-heights` uses (u, z) in Bevel §8.7.7.5. Set u = y + 1
+  above and u = 1 − x below. At u = 0 the upper crossing stays
+  at z = 0.05. The lower one reaches 0.35 on the extension.
+  The ring marks the clamped result at vertex 4, z = 0.25.
+- `half-quad` uses XY on the unit square in Bisect plane §2.
+  Two slides locate the trace at x = 0.5 above. The lower face
+  has a mesh edge between the two new vertices there.
 
 ### Choose the mesh focus
 
