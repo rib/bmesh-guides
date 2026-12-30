@@ -1975,7 +1975,21 @@ pinned, pass 2's first two branches resolve:
   survives unequal `spread` displacements along `E`, because it depends only on the
   two perpendicular components cancelling, not on where the feet sit.
 
-  ```text
+[![Two 0.2 offsets on opposite sides of E put the planar crossing halfway between B_{i+1} and B_i.](../../assets/illustrations/planar-meet-light.webp)](../../assets/illustrations/planar-meet-light.webp)
+
+*This view isolates the unit spoke `E` at 90° in the flat 12-fan.
+Follow it up from the junction `v` at the origin to the upper dot.
+The crosses mark `B_{i+1}` on the left and `B_i` on the right. The
+heavy spans measure their perpendicular offsets from `E`. Each
+offset is 0.2, so the line through the pair crosses `E` halfway
+between them. The ring marks this crossing at (0, 0.3, 0) on the
+intact spoke. For skew lines, use the point of closest approach
+on the line of `E`.*
+
+<details markdown>
+<summary>Text diagram</summary>
+
+```text
      flat 12-fan, spokes 0°/90°/180°, offset 0.2, spread 0.1.  E = the 90° spoke,
      the shared beveled edge;  B_i and B_{i+1} = the two miter-split boundverts.
 
@@ -1994,7 +2008,9 @@ pinned, pass 2's first two branches resolve:
      `offset` means for it, and the `spread` slide runs ALONG E, so it cannot change
      it).  Planar + equal offsets on opposite sides  =>  the crossing is at parameter
      1/2, i.e. the meet coincides with the midpoint.  Off-plane it does not.
-  ```
+```
+
+</details>
 
   **What the measurement settles, and what it cannot.** The value on that station is
   read on both backends by
