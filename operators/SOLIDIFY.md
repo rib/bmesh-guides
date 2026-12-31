@@ -35,7 +35,7 @@ Solidify exposes a deliberately small surface:
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `geom` | mixed element set | The selection — the face region to solidify, passed unchanged to the reverse-faces and region-extrude sub-operators. Region extrude duplicates each named face with the faces' own edges and verts whether or not they are named ([`EXTRUDE.md`](EXTRUDE.md) §3.1). Solidify runs it with `use_keep_orig = true`, which skips the delete decision, so naming the edges and verts changes nothing here. |
+| `geom` | mixed element set | The selection — the face region to solidify, passed unchanged to the reverse-faces and region-extrude sub-operators. Region extrude duplicates each named face with the faces' own edges and verts whether or not they are named ([`EXTRUDE.md`](EXTRUDE.md) §3.1). Solidify runs it with `use_keep_orig = true`, which skips the delete decision, so naming the edges and verts changes no element here, only the order of the copies ([`DUPLICATE.md`](DUPLICATE.md) §3). |
 | `thickness` | float | The signed shell thickness. The duplicate surface is displaced this far along the smoothed per-vertex normal. Because the duplicate's normals point *opposite* the input faces' original facing direction (the phase-1 flip, see §6), a **positive** thickness pushes the duplicate to the side the input faces' backs were on; a negative thickness pushes it the way the input faces originally faced. See §5.4. |
 
 The output is a single mixed element buffer, `geom.out`, holding the **lifted
@@ -971,14 +971,13 @@ the scratch buffer is sized.
 
 Two solidify implementations are compatible if, for every `(thickness)` and
 every input region, the post-solidify meshes are **isomorphic per
-[`MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+[`MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo floating-point tolerance on
+vertex positions. The smoothed-normal estimate (§4) and the angle-weighted shell mean
+(§5) both accumulate in a fixed but finite-precision order, so positions are compared
+within a small epsilon, not bit-exactly.
 
-- the order of duplicate verts/edges/faces in `geom.out` (the region-extrude
-  sub-operator's emission order; see [`EXTRUDE.md`](EXTRUDE.md) §14);
-- floating-point tolerance on vertex positions — the smoothed-normal estimate
-  (§4) and the angle-weighted shell mean (§5) both accumulate in a fixed but
-  finite-precision order, so positions are compared within a small epsilon,
-  not bit-exactly.
+The order of `geom.out` is part of the contract: it is region extrude's
+([`EXTRUDE.md`](EXTRUDE.md) §14).
 
 The topology must match exactly: original kept shell, duplicated shell, one
 wall per boundary edge, walls sharing vertical edges around each boundary vert.

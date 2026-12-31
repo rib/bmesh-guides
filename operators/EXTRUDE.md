@@ -413,11 +413,14 @@ every element named in `geom` with its own input bit, then:
 The copies are made in one pass over all of `geom` per kind: every named vert,
 then every named edge, then every named face, each in storage order. An edge that
 is not on a named face is copied in its place among the others, not after the
-region's edges. All the copies exist before the first wall and its verticals.
-[`DUPLICATE.md`](DUPLICATE.md) §3 gives the order for the verts and edges that are
-not named. The order shows where two edges named in `geom` join the same two verts:
-the copy of the one stored first comes first at both duplicate verts, and the
-collapse of §7.4 merges into that one.
+region's edges. All the copies are made before the call deletes, flips or builds
+anything, so none of them takes a slot that the call frees, and at each duplicate vert
+the copied edges come before the vertical. The verticals (§4.5) and the wires of §3.5
+are made after the delete pass and can take slots freed since the copies were made. They
+can then be stored before the copies. [`DUPLICATE.md`](DUPLICATE.md) §3 gives the order
+for the verts and edges that are not named. The order shows where two edges named in
+`geom` join the same two verts: the copy of the one stored first comes first at both
+duplicate verts, and the collapse of §7.4 merges into that one.
 
 Each copy, loops of a duplicate face included, takes every header flag of
 its source except the selection bits of its domain
@@ -457,11 +460,12 @@ duplicate, picking the endpoint pair so the new edge winds consistently
 with any wire-endpoint state the original already had (so that subsequent
 extrudes of the chain continue to grow outward).
 
-The isolated-vert pass also runs after every other wall has been built, so
-it can use a "no-double" creation protection (skip creating an edge if
-one already exists between the two endpoints) to avoid producing
-duplicate wires when the same source vert is named twice in the input
-through different paths.
+The wires are made after every wall. BMesh keys the isolated-vert map by address and
+visits it in hash order, which is neither storage order nor address order. It can differ
+between two builds of the same mesh, so the order in which the wires are made is not
+fixed. The copies of the isolated verts do not depend on
+it: they are made with the other named verts, in storage order (§3.4). A vert named twice
+in `geom` is copied once and gets one wire.
 
 ---
 
@@ -736,6 +740,19 @@ boundary vert contributes exactly one vertical edge to the wall ring,
 shared between the two walls that meet at that vert. Without sharing, the
 ring would be a stack of independent quads with paired-but-distinct
 vertical edges, leaving wire edges threaded through the ring.
+
+The verticals are made with the walls, after every copy of §3.4 and after the delete
+pass. Each takes the newest-freed edge slot, and a new one only when none is free
+([`../BMESH.md`](../BMESH.md) §3). A free slot can come from:
+
+- the delete pass (§6);
+- an excluded wire edge killed earlier in the walk (§4.6);
+- an earlier join (§7.3);
+- before the call, if the copies left it free.
+
+BMesh visits the boundary map in hash order, like the isolated-vert map (§3.5), so the
+order in which the walls are made is not fixed. Within one wall it is: the vertical at
+the wall's second corner is made before the one at its first, where both are missing.
 
 ### 4.6 `edges_exclude`
 
@@ -1290,8 +1307,8 @@ edge the lookup finds, and the wall is removed after that. Three results follow:
   region with a second edge between `u` and `v`, stored before the boundary edge.
   Make it symmetric about the plane of the upright face, so that `n_avg` stays
   perpendicular to that face's normal.
-  Copies keep the storage order, so the lookup finds the copy of the tetrahedron's
-  edge. The surround joins that edge's two faces, and the copy of the boundary edge
+  Both edges are named, so the tetrahedron's is copied first (§3.4) and the lookup
+  finds its copy. The surround joins that edge's two faces, and the copy of the boundary edge
   keeps its cap alone.
 - *The radial entry of the merged edge can depend on the order of the walls.* The
   moved edge started as a vertical that two walls shared (§7.3), and carries the
@@ -1504,8 +1521,8 @@ the wire edges where it's unwanted.
 
 Two input regions that don't share any verts or edges are extruded
 independently. Each ring of boundary edges produces its own wall ring
-around its own duplicate. The output buffer concatenates both. No
-interaction.
+around its own duplicate. The output buffer holds the copies of both, grouped by
+kind and in storage order (§14), so the two regions can alternate in it.
 
 Two input regions that *share* a vert (say, two faces touching at a
 corner with no shared edge between them, and that vert in `geom`) are
@@ -1890,19 +1907,16 @@ For a region of N input faces with B boundary edges:
 
 Two extrude implementations are considered compatible if, for every
 operator-parameter tuple and every input mesh, the post-extrude meshes
-are **isomorphic per [`MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+are **isomorphic per [`MESH_COMPARISON.md`](../MESH_COMPARISON.md)**.
+Floating-point attribute values are compared to within a small tolerance.
+Loop-customdata copies are exact.
 
-- the order of the duplicate verts/edges/faces in the output buffer
-  (which follows the duplicate sub-operator's own emission order, which
-  in turn follows the original elements' iteration order). With free slots
-  the buffer follows the duplicates' own storage order instead
-  ([`DUPLICATE.md`](DUPLICATE.md) §3). The buffer
-  holds the lifted duplicate only (§12) — wall faces and vertical edges
-  are not in it — so the only ordering non-determinism here is the
-  duplicate sub-operator's element order, never wall or vertical-edge
-  order;
-- floating-point comparisons on attribute values to within a small
-  tolerance. Loop-customdata copies are exact.
+The order of `geom.out` is part of the contract. It lists the duplicate verts, then the
+edges, then the faces, each in the storage order of the duplicates
+([`DUPLICATE.md`](DUPLICATE.md) §9). A comparison of the meshes as stored can also check
+the order of the copies (§3.4). It must leave out what follows from the order of the
+walls and of the isolated-vert wires, which is not fixed (§3.5, §4.5): the places of the
+walls, of their verticals and of those wires.
 
 The walls that `use_dissolve_ortho_edges` picks must be the same. The sum, its
 order, the fallback and the cutoff of §7.2 are part of the contract, on the
