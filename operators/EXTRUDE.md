@@ -133,29 +133,37 @@ edges and verts in `geom`, nothing in `edges_exclude`, defaults
 elsewhere — looks like:
 
 ```
-                                                    ┌────┐
-       ┌────┬────┬────┐       ┌────┬────┬────┐      │┌──┐│
-       │    │    │    │       │    │    │    │      ││  ││
-       ├────┼────┼────┤       ├────┼────┼────┤      │└──┘│
-       │    │ TT │    │  -->  │    │ ←← │    │      └────┘
-       ├────┼────┼────┤       ├────┼────┼────┤
-       │    │    │    │       │    │    │    │
-       └────┴────┴────┘       └────┴────┴────┘
-                                                duplicated face,
-            before                 after        viewed in side-on lift
+       before                  after, from above        after, cap moved up
+
+ ┌────┬────┬────┐          ┌────┬────┬────┐                d'────────c'
+ │    │    │    │          │    │    │    │               ╱│        ╱│
+ ├────d────c────┤          ├────d────c────┤              a'────────b'│
+ │    │ F  │    │   -->    │    │none│    │              │ │       │ │
+ ├────a────b────┤          ├────a────b────┤              │ d───────│─c
+ │    │    │    │          │    │    │    │              │╱        │╱
+ └────┴────┴────┘          └────┴────┴────┘              a─────────b
+
+ F is the input face       F is deleted; its edges       cap a'b'c'd', links aa', bb',
+                           and the 8 faces round         cc' and dd', and a wall quad
+                           it stay                       on each of ab, bc, cd and da
 ```
 
-The centre face's four edges are all region-boundary: their non-input radial
-face is one of the four neighbours. The centre face is marked for deletion;
-its four edges and verts are not, because each touches a neighbour. The
-duplicate sub-operator copies the face with its edges and verts, and the
-copy inherits the face's customdata and loops. The delete pass then kills
-the original centre face, leaving the four neighbours attached to the
-*original* boundary edges. Only after that are the walls built: four new
-vertical edges between original and duplicate verts, and four side-wall
-quads spanning each original boundary edge to its duplicate. The original
-edges become the bottom side of the walls. The duplicate face is the new
-top cap, ready to be translated upward by the caller.
+The cap `a'b'c'd'` is the duplicate of `F` and has the same size. The
+operator creates it at the coordinates of `F` (§4.1), so the links have
+length zero and the walls no area until the caller moves the cap. The
+right-hand view shows the mesh after that move, without the eight
+surrounding faces.
+
+The centre face's four edges are all region-boundary: each also has one of
+the four neighbours on it. The centre face is marked for deletion; its four
+edges and verts are not, because each touches a neighbour. The duplicate
+sub-operator copies the face with its edges and verts, and the copy inherits
+the face's customdata and loops. The delete pass then kills the original
+centre face, leaving the four neighbours attached to the original boundary
+edges. Only after that are the walls built: four new edges linking each
+original vert to its duplicate, and four quads, each spanning an original
+boundary edge and its duplicate. The original edges become the bottom side
+of the walls.
 
 The rest of this document walks every phase and edge case of that procedure
 to handle multi-face regions, isolated input verts, mesh-boundary edges,
@@ -402,6 +410,15 @@ every element named in `geom` with its own input bit, then:
 - Records each named vert with no named face and no named edge incident in
   the *isolated-vert map*. §3.5 links these.
 
+The copies are made in one pass over all of `geom` per kind: every named vert,
+then every named edge, then every named face, each in storage order. An edge that
+is not on a named face is copied in its place among the others, not after the
+region's edges. All the copies exist before the first wall and its verticals.
+[`DUPLICATE.md`](DUPLICATE.md) §3 gives the order for the verts and edges that are
+not named. The order shows where two edges named in `geom` join the same two verts:
+the copy of the one stored first comes first at both duplicate verts, and the
+collapse of §7.4 merges into that one.
+
 Each copy, loops of a duplicate face included, takes every header flag of
 its source except the selection bits of its domain
 ([`BMESH_API.md`](../BMESH_API.md) §9), and comes out unselected.
@@ -522,39 +539,44 @@ pair** read across the *original* boundary edge. The wall is built so that
 its first loop sits on the original edge `e_old`. In this section `v1_old`
 and `v2_old` name the first and second verts of the wall's §5 order, so that
 loop runs from `v1_old` to `v2_old`, and `v1_dup`, `v2_dup` are their
-duplicates. Label the wall's four loops in cycle order starting from that
-edge:
+duplicates. The corners of the wall are:
 
 ```
-              l_far_1 ──── e_dup ──── l_far_2        (duplicate side, top)
-                  │                       │
-                  │                       │
-              l_near_1 ─── e_old ──── l_near_2       (original side, bottom)
+          v1_dup ──────── e_dup ──────── v2_dup       (duplicate side, top)
+            │ l_far_1              l_far_2 │
+            │                              │
+         link_1                         link_2
+            │                              │
+            │ l_near_1            l_near_2 │
+          v1_old ──────── e_old ──────── v2_old       (original side, bottom)
 ```
 
-- `l_near_1` sits at `v1_old`, `l_near_2` at `v2_old` — the two loops on
-  the original edge.
-- `l_far_2` sits at `v2_dup`, `l_far_1` at `v1_dup` — the two loops on the
-  duplicate edge.
+Each loop is a corner at one vert and uses the edge that leaves that vert in
+the wall's order, so only one loop of the wall is on `e_old`:
 
-The source is the **other loop across `e_old`** — i.e. the loop belonging
-to whatever face shares the original edge with the wall, found by stepping
-once around `e_old`'s radial cycle from the wall's own loop. Call that
-face the *source face* and its two loops on `e_old` the *source loops*. By
-endpoint:
+| Loop | Corner at | Edge used | Runs to |
+|---|---|---|---|
+| `l_near_1` | `v1_old` | `e_old` | `v2_old` |
+| `l_near_2` | `v2_old` | `link_2` | `v2_dup` |
+| `l_far_2` | `v2_dup` | `e_dup` | `v1_dup` |
+| `l_far_1` | `v1_dup` | `link_1` | `v1_old` |
 
-- The source loop at `v1_old` (call it `src_1`) is copied to **both**
-  `l_near_1` and `l_far_1` — the near and far corners that sit over
-  `v1_old`'s column.
-- The source loop at `v2_old` (`src_2`) is copied to **both** `l_near_2`
-  and `l_far_2` — the corners over `v2_old`'s column.
+The source is read by stepping once round `e_old`'s radial cycle from
+`l_near_1`. The loop found there is its face's single use of `e_old`, and that
+face is the *source face*. The loop is the source face's corner at one end of
+`e_old`. The next loop round the source face is its corner at the other end;
+that loop uses a different edge. Name the two corners by vert: `src_1` is the
+one at `v1_old` and `src_2` the one at `v2_old`. If the source face runs
+against the wall along `e_old`, the loop on `e_old` is `src_2`; if it runs with
+the wall, that loop is `src_1`.
 
-So each *column* of the wall (the near corner on the original edge and the
-far corner directly above it on the duplicate edge) inherits the single
-source-loop value at that column's original vertex. The wall therefore
-reads as a vertical extrusion of the source face's corner data: the top
-and bottom of each side carry identical attributes, and any across-edge
-gradient the source face had is reproduced left-to-right across the wall.
+- `src_1` is copied to `l_near_1` and `l_far_1`, the corners at `v1_old` and
+  `v1_dup`.
+- `src_2` is copied to `l_near_2` and `l_far_2`, the corners at `v2_old` and
+  `v2_dup`.
+
+So the top and bottom of each side of the wall carry the same values, and the
+wall repeats the source face's values from one end of `e_old` to the other.
 
 **The source face** is the face of the loop that follows the wall's own
 loop in `e_old`'s radial cycle, read right after the wall is built. Face
@@ -1090,104 +1112,163 @@ merge, in lock-step with the boundary walk:
    > The two facts are consistent only because the re-seat belongs to
    > **face construction**, not to joining.
 
-   The Euler join refuses a wall that shares a second edge with the surround
-   ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4). This
-   happens when two neighbouring boundary edges lie on one surround. The join of
-   the first wall gives the surround the vertical at the vertex between them,
-   and the second wall uses that vertical too. The second wall then stays as a
-   separate face, and its edges and vertices are still recorded as below.
-   Example: the cap `[0, 1, 2, 3, 4]`, whose border runs straight through vertex
-   1, and the upright face `[2, 1, 0, 5, 6]` on both `{0, 1}` and `{1, 2}`.
-   Extruding the cap makes five walls and joins one of the two on the upright
-   face. Vertex 1 is then on two edges and collapses (§7.4), which leaves the
-   other wall a triangle. The result has 11 vertices, 16 edges and 6 faces.
+   The Euler join refuses some walls
+   ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.4). A refused
+   wall stays as a separate face, and its edges and vertices are still recorded
+   as in step 2. If the surround visits no vert twice, there are two causes:
+
+   - *The wall and the surround share a second edge.* This happens when two
+     neighbouring boundary edges lie on one surround. The join of the first wall
+     gives the surround the vertical at the vertex between them, and the second
+     wall uses that vertical too. Example: the cap `[0, 1, 2, 3, 4]`, with its
+     edges and verts in `geom`. Its border runs straight through vertex 1, and
+     the upright face `[2, 1, 0, 5, 6]` is on both `{0, 1}` and `{1, 2}`.
+     Extruding the cap makes five walls and joins one of the two on the upright
+     face. Vertex 1 is then on two edges and collapses (§7.4), which leaves the
+     other wall a triangle. The result has 11 vertices, 16 edges and 6 faces.
+   - *The wall and the surround run the same way along the boundary edge.* With
+     both winding flags clear, the wall runs the same way as the region face did
+     on that edge (§5). It is refused if the surround ran that way too, that is,
+     if the two faces were wound against each other. `use_normal_flip` reverses
+     the wall, so it is then refused where the two were wound consistently. With
+     `use_normal_from_adjacent`, or on an edge with no region face, the wall
+     takes its direction from the surround. It is then refused only if
+     `use_normal_flip` is set. §7.5 covers a kept input face as the surround.
+
    BMesh visits the boundary edges in the order of a map keyed by element
-   address, so which of the two walls is joined is not fixed.
+   address. That order decides two things:
 
-   With three or more neighbouring edges on one surround, the number of walls
-   joined depends on the visiting order too. With three, either both outer walls
-   are joined or the middle one alone. In the first case both vertices of the
-   middle wall collapse (§7.4), which leaves it two corners and removes it. For
-   a cap of six edges, three of them on the one surround, the result has 5
-   faces, against 7 when the middle wall is the one joined.
-2. *Just before* the join — while the wall face and its two side
-   (vertical) edges still exist — the operator records the merge's
-   imprint for §7.4. Two distinct things are recorded, and the
-   distinction is load-bearing:
-   - Two of the wall's edges are flagged as *collapse-candidate edges*:
-     the original boundary edge (`e_old`, about to be killed by the join)
-     and one vertical edge, the one from the second to the third vert of
-     the §5 order, running from the original ring up to the duplicate
-     ring. (The cap-side horizontal `e_dup` is *not* flagged.) After a
-     successful join only the vertical survives, and it carries the flag
-     into §7.4. When the join is refused, `e_old` survives as well, flagged
-     too.
-   - Both **endpoints of the original boundary edge** are appended to an
-     ordered *collapse-candidate vert list*, each vert added **at most
-     once** (a dedupe flag on the vert prevents a vert shared by two
-     dissolved walls from being listed twice). This list is the *only*
-     thing §7.4 iterates.
+   - *Which walls are joined*, where neighbouring walls on one surround could
+     each be. With two, either one is joined. With three, either both outer
+     walls are joined or the middle one alone. In the first case both vertices
+     of the middle wall collapse (§7.4), which leaves it two corners and
+     removes it. For a cap of six edges, three of them on the one surround, the
+     result has 5 faces, against 7 when the middle wall is the one joined.
+   - *The radial entry of a vertical that two walls share.* The wall built last
+     is the entry.
 
-The recording is **incremental and selective**: a vert lands on the candidate
-list *only* because the gate selected at least one wall incident to it, whether
-the join then succeeded or was refused. A boundary vert all of whose walls were
-kept (no orthogonal surround) never reaches the list at all. The list therefore
-captures "verts touched by a dissolve," not "all boundary verts" — and it is
-captured *during* the merges, against the pre-collapse topology, not re-derived
-afterward.
+   The winding can fix the first of these. With both winding flags clear, take the region `[p, u, x, w]`,
+   `[v, u, x, y]`, `[v, q, z, y]`, with its middle face wound against the other
+   two, and the upright face `[q, v, u, p, r, s]` on `{p, u}`, `{u, v}` and
+   `{v, q}`. Every order joins the walls on `{p, u}` and `{v, q}` and refuses
+   the one on `{u, v}`.
+2. Before the join, while the wall and its two verticals still exist, the
+   operator records what §7.4 needs:
+   - It flags two of the wall's edges: the original boundary edge `e_old` and
+     one vertical, the one from the second to the third vert of the §5 order.
+     With both winding flags clear, that is the vertical at the vert where the
+     region face's loop on `e_old` ended. `use_normal_flip` moves it to the other
+     end.
+     It does not flag `e_dup`, nor the vertical at the wall's first vert. That
+     vertical is flagged only if another selected wall has its second vert
+     there. A successful join removes `e_old` and leaves the flagged
+     vertical. A refused join leaves both.
+   - It appends both ends of `e_old` to an ordered list of verts, each vert at
+     most once.
 
-Because the merges run in lock-step with the boundary walk, the whole
-candidate-vert list is complete before any vertex collapse runs.
+A vert is on the list only if the gate selected a wall at it, joined or
+refused. The list is complete before any vertex collapses.
 
 ### 7.4 The vertex collapse — the live-degree test
 
-After every qualifying wall has been merged, the operator walks the
-collapse-candidate vert list once and applies a single, purely
-*topological* test to each vert, evaluated against the **live**
-disk cycle at that moment:
+After the last wall, the operator walks the vert list of §7.3 once, in order. It
+collapses a vert if two edges or fewer meet at it at that moment, and leaves it
+otherwise. The count includes the effect of earlier collapses. The edge flags of
+§7.3 play no part in this test.
 
-> Collapse the vert if and only if its current disk cycle has **at most
-> two edges** — degree 1 (a loose-edge endpoint) or degree 2 (an
-> edge-pair vert). Otherwise leave it untouched.
+A join removes the boundary edge it runs along, so a vert between two joined
+walls loses both its boundary edges. A vert beside a wall that the gate kept still
+has that wall's boundary edge and its own vertical, so it collapses only if no
+other edge is left there.
 
-There is **no** closed-region-versus-open-boundary signal, no count of
-"how many walls dissolved here versus were kept," and no comparison of
-the survivors against the candidate-edge flags to *decide whether* to
-collapse. The decision is the live degree and nothing else. The
-candidate-edge flag recorded in §7.3 is consulted only *after* the
-decision, to choose **which** of the two surviving edges the collapse
-is taken along (see below). The reason the rule is expressible this way:
-each dissolved wall's join removes exactly the original boundary edge
-that ran into the vert, so a vert whose every incident wall dissolved
-sheds one edge per dissolved wall and is driven down toward degree 2,
-whereas a vert with a surviving (kept) wall retains that wall's vertical
-edge and stays at degree ≥ 3.
+A listed vert never has fewer than two edges. Its own vertical stays until the
+vert collapses. Each surround that a wall joined also keeps a second edge there,
+because the first join gives it the vertical and the next wall on the same
+surround at that vert is then refused. A neighbour that collapses onto the vert
+takes one edge away and brings its own other edge.
 
-The collapse itself uses the edge-collapse mid-level operation (Join Vert, Kill
-Edge — §8.5 of [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md): delete
-one of its two surviving edges and move the other onto the target). Of the two,
-the operator collapses **along the one carrying the collapse-candidate edge
-flag** if either does — that flagged survivor is the wall's vertical side edge
-from §7.3, so the vert is fused *up its own vertical* into its duplicate, and
-the non-flagged survivor (the surround/chain edge the vert sat mid-way on)
-reconnects to the duplicate. If neither edge is flagged, the collapse runs along
-the edge after the disk anchor. On a vert with a single edge it runs along that
-edge.
+**The edge collapsed along.** The collapse is Join Vert, Kill Edge (§8.5 of
+[`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)) with its three options
+`check_double`, `kill_degenerate_faces` and `delete` set. It removes one of the
+two edges, merges the vert into that edge's other end and moves the second edge
+there. The operator looks only at the vert's disk anchor
+([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.1). If the anchor is
+flagged, the collapse runs along it. Otherwise it runs along the edge after the
+anchor, flagged or not.
 
+The anchor is the edge that has been at the vert longest. An original edge is
+older than the vertical, and an edge moved to the vert by an earlier collapse is
+younger. This gives:
+
+| Flagged | Collapse runs along |
+|---|---|
+| One of the two | That one |
+| Both | The anchor |
+| Neither | The edge after the anchor |
+
+In these examples `geom` holds the region's faces with their edges and verts, and
+the winding flags and `use_keep_orig` are clear. In the second and third, every edge of the region without a surround is in `edges_exclude`. Such an
+edge is killed (§4.6), so it gets no wall and leaves no edge at the vert.
+
+- *One flagged, the vertical.* The upright faces `[1, 0, 4, 5]` and `[0, 3, 6, 4]`
+  meet below corner 0 of the cap `[0, 1, 2, 3]`. Vert 0 is left on `{0, 4}` and its
+  flagged vertical, and merges into `0'`.
+- *One flagged, the boundary edge.* The region is `[1, 0, 6]` and `[1, 2, 7]`, with the
+  upright face `[0, 1, 2, 4, 5]` and with `{0, 6}`, `{1, 6}`, `{1, 7}` and `{2, 7}`
+  excluded. The wall on `{0, 1}` joins and the one on `{1, 2}` is refused. Neither
+  flags the vertical at 1, so vert 1 merges into vert 2.
+- *Both flagged.* The region is `[1, 2, 7]` and `[3, 2, 8]`, with the upright face
+  `[1, 2, 3, 4, 5]` and with `{1, 7}`, `{2, 7}`, `{2, 8}` and `{3, 8}` excluded. The wall
+  on `{1, 2}` is refused and the one on `{2, 3}` joins, and both flag the vertical at 2.
+  Vert 2 merges into vert 1 along `{1, 2}`. The vertical survives with its own data and
+  runs from `2'` to 1.
+- *Neither flagged.* The caps `[0, 1, 2]` and `[0, 3, 2]` are wound against each other,
+  with the upright faces `[1, 0, 4, 5]` and `[3, 0, 4, 6]`. Both walls at 0 have it as
+  their first vert. The anchor is `{0, 4}`, so vert 0 merges into `0'` along the vertical.
+
+The choice can show in corner data. In the example at the end of §7.3, let `u`
+collapse first, along the flagged `{u, v}`. Its vertical moves to `v`. Vert `v`
+is then left on two verticals: its own, which no wall flags and which is the
+anchor, and the flagged one from `u`. It merges into `u'` along the flagged one.
+The upright face runs from `v` to `u` and on to `u'`. It ends with its own corner
+values of `u` at `u'` and of `v` at `v'`. A collapse of `v` along its own vertical
+would leave the values of `u` at `v'`.
+
+**What the collapse writes.** It blends no corner or vertex values. In a face that
+runs from the target to the killed vert along the collapsed edge, the corner at the
+target ends with every value the corner at the killed vert had.
+
+If an edge already joins the target to the far end of the moved edge, that older
+edge stays with its data and takes the moved edge's faces. Where several do, the
+lookup of §8.5 step 3 picks one. The operator does not look for duplicate faces.
 This is not the vertex collapse of the dissolve operators
-([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6). It differs from it in three ways:
+([`DISSOLVE_VERTS.md`](DISSOLVE_VERTS.md) §6.6).
 
-- It writes no corner or vertex values. The target is the vert at the other end
-  of the collapsed edge. In a face that runs from the target to the killed vert,
-  the corner at the target ends with every value the corner at the killed vert
-  had.
-- If an edge already joins the target to the far end of the moved edge, that older
-  edge stays with its data and the moved edge is deleted.
-- It kills faces left with two sides, but not a face that duplicates another. It does not
-  look for one.
+**When a face is removed.** A collapse removes a face left with fewer than three
+corners. Here that is always a refused wall whose two lower verts have both
+collapsed, so it stands between two joined walls on one surround. After the
+second collapse the refused wall has two sides: the copy of its boundary edge, and
+the moved edge, which also carries the surround. The moved edge is merged into the
+edge the lookup finds, and the wall is removed after that. Three results follow:
 
-Two faces can end up over the same vertices when the older edge is in the caps. The
-moved edge is then merged into it:
+- *The surround goes to the edge the lookup finds*, even if the refused wall was on
+  another. In the example at the end of §7.3, add a closed tetrahedron to the
+  region with a second edge between `u` and `v`, stored before the boundary edge.
+  Make it symmetric about the plane of the upright face, so that `n_avg` stays
+  perpendicular to that face's normal.
+  Copies keep the storage order, so the lookup finds the copy of the tetrahedron's
+  edge. The surround joins that edge's two faces, and the copy of the boundary edge
+  keeps its cap alone.
+- *The radial entry of the merged edge can depend on the order of the walls.* The
+  moved edge started as a vertical that two walls shared (§7.3), and carries the
+  surround and the refused wall in the order those two walls were built. With one cap on the
+  edge the lookup finds, the walk round it starts at the surround in some runs and
+  at the cap in others.
+- *With no cap on that edge the entry is fixed*, because the surround is alone on
+  it. The copy of an excluded wire edge between `u` and `v` is such an edge.
+
+**Faces over the same vertices.** Two faces can end up there when the older edge is
+in the caps, and all of them stay:
 
 - *Two faces around the region.* The region is the triangles `(v, a, u)` and `(v, b, u)`,
   and the faces `(a, v, u, b, q, p)` and `(b, v, u, a, p, q)` stand around it. Once `v`, `u`,
@@ -1195,15 +1276,6 @@ moved edge is then merged into it:
 - *A face and a cap.* A quad of the region has region faces on two opposite sides, and a
   face outside the region has the same four edges. If its four corners all collapse, that
   face ends up on the four edges of the quad's cap. It is a true duplicate.
-
-All these faces stay.
-
-Beside a refused wall (§7.3) both survivors can be flagged: the wall's boundary
-edge and the vertical. The collapse then runs along the vert's disk anchor
-([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.1). The anchor is
-the oldest edge at the vert, so it is the boundary edge. That edge dies with its
-data. The vertical survives with its own, and now runs from the duplicate to the
-boundary edge's far end.
 
 #### Worked traces — the L-fold and the closed cup collapse alike
 
@@ -1222,7 +1294,7 @@ verdict. Both collapse:
   **degree 2**. The vert collapses, fusing `c` into `c_dup` along the
   flagged wall vertical; the two surrounds end up meeting in a single
   clean edge. The cap's *other* two boundary corners are also on the
-  candidate list — but for the §7.3 reason: each is a corner where exactly
+  vert list of §7.3: each is a corner where exactly
   *one* incident wall dissolved (the surround edges `{1,2}` and `{2,3}`
   shared with the cap put verts 1 and 3 onto the list when their one
   flanking wall dissolved). What keeps them off the collapse, though, is
@@ -1236,20 +1308,17 @@ verdict. Both collapse:
   floor edges are killed by the joins, leaving the corner with its
   pre-existing cup vertical edge and the one new wall vertical — again
   **degree 2**. So the collapse fires at all four corners; each floor
-  corner fuses into its duplicate. **BMesh collapses the closed-cup
-  corners**, exactly as it collapses the L-fold corner. There is no
-  "cup declines" exception — the earlier belief that a closed cup is
-  spared was an unverified assumption and does not match BMesh. An A/B
-  test of the cup must assert the floor corners are collapsed away.
+  corner fuses into its duplicate. An A/B
+  test of the cup must assert that the floor corners are gone.
 
 The contrasting case — the test *declining* — is **not** a closed/open
 distinction and **not** "some neighbouring wall was kept" used as an
-explicit signal. It is simply a candidate vert that is still degree ≥ 3
+explicit signal. It is simply a listed vert that is still degree ≥ 3
 when the walk reaches it. That happens whenever the vert kept any edge
 the joins didn't consume: a surviving (non-orthogonal, non-dissolved)
 wall's vertical, an un-dissolved cap edge, or any third surround edge.
 The L-fold's two mesh-boundary corners above are exactly this: on the
-candidate list, but degree 3, so skipped. Collapsing them would tear a
+vert list, but degree 3, so skipped. Collapsing them would tear a
 surviving wall, which is why the live-degree guard exists — but the
 guard is expressed as a degree count, not as wall bookkeeping.
 
@@ -1880,7 +1949,7 @@ tested as its own case.
   boundary corner (the `corner_of_two_ortho_walls` fixture). With valid
   normals both adjacent walls dissolve, and the shared corner vert is
   reduced to an edge-pair vert and collapsed away. The fixture's other
-  two boundary corners each land on the candidate list because *one*
+  two boundary corners each land on the vert list because *one*
   incident wall dissolved there (their shared surround edge), but they
   retain a surviving wall vertical plus their other surround edge and so
   stay degree 3, so the live-degree test declines them — the same fixture

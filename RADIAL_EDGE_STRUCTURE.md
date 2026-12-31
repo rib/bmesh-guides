@@ -2638,9 +2638,10 @@ that referenced `v_kill` now references `v_target`.
      lookup.
 
    With `check_double` clear, all of them move and stay as parallel edges.
-4. With `kill_degenerate_faces` set, kill every face recorded in step 1: the
-   face and its loops go, its edges stay. This runs after every move, so the
-   loops of a degenerate face already sit on the merged edges.
+4. With `kill_degenerate_faces` set, kill every face recorded in step 1, the
+   last one recorded first: the face and its loops go, its edges stay. This runs
+   after every move, so the loops of a degenerate face already sit on the merged
+   edges.
 5. With `delete` set, free `v_kill`.
 
 **Returns / identity.** Always returns `v_target`; there is no failure return.
