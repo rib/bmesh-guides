@@ -169,9 +169,9 @@ first is stored before the second.
 
 ### 3.3 Cluster for centroid (only if `use_centroid`)
 
-Group the sources by the target they map to. After all sources are marked, for
-each target compute the average of the target's own position plus every source
-position in its cluster, and write that centroid back onto the target. This is
+Group the sources by the target they map to. After all sources are marked,
+compute for each target the average of its own position and every source position
+in its cluster. When all averages are known, move each target to its own. This is
 the *only* geometric effect weld-verts has, and it happens **before** any
 topology surgery so that the later passes see the final positions. When
 `use_centroid` is clear, the target keeps its original position and the sources'
@@ -179,28 +179,33 @@ positions are simply discarded with the sources.
 
 A vertex mapped to itself is not in any group. It is still moved if other sources map to it.
 
-**Chained targets.** The groups are handled one at a time: read the target and its sources, in
-storage order, average them, write the target. In a chain, a source of one group is the target
-of another, and the result depends on whether that one has been written yet. With `a → v` and
-`v → b`, at `x = 0`, `4` and `8`:
+**Chained targets.** In a chain, a source of one group is the target of another. Compute every
+average from the positions before the weld, and only then write any of them. With `a → v` and
+`v → b`, at `x = 0`, `4` and `8`, `v` moves to `(4 + 0) / 2 = 2` and `b` to
+`(8 + 4) / 2 = 6`. No group then reads what another wrote, so the order of the groups and of
+the pairs has no effect. The order in which the vertices are stored changes only the rounding
+of the sums.
+
+BMesh does not do this, and its result for `b` is not fixed. It handles the groups one at a
+time: it reads the target and its sources, averages them and writes the target. The result
+depends on whether a source has been written yet:
 
 | First group | Second group | `b` ends at |
 |---|---|---|
 | `b`: `(8 + 4) / 2 = 6` | `v`: `(4 + 0) / 2 = 2` | 6 |
 | `v`: `(4 + 0) / 2 = 2` | `b`: `(8 + 2) / 2 = 5` | 5 |
 
-BMesh has no fixed order here. It goes through the groups in the order of a hash table keyed by
-the address of the target. The same mesh and map, built again at another address, gave both
-results, for every storage order of `a`, `v` and `b` and both orders of the pairs. A caller
-cannot control it, so there is no BMesh result to match, only a set of possible ones: one for
-each order of the groups.
+It takes the groups in the order of a hash table keyed by the address of the target. The same
+mesh and map, built again at another address, gave both results, for every storage order of
+`a`, `v` and `b` and both orders of the pairs. A caller cannot control it, so there is no single
+BMesh result to match.
 
-An implementation should still give one result for one input. Take the targets in storage order,
-which is one of the orders BMesh can use. In the example, `b` then ends at 5 if `v` is stored
-before `b`, and at 6 if not.
+The average of the positions before the weld is always one of BMesh's possible results. A vertex
+that stays is not a source, so no other group reads it. If BMesh takes the groups of all such
+vertices first, each of them reads only positions that nothing has written yet.
 
-The choice affects only a vertex that stays and has a source that is the target of another
-vertex. In a map without chains no group reads what another writes.
+BMesh's order of the groups matters only for a vertex that stays and has a source that is the
+target of another vertex. In a map without chains, no group reads what another writes.
 
 Note that source **vertex customdata is not interpolated onto the target.** The
 target keeps its own per-vert attributes; the source's per-vert customdata is
@@ -681,9 +686,9 @@ Cases worth calling out because they are easy to get wrong:
   substitutes once per corner (§5.2), so a face that had a corner at `a` goes with `b`.
   Topology, slots and flags are fixed by the map and by how the mesh is stored, free slots
   and the room in the edge pool included (§5.1.1). The order of the pairs in the map has no
-  effect. With `use_centroid`, the position of `c` is not fixed in BMesh (§3.3). Callers
-  that want `a` and `b` both at `c` must map both to `c`. Remove-doubles and find-doubles
-  do.
+  effect. With `use_centroid`, the position of `c` is not fixed in BMesh, and §3.3 says which
+  one to use. Callers that want `a` and `b` both at `c` must map both to `c`. Remove-doubles
+  and find-doubles do.
 
   Concretely, take the `pentagon` (corner ring `0-1-2-3-4`, ring edges
   `{0,1},{1,2},{2,3},{3,4},{4,0}`) under the chained map **`{0 → 1, 1 → 2}`** —
@@ -841,13 +846,16 @@ fn weld_verts(mesh: &mut Mesh, params: WeldVertsParams) {
         }
     }
     if params.use_centroid {
-        // Any order of the targets is one BMesh can use. Storage order makes the
-        // result of a chained map the same each time (§3.3).
-        for v_tar in verts_of_mesh(mesh) {
-            let Some(sources) = clusters.get(v_tar) else { continue };
+        // All averages before any write: in a chained map, a source can be the
+        // target of another group (§3.3).
+        let mut moves = Vec::new();
+        for (v_tar, sources) in &clusters {
             let mut sum = position(mesh, v_tar);
             for &s in sources { sum += position(mesh, s); }
-            set_position(mesh, v_tar, sum / (sources.len() + 1) as f32);
+            moves.push((v_tar, sum / (sources.len() + 1) as f32));
+        }
+        for (v_tar, centroid) in moves {
+            set_position(mesh, v_tar, centroid);
         }
     }
 
@@ -990,8 +998,8 @@ Three points qualify the comparison:
   the canonical comparison.
 
 - **Centroids in a chained map.** The position of a vertex that stays and has a target among
-  its sources is not fixed in BMesh (§3.3). Leave it out, with the normals of the faces on it,
-  or check that it is one of the possible positions.
+  its sources is not fixed in BMesh (§3.3). Compare it with the average of the positions before
+  the weld instead, and leave out the normals of the faces on it.
 
 The canonical comparison ignores storage. To test the slots, compare the faces in storage
 order, then make a few vertices, edges and faces after the weld and compare where they go.
