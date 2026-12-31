@@ -454,11 +454,14 @@ two steps left them (§4, §5).
 
 An isolated input vert is one named in `geom` with no named edge and no
 named face touching it (§3.4). After duplication it has a duplicate at
-the same position but nothing connecting them. To keep the duplicate from
-being a true orphan, the operator builds a wire edge between original and
-duplicate, picking the endpoint pair so the new edge winds consistently
-with any wire-endpoint state the original already had (so that subsequent
-extrudes of the chain continue to grow outward).
+the same position but nothing connecting them. The operator joins the two
+with a wire edge. The wire stores the original as its first vert and the
+duplicate as its second. It stores them the other way round if the original has
+exactly one edge, that edge has no face, and the original is its first vert.
+The wire then continues the direction of the existing edge. This is the rule of
+per-vertex extrude (§11.1). For example, name verts `0` and `1`, the ends of a
+loose edge stored as `(0, 1)`, and leave the edge unnamed: the wires are stored
+as `(0', 0)` and `(1, 1')`.
 
 The wires are made after every wall. BMesh keys the isolated-vert map by address and
 visits it in hash order, which is neither storage order nor address order. It can differ
@@ -655,13 +658,13 @@ of its two vertical edges.
 
 ### 4.4 Vertical edge hflag inference
 
-Region extrude sets the seam and smooth bits of each vertical edge it
-creates, from `v_old` up to `v_dup`, from the duplicates of the original
-edges at `v_old` that carry two or more input faces. No other flag is
-inferred: the edge starts unselected and visible.
+Region extrude creates each vertical edge between `v_old` and `v_dup`.
+It sets the edge's seam and smooth bits from the duplicates of the
+original edges at `v_old` that carry two or more input faces. No other
+flag is inferred: the edge starts unselected and visible.
 
-When wall construction has to create the vertical edge from `v_old` to
-`v_dup` (§4.5 reuses an existing one without reading anything), it first
+When wall construction has to create the vertical edge between `v_old`
+and `v_dup` (§4.5 reuses an existing one without reading anything), it first
 reads the disk cycle of `v_dup`, the top of the column, and keeps every
 edge there with two or more faces. Those are exactly the duplicates of the
 original edges at `v_old` that carry two or more input faces. The set
@@ -752,8 +755,38 @@ pass. Each takes the newest-freed edge slot, and a new one only when none is fre
 - before the call, if the copies left it free.
 
 BMesh visits the boundary map in hash order, like the isolated-vert map (§3.5), so the
-order in which the walls are made is not fixed. Within one wall it is: the vertical at
-the wall's second corner is made before the one at its first, where both are missing.
+order in which the walls are made is not fixed. The order of the two verticals within
+one wall is fixed. Call the first two verts of the wall's §5 order its *first* and
+*second* corner:
+
+1. If the vertical at the second corner is missing, make it, with the original as its
+   first vert and the duplicate as its second.
+2. If the vertical at the first corner is missing, make it, with the duplicate as its
+   first vert and the original as its second.
+
+The stored ends follow the wall's loops: the wall runs up the vertical at its second
+corner and down the one at its first. A wall that finds a vertical in place leaves its
+slot and its stored ends alone. A vert can be the second corner of one wall and the
+first of the next, so the wall that made the shared vertical decides its ends. The walls
+of a loose named edge (§8.3) follow the same two steps, and share the vertical at a
+corner of the region. Edge-only extrude stores the same ends but makes the two in the
+other order (§10).
+
+Example: a wall with first corner `0` and second corner `1`, and one with first corner `1`
+and second corner `2`. The verticals are made in this order:
+
+| Wall built first | Verticals, by stored ends |
+|---|---|
+| `0–1` | `(1, 1')`, `(0', 0)`, `(2, 2')` |
+| `1–2` | `(2, 2')`, `(1', 1)`, `(0', 0)` |
+
+`use_normal_flip` swaps the two corners of every wall, and with them the order and the
+stored ends.
+
+A later extrude reads these ends if the vertical has lost its faces, for example after
+its walls are deleted. Named in `geom` as a loose edge, it then gives its wall the
+winding of its stored ends (§5). While a face is on it, the winding does not depend on
+them.
 
 ### 4.6 `edges_exclude`
 
@@ -874,7 +907,8 @@ copy of whichever vert the input face's loop on `e_old` started at.
 The four verts go to face construction in that order. The edges around the
 quad are `[e_old, side_a, e_dup, side_b]`, where `side_a` is the vertical
 edge at the second vert of the order and `side_b` the one at the first.
-Either may already exist from a neighbouring wall (§4.5).
+Either may already exist from a neighbouring wall. §4.5 gives the order in
+which the missing ones are made and the ends they store.
 
 The default branch makes the wall's loop on `e_dup` run opposite the
 duplicate face's loop there, which is what consistent winding needs
@@ -1308,7 +1342,7 @@ edge is killed (§4.6), so it gets no wall and leaves no edge at the vert.
   `[1, 2, 3, 4, 5]` and with `{1, 7}`, `{2, 7}`, `{2, 8}` and `{3, 8}` excluded. The wall
   on `{1, 2}` is refused and the one on `{2, 3}` joins, and both flag the vertical at 2.
   Vert 2 merges into vert 1 along `{1, 2}`. The vertical survives with its own data and
-  runs from `2'` to 1.
+  now joins 1 and `2'`.
 - *Neither flagged.* The caps `[0, 1, 2]` and `[0, 3, 2]` are wound against each other,
   with the upright faces `[1, 0, 4, 5]` and `[3, 0, 4, 6]`. Both walls at 0 have it as
   their first vert. The anchor is `{0, 4}`, so vert 0 merges into `0'` along the vertical.
@@ -1772,6 +1806,19 @@ The phases:
    first vert, and true when the edge has no loop, then combined with
    `use_normal_flip` as in region extrude.
 
+   Walls share verticals, and store their ends, as in §4.5. Where both of a
+   wall's verticals are missing, the one at the first corner is made before
+   the one at the second, the reverse of region extrude. With
+   `use_normal_flip` clear, a lone loose edge stored as `(0, 1)` has a wall
+   with first corner `1`, so its verticals are `(1', 1)` and then `(0, 0')`.
+   Region extrude with both winding flags clear gives the same edge a wall
+   with first corner `0`, and makes `(1, 1')` and then `(0', 0)`.
+
+   The verticals are made after all the copies. Each takes the newest-freed
+   edge slot that the copies left, and a new one when none is left. Nothing
+   is deleted here, so every such free slot was free before the call. The
+   order of the walls is not fixed, as in §4.5.
+
 Edge-only extrude has no deletion phase — the originals are kept,
 because they may still be attached to non-input faces in the surround.
 The result is "each input edge has a quad lifted off it; if the input
@@ -1954,6 +2001,12 @@ the order of the copies (§3.4) and, with every wall under one name, which face 
 walls (§6), subject to the two exceptions of §7.3. It must leave out what follows from the
 order of the walls and of the isolated-vert wires, which is not fixed (§3.5, §4.5): which
 wall is in which slot, and the places of the verticals and of those wires.
+
+The stored ends of the isolated-vert wires are fixed (§3.5). So are those of a vertical
+whose vert is the first corner of every wall there, or the second corner of every wall
+there; a vertical with one wall is the simplest case. Compare these always. The ends of
+any other vertical depend on which wall was built first. If both meshes build the walls
+in one order, the slots and stored ends of all verticals must agree.
 
 The walls that `use_dissolve_ortho_edges` picks must be the same. The sum, its
 order, the fallback and the cutoff of §7.2 are part of the contract, on the
