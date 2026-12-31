@@ -81,17 +81,24 @@ A picture of a simple case — a 3×3 quad grid with the centre face tagged —
 clarifies the roles before we discuss the algorithm:
 
 ```
-                                                ┌────────┐
-       ┌────┬────┬────┐       ┌────┬────┬────┐  │┌──────┐│
-       │    │    │    │       │    │    │    │  ││      ││
-       ├────┼────┼────┤       ├────┼────┼────┤  │└──────┘│
-       │    │ TT │    │  -->  │    │ tt │    │  └────────┘
-       ├────┼────┼────┤       ├────┼────┼────┤
-       │    │    │    │       │    │    │    │
-       └────┴────┴────┘       └────┴────┴────┘
-                                                inset face
-            before                 after        in cross-section
+            before                              after
+
+ ○───────○───────○───────○         ○───────○───────○───────○
+ │       │       │       │         │       │       │       │
+ ○───────A───────B───────○         ○───────A───────B───────○
+ │       │       │       │         │       │ ╲   ╱ │       │
+ │       │       │       │         │       │  a─b  │       │
+ │       │  TT   │       │         │       │  │t│  │       │
+ │       │       │       │         │       │  d─c  │       │
+ │       │       │       │         │       │ ╱   ╲ │       │
+ ○───────D───────C───────○         ○───────D───────C───────○
+ │       │       │       │         │       │       │       │
+ ○───────○───────○───────○         ○───────○───────○───────○
 ```
+
+The smaller face `a b c d` is the original centre face, moved in its plane. The
+sloping edges `A–a`, `B–b`, `C–c` and `D–d` join each old corner to its moved copy
+and bound the four wall quads. The eight neighbours keep `A` to `D` and do not move.
 
 The four edges of the centre face are all mixed-radial: their tagged side is
 the centre face, their untagged side is one of the four neighbours. Each of
@@ -130,9 +137,11 @@ the bookkeeping of earlier ones.
    on, the customdata of every face at a seam end, tagged or not, is rebaked
    from the snapshot taken in §4.5, using the new corner positions in that
    face's plane.
-5. **Build wall quads** (§6). For each boundary edge's `SplitEdge` record,
-   build a four-vert face spanning the original (untagged-side) edge and its
-   new (tagged-side) copy. Copy or merge loop customdata across the seam.
+5. **Build walls** (§6). For each boundary edge's `SplitEdge` record, build a
+   face spanning the original (untagged-side) edge and its new (tagged-side)
+   copy. It has four vertices, or three if only one end of the seam split. If
+   neither end split there is no wall. Copy or merge loop customdata across
+   the seam.
 
 If `depth` is non-zero, a sixth pass (§8) recomputes the inward face normals
 on the tagged region's verts and lifts every tagged-region vertex (boundary
@@ -342,18 +351,36 @@ fan-instance that lies on the *tagged* side, computes a direction and a
 distance for it to move inward, and applies the displacement.
 
 A seam endpoint that vertex-separate returns as a single fan gets no in-plane
-offset, even though it has tagged-side seam edges. This happens where a declined
-edge (§4.1) keeps the faces on both sides of the seam in one fan. With
-`use_boundary` off, take faces `[0,1,2]` and `[0,1,3]` selected, and `[1,0,4]` and
-`[0,2,4]` not. The one seam is `{0,2}`. Vertex 0 has one fan and no in-plane offset,
-while vertex 2 splits and its region copy moves. The wall is a triangle (§6.1).
-With `use_boundary` on, `{0,3}` would be a seam too, and its fabricated wire would
-split vertex 0.
+offset, however many tagged-side seam edges it has and whatever the switches say. It
+keeps its position exactly. This happens where a declined edge (§4.1) keeps the faces
+on both sides of the seam in one fan. With `use_boundary` off, take faces `[0,1,2]` and
+`[0,1,3]` selected, and `[1,0,4]` and `[0,2,4]` not:
 
-The test is the number of fans. If a third, unconnected fan also touches the vertex,
-the vertex splits, and the fan that holds both halves of the seam is offset like any
-other with a tagged-side seam edge. Its wall is still a triangle, because the halves
-still share that end.
+```
+ at vertex 0, going round:
+
+   e_new{0,2} ─ [0,1,2] ─ {0,1} ─ [1,0,4] ─ {0,4} ─ [0,2,4] ─ e_old{0,2}
+                            │
+                          [0,1,3] ─ {0,3}
+```
+
+The one seam is `{0,2}`. The declined edge `{0,1}` joins both halves into one fan, so
+vertex 0 stays put, while vertex 2 splits and its region copy moves. The wall is a
+triangle (§6.1). With `use_boundary` on, `{0,3}` would be a seam too, and its fabricated
+wire would split vertex 0.
+
+Two seams can end at such a vertex. Select `[0,1,2]` and `[0,1,3]` and leave `[0,1,4]`,
+`[0,2,4]` and `[0,3,4]`. Both `{0,2}` and `{0,3}` are seams and vertex 0 has one fan. It
+stays put with `use_edge_rail` on or off, and with `use_boundary` on or off.
+
+Both ends of a seam can be like this. Select `[0,1,2]`, `[0,1,3]` and `[1,2,3]` and leave
+`[0,1,4]`, `[1,2,4]` and `[0,2,4]`, with `use_boundary` off. The one seam is `{0,2}`, and
+neither end splits. No vertex moves in the plane and no wall is built (§6.1).
+
+The test is the number of fans at the vertex. If a third, unconnected fan also touches it,
+the vertex splits, and the fan that holds both halves of the seam is offset like any other
+with a tagged-side seam edge. The outside faces in that fan move with it. Its wall is still
+a triangle, because the halves still share that end.
 
 The depth pass treats the unsplit vertex as any other end of an `e_new`: it rebuilds
 the normal and lifts the vertex (§8). The outside faces on that vertex rise with it.
@@ -610,7 +637,11 @@ wanted when the selection corner is an explicit feature edge. The rule:
   far vertex (using the *pre-inset* coordinates of the far vertex, stored
   on first sight in a separate `vert_coords` map — using current coordinates
   would feedback-loop because the far vertex itself may have been moved by
-  a previous fan-instance).
+  a previous fan-instance). Record the position of each fan-instance just before
+  its own offset step, whether or not it then moves, and that of a vertex left as
+  a single fan too. A far vertex with no record has not moved, so its current
+  position serves. When the glue (§5.4) merges a fan-instance away, drop its
+  record.
 - Apply the same `use_even_offset` scaling as in the bisector case but
   using this slide direction (`tvec`) and one of the two seam tangents as
   the input pair to the shell function (whichever forms a larger angle with
@@ -758,16 +789,24 @@ seam end in the same fan (§5), and distinct otherwise. Phase five builds a face
 
 ### 6.1 Vert ordering
 
-The four-vertex array is assembled in a winding-preserving order, with two
-slots for the new (tagged) edge's verts in the reverse of the order the seam
-loop sees them and up to two slots for the old (untagged) edge's verts in the
-*opposite* order to those. If `v1_new == v1_old`, that vertex is contributed
-only once; same for `v2`. The resulting face is therefore a *triangle* if exactly one
-endpoint coincides, a *quad* if neither does, and *degenerate* (only two
-distinct verts) if both coincide — in which case the wall face cannot be
-built and that seam edge contributes no wall (this happens only in
-pathological setups where both halves end in the same fan at both endpoints,
-which is hard to reach in practice).
+Let the seam loop run from `P` to `Q` along the inset face. The wall's cycle starts on
+`e_new`, against the seam loop, and comes back along `e_old`:
+
+```
+quad       Q_new  P_new  P_old  Q_old
+P splits   Q      P_new  P_old
+Q splits   Q_new  P      Q_old
+```
+
+An end whose halves share a vertex contributes it once, so the wall is a triangle if one
+end is like that. If both are, only two vertices are left and no wall is built. `faces.out`
+has nothing for that seam, and its `e_new` and `e_old` stay as two parallel edges between
+the same vertices, the inset face on one and the outside faces on the other. §5 gives a
+mesh for each case.
+
+A wall takes an existing edge between two of its vertices if there is one and creates it
+otherwise. Two walls that end at the same two copies of a vertex therefore share a side
+edge, whichever of the copies is the moved one for each wall.
 
 The wall face is created **using the tagged inset face as its attribute
 template** — it inherits the inset face's customdata, material, and *face
@@ -792,11 +831,13 @@ to name them by which seam edge they sit on:
 
 All of the wall's loops take their customdata from the **tagged inset face**. The
 untagged neighbour never contributes. Each loop of a wall quad copies the
-inset-face corner at its own end of the seam edge (§6.2.1; §6.2.2 gives the
-triangle), and the two sides differ in when they read it:
+inset-face corner at its own end of the seam edge (§6.2.1). A triangular wall differs
+(§6.2.2). The two sides differ in when they read it:
 
 - **Near loops** copy the inset face's loops in their *current* state, after the
-  phase-four re-interpolation (§7) has rebaked them at the moved positions.
+  phase-four re-interpolation (§7) has rebaked them at the moved positions. The
+  current state includes what the merges of earlier walls wrote (§6.3), since each
+  wall is filled and merged before the next one is built.
 - **Far loops** copy the inset face's loops as they were *before* the offset. With
   `use_interpolate` on, that is the corner's block in the §4.5 snapshot. With it
   off there is no snapshot and no rebake, so the live loop still holds the same
@@ -853,20 +894,98 @@ around the inside of an L and on a fan.
 
 #### 6.2.2 A triangular wall
 
-This case is from reading the reference; no fixture has run it. It needs a seam
-edge with an end where both halves are in the same fan (§6.1). Below, that end is
-the one that did not split. The wall then has three loops:
-`near@Q`, `near@P` and one far loop, at the original copy of the end that split.
-The near loops are filled as above. Two more copies follow, both of pre-offset corners:
+A wall is a triangle when one end of its seam has both halves on one vertex (§6.1).
+Below, "`P` splits" means that only the halves at `P`, where the seam loop starts, are on
+different vertices, and "`Q` splits" the same for its end. The shared vertex usually stays
+in place, but with a third fan it moves (§5).
 
-- The far loop copies `src@P`, whichever end split. If that end is `Q`, the far
-  loop sits at `Q`'s original vertex and holds `P`'s value.
-- `near@Q` copies `src@Q`, which replaces the rebaked value it had just received.
-  With `use_interpolate` off this changes nothing.
+```
+       P splits                          Q splits
 
-The §6.3 merge does not use a triangle's side edge both times. One run uses
-`e_new`. The other uses the side edge if `P` split, and `e_old` if `Q` split. In
-that last case the merge can also write to the untagged neighbour's corner at `P`.
+        near@P ●                                  ● near@Q
+              ╱│                                  │╲
+      e_new  ╱ │ side edge             side edge  │ ╲  e_new
+            ╱  │                                  │  ╲
+    near@Q ●───● far@P                      far@Q ●───● near@P
+           e_old                                 e_old
+
+  cycle: near@Q, near@P, far@P         cycle: near@Q, near@P, far@Q
+```
+
+**The fill.** `src@P` and `src@Q` are the inset-face corners of §6.2.1. Do these copies in
+order:
+
+| Loop | Copies | Value read |
+|---|---|---|
+| `near@Q` | `src@Q` | current |
+| `near@P` | `src@P` | current |
+| `near@Q` again | `src@Q` | before the offset |
+| the far loop | `src@P` | before the offset |
+
+The far loop copies `src@P` whichever end splits. If `Q` splits, it sits at `Q`'s original
+vertex and holds `P`'s value, in every layer. `near@Q` ends with the value from before the
+offset. With `use_interpolate` off the two reads of `src@Q` are the same. With it on they
+differ where `Q` moved, and where the rebake rounded a value: if the corner at an unmoved
+`Q` holds the integer `16777217`, the rebake leaves `16777216` on `src@Q` and `near@Q`
+holds `16777217`.
+
+**The merge.** With `use_interpolate` on and a blendable layer present, the wall makes two
+runs of the §6.3 merge, as a quad does. Both are at the corner pair's vertex `v = P` (its
+moved copy, if `P` splits). For "side edge" in §6.3 read the run's connecting edge, and for
+"rim vertex" the end of that edge other than `v`. In the second run that end is `Q`, on the
+inset side:
+
+| Run | Connecting edge | Face B | Rim pair (the gate) | Corner pair |
+|---|---|---|---|---|
+| first, `P` splits | the side edge | the other wall on it | far loop, B's loop at `P`'s original vertex | `near@P`, B's loop at `v` |
+| first, `Q` splits | `e_old` | the untagged neighbour | far loop, the neighbour's corner at `Q`'s original vertex | `near@P`, the neighbour's corner at `P` |
+| second, either | `e_new` | the inset face | `near@Q`, `src@Q` | `near@P`, `src@P` |
+
+Each run needs its connecting edge to have exactly two faces at that moment, this wall
+included. The first run with `P` split is therefore skipped until a second wall stands on
+the side edge, and the first run with `Q` split is skipped if the seam had two or more
+untagged faces. `e_new` always has two.
+
+Each run is the whole of §6.3 steps 4 to 8, with the early-out and the step-7 walk. The
+writes named below are those of steps 6 and 8. The walk can add others.
+
+*First run, `P` splits.* This is the ordinary run of a quad wall at `P`.
+
+*First run, `Q` splits.* The gate compares values from the two ends of the seam: the inset
+face's at `P`, from before the offset, and the neighbour's current value at `Q`, which the
+merge of an earlier wall may have written. A UV that is continuous
+and not constant along the seam keeps it shut. If it passes, `behind_wall` is `src@P`, across
+`e_new`, and `behind_B` is reached across the neighbour's other edge at `P`. The
+neighbour's corner at `P` and `behind_B` both take `src@P`'s value, although both can be
+outside the region. Until then they hold their rebaked values, since §7 runs before any wall
+is built, or what the merge of an earlier wall wrote there.
+
+*Second run.* The gate compares `src@Q` before and after the offset and any earlier
+merges. It passes where `Q` did not move, and fails as a rule where it did, unless the inset
+face's UV hardly changes between the two places. The loops behind are:
+
+- `behind_wall` is across the wall's other edge at `P`. If `P` splits, that is the side
+  edge. It leads to the wall already standing there, or, if there is none, back to `near@P`
+  itself. If `Q` splits, it is `e_old`, which leads to the neighbour's corner at `P`.
+- `behind_B` is across the inset face's edge arriving at `P`.
+
+`behind_wall`'s value goes to `behind_B`, `near@P` and `src@P`. With `P` split and no
+other wall there, that writes the inset face's own value onto the next face's corner. With
+`Q` split, it writes the untagged neighbour's value onto the inset face, unless the first
+run has already given the neighbour the inset face's value. The order of the two runs shows
+in that case.
+
+Example, on the first mesh of §5 with its faces stored in the order given there and every
+face reversed, so that `P` is 0 and `Q` is 2. Three faces meet on `{0,1}`. The one after the
+inset face in the radial cycle is `[3,1,0]`, so `behind_B` of the second run is there.
+The inset face `[2,1,0]` has UV `a` at all its corners. Its untagged neighbour `[4,2,0]`
+has UV `d` at 0.
+
+- The neighbour has `a` at 2. The first run passes and writes `a` to the corners at 0 of
+  `[4,2,0]` and `[4,0,1]`. The second run then copies `a` from the neighbour. The
+  inset face keeps `a`, and the corner of `[3,1,0]` at 0 gets it too.
+- The neighbour has another value at 2. The first run fails. The second passes and writes
+  `d` to `near@P` and to the corners at 0 of the inset face and of `[3,1,0]`.
 
 #### Why "all from the tagged face" still reads as transparent for math layers
 
@@ -955,17 +1074,16 @@ end and `B` its corner at the `v2` end. `e_new` is on the *bottom* row here,
 opposite to its place in §6.2.1's diagram:
 
 ```
-        far loops (e_old, old edge)               near loops (e_new, tagged edge)
-        snapshot of inset corners                 live (rebaked) inset corners
-                 │                                          │
-   wall corner   ▼            wall quad                     ▼   wall corner
-   v1_old ●───────────────────────────────────────────────● v2_old
-          │  far = 10            far = 10                   │
-          │  (snapshot at        (snapshot at              │
-          │   inset corner A)     inset corner B)           │
-   v1_new ●───────────────────────────────────────────────● v2_new
-             near = 10              near = 10
-             (rebaked corner A)     (rebaked corner B)
+   wall corner                                                wall corner
+   v1_old ●──────────────────── e_old ────────────────────────● v2_old
+          │  far = 10    ◄── far loops: snapshot ──► far = 10 │
+          │  (snapshot of A)                  (snapshot of B) │
+          │                                                   │
+          │                    wall quad                      │
+          │                                                   │
+          │  (rebaked A)                          (rebaked B) │
+          │  near = 10   ◄── near loops: live ─────► near = 10│
+   v1_new ●──────────────────── e_new ────────────────────────● v2_new
 ```
 
 At each end the near and far loops read the same corner, the near loop after the
@@ -1016,61 +1134,57 @@ a layer would at best be a no-op and at worst *force* one corner's value onto
 the other and clobber it.
 
 The merge step (only run if `use_interpolate` and any loop layer is marked
-as having math) addresses this. It is driven by **two invocations per wall
-face**, one keyed on **each of a quad wall's two side edges** (§6.2.2 gives the
-triangle) — the side edge,
-which this guide labels `side_edge`, being one of the two edges of the wall
-quad that run from a **rim (outer) vertex** down to a **moved inset boundary
-corner** `v` (i.e. the two edges of the wall that are *neither* the inset-side
-edge `e_new` *nor* the rim-side edge `e_old`). (§6.3.1.1 uses the same
-`side_edge` label when it resolves *which* side edge keys the hub invocation.)
-Each invocation
-fires only if that side edge is **manifold** (exactly two faces). Call the
-wall that owns the invocation **wall A** and the **face across the side
-edge** (the side edge's radial-other face) **face B**. The three things
-worth knowing about face B up front, because they are what the source's own
-invariants pin down:
+as having math) addresses this. Each wall makes two runs of it, right after its own
+loops are filled and before the next wall is built. Walls are built in `SplitEdge` order
+(§4.2). In the wall's cycle (§6.1) the first run is on the edge from `near@P` to the loop
+after it, and the second on the edge from the cycle's fourth loop to its first. On a quad
+these are the two side edges, at `P` and then at `Q`. §6.2.2 gives the triangle.
 
-- Wall A and face B **share the side edge** and therefore share both its
-  endpoints: the rim vertex and the moved corner `v`.
-- Face B may be a *neighbouring wall* (where two walls abut along a side
-  edge) or an adjacent *inset/region face* (where an inset face is wedged
-  against the wall's side edge) — the merge mechanics do not branch on
-  which. What it relies on is only that face B exists (manifold side edge)
-  and carries a loop at each shared endpoint. **But which one it is at a
-  moved fan hub is not arbitrary** — there, the hub invocation always keys on
-  the side edge to the *original (un-inset) centre*, so face B is the
-  neighbouring arc-end **wall**, and that is what makes the behind pair the
-  two symmetric arc-end inset faces. §6.3.1.1 derives this; an implementation
-  that keys the hub invocation on the inset edge instead (so face B comes out
-  as the adjacent inset face) computes the wrong behind pair.
-- Each invocation operates at the moved corner `v` at the foot of the side
-  edge.
+This guide labels a quad's edge `side_edge`. It runs from a **rim (outer) vertex** down to
+a **moved inset boundary corner** `v`, and is neither the inset-side edge `e_new` nor the
+rim-side edge `e_old`. (§6.3.1.1 uses the same label when it resolves *which* side edge
+keys the hub run.) A run fires only if its edge has exactly two faces at that moment.
+Of two walls that share a side edge, the one built first finds one face there and does
+nothing, and the one built second makes the run. A third wall on the same edge finds three
+faces and does nothing, but the second wall's run has already been made. A pass over the
+finished walls gives other results: it finds three faces on such an edge and skips it, and it
+sees values that later walls would have written.
 
-This is the single most error-prone part of the whole operator to locate,
-because the four loops the merge reads sit at **two different vertices** and
-the gate's loops are *not* at `v`. The exact anchoring:
+Call the wall that makes the run **wall A** and the **face across the side
+edge** (the side edge's radial-other face) **face B**. Three facts about face B:
+
+- Wall A and face B share the side edge and therefore both its endpoints, the rim
+  vertex and the corner `v`. Each run operates at `v`.
+- Only walls stand on a side edge, so face B of a run on a side edge is another wall. A
+  triangular wall also runs on `e_new`, where face B is the inset face, and on `e_old`,
+  where it is the untagged neighbour (§6.2.2).
+- At a moved fan hub between two quad walls, the run is on the side edge to the original
+  (un-inset) centre. Face B is the other arc-end wall, and the behind pair is on the two
+  arc-end inset faces. §6.3.1.1 derives this. An implementation that runs on `e_new` there
+  computes the wrong behind pair.
+
+The run uses three loop pairs, six loops, at two different vertices. The gate's
+pair is at the rim, not at `v`:
 
 ```
-                 rim vertex  (the outer/untagged vertex; gate loops live here)
-                      ●
-          rim_wall   /│\  rim_B            rim_wall on wall A, rim_B on face B,
-          (wall A) ▒▒/ │ \  (face B)       both anchored at the RIM vertex
-                  / s│i \                   side edge (the vertical line
-                 /  d│d  \                  rim↔v): manifold, shared by
-                /   e│e   \                 wall A and face B
-               /     │     \
-              /      │      \               corner_wall (wall A) and corner_B
-             /       │       \              (face B) are TWO LOOPS on ONE vertex
-                     ●                      v at the foot of the side edge —
-                     v   ◄── (same vertex v, two loops corner_wall / corner_B)
-           ┌─────────┴─────────┐
-       wall A's other          face B's other       behind_wall/behind_B reached
-       edge at v               edge at v            by crossing wall A's / face B's
-           │                       │                OTHER edge at v (the edge at v
-      behind_wall            behind_B               that is not the side edge),
-           ▓▓▓ inset face(s) ▓▓▓                    landing on the loop one face in
+                             rim vertex
+                                 ●
+                        rim_wall │ rim_B
+                                 │
+               wall A            │ side edge          face B
+                                 │
+                     corner_wall │ corner_B
+       ──────────────────────────●──────────────────────────
+         A's other edge at v     v     B's other edge at v
+                     behind_wall   behind_B
+                          (inset faces)
 ```
+
+A loop's place in a pair says which face and which vertex it is at, not which way the
+face runs along the side edge. In a consistently wound pair only one of the two faces has a
+loop at `v` that starts the side edge. The other runs down it from the rim, so its loop
+on the side edge is its rim loop, and its corner at `v` is the next one. §6.3.1.1 has
+an example with two walls.
 
 The three loop pairs, by anchor and host face:
 
@@ -1088,12 +1202,13 @@ The three loop pairs, by anchor and host face:
    `rim_wall` on the same face as `corner_wall` (wall A) and `rim_B` on the
    same face as `corner_B` (face B).
 
-2. **Corner pair — at the moved corner `v`.** `corner_wall` is wall A's loop
-   on the side edge, anchored at `v`; `corner_B` is face B's loop on the
-   *same* side edge, anchored at `v`. Both corner loops are anchored at the
-   moved corner `v` — the merge corner. Each corner loop is on the same face
-   as its rim partner (`corner_wall`/`rim_wall` on wall A,
-   `corner_B`/`rim_B` on face B).
+2. **Corner pair — at the moved corner `v`.** `corner_wall` is wall A's corner
+   at `v`, and `corner_B` is face B's corner at `v`. In a consistently wound
+   pair only one of them starts the side edge. The other face reaches `v` at
+   the end of the side edge, so its corner there starts its other edge at `v`.
+   Find each by its face and vertex, not by asking for the face's loop on the
+   side edge. Each corner loop is on the same face as its rim partner
+   (`corner_wall`/`rim_wall` on wall A, `corner_B`/`rim_B` on face B).
 
 3. **Behind pair — at the moved corner `v`, one face further in.** From each
    corner loop, cross that loop's face's **other** edge at `v` — the edge at
@@ -1102,30 +1217,34 @@ The three loop pairs, by anchor and host face:
    face across it, anchored at the same `v`. Call these `behind_wall` and
    `behind_B`. They share the corner `v` by construction.
 
-   > **The edge to cross is the face's *other* edge at `v`, not "the inset
-   > face's inner edge."** The behind step starts on the corner loop and
-   > takes **one radial step** across that face's non-side edge at `v` — for
-   > wall A this is the wall↔inset boundary edge, landing on the inset face.
-   > It does **not** start on an inset-face loop and walk deeper along an
-   > inset-face interior edge. Keying the behind step on the side edge — or
-   > on an inset-face interior edge — finds the wrong face (or no second
-   > face) and the merge degenerates to a no-op; on a high-valence fan that
-   > mistake makes the behind lookup return nothing for *every* invocation,
-   > which is exactly the failure mode of a hub-fan implementation that never
-   > merges. The correct edge is uniquely each face's edge at `v` other than
-   > the side edge, and it always has a face across it, so the behind lookup
-   > resolves on a triangle fan and a low-valence corner alike.
+   The step starts on the corner loop and not on a loop of an inset face. For a
+   quad wall A it crosses `e_new` and lands on the inset face. These rules
+   settle the other cases:
+
+   - **Which edge.** If wall A runs from `v` to the rim, as in its first run, A's other
+     edge is the one arriving at `corner_wall` and B's is the one leaving `corner_B`. If A
+     runs from the rim to `v`, as in its second run, A's is the one leaving and B's the one
+     arriving. For B this supposes that it runs along the side edge the opposite way.
+     If B is wound the same way as A, the edge picked for B is the side edge itself, and
+     crossing it gives `behind_B = corner_wall`. Do not correct this: B's true other
+     edge gives a different result.
+   - **Crossing.** Take the face's own loop on that edge, step to the next loop in the
+     radial cycle, and take that face's loop at `v`. With three or more faces on the edge
+     this is the next one in radial order. A wall's loop joins the cycle last
+     ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)), and walls not built yet are not in it. With
+     one face, the step returns to the loop it started from, which is then the
+     behind loop. The run goes on.
 
 Then the algorithm, in execution order:
 
 4. **Same-behind-face early-out.** Before doing anything else, test whether
-   `behind_wall` and `behind_B` lie on the **same inset face**. If they do, the
-   corner has no further divergence to reconcile and the whole invocation
+   `behind_wall` and `behind_B` lie on the **same face**. If they do, the
+   corner has no further divergence to reconcile and the whole run
    **returns immediately, before touching anything** (this is the common
    low-valence corner — a single inset face fills the wedge between the two
    walls). This test is the **very first thing the merge does**: it
    short-circuits the gate, the step-6 collapse, and the propagation walk all at
-   once. Only invocations whose behind pair lands on two *distinct* inset
+   once. Only runs whose behind pair lands on two distinct
    faces proceed to step 5.
 5. **Gate.** Checks that the **rim pair had equal values** — i.e. that
    wall A's and face B's *rim-vertex* loops agree. Because the wall's rim
@@ -1139,7 +1258,7 @@ Then the algorithm, in execution order:
    exercises the merge-fires path and a fixture with a per-face-constant or
    island-boundary UV at the rim exercises the merge-skips path — see
    §6.3.2.) The gate is reached only after the step-4 early-out has let the
-   invocation through.
+   run through.
 
    > **The equality test is fuzzy, not bit-exact — and this is load-bearing.**
    > Every value comparison the merge performs — the gate here, *and* the
@@ -1180,10 +1299,10 @@ Then the algorithm, in execution order:
    blendable layer**, **`behind_wall`'s original §7 value** for that layer — a
    *single* behind-face value, not an average of the two. Non-blendable layers
    at `behind_B` are untouched and keep their own §7 values.
-   `behind_wall` here is the loop reached by crossing
-   wall A's inset edge (step 2), i.e. the **A-side** behind loop of *this*
-   invocation.
-   The reconciled value the invocation then propagates (`data_src`) is this
+   `behind_wall` here is the loop reached across
+   wall A's other edge at `v` (step 3), i.e. the **A-side** behind loop of *this*
+   run.
+   The reconciled value the run then propagates (`data_src`) is this
    single `behind_wall` value. Then it copies that value onto the corner pair
    `corner_wall` and `corner_B` (step 8) so the corner loops at `v` agree
    with the now-equal behind corners.
@@ -1198,28 +1317,32 @@ Then the algorithm, in execution order:
    propagation runs is decided by a single topological test on the two
    behind-loops (the *behind* pair, the inset-face loops at `v` located in
    step 3 — not the corner/wall pair). The two behind loops are already known
-   to be on **distinct** inset faces (else step 4 would have returned), so
+   to be on **distinct** faces (else step 4 would have returned), so
    the remaining choice is:
 
    - If the two behind (inset) faces are **edge-adjacent at `v`** (they
      share an inset-face edge through `v`), the value written in step 6
      already covers every loop at the corner — the **simple case**, no
-     propagation needed.
+     propagation needed. The test is on one edge each: with wall A running from
+     `v` to the rim, the edge leaving `behind_B` is the edge arriving at
+     `behind_wall`; otherwise the edge leaving `behind_wall` is the one arriving at
+     `behind_B`.
    - Else — the two behind (inset) faces are **distinct and not
      edge-adjacent**, meaning **at least one further tagged face sits
      between them** in the fan of faces around `v` — the algorithm walks
      **every loop incident to `v`** and, for each loop that (a) belongs to a
-     **tagged-region** face and (b) is **not** one of the four
+     **tagged-region** face or a wall already built, whichever seam that wall
+     stands on, and (b) is **not** one of the four
      already-handled loops (`corner_wall`, `corner_B`, `behind_wall`,
      `behind_B`), overwrites its value with the reconciled value
      (`behind_wall`'s value from step 6, *not* a midpoint) **only if**
      its current value is **tolerant-equal** (the fuzzy predicate of the
      step-5 note, *not* a byte-compare) to one of the **two comparison
-     values** carried by this invocation — `corner_wall`'s or `corner_B`'s
+     values** carried by this run — `corner_wall`'s or `corner_B`'s
      value as they stand at the moment the walk begins (the reconciled value
      copied onto matching loops is `behind_wall`'s value from step 6). These
      two comparison values are the **corner-pair** values at `v`, read while
-     they still hold the value they carried *into* this invocation: the merge
+     they still hold the value they carried *into* this run: the merge
      writes the
      reconciled value onto the corner pair only *after* this walk completes
      (step 8 below), so reading the corner-pair values during the walk
@@ -1233,11 +1356,11 @@ Then the algorithm, in execution order:
      a loop within the layer's epsilon of a comparison value is collapsed, a
      loop further away is left at its rebaked value.
 
-8. **Seed the corner pair.** As its final act the invocation copies the
+8. **Seed the corner pair.** As its final act the run copies the
    reconciled value of step 6 (`behind_wall`'s value — *not* a midpoint) onto
    **both** corner loops `corner_wall` and `corner_B`. This keeps the two
    corner loops at `v` agreeing with the reconciled behind corners. It is a
-   *local* write to the two corner-pair loops of **this** invocation — it does
+   *local* write to the two corner-pair loops of **this** run — it does
    **not** ripple out to collapse the whole hub fan (see the empirical note
    below).
 
@@ -1548,23 +1671,23 @@ yet drives one loop to match a comparison value in one blendable layer and miss
 in another. Noted rather than guessed.
 
 > **What the merge actually does at a fan hub — and what it does *not*.**
-> An earlier version of this section claimed the per-invocation merge
-> compounds across invocations into a "cascade" that forces **every** tagged
+> An earlier version of this section claimed the per-run merge
+> compounds across runs into a "cascade" that forces **every** tagged
 > loop at a moved hub to one merged value. **That claim is false**, verified
 > against BMesh on the `disk_fan(8)` family (4-, 5-, and 6-of-8 tagged
 > arcs). What BMesh actually produces at a moved hub ringed by a tagged
 > triangle fan:
 >
 > - The two **arc-end** inset faces' hub loops are the *behind pair* of the
->   two hub invocations. They are **not** midpointed: as step 6 (corrected)
->   spells out, the per-invocation merge collapses the behind pair to a
+>   hub run. They are **not** midpointed: as step 6 (corrected)
+>   spells out, the per-run merge collapses the behind pair to a
 >   **single** behind loop's value (`behind_wall`), not
 >   their average. On the A/B fixture's antisymmetric `[x·y + x, …]` UV the
 >   two arc ends rebake to mirror-image, *unequal* values (`±0.14142` in u on
 >   the 4-of-8 fixture); BMesh leaves the arc-end hub loops at the **single**
 >   nonzero value `(−0.14142, −0.2)`, never the average `(0, −0.2)`. **Which**
->   of the two arc-end values survives is decided by the operator's
->   connecting-face traversal order (§6.3.1.1's resolved note).
+>   of the two arc-end values survives is decided by the order in which the
+>   walls are built (§6.3.1.1).
 > - The **interior** inset faces' hub loops are reconciled only insofar as
 >   the step-7 propagation walk's *tolerant* value-match reaches them; loops
 >   whose rebaked value lands outside the epsilon of either comparison value
@@ -1578,10 +1701,10 @@ in another. Noted rather than guessed.
 >   faces splitting into two symmetric pairs). There is no single "merged
 >   hub value."
 >
-> So the correct mental model is the **literal per-invocation algorithm**
-> (steps 1–8), applied once per manifold side edge, with the *tolerant*
-> comparison of the step-5 note. It is **not** "all hub loops collapse to one
-> value," and it is **not** a cross-invocation cascade. An implementation
+> So the correct mental model is the **literal per-run algorithm**
+> (steps 1–8), applied as each wall is built, on each of the two edges it runs on that has
+> exactly two faces then, with the *tolerant* comparison of the step-5 note.
+> It is **not** "all hub loops collapse to one value," and it is **not** a cascade across runs. An implementation
 > that faithfully reproduces steps 1–8 with the tolerant comparator matches
 > BMesh's interior-hub loops exactly; an implementation that adds an
 > all-hub-collapse pass on top of steps 1–8 *over-*reconciles and diverges.
@@ -1591,18 +1714,18 @@ in another. Noted rather than guessed.
 The merge is the same literal eight-step algorithm everywhere; the only
 thing that makes a fan hub "special" is that it presents the algorithm with
 several inset faces meeting at one moved corner. There is **no** extra
-fan-specific collapse pass and **no** cross-invocation cascade. The two
+fan-specific collapse pass and **no** cascade across runs. The two
 things an implementer must get right are (1) the *tolerant* comparator
-(step-5 note) and (2) the precise navigation that locates the four loop
-pairs (`corner_wall`/`corner_B`, `behind_wall`/`behind_B`, the gate's rim
-pair). Mis-locating any of those pairs is the single recurring cause of fan
+(step-5 note) and (2) the precise navigation that locates the three loop
+pairs (`rim_wall`/`rim_B`, `corner_wall`/`corner_B` and
+`behind_wall`/`behind_B`). Mis-locating any of those pairs is the single recurring cause of fan
 parity failures — the symptom is always that a subset of the hub loops end
 up at a *different* value than BMesh while topology and every other loop
 match.
 
-The merge runs **once per manifold side edge per wall**. At a moved hub
-ringed by a tagged arc, the two arc-end walls each contribute one
-hub-incident side-edge invocation. The behind step of each crosses that
+Each wall makes its two runs as it is built. At a moved hub ringed by a tagged
+arc, the two arc-end walls share one side edge, and the one built second makes the
+run there. The behind step crosses each
 wall's wall↔inset boundary edge into the fan; the gate, the step-6 collapse,
 and the tolerant propagation walk then do exactly what steps 4–8 say — no more.
 
@@ -1617,11 +1740,11 @@ flatten the whole fan.
 > own inset on the 4-, 5-, and 6-of-8 tagged arcs (continuous non-affine UV,
 > `use_interpolate` on) and reading the resulting hub-corner UVs shows the
 > hub does **not** collapse to one value. The arc-end inset faces' hub loops
-> are the *behind pair* of the two hub invocations; the interior inset faces'
+> are the *behind pair* of the hub run; the interior inset faces'
 > hub loops are reconciled only where the tolerant step-7 walk reaches them.
 > The net result is several distinct surviving hub UVs on the larger fans, not
 > one. (What value the *arc-end* behind pair ends at is now **resolved** in
-> §6.3.1.1: the merge collapses each invocation's behind pair to a *single*
+> §6.3.1.1: the merge collapses each run's behind pair to a *single*
 > behind loop's §7 value — `behind_wall`'s — not their midpoint; the
 > "equal values → midpoint unchanged" shortcut earlier asserted here is false
 > on the antisymmetric A/B fixture and has been removed.) This directly
@@ -1669,15 +1792,16 @@ any face count. It rests entirely on the two topological tests the merge
 performs on the two one-deeper inset-behind loops `behind_wall` and
 `behind_B`:
 
-- **(a)** Do `behind_wall` and `behind_B` lie on the **same inset face**? If so
-  the invocation early-returns (step 4) — there is nothing further to
-  reconcile. (This same-inset-face test is the very first thing the merge
+- **(a)** Do `behind_wall` and `behind_B` lie on the same face? If so
+  the run early-returns (step 4) — there is nothing further to
+  reconcile. (This same-face test is the very first thing the merge
   does, *before* the gate and the step-6 collapse: it short-circuits the
-  whole invocation.)
-- **(b)** If they are on distinct inset faces, do those two behind (inset)
-  faces **share an edge through `v`**? If so the step-6 collapse already
-  covers the whole corner (step 7's first bullet, the simple case). (`v` is
-  the shared corner of `behind_wall` and `behind_B` by construction.)
+  whole run.)
+- **(b)** If they are on distinct faces, does the one-edge test of step 7
+  hold? It compares one edge of each face at `v`, chosen by the direction in
+  which wall A runs along the side edge. If they are the same edge, the step-6
+  collapse already covers the whole corner (step 7's first bullet, the simple
+  case). The test does not look for a shared edge on the other side.
 
 Propagation fires **exactly when** the two behind (inset) faces — the inset
 faces reached by crossing each wall's wall↔inset edge at `v` — are
@@ -1695,11 +1819,11 @@ triangle fan **bounded by two seam edges**, so that `v` is a moved two-seam
 corner (§5.1) that the offset solver actually displaces and phase five rings
 with walls; without those two bounding seam edges `v` is not a moved
 boundary corner and the merge never runs there at all (§5.7). The two walls
-sit at the two ends of the tagged arc, and the manifold side edge each
-invocation keys on carries that wall and the inset triangle next to it; the
-behind step then crosses *into* the fan from each arc end, landing on the
-**arc-end inset triangle**. So the two behind faces of the pair of hub
-invocations are the *first* and *last* inset triangle of the arc, and the
+sit at the two ends of the tagged arc and share the side edge from the moved hub to
+the original centre, so face B is the other wall (§6.3.1.1). The
+behind step crosses each wall's own `e_new` into the fan and lands on the
+**arc-end inset triangle** there. So the two behind faces of the hub
+run are the *first* and *last* inset triangle of the arc, and the
 adjacency tests (a)/(b) reduce to how far apart those two arc-end inset
 triangles sit around the hub:
 
@@ -1758,9 +1882,10 @@ on the 6-of-8 arc the two arc-ends + walls share one value and the four
 interior faces split into two symmetric pairs. So the
 statement "BMesh forces all of the hub's tagged loops to one merged value"
 is **false** and has been removed throughout this section. The correct
-behaviour is the literal steps 1–8 with the tolerant comparator, run once
-per manifold side edge — which reproduces BMesh's interior-hub loops exactly.
-The arc-end inset-face hub loops are the behind pair of the hub invocations
+behaviour is the literal steps 1–8 with the tolerant comparator, run as each
+wall is built, on each of its two edges that has exactly two faces then. That
+reproduces BMesh's interior-hub loops exactly.
+The arc-end inset-face hub loops are the behind pair of the hub run
 and are collapsed to a *single* behind loop's value (step 6, corrected — not
 midpointed); **§6.3.1.1 pins down exactly which two inset-face loops form that
 behind pair at a fan hub, and which of the two the merge keeps**, because
@@ -1776,7 +1901,7 @@ Resolving that wrong is the single remaining divergence this section guards
 against, so it is worth deriving the answer for the fan hub explicitly.
 
 **The wall's two side edges are not interchangeable, and only one of them
-keys a hub invocation.** Recall a wall is a quad spanning four edges
+keys a hub run.** Recall a wall is a quad spanning four edges
 (§6.1): the inset edge `e_new` (between the two *inset* corners), the rim
 edge `e_old` (between the two *original* corners), and the two **side
 edges**, each running from an original corner to the matching inset corner.
@@ -1793,21 +1918,16 @@ So the wall has, incident to the moved hub:
   of the tagged arc — the two arc-end walls abut along this single edge to
   the original centre).
 
-The hub invocation keys on the **side edge** (the edge to the original
-centre), never on `e_new`. Its radial-other face — "face B" — is therefore
-the **neighbouring (other arc-end) wall**, *not* an inset face. This is the
-concrete resolution of the §6.3 remark that "face B may be a neighbouring
-wall or an adjacent inset face": at a fan hub it is specifically the
-neighbouring wall, and an implementation that instead keys the hub
-invocation on `e_new` (so that face B comes out as the *adjacent inset
-face*) computes the wrong behind pair.
+At a hub between two quad walls, the hub run is on the side edge to the original
+centre and never on `e_new`. Face B is therefore the other arc-end wall. An
+implementation that runs on `e_new` there, with the adjacent inset face as face B,
+computes the wrong behind pair. A triangular wall is different: its second run is on
+`e_new`, with the inset face as face B (§6.2.2).
 
-**Both arc-end walls produce the same hub invocation, A/B swapped.** Because
-the two arc-end walls share exactly one edge at the hub — the edge to the
-original centre — that single edge is the hub-side side edge of *both*
-walls. Each wall contributes one hub invocation keyed on it; the two
-invocations are mirror images (wall A and face B swapped), so they locate
-the **same** behind pair.
+**The arc-end wall built second makes the hub run.** The two arc-end walls share
+exactly one edge at the hub, the edge to the original centre. When the first of them is
+built, that edge has one face and the run on it is skipped. When the second is built it has
+two. The second wall is wall A and the first is face B.
 
 **The behind pair is the two arc-end inset faces.** Starting from each
 wall's corner loop at the hub, the behind step crosses that wall's *other*
@@ -1853,7 +1973,7 @@ along the arc. The end triangles share only H.*
 
 </details>
 
-The topological navigation above — key the invocation on the inter-wall side
+The topological navigation above — key the run on the inter-wall side
 edge `side_edge` to the original centre, then cross each arc-end wall's inset
 edge `e_new` — is the sound, source-faithful part of this subsection. Locate
 the behind pair this way:
@@ -1903,46 +2023,25 @@ the behind pair this way:
 >   value and the four interiors split into two symmetric pairs — three
 >   distinct hub values, none of them a cross-arc average.
 >
-> **Residual: which of the two behind loops is the survivor is traversal-order
-> dependent.** The value rule above (collapse to `behind_wall`, not a
-> midpoint) is fully settled and source-faithful. What is **not** pin-downable
-> from the present instrumentation is *which* arc-end face ends up as
-> `behind_wall` for the firing invocation — i.e. the **sign** of the surviving
-> value (`+0.14142` vs `−0.14142` on the 4-of-8 fixture). The merge is
-> **first-writer-wins per hub**: once the first invocation at a hub collapses
-> the participating loops, later invocations at the same hub see already-equal
-> loops and their gate no-ops. So the survivor is decided by the order in
-> which the operator visits the connecting faces, which is driven by its
-> internal edge-split iteration. An implementation must reproduce **that
-> traversal order** (visit the connecting faces in the operator's own
-> edge-creation order, run the per-invocation merge of steps 1–8 in that
-> order, and let first-writer-wins settle each hub) to match BMesh's sign.
-> A re-walk of the finished output faces in a *different* order reproduces the
-> value rule and magnitude but can pick the opposite arc end — that is exactly
-> what the current `bms_inset_region_merge_trace` hook does, so its post-merge
-> values match BMesh's *magnitudes* but not its *signs* (see the diagnostic
-> note in `bmesh-parity/BMESH_PARITY.md`, `use_interpolate` corner-merge row).
-> Implement the merge inline with the connecting-face construction, not as a
-> post-pass over the operator's newly-created connecting faces.
->
-> What stays settled: the **topological** behind-pair navigation (steps 1–3
-> above, `side_edge` / `e_new` wall-sharing) **and** the value rule (single
-> `behind_wall` value, not a midpoint). What an implementor must still get
-> right from the operator's own structure: the connecting-face visit order
-> that decides which behind loop is the survivor.
+> **Which behind loop survives.** `behind_wall` is on the inset face of wall A, the
+> arc-end wall that is built second, so the hub keeps that face's value. Walls are
+> built in `SplitEdge` order, which is the storage order of the seams' original edges
+> (§4.2). Run the merge as each wall is built, not over the finished walls: the diagnostic
+> hook `bms_inset_region_merge_trace` walks the finished faces and can report the other
+> arc end's value.
 
 **The parity trap, stated as a rule.** Mis-locating the behind pair is a real
-divergence source: keying the hub invocation on `e_new` instead of `side_edge`
+divergence source: at a hub between two quad walls, keying the hub run on
+`e_new` instead of `side_edge`
 (so face B comes out as an *adjacent inset face*) lands the behind pair on the
 wrong loops entirely. Getting the *topology* of the pair right (steps 1–3) and
 **collapsing to `behind_wall`'s single value rather than the midpoint** (step
-6, corrected) are both necessary. A backend that midpoints two *unequal*
+6) are both necessary. A backend that midpoints two *unequal*
 arc-end §7 values to `(0, −0.2)` diverges from BMesh's `(−0.14142, −0.2)`
 exactly on the arc-end hub loops while every interior and non-hub loop matches
 — and that is the signature seen against the current A/B fixture. The last
 detail — which behind loop survives, hence the value's sign — follows from the
-connecting-face traversal order (first-writer-wins per hub), which an
-implementation must mirror; it is not a free choice.
+order in which the walls are built.
 
 #### 6.3.2 What UV pattern makes the merge testable
 
@@ -2127,7 +2226,8 @@ Run iff `depth != 0.0` after the in-plane offset has finished. The pass:
 1. Clears the normal on both endpoints of every seam's `e_new`.
 2. Walks the seam edges again and accumulates each seam loop's face normal
    into the normals of `e_new`'s two endpoints (this is essentially a per-vertex
-   *area-less* normal averaging restricted to tagged faces).
+   *area-less* normal averaging restricted to tagged faces). An end that did
+   not split (§5) is included, and gets the normals of its seam loops' faces only.
 3. Normalises each endpoint's normal in place.
 4. Clears the tag bit on every vertex of the mesh, then sets it on every
    vertex and every edge of every input face, boundary and interior alike.
@@ -2719,9 +2819,11 @@ under outset are on the untagged side of the seam. The seam endpoints whose
 normals §8 steps 1–3 rebuild belong to the tagged surround, so a lifted vertex
 that was separated from it moves along the normal it came in with. Its shell
 factor averages over the input faces and the walls at that vertex, and each wall
-carries the normal of the surrounding face it was built from (§8.2.1.1). With
-`use_relative_offset` its length scale is the mean over the seam edges on its own
-side, the `e_old` halves, which carry the same pre-inset lengths (§8.1).
+carries the normal of the surrounding face it was built from (§8.2.1.1). A seam end
+that did not split is on both sides. It is an end of an `e_new`, so it moves along the
+normals of the surrounding faces. With
+`use_relative_offset` the length scale of a separated input vertex is the mean over
+the seam edges on its own side, the `e_old` halves, which carry the same pre-inset lengths (§8.1).
 
 ---
 
@@ -3073,6 +3175,11 @@ because they're easy to get wrong:
   guides treat this as ambiguous — an implementation should match BMesh's
   iteration order to pass A/B (the order is the disk-cycle order at the
   vertex), or document the deviation and accept the A/B mismatch.
+- **A seam end that does not split.** A declined edge at the vertex can keep the
+  faces on both sides of the seam in one fan. The vertex then gets no in-plane
+  offset (§5), but the depth pass lifts it (§8). The wall is a triangle, or missing
+  if the other end does not split either (§6.1), and a triangle has its own
+  corner copies and merge runs (§6.2.2).
 
 ---
 
@@ -3129,13 +3236,15 @@ fn inset_region(mesh: &mut Mesh, params: InsetRegionParams) -> Vec<FaceRef> {
     }
 
     // Phase 3: vertex-separate + offset.
-    let original_coords = if params.use_edge_rail { capture_coords_of_split_vert_set(mesh, &split_edges) } else { Default::default() };
+    // Filled as the walk goes: each fan's position just before its offset, and that of a
+    // vertex left as a single fan. Read only with `use_edge_rail` (§5.5).
+    let mut original_coords = HashMap::new();
     for s in &split_edges {
         for v in [s.e_new.v1, s.e_new.v2] {
             if vert_is_tagged(mesh, v) {
                 untag_vert(mesh, v);
                 // Separate, offset each tagged fan, glue the untagged ones (§5.4).
-                offset_and_glue_fans(mesh, v, &split_edges, &original_coords, &params);
+                offset_and_glue_fans(mesh, v, &split_edges, &mut original_coords, &params);
             }
         }
     }
@@ -3165,8 +3274,8 @@ fn inset_region(mesh: &mut Mesh, params: InsetRegionParams) -> Vec<FaceRef> {
 ```
 
 `offset_and_glue_fans` is the per-vertex solver from §5, laid out in §5.4; `apply_depth` is the
-two-pass depth solver from §8; `build_wall_face` is the four-vert
-construction from §6.
+two-pass depth solver from §8; `build_wall_face` is the
+construction from §6, which returns a quad, a triangle, or nothing where neither end split.
 
 The Euler-operator inventory the algorithm uses, in
 [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8 terminology:
