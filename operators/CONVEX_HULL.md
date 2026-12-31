@@ -222,6 +222,10 @@ A hull facet of `k` vertices `(h0, h1, …, h_{k-1})` in CCW order is fanned int
    t1 = (h0, h2, h3)
 ```
 
+Keep the triangles in this order: facets as the back-end reports them, and within a facet
+`t0`, `t1` and so on. Corner 0 of each triangle is the facet's first vertex `h0`. §6 builds
+the triangles in list order, and the example faces depend on it (§6.1).
+
 Each triangle inherits the facet's outward winding (the fan preserves CCW
 order), so every spawned triangle's outward normal points the same way as the
 facet's. The vertex indices in each triangle are **input-cloud indices**, which
@@ -583,7 +587,7 @@ for each triangle that was **not** skipped by the reuse pass (§5):
    block copies that target two *different* domains, and an implementer must keep
    them distinct to match BMesh:
 
-   - **Per-face layers** (and `mat_nr`, the stored normal, non-select flags) come
+   - **Per-face layers** (and `mat_nr`, the stored normal, smooth, hidden and tag) come
      from the single **example face** chosen in §6.1, copied as part of the
      `BM_face_create_verts` call itself — the example face is passed as that
      call's template (`f_example`) argument, which performs a verbatim per-face
@@ -645,26 +649,44 @@ for each triangle that was **not** skipped by the reuse pass (§5):
    cloud there may be no built faces at all (§8's collinear bullet). "Corner of
    a materialised triangle" is the rule; "extremal" is a corollary of it on
    non-degenerate input, never a substitute for it (§4.1, §4.3).
+5. **Select the face** if it is not hidden, with its edges and vertices (§6.3).
 
 ### 6.1 Choosing the example face (per-face data only)
 
 The **example face** governs only the **per-face** copy of step 3; the per-loop
-data is sourced separately and per-edge (see below). It is found by scanning the
-triangle's three edges *in order* and taking the first edge that has a usable
-adjacent face, where "usable" means a face that is **either an input face or a
-face not (yet) flagged as a hull-output face** — i.e. an already-present
-neighbour that is not one of the new hull faces this operator is building. The
-scan stops at the first such face found (edge 0 before edge 1 before edge 2, and
-the first face encountered on that edge), so the example is deterministic given a
-fixed edge/radial order but *position-dependent* in general. This is a
-best-effort "blend into the surrounding mesh" heuristic: if the hull triangle
-abuts existing geometry it copies that geometry's per-face look; otherwise the
-per-face data falls back to defaults. Note "surrounding" is loose here — because
-the criterion accepts any input face (not just external geometry), the example
-is frequently one of the operator's own input faces rather than mesh outside the
-selection. The choice of example face affects
-customdata values, not incidence, and is **not** part of the strict topological
-contract.
+data is sourced separately and per-edge (see below).
+
+Look for it when the triangle's turn comes, before creating the face. Take the triangle's
+sides in order: corner 0 to 1, 1 to 2, then 2 to 0. On each side, walk the faces of the edge
+in radial order from its radial entry. The first usable face is the example, and the search
+stops there. If no side has one, the triangle has no example and its per-face data stays at
+the defaults.
+
+A face is usable or not according to what it is at that moment:
+
+| Face | Usable |
+|---|---|
+| in the operator's input | always, also after a triangle has found it |
+| in the mesh before the operator, but not in the input | until a triangle finds it (§6 step 2) |
+| built earlier in this pass | never |
+
+A face that is only reused by the §5 skip path has not been found, so it stays usable.
+
+The result depends on two orders:
+
+- **The order of the triangles** (§3.1). A face outside the input can be the example of the
+  triangles built before the one that finds it, and not of those after.
+- **The radial order.** A new face's corner goes in after the edge's radial entry and becomes
+  the entry ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5). Say an
+  edge has two old faces, both usable, that read `B, A` from the entry. The first triangle
+  built on the edge takes `B`. The walk is then `new, A, B`, so the second takes `A`.
+
+Example: hull a tetrahedron that has one face, on vertices 1, 2 and 3. Suppose the triangles
+come in the order 1-0-2, 0-3-2, the one on the old face, 3-0-1. The first two copy the old
+face and the third finds it. If the old face is in the input, the fourth copies it too. If
+not, the fourth has no example.
+
+The choice changes the layers, material and flags of the built faces, never the incidence.
 
 **The per-loop source is *not* the example face.** The per-corner data of step 3
 does not come from this single example face at all — it comes from
@@ -710,6 +732,35 @@ in `geom.out`; a *reused* face is not.
 
 What the skip path's three steps *do* guarantee is the invariant §4.3 rests on:
 on-hull and interior stay exact complements over the input verts, on both paths.
+
+### 6.3 Header flags
+
+| Element | Smooth (face), seam and sharp (edge) | Hidden |
+|---|---|---|
+| created face, with an example face | smooth if the example is | hidden if the example is |
+| created face, without one | not smooth | no |
+| created edge | not a seam, not sharp | no |
+| face, edge or vertex that was already there | kept | kept |
+
+The example's selection is not copied. The operator then selects each face it creates or
+finds (§6 step 2), as follows:
+
+- If the face is hidden, select nothing.
+- Otherwise select the face, and each of its edges and vertices that is not hidden.
+
+Nothing is deselected. Hull a loose cloud and every hull face, edge and vertex comes back
+selected. A triangle skipped by the reuse pass (§6.2) selects nothing, so if every
+triangle is skipped the selection does not change.
+
+One operator call can build both hidden and visible faces. Hull the vertices of a
+tetrahedron that has one hidden face, and leave the face out of the input. The faces built
+before the hidden face is found take it as their example, so they are hidden and not
+selected. Once found, it is a hull-output face and no longer usable (§6.1). A triangle built
+after that has no example: it is visible and selected, and so are its visible edges and
+vertices.
+
+This selection is part of the operator. The selection flush comes after it, when an
+outermost run returns ([`../BMESH.md`](../BMESH.md) §6).
 
 ---
 

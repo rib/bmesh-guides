@@ -132,6 +132,17 @@ through several selected elements is copied exactly once.
 The operator runs three passes in a fixed order. The order matters because a
 later pass relies on the ledgers the earlier passes filled.
 
+Each pass takes its named elements in the storage order of the source mesh, not in the order
+the caller names them. For each one it makes the clones that are still missing:
+
+- for an edge, its first endpoint, its second endpoint, then the edge;
+- for a face, its corners in loop order from the first loop, then its edges in the same
+  order, then the face.
+
+Each clone takes the next free slot of its kind in the destination mesh
+([`../BMESH.md`](../BMESH.md) §3). In a mesh with no free slots the clones are therefore
+stored in the order they are made.
+
 ### 3.1 Pass A — selected verts (with the isolation test)
 
 Walk every vert named in the selection. For each one not already in the vert
@@ -210,8 +221,7 @@ Every cloned element copies its source's customdata **verbatim**:
 
 - **Cloned vert** — per-vert customdata block copied as-is from the source vert.
 - **Cloned edge** — per-edge customdata block copied as-is.
-- **Cloned face** — per-face customdata block (material index, smooth flag,
-  custom face attributes) copied as-is.
+- **Cloned face** — per-face customdata block and material index copied as-is.
 - **Cloned loop** — each loop of the clone face copies its source loop's
   per-loop customdata (UVs, vertex colours, etc.) verbatim, in loop order.
 
@@ -223,12 +233,34 @@ source — the element it is a copy of — so there is nothing to blend. The cop
 a straight attribute-block memcpy (modulo the layer-layout remap of §8.5 when
 copying into a destination mesh with a different customdata layout).
 
-Because the copy is verbatim, duplicate preserves *every* attribute axis a
-canonical-equality check can observe: positions, per-element flags that live in
-customdata, UVs, colours, material indices, all carried onto the clone exactly.
+Because the copy is verbatim, the clone carries its source's position, UVs, colours
+and material index exactly.
 A parity test that decorates the source with a UV layer and a material index can
 assert the clone carries identical values — provided the canonical form captures
 those axes (see §9).
+
+### 4.1 Header flags
+
+A clone takes every header flag of its source except selection:
+
+| Clone | Taken from the source | Never taken |
+|---|---|---|
+| vertex | hidden, tag | selected |
+| edge | hidden, seam, sharp, tag | selected |
+| face | hidden, smooth, tag | selected, and selected in the UV editor |
+
+The rule is the same for an element named in `geom` and for one the closure walk adds.
+The source keeps all of its flags, so after duplicating a selection the originals are
+selected and the clones are not.
+
+These are the flags before the operator returns. An outermost run then does the selection
+flush ([`../BMESH.md`](../BMESH.md) §6). In vertex mode it deselects an original edge or face
+that was selected without its vertices. It selects no clone, because no clone vertex is
+selected, and in edge mode no clone edge is.
+
+Flags are copied into a `dest` mesh too. They are not customdata, so the layer plan of
+§8.5.2 does not apply to them: a clone in a `dest` with no layers at all is still a seam,
+sharp, hidden or smooth if its source is.
 
 ---
 
@@ -685,6 +717,16 @@ the direct block copy of §4.
   edge's internal endpoint order (§7); it touches endpoint *order*, never
   attributes, so it composes with the remap without interference.
 
+#### 8.5.4 Stored normals
+
+A cloned vertex or face in `dest` has the stored normal of its source, as it was before the
+call, even if that normal is out of date. Like a position, a stored normal is not a layer, so
+the remap of §8.5.2 does not affect it.
+
+The refresh on return ([`../BMESH.md`](../BMESH.md) §11.3) covers the source mesh only. The
+normals in `dest`, those of the clones and those of the elements already there, are left as
+they are. In place, source and destination are one mesh, so the clones' normals are refreshed.
+
 ---
 
 ## 9. Equivalence and testing
@@ -705,15 +747,25 @@ closure. Specifically the observable contract is:
 - **Customdata** — each clone element's per-vert / per-edge / per-face / per-loop
   attributes equal to its source's, verbatim (§4). **This axis is only pinned if
   the canonical form captures it** — see the canonical-form note below.
+- **Header flags** — each clone has its source's hidden, smooth, seam and sharp
+  flags and is not selected; the originals keep theirs (§4.1). Compare them
+  separately if the canonical form leaves them out.
 - **The maps** — as *sets* of `(src, dst)` pairs: `vert_map` / `edge_map` /
   `face_map` bidirectional and complete; `boundary_map` exactly the
   in-selection-radial-count-< 2 edges; `isovert_map` exactly the no-selected-
   incidence verts. Map *order* is not part of the contract.
 
-What is **not** observable and must not be asserted: the internal endpoint order
-of cloned edges (unless `use_edge_flip_from_face` is exercised and observed
-*through a downstream extrude*), the iteration order of any output buffer or map,
-and the exact element indices of the clones.
+A comparison of the meshes as stored can also check:
+
+- **Places** — the slot of each clone follows from the order in §3 and from which slots were
+  free before.
+- **Endpoint order** — a cloned edge stores its endpoints in its source's order, unless
+  `use_edge_flip_from_face` swaps them (§7).
+- **Buffer order** — `geom.out` lists the vertices, then the edges, then the faces, each in
+  storage order. With free slots that can differ from the order they were made in.
+  `geom_orig.out` keeps the caller's order.
+
+The iteration order of a map is **not** observable and must not be asserted.
 
 **Canonical-form note.** A scaffold that decorates the source with customdata
 (UVs, a material index, a per-vert colour) to pin the §4 verbatim-copy contract

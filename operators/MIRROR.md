@@ -327,6 +327,12 @@ is an original, never itself a key — originals are never cloned-of-anything), 
 it satisfies the flat-map invariant weld-verts requires
 ([`WELD_VERTS.md`](WELD_VERTS.md) §1.1) for free.
 
+The reflected half has the header flags of its source except selection
+([`DUPLICATE.md`](DUPLICATE.md) §4.1). That includes the faces and edges the weld rebuilds
+at the seam. An original whose clone is welded onto it keeps its own flags, because the
+clone has the same ones and is not selected ([`WELD_VERTS.md`](WELD_VERTS.md) §3.2). An
+outermost run then does the selection flush ([`../BMESH.md`](../BMESH.md) §6).
+
 ### 4.1 `merge_dist = 0` and the disconnected result
 
 With `merge_dist = 0`, only clones whose original is *exactly* on the plane weld.

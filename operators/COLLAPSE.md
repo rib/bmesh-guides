@@ -226,7 +226,7 @@ survivor in the weld targetmap.
 
 The survivor's *position* is the centroid (§4.1), so survivor position
 is order-independent. The survivor's **identity** — which mesh handle
-persists, which per-vert customdata and header flags it keeps — depends
+persists, which per-vert customdata it keeps — depends
 on which edge the flood reaches last and which of that edge's two
 endpoints is taken first. This is an **order-dependent contract** in the
 same sense as [`POINTMERGE.md`](POINTMERGE.md) §3: a parity
@@ -235,6 +235,10 @@ survivor off the same end of the walk, to keep the same survivor
 identity. Survivor *position* and the *topology* outcome are
 order-independent; survivor *identity* is not. See §9 for which axes are
 observable.
+
+The survivor's header flags are order-independent too. The weld merges those
+of every vertex in the component into it ([`WELD_VERTS.md`](WELD_VERTS.md)
+§3.2): it is hidden only if all of them were, and selected if any was.
 
 Each non-survivor vertex is entered into the targetmap exactly once,
 even when the flood reaches it along two distinct paths within the same

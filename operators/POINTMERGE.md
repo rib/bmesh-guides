@@ -152,8 +152,10 @@ In find-doubles, order decides which verts form a cluster, which cluster takes a
 two could claim, and which member survives, and so where the merged vert ends up
 ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §3.4 and §4.4). In pointmerge every input vert is in
 the one cluster and the survivor's position is always `merge_co`. Order decides only the
-survivor's identity: which mesh handle persists, and whose customdata and header flags it
-keeps. §6 says why that is observable.
+survivor's identity: which mesh handle persists, and whose customdata it keeps. §6 says why
+that is observable. Its header flags do not depend on the order. The weld merges those of
+every input vert into the survivor ([`WELD_VERTS.md`](WELD_VERTS.md) §3.2): it is hidden only
+if all of them were, and selected if any was.
 
 ```
    input order (a, b, c, d), merge_co = m:
@@ -271,14 +273,14 @@ Two parity subtleties survive into the mesh comparison:
   and fails the comparison. The move-to-target / centroid-off contract (§4) is
   therefore load-bearing, not cosmetic.
 
-- **Survivor *identity* is order-dependent.** Position is fixed by `merge_co`,
-  but *which* input vert keeps living — and therefore which per-vert customdata
-  and header flags the survivor carries — depends on the input iteration order
-  (§3). When the test decorates input verts with distinct per-vert customdata,
-  the survivor's surviving CD value is observable and order-sensitive. (Pinning
-  this requires the canonical form to capture per-vert customdata; the
-  topology-only comparison sees survivor *position* but not survivor CD. See the
-  canonical-form coverage note below.)
+- **Survivor *identity* is order-dependent.** Position is fixed by `merge_co`, but
+  *which* input vert keeps living — and therefore which per-vert customdata the
+  survivor carries — depends on the input iteration order (§3). Its header flags
+  do not: they are merged from every input vert. When the test decorates input
+  verts with distinct per-vert customdata, the survivor's surviving CD value is
+  observable and order-sensitive. (Pinning this requires the canonical form to
+  capture per-vert customdata; the topology-only comparison sees survivor
+  *position* but not survivor CD. See the canonical-form coverage note below.)
 
 > **Canonical-form coverage caveat.** The strongest pointmerge pins are
 > topology + survivor position, both captured by the standard

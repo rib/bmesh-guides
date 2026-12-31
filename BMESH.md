@@ -2058,6 +2058,9 @@ Which operators covered by these guides carry the flag:
 | yes | `beautify_fill`, `bevel`, `bisect_edges`, `bisect_plane`, `bridge_loops`, `collapse`, `connect_vert_pair`, `connect_verts`, `connect_verts_concave`, `connect_verts_nonplanar`, `contextual_create`, `convex_hull`, `create_circle`, `create_cone`, `create_cube`, `create_grid`, `create_icosphere`, `create_uvsphere`, `delete`, `dissolve_degenerate`, `dissolve_edges`, `dissolve_faces`, `dissolve_limit`, `dissolve_verts`, `duplicate`, `edgeloop_fill`, `edgenet_fill`, `extrude_discrete_faces`, `extrude_edge_only`, `extrude_face_region`, `face_attribute_fill`, `flip_quad_tessellation`, `grid_fill`, `holes_fill`, `inset_individual`, `inset_region`, `join_triangles`, `mirror`, `offset_edgeloops`, `pointmerge`, `poke`, `recalc_face_normals`, `remove_doubles`, `reverse_faces`, `rotate`, `rotate_edges`, `scale`, `smooth_laplacian_vert`, `smooth_vert`, `solidify`, `spin`, `split`, `split_edges`, `subdivide_edges`, `subdivide_edgering`, `symmetrize`, `transform`, `translate`, `triangle_fill`, `triangulate`, `unsubdivide`, `weld_verts`, `wireframe` |
 | no | `average_vert_facedata`, `collapse_uvs`, `create_vert`, `edgenet_prepare`, `extrude_vert_indiv`, `find_doubles`, `planar_faces`, `pointmerge_facedata`, `region_extend`, `reverse_colors`, `reverse_uvs`, `rotate_colors`, `rotate_uvs` |
 
+The refresh covers the mesh the operator runs on. `duplicate` into another mesh leaves that
+mesh's stored normals alone ([`operators/DUPLICATE.md`](operators/DUPLICATE.md) §8.5.4).
+
 `planar_faces` moves vertices but has no flag. It uses each face's stored
 normal from before the call as the normal of the plane it flattens toward, on
 every iteration, and writes no stored normal. Every face or vertex it moves

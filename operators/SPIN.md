@@ -183,6 +183,10 @@ output is `steps` disconnected copies fanned around the axis. `use_merge`,
 `use_normal_flip`, and the extrude-specific flags are all irrelevant in this
 mode — there is nothing to weld and no wall winding to flip.
 
+Every copy has the profile's header flags except selection
+([`DUPLICATE.md`](DUPLICATE.md) §4.1). The profile keeps all of its own. An outermost run
+then does the selection flush ([`../BMESH.md`](../BMESH.md) §6).
+
 This mode is the "radial array" tool: it produces the same topology as calling
 [`DUPLICATE.md`](DUPLICATE.md) `steps` times and rotating each copy, with the
 convenience of the single operator and the shared sweep parameters.

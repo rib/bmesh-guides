@@ -287,6 +287,9 @@ Once the seam separation is finished, *every seam edge has been turned into
 a pair* `(e_new, e_old)` of edges between the same endpoints, with all
 tagged-face loops on `e_new` and all untagged-face loops on `e_old`.
 
+On a shared seam `e_new` is the copy. On a mesh-boundary seam `e_old` is. §6.4 gives
+the flags of each.
+
 ### 4.5 (Optional) customdata snapshot
 
 If `use_interpolate` is enabled, the algorithm at this point also takes a
@@ -1979,6 +1982,48 @@ of the step-5 gate:
   collapse the hub loops to one value is the natural contrast pin for the
   gate; it is the open follow-up for the fan A/B family (the existing fan
   cases all use a continuous UV and so only pin the *fires* side).
+
+### 6.4 Header flags
+
+An inset face here is one of the faces that move: the input faces, or with `use_outset`
+the faces around them (§9). The inner edge of a seam is `e_new`, which the inset face is
+on, and the outer edge is `e_old` (§4.4). With `use_outset` the inner edge is therefore the
+one on the side of the surrounding faces, away from the input faces. It has no mesh-boundary
+seams.
+
+The table gives the flags before the operator returns. An outermost run then does the
+selection flush ([`../BMESH.md`](../BMESH.md) §6), which can select or deselect any edge or
+face in vertex mode, and any face in edge mode.
+
+| Element | Which it is | Flags |
+|---|---|---|
+| inset face, and any other face that was there | the original | all kept |
+| wall | new, with the inset face on its seam as example | that face's smooth and hidden; never selected |
+| shared seam, outer edge | the original | all kept |
+| shared seam, inner edge | a copy of the outer one | its seam, sharp and hidden; never selected |
+| mesh-boundary seam, inner edge | the original, moved inward | all kept, selection included |
+| mesh-boundary seam, outer edge | a copy of the inner one | its seam, sharp and hidden; never selected |
+| side edge of a wall, from an outer vertex to its inner one | new, with no example | not a seam, not sharp, not hidden, not selected |
+| any other edge | the original | all kept |
+| vertex that separation makes | a copy | hidden if the original is; never selected |
+| vertex that separation leaves in place | the original | all kept |
+
+At a vertex that splits, the last fan found keeps the original
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.7). That can be the inner
+fan or an outer one, so a selected corner can stay selected on either side of the wall.
+
+Where §5.4 glues outer fans back into one vertex, the survivor keeps its own flags and takes
+none from the vertices spliced into it. They all came from one vertex, so only the selection
+can differ. The original always survives if it is one of those glued. So the glued vertex is
+selected only if it is the original and was selected. If the inset face kept the original, the
+glued vertex is a copy and is not selected.
+
+Example: inset a selected region whose outline is partly on the mesh boundary, with every
+edge selected. Along the mesh boundary the inner edges are selected and the outer ones are
+not. Along the rest of the outline it is the other way round.
+
+Individual inset follows the same rules for edges and walls, but its inner vertices are
+always the copies, and it does no selection flush (§10.3).
 
 ---
 

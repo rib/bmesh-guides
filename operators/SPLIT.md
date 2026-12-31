@@ -45,7 +45,7 @@ Split emits a reduced version of duplicate's output family:
 | Output | Type | Contents |
 |---|---|---|
 | `geom.out` | mixed element set | The **clone** elements — the new disjoint copy. This is copied verbatim from duplicate's `geom.out` ([`DUPLICATE.md`](DUPLICATE.md) §1). It is the headline output: "the split-off piece". |
-| `boundary_map.out` | edge→edge map | The frontier-edge correspondence, *but with a key fix-up* (§5): for a frontier edge whose **source** edge was deleted (it was solely owned by the selection), the entry uses the **clone** edge as both key and value, since the source key no longer exists. For a frontier edge whose source survived (shared with an unselected face), the entry is the ordinary `source → clone` couple. |
+| `boundary_map.out` | edge→edge map | The frontier-edge correspondence, *but with a key fix-up* (§5): for a frontier edge whose **source** edge was deleted (no unselected face uses it, as for every named wire edge), the entry uses the **clone** edge as both key and value, since the source key no longer exists. For a frontier edge whose source survived (shared with an unselected face), the entry is the ordinary `source → clone` couple. |
 | `isovert_map.out` | vert→vert map | Copied verbatim from duplicate's `isovert_map.out` ([`DUPLICATE.md`](DUPLICATE.md) §6.2) — the isolated selected verts mapped to their clones. |
 
 Note what split **drops** relative to duplicate: there is no `geom_orig.out`
@@ -291,9 +291,9 @@ the clone loose parts (net `−3 V`). See §7.
 
 Duplicate's `boundary_map` is keyed `source_edge → clone_edge` for every
 frontier edge ([`DUPLICATE.md`](DUPLICATE.md) §6.1). After split deletes the
-originals, some of those **source** keys no longer exist — specifically the
-frontier edges the selection *solely owned*, which the **faces**-context delete
-just freed. A map entry whose key is a freed element is unusable (and unsafe to
+originals, some of those **source** keys no longer exist: the frontier edges
+that no unselected face uses. These are the edges that only selected faces use,
+and every **named wire edge**, which has no face at all (§3.3). A map entry whose key is a freed element is unusable (and unsafe to
 hand back).
 
 Split fixes this with a pre-deletion callback that rewrites the map as it copies
@@ -302,10 +302,11 @@ it from duplicate's output to split's output:
 ```rust
 // Conceptual, run BEFORE the faces-context delete frees any source edge,
 // so the `flagged`/`source` pointers are still live to test and read.
+// `flagged` is the final delete set: the named elements and the closure of the
+// named faces, widened under use_only_faces, less what unselected faces use.
 for (source_edge, clone_edge) in dupe.boundary_map.iter() {
     let key = if flagged(source_edge) {
-        // The source edge is about to be deleted (solely owned by the
-        // selection). Its key would dangle, so use the clone as BOTH key
+        // The source edge is about to be deleted. Its key would dangle, so use the clone as BOTH key
         // and value: a self-map the consumer can detect as "source gone".
         clone_edge
     } else {
@@ -319,15 +320,22 @@ for (source_edge, clone_edge) in dupe.boundary_map.iter() {
 
 So `boundary_map.out` has two kinds of entry after split:
 
-- **Surviving-source frontier edge** (shared with an unselected face, kept by
-  the keep-alive): `source_edge → clone_edge`. The consumer can find both sides
+- **Surviving-source frontier edge** (used by an unselected face, kept by
+  the keep-alive): `source_edge → clone_edge`. This includes a named edge that
+  only unselected faces use. The consumer can find both sides
   of the seam — the survivor on the surrounding mesh and the clone on the torn
   piece.
-- **Deleted-source frontier edge** (solely owned by the selection, freed by the
-  delete): `clone_edge → clone_edge`. A self-map. The source side of the seam
-  no longer exists (there was no unselected face to keep it), so the map points
+- **Deleted-source frontier edge** (used by no unselected face, freed by the
+  delete): `clone_edge → clone_edge`, a self-map. This includes a named wire edge,
+  even one that hangs from a face. The source side of the seam no longer exists (there was no unselected face to keep it), so the map points
   at the clone for both, and the consumer detects "the original is gone" by the
   key equalling the value.
+
+`use_only_faces` does not change which edges are of which kind. It does delete the
+clone of a wire edge as well (§4). The couple of a named wire edge is still there,
+but its key and its value are then both the deleted clone and must not be read. The
+same goes for the clones of wire edges and loose verts in `geom.out`, which is
+copied before the delete.
 
 The `isovert_map.out` deliberately gets **no** such fix-up — and this asymmetry
 with `boundary_map` is a real behavioural choice, not an oversight. Like
@@ -758,6 +766,8 @@ torn.
   a layer the destination lacks is dropped, a layer the source lacks is defaulted.
   Positions are unaffected (a structural field, not a layer), so a clone in a
   layer-poor `dest` still lands at its source's exact coordinates.
+- **Stored normals.** The clone keeps the stored normals its sources had before the call.
+  Only the source mesh is refreshed ([`DUPLICATE.md`](DUPLICATE.md) §8.5.4).
 - **Empty / freshly-created destination.** The clone arrives in `dest` carrying
   only the attributes `dest` can hold; the source-side delete and seam are
   unchanged.
@@ -795,15 +805,23 @@ distilled from the two halves:
   [`DUPLICATE.md`](DUPLICATE.md) §9 applies unchanged; the project's
   `CanonicalMesh` captures vert/edge/face/loop CD on the position-sorted fast
   path).
+- **Header flags** — each clone has its source's flags except selection
+  ([`DUPLICATE.md`](DUPLICATE.md) §4.1). An original that is kept keeps all of its
+  flags, so on a shared border it can be selected where the clone is not. An
+  outermost run then does the selection flush ([`../BMESH.md`](../BMESH.md) §6).
 - **`boundary_map.out`** — as a *set* of `(key, value)` couples, with the §5
   fix-up applied: surviving-source frontier edges as `source → clone`,
   deleted-source frontier edges as `clone → clone`. Map order is not part of the
   contract.
 - **`isovert_map.out` / `geom.out`** — verbatim from duplicate.
 
-What is **not** observable and must not be asserted: the internal endpoint order
-of cloned edges, the iteration order of any output buffer, the exact element
-indices of the clones, and the active-face pointer (a selection-model detail).
+A comparison of the meshes as stored can also check the slots of the clones, their endpoint
+order and the order of `geom.out`. All three are as in duplicate
+([`DUPLICATE.md`](DUPLICATE.md) §3, §9). The originals are deleted only after the clones are
+made, so no clone takes the slot of an original.
+
+What is **not** observable and must not be asserted: the iteration order of a map, and the
+active-face pointer (a selection-model detail).
 
 Because split is a strict composition, an implementation that already has a
 parity-correct `duplicate` ([`DUPLICATE.md`](DUPLICATE.md)) and a parity-correct

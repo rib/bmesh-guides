@@ -129,11 +129,25 @@ unmarked.
 
 ### 3.2 Merge header flags onto the target
 
-As each source is marked, fold its selection/visibility header flags into its
-target's, so the survivor inherits a sensible combined select/hide state rather
-than whichever happened to be set on the target. (The hidden bit is treated
-specially — it is *not* force-merged — so welding a visible vert onto a hidden
-one does not silently reveal the result.)
+As each source is marked, merge its header flags into its target's. The weld uses the
+same merge for edges (§5.1) and for a face that doubles another (§5.3):
+
+| Flag | On the element that stays |
+|---|---|
+| hidden | set only if both had it |
+| sharp (edge) | set only if both had it |
+| seam (edge) | set if either had it |
+| smooth (face) | set if either had it |
+| selected | set if either had it |
+| selected in the UV editor (face) | set if either had it |
+| tag | set if either had it |
+
+So a visible vertex welded onto a hidden one leaves the target visible. The merge does not
+depend on which of the two stays. With several sources on one target, merge them one at a
+time: the target ends up hidden only if it and every source were.
+
+BMesh stores sharp as a cleared smooth flag, which is why sharp is lost where smooth is
+gained.
 
 ### 3.3 Cluster for centroid (only if `use_centroid`)
 
@@ -276,11 +290,11 @@ Three outcomes:
   the rewritten faces.
 - **The substituted endpoints differ** (`v1' != v2'`). The edge must become
   `{v1', v2'}`. If an edge between `v1'` and `v2'` **already exists**, reuse it
-  (the existing edge is the survivor and absorbs the old edge's selection/hide
-  flags); otherwise **create** a fresh `{v1', v2'}` edge carrying the old edge's
-  attributes. Either way the *old* edge `{v1, v2}` is marked for deletion — its
-  role is taken over by the survivor edge. Header flags from the old edge are
-  merged onto the survivor.
+  (the existing edge is the survivor); otherwise **create** a fresh `{v1', v2'}`
+  edge with the old edge's customdata and every header flag but selection.
+  Either way the *old* edge `{v1, v2}` is marked for deletion — its role is taken
+  over by the survivor edge. Then, in both cases, merge the old edge's header
+  flags into the survivor's (§3.2).
 
 So after this pass, for every edge that touched a source there is a
 corresponding survivor edge between the substituted endpoints (unless it
@@ -381,8 +395,10 @@ the substituted verts, dropping the collapsed edges:
 From the rebuilt corner ring:
 
 - **If a face with that corner ring already exists**, in either winding, the old face is
-  its double. The ring is discarded, the old face keeps its delete mark, and the existing
-  face absorbs its flags. This is the duplicate-face contract
+  its double. The ring is discarded, the old face keeps its delete mark, and its flags are
+  merged into the existing face's (§3.2). If the existing face was itself rebuilt earlier in
+  this pass, it has already lost its selection (table below), so it ends up selected only if
+  the old face is. This is the duplicate-face contract
   ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.5).
 
   The lookup covers every face still in the mesh, whether or not it is marked for
@@ -457,8 +473,11 @@ weld.
   vertex customdata is discarded (§3). Centroid affects position only.
 - **Per-edge:** a *created* survivor edge is seeded from the old edge it
   replaces (the first old edge that maps to that survivor); a *reused* survivor
-  edge keeps its own customdata. Header flags (select/hide) are merged from
-  every old edge that folds onto it.
+  edge keeps its own customdata. The header flags of every old edge that folds
+  onto it are merged into its own (§3.2). That includes the edge a created one
+  replaces: creation copies every flag but selection, and the merge adds the
+  selection. So if no other edge folds onto it, a created edge ends with exactly
+  the old edge's flags.
 - **Per-face:** a rebuilt face keeps its own per-face customdata.
 - **Per-loop:** each surviving corner of a rebuilt face copies its per-loop
   customdata from the original loop at the same corner. Corners that vanished
@@ -772,7 +791,7 @@ fn weld_verts(mesh: &mut Mesh, params: WeldVertsParams) {
     for v in verts_of_mesh(mesh) {
         let Some(v_tar) = map.get(v) else { continue }; // not a source
         mark_delete(mesh, v);
-        merge_header_flags_onto(mesh, v_tar, v); // except HIDDEN
+        merge_header_flags_onto(mesh, v_tar, v); // §3.2
         if params.use_centroid && v_tar != v {
             clusters.entry(v_tar).push(v);
         }
@@ -810,8 +829,9 @@ fn weld_verts(mesh: &mut Mesh, params: WeldVertsParams) {
             mark_delete(mesh, e);
         } else {
             let survivor = edge_between(mesh, v1p, v2p)
-                .unwrap_or_else(|| create_edge(mesh, v1p, v2p, /*from*/ e));
-            merge_header_flags_onto(mesh, survivor, e); // except HIDDEN
+                .unwrap_or_else(|| create_edge(mesh, v1p, v2p, /*from*/ e)); // not selected
+            // Reused or created. A created edge lacks only `e`'s selection.
+            merge_header_flags_onto(mesh, survivor, e);
             mark_delete(mesh, e); // a created intermediate edge gets re-pointed
                                   // again and is itself marked here on re-visit
         }

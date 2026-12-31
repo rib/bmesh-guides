@@ -360,6 +360,11 @@ seam verts coincides with an original face and is adopted as a duplicate
 survivor, never itself a key — survivors are never cloned-of-anything), so it
 satisfies weld-verts' flat-map invariant for free.
 
+Header flags come out as they do for mirror ([`MIRROR.md`](MIRROR.md) §4): the reflected
+half has the kept half's flags except selection, and an original whose clone is welded onto
+it keeps its own. An outermost run then does the selection flush
+([`../BMESH.md`](../BMESH.md) §6).
+
 ### 5.1 `dist = 0` and a closed seam
 
 With `dist = 0` the bisect treats only verts *exactly* on `axis = 0` as on the

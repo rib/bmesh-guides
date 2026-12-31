@@ -41,13 +41,13 @@ surgery lives in the two primitives.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `edges` | edge set | (required) | The edges to peel apart. Each manifold (radial ≥ 2) edge in the set becomes a seam: every face on its radial cycle past the first is pulled onto its own duplicate of the edge (§3). A boundary edge (radial-1) or wire edge (radial-0) in the set is a no-op for that edge — there is nothing to unstitch — but its endpoints still participate in vertex separation (§4). |
+| `edges` | edge set | (required) | The edges to peel apart. Each manifold (radial ≥ 2) edge in the set becomes a seam: its faces come apart onto duplicates of the edge, except those that still share both of its endpoints afterwards (§4.3). A boundary edge (radial-1) or wire edge (radial-0) is never duplicated, but its endpoints are cut like any others (§4.2). |
 | `verts` | vert set | (empty) | Only consulted when `use_verts` is set. Restricts *which* vertices may be cut apart, so a caller can open a seam along an edge but leave a chosen endpoint welded (the "rip half an edge at a vertex" case — §5). Ignored entirely when `use_verts` is clear. |
 | `use_verts` | bool | `false` | Selects the vertex-eligibility rule. When clear (default), **every endpoint of every selected edge** is eligible to be cut (§4). When set, only the vertices named in `verts` are eligible; an eligible vertex is cut, an ineligible one stays welded so its fans remain joined across the seam (§5). |
 
 | Output | Type | Contents |
 |---|---|---|
-| `edges.out` | edge set | Every edge along the opened seam after separation — the **original** selected edges **plus** the coincident duplicates peeled off them. Splitting one radial-`k` manifold edge contributes `k` entries (the original plus `k − 1` duplicates), so a caller can re-find the full seam, not just the edge it named. A boundary / wire selected edge (nothing peeled) contributes only itself. |
+| `edges.out` | edge set | The selected edges and the duplicates left of them. A radial-`k` edge contributes one entry for each group of its faces that still shares both endpoints, so at most `k`. A boundary or wire edge contributes only itself. Hidden edges are cut but, by default, not listed (§7). |
 
 There is no geometry-removal context, no customdata blending, and no
 geometric solve: split-edges only re-wires the radial and disk cycles and
@@ -93,8 +93,8 @@ cases (§6):
 
 - **Boundary edges open nothing.** If `e` had only one face (a mesh
   boundary edge), there is nothing on its far side to peel away — the edge
-  already belongs to a single face. Selecting it is a no-op for the edge
-  itself.
+  already belongs to a single face. Selecting it never duplicates the edge.
+  Its endpoints are still cut if their disks have more than one fan (§4.2).
 - **The vertex split is the load-bearing half.** Duplicating the edge
   alone would leave both copies still sharing the endpoints, so the two
   faces would still pivot around the same vertices. It is the *vertex*
@@ -123,7 +123,8 @@ length ≥ 2) and a single loop `l_sep` on that edge's radial cycle. It
 // (it is interior / non-manifold), and l_sep is a loop whose edge is e.
 fn edge_separate(mesh, e, l_sep) -> Edge {
     // Make a fresh edge between the same two endpoints, copying e's
-    // attributes verbatim. It starts with an empty radial cycle.
+    // customdata and every header flag but selection. It starts with an
+    // empty radial cycle.
     let e_new = mesh.create_edge(e.v1, e.v2, copy_attrs_from = e);
 
     // Move l_sep's radial membership from e to e_new: remove the loop
@@ -145,11 +146,14 @@ longer share an edge — though they still share both endpoints until the
 vertex split (§4) cuts those.
 
 To split a manifold edge `e` of radial length `k` so every face gets its
-own edge, edge-separate is applied repeatedly: peel the first loop off onto
-a new edge, then the next, and so on, until `e` is reduced to a single face
-(radial-1). A radial-`k` edge thus becomes `k` coincident edges, one per
-face. (A boundary edge, radial-1, supports no separation — there is only
-one face, nothing to peel.)
+own edge, edge-separate is applied repeatedly: peel the loop at `e`'s radial
+entry onto a new edge, and repeat until `e` is reduced to a single face
+(radial-1). The entry moves on to the next loop each time
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.7), so the
+loop that comes last in the forward walk from the entry stays on `e`. A
+radial-`k` edge thus becomes `k` coincident edges, one per face. (A boundary
+edge, radial-1, supports no separation — there is only one face, nothing to
+peel.)
 
 This primitive is the same **edge-separate** kernel that
 [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8 lists among
@@ -167,10 +171,8 @@ into the **connected fans** that survive once the tagged edges are peeled,
 giving every fan except the last one found its own fresh duplicate vertex.
 
 The work is in three stages: separate the tagged edges around `v` (§4.1),
-split `v` into one vertex per connected fan (§4.2), and a conditional
-cleanup that splices any accidental duplicate edges back (§4.3). The third
-stage is a guard that no-ops in the common 2-manifold case, as §4.3
-details.
+split `v` into one vertex per connected fan (§4.2), and splice back the
+duplicate edges that still join the same two vertices (§4.3).
 
 ### 4.1 Stage 1 — separate the tagged edges around `v`
 
@@ -181,17 +183,21 @@ faces around `v` share a *tagged* edge any more. Boundary and wire tagged
 edges are skipped here (they support no separation).
 
 After this stage, the faces around `v` are joined to one another only
-through `v`'s **untagged** edges (and through any tagged edge that was a
-boundary edge, which still carries its single face). The tagged interior
+through `v`'s **untagged** edges. The tagged interior
 edges have become "cut lines" in the fan.
 
 ### 4.2 Stage 2 — split `v` into one vertex per connected fan
 
 Now partition the faces and edges around `v` into **connected fans**: two
 faces are in the same fan if you can walk from one to the other across a
-shared edge *that still has both faces on its radial cycle* (i.e. an
-untagged interior edge, or a tagged edge that was a boundary edge). Each
-maximal such group is one fan.
+shared edge *that still has both faces on its radial cycle*, which is an
+untagged interior edge. Each maximal such group, with all of its edges at `v`,
+is one fan. A wire edge is a fan by itself, tagged or not.
+
+The cut therefore also separates parts that no tagged edge joined. If `v` is
+eligible, a wire edge comes off the faces it hangs from, and two groups of
+faces that share only `v` (a pinch vertex) come apart. Selecting a wire or
+boundary edge at `v` is enough to make `v` eligible (§5).
 
 ```rust
 // Conceptual. `v` is the vertex; its tagged interior edges have already
@@ -227,7 +233,8 @@ fn vert_separate_into_fans(mesh, v) {
 ```
 
 The last fan found stays attached to `v`; each fan found before it is moved onto a
-fresh duplicate `v_new` at the same position with `v`'s attributes copied verbatim.
+fresh duplicate `v_new` at the same position, with `v`'s customdata and hidden flag. The
+duplicate is not selected, even if `v` is (§7).
 [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.7 gives the order in
 which the fans are found and the disk order each vertex ends with. So a vertex whose disk splits into `f`
 connected fans yields `f` coincident vertices (the original plus `f − 1`
@@ -235,7 +242,7 @@ duplicates). A vertex whose disk stays a single fan (some untagged edge
 still bridges the cut) is **not** duplicated at all — it is left as one
 vertex even though edges around it were separated.
 
-### 4.3 Stage 3 — splice accidental duplicate edges back
+### 4.3 Stage 3 — splice duplicate edges back
 
 Stages 1 and 2 can over-produce: edge-separate (§4.1) duplicates an edge
 *before* the vertex split knows whether the two sides will end up on the
@@ -246,21 +253,51 @@ get separated — they are a redundant double edge. A cleanup pass merges any
 such pair back via **edge-splice** (§7): the two edges' radial cycles are
 combined onto one edge and the other is deleted.
 
-This pass is what guarantees the operator never leaves a duplicate edge
-between an identical vertex pair (the "split off the edge but not its verts"
-corner case the `use_verts` rule also guards against — §5). In the common
-2-manifold case it does nothing; it matters only where a vertex's disk
-stayed connected (no split) yet an edge around it had been separated, or
-where the `verts` restriction left an endpoint welded.
+Compare the edges peeled from one edge `e` with `e` first, then the copies from the last
+peeled to the first. Of a pair, the one that comes first in that list survives: `e` if it is
+one of them, otherwise the copy peeled later. The splice merges no flags: the survivor keeps
+its own, so a pair of copies leaves an unselected edge even if `e` is selected.
+
+Splice only after stage 2, and take the edges separated at `v` in the reverse of the order in
+which stage 1 separated them. The order decides which slots the deleted copies free first, and
+so where later copies are stored.
+
+Example: a selected edge has three faces, and two of them also share an uncut edge at each
+of its ends. The two stay on one edge and the third comes off. If the third face is the one
+that stayed on `e` (§3), it has the selected edge, and the two share an unselected copy.
+Otherwise the two have `e`, still selected, and the third has the copy.
+
+All three stages run at one vertex before the next vertex is cut. The operator goes through the
+edges in storage order and, for each tagged one, cuts the first endpoint and then the second if
+they are eligible (§5), each vertex once.
+
+The walk is over the live mesh, not a list made at the start. A copy is tagged like its
+original, so the walk visits it too if it is stored after the current edge. This matters when a
+copy takes a free slot that comes before other tagged edges: its other endpoint is then cut
+before theirs. For example, cutting `a` copies the edge `a`-`b` into a free slot before the
+tagged edge `c`-`d`, while `a`-`b` itself is stored after `c`-`d`. Then `b` is cut before `c`
+and `d`. A new vertex is never eligible.
+
+Because each vertex goes through all three stages, an edge put back at its first endpoint is
+separated again at its second. By then the splice has changed its radial order
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.7). With three or more faces,
+a different one can then stay on `e`. Say `e` reads `C, A, B` and its faces are joined at the
+first endpoint. Separating leaves `B` on `e`; splicing `A` back and then `C` makes it read
+`C, B, A`. Separating at the second endpoint then leaves `A`.
+
+This pass is what guarantees that the operator never leaves two copies of an
+edge between the same two vertices. It is needed on ordinary manifold meshes:
+where a seam ends at an interior vertex, the last edge is separated there, the
+vertex stays whole, and the edge is spliced back. If the edge's other endpoint
+is then cut into fans, the edge is separated for good.
 
 ---
 
 ## 5. The vertex-eligibility rule and `use_verts`
 
-The wrapper's only real decision is **which vertices stage 2 (§4.2) is
-allowed to cut**. Edge separation (§4.1) always runs on every tagged
-manifold edge; it is the vertex split that frees the pieces, and the
-eligibility rule gates exactly that.
+The wrapper's only real decision is **which vertices are cut**. All three
+stages of §4 run at each eligible vertex, and none of them runs at any other
+vertex. A tagged edge is therefore separated only at its eligible endpoints.
 
 ### 5.1 Default — `use_verts = false`
 
@@ -274,9 +311,9 @@ fans, so the seam opens fully along its length.
 
 Only the vertices named in the `verts` slot are eligible. The wrapper tags
 the input edges *and* the named verts, and vert-separate runs only on the
-named verts. An edge endpoint that is **not** in `verts` is left welded:
-its disk is not cut, so the fans on either side of the seam stay joined
-through that vertex even though the edge between them was separated.
+named verts and those that §5.3 adds. Any other endpoint is left welded: its
+disk is not cut, so the fans on either side of the seam stay joined through that
+vertex even if the edge between them was separated at its other endpoint.
 
 This is the "rip half an edge" capability — a caller can open a seam along
 an edge but pin one of its endpoints so the surface stays connected there,
@@ -285,18 +322,16 @@ boundary inward, hinging on the far vertex).
 
 ### 5.3 The both-endpoints-unflagged guard
 
-The restricted mode has one degenerate combination to guard against. If a
-tagged edge has **neither** endpoint eligible (both omitted from `verts`),
-stage 1 would still peel the edge onto a duplicate, but stage 2 would cut
-*neither* endpoint — leaving two coincident edges between the same vertex
-pair, i.e. a redundant double edge that the §4.3 splice would then have to
-clean up (or, worse, that would survive as a genuine duplicate). To avoid
-relying on the cleanup for correctness, the wrapper detects a tagged edge
-whose both endpoints are ineligible and **forces both of them eligible**
-for that edge. The effect: an edge you ask to split always has at least one
-endpoint cut, so the two copies never end up welded at both ends. This is a
-rare corner case (you would normally name at least one endpoint), but it is
-the invariant that keeps the output free of accidental double edges.
+In the restricted mode a tagged edge can have **neither** endpoint named in
+`verts`. No stage would then run at either end, and the edge would not be split
+at all. The wrapper makes **both endpoints eligible** for such an edge, so every
+selected edge has at least one eligible endpoint.
+
+The check goes through the tagged edges once, in storage order, before any vertex is cut. An
+endpoint it makes eligible counts for the edges after it. On a path `a`-`b`-`c` with no vertex
+named, if `a`-`b` is stored first, it makes `a` and `b` eligible. `b`-`c` then has an eligible
+endpoint, so `c` is not made eligible and stays welded. If `b`-`c` is stored first, `a` stays
+welded instead. The order in which the caller lists the edges has no effect.
 
 ---
 
@@ -312,18 +347,19 @@ for an A/B comparison against BMesh's `split_edges`.
   post-split mesh is two disjoint quads sharing no edge and no vertex, each
   a self-contained 4-cycle.
 
-- **Boundary edge selected.** A radial-1 edge has nothing to peel; the
-  edge is left untouched and (with `use_verts = false`) its endpoints'
-  disks stay single fans (no interior edge was cut), so nothing changes.
-  Net `+0/+0/+0`. Pins that boundary edges are no-ops for the edge itself.
+- **Boundary edge selected.** A radial-1 edge has nothing to peel, so it is
+  not duplicated. If each endpoint's disk is a single fan, nothing changes:
+  net `+0/+0/+0`. At a pinch vertex, where two groups of faces share only that
+  vertex, the groups come apart: `+1 V` for each extra group.
 
-- **Wire edge selected.** A radial-0 edge supports no separation and bounds
-  no face; selecting it changes nothing. Net `+0/+0/+0`.
+- **Wire edge selected.** A radial-0 edge is not duplicated either. It is a fan
+  by itself, so at an endpoint that has other edges it comes off them: `+1 V`
+  for a wire that hangs from a quad. A wire alone changes nothing.
 
 - **Non-manifold interior edge (radial ≥ 3) selected.** An edge shared by
-  three or more faces is peeled into one edge per face: a radial-3 edge
-  becomes three coincident edges (`+2 E`), and each endpoint's disk splits
-  into three fans (`+2 V` per endpoint that fully separates). Pins that
+  three or more faces is peeled into one edge per face. If no other edge joins
+  the faces, a radial-3 edge becomes three coincident edges (`+2 E`), and each
+  endpoint's disk splits into three fans (`+2 V` per endpoint). Pins that
   edge-separate iterates correctly past the 2-manifold case — the same
   radial-cycle surgery the radial-edge structure is designed for. The
   `Fixture::nonmanifold_book(3)` book-spine edge `{0,1}` is the canonical
@@ -389,31 +425,38 @@ Two split-edges implementations are compatible if, for every selection and
 input mesh, the post-split meshes are **isomorphic** per
 [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md). The observable contract:
 
-- **Topology** — every selected manifold edge of radial length `k` is
-  replaced by `k` coincident edges (one per face); every affected vertex
-  whose disk splits into `f` connected fans is replaced by `f` coincident
-  vertices; faces are unchanged in count, in corner count, and in winding.
-  An unselected, boundary, or wire edge is unchanged, and a vertex whose
-  disk stays one fan is not duplicated.
+- **Topology** — every selected edge ends as one edge for each group of its
+  faces that still shares both endpoints. A radial-`k` edge therefore ends as at
+  most `k` coincident edges, and as one if neither endpoint came apart. Every
+  eligible vertex whose disk splits into `f` connected fans is replaced by `f`
+  coincident vertices, and one whose disk stays one fan is not duplicated. Faces
+  are unchanged in count, in corner count, and in winding. An unselected,
+  boundary, or wire edge is not duplicated, but its fan may move to a copy of an
+  endpoint.
 - **Positions** — every duplicate vertex sits at its source's exact
   position (the operator moves nothing; equality is exact, no arithmetic).
   Duplicate vertices are therefore *coincident* — a canonical comparison
   that sorts by position must tie-break coincident verts by connectivity,
   exactly as the project's `CanonicalMesh` already does.
 - **Attributes** — each duplicate edge / vertex carries its source's
-  attributes verbatim (a copy, not an interpolation; one source per
+  customdata verbatim (a copy, not an interpolation; one source per
   duplicate) — only pinned if the canonical form captures the relevant
   layer kind.
-- **`edges.out`** — as a set, every edge along the opened seam after
-  separation: the live originals plus the coincident duplicates peeled off
-  them (a radial-`k` split edge contributes `k` entries). Order is not part
-  of the contract.
+- **Header flags** — a duplicate edge has its source's seam, sharp and hidden
+  flags, and a duplicate vertex its source's hidden flag. Neither is selected.
+  The original keeps every flag, so splitting a selected edge leaves one of the
+  coincident edges selected. §3 and §4.3 say which faces that edge has. Faces
+  keep all of theirs. An outermost run then does the selection flush
+  ([`../BMESH.md`](../BMESH.md) §6).
+- **`edges.out`** — the selected edges and the copies left of them, in storage order. By
+  default hidden ones are left out, though they are cut like the others. A hidden edge's
+  copies are hidden too, so none of them is listed. A caller that turns off the operator's
+  option to respect hidden elements gets them as well.
+- **Which faces keep the original edge** — fixed by §3 and §4.3. The selection
+  flag shows it, and so does a caller's handle to the edge.
 
-What is **not** observable and must not be asserted: which duplicate edge a
-given face ends up on (the partition of faces across the `k` coincident
-edges is an internal choice — only that *some* valid partition leaving each
-edge radial-1-or-shorter results is observable), the iteration order of
-`edges.out`, and the exact element indices of the duplicates.
+A comparison of the meshes as stored can also check the places of the duplicates. They follow
+from §4.1 to §4.3 and from which slots were free before.
 
 ---
 
