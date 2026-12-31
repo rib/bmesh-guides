@@ -766,12 +766,13 @@ torn.
 - **Customdata fidelity is the destination's choice.** Each clone's attributes are
   copied through the (type, name) remap ([`DUPLICATE.md`](DUPLICATE.md) §8.5.2):
   a layer the destination lacks is dropped, a layer the source lacks is defaulted.
-  Positions are unaffected (a structural field, not a layer), so a clone in a
-  layer-poor `dest` still lands at its source's exact coordinates.
+  Values that are not layers are copied whatever layers `dest` has. They include the
+  position, the flags and a face's material index; [`DUPLICATE.md`](DUPLICATE.md) §8.5.2
+  lists them all.
 - **Stored normals.** The clone keeps the stored normals its sources had before the call.
   Only the source mesh is refreshed ([`DUPLICATE.md`](DUPLICATE.md) §8.5.4).
-- **Empty / freshly-created destination.** The clone arrives in `dest` carrying
-  only the attributes `dest` can hold; the source-side delete and seam are
+- **Empty / freshly-created destination.** The clone arrives in `dest` without its
+  layer values, because `dest` has no layers. The source-side delete and seam are
   unchanged.
 - **Destination already populated.** The clone is appended as brand-new `dest`
   geometry, aliasing nothing pre-existing and nothing in the source

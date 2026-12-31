@@ -43,7 +43,7 @@ Duplicate takes a single mixed-type input buffer and three flags:
 | `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The seed selection. Each entry is read by its element kind and routed per §3. A face implies its edges and verts (its **closure**); an edge implies its endpoints. The caller need not name the implied lower elements — duplicate walks the closure itself. |
 | `dest` | mesh pointer | none (same mesh) | Optional destination mesh. When null, the copy lands in the *same* mesh as the source (the in-place case, which is the one this document develops in full and the one every loopmesh consumer needs). When set, the copy lands in a *different* mesh; see §8.5. |
 | `use_select_history` | bool | `false` | When set, the source mesh's ordered selection history is remapped onto the clones so the copy inherits the same "most recently selected" ordering. A selection-model convenience; it does not change which elements are copied or their topology. Only meaningful in the same-mesh case. |
-| `use_edge_flip_from_face` | bool | `false` | When set, a cloned **boundary** edge whose source edge's sole face traverses it "start-first" has its endpoint order swapped, so that a later operator (extrude in particular) building a wall off the clone gets a consistent winding. A normals-hygiene knob for the duplicate-then-extrude composition; see §7. It touches only the *internal endpoint order* of cloned boundary edges, never their incidence. |
+| `use_edge_flip_from_face` | bool | `false` | When set, the clone of an edge with exactly one face has its endpoints swapped if that face's loop on the edge starts at the edge's first endpoint (§7). |
 
 Duplicate emits a rich set of output slots — far more than most operators,
 because its job is partly to *report the correspondence* between source and
@@ -221,9 +221,12 @@ Every cloned element copies its source's customdata **verbatim**:
 
 - **Cloned vert** — per-vert customdata block copied as-is from the source vert.
 - **Cloned edge** — per-edge customdata block copied as-is.
-- **Cloned face** — per-face customdata block and material index copied as-is.
+- **Cloned face** — per-face customdata block copied as-is.
 - **Cloned loop** — each loop of the clone face copies its source loop's
   per-loop customdata (UVs, vertex colours, etc.) verbatim, in loop order.
+
+The material index, the stored normals and the flags (§4.1) are not in the block. They are
+copied separately, so the remap does not affect them (§8.5.2).
 
 This is the sharpest contrast with every face-splitting operator
 ([`POKE.md`](POKE.md) §6, [`INSET.md`](INSET.md) §10, the dissolve family):
@@ -248,6 +251,7 @@ A clone takes every header flag of its source except selection:
 | vertex | hidden, tag | selected |
 | edge | hidden, seam, sharp, tag | selected |
 | face | hidden, smooth, tag | selected, and selected in the UV editor |
+| corner | tag | selected, and its vertex or edge selected in the UV editor |
 
 The rule is the same for an element named in `geom` and for one the closure walk adds.
 The source keeps all of its flags, so after duplicating a selection the originals are
@@ -388,29 +392,27 @@ its source edge. For most uses that is fine — endpoint order is an internal
 detail, not observable topology. But there is one composition where it matters:
 **extrude builds a wall off each frontier edge**, and the wall's winding depends
 on the edge's endpoint order relative to the face it bordered. A duplicated
-boundary edge whose source face traversed it "v1-first" will, if extruded
+boundary edge whose face's loop starts at its first endpoint will, if extruded
 directly, produce a wall with a flipped normal.
 
 `use_edge_flip_from_face`, when set, fixes this at copy time: for a cloned edge
 whose source edge is a **boundary edge** (exactly one face) and whose source
-face's loop on that edge starts at the edge's `v1`, the clone's two endpoints are
-swapped. The swap changes only the clone's internal `(v1, v2)` order — it does
+face's loop on that edge starts at `v1`, the edge's first endpoint, the clone's two
+endpoints are swapped. If the loop starts at `v2`, the clone keeps the source's order.
+The swap changes only the clone's internal `(v1, v2)` order — it does
 *not* change which two verts the edge connects, nor any incidence — so it is
 invisible to a topology-only canonical comparison but visible to a downstream
 operator that reads endpoint order to choose a winding.
 
 This flag is off by default and is only meaningful when the duplicate feeds an
-extrude (as in spin's duplicate-mode path). A loopmesh consumer that does not
-chain duplicate into extrude can ignore it; a parity test for it must observe
-the *post-extrude* winding, not duplicate's own output, since duplicate's
-topology is identical with the flag on or off.
+extrude. Test it on the clone's stored endpoint order, with one source face that starts at the
+first endpoint and one that starts at the second. A topology-only comparison cannot see the
+flag.
 
 ### 7.1 The worked observability mechanism
 
-The flag's effect is invisible to duplicate's own output, so pinning it requires
-a **composition** — and the composition has to be set up so the swapped endpoint
-order actually *reaches* a winding decision. The key constraint is when an
-extrude reads an edge's endpoint order at all:
+The swapped endpoint order matters only if a later operator reads it. An extrude does so for
+some edges:
 
 - When the cloned edge still belongs to a cloned **face**, a region/face extrude
   derives the wall winding from the **face's loop direction**, not from the
@@ -428,17 +430,26 @@ edge named *without* the face**. The source edge keeps its one face — so it is
 boundary edge and the §7 precondition can fire — but duplicate does not copy the
 unselected face, so the clone is a lone wire.
 
-Concretely, for a single quad with corners at the four positions and boundary
-edge `e = {v0, v1}`:
+Take a single quad with corners `s0` to `s3`. Edge `e` stores `s0` first and `s1` second, and the
+quad's loop on `e` starts at `s0`, the first endpoint, so the flag swaps the clone's
+endpoints. If the quad ran from `s1` to `s0`, the flag would change nothing. With `w0` and
+`w1` the copies of `s0` and `s1`, the clone stores:
+
+| The face's loop on `e` starts at | Flag clear | Flag set |
+|---|---|---|
+| `s0`, the first endpoint | `w0`, `w1` | `w1`, `w0` |
+| `s1`, the second endpoint | `w0`, `w1` | `w0`, `w1` |
+
+For the first row, with `h0` and `h1` the vertices extruded from `w0` and `w1`:
 
 ```
-   select edge e = {v0,v1} only (NOT the quad face), then:
+   select edge e only (NOT the quad face), then:
    duplicate(e)  ──►  clone wire edge e'  (face-less; source e is boundary)
    extrude_edge_only(e')  ──►  one wall quad off e'
 
    flag = false                      flag = true (swap fires)
-   e'.v1 = v0, e'.v2 = v1            e'.v1 = v1, e'.v2 = v0
-   wall cycle:  v0 → v1 → v1' → v0'  wall cycle:  v0 → v0' → v1' → v1
+   e' stores w0, w1                  e' stores w1, w0
+   wall cycle:  w0 → w1 → h1 → h0    wall cycle:  w0 → h0 → h1 → w1
                 (one orientation)                 (reversed orientation)
 ```
 
@@ -688,21 +699,33 @@ a source layer at its own offset: every step is a copy, none is a default,
 nothing is dropped — i.e. the identity, which is why the fast path collapses to
 the direct block copy of §4.
 
+The plans cover customdata layers only. BMesh stores these values on the element itself, so a
+clone takes them from its source whatever layers `dest` has:
+
+| Clone | Copied outside the plan |
+|---|---|
+| vertex | position, stored normal (§8.5.4), flags (§4.1) |
+| edge | flags (§4.1), direction from first to second endpoint (reversed in the cases of §7) |
+| face | material index, stored normal (§8.5.4), flags (§4.1), which corner is first |
+| corner | flags (§4.1) |
+
+An implementation may keep one of them in a layer, for example the material index or an edge's
+seam. If `dest` lacks that layer, the implementation must add the layer before it copies a
+value other than the default. Elements already in `dest` then read the default: material index 0, no seam.
+
 #### 8.5.3 Cross-mesh edge cases
 
 - **Empty / freshly-created destination.** A destination mesh that declares no
   layers for a domain yields an all-empty plan: the clone simply carries no
-  attribute block for that domain. **Positions are unaffected** — a vertex's
-  coordinates are a structural field copied by vert creation, not a customdata
-  layer, so a clone in a layer-less destination still lands at its source's
-  exact position (§2). Only *attributes* are lost.
+  attribute block for that domain. It keeps the values that are not layers, listed in
+  §8.5.2. A face with material index 2 still has 2 in a new mesh, but its UVs are lost.
 - **Destination already populated.** Clones are **appended** as brand-new
   destination elements; they never alias, reuse, or overwrite any existing
   destination element, and never alias a source handle. The destination's prior
   contents are untouched — duplicate is additive on the destination exactly as
   it is in place. Because the ledger only ever maps `source → fresh clone`, no
   lookup can return a pre-existing destination element.
-- **Destination missing a source layer.** That source attribute is **dropped**
+- **Destination missing a source layer.** That layer's value is **dropped**
   from the clone — there is no destination slot to receive it. Duplicate does
   **not** grow the destination's layout to fit the source; the remap maps onto
   whatever the destination *already* declares. A caller that wants full fidelity
