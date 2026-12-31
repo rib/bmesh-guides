@@ -2071,7 +2071,7 @@ read the stored normals of their input in the body:
 | Operator | Stored normals read | Where |
 |---|---|---|
 | `bevel` | face and vertex | [`operators/bevel/07-05-terminal-endpoint.md`](operators/bevel/07-05-terminal-endpoint.md), [`07-06-02-offset-line-meet.md`](operators/bevel/07-06-02-offset-line-meet.md), [`07-09-edge-offset-type.md`](operators/bevel/07-09-edge-offset-type.md), [`08-03-01-cutoff-fill.md`](operators/bevel/08-03-01-cutoff-fill.md), [`08-08-loop-slide.md`](operators/bevel/08-08-loop-slide.md), [`08-09-00-miters.md`](operators/bevel/08-09-00-miters.md) |
-| `bisect_plane`, `symmetrize` | face, for a face crossed more than twice | [`operators/BISECT_PLANE.md`](operators/BISECT_PLANE.md) §7 |
+| `bisect_plane`, `symmetrize` | face, for a face with more than two seam corners | [`operators/BISECT_PLANE.md`](operators/BISECT_PLANE.md) §7 |
 | `connect_vert_pair` | vertex; face in the fallback | [`operators/CONNECT_VERT_PAIR.md`](operators/CONNECT_VERT_PAIR.md) §3.3 |
 | `connect_verts` (`check_degenerate`), `connect_verts_nonplanar` | face (for `connect_verts_nonplanar`, the input faces only) | [`operators/CONNECT_VERTS.md`](operators/CONNECT_VERTS.md) §5.2, [`operators/CONNECT_VERTS_NONPLANAR.md`](operators/CONNECT_VERTS_NONPLANAR.md) §3.3 |
 | `connect_verts_concave` | face | [`operators/CONNECT_VERTS_CONCAVE.md`](operators/CONNECT_VERTS_CONCAVE.md) §3.1 |

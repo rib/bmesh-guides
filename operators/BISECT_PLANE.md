@@ -44,7 +44,7 @@ only what lay exactly on the plane.
 |---|---|---|---|
 | `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The geometry to cut. In normal use this is the *whole* mesh. Each kind has to be named itself: naming a face does not name its edges and vertices. Only named edges are cut, only named faces are split, and only named vertices can be cleared (§4.1). Both ends of every named edge are classified (§3), whether or not they are named themselves; no other vertex is. A caller that wants the whole mesh cut names every face, edge and vertex (§8). The order of the vertices in `geom` decides which slots the clear leaves free (§4.2). |
 | `plane_co` | point (`[f32; 3]`) | (required) | A point the plane passes through. Together with `plane_no` this fixes the plane: a point `p` is on the positive side when `dot(p − plane_co, plane_no) > 0`. The plane is **not** restricted to the origin or to a coordinate axis (this is the chief generalisation over symmetrize's fixed origin-coordinate plane). |
-| `plane_no` | direction (`[f32; 3]`) | (required) | The plane normal. Need not be unit length — every geometric step is scale-invariant in the normal's magnitude: the side test is by the **sign** of the signed distance (§3), the crossing point divides it out (§4), and the snap (§3.1) divides by `dot(plane_no, plane_no)` so it lands a vert exactly on the plane for *any* magnitude. The **only** consequence of a non-unit normal is that `dist` (§3) is compared against the distance computed with the normal as given, so a caller that wants `dist` to read in world units should pass a unit normal; the operator never normalises on the caller's behalf. The positive side is the half the normal points into; `clear_outer` (§4) clears that side, `clear_inner` clears the other. |
+| `plane_no` | direction (`[f32; 3]`) | (required) | The plane normal. A normal of exactly zero is refused (§7). It need not be unit length — every geometric step is scale-invariant in the normal's magnitude: the side test is by the **sign** of the signed distance (§3), the crossing point divides it out (§4), and the snap (§3.1) divides by `dot(plane_no, plane_no)` so it lands a vert exactly on the plane for *any* magnitude. The operator never normalises it, and its length matters in two places. `dist` (§3) is compared against the distance computed with the normal as given, so a caller that wants `dist` to read in world units should pass a unit normal. The length also counts in the test for a usable sort direction, on a face with more than two seam corners (§7). The positive side is the half the normal points into; `clear_outer` (§4) clears that side, `clear_inner` clears the other. |
 | `dist` | float | (required) | The **on-plane tolerance**: a vert whose signed plane-distance lies strictly inside the open band `(−dist, +dist)` is classified as lying *on* the plane rather than to either side (§3). The boundary is **asymmetric** — the negative test is inclusive and wins ties (§3), so a vert exactly at `−dist`, and (when `dist = 0`) a vert exactly *on* the plane, classifies to the negative side, **not** on-plane. `dist` governs (a) which pre-existing verts are treated as seam verts, (b) whether an edge is considered to cross (an edge with one on-plane endpoint does not get a new cut vert — the endpoint already *is* the crossing), and, with `use_snap_center`, (c) which near-plane verts are snapped exactly onto the plane. **`dist = 0` leaves the on-plane band empty**: nothing is classified on-plane, so a plane through a pre-existing on-plane column *duplicates* that column rather than keeping it single (§2.1 / §8.2). A caller who wants a pre-existing on-plane column treated as a single seam column passes a small positive `dist`. |
 | `use_snap_center` | bool | `false` | When set, every vert classified on-plane (within `dist`) is moved so it sits **exactly** on the plane (its signed distance set to 0 by projecting it onto the plane along the normal). This straightens a near-plane vert onto the cut and is what lets a later weld be exact (it is the flag symmetrize asserts, [`SYMMETRIZE.md`](SYMMETRIZE.md) §3). Off ⇒ near-plane verts keep their original positions and are merely *classified* on-plane. Has no effect on topology, only on the on-plane verts' positions. |
 | `clear_inner` | bool | `false` | When set, the geometry on the **negative** side of the plane is removed after the cut. The clear is **not** keyed to the §3 cut classification — it is a separate, `dist`-offset, **strict** signed-distance test run over the **original input verts only** (§4.1): an input vert is removed when its signed distance to the `+dist`-shifted plane is `< 0`. At `dist = 0` this is the strict test `signed_dist < 0`, so an original vert sitting *exactly* on the plane (`signed_dist == 0`) is **not** removed — it survives `clear_inner` even though §3 would classify it `Negative` for cut purposes. Verts created *during* the cut (crossing verts, duplicate-column copies) are never deletion candidates: they are not in the input set the clear iterates (§4.1). |
@@ -371,8 +371,9 @@ its corner verts are classified onto *both* sides (it has at least one Negative
 and one Positive corner). When all the face's edges are named and it is convex, it
 then has two seam verts on its boundary: two crossing points, a crossing point and
 an on-plane corner, or two on-plane corners. It has more where two neighbouring
-corners are both on-plane, or where a concave face crosses the plane again (§7), and
-it can have fewer when some of its edges are not named (§4.2). The face is split along
+corners are both on-plane, or where a concave face crosses the plane again or also touches
+it at an on-plane corner (§7), and it can have fewer when some of its edges are not
+named (§4.2). The face is split along
 a new seam edge joining those two seam verts, via the same face-split primitive
 [`CONNECT_VERTS.md`](CONNECT_VERTS.md) §3 documents: the face becomes two
 sub-faces, one wholly on each side, sharing the new seam edge. Each sub-face
@@ -383,7 +384,7 @@ A face with corners only on one side and the plane (no corner on the far side)
 is *not* split — the plane touches it only along an existing edge or at a single
 vert. The post-cut invariant: a named face whose edges are all named lies
 wholly on one side of the plane, with at most its boundary touching the seam. §7
-gives the exception, a face without a usable sort direction.
+gives the exceptions, which all have more than two seam corners.
 
 **The degenerate seam face under `dist = 0`.** When a pre-existing on-plane
 column is duplicated (§2.1 / §3 regime B), the straddling face whose seam-side
@@ -497,7 +498,7 @@ end of a named edge counts for neither side and is not a seam corner. Then:
   corners.
 - With two seam corners, split from the first of them to the second, counting from the
   face's first corner. If they are next to each other the split is refused, and the face
-  stays whole.
+  stays whole. §7 has the case where both are at one vertex.
 - With more than two, §7 gives the pairs and the order of the splits.
 
 Fewer than two seam corners on a face with both sides, or only two that are neighbours, means
@@ -608,10 +609,13 @@ the new cut verts have no pre-cut identity. Capture `geom_cut.out` directly.
 
 ```rust
 fn bisect_plane(mesh: &mut Mesh, params: BisectParams) -> BisectResult {
+    if params.plane_no == Vec3::ZERO {
+        return BisectResult::default(); // refused with an error, mesh unchanged (§7)
+    }
     let n = params.plane_no; // used as-is — every step below is scale-invariant
                              // in `n` (side test §3, crossing §4, snap §3.1), so
-                             // a non-unit normal is fine. The only thing a unit
-                             // normal buys is `dist` reading in world units (§3).
+                             // a non-unit normal is fine. Its length matters only
+                             // to `dist` (§3) and to the zero test of §7.
 
     // 1. Classify both ends of every named edge, named or not (§3). All other
     //    vertices have no side.
@@ -663,11 +667,15 @@ fn bisect_plane(mesh: &mut Mesh, params: BisectParams) -> BisectResult {
         // Two seam corners are one pair. For more, §7 gives the pairs in order.
         let mut parts = vec![f];
         for (s0, s1) in seam_pairs(f, &seam) {
-            let Some(part) = parts.iter().find(|p| has_corners_at(p, s0, s1)) else {
+            // The face itself first, then the new parts in order. More than one has both
+            // only if the face visits a vertex more than once (§7).
+            let Some(part) = parts.iter().find(|p| has_corners_at(p, s0.vert, s1.vert)) else {
                 continue;
             };
-            // Refused, with the face left whole, when s0 and s1 are neighbours.
-            let Some((e_seam, f_new)) = face_split(mesh, part, s0, s1) else {
+            // Between the part's first corners at the two vertices. Refused, with the part
+            // left whole, when those are neighbours.
+            let [c0, c1] = [s0, s1].map(|s| first_corner_at(part, s.vert));
+            let Some((e_seam, f_new)) = face_split(mesh, part, c0, c1) else {
                 continue;
             };
             e_seam.in_seam = true; // also when the split reused an existing edge
@@ -759,42 +767,119 @@ and vertex kills, driven by the per-vert side test.
   *on* the plane: there, `dist = 0` duplicates the on-plane column and inscribes
   a degenerate seam face (§2.1), because the on-plane verts are treated as
   negative-side and the spanning edges cut at `t = 0`.
-- **Non-convex face crossing the plane more than twice.** A concave face whose
-  boundary crosses the plane in more than one pair of edges yields more than two
-  crossing verts; it is split into more than two pieces along multiple seam
-  edges (one seam edge per crossing pair). The post-cut invariant still holds:
-  no resulting sub-face crosses the plane. To pair the crossings the operator
-  sorts them by ascending `position · direction`, where `direction` is the cross
-  product `face normal × plane normal`, normalized, and the face normal is the
-  **stored** one; it does not recompute it. Crossings with equal keys keep the face's
-  loop order, starting from its first loop. If the face has no corner on the plane,
-  the operator then joins the first crossing to the second, the third to the fourth,
-  and so on. The next item gives the general rule. When that cross product is zero (a zero stored normal, or one parallel
-  to the plane normal) the operator has no usable sort direction and leaves the face
-  uncut, so the invariant fails for that face. Faces with exactly two crossings never
-  read the normal.
-- **More than two seam corners, some of them on-plane before the cut.** This also happens on
-  a convex face: with corners negative, on-plane, on-plane and positive, and the last edge
-  cut, there are three. Sort the seam corners as in the previous item. In that order some
-  corners cross the plane and some only touch it:
+- **Non-convex face crossing the plane more than twice.** Such a face has more than two cut
+  vertices. The operator sorts them along the cut and joins them two by two, so a face with
+  four of them gets two seam edges and becomes three faces. The sort key is
+  `position · direction`, in ascending order. `direction` is the cross product
+  `face normal × plane normal`, normalized, and the face normal is the **stored** one, which
+  the operator does not recompute. The sort is stable: cut vertices with equal keys keep the
+  face's loop order, starting from its first corner, however many there are
+  ([`../MESH_COMPARISON.md`](../MESH_COMPARISON.md) has a note on sort ties). If the face has
+  no corner on the plane, the first is joined to the second, the third to the fourth, and so
+  on. The next item gives the general rule.
+
+  For example, take a U on its side, with corners (−2, 0), (1, 0), (1, 1), (−1, 1), (−1, 2),
+  (1, 2), (1, 3) and (−2, 3), cut at x = 0. The cut vertices are at y = 0, 1, 2 and 3. The
+  seam edges run from 0 to 1 and from 2 to 3, and no edge spans the notch between y = 1 and
+  y = 2. With the face's own normal, neither the first corner nor the winding changes these
+  pairs. The lower prong is split off first and keeps the face's slot. Reverse the winding, and
+  the stored normal with it, and the upper prong is first and keeps the slot. Reverse only the
+  stored normal, and the base keeps it (§4.2).
+
+  There is no direction to sort along when the squared length of the cross product, before it
+  is normalized, is at most `1e-35`. This happens with a zero stored normal, or with one
+  parallel to the plane normal. The product uses `plane_no` as given, so its length counts in
+  this test. The edges are still cut, but the face stays whole. A face with only two seam
+  corners never reads its normal.
+
+  Some pieces can still cross the plane or cover a notch:
+
+  - *Equal keys.* Take the face (−2, 0), (1, 0), (1, 1), (−1, 1), (1, 1), (1, 2), (−2, 2), a
+    rectangle with a slit of no width at y = 1. Cut it at x = 0, with a normal that sorts by
+    ascending y. Both sides of the slit have their cut vertex at y = 1. With (−2, 0) as the
+    first corner, the lower one comes first and is joined to the one at y = 0, which gives
+    three faces. With the upper (−1, 1) → (1, 1) side first, as when (−1, 1) is the first
+    corner, that one is joined to y = 0. The other two are then on different pieces and are not
+    joined, which leaves two faces.
+  - *A stored normal that does not fit the face.* If the cut vertices are on one line, as on a
+    flat face, it can only keep the order, reverse it or make all the keys equal. The keys are
+    equal when `direction` is perpendicular to that line. If they are not on one line, it can
+    also give another order.
+- **More than two seam corners, some of them on-plane before the cut.** This needs `dist > 0`
+  (§3). It also happens on a convex face, for example where a short edge crosses the plane with
+  both ends within `dist` of it: with corners negative, on-plane, on-plane and positive, and
+  the last edge cut, there are three. Sort the seam corners as in the previous item. Some of
+  them cross the plane and the others only touch it. The steps below read the face after its
+  edges are cut and before its first split:
 
   1. A seam corner *touches* if its two neighbours on the face have the same side. An
      on-plane neighbour, a cut vertex and a corner with no side all count as the same side
      here. Otherwise it *crosses*.
-  2. Take each run of two or more neighbouring seam corners. If the corners before and after
-     the run have the same side, every corner of the run touches.
+  2. Take each longest run of two or more neighbouring seam corners. If the corners before and
+     after the run have the same side, every corner of the run touches.
   3. Start *outside*. Go through the sorted corners, each with the one after it. If the two
-     are neighbours on the face as it was before its first split, go on to the next two.
-     Otherwise, if the first of the two crosses, change between outside and inside. If that
-     leaves you inside, split from the first of the two to the second.
+     are neighbours on the face, go on to the next two. Otherwise, if the first of the two
+     crosses, change between outside and inside. Then, if you are inside, split from the first
+     of the two to the second.
 
-  Each split is made on the first part that has both corners, taking the face itself first
-  and then the new faces in the order they were made. It is skipped if there is no such part,
-  or if the two corners are neighbours on it.
+  Make each split on the part of the face that has both corners. No two parts qualify at once,
+  unless the face visits a vertex more than once (next item). If no part has both, skip the
+  split and go on with the next two corners, still inside. That happens on a ring that crosses
+  itself, with equal keys as in the slit above, and when a normal that does not fit the face
+  changes the order.
 
-  In the example, call the corners N, A, B and P and the cut vertex C, on the edge from P to
-  N. A, B and C all cross. Sorted as A, B, C, the pair A–B is passed over and the split is
-  from B to C. Sorted as C, A, B, it is from C to A.
+  In the convex example, call the corners N, A, B and P and the cut vertex C, on the edge from
+  P to N. A, B and C all cross. Sorted as A, B, C, the pair A–B is passed over and the split is
+  from B to C. Sorted as C, B, A, it is from C to B, and B–A is passed over.
+
+  A run that only touches can be outside or inside. Both examples are cut at x = 0:
+
+  - *Outside.* The face (−2, 0), (1, 0), (1, 1), (−1, 1), (−1, 2), (0, 2), (0, 3), (−2, 3) has
+    cut vertices at y = 0 and 1, and a run at y = 2 and 3 between negative corners. Only 0 and
+    1 are joined, which gives two faces.
+  - *Inside.* The face (−1, 0), (1, 0), (1, 1), (0, 1), (0, 2), (1, 2), (1, 3), (−1, 3) has cut
+    vertices at y = 0 and 3, and a run at y = 1 and 2 between positive corners. 0 is joined to
+    1 and 2 to 3, which gives three faces.
+- **Face that visits a seam vertex more than once.** Each visit is a seam corner of its own. It
+  counts towards the number of seam corners and has its own place in the sorted order, next to
+  the other visits unless another corner with the same key comes between. But the steps of the
+  previous item keep their marks per vertex, not per corner:
+
+  - *Step 1.* The vertex's last corner, counting from the face's first corner, decides for all
+    its visits whether it touches or crosses.
+  - *Step 2.* Take the runs in loop order, starting from the first corner that is no seam
+    corner. Go along each run and leave out corners until you reach one whose vertex crosses, by
+    the marks set so far. Keep that corner and all the corners after it, even those whose
+    vertices touch. If two or more are kept, compare the corner before the first kept one with
+    the corner after the run. A corner that was left out counts as having no side, and two
+    corners with no side count as the same side. If the sides are the same, every kept vertex
+    now touches, at all its visits and in later runs too.
+  - *Step 3.* Each visit that crosses changes between outside and inside. A vertex's place on
+    the face, for the test for neighbours, is that of its last corner.
+
+  A split runs between the first corners at its two vertices, counting from the first corner of
+  the part ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3 says which corner
+  is first after a split). Several parts can have both vertices. Take the first one, with the
+  face itself before the new faces and those in the order they were made. If the two corners
+  are neighbours on that part, skip the split and try no other part.
+
+  For example, take V (0, 0), P (1, 1), N (−1, 1), M (−2, 0) and L (−1, −1), cut at x = 0 with
+  `dist = 0.05`, and the face V, P, N, V, M, L with its own normal. P–N gets a cut vertex C, and
+  the sorted corners are V, V, C. The face crosses at the first V, but the last one is between N
+  and M, both negative. So V touches, and the face stays whole.
+
+  When the first of two visits next to each other in the sorted order leaves you inside, BMesh
+  splits the face from the vertex to itself. The same happens when a face with corners on both
+  sides has only two seam corners and both are at one vertex. BMesh does not refuse this split.
+  On the two faces tried the operator then never returned, with or without a clear: the example
+  above with its first corner at the second V, and V, (1, −1), P, V, N, M. There is no result to
+  match.
+- **Zero plane normal.** `plane_no` counts as zero only if all three components are exactly 0
+  (−0 included); there is no tolerance. The operator then reports an error and stops before
+  step 1 of §6, whatever the other parameters. Nothing is cut, snapped or cleared, and both
+  output lists are empty. The stored normals are still refreshed on return, as after any call
+  ([`../BMESH.md`](../BMESH.md) lists the operators that do this). Symmetrize never gets here:
+  its plane normal is always a unit axis ([`SYMMETRIZE.md`](SYMMETRIZE.md) §2).
 - **Empty input.** A no-op; empty `geom.out` and
   `geom_cut.out`.
 - **Loose / wire / mixed input.** A named wire edge that straddles the plane is cut at the

@@ -163,7 +163,10 @@ The bisect splits any edge or face that **straddles** the plane, inserting new
 verts where the surface crosses `axis = 0`. So a face half on each side is cut
 into the surviving sub-face plus new on-plane verts along the cut; the discarded
 sub-face is then cleared. The surface that survives is therefore a clean
-half-mesh whose boundary along the plane is a chain of on-plane verts.
+half-mesh whose boundary along the plane is a chain of on-plane verts. The
+exception is a face with more than two seam corners that the bisect leaves with a
+piece across the plane ([`BISECT_PLANE.md`](BISECT_PLANE.md) §7). The clear
+removes that piece whole, which leaves a gap in the kept half.
 
 The bisect reports two things symmetrize consumes:
 
@@ -483,7 +486,8 @@ a face-reverse, and `weld_verts`, plus the reflect pass.
 - **Face straddling the plane.** Cut by the bisect into a surviving sub-face
   (kept side) plus on-plane cut verts; the discarded sub-face is cleared. The
   cut verts become seam verts and weld their clones — so a straddling face
-  becomes a symmetric pair of faces meeting cleanly along the plane.
+  becomes a symmetric pair of faces meeting cleanly along the plane. §3 gives the
+  exception.
 
 - **Vert exactly on the plane.** Classified on-plane by the bisect (axis
   coordinate 0 ≤ `dist`), snapped (already there), reported as a seam vert; its
