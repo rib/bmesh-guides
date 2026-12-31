@@ -75,7 +75,7 @@ distinguishes:
 - **Interior vertices** — vertices of the tagged region all of whose
   incident edges are tagged-only (no mixed radial). These do not move during
   the in-plane (`thickness`) step; they only move if `depth` is non-zero, in
-  which case they lift along the average face normal of the tagged region.
+  which case they lift along the vertex normal they came in with (§8).
 
 A picture of a simple case — a 3×3 quad grid with the centre face tagged —
 clarifies the roles before we discuss the algorithm:
@@ -143,17 +143,21 @@ the bookkeeping of earlier ones.
    neither end split there is no wall. Copy or merge loop customdata across
    the seam.
 
-If `depth` is non-zero, a sixth pass (§8) recomputes the inward face normals
-on the tagged region's verts and lifts every tagged-region vertex (boundary
-*and* interior) along that normal by `depth`. This pass runs **after** the
-wall quads of phase five already exist, so the walls are part of the mesh
-when the depth pass measures its per-vertex shell factor (§8.2). The walls
-are *not* solved-around or excluded — they participate in the shell-factor
-face set, but each carries the **inset face's normal** it inherited at
-creation (§6.1), not a geometric wall-plane normal. §8.2.1.1 explains why
-that inherited normal is what keeps the depth lift in parity; getting the
-wall normal wrong here is a sub-thousandth-but-real depth error at curved
-seam corners.
+If `depth` is non-zero, a sixth pass (§8) lifts every vertex of the input faces,
+seam ends and interior vertices alike. An end of a seam's `e_new` lifts along a
+normal rebuilt from the tagged faces at its seams. Every other vertex lifts along
+the normal it came in with. The pass runs after phase five, so the walls count in
+the shell factor (§8.2), each with the normal of the tagged face it was built from
+(§8.2.1.1).
+
+In a region without a seam, phases one to five change nothing and the operator returns
+no face. The sixth pass still runs (§8). Three such regions, the last two with
+`use_boundary` off:
+
+- every face of a closed shell;
+- one face that shares no edge with another;
+- two faces that share one edge with a third, unselected face (§4.1), and no other edge
+  with any face.
 
 The rest of this document walks each phase in turn.
 
@@ -543,6 +547,13 @@ glued:
 
 Gluing either would weld a region corner to the faces outside, and the depth pass
 (§8) would lift both.
+
+Two candidates can hold corners of one face, if that face visits the vertex twice. They
+are glued like any others, and the face then visits the survivor twice. No edge joins
+the two, because both were the same vertex and no edge joins a vertex to itself. For
+example, take the faces `[0, 1, 2, 0, 3, 4]` and `[0, 2, 3]`, with the second one the
+input and `use_boundary` off. Three fans part at vertex 0, two of them the first face's
+corners, and those two become one vertex again.
 
 **The visiting order.** Go through the seams in `SplitEdge` order (§4.2), and for
 each take `e_new`'s first endpoint, then its second. Skip a vertex already handled
@@ -2441,7 +2452,8 @@ should expect:
 
 ## 8. The depth pass
 
-Run iff `depth != 0.0` after the in-plane offset has finished. The pass:
+Run iff `depth != 0.0`, after phase five, whether or not the region has a seam. The
+pass:
 
 1. Clears the normal on both endpoints of every seam's `e_new`.
 2. Walks the seam edges again and accumulates each seam loop's face normal
@@ -2472,6 +2484,20 @@ Run iff `depth != 0.0` after the in-plane offset has finished. The pass:
    verts. The two-pass shape exists because step 5's `shell_factor_at(v)`
    walks the verts' incident face *angles*, and updating positions in step
    5 would feed back into later steps' angle measurements.
+
+Without a seam, no corner is resampled, whatever `use_interpolate` says, and steps 1–3
+have no `e_new` to visit. Steps 4–6 run as written, so every vertex of the input faces
+lifts along the vertex normal it came in with:
+
+| Switch | Factor in a region without a seam |
+|---|---|
+| `use_relative_offset` | `0` at every vertex, so nothing moves (§8.1 step 4) |
+| `use_even_offset` | the shell factor over every corner at the vertex, of input faces or not (§8.2) |
+
+A face outside the input keeps its own vertices where they are, but the corners it
+shares with an input face rise with them. For example, take three faces on one edge,
+two of them the input, with `use_boundary` and `use_relative_offset` off. The edge is
+not a seam (§4.1), and the third face rises at both ends of that edge.
 
 > **Which `v.normal` step 5 reads — and the interior-vert subtlety.** Steps
 > 1–3 only touch the **endpoints of each `e_new`**: they are the only verts whose
@@ -2565,9 +2591,10 @@ pending or final. All start unseen.
 4. **Read.** `relaxed_length(v)` is `v`'s final value. A region vertex the
    walk never reaches keeps `sum = 0` and reads `0`, so with
    `use_relative_offset` on it does not move in the depth pass. That happens to a
-   tagged component with no seam edge, such as a closed shell whose faces are all
-   in the input, or a selected face that touches the rest of the region only at a
-   vertex and has no seam of its own.
+   connected part of the region with no seam edge, such as a closed shell whose
+   faces are all in the input, or a selected face that was joined to the rest of the
+   region only at a vertex that has split, and has no seam of its own. Each part is
+   separate: a closed shell stays in place while another island with seams lifts.
 
 The edge storage order matters through step 1. An `e_old` keeps the original
 edge's slot. A mixed seam's `e_new` is a new edge, so it takes a slot by the pool's allocation rule
@@ -2781,17 +2808,19 @@ The computation reads only quantities already established before step 5:
   into the depth pass — *not* a fresh average over its incident tagged
   faces (§5.7, and the step-5 note in §8). It is treated as a unit vector
   either way.
-- **For each face `f` incident to `v`** (via the loops of `v`): the unit
-  **face normal** `f.no`, and the **corner angle** `corner_angle(f, v)` —
-  the interior angle of `f` at `v`, i.e. the angle between the two edges of
-  `f` that meet at `v`. Concretely, if the face's loop at `v` has previous
-  corner vertex `p` and next corner vertex `n`, the corner angle is the
-  angle `∠(p, v, n)` measured at `v`'s current position. This is a plain
-  unsigned angle in `[0, π]`. §8.2.3 gives its value when `p` or `n` is at
+- For each corner at `v`, that is each loop `l` of `v`, with `f` the loop's face: the unit
+  **face normal** `f.no`, and the **corner angle** `corner_angle(l)` of the loop
+  `l`. With `p` and `n` the vertices of the previous and next corners of `f`, it is
+  the angle `∠(p, v, n)` at `v`'s current position, a plain unsigned angle in
+  `[0, π]`. §8.2.3 gives its value when `p` or `n` is at
   `v`'s position.
 
-  The iteration is over **all** faces incident to `v`, not only the tagged
-  ones. At most seam corners the untagged surround is already detached
+  A face counts once for each of its corners at `v`, each with its own angle. The
+  face `[v, a, b, v, c, d]` visits `v` twice. It adds `∠(d, v, a)` and `∠(b, v, c)`,
+  both with the same `f.no`.
+
+  The iteration is over the corners of all faces incident to `v`, not only the
+  tagged ones. At most seam corners the untagged surround is already detached
   from `v` after the seam separation of §4.4 and the vertex separations of
   §5, so the faces that remain incident to `v` are the tagged region faces
   **and the walls built in phase five** (§6). At a mixed fan (§5.4), split or
@@ -2867,13 +2896,12 @@ without bound.
 
 A corner generally touches several faces with several different normals, so
 there is no single `1/cos` that satisfies all of them at once. The shell
-factor is their **angle-weighted average** — each face contributes its own
-`per_face_shell` weighted by how much of the corner that face subtends:
+factor is their angle-weighted average, summed over the loops `l` at `v`:
 
 ```
-              Σ_f  per_face_shell(v, f) · corner_angle(f, v)
-shell(v)  =  ───────────────────────────────────────────────
-                     Σ_f  corner_angle(f, v)
+              Σ_l  per_face_shell(v, l.face) · corner_angle(l)
+shell(v)  =  ─────────────────────────────────────────────────
+                          Σ_l  corner_angle(l)
 ```
 
 The corner-angle weighting is what makes the result orientation-independent
@@ -2958,7 +2986,7 @@ different denominators and both resolve to the identity factor.
 fn shell_factor_at(v: VertRef) -> f32 {
     let mut accum_shell = 0.0;
     let mut accum_angle = 0.0;
-    for l in loops_of_vert(v) {              // every face-corner at v
+    for l in loops_of_vert(v) {              // a face that visits v twice has two
         let face_angle = corner_angle(l);    // angle ∠(prev, v, next) in l.face
         accum_shell += per_face_shell(v.no, l.face.no) * face_angle;
         accum_angle += face_angle;
@@ -3012,7 +3040,7 @@ displacement relative to the bare `depth · (relative?)` value — never
 shorten it — which matches the in-plane behaviour in §5.2 where the even
 factor `1/cos(half-angle)` is likewise `≥ 1`. The two-pass structure of §8
 (step 5 writes to a scratch buffer, step 6 copies back) exists precisely
-because `corner_angle(f, v)` reads the verts' *current* positions; moving a
+because `corner_angle(l)` reads the verts' *current* positions; moving a
 vertex in step 5 would perturb the corner angles its neighbours see, so all
 factors must be measured against the pre-depth geometry.
 
@@ -3047,6 +3075,19 @@ that did not split is on both sides. It is an end of an `e_new`, so it moves alo
 normals of the surrounding faces. With
 `use_relative_offset` the length scale of a separated input vertex is the mean over
 the seam edges on its own side, the `e_old` halves, which carry the same pre-inset lengths (§8.1).
+
+Without a seam, the depth pass lifts the input faces as §8 says. For example, if the
+input is every face of one connected component and `use_relative_offset` is off, the
+input component lifts. The faces of the other components are tagged and stay where they
+are.
+
+Under outset, an empty input can still build walls. The faces of `faces_exclude` are
+untagged too, so an edge between one of them and exactly one other face that is not
+excluded is a seam (§4.1). The depth pass has no input face and lifts nothing. For example,
+excluding the centre face of `grid_3x3_faces` with no input face builds four walls round
+it. If `faces_exclude` is empty as well, every face is tagged, there is no seam, and the
+mesh is unchanged. The same goes for an empty input without `use_outset`, where
+`faces_exclude` is not read and no face is tagged.
 
 ---
 
@@ -3363,6 +3404,10 @@ because they're easy to get wrong:
   detached from the surround and a ring of walls is inserted. If the face
   also touches the mesh boundary, `use_boundary` controls whether the
   boundary side gets walls too.
+- **A region without a seam.** Phases one to five do nothing and no face is
+  returned, but the depth pass still runs on the input faces (§8).
+- **No input face.** With `use_outset`, the faces of `faces_exclude` can still have
+  seams round them (§9). Without a seam nothing changes.
 - **Wire edges touching a selected face.** Wire edges (radial 0) are not
   considered seams — they don't appear in any radial cycle, so the
   mixed-tag predicate never sees them. They remain attached to the same

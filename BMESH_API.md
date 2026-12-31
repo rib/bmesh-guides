@@ -635,8 +635,12 @@ fn BM_disk_dissolve(mesh: &mut Mesh, v: Vert) -> bool;
 fn BM_edge_splice(mesh: &mut Mesh, e_dst: Edge, e_src: Edge) -> bool;
 /// Merge `v_src` onto `v_dst` (all of `v_src`'s edges move to `v_dst`).
 /// Returns false and changes nothing when `v_src == v_dst`. No edge may join
-/// the two vertices, because it would end with both endpoints on `v_dst`, and
-/// the two may not share a face. Debug builds assert both conditions.
+/// the two vertices, because it would end with both endpoints on `v_dst`. If they
+/// are two corners of one face, the merge still works, and the face then visits
+/// `v_dst` twice. Debug builds assert that there is no such edge and no shared
+/// face, so they stop on the second case. Release builds do not, and inset region
+/// relies on it ([`operators/INSET.md`](operators/INSET.md) §5.4). A port should
+/// not refuse a shared face there.
 fn BM_vert_splice(mesh: &mut Mesh, v_dst: Vert, v_src: Vert) -> bool;
 
 /// High-level vertex separate: pull `v` apart so the faces reachable through
