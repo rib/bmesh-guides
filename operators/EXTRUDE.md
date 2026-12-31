@@ -57,7 +57,7 @@ and faces — and a small bag of booleans that fine-tune what comes out:
 | `use_keep_orig` | bool | If set, leave the original interior in place: both the original and the duplicate exist after the operator, joined by the side walls. If clear (the default), the original interior is deleted so only the duplicate remains, joined to the surround by the walls. Deletion also needs a named edge of `geom` with a face outside the input (§3.2.1). |
 | `use_normal_flip` | bool | Reverse the side wall winding. The default winding is chosen so that walls' outward face normals point away from the duplicated face (see §4.2); flipping inverts that choice. |
 | `use_normal_from_adjacent` | bool | Take each wall's winding cue from the original edge's radial entry, as it stands when the wall is built, instead of from the duplicate face's loop. With no loop left on the original edge the cue is a fixed value. §5 gives the rule and the cases where it changes the result. Spin sets it on every step after the first. |
-| `use_dissolve_ortho_edges` | bool | While building the walls, absorb each wall whose original edge carries exactly one face, when that face is roughly *perpendicular* to the average lift normal. The wall is joined into that face, which is one of: the surround (originals deleted), a kept input face on a mesh-boundary edge (originals kept, §7.5), or the one face of a named edge with no input face (either way). Geared at the extrude-manifold gesture (lifting a face whose neighbours stand at right angles, e.g. the top of a box), where the operator would otherwise leave a sliver wall on each perpendicular side. The gate reads cached face normals; see §7.1–§7.2 for the predicate and the normal-validity precondition. |
+| `use_dissolve_ortho_edges` | bool | While building the walls, absorb each wall whose original edge carries exactly one face, when that face is roughly *perpendicular* to the average lift normal. The wall is joined into that face, which is one of: the surround (originals deleted), a kept input face on a mesh-boundary edge (originals kept, §7.5), or the one face of a named edge with no input face (either way). Geared at the extrude-manifold gesture (lifting a face whose neighbours stand at right angles, e.g. the top of a box), where the operator would otherwise leave a sliver wall on each perpendicular side. The gate reads the stored face normals, which the operator does not refresh first (§7.1, §7.2). |
 | `use_select_history` | bool | Carry the editor's selection history across the extrude: where the history names an element that's been extruded, rewrite the entry to name the duplicate. Pure bookkeeping; topology is unaffected. |
 | `skip_input_flip` | bool | If set, do not flip the original input faces when they are kept (§6.1). Used by chained operators (e.g. spin) that manage orientation themselves. |
 
@@ -980,52 +980,61 @@ reads (§5.2).
 
 ## 7. The optional ortho-edge dissolve
 
-`use_dissolve_ortho_edges` works inside wall construction (§3, step 6),
-so the delete pass and the kept-original flip have already run. Each
-wall's gate is tested just before that wall is built, and the join
-follows as soon as it exists; the vert collapse (§7.4) runs after every
-wall and every isolated-vert wire is in place. Its purpose is to
-absorb a wall back into its surround whenever the wall stands at a *right
-angle* to the lift — an "orthogonal edge" wall — rather than leaving a
-needle-thin sliver face perched on the side of an already-perpendicular
-neighbour. The canonical use is the *extrude-manifold* gesture: lifting
-the top face of a box where the box's vertical side faces are
-perpendicular to that top. Without the dissolve, each lifted top edge
-sprouts a thin wall trapped between the rising cap and the side it grew
-out of; with it, those walls merge into the side faces so the box simply
-grows taller with clean corners.
+`use_dissolve_ortho_edges` works inside wall construction (§3, step 6), so
+the delete pass and the kept-original flip have already run. Each wall's
+gate is tested just before that wall is built, and the join follows as soon
+as it exists; the vert collapse (§7.4) runs after every wall and every
+isolated-vert wire is in place. Its purpose is to join a wall into the face
+on its original edge when that face's stored normal is perpendicular to the
+average lift normal (§7.2). The canonical use is the *extrude-manifold*
+gesture: lifting the top face of a box where the box's vertical side faces
+are perpendicular to that top. Without the dissolve, each lifted top edge
+sprouts a thin wall trapped between the rising cap and the side it grew out
+of; with it, those walls merge into the side faces so the box simply grows
+taller with clean corners.
 
-### 7.1 Precondition — cached face normals must be valid
+### 7.1 The gate reads stored normals
 
-The dissolve test is a comparison of two **cached face normals** (§7.2),
-and it is only meaningful when those caches hold the faces' true
-geometric normals. The operator does *not* recompute normals itself: it
-reads whatever `face.normal` each face currently carries. In a host that
-keeps face normals up to date across edits (the usual editing context)
-this is exactly the geometric normal. In a context where face normals
-have never been computed — freshly built faces whose normal cache is
-still zero, or a mesh edited without a normals refresh — the test
-degenerates: a zero surround normal makes the dot product zero
-regardless of geometry, so the gate fires for *every* boundary wall
-that has a surviving surround, dissolving walls the geometric test would
-have kept.
+The gate of §7.2 compares the stored normals of the faces. It never
+computes one from the corners, and the operator does not refresh the stored
+normals on entry. The refresh when the operator returns
+([`../BMESH.md`](../BMESH.md) §11.3) comes after the gate.
 
-An implementation matching this operator must therefore decide, against
-its reference, whether the dissolve runs against *live* normals or
-against a possibly-stale cache, and reproduce the same choice. The
-predicate below is stated in terms of the cached normals the operator
-actually reads; a parity test that wants to exercise the *geometric*
-predicate must ensure both sides enter the operator with valid face
-normals (see §14).
+Each cap carries the normal its input face had stored when the operator
+started (§4.7), and a surround carries its own. A caller that has moved
+vertices, or has built faces and not refreshed them, gets the walls that the
+old normals pick:
+
+- A flat neighbour of a flat region, with a stale normal in the plane of the
+  region, takes its wall. With a current normal it would not.
+- An upright neighbour with a stale normal along the lift keeps its wall
+  separate.
+- A new face stores the zero normal, which is perpendicular to every lift. If
+  every stored normal is zero, the gate picks each wall whose edge had exactly
+  one face.
+
+A caller that wants the geometric test refreshes the normals first. The
+examples in §7.3 and §7.4 assume current normals.
 
 ### 7.2 The gate — orthogonality of surround to the average lift normal
 
 Two quantities drive the gate:
 
-- The **average lift normal** `n_avg`: the sum of the duplicate cap
-  faces' cached normals, normalised. If that sum normalises to zero
-  (e.g. the caps' normals cancel, or all are zero), fall back to `+Z`.
-- The **surround normal** `n_s`: the cached normal of the one face on the
+- The **average lift normal** `n_avg`: the sum of the caps' stored normals,
+  normalised. The sum is in `f32`, starts at zero and takes the caps in their
+  own storage order, read after the duplicate step (§3.4) and before the delete
+  pass (§6). The order in which the caller names the faces does not matter.
+  In a mesh with no free face slots, the caps' storage order is that of their
+  input faces. Free slots can change it: the caps are made in the input faces'
+  storage order, but each takes the newest-freed slot
+  ([`DUPLICATE.md`](DUPLICATE.md) §3, [`../BMESH.md`](../BMESH.md) §3).
+  If the squared length of the sum is at most `1e-35` in `f32`, a length of
+  about `3.16e-18`, `n_avg` is `+Z`. That covers cap normals that cancel, caps
+  whose normals are all zero, and a call that names no face. A sum with a `NaN`
+  component gives `+Z` too. A longer sum gives its own direction, unless its
+  squared length overflows. A finite sum then gives the zero vector
+  ([`../BMESH.md`](../BMESH.md) §11.1.4).
+- The **surround normal** `n_s`: the stored normal of the one face on the
   original edge, read before that edge's wall exists. The gate applies
   only when the edge has exactly one face at that moment. With the
   originals deleted, that face is the surround the wall is stitched
@@ -1033,41 +1042,66 @@ Two quantities drive the gate:
   candidate. With the originals kept, the region's edges qualify only
   where a kept input face sits alone on a mesh-boundary edge (§7.5). A
   named edge with exactly one face, not an input face, qualifies either
-  way: its face is never deleted or flipped.
+  way: its face is never deleted or flipped. A join leaves the surround's
+  stored normal unchanged ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)
+  §8.4), so a surround on several boundary edges is tested with the same
+  normal each time.
 
 For each boundary-map entry, the wall is marked for dissolution when
 **the surround is perpendicular to the average lift normal**:
 
 ```rust
-fn wall_dissolves(n_avg: Vec3, e_orig: EdgeRef) -> Option<FaceRef> {
-    // Only a wall whose original edge is now a genuine boundary edge
-    // (one surviving face) has a surround to merge into.
-    if !e_orig.is_boundary() {
-        return None;            // no surround → never dissolve
+fn average_lift_normal(caps_in_storage_order: &[FaceRef]) -> Vec3 {
+    let mut sum = Vec3::ZERO;
+    for cap in caps_in_storage_order {
+        sum += cap.stored_normal();
     }
-    let surround = e_orig.any_loop().face();   // the lone survivor
-    let cos = n_avg.dot(surround.normal());     // both cached normals
-    if cos.abs() <= 1e-4 {
-        Some(surround)          // ~90° between surround and lift → dissolve
+    let squared = sum.dot(sum);
+    if squared > 1e-35 {
+        sum * (1.0 / squared.sqrt())    // BMESH.md §11.1.4
     } else {
-        None                    // any non-right angle → keep the wall
+        Vec3::Z
+    }
+}
+
+fn wall_dissolves(n_avg: Vec3, e_orig: EdgeRef) -> Option<FaceRef> {
+    if !e_orig.has_exactly_one_face() {
+        return None;                    // nothing to join, or no single face
+    }
+    let surround = e_orig.any_loop().face();
+    let cos = n_avg.dot(surround.stored_normal());
+    if cos.abs() > 1e-4 {
+        None                            // the wall stays
+    } else {
+        Some(surround)
     }
 }
 ```
 
-The threshold `1e-4` is a fixed near-zero cutoff on the cosine, so the
-gate accepts roughly the band within a hundredth of a degree of a right
-angle. The test is on the **absolute** value of the cosine, so it makes
-no distinction between a surround tilted `+90°` and one tilted `−90°`;
-either orientation that puts the surround edge-on to the lift qualifies.
+The arithmetic is that of [`../BMESH.md`](../BMESH.md) §11.1: no multiply and
+add are fused, and `dot` adds its `x`, `y` and `z` products in that order.
 
-The orientation of the test is the load-bearing detail and the easy one
-to get backwards: **the gate fires when surround and lift are
-orthogonal (`|cos| ≈ 0`), and is *blocked* when they are coplanar
-(`|cos| ≈ 1`)**. A wall whose surround lies *in the same plane* as the
-cap (a coplanar neighbour, `|cos| ≈ 1`) is deliberately kept — that wall
-is a real fold the user introduced by lifting one face out of a flat
-patch, and absorbing it would silently re-flatten the extrusion.
+The cutoff is inclusive. All values are `f32`: a wall stays only when `|cos|`
+is strictly above `1e-4` rounded to `f32`. At exactly that value the wall
+dissolves, and at the next `f32` it stays. Write the test this way round. A
+`NaN` cosine is not above the cutoff, so the wall dissolves.
+
+With unit normals the band is about 0.006 degrees to either side of a right
+angle. The sign of the cosine does not matter. Reversing the surround therefore
+does not change the gate, but it can change whether the join succeeds (§7.3).
+
+With current normals and a single flat cap, a surround in the plane of the
+cap has `|cos|` near 1 and its wall stays. That wall is the step that the
+extrude makes in a flat patch.
+
+*Example: the order of the sum.* Four upright input faces store the normals
+`n`, `m`, `-n` and `-m`, in storage order, in a mesh with no free face slots.
+For many directions `n + m - n - m` leaves a rest of a few `1e-8` in `f32`. The
+rest is horizontal and far above
+the fallback length, so the lift is horizontal. In the order `n`, `-n`, `m`,
+`-m` the sum is zero and the lift would be `+Z`, which picks other walls.
+Naming the faces in that order does not change the result, whether the
+originals are deleted or kept.
 
 ### 7.3 The merge — joining the wall into its surround, and what gets recorded
 
@@ -1344,19 +1378,32 @@ originals kept (`use_keep_orig` set, or `any_external` false), the gate of
 - **A named edge with one non-input face** and no input face behaves as
   it does with the originals deleted (§7.2).
 
-`n_avg` sums the duplicate caps' normals, which are copies of the input
+`n_avg` sums the duplicate caps' normals, which are copies of the stored input
 normals from before the flip. The kept face's normal is negated by the
-flip, which the absolute value in the gate ignores.
+flip, which the absolute value in the gate ignores. The tested face adds to
+the lift itself, because its cap is in the sum.
 
-A kept input face is perpendicular to `n_avg` only when the input region
-bends. Two cases:
+With current normals, a kept input face can be perpendicular to `n_avg` in
+these cases:
 
-- **One face, or a flat region.** Every kept face is parallel to `n_avg`
-  (`|cos| = 1`), so nothing dissolves. The L-fold
+- The input region bends.
+- The face has no area, so its normal is zero.
+- The cap normals cancel and the lift is `+Z`. Two quads in the plane `x = 0`,
+  wound against each other, store `+X` and `-X`. The gate picks the wall on each
+  of their mesh-boundary edges.
+
+Stale or zero normals can pick walls on any region. One kept face with a
+zero stored normal gives the lift `+Z` and a cosine of 0, so the gate picks
+the wall on each of its mesh-boundary edges. Three quads in a flat row that
+store `-X`, `+Z` and `+X` give the lift `+Z`, and the walls on the outer two
+are picked. Two examples with current normals:
+
+- **One face with area, or a flat region wound one way.** Every kept face is
+  parallel to `n_avg` (`|cos| = 1`), so nothing dissolves. The L-fold
   (`corner_of_two_ortho_walls`) with only its cap in `geom` and
-  `use_keep_orig` set gives the same mesh with the flag on and off: its
-  two surround edges still carry the cap, and its two mesh-boundary
-  edges carry the cap, which is parallel to the lift.
+  `use_keep_orig` set gives the same mesh with the flag on and off: its two
+  surround edges still carry the cap, and its two mesh-boundary edges carry
+  the cap, which is parallel to the lift.
 - **All five faces of `open_box_cup`**, with their edges and verts in
   `geom`. The input is surround-free, so the originals are kept whatever
   `use_keep_orig` says. Opposite cup walls cancel in `n_avg`, leaving the
@@ -1847,15 +1894,19 @@ are **isomorphic per [`MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
 
 - the order of the duplicate verts/edges/faces in the output buffer
   (which follows the duplicate sub-operator's own emission order, which
-  in turn follows the original elements' iteration order). The buffer
+  in turn follows the original elements' iteration order). With free slots
+  the buffer follows the duplicates' own storage order instead
+  ([`DUPLICATE.md`](DUPLICATE.md) §3). The buffer
   holds the lifted duplicate only (§12) — wall faces and vertical edges
   are not in it — so the only ordering non-determinism here is the
   duplicate sub-operator's element order, never wall or vertical-edge
   order;
 - floating-point comparisons on attribute values to within a small
-  tolerance (loop-customdata copies are exact, but
-  `use_dissolve_ortho_edges`' threshold test uses a fixed `0.0001`
-  comparison that may differ between implementations).
+  tolerance. Loop-customdata copies are exact.
+
+The walls that `use_dissolve_ortho_edges` picks must be the same. The sum, its
+order, the fallback and the cutoff of §7.2 are part of the contract, on the
+stored normals of §7.1.
 
 The duplicate sub-operator's vert/edge/face maps must exist and be
 bidirectional (source ↔ duplicate). An A/B comparison that pins both
@@ -1934,19 +1985,29 @@ tested as its own case.
 - **Orthogonal-surround dissolve test** for `use_dissolve_ortho_edges`
   (§7.2). Extrude one face whose surviving boundary surround is
   *perpendicular* to the cap — e.g. the top face of a cube, whose four
-  vertical sides are orthogonal to the top. With the flag on and face
-  normals valid, each ortho wall is absorbed into its side face. The
-  gate's orientation is the thing under test, so this case must be run
-  with **valid cached face normals** (§7.1) — a stale/zero-normal run
-  degenerates the gate and masks the predicate. Always pair it with a
+  vertical sides are orthogonal to the top. With the flag on and current
+  face normals, each ortho wall is absorbed into its side face. Refresh the
+  normals on both sides first: with zero normals the gate picks these walls
+  whatever the geometry (§7.1). Always pair it with a
   **coplanar-surround contrast**: extrude the centre face of a flat
-  co-planar strip with the flag on; with valid normals *nothing*
+  co-planar strip with the flag on; with current normals *nothing*
   dissolves (`|cos| ≈ 1` for the coplanar neighbours), so the result is
   identical to the flag-off run. The contrast is what proves the gate
   keys on orthogonality rather than on "any surround present".
+- **Stored-normal tests** for `use_dissolve_ortho_edges` (§7.1, §7.2, §7.5).
+  Give both sides the same stored normals, run BMesh without a refresh on
+  entry, and require that the stored normals pick other walls than current
+  ones would. Cover a stale surround, stale and zero input normals, kept input
+  faces, and a named edge with no input face. Then test the two limits: a
+  cosine of exactly the cutoff and the next `f32`, and cap normals that
+  cancel, sum to the longest fallback length, or sum to the next length. To test
+  the order of the sum, name the input faces in an order other than their
+  storage order, on normals where the two orders give different lifts. Repeat
+  with face slots freed so that the caps are stored in another order than their
+  input faces.
 - **Live vertex collapse test** for `use_dissolve_ortho_edges` (§7.4).
   Extrude a face that meets *two* orthogonal surrounds at a single
-  boundary corner (the `corner_of_two_ortho_walls` fixture). With valid
+  boundary corner (the `corner_of_two_ortho_walls` fixture). With current
   normals both adjacent walls dissolve, and the shared corner vert is
   reduced to an edge-pair vert and collapsed away. The fixture's other
   two boundary corners each land on the vert list because *one*
@@ -1957,7 +2018,7 @@ tested as its own case.
   and the declined branch (the two degree-3 corners).
 - **Closed-cup collapse test** for `use_dissolve_ortho_edges` (§7.4).
   Extrude the floor of `open_box_cup` (a floor face ringed by four
-  standing walls). With valid normals all four walls dissolve and *every*
+  standing walls). With current normals all four walls dissolve and *every*
   floor corner is reduced to an edge-pair vert and collapsed away — the
   cup is **not** spared. This pins the discriminator: the collapse is a
   live-degree-2 test, not a closed/open-region distinction, so the cup
