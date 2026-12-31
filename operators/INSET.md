@@ -254,9 +254,10 @@ edge. Normalising `edge_dir` first would give such an edge an ordinary tangent.
 stored normal gives a zero tangent. The §5.2 bisector and the §5.6
 direction with `use_even_offset` off are built from tangents, so they are zero
 and those corners stay put. The §5.5 rail slide and the §5.6 slide with
-`use_even_offset` on take their direction from vertex positions and keep it;
-their even factor measures the slide against a zero tangent and falls back
-to `1`.
+`use_even_offset` on take their direction from vertex positions and keep it. The
+even factor of the §5.6 slide is measured against the zero tangent and falls back
+to `1`. That of the rail slide does so only if the zero tangent is the one picked
+of the two (§5.5).
 
 ### 4.4 Seam separation
 
@@ -581,16 +582,18 @@ fn offset_and_glue_fans(
     mesh: &mut Mesh,
     seam_end: VertRef,
     split_edges: &[SplitEdge],
-    original_coords: &HashMap<VertRef, Vec3>,
+    original_coords: &mut HashMap<VertRef, Vec3>,
     params: &InsetRegionParams,
 ) {
     let fans = vertex_separate(mesh, seam_end);
     if fans.len() == 1 {
+        original_coords.insert(fans[0], mesh.position(fans[0])); // §5.5
         return; // one fan: no in-plane offset (§5)
     }
     let check_glue = fans.len() > 2;
     let mut survivor: Option<VertRef> = None;
     for fan in fans {
+        original_coords.insert(fan, mesh.position(fan));
         // §5.1 to §5.3, §5.5 and §5.6; nothing if no tagged-side seam edge.
         offset_fan(mesh, fan, split_edges, original_coords, params);
         if !check_glue || mesh.faces_of_vert(fan).any(|face| face.is_tagged()) {
@@ -598,7 +601,10 @@ fn offset_and_glue_fans(
         }
         match survivor {
             None => survivor = Some(fan),
-            Some(kept) => vertex_splice(mesh, kept, fan),
+            Some(kept) => {
+                vertex_splice(mesh, kept, fan);
+                original_coords.remove(&fan);
+            }
         }
     }
 }
@@ -629,23 +635,52 @@ The default gives a "round" corner that ignores existing geometry; the rail
 mode gives a corner that follows the existing mesh, which is usually what's
 wanted when the selection corner is an explicit feature edge. The rule:
 
-- For each two-seam fan-instance, look up the "other loop" each seam edge
-  contributes from the corner. If both seam edges' "other loops" point at
-  the *same* far vertex, the two seam edges are sharing a common non-seam
-  edge through that far vertex.
-- In that case, set `tvec` to the direction from `v_split` to that shared
-  far vertex (using the *pre-inset* coordinates of the far vertex, stored
-  on first sight in a separate `vert_coords` map — using current coordinates
-  would feedback-loop because the far vertex itself may have been moved by
-  a previous fan-instance). Record the position of each fan-instance just before
-  its own offset step, whether or not it then moves, and that of a vertex left as
-  a single fan too. A far vertex with no record has not moved, so its current
-  position serves. When the glue (§5.4) merges a fan-instance away, drop its
-  record.
-- Apply the same `use_even_offset` scaling as in the bisector case but
-  using this slide direction (`tvec`) and one of the two seam tangents as
-  the input pair to the shell function (whichever forms a larger angle with
-  `tvec`).
+- Take the fan-instance's two seam edges (the first two, if it has more, §5.1).
+  Each has one tagged face, and that face has one other edge at the corner. If the
+  two faces are different and their other edges lead to the *same* far vertex,
+  that edge is the rail.
+- In that case, take the vector from the corner, which has not moved yet, to the
+  place the far vertex had before the inset, and set `tvec` to its
+  `normalize_or_zero` ([`../BMESH.md`](../BMESH.md) §11.1.4). The far vertex can be a
+  copy that has already been separated and moved, off the rail or past the corner,
+  and its new place would give another direction.
+
+  Record the position of each fan-instance just before its own offset step, whether
+  or not it then moves, and that of a vertex left as a single fan too. Key the
+  record by the copy, not by the vertex it was separated from. A far vertex with no
+  record has not moved, so its current position serves.
+
+  When the glue (§5.4) merges a fan-instance away, drop its record. The far end of a
+  rail is never merged itself, since its fan holds the rail's two faces. But a copy
+  made at a later seam end can take the storage slot that the glue freed. If the record
+  is keyed by slot and was kept, a rail to the new copy points at the earlier seam end.
+- If the far vertex was at the corner's own position, or so near that the squared
+  length is at most `1e-35`, `tvec` is zero and the corner stays in place. It does
+  not fall back to the bisector.
+- With `use_even_offset`, pick one of the two tangents: `tangent_a` if
+  `|tvec − tangent_a|²` is greater than `|tvec − tangent_b|²`, and `tangent_b`
+  otherwise, so also on a tie. With `c` the picked tangent's `tangent · tvec`,
+  multiply `tvec` by `1/|c|`, or by 1 if `|c|` is under `1e-8`, as in §5.2.
+
+For a unit tangent the squared distance is `2 − 2c`, so of two unit tangents the one with
+the smaller cosine is picked, signs included. The sign is dropped only for the factor. A zero
+tangent (§4.3) is at squared distance 1. It is picked if the other's cosine is over 0.5, and
+the factor is then 1. If the other's cosine is under 0.5, the other is picked, although the
+zero tangent's own cosine of 0 can be the smaller one.
+
+A cosine is negative where the seam's face has a reflex corner. If the face is flat and
+its angle between the seam edge and the rail is `φ`, the cosine is `sin φ`. Both are
+negative only if both faces are reflex there. The two angles then add up to more than
+360°, so the faces overlap or lie in different planes.
+
+```
+        rail along +x, thickness 0.3, seams given by their vectors from the corner
+
+   seams along         cosines          c       slide
+   (0,−2),  (1,−2)    −1.00,  0.89    −1.00     0.300    (first face reflex)
+   (1,2),   (1.5,−1)   0.89,  0.55     0.55     0.541
+   (0,−2),  (−1,1)    −1.00, −0.71    −1.00     0.300    (both faces reflex)
+```
 
 When `use_edge_rail` is on but the two seam edges *don't* share a common
 far vertex (their corner is a "free" corner in the selection), the rule
@@ -805,8 +840,37 @@ the same vertices, the inset face on one and the outside faces on the other. §5
 mesh for each case.
 
 A wall takes an existing edge between two of its vertices if there is one and creates it
-otherwise. Two walls that end at the same two copies of a vertex therefore share a side
-edge, whichever of the copies is the moved one for each wall.
+otherwise. Look the edge up by its two vertices as an unordered pair: which one is the
+moved copy for this wall, and which way the wall runs along the edge, do not count.
+
+Two walls therefore share a side edge if they end at the same two copies of a vertex.
+There are two ways to do so:
+
+- *In a row.* Both seams have their tagged side in one fan and their untagged side in the
+  other, as round the outside of a region. The moved copy is the same one for both walls.
+- *Crossed.* The first seam's tagged side is in the fan of the second's untagged side, and
+  the reverse. Each copy is the moved one for one wall and the original for the other.
+
+Example of a crossing: the faces are `[0,1,3]`, `[0,3,5]`, `[0,2,3]`, `[0,2,4]`, `[0,4,6]` and
+`[0,1,4]`, the first, second, fourth and fifth are selected, and `use_boundary` is off. The
+seams are `{0,1}` and `{0,2}`. The edges `{0,3}` and `{0,4}` have two selected faces each, so
+they are declined and hold the fans together:
+
+```
+   fan X at 0:  [0,1,3] [0,3,5] [0,2,3]     inside {0,1}, outside {0,2}
+   fan Y at 0:  [0,2,4] [0,4,6] [0,1,4]     inside {0,2}, outside {0,1}
+
+   wall on {0,1}:  near corner on X, far corner on Y  ┐
+                                                      ├─ one side edge X–Y
+   wall on {0,2}:  near corner on Y, far corner on X  ┘
+```
+
+The result has 10 vertices, 17 edges and 8 faces. A second edge X–Y would make 18 edges and
+leave each wall alone on its own, so the §6.3 merge between the two would not run.
+
+More than two walls can stand on one side edge. With an unselected face `[0,4,5]` added,
+`{0,5}` is a seam too, in a row with `{0,1}`. All three walls stand on X–Y, and the result
+has 11 vertices, 20 edges and 10 faces.
 
 The wall face is created **using the tagged inset face as its attribute
 template** — it inherits the inset face's customdata, material, and *face
@@ -855,7 +919,9 @@ difference shows most plainly in two kinds of layer
 
 Both points hold with `use_interpolate` on and off, and no other parameter changes
 the fill. On a quad wall, the §6.3 merge reads the far loops in its gate and writes
-only loops at the moved corner.
+only loops at the corner `v`, which is the moved copy for the wall that makes the run.
+Where two seams cross, that is the original copy for the other wall, whose far loop the
+merge then writes.
 
 The near fill is a copy too, but of a loop that §7 has already blended. With
 `use_interpolate` on, a near loop therefore holds any rounding that blend made.
@@ -1235,6 +1301,39 @@ The three loop pairs, by anchor and host face:
      one face, the step returns to the loop it started from, which is then the
      behind loop. The run goes on.
 
+**Where the walls' seams cross** (§6.1), the same rules pick other loops than on two walls in
+a row. The corner `v` is the moved copy for wall A but the original one for wall B, and at the
+rim it is the other way round. The table is for walls that run along the side edge in opposite
+directions:
+
+| Loop | On two walls in a row | Where the seams cross |
+|---|---|---|
+| `rim_wall` | A's far corner | A's far corner |
+| `rim_B` | B's far corner | B's near corner |
+| `corner_wall` | A's near corner | A's near corner |
+| `corner_B` | B's near corner | B's far corner |
+| `behind_wall` | A's inset face, across A's `e_new` | the same |
+| `behind_B` | B's inset face, across B's `e_new` | the untagged face behind B, across B's `e_old`: the next in radial order after B's own loop |
+
+The gate reads B's near corner as it stands: it has the resampled value of B's inset face,
+unless an earlier merge has changed it. So the gate compares a value from before the resample,
+that of A's inset face, with one from after it. If it passes, `corner_B` and the untagged
+face's corner at `v` take the value that A's inset face has now. Steps 4 to 8 below apply as
+usual.
+
+In the example of §6.1, the wall on `{0,1}` is built first, so wall A is the one on `{0,2}` and
+`v` is copy Y. The run writes the value of `[0,2,4]` at 0 to the corner of `[0,1,4]` there. The
+two faces do not pass the step 7 adjacency test, so the walk runs too. It writes the same value
+to the corner of `[0,4,6]` if that matches a comparison value. Two
+variants write nothing to `[0,1,4]`:
+
+- With `[0,4,5]` added at the end, the wall on `{0,5}` is built second and makes the run with
+  the wall on `{0,1}`, as two walls in a row. The wall on `{0,2}` then finds three faces on the
+  edge and does nothing.
+- With `[0,2,4]` wound the other way, the two walls run along the side edge in the same
+  direction. By the rule above `behind_B` is `corner_wall`. The run still writes to
+  `corner_B`, the far corner of the wall on `{0,1}`.
+
 Then the algorithm, in execution order:
 
 4. **Same-behind-face early-out.** Before doing anything else, test whether
@@ -1257,7 +1356,9 @@ Then the algorithm, in execution order:
    fixture with a *continuous* UV
    exercises the merge-fires path and a fixture with a per-face-constant or
    island-boundary UV at the rim exercises the merge-skips path — see
-   §6.3.2.) The gate is reached only after the step-4 early-out has let the
+   §6.3.2.) Where the seams cross, `rim_B` holds a resampled value, so a
+   continuous UV passes only if the resample left that value within the
+   tolerance. The gate is reached only after the step-4 early-out has let the
    run through.
 
    > **The equality test is fuzzy, not bit-exact — and this is load-bearing.**
@@ -1383,11 +1484,12 @@ including the two corner loops, the two behind loops, and every loop the
 step-7 walk visits. For an inset-face loop that incoming value is what phase
 four (§7) rebaked into it; for a **wall**-side loop (`corner_wall`, and
 `corner_B` when B is a wall) §7 never wrote there at all — the value is the
-one §6.2 copied in from the inset face's post-§7 loops. Either way the merge
+one §6.2 copied in, for a near loop from the inset face's post-§7 loop. A `corner_B` where
+seams cross is a far loop, and holds the pre-offset value. Either way the merge
 leaves it untouched. So a merged corner is a *mixture*: its UV (or colour)
 carries the reconciled value, while its scalar-float, 3-vector, integer and
 boolean layers still carry whatever the independent per-face resample of §7
-produced (or, on a wall loop, whatever §6.2 copied across) — including the
+produced (or, on a wall loop, whatever §6.2 copied in) — including the
 tiny inter-face disagreements that resample leaves in them. The merge does not repair those and must not overwrite them.
 
 > **This is the trap.** §6.6.1.4.0(a) is phrased in [`BEVEL.md`](BEVEL.md) as a
