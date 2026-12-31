@@ -427,8 +427,9 @@ its source except the selection bits of its domain
 ([`BMESH_API.md`](../BMESH_API.md) §9), and comes out unselected.
 A duplicate edge has its source's seam and smooth bits, so a sharp edge
 duplicates as sharp. A duplicate face has its source's smooth bit. Hidden
-carries over on verts, edges and faces alike. The duplicate cap in §4 is
-this copy, so the cap's flags are the input face's, with or without
+and the general-purpose tag carry over on verts, edges and faces alike.
+Nothing later in the operator changes a copy's tag. The duplicate cap in §4
+is this copy, so the cap's flags are the input face's, with or without
 `use_keep_orig`.
 
 The boundary map is keyed on exactly the edges that get walls: edges of
@@ -646,9 +647,10 @@ attribute block, the material slot, the stored normal (§4.7) and the
 header flags. The wall takes every header flag of the source face except
 the face selection bits ([`BMESH_API.md`](../BMESH_API.md) §9), then
 clears hidden. A smooth source therefore
-gives a smooth wall, and a hidden source still gives a visible wall. A wall
-with no source face keeps the flags of a new face: all clear, so it is flat
-and visible. Edge-only extrude (§10) builds its walls with the same copy,
+gives a smooth wall, a tagged source gives a tagged wall, and a hidden source
+still gives a visible wall. A wall with no source face keeps the flags of a new
+face: all clear, so it is flat, visible and untagged, even if the deleted input
+face was tagged. Edge-only extrude (§10) builds its walls with the same copy,
 so the rule there is identical. Discrete extrude (§9) differs; its walls
 copy the original face itself and keep hidden.
 
@@ -661,7 +663,7 @@ of its two vertical edges.
 Region extrude creates each vertical edge between `v_old` and `v_dup`.
 It sets the edge's seam and smooth bits from the duplicates of the
 original edges at `v_old` that carry two or more input faces. No other
-flag is inferred: the edge starts unselected and visible.
+flag is inferred: the edge starts unselected, visible and untagged.
 
 When wall construction has to create the vertical edge between `v_old`
 and `v_dup` (§4.5 reuses an existing one without reading anything), it first
@@ -690,7 +692,7 @@ edges:
   The vertical edge stays smooth only if every kept edge is smooth.
 
 With no kept edge, the vertical edge keeps the flags every new edge starts
-with: smooth set (not sharp) and seam clear
+with: smooth set (not sharp), seam and the tag clear
 ([`BMESH_API.md`](../BMESH_API.md) §9).
 
 ```rust
@@ -1685,7 +1687,7 @@ collapse to:
    surround face's). The wall is created with the original face as its
    example, so it takes that face's attributes and every header flag
    except the face selection bits ([`BMESH_API.md`](../BMESH_API.md) §9),
-   hidden included. Its vertical edges get the creation
+   hidden and the tag included. Its vertical edges get the creation
    defaults (§4.4). The copied face, edges and verts take their sources'
    flags as in §3.4. The first wall creates the vertical edge at corner 1,
    stored from original to duplicate, and then the one at corner 0, stored
@@ -1847,7 +1849,8 @@ input. For each input vert:
 
 1. Create a duplicate vert at the same position, with the original as
    its example. It takes the original's attributes and every header flag
-   except selection, hidden included ([`BMESH_API.md`](../BMESH_API.md) §9).
+   except selection, hidden and the tag included
+   ([`BMESH_API.md`](../BMESH_API.md) §9).
 2. Connect the original to the duplicate with a fresh wire edge. The edge
    gets the creation defaults (§4.4).
 

@@ -1093,7 +1093,7 @@ use them as conceptual anchors:
 | `BM_ELEM_SMOOTH` | edge, face | **Positive-presence for smooth.** An edge is "**sharp**" precisely when this flag is *cleared*; there is no separate sharp bit. On a face it selects smooth vs. flat shading. |
 | `BM_ELEM_SELECT_UV` | face, loop | UV-editor selection. On a loop it marks the corner's UV vertex as selected; on a face, the face as selected in the UV editor. |
 | `BM_ELEM_SELECT_UV_EDGE` | loop | UV-editor selection of the UV edge that starts at this corner. It shares its bit with `BM_ELEM_SEAM`, which loops do not use. |
-| `BM_ELEM_TAG` | vert, edge, face | A general-purpose, operator-local **work marker**. Not persistent across operations, and freely reused — which is exactly why an operator that keys a terminal sweep or an output harvest on it must control the tag state of everything it mints ([`BMESH.md`](BMESH.md) §13). |
+| `BM_ELEM_TAG` | vert, edge, face | A general-purpose **work marker**. No operator clears it on return as a matter of course, but any operator may overwrite it, so do not rely on it across a call unless that operator's guide says so. This is why an operator that keys a terminal sweep or an output harvest on it must control the tag state of everything it mints ([`BMESH.md`](BMESH.md) §13). |
 | `BM_ELEM_INTERNAL_TAG` | all | Reserved for kernel-internal bookkeeping; an operator should not rely on its value across a call. |
 
 An element created without an example starts with no header flag set, except
