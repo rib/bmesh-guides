@@ -745,7 +745,8 @@ The verticals are made with the walls, after every copy of §3.4 and after the d
 pass. Each takes the newest-freed edge slot, and a new one only when none is free
 ([`../BMESH.md`](../BMESH.md) §3). A free slot can come from:
 
-- the delete pass (§6);
+- the delete pass, which frees the `DEL`-flagged edges in storage order, so the one
+  stored last is taken first (§6);
 - an excluded wire edge killed earlier in the walk (§4.6);
 - an earlier join (§7.3);
 - before the call, if the copies left it free.
@@ -947,7 +948,8 @@ Two configurations from the compat-test fixtures:
 
 The delete pass runs right after the duplicate step and before any wall
 is built (§3). It runs only if `any_external` is true (§3.2.1). It kills
-the `DEL`-flagged elements, faces first, then edges, then verts:
+the `DEL`-flagged elements, faces first, then edges, then verts, each kind in
+storage order:
 
 - Every input face.
 - Every named interior edge (§3.2). Killing a face never takes its edges
@@ -971,10 +973,33 @@ After the pass, before the walls:
 Wall construction then rings the duplicate with walls whose bottom edges
 are these surviving originals.
 
+The order of the deletes decides which slot each new element takes, because
+the slot freed last is taken first ([`../BMESH.md`](../BMESH.md) §3). The first
+wall takes the slot of the input face stored last, the next wall that of the one
+stored before it, and so on. When those are used up, the walls take the face
+slots that were free before the call and that the duplicate caps left, newest
+freed first, and then new ones. Input faces 0, 2 and 3 with three walls, face 1
+beside them and no free slot leave the faces stored as
+
+```
+wall  face 1  wall  wall  cap 0  cap 2  cap 3
+```
+
+Only the walls that stay count here, because a joined wall gives its slot back
+(§7.3). If fewer stay than there were input faces, the slots of the input faces
+stored first remain free. The next face made takes the last-stored of them, unless
+the collapse removed a wall (§7.4). That wall's slot was freed later and is taken
+first. The next vert made takes the slot of the deleted vert stored last, unless a
+later step freed another (§4.6, §7.4).
+
+A reference to a deleted input face can therefore name a wall or a later face.
+The duplicate caps are found through `geom.out` (§12) or the face-map (§3.4).
+
 If the pass does not run, because `use_keep_orig` is set or `any_external`
 is false, the original interior persists, and the walls are built between
-it and the duplicate. Spin (which chains steps) and solidify (§11.2) rely
-on this.
+it and the duplicate. They take the face slots that were free before the call
+and that the caps left, newest freed first, and then new ones. Spin (which
+chains steps) and solidify (§11.2) rely on the originals staying.
 
 ### 6.1 The flip of kept originals
 
@@ -1130,6 +1155,17 @@ merge, in lock-step with the boundary walk:
    of [`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md)). The wall
    and the surround coalesce into a single larger face. The original
    boundary edge disappears in the join.
+
+   The join frees the wall's face slot, and the next wall takes it. The walls
+   that stay therefore take the slots they would take if the joined walls had
+   never been built. Joining all the walls at the end would leave the faces in
+   another storage order, and other slots free. The order in which the walls are
+   built decides which wall is in which slot. Which slots hold walls is the same
+   for every order, with two exceptions:
+
+   - the order can change which walls are refused, as below;
+   - the collapse can remove a refused wall (§7.4), and the slot that frees
+     depends on when the wall was built.
 
    > **This absorption uses the *Euler* join, and therefore moves no
    > radial entries.** The distinction is not cosmetic and it is
@@ -1914,9 +1950,10 @@ Loop-customdata copies are exact.
 The order of `geom.out` is part of the contract. It lists the duplicate verts, then the
 edges, then the faces, each in the storage order of the duplicates
 ([`DUPLICATE.md`](DUPLICATE.md) §9). A comparison of the meshes as stored can also check
-the order of the copies (§3.4). It must leave out what follows from the order of the
-walls and of the isolated-vert wires, which is not fixed (§3.5, §4.5): the places of the
-walls, of their verticals and of those wires.
+the order of the copies (§3.4) and, with every wall under one name, which face slots hold
+walls (§6), subject to the two exceptions of §7.3. It must leave out what follows from the
+order of the walls and of the isolated-vert wires, which is not fixed (§3.5, §4.5): which
+wall is in which slot, and the places of the verticals and of those wires.
 
 The walls that `use_dissolve_ortho_edges` picks must be the same. The sum, its
 order, the fallback and the cutoff of §7.2 are part of the contract, on the
