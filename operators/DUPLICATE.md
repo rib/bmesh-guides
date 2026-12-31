@@ -52,7 +52,7 @@ copy:
 | Output | Type | Contents |
 |---|---|---|
 | `geom_orig.out` | mixed element set | A verbatim copy of the input `geom` buffer — the **original** elements, echoed back so a caller that consumed the input slot can still find the sources. No new elements; just the input re-exposed. |
-| `geom.out` | mixed element set | The **new** elements — every cloned vert, edge, and face. This is the headline output: "the duplicate". |
+| `geom.out` | mixed element set | The **new** elements — every cloned vert, edge, and face, hidden ones included. This is the headline output: "the duplicate". |
 | `vert_map.out` | element→element map | A **bidirectional** vert correspondence: each entry maps a source vert to its clone *and* the clone back to its source (both directions are inserted). See §5. |
 | `edge_map.out` | element→element map | The same, bidirectional, for edges. |
 | `face_map.out` | element→element map | The same, bidirectional, for faces. |
@@ -358,8 +358,9 @@ reconnect them through — they are just points).
 
 A selected vert that *is* a corner of a selected face, or an endpoint of a
 selected edge, is **not** an isovert: its clone is held by the cloned face / edge
-and is reachable through `vert_map`. Only the genuinely free-floating selected
-verts land in `isovert_map`.
+and is reachable through `vert_map`. Unselected edges and faces do not count: a
+named grid corner whose edges and faces are not selected is an isovert, although the source
+itself is not loose.
 
 ### 6.3 How a consumer reads the two filtered maps
 
@@ -764,6 +765,9 @@ A comparison of the meshes as stored can also check:
 - **Buffer order** — `geom.out` lists the vertices, then the edges, then the faces, each in
   storage order. With free slots that can differ from the order they were made in.
   `geom_orig.out` keeps the caller's order.
+- **Hidden clones** — the clone of a hidden element is hidden (§4.1) and is listed in
+  `geom.out` like the others. This differs from split-edges, whose `edges.out` leaves hidden
+  edges out ([`SPLIT_EDGES.md`](SPLIT_EDGES.md) §7).
 
 The iteration order of a map is **not** observable and must not be asserted.
 

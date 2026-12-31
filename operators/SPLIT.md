@@ -38,13 +38,13 @@ Split takes the same mixed-type input buffer as duplicate, plus one flag:
 |---|---|---|---|
 | `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The selection to tear loose. Read by element kind and routed through duplicate's closure walk ([`DUPLICATE.md`](DUPLICATE.md) §3): a face implies its edges and verts, an edge implies its endpoints. The caller need not name the implied lower elements. |
 | `dest` | mesh pointer | none (same mesh) | A destination-mesh slot **declared on the operator but inert in this BMesh cut** — the `split` operator's body never reads it, so the clone is *always* born in the source mesh and `dest`, if set, is left untouched (see §8). A genuine cross-mesh tear is therefore not something the `split` operator performs; it is a **composition a consumer builds** out of a cross-mesh `duplicate` ([`DUPLICATE.md`](DUPLICATE.md) §8.5) plus a same-mesh faces-`delete`. §8 derives that composition's semantics (and documents the inert-slot pitfall). §1–§7 develop the same-mesh tear in full — the only case the `split` operator itself implements. |
-| `use_only_faces` | bool | `false` | When set, the original-removal also sweeps up the **orphaned extremities** the default path leaves behind — the endpoints of a torn wire edge, and any vert whose every edge was torn — so *nothing* of the selection's loose geometry survives. See §4. When clear (the default), the **whole** input `geom` is still flagged for removal (every named vert, edge, and face — §3.3), so a *named* loose wire edge or loose vert is itself deleted; only the verts the faces-context cascade never reaches (an unnamed endpoint of a named wire edge) are spared, surviving as orphaned loose verts. |
+| `use_only_faces` | bool | `false` | When set, the delete also removes every wire edge and every loose vert of the mesh, and the verts this leaves without an edge. It does not matter whether they were named or belong to the selection, and the clone's own are deleted too. See §4. When clear, the originals are deleted by the rules of §3.3; an unnamed endpoint of a named wire stays, unless it is a corner that §3.3 deletes. |
 
 Split emits a reduced version of duplicate's output family:
 
 | Output | Type | Contents |
 |---|---|---|
-| `geom.out` | mixed element set | The **clone** elements — the new disjoint copy. This is copied verbatim from duplicate's `geom.out` ([`DUPLICATE.md`](DUPLICATE.md) §1). It is the headline output: "the split-off piece". |
+| `geom.out` | mixed element set | The **clone** elements — the new disjoint copy. This is copied verbatim from duplicate's `geom.out` ([`DUPLICATE.md`](DUPLICATE.md) §1). It is the headline output: "the split-off piece". Clones of hidden elements are listed like the others. |
 | `boundary_map.out` | edge→edge map | The frontier-edge correspondence, *but with a key fix-up* (§5): for a frontier edge whose **source** edge was deleted (no unselected face uses it, as for every named wire edge), the entry uses the **clone** edge as both key and value, since the source key no longer exists. For a frontier edge whose source survived (shared with an unselected face), the entry is the ordinary `source → clone` couple. |
 | `isovert_map.out` | vert→vert map | Copied verbatim from duplicate's `isovert_map.out` ([`DUPLICATE.md`](DUPLICATE.md) §6.2) — the isolated selected verts mapped to their clones. |
 
@@ -153,27 +153,37 @@ needs the full `face_map` that it does not otherwise re-expose (§1).
 
 ### 3.3 Step 3 — delete the originals (faces context)
 
-Flag every element of the input `geom` (verts, edges, and faces) as
-"to-be-deleted". This flags exactly the elements **named in the buffer**, not
-their closure — a named loose wire edge and a named loose vert are themselves
-flagged, but the *endpoints* of a named wire edge are **not** (they were neither
-named nor implied by a selected face). If `use_only_faces` is set, widen that
-flag set first (§4). Then delete the flagged originals with the **faces**
-context ([`DELETE.md`](DELETE.md) §4): the flagged faces are killed, and any
-boundary edge/vert *solely owned* by the flagged region is killed with them,
-while any boundary geometry still shared with an unselected face is **kept**
-(the §4.2 keep-alive).
+Mark every element that `geom` names, of all three kinds. If `use_only_faces` is set, widen
+the marks first (§4). Then run one delete with the **faces** context on everything marked
+([`DELETE.md`](DELETE.md) §4.1 to §4.3). It decides as follows:
 
-Because the whole named buffer is flagged, a named loose wire edge survives both
-of the faces-context keep-passes (nothing unflagged holds it) and is **deleted**
-along with the faces — its original collapses and only the clone remains. The
-one thing the default path does *not* reach is a vert that the faces cascade
-never visits: the endpoint of a named wire edge is never flagged (the cascade
-flags verts only through faces, and the keep-pass only spares — never adds —
-verts of *un*flagged edges). Such an endpoint is left standing as an orphaned
-loose vert, doubled with its clone. That orphan — not the wire edge — is the
-only thing kept "doubled" by the default path, and it is exactly what
-`use_only_faces` sweeps (§4).
+- Every named face is deleted.
+- An edge that is named, or that bounds a named face, is deleted unless a face that is not
+  named uses it. A named wire edge has no face, so it is always deleted.
+- A vert that is named, or that is a corner of a named face, is deleted unless an edge that
+  stays uses it.
+
+The endpoint of a named wire edge is not marked for that reason alone. If it is neither named
+nor a corner of a named face, it stays, as a loose vert when it has no other edge, beside its
+copy. `use_only_faces` deletes such verts (§4).
+
+A corner that only the named faces use depends on the wires at it. Take a quad
+`[0, 1, 2, 3]` with a wire from corner 0 to vert 4:
+
+| `geom` | Original corner 0 | Original vert 4 |
+|---|---|---|
+| the quad | kept: the wire stays and uses it | kept, not copied |
+| the quad and corner 0 | kept: the wire stays and uses it | kept, not copied |
+| the quad and the wire | deleted | kept, loose, beside its copy |
+
+It must be one delete ([`DELETE.md`](DELETE.md) §4.3). Separate calls would leave corner 0
+behind.
+
+The single delete also fixes which slots are free after the split. Each kind is freed in
+storage order, so a named wire or loose vert is freed among the elements of the faces, by its
+own place in storage ([`DELETE.md`](DELETE.md) §3.1). Example: the verts to delete
+are the corners of a face, in slots 4, 5, 10 and 11, and a named loose vert in slot 6. The
+next five verts take slots 11, 10, 6, 5 and 4.
 
 The keep-alive is the load-bearing half of the tear. It is why the surrounding
 mesh keeps its side of the seam: an edge shared between a selected face and an
@@ -183,12 +193,9 @@ clone, meanwhile, has its own private copy of that edge (made by duplicate),
 which is now a boundary edge of the clone. So one shared edge becomes two: the
 survivor on the grid, the clone on the torn-off piece.
 
-The delete is run through the operator-flag variant of the delete context (it
-operates on the elements split flagged, not on a fresh `geom` buffer), but the
-**faces**-context semantics are exactly those of [`DELETE.md`](DELETE.md) §4:
-conditional downward cascade with the shared-boundary keep-alive. A
-pre-deletion callback runs the §5 boundary-map fix-up *before* any source edge
-is freed, so the map can still read the source pointers.
+The §5 boundary-map fix-up runs inside the delete, after phase 1c
+([`DELETE.md`](DELETE.md) §4.3) and before the first sweep. The marks are then final and the
+source edges still exist.
 
 ### 3.4 Why faces and not faces-only
 
@@ -204,7 +211,7 @@ for the contrast.
 
 ---
 
-## 4. `use_only_faces` — sweep the orphaned extremities
+## 4. `use_only_faces`: delete every wire edge and loose vert
 
 It is tempting to read the default path as "tear only the faces, leave the loose
 geometry doubled". That is **wrong**, and the element-count deltas prove it. The
@@ -215,10 +222,8 @@ narrower: the **endpoints of a torn wire edge**, which the faces-context cascade
 never flags (they are neither named nor held by a selected face). Those
 endpoints survive as orphaned loose verts, each doubled with its clone.
 
-`use_only_faces` says: don't leave even those orphaned extremities behind. It
-widens the delete-flag set before step 3 so that a vert all of whose edges were
-torn — and an edge all of whose faces were torn — is swept too. The widening
-runs as two "solely-owned" passes over the **whole mesh**:
+`use_only_faces` deletes those endpoints too, and every other wire edge and loose vert. It
+widens the marks before step 3. The widening runs as two "solely-owned" passes over the **whole mesh**:
 
 ```rust
 // Conceptual, run only when use_only_faces is set, after duplicate and
@@ -257,31 +262,29 @@ unflagged edge") gets flagged, so the orphaned endpoints the default path leaves
 standing are swept. Because the passes run *after* duplicate, they also range
 over the freshly-made **clone** loose parts — a clone wire edge has no face and
 a clone loose vert has no edge, so each is vacuously solely-owned and gets
-flagged too. The net effect under the flag is that *all* of the selection's
-loose geometry disappears: original endpoints, original named loose verts, and
-even the clone's loose copies. (The face-bounded clone is untouched: its verts
-and edges are held by the surviving clone face, so they fail the solely-owned
-test.)
+flagged too. The face-bounded clone is untouched: its verts and edges are held by the clone
+face, which is not flagged, so they fail the test.
+
+Every wire edge and every loose vert of the mesh is therefore deleted, named or not, along with
+the verts that this leaves without an edge. Example: two
+quads share a side, a wire hangs from the first quad, and only the second quad is named. With
+`use_only_faces` set, the wire and its far endpoint are deleted. The corner it hangs from
+stays, since the first quad's sides use it.
 
 The flag is only ever *added*, never removed — the widening can only delete
 more, never keep more. An edge or vert still held by an unselected, unflagged
 *face* fails the test and is not flagged, so shared boundary is still spared
-exactly as under the default. The difference between the two settings is
-entirely about the selection's loose **extremities**, not its named loose
-elements (which the default already deletes — §3.3):
+exactly as under the default. The two settings compare as follows:
 
-- **Default (`use_only_faces = false`):** named loose wire edges and named loose
-  verts are torn (their originals deleted, only the clone left), but the
-  **endpoints** of a torn wire edge are spared and survive as orphaned loose
-  verts — each doubled with its clone.
-- **`use_only_faces = true`:** those orphaned endpoints are swept too, and so
-  are the clone's own loose parts → the selection's loose geometry vanishes
-  entirely, leaving only the face-bounded clone.
+- **Default (`use_only_faces = false`):** the named wire edges and named loose verts are
+  deleted (§3.3). Unnamed ones stay. An unnamed endpoint of a named wire stays too, beside its
+  clone, unless it is a corner that §3.3 deletes. The clone keeps its own loose parts.
+- **`use_only_faces = true`:** no wire edge and no loose vert is left in the mesh, whether it
+  was named, unnamed or part of the clone.
 
 This makes the two settings a natural **contrast pair** on a fixture that mixes
 a face with a loose edge and/or loose vert: same selection, same duplicate,
-differing only in whether the orphaned extremities (and clone loose parts) are
-swept. The observable discriminator is the *vert count* — the default keeps the
+differing only in whether the remaining wires and loose verts are deleted. The observable discriminator is the *vert count* — the default keeps the
 spared endpoints (net `+2 V` on the §7 fixture), the flag sweeps them along with
 the clone loose parts (net `−3 V`). See §7.
 
@@ -345,21 +348,19 @@ copies it **verbatim** from duplicate's output *before* the delete runs. The
 copy therefore captures each couple as `source_vert → clone_vert` with the
 original source vert as the key.
 
-The consequence shows up whenever the source of an isovert couple is deleted —
-which, for a **named** loose vert, happens under **either** flag setting (the
-default already flags the whole named buffer, §3.3; `use_only_faces` additionally
-sweeps the clone's loose vert). The isolated selected vert's **source** is
-deleted by the **faces** delete — exactly the situation that would strand a
-solely-owned frontier edge's `boundary_map` key. But because the isovert copy
-already happened and is **not** revisited by the pre-deletion callback, the
-deleted source's key is **left in place as a dangling key**: the
-couple stays `source(dead) → clone`, *not* rewritten to `clone → clone` the way
-the boundary map's deleted-source branch is. The key is a freed pointer that
-must never be dereferenced; it remains distinct from the value (the live clone),
-so the couple is never a self-map. A consumer reaches the surviving clone
-through the **value**, and detects "source gone" by the entry's source no longer
-being a live element (or by reconciling against `geom.out`) — *not* by the
-key-equals-value test that flags a deleted-source `boundary_map` entry.
+A vert is in this map if it is named and no selected edge or face uses it. An unselected edge
+may still use it, so the source is not always deleted:
+
+- By default the source is deleted if it has no edge. If it has one, that edge is unselected
+  and bounds no selected face, so it stays and keeps the vert (§3.3).
+- With `use_only_faces` set, the source is kept only if one of its edges has a face. Wires
+  are deleted. The clone, which has no edge, is deleted too (§4), so the value must not be
+  read.
+
+The couple is `source_vert → clone_vert` in every case. If the source was deleted, its key is
+left dangling and must not be dereferenced; it is not replaced by the clone as a `boundary_map`
+key is. The key therefore never equals the value, and that test does not show whether the
+source is gone. A consumer has to check that the source is still in the mesh.
 
 This split between the two maps is intentional: the boundary map exists to let a
 stitching consumer walk *both* sides of an edge seam, so a stranded edge key is
@@ -398,34 +399,39 @@ selection's boundary the same way [`DELETE.md`](DELETE.md) §10 does:
   named buffer is flagged — §3.3); `use_only_faces` does not change this. Call
   that count `Ed`. The shared boundary edges (`Ec − Ed`, each still on a
   surviving unselected face) are **kept**.
-- A **named** selected vert is deleted under either setting (it is in the flagged
-  buffer). An **unnamed endpoint** of a torn wire edge is the subtle case: under
+- A **named** selected vert is deleted under either setting, unless an edge that
+  stays uses it (§3.3). An **unnamed endpoint** of a torn wire edge is the subtle case: under
   the default it is **kept** (orphaned, doubled with its clone — the faces
   cascade never flags it), and only under `use_only_faces` is it swept by the §4
-  pass (b). Call the total deleted-vert count `Vd`. The shared boundary verts
-  (`Vc − Vd`, each held by a surviving face) are always kept; the orphaned
-  endpoints are the verts whose kept/swept status flips with the flag.
+  pass (b). Call the total deleted-vert count `Vd`. The other `Vc − Vd` verts are
+  kept: those that a surviving edge uses, wire or not, and by default the unnamed
+  endpoints of named wires that no named face uses.
 
 So the original-side delta is `−Fc faces, −Ed edges, −Vd verts`, and — adding the
 duplicate's `+Vc / +Ec / +Fc` clone — the overall split delta is:
 
 ```
 net change:   +(Vc − Vd) verts,  +(Ec − Ed) edges,  +0 faces
-              (clone added, solely-owned originals removed, shared kept)
+              (clone added, originals removed unless something keeps them)
 ```
+
+With `use_only_faces` set, subtract also the clone's own wire edges and loose verts, and the
+wires and loose verts outside the closure (§4). The clone's loose verts here include the
+endpoints of its wires that no clone face uses.
 
 Note the **face** term: every selected face is deleted on the original side and
 exactly one clone face replaces it, so the net face change is always `+Fc − Fc =
 0`. Split never changes the face count (it only re-identifies which face objects
 exist) — a fact the `Fixture::grid_3x3_faces` interior-tear scaffold confirms
 against the BMesh oracle (face count unchanged at 9). Only verts and edges shift,
-and only by the *shared* boundary the surroundings keep.
+and by default only by the originals that are kept.
 
 Two limiting cases make this concrete:
 
-- **Fully isolated selection** (no shared boundary — the whole component, or a
-  free-floating patch). Every closure edge and vert is solely owned, so
-  `Ed = Ec` and `Vd = Vc`. The net change is `+0 V, +0 E, +0 F`: split is a
+- **Fully isolated selection.** No unselected face uses an edge of the closure, no
+  surviving wire hangs from one of its verts, and every wire endpoint that is not a
+  corner of a named face is itself named. Then `Ed = Ec` and `Vd = Vc`, and by default
+  the net change is `+0 V, +0 E, +0 F`: split is a
   topological no-op (the clone exactly replaces the deleted original in the same
   place; only identities change). §2.
 
@@ -512,13 +518,10 @@ split-specific ones are `use_only_faces` and the boundary-map fix-up.
   swept too, leaving only the face-bounded clone. Pins the cross-kind
   interaction of the flag and the orphaned-endpoint discriminator.
 
-- **`isovert_map` carry-through.** A selected loose vert's clone is recorded in
-  `isovert_map`; split copies it verbatim (§5). A *named* lone loose vert has no
-  endpoints to spare, so it is deleted on the original side under **either** flag
-  setting (the default already flags it — §3.3; `use_only_faces` additionally
-  sweeps the clone's loose vert). The clone is left as the sole survivor the map
-  points at. Pins the isovert output and the source-keyed, no-fix-up key contract
-  (§5).
+- **`isovert_map` carry-through.** A selected loose vert's clone is recorded in `isovert_map`,
+  and split copies the couple verbatim (§5). The source has no edge, so it is deleted under
+  either flag setting. By default the clone is left in its place, and with `use_only_faces` the
+  clone is deleted too. Pins the source-keyed, no-fix-up key contract (§5).
 
 - **Empty selection.** Duplicate is a no-op, delete is a no-op, all output slots
   empty. A whole no-op.
@@ -708,9 +711,8 @@ edge) and so get swept too, leaving only the face-bounded clone (§4). Cross-mes
 the clone's loose parts are **destination** elements; the source-side widening
 never visits them. So cross-mesh `use_only_faces`:
 
-- **sweeps the source selection's loose extremities** — the orphaned endpoints of
-  a torn source wire edge, and any source vert whose every edge was torn — exactly
-  as same-mesh, because those are source elements the source-side passes reach; but
+- **deletes every wire edge and every loose vert of the source mesh**, named or not, and
+  the verts this leaves without an edge, as in the same-mesh case; but
 - **leaves the clone's loose parts standing in `dest`.** Nothing deletes from
   `dest` (duplicate is purely additive there — [`DUPLICATE.md`](DUPLICATE.md)
   §8.5.3), so the clone retains its *full* closure, loose wire edges and loose
@@ -718,8 +720,8 @@ never visits them. So cross-mesh `use_only_faces`:
 
 The same-mesh contrast — "`use_only_faces` leaves only the face-bounded clone,
 clone loose parts swept" (§4) — therefore holds only because source and clone
-share a mesh there. Cross-mesh it splits in two: the **source** ends up with its
-loose extremities swept (the same `Vd`-widening §6 records), while the **dest**
+share a mesh there. Cross-mesh it splits in two: the **source** ends up with
+no wire edge and no loose vert, while the **dest**
 clone keeps everything duplicate made for it. A cross-mesh caller who wants the
 clone's loose parts gone too must sweep them in `dest` as a separate step; split's
 `use_only_faces` does not reach across the mesh boundary.
@@ -734,7 +736,7 @@ changes *which source elements* are swept.
 The same-mesh deltas of §6 net out within one mesh as `+(Vc − Vd) / +(Ec − Ed) /
 +0`. Cross-mesh the additive and subtractive halves land in **different** meshes,
 so they no longer cancel and must be read per mesh. Using §6's notation (closure
-counts `Vc / Ec / Fc`; solely-owned-and-deleted `Ed` edges and `Vd` verts):
+counts `Vc / Ec / Fc`, and the `Ed` and `Vd` of §6):
 
 ```
 source mesh:   −Fc faces,  −Ed edges,  −Vd verts   (faces-context delete only;
@@ -751,8 +753,8 @@ faces-context deltas for the selection; the dest-side deltas are exactly
 duplicate's additive `+Vc / +Ec / +Fc` ([`DUPLICATE.md`](DUPLICATE.md) §8.5).
 
 The §8.3 flag interaction shows up in the deltas too: `use_only_faces` enlarges
-`Vd` (and any solely-owned `Ed`) on the **source** side by sweeping the orphaned
-extremities, but the **dest** side stays a full `+Vc / +Ec / +Fc` regardless of
+`Vd` on the **source** side by the unnamed wire endpoints, and also deletes the source's wires
+and loose verts outside the closure, but the **dest** side stays a full `+Vc / +Ec / +Fc` regardless of
 the flag, because the widening never reaches `dest`. The fully-isolated-selection
 no-op of §6 also splits: cross-mesh it is not a no-op but a clean *move* — the
 source loses the whole isolated component (`Ed = Ec`, `Vd = Vc`, all `Fc` faces)
@@ -796,7 +798,7 @@ distilled from the two halves:
   the source region was.
 - **Original-side removal** — exactly the **faces** context's contract
   ([`DELETE.md`](DELETE.md) §4.2): selected faces gone; solely-owned boundary
-  gone; shared boundary kept.
+  gone; named wires and named loose verts gone; shared boundary kept.
 - **Positions** — each clone vert at its source's exact position (duplicate moves
   nothing; equality is exact, no arithmetic).
 - **Customdata** — each clone carries its source's attributes verbatim
@@ -813,12 +815,14 @@ distilled from the two halves:
   fix-up applied: surviving-source frontier edges as `source → clone`,
   deleted-source frontier edges as `clone → clone`. Map order is not part of the
   contract.
-- **`isovert_map.out` / `geom.out`** — verbatim from duplicate.
+- **`isovert_map.out` / `geom.out`** — verbatim from duplicate, clones of hidden elements
+  included.
 
 A comparison of the meshes as stored can also check the slots of the clones, their endpoint
 order and the order of `geom.out`. All three are as in duplicate
 ([`DUPLICATE.md`](DUPLICATE.md) §3, §9). The originals are deleted only after the clones are
-made, so no clone takes the slot of an original.
+made, so no clone takes the slot of an original. The slots free after the split follow from
+§3.3.
 
 What is **not** observable and must not be asserted: the iteration order of a map, and the
 active-face pointer (a selection-model detail).
@@ -827,7 +831,8 @@ Because split is a strict composition, an implementation that already has a
 parity-correct `duplicate` ([`DUPLICATE.md`](DUPLICATE.md)) and a parity-correct
 `delete` **faces** context ([`DELETE.md`](DELETE.md) §4) reduces split to: call
 the first, re-point the active face, run the §4 widening if `use_only_faces`,
-call the second with the §5 boundary-map fix-up callback. The A/B surface to pin
+call the second once, with every marked element of all three kinds in one seed (§3.3), and
+run the §5 boundary-map fix-up inside it. The A/B surface to pin
 is therefore small and mostly about the *composition* (the seam, the fix-up, the
 flag) rather than re-pinning the two halves' internals.
 

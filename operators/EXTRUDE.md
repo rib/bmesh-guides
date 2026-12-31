@@ -1499,7 +1499,8 @@ collapse to:
 
 Steps 1 to 3 run for one input face at a time, in the order the caller gives
 them. Step 4 runs once, after the last face, so no new element takes the place of
-a deleted face.
+a deleted face. It kills the originals in storage order, not in the caller's order
+([`DELETE.md`](DELETE.md) §3.1).
 
 The output buffer `faces.out` holds the copied faces, hidden ones included, in
 storage order. It does not hold the walls.

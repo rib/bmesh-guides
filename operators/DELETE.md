@@ -31,7 +31,7 @@ of those expanded elements are actually killed versus spared.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The seed elements. How they are interpreted depends on `context` — a face in `geom` means "delete this face" under the **faces** contexts but "this is one of the tagged things to remove" under **tagged-only**, and so on. |
+| `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The seed elements. Every one is marked, whatever its kind, and the context's sweeps decide which kinds the marks affect. **verts** reads only the vertices, **edges+faces** only the edges and **faces-only** only the faces. **edges** also reads the vertices (§7.1), and **faces**, **faces-keep-edges** and **tagged-only** read all three kinds (§4.1, §5.2, §8). The order of `geom` and repeated names have no effect. |
 | `context` | enum | (required) | One of the seven modes in §2. Selects the kill-expansion policy. |
 
 Delete emits **no output buffer**. Its observable result is the mesh minus the
@@ -62,11 +62,11 @@ deletion* and *how far the kill is allowed to spread*. The seven modes:
 | Context | Seed is read as | Kills | Spares | Typical use |
 |---|---|---|---|---|
 | **verts** | verts to delete | the seed verts, and — implicitly, via the kernel vert-kill — every edge and face incident to them | nothing incident survives | "delete these vertices and everything that touched them" |
-| **edges** (§7) | edges to delete | the seed edges, their incident faces (implicitly, via edge-kill), and any **seed-edge endpoint** that is left *loose* (empty disk — no remaining edge) | endpoints still used by another surviving edge; any vert that was not a seed endpoint | "delete these edges; drop a vert only if nothing else holds it" |
+| **edges** (§7) | edges to delete | the seed edges, their incident faces (implicitly, via edge-kill), and any seed-edge endpoint or named vert (§7.1) that is left *loose* (empty disk, no remaining edge) | endpoints still used by another surviving edge; any vert that was neither named (§7.1) nor a seed endpoint | "delete these edges; drop a vert only if nothing else holds it" |
 | **edges+faces** (§7.5) | edges to delete | the seed edges and their incident faces (implicitly, via edge-kill) | *all* verts — even seed endpoints left loose | "delete these edges and the faces on them, but keep every vertex" |
 | **faces-only** | faces to delete | only the seed faces themselves | every boundary edge and vert of those faces | "punch holes: remove the face elements, keep the wireframe" |
-| **faces** | faces to delete | the seed faces, plus any boundary edge / vert used by *no* surviving face | edges/verts still shared with an out-of-set face | "delete this region of the surface and clean up the geometry it solely owned" |
-| **faces-keep-edges** | faces to delete | the seed faces, plus solely-owned boundary verts/edges used by no surviving face — **except** edges that are *already* boundary edges (radial cycle length 1) at op time, which are always kept | shared geometry, *and* every edge already on the mesh boundary | like **faces**, but keeps the pre-existing wire/boundary fringe a seeded face solely owned (does *not* keep interior edges that would only become boundary after deletion) |
+| **faces** | faces to delete, and edges and verts to delete with them (§4.1) | the seed faces, plus any boundary or named edge that no surviving face uses, and any boundary or named vert that no surviving edge uses | edges/verts still shared with an out-of-set face, and verts on a surviving wire edge | "delete this region of the surface and clean up the geometry it solely owned" |
+| **faces-keep-edges** | as **faces** | the same as **faces**, named edges and verts included, except edges with exactly one face at op time (radial cycle length 1), which are always kept with their endpoints | what **faces** spares, and every edge already on the mesh boundary | like **faces**, but keeps the open-boundary edges a seeded face solely owned (does *not* keep interior edges that would only become boundary after deletion) |
 | **tagged-only** | mixed verts/edges/faces to delete | exactly the seeded elements of each type, with no expansion in either direction | everything not seeded | "remove precisely this set and nothing else" — caller has already worked out the closure |
 
 Three orthogonal axes underlie the table:
@@ -175,6 +175,24 @@ iterator sees elements that may already have been freed by an earlier cascade.
 Re-testing the mark bit on each candidate before killing it makes the sweep
 idempotent against elements a prior kill already removed.
 
+The sweeps also decide where later elements are stored. In all seven contexts each sweep
+visits its kind in storage order ([`BMESH.md`](../BMESH.md) §3), whatever the order of `geom`.
+A new element takes the slot freed last, except after a delete that empties a kind whose pool
+has more than one chunk (BMESH.md §3). If a **faces** delete frees the faces in slots 1, 2, 6
+and 7, the next four faces go to slots 7, 6, 2 and 1. Elements taken by a cascade are freed in
+the order below instead.
+
+A kill frees the elements it takes with it in this order, before its own slot:
+
+- Killing a vertex kills the edges of its disk from the anchor on.
+- Killing an edge kills the faces on it in radial order from the entry.
+- Killing a face frees its corners in face order from the first corner.
+
+So in the **verts** context the vertices are freed in storage order, but the edges and
+faces are freed as each vertex takes them. In the **edges** and **edges+faces** contexts
+the same goes for the faces. The other contexts free each kind in its own storage order,
+apart from what an unclosed **tagged-only** seed takes by cascade.
+
 ---
 
 ## 4. The **faces** context
@@ -182,52 +200,55 @@ idempotent against elements a prior kill already removed.
 This is the headline face-seeded mode and the one [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md)
 §5 builds on. Its contract:
 
-> Kill the seeded faces. Additionally kill every boundary edge and vert of those
-> faces that is **used by no surviving face** — i.e. geometry the deleted region
-> *solely owned*. Spare any boundary edge or vert still shared with a face
-> outside the seed set. Leave the rest of the mesh untouched.
+> Kill the seeded faces. Of the edges and verts that bound them or that `geom` names, kill
+> every edge that no surviving face uses, and every vert that no surviving edge uses. Leave
+> the rest of the mesh untouched.
 
 ### 4.1 Preconditions
 
-- `geom` contains faces (verts/edges in `geom` are ignored by this context —
-  only the faces drive the kill).
+- `geom` names the faces to delete, if any. It may name edges and verts too, and naming one makes
+  it a candidate, just as being on a seeded face does. A named wire edge and a named loose
+  vert are deleted. A named edge that a surviving face uses is kept, and so is a named vert
+  that a surviving edge uses.
 - No requirement on manifoldness, connectivity, or selection state. A seed of
   one face, a connected patch, or scattered faces across the mesh are all valid;
   each face is processed by the same mark rule.
 
+Split passes its whole selection through this context, so it depends on the named edges and
+verts ([`SPLIT.md`](SPLIT.md) §3.3).
+
 ### 4.2 Postcondition / invariant
 
-After the operator:
+The candidates are the seeded faces, their boundary edges and verts, and the edges and
+verts named in `geom`. After the operator:
 
 - Every seeded face is gone.
-- An edge that bounded a seeded face survives **iff** at least one *surviving*
-  face still uses it. Equivalently: a boundary edge dies iff *every* face on its
-  radial cycle was in the seed set.
-- A vert that bounded a seeded face survives **iff** at least one surviving edge
-  still uses it. Because edges are resolved first, this reduces to: a vert dies
-  iff every edge incident to it was itself killed.
-- No face outside the seed set is killed, and no edge or vert *not* incident to a
-  seeded face is touched.
+- A candidate edge survives if and only if a surviving face uses it. A named wire edge has no
+  face, so it is always deleted.
+- A candidate vert survives if and only if a surviving edge uses it. A wire edge keeps
+  its endpoints only if the wire itself survives, so a wire named in `geom` keeps neither.
+- Nothing else is touched. An endpoint of a named wire edge is not a candidate for that
+  reason alone: it must be named, or be a corner of a seeded face. Otherwise it stays, as a
+  loose vert if it has no other edge.
 
-Note the **shared-boundary keep-alive** that falls out of the second bullet: the
-shared edge between a seeded face and a spared face has both faces on its radial
-cycle; one survives, so the edge survives, and so do its two endpoints (each
-still used by that surviving edge). This is exactly the property dissolve-faces
-relies on — the merged region's perimeter edges, which still border the merged
-survivor face, are kept by the **faces**-context cleanup.
+An edge between a seeded face and a surviving one is therefore kept, along with both its
+endpoints. Dissolve-faces relies on this: the perimeter edges of a merged region still border
+the merged face, so the **faces**-context cleanup keeps them.
 
 ### 4.3 The mark algorithm
 
-The downward cascade is "conditional": a boundary edge/vert is killed only if no
-survivor needs it. Delete decides this with a **mark-then-unmark** pass rather
-than by computing, per edge, how many survivors use it. The shape, in original
-pseudocode:
+Delete does not count the survivors on each edge. It marks every candidate, then clears the
+marks of those that a survivor uses:
 
 ```rust
-// Phase 1a — mark: tentatively doom every boundary element of every
-// seeded face. Optimistically assume the whole boundary goes.
+// Phase 0: mark every named element of every kind, not only the faces.
+for element in geom {
+    mark(element);
+}
+
+// Phase 1a: mark every boundary element of every seeded face.
 for f in mesh.faces() {
-    if seeded(f) {
+    if marked(f) {
         for loop_corner in f.loops() {
             mark(loop_corner.vert);
             mark(loop_corner.edge);
@@ -235,11 +256,9 @@ for f in mesh.faces() {
     }
 }
 
-// Phase 1b — unmark survivors: any element still used by a NON-seeded
-// face must be kept, so clear its mark. Iterating the surviving faces and
-// clearing their boundary marks reverses the over-marking from 1a.
+// Phase 1b: clear the marks of the elements that a surviving face uses.
 for f in mesh.faces() {
-    if !seeded(f) {
+    if !marked(f) {
         for loop_corner in f.loops() {
             unmark(loop_corner.vert);
             unmark(loop_corner.edge);
@@ -247,10 +266,8 @@ for f in mesh.faces() {
     }
 }
 
-// Phase 1c — protect verts of surviving edges. A vert on a surviving edge
-// (whether that edge bounds a face or is a wire edge) must be kept even
-// if every FACE it touched is doomed. Iterating all edges and clearing
-// the marks on the endpoints of every surviving (unmarked) edge does this.
+// Phase 1c: clear the marks of the endpoints of every surviving edge,
+// whether the edge has a face or is a wire.
 for e in mesh.edges() {
     if !marked(e) {
         unmark(e.v1);
@@ -258,29 +275,25 @@ for e in mesh.edges() {
     }
 }
 
-// Phase 2 — sweep, faces then edges then verts (the §3.1 invariant).
+// Phase 2: sweep, faces then edges then verts, each in storage order (§3.1).
 for f in mesh.faces_kill_safe() { if marked(f) { face_kill(f); } }
 for e in mesh.edges_kill_safe() { if marked(e) { edge_kill(e); } }
 for v in mesh.verts_kill_safe() { if marked(v) { vert_kill(v); } }
 ```
 
-The three sub-phases of the mark are each a single mesh-wide pass, and their
-order matters:
+The marking phases must run in this order:
 
-- **1a over-marks.** It assumes the entire boundary of the seed region dies.
-- **1b** is the *shared-face* keep-alive: any boundary element a survivor face
-  also touches is un-doomed. After 1b, a boundary edge is marked iff every face
-  on it was seeded; a boundary vert is marked iff every face touching it was
-  seeded.
-- **1c** is the *surviving-edge* keep-alive for verts, and it is what makes the
-  vert rule "a vert dies iff every incident *edge* dies" rather than "iff every
-  incident *face* dies". A vert all of whose faces are seeded but which still has
-  a surviving edge (e.g. a wire edge, or an edge shared with a survivor that 1b
-  already spared) is un-doomed here. Without 1c, such a vert would be wrongly
-  killed, orphaning the surviving edge's endpoint.
+- After 1b, an edge is marked if and only if it is a candidate that no surviving face uses.
+- 1c reads those edge marks. A vert whose faces are all seeded can still have a surviving
+  edge, such as a wire that is not named. Without 1c that vert would be killed, and the
+  vert-kill would take the wire with it.
+- The named edges and verts must be marked before 1b and 1c. A named wire has to be marked
+  when 1c runs, or it would protect its endpoints.
 
-The seeded faces themselves are marked separately (they are the input); the
-pseudocode above shows only the *boundary* marking that the context adds on top.
+There is one sweep per kind for the whole candidate set. Deleting the faces first and the
+named wires and verts in later calls gives a different result: the first call sees the wire
+as a survivor and keeps the corner it hangs from, and the later calls free their slots after
+those of the faces' own edges and verts instead of among them (§3.1).
 
 ### 4.4 Edge cases
 
@@ -290,15 +303,18 @@ pseudocode above shows only the *boundary* marking that the context adds on top.
 - **Interior edge of the seed region.** An edge both of whose faces are seeded:
   marked in 1a, *not* unmarked in 1b (no survivor face touches it). Killed. Its
   verts die too *unless* some other surviving edge keeps them (1c).
-- **Wire edge incident to the region.** A wire edge (no faces) is never marked in
-  1a (1a only marks boundary elements of *faces*). Its endpoints, if they were
-  marked by 1a as boundary verts of a seeded face, are rescued in 1c because the
-  wire edge survives. So deleting a face whose corner also anchors a wire edge
-  keeps that corner vert and its wire — the face goes, the wire stays.
-- **Isolated vert produced by the kill.** A vert all of whose edges were interior
-  and killed becomes loose during the sweep; it was marked (1a, never unmarked)
-  and is killed in the vert sweep. There is no "leave loose verts" carve-out in
-  the **faces** context — loose verts the region solely owned are removed.
+- **Wire edge on a corner of the region, not named.** 1a does not mark a wire edge, since
+  it bounds no face. The wire survives, so 1c keeps both its endpoints: the corner stays even
+  if only seeded faces used it. Naming the corner in `geom` does not change this.
+- **Wire edge on a corner of the region, named.** Take a quad `[0, 1, 2, 3]` whose corner 0
+  is on no other face, with a wire from 0 to 4. A seed of the quad and the wire deletes both,
+  and corner 0 with them, because no surviving edge uses it. Vert 4 was not a candidate, so
+  it stays as a loose vert.
+- **Named loose vert.** Deleted. It has no edge to keep it.
+- **Named edge or vert in use.** A named side of a face that is not seeded stays, and so do a
+  named corner of such a face and a named endpoint of a wire that is not named.
+- **Interior vert of the seed region.** A vert whose edges are all killed was marked in 1a
+  and never unmarked, so the vert sweep kills it.
 - **Non-manifold boundary edge (radial ≥ 3).** An edge with three faces, two
   seeded and one spared: 1a marks it, 1b unmarks it (the spared face touches it).
   Survives with its radial cycle dropping from 3 to 1. Same keep-alive logic; the
@@ -315,12 +331,14 @@ The simplest face-seeded mode, and the **faces** context's contrast:
 > Kill exactly the seeded faces. Touch nothing else — every boundary edge and
 > vert survives, including edges and verts the region solely owned.
 
-There is no mark phase and no downward cascade. The whole operator is the
-non-cascading face sweep:
+The seeded faces are marked, and one sweep over the mesh kills them in storage order (§3.1).
+There are no other marking passes and no downward cascade. Named edges and verts are ignored:
 
 ```rust
+for f in seed_faces { mark(f); }
+
 for f in mesh.faces_kill_safe() {
-    if seeded(f) { face_kill(f); }
+    if marked(f) { face_kill(f); }
 }
 ```
 
@@ -351,10 +369,10 @@ post-deletion count. An interior edge that is currently radial-2 (two faces on
 its cycle) — even one whose *both* faces are seeded, so that it would only
 *become* a boundary edge once the region is gone — fails this test and is **not**
 spared: it stays marked and dies with the region. The carve-out fires only for
-edges that the surface already presents as boundary/wire fringe.
+edges with exactly one face. A wire edge has none.
 
 The intent, then, is narrower than "never let the delete open a new bare
-boundary": it is to keep the *existing* open-boundary or wire fringe that a
+boundary": it is to keep the *existing* open boundary that a
 seeded face happened to be the sole owner of, rather than letting that face's
 removal sweep away pre-existing fringe geometry. Where **faces** would drop such
 a solely-owned fringe edge along with the face, **faces-keep-edges** leaves it
@@ -372,15 +390,14 @@ rather than on a projected post-sweep state. Verts that are left loose with no
 surviving edge at all are still removed (the carve-out is about *edges* already
 on the boundary, not about loose verts).
 
-This mode is documented here for completeness of the taxonomy; the
-`tests/op_delete_faces.rs` scaffolds target **faces** and **faces-only**, which
-are the pair dissolve-faces and the broader cleanup machinery actually depend
-on. The two seed-by-lower-dimension contexts — **verts** (§6) and **edges**
-(§7) — have their own dedicated sections and scaffolds in
-`tests/op_delete_verts.rs` and `tests/op_delete_edges.rs`; the **edges+faces**
-contrast is covered alongside edges in §7.5 and pinned in
-`tests/op_delete_edges.rs`, and **tagged-only** is left as a documented-but-
-unscaffolded row in the parity matrix until a caller needs it.
+Named edges and verts are candidates here as in §4.1. A named wire edge has a radial cycle of
+length 0, not 1, so this pass does not keep it and it is deleted. A named loose vert is
+deleted too.
+
+The tests are in `tests/op_delete_faces.rs` for the face-seeded contexts,
+`tests/op_delete_verts.rs` for **verts** (§6), `tests/op_delete_edges.rs` for **edges** and
+**edges+faces** (§7) and `tests/op_delete_tagged.rs` for **tagged-only** (§8).
+`tests/op_delete_order.rs` covers mixed seeds and the order of the kills in all seven.
 
 ---
 
@@ -426,7 +443,8 @@ After the operator:
   not chase the cascade downward to sweep it up. This is the sharpest contrast
   with the **edges** context (§2), which *does* sweep up seed-edge endpoints
   left loose by the kill in a follow-on loose-endpoint sweep, and with the
-  **faces** context, which sweeps up any vert left with no surviving edge.
+  **faces** context, which deletes a named vert, or a corner of a
+  seeded face, that no surviving edge uses.
 
 The asymmetry in that last bullet is the one genuinely surprising property of the
 verts context and the thing the `tests/op_delete_verts.rs` scaffolds pin: the
@@ -448,10 +466,11 @@ for v in seed_verts {
     mark(v);
 }
 
-// Phase 2 — sweep: kill every marked vert. Each vert-kill (§3) first
-// kills every edge on the vert's disk (each of which first kills every
-// face on its radial cycle), then frees the vert. So the single vert
-// sweep performs all the edge and face kills implicitly.
+// Phase 2 — sweep: kill every marked vert in storage order, not in the
+// order of the seed (§3.1). Each vert-kill (§3) first kills every edge on
+// the vert's disk (each of which first kills every face on its radial
+// cycle), then frees the vert. So the single vert sweep performs all the
+// edge and face kills implicitly.
 for v in mesh.verts_kill_safe() {
     if marked(v) { vert_kill(v); }
 }
@@ -534,7 +553,7 @@ entirely in the *downward* direction:
 | | seeds | upward cascade | downward sweep of left-loose verts |
 |---|---|---|---|
 | **verts** | verts | edges + faces (unconditional) | **none** — loose neighbour verts survive |
-| **edges** | edges | faces (unconditional) | yes — but only **seed endpoints** left with no remaining edge, via the §7.3 loose-endpoint sweep |
+| **edges** | edges | faces (unconditional) | yes, but only seed endpoints and named verts left with no remaining edge, via the §7.3 loose-endpoint sweep |
 
 So deleting the two endpoints of an edge with the **verts** context, versus
 deleting that edge with the **edges** context, can leave different residue: the
@@ -558,7 +577,7 @@ taxonomy. Its contract:
 > it. Then, as a *bounded* downward sweep, remove an **endpoint of a seeded
 > edge** if and only if that endpoint is left with **no remaining edge at
 > all**. Spare every endpoint that still has at least one surviving edge, and
-> touch no vert that was not an endpoint of a seeded edge.
+> touch no vert that was neither named nor an endpoint of a seeded edge.
 
 The **edges** context sits exactly between **verts** (§6, which sweeps *no*
 neighbour vert, even fully loose ones) and **faces** (§4, whose vert rule is
@@ -570,8 +589,9 @@ empty disk?"
 
 ### 7.1 Preconditions
 
-- `geom` contains edges. Verts and faces in `geom` are ignored by this
-  context — only the edges drive the kill.
+- `geom` contains edges. Faces in `geom` are ignored. A named vert is marked like an endpoint
+  of a seeded edge, so it is deleted if it has no edge after the edge sweep: a named vert
+  that was loose from the start goes, and one that a surviving edge uses stays.
 - No requirement on manifoldness, connectivity, or whether the seed edges
   bound faces. A single wire edge, an interior manifold edge, a non-manifold
   (radial ≥ 3) edge, or a scattered set are all valid; each seed edge is
@@ -590,12 +610,14 @@ After the operator:
   one edge still uses it after the kill. A seed endpoint with an empty disk
   (every edge that touched it was itself seeded, *and* the upward cascade
   removed nothing else that held it) is swept up.
-- No vert that was *not* a seed endpoint is touched — **even one the cascade
+- A **named vert** survives under the same condition, whether or not a seeded edge touches it.
+  Named verts that are loose before the call are therefore deleted.
+- No vert that was neither named nor a seed endpoint is touched — **even one the cascade
   leaves completely loose.** A third-party vert whose every incident edge
   died because those edges' *other* endpoints anchored them to the seed
   region is *not* a seed endpoint of any killed edge unless one of its own
-  edges was seeded; the loose-endpoint sweep only ever reconsiders verts that
-  were directly on a seed edge.
+  edges was seeded; the loose-endpoint sweep only reconsiders named verts and
+  verts that were directly on a seed edge.
 
 The two surprising properties, and the ones the `tests/op_delete_edges.rs`
 scaffolds pin:
@@ -605,10 +627,10 @@ scaffolds pin:
    faces) are gone — not on a count taken up front. An endpoint shared
    between a seed edge and a survivor edge is kept; an endpoint all of whose
    edges were seeded is swept.
-2. **The downward sweep is scoped to seed endpoints only.** This is the
+2. **The downward sweep is scoped to seed endpoints and named verts.** This is the
    sharp contrast with the **faces** context, whose vert rule reaches *any*
    boundary vert of the region. The **edges** context never reasons about a
-   vert it did not reach through a seeded edge.
+   vert that is neither named nor on a seeded edge.
 
 ### 7.3 The mark algorithm
 
@@ -622,6 +644,8 @@ all the work. In the mark/sweep framing of §3.1:
 // (This is the only "downward" marking the context does, and it is
 // unconditional — the conditional part is deferred to the sweep's liveness
 // test below.)
+// Verts named in `geom` get the mark too (§7.1).
+for v in seed_verts { mark(v); }
 for e in seed_edges {
     mark(e);
     mark(e.v1);
@@ -693,14 +717,14 @@ Two points connect this to the generic machinery:
   endpoint still anchors `n` page edges, so both endpoints survive with those
   page edges left as wire — none of the page edges or apex verts is a seed
   endpoint, so the downward sweep never reaches them.
-- **Third-party vert left loose by the cascade.** A vert that is not a seed
+- **Third-party vert left loose by the cascade.** A vert that is neither named nor a seed
   endpoint is never swept by this context, and in practice is never even left
   loose. Edge-kill cascades *upward* to faces, not *downward* to sibling edges,
   so killing a seed edge removes the faces around it but none of the other
   edges anchoring a neighbouring corner vert. A non-seed-endpoint corner keeps
   all of its own edges (none was seeded) and therefore stays held. Even in the
   hypothetical where such a vert did go loose, the loose-endpoint sweep is
-  scoped to seed endpoints only, so it would still survive.
+  scoped to seed endpoints and named verts, so it would still survive.
 
 ### 7.5 Contrast with the verts and edges+faces contexts
 
@@ -711,12 +735,12 @@ behaviour; all three share the same unconditional upward cascade. The
 | | seeds | upward cascade | downward sweep of endpoints/verts |
 |---|---|---|---|
 | **verts** | verts | edges + faces (unconditional) | **none** — loose neighbour verts survive |
-| **edges** | edges | faces (unconditional) | seed endpoints **only**, and **only if** left loose (empty disk) |
+| **edges** | edges | faces (unconditional) | seed endpoints and named verts, **only if** left loose (empty disk) |
 | **edges+faces** | edges | faces (unconditional) | **none** — *every* vert survives, even a seed endpoint left loose |
 
 The **edges+faces** context (§2) is the **edges** context minus the
-loose-endpoint sweep: same seed, same edge-and-face kills, but the
-endpoint-flush and the loose-endpoint sweep of §7.3 are skipped, so even a
+loose-endpoint sweep: same seed, same edge-and-face kills, but named
+verts are ignored, and the endpoint-flush and the loose-endpoint sweep of §7.3 are skipped, so even a
 seed endpoint left with an empty disk is kept as an isolated point. That
 single dropped sweep is the entire difference between the two contexts, which
 makes them a natural contrast pair: same fixture, same seed edges, the
@@ -735,13 +759,10 @@ contrast on the loose-endpoint axis.
 
 ## 8. The **tagged-only** context
 
-This is the seventh and most distinctive mode, and the only one that takes a
-genuinely **mixed-type seed** — verts, edges, and faces all tagged together in
-the same `geom` buffer. It is also the only mode whose *stated intent* is to
-**cascade in neither direction**: kill exactly the seeded elements of each
-type, expand the kill set to nothing. The caller is presumed to have already
-computed the closure it wants removed and to hand the operator that closure
-whole. Its contract:
+This mode reads all three kinds, as **faces** and **faces-keep-edges** do. It is the only one
+of the three that adds no candidates and spares none: it kills the seeded elements of each
+kind. The caller is presumed to have already computed the closure it wants removed and to hand
+the operator that closure whole. Its contract:
 
 > Kill exactly the seeded elements — every seeded face, every seeded edge, and
 > every seeded vert — and *intend* to touch nothing else. There is no
@@ -759,9 +780,8 @@ cascade; it wants a literal "remove these and only these" sweep.
 ### 8.1 Preconditions
 
 - `geom` is a **mixed** element buffer: any combination of verts, edges, and
-  faces. Unlike every other context (where the seed's element type drives the
-  mode and off-type entries are ignored), tagged-only reads *all three* types
-  from the seed.
+  faces. All three kinds are read, as in **faces** and **faces-keep-edges**
+  (§4.1). Unlike those, tagged-only keeps no named element because a survivor uses it.
 - No requirement on manifoldness, connectivity, or selection state.
 - **The caller is responsible for closure.** See §8.3 — if the tag set is not a
   topologically closed kill set, the kernel kill primitives' own upward cascade
@@ -928,22 +948,14 @@ the whole mesh. The arithmetic of the *tagged-only* path is identical on both
 shapes; only the leftover wireframe (and what the other contexts would do)
 differs.
 
-### 8.5 Note for the loopmesh-side seed representation
+### 8.5 The seed representation
 
-Every other delete context is driven by a single-type seed, and the
-implemented `delete` entry point accepts the seed via a trait with concrete
-impls for `&[FaceKey]`, `&[VertexKey]`, and `&[EdgeKey]` — one element type per
-call. **tagged-only is the one context whose seed is genuinely mixed**: a single
-buffer carrying verts, edges, and faces together. A future loopmesh
-implementation will therefore need a seed shape the current single-type trait
-impls cannot express — for example a struct or tuple of three key slices
-(`{ verts: &[VertexKey], edges: &[EdgeKey], faces: &[FaceKey] }`), or an enum
-element-key sequence — distinct from the single-slice seeds the other contexts
-use. This is flagged here so the eventual implementation cycle plans the mixed
-seed up front rather than discovering it mid-implementation; the A/B scaffold
-for this mode (see below) drives the BMesh side through a single mixed
-element-pointer buffer carrying all three element types together, which is the
-shape the loopmesh seed must be able to mirror.
+An implementation with typed handles needs a seed that can hold all three kinds: three
+lists, or one list of a tagged handle type. **tagged-only**, **faces** and
+**faces-keep-edges** read all three kinds, and **edges** reads edges and verts (§1). Split
+needs the mixed form for the **faces** context ([`SPLIT.md`](SPLIT.md) §3.3). A list of one
+kind is enough for **verts**, **edges+faces** and **faces-only**, and for a caller of the
+others that names one kind.
 
 ---
 

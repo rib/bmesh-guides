@@ -390,13 +390,11 @@ its Euler-operator core:
     keep-alive, the load-bearing rule that leaves the surrounding mesh's side
     of the seam standing). Covers the reduced output-slot surface (`geom.out`,
     `boundary_map.out`, `isovert_map.out` — no `geom_orig` or per-kind maps);
-    the `use_only_faces` flag that widens the delete set to sweep the
-    **orphaned extremities** the default path leaves behind (the unnamed
-    endpoints of a torn wire edge — the default already deletes *named* loose
-    verts and wire edges, so only those spared endpoints, plus the clone's loose
-    parts, flip with the flag); the `boundary_map.out` key fix-up that rewrites a
+    the `use_only_faces` flag, which widens the delete to every wire edge and
+    loose vert of the mesh, the clone's own included (the default deletes only the
+    *named* ones); the `boundary_map.out` key fix-up that rewrites a
     deleted-source frontier edge to a `clone → clone` self-map; the
-    element-count deltas (`+(Vc−Vd) / +(Ec−Ed) / +Fc`, degenerating to a no-op
+    element-count deltas (`+(Vc−Vd) / +(Ec−Ed) / +0`, degenerating to a no-op
     for a fully isolated selection); and the edge-case / A/B contrast taxonomy
     (isolated vs interior tear, the `use_only_faces` on/off pair, the shared
     vs solely-owned `boundary_map` branches). Adds no Euler operator of its
