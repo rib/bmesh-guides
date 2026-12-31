@@ -268,7 +268,10 @@ the splitting edge. It is called with the reuse flag set, so an edge that alread
 joins the two ends becomes the splitting edge
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3.1). It goes into
 `output` like a new one. `split_face_n` is the n-point split, which has no such flag. It
-always makes its own edges and returns every segment.
+always makes its own edges, and every segment goes into `output`. Its steps are in
+[`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3.2. It returns the new face
+and that face's loop at `r0'`. The rail is the edges of that loop and the `k - 1` loops
+after it; `split_face_n` in the code above stands for the split and this walk.
 
 Reuse happens when two faces need a rail between the same two verts. Take two quads
 back to back on the same four edges, with one edge selected. Each quad is Case B with
@@ -359,6 +362,31 @@ rings on the row. Only the two ends have solid edges to the row.*
 ```
 
 </details>
+
+**All sides selected but one.** The two cuts are then on the same side of `f` and are
+adjacent corners: `rk'` is followed by `r0'`. The n-point split accepts adjacent corners.
+Since `r0'` follows `rk'`, the input face keeps the `k + 1` row verts, both cuts and the
+`k - 1` inserted verts. The new face has only the two cuts and the inserted verts, `k + 1`
+corners in all, and no original vert.
+
+```
+   triangle, k = 2:                 after, primed verts drawn apart:
+
+        r1                                 r1
+       /  \                               /  \
+      /    \             --->            / r1' \       input face: r0 r1 r2 r2' r1' r0'
+     /  f   \                           / /   \ \      new face:   r0' r1' r2'
+   r0-r0'-r2'-r2                      r0-r0'---r2'-r2
+```
+
+An unattached triangle ends with 6 verts, 7 edges and 2 faces, and a quad with three
+selected sides with 8 verts, 9 edges and 2 faces. Capped and open ends give the same mesh,
+because the rail uses both cuts.
+
+**Places of the inserted verts.** They are made in the order `r1', …, r(k-1)'`, and the
+rail edges in order from `r0'`. The n-point split also takes slots for a temporary copy of
+`f` and frees them again. The next split in the same run reuses those slots, so follow the
+slot order of §8.3.2 there if the places of elements must match.
 
 A quad along a straight row is Case B: its two edges off the row are cut, so it has
 six corners, and `k = 1`. So is a triangle along the row, with five corners. The split
@@ -684,40 +712,63 @@ parameter's contrast (§8).
 
 ## 7. Attribute interpolation
 
-Each new transverse-split vert is created by the split-edge-make-vert Euler
-operator at `t = 1.0` from the far endpoint, so its per-vert customdata is the
-linear blend of the host edge's two endpoints at `t = 1.0` — i.e. it inherits the
-attributes of the **coincident** selection vert, as a
-degenerate edge of the §7-style two-source blend used throughout
-[`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §7.2. Loops gaining the new vert as a
-corner take per-loop customdata interpolated along their edge at `t = 1.0`,
-landing on the corresponding selection-vert loop's values. The rail-segment edges
-made by the §3.4 face splits copy from no edge: the split is given no example, so they
-get the layer defaults
-([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3). An existing edge
-that a split uses keeps its own layers and flags.
+**Vert that cuts an edge (§3.3).** The cut is at `t = 1.0` from the far endpoint. At that
+factor the edge split copies every vertex layer from the row vert, and blends none
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1). The corner layers
+that interpolate are blended, with weight 1 on the corner at the row vert and 0 on the
+corner at the far endpoint.
 
-A layer whose type does not interpolate is copied instead, and the two kinds of
-new vert copy from different places:
+**Rail edges.** The face splits are given no example edge, so a new rail edge has default
+layers and only the smooth flag
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3). An existing edge that
+a split uses keeps its own layers and flags.
 
-- **Transverse-split vert (§3.3).** The vert copies the selection vert it lies on.
+**Layers that do not interpolate.** These are copied, and the two kinds of new vert copy
+from different places:
+
+- **Vert that cuts an edge (§3.3).** The vert copies the selection vert it lies on.
   The split is measured from the transverse edge's far endpoint, so this is the
   `t >= 1` case of
   [`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1. Each new
   corner copies the corner before it in its own face. In a face that runs along
   the edge away from the selection vert, that is the corner at the selection vert.
   In a face that runs toward it, it is the corner at the edge's far endpoint.
-- **Interior rail vert (§3.4, Case B).** The n-point face split inserts these, and
-  each one copies the vert the split ends at, `l.next.v`. That is the
-  transverse-split vert on the mixed vert `l.v`, so every interior rail vert of
-  the chain holds `l.v`'s value, not the value of the run vert it lies on. In each
-  of the two faces its corner copies the corner at the end of the rail where that
-  face's run along the rail starts. Layers that interpolate are blended again from
-  the face as it was before the split, at the run vert's position
-  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3, *Wrappers*). The
-  blend is the polygon resample of [`../BMESH.md`](../BMESH.md) §10.1, for vertex and
-  corner layers alike. Its frame comes from the stored normal of that face, or from a
-  tangent of the face if the normal is zero (§10.1.1 there).
+- **Interior rail vert (§3.4, Case B).** The n-point face split copies the vert the
+  split ends at, `rk'`, which holds the layers of `rk`. Every interior rail vert of the
+  chain therefore holds `rk`'s value, not the value of the row vert it lies on. Its corner
+  in the input face copies the corner of `f` at `rk`. Its corner in the new face copies the
+  corner at `r0'`, which holds the value of `f`'s corner at the far end of the edge that
+  was cut at `r0`. With all sides selected but one, that far end is `rk`.
+
+**Layers that interpolate on an interior rail vert.** The n-point split blends them from
+the face as it was before the split, at the vert's position
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3.2). The interior rail
+vert `ri'` lies exactly on the corner `ri` of that face, so `ri` has weight 1 and every
+other corner 0. Run the blend all the same: at weight 1 it is not a copy in every layer
+([`../BMESH.md`](../BMESH.md) §10.1.4). Both of its corners are blended with the same
+weights. The exception is a
+face whose flattened outline touches itself at `ri`
+([`../BMESH.md`](../BMESH.md) §10.1.3), where the values can come from other corners. The
+operator writes nothing over these values afterwards.
+
+**Flags and normals.** An interior rail vert copies the flags of `rk'`, except selection.
+Those came from the far endpoint of the edge cut at `rk` (§3.3), so `ri'` is hidden if that
+endpoint is hidden. An edge cut at both ends, as when all sides are selected but one, gives
+both of its cuts the flags of the end visited second. The refresh on return replaces the
+copied normal.
+
+For example, a hexagon with corners `3, 2, 1, 0, 8, 9` has the row 0–1–2–3 on three of its
+sides. The cuts are on edges 0–8 and 3–9, and `r0 = 3`, `rk = 0`. The two inserted verts
+lie on 2 and 1:
+
+| On the inserted vert at 1 | Taken from |
+|---|---|
+| Position, vertex layers that interpolate | vert 1 |
+| Other vertex layers | vert 0 |
+| Hidden flag | vert 8 |
+| Corner layers that interpolate, in both faces | the hexagon's corner at 1 |
+| Other corner layers, at the row | the hexagon's corner at 0 |
+| Other corner layers, off the row | the hexagon's corner at 9 |
 
 As elsewhere, an A/B test that decorates the fixture with a UV (or other CD)
 layer only pins the interpolation axis if
@@ -792,6 +843,11 @@ Strong A/B cases to cover (building on the fixtures in
 - **n-gon along the row (Case B).** A hexagon with three selected edges on one side,
   whose rail needs two inserted verts.
 - **Triangle along the row.** Pins that it is split like a quad (§3.4).
+- **All sides selected but one.** A triangle with two selected sides and a quad with three,
+  with open and capped ends. Pins the split between adjacent corners (§3.4).
+- **Data on an inserted rail vert.** The hexagon of §7 with each of 8 and 9 hidden and
+  visible. Each inserted vert has the position of a row vert, so find it by its place in
+  the face and not by its position.
 - **Two quads back to back.** One selected edge, then two adjacent ones. Pins the
   shared rail and the separate ones, and that `edges.out` has a shared rail once
   (§3.4).

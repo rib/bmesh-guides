@@ -443,7 +443,8 @@ fn BM_face_split(mesh: &mut Mesh, f: Face, l_a: Loop, l_b: Loop,
 /// corners and the new path, and has `n + 2` corners. The other has all of
 /// `f`'s corners plus the `n` points, with the path in place of that edge. If
 /// `l_b` follows `l_a`, `f` becomes the `n + 2`-corner face; if `l_a` follows
-/// `l_b`, the new face does.
+/// `l_b`, the new face does. The steps, the data on the new elements and their
+/// storage slots are in RADIAL_EDGE_STRUCTURE.md §8.3.2.
 fn BM_face_split_n(mesh: &mut Mesh, f: Face, l_a: Loop, l_b: Loop,
                    positions: &[Vec3], template: Option<Edge>)
     -> Option<(Face /* new face */, Loop /* new-edge loop */)>;
@@ -1269,7 +1270,9 @@ fn BM_face_interp_multires(mesh: &mut Mesh, dst_face: Face, src_face: Face);
 [`MESH_COMPARISON.md`](MESH_COMPARISON.md)), the compatibility layer must fire
 the equivalent interpolation at the *same* creation sites: a new
 vertex from `BM_edge_split` interpolates from the edge's endpoints; a new loop
-from a face split copies/blends from the adjacent loops in the face cycle. And it
+from `BM_face_split` copies the original corner at its vertex; a loop at a vertex
+that `BM_face_split_n` inserts is blended from the whole face as it was before the
+split (RADIAL_EDGE_STRUCTURE.md §8.3.2). And it
 must apply the **per-layer-type** policy at each of those sites: the policy is a
 property of the layer's *type*, not of whether its values look numeric, and it is
 enumerated in [`BMESH.md`](BMESH.md) §10.1.4. (An earlier revision of this note

@@ -624,7 +624,7 @@ none recomputes it first, so a stale normal gives the frame of the face as it wa
 | `inset_individual` with `use_interpolate` ([`operators/INSET.md`](operators/INSET.md) §10.2) | whole face | zero-normal frame | Before the corners move | Each corner after the `thickness` and `depth` moves |
 | `inset_region` with `use_interpolate` ([`operators/INSET.md`](operators/INSET.md) §4.5, §7) | whole face, once per captured face | zero-normal frame | At the capture, before any vertex moves | Each corner after the `thickness` move and before the `depth` move |
 | `bevel` ([`operators/bevel/05-02-customdata.md`](operators/bevel/05-02-customdata.md) §5.2.1) | loop hook, on each corner of each new or rebuilt face | tangent | At each corner, from the original face | The corner's final position, moved onto an edge of the source face where §5.2.1 gives one |
-| `offset_edgeloops` ([`operators/OFFSET_EDGELOOPS.md`](operators/OFFSET_EDGELOOPS.md) §7) | loop hook, on both corners at each vertex the n-point face split inserts | tangent | At each corner, from a copy of the face made before the split | The inserted vertex |
+| `offset_edgeloops` ([`operators/OFFSET_EDGELOOPS.md`](operators/OFFSET_EDGELOOPS.md) §7) | loop hook, on both corners at each vertex the n-point face split inserts | tangent | At each corner, from a copy of the face made before the split ([`RADIAL_EDGE_STRUCTURE.md`](RADIAL_EDGE_STRUCTURE.md) §8.3.2) | The inserted vertex |
 
 Bevel leaves the stored normals alone until every corner is resampled. With
 `harden_normals` it refreshes them after that.
@@ -2119,9 +2119,10 @@ read the stored normals of their input in the body:
 
 Any operator that interpolates a corner at an interior point of a source face
 also reads that face's stored normal, through the projection of §10.1.1.
-`offset_edgeloops` does so through its multi-vertex face split, but its new
-corners coincide with existing ones, where the projection does not change the
-result. `recalc_face_normals` reads face normals only after recomputing them.
+`offset_edgeloops` does so through its n-point face split, but its new corners
+coincide with existing ones, so the projection changes the result only if the
+flattened outline touches itself there
+([`operators/OFFSET_EDGELOOPS.md`](operators/OFFSET_EDGELOOPS.md) §7). `recalc_face_normals` reads face normals only after recomputing them.
 
 ---
 

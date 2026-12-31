@@ -2232,22 +2232,9 @@ operator ([`BMESH_API.md`](BMESH_API.md) §5). Both follow the table.
 - The *mid-level split* passes the example edge and the reuse flag (§8.3.1)
   through. It adds only the resample of the multires displacement layer onto
   both halves ([`BMESH.md`](BMESH.md) §10.2).
-- The *n-point split* takes an example edge but has no reuse flag. It splits
-  `new_edge` (§8.1) once per point, in order from `v_a` to `v_b`, so every
-  segment of the path has `new_edge`'s flags and layers. Each inserted vertex
-  copies `v_b`'s layers, stored normal and flags except selection. Its layers,
-  and those of its corner on each half, are then blended from the pre-split
-  face at the vertex's position ([`BMESH.md`](BMESH.md) §10.1). A layer type
-  that does not blend keeps its copy: `v_b`'s value on the vertex, `l_a`'s on
-  the corner in `new_face` and `l_b`'s on the corner in `face`. The exception is
-  the shape-key origin-index layer, which is reset on the inserted vertex
-  ([`BMESH.md`](BMESH.md) §10.3). The inserted corners' header flags are all
-  clear.
-
-  With at least one point it also accepts adjacent corners, which the
-  precondition above excludes. It runs the same surgery without that check, and
-  the half bounded by the shared perimeter edge has two corners until the first
-  point is inserted.
+- The *n-point split* takes an example edge but has no reuse flag. It puts a
+  path through given points in place of `new_edge`, and accepts adjacent corners
+  when it has a point (§8.3.2).
 
 **First loops.** Whichever half holds `face`'s pre-split first loop keeps it as
 its first loop. The other half's first loop depends on where that loop sat:
@@ -2260,6 +2247,9 @@ its first loop. The other half's first loop depends on where that loop sat:
 | the loop at `v_b` | `new_face` | `face`'s loop before `l1`, the corner preceding `v_b` |
 | the loop before `l_a` (the corner preceding `v_a`) | `new_face` | the loop at `v_a`, which now follows `l1` in `face` |
 | any other loop of `new_face`'s half | `new_face` | `l1` |
+
+Use the first row that fits. Two rows can fit only when the n-point split is given
+adjacent corners (§8.3.2), because one half then has a single original loop.
 
 **Inverse.** Join Face, Kill Edge (§8.4).
 
@@ -2363,6 +2353,110 @@ involved. The reuse flag changes only *which* edge the split is built around
 and the winding contract are exactly as in §8.3. The edge delta is `+1 E` on
 the fresh path and `0 E` on the reuse path, since an existing edge is adopted
 rather than created.
+
+#### 8.3.2 The n-point split
+
+The n-point split divides `face` between loops `l_a` and `l_b` by a path of new edges
+through the given points. The points run from `v_a` to `v_b`.
+
+```rust
+fn split_face_n(mesh: &mut Mesh, face: FaceRef, l_a: LoopRef, l_b: LoopRef,
+                points: &[Vec3], example: Option<EdgeRef>)
+    -> Option<(FaceRef, LoopRef)>;   // the new face, and its loop at v_a
+```
+
+**Preconditions.** `l_a` and `l_b` are on `face` at two different vertices (§8.3). They
+may be adjacent if `points` is not empty. With no points and adjacent loops the split is
+refused and the mesh is unchanged. Two loops at one vertex are refused as in §8.3, whatever
+the number of points. Test both refusals before step 1.
+
+**Postcondition.** For `n` points, `+n V`, `+(n + 1) E`, `+1 F`. Each path edge has two
+loops, one in each face, in opposite directions.
+
+**Surgery.** Do the steps in this order. It decides which storage slot each new element
+takes ([`BMESH.md`](BMESH.md) §3, *Storage order*).
+
+1. Copy `face`, with its vertices and edges, to a separate temporary face `source`. Number
+   `face`'s corners `0..m` from its first loop. Make the `m` vertices in that order, each
+   with the position and layers of the vertex at its corner. Next make the `m` edges, edge
+   `i` between copies `i` and `(i + 1) % m`. Then make the face, and then its `m` loops, in
+   corner order and with their layers. `source` has `face`'s stored normal.
+2. Run steps 1 to 5 of §8.3 without the adjacency test. They make the edge from `v_a` to
+   `v_b`, then `new_face`, then `l1`, then `l2`. Each takes its data from §8.3's table.
+3. Let `piece` be the new edge. For each point, in order from `v_a`:
+   1. Split `piece` by SEMV (§8.1) with `v_b` as the tail. This makes a vertex `v`, an edge
+      `rest` from `v` to `v_b`, and one loop at `v` in each of the two faces.
+   2. Put `v` exactly at the point.
+   3. Blend `v`'s layers and those of its two loops from `source`, as described below.
+   4. Let `piece` be `rest`.
+4. Delete `source`. Its slots are freed in this order: the loops from the first; the face;
+   edges `0, m - 1, 1, 2, .., m - 2`; vertices `0, 1, .., m - 1`.
+
+The path has one more edge than there are points. The piece at `v_a` stores `v_a` first.
+Every later piece stores its end nearer `v_b` first, because SEMV creates it from the tail.
+For two points the stored pairs are `(v_a, p1)`, `(p2, p1)`, `(v_b, p2)`.
+
+The edge made in step 2 is the piece at `v_a`, and the returned loop is `l2`, which runs along it. The input `face` keeps the
+boundary from `l_a` forward to `l_b`, as in §8.3.
+
+**The blend.** Compute one weight per corner of `source` at the point, with the loop hook
+of [`BMESH.md`](BMESH.md) §10.1.1:
+
+- The polygon is the whole face as it was before the split, from its first loop. The
+  points inserted earlier are not in it.
+- The frame comes from the normal stored on `face`, which is not recomputed. If that
+  normal is tilted off the face's own, the weights are those of the foreshortened outline.
+  If it is zero, the frame comes from a tangent of the face.
+
+Use the same weights for `v`, with the vertices of `source`, and for both loops, with its
+corners. A point on a corner of the face gives that corner weight 1
+([`BMESH.md`](BMESH.md) §10.1.3 has the exceptions).
+
+**Data on the results.** The blend writes only layers whose type interpolates. Everything
+else keeps the copy that SEMV made:
+
+| Element | Layers that interpolate | Other layers | Flags | Stored normal |
+|---|---|---|---|---|
+| inserted vertex | blended | `v_b`'s | `v_b`'s, except selection | `v_b`'s |
+| its loop in `face` | blended | `l_b`'s | clear | |
+| its loop in `new_face` | blended | `l_a`'s | clear | |
+| every edge of the path, no example | defaults | defaults | smooth only | |
+| every edge of the path, with an example | the example's | the example's | the example's, except selection | |
+
+The shape-key origin index is reset on an inserted vertex ([`BMESH.md`](BMESH.md) §10.3).
+`v_a`'s flags and normal reach no new element. Neither do the values at `v_b` in a layer
+that interpolates, unless the weights include that corner.
+
+**Adjacent corners.** One half has only the perimeter edge between the two corners and the
+path, so it has `n + 2` corners for `n` points. The other has all `m` original corners and
+the `n` points.
+
+| Order in `face` | `face` becomes | `new_face` is |
+|---|---|---|
+| `l_b` follows `l_a` | the `n + 2`-corner half | the `m + n`-corner half |
+| `l_a` follows `l_b` | the `m + n`-corner half | the `n + 2`-corner half |
+
+After step 2 the small half has two corners. The first point gives it a third.
+
+**Slots without the temporary copy.** An implementation that reads the old corners some
+other way must still leave the slots as step 4 does. They show in the places of the
+inserted elements and of every element made later. For example, split a quad between
+opposite corners through two points, on a mesh with no free slots, `V` vertices, `E`
+edges, `F` faces and `L` loops:
+
+```text
+ vertices   V .. V+3 the copy            V+4, V+5 inserted, in the order of the points
+ edges      E .. E+3 the copy            E+4 the piece at v_a, E+5, E+6 the pieces after it
+ faces      F the copy                   F+1 new_face
+ loops      L .. L+3 the copy            L+4 l1, L+5 l2, L+6 .. L+9 inserted, two per point
+ freed      vertices V, V+1, V+2, V+3    edges E, E+3, E+1, E+2
+            face F                       loops L, L+1, L+2, L+3
+ next made  vertices V+3, V+2, V+1, V    edges E+2, E+1, E+3, E
+            face F                       loops L+3, L+2, L+1, L
+```
+
+The next face made takes `F`. A later split of another quad puts its copy in these slots and its inserted vertices after
+`V+5`.
 
 ### 8.4 Join Face, Kill Edge (JFKE)
 
@@ -3934,7 +4028,8 @@ operators therefore expose interpolation points:
   end `t` is measured from. That holds at `t >= 1` too, where all its layers come
   from the other end. §10.1 gives the result in a layer that does not interpolate.
 - **SFME** — nothing is blended. §8.3's table lists what the new face, edge and
-  loops copy, and §8.3.1 covers an adopted edge.
+  loops copy, and §8.3.1 covers an adopted edge. The n-point split blends each vertex it
+  inserts, and that vertex's loops, from the face before the split (§8.3.2).
 - **JVKE / edge collapse** — the surviving vertex keeps its own attributes;
   JVKE blends nothing (§8.5). A caller that wants the survivor blended from the
   two endpoints writes those values itself.
