@@ -388,13 +388,9 @@ the normal and lifts the vertex (§8). The outside faces on that vertex rise wit
 
 ### 5.1 Per-vertex fan classification
 
-After vertex-separate, the per-fan offset is driven by a **seam count**, and
-it is worth being precise about what is counted, because the count is what
-selects the one-seam arm in §5.6 (and getting it wrong makes that arm look
-unreachable — see the note at the end of this section).
+After vertex-separate, a **seam count** selects the offset rule for each fan.
 
-The count is *not* "how many seam edges touch this vertex" in a loose
-topological sense. It is: **how many of this fan-instance's incident edges
+It is **how many of this fan-instance's incident edges
 are both (a) a separated tagged-side seam edge (the `e_new` copies created
 in §4.4, which carry the transient tag bit) and (b) have their seam loop on
 a tagged face.** Equivalently: how many seam edges bound *this fan* on its
@@ -409,15 +405,11 @@ mesh-boundary edges all count as **zero**. Three cases drive the offset:
   *every* boundary vertex of a tagged region whose boundary is a closed
   loop: the boundary enters the vertex on one seam edge and leaves on
   another.
-- **One seam edge** — the case where the tagged region's boundary
-  **terminates** at this vertex rather than passing through it: exactly one
-  seam edge bounds the tagged fan, and the fan's *other* bounding edge is
-  **not** a seam. This is the §5.6 case. The fan's other bounding edge is
-  usually a **mesh-boundary edge that was not promoted to a seam**, which needs
-  `use_boundary` off; the note below gives the exceptions. The move direction is
-  along the single seam edge's inward tangent, optionally adjusted to slide
-  *along* the adjacent non-seam boundary edge when `use_even_offset` is on (see
-  §5.6).
+- **One seam edge** — one seam bounds the fan on its tagged side. The fan can
+  have one tagged face or many, and faces outside the region too. With
+  `use_even_offset` off, the corner moves along the seam's inward tangent. With it
+  on, the corner slides along one of the fan's other edges, which §5.6 picks. That
+  edge can be interior or on the mesh boundary.
 - **Zero seam edges** — the fan-instance was tagged because its source
   vertex was an endpoint of some other seam edge, but after vertex-separate
   this particular fan has no tagged-side seam edge. This happens for
@@ -438,7 +430,7 @@ mesh-boundary edges all count as **zero**. Three cases drive the offset:
 > - An uncut edge with three tagged faces can join another tagged face to the
 >   fan. A closed ring of selected faces round the vertex has no seam there. Add
 >   one more selected face standing on a spoke, and its other edge at the vertex
->   is the only seam.
+>   is the only seam. §5.6 works this case through.
 
 The number of seam edges may also be three or more — non-manifold corners
 where the region has three or more seams meeting at one vertex. The
@@ -493,12 +485,10 @@ a corner at the origin, and neighbours at `(1, 0, 0)` and `(1, h, 0)` with
 factor is 4096. Mirror the face so that the edge on the axis arrives, and
 `cos_half` is `0` and the factor `1`.
 
-A symmetric formula handles the one-seam case (§5.6): when
-`use_even_offset` is on there, the multiplier is
-`1/|tangent · slide_direction|`, with the same `1e-8` guard, scaling the slide
-so its perpendicular projection onto the seam tangent equals `thickness`. When `use_even_offset`
-is off, the one-seam case does not slide at all — it moves along the bare
-seam tangent (§5.6).
+With `use_even_offset`, a corner with one seam (§5.6) has the multiplier
+`1/|tangent · slide|`, with the same `1e-8` guard. The slide's projection onto the
+seam's tangent then has length `thickness`, on either side of the seam (§5.6).
+With `use_even_offset` off, that corner moves along the tangent itself.
 
 ### 5.3 Distance — `thickness` and `use_relative_offset`
 
@@ -686,22 +676,190 @@ When `use_edge_rail` is on but the two seam edges *don't* share a common
 far vertex (their corner is a "free" corner in the selection), the rule
 falls back to the bisector formula.
 
-### 5.6 One-seam boundary verts (the mesh-boundary case)
+### 5.6 Corners with one seam edge
 
-This is the case a tagged-region vertex hits when its tagged fan is bounded
-by exactly **one** seam edge (§5.1) — the region's boundary *terminates* at
-the vertex instead of passing through it. As §5.1 spells out, the reachable
-trigger is `use_boundary` **off** (not on): the vertex lies on the mesh
-boundary, one of its tagged-face edges is the single mixed-radial seam that
-detaches the region from its neighbour, and its *other* tagged-face edge is
-a **mesh-boundary edge that was not promoted to a seam** (because
-`use_boundary` is off, or because that boundary edge's only face is
-untagged). That non-seam boundary edge is the "rail" the corner slides
-along.
+This section covers a fan-instance with exactly one tagged-side seam edge
+(§5.1). `use_even_offset` selects the direction:
 
-#### A vertex you can actually construct
+- **Off.** The corner moves along the seam's inward tangent (§4.3) by `thickness`.
+  A zero tangent leaves it in place.
+- **On.** The corner slides along one of the fan's other edges, toward its far end if
+  `thickness` is positive. The slide is scaled so that its projection onto the tangent
+  has length `thickness`. If the edge points away from the tangent, the corner moves to
+  the other side of the seam. If the edge lies in the plane of the seam's face, the
+  corner ends at distance `thickness` from the seam's line. Below the `1e-8` guard
+  (§5.2), the slide itself has length `thickness`.
 
-Take two quads sharing a single interior edge, and tag **only one** of them,
+`use_relative_offset` multiplies either move by the length of the one seam edge.
+`use_edge_rail` has no effect here.
+
+#### Which edge the corner slides along
+
+The edge is read from the vertex's cycles. In a fan of several faces it can be an
+interior edge, even if the fan also has an edge on the mesh boundary.
+
+An edge is **marked** if it is either half of any seam. Phase one tags the edge
+(§4.2), and separating it copies the tag, so `e_old` and `e_new` both stay
+marked. No other edge is marked. Call the fan-instance's vertex `v`.
+
+1. Take `v`'s disk anchor, and the loop `entry` at that edge's radial entry
+   ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5).
+2. Take a corner of `entry`'s face that is at `v`: `entry` itself if it is at `v`, else
+   the one before it in the face's cycle, else the one after it. The one before is at
+   `v` only if the face runs out along an edge and straight back.
+3. The corner's outgoing edge leads to the next corner of the face. If it is not
+   marked, slide along it.
+4. Otherwise take the incoming edge, from the corner before. If it is not marked,
+   slide along it.
+5. If both are marked there is no edge. See below.
+
+The search does not go on to another corner, and does not prefer an edge on the
+mesh boundary.
+
+The cycles are read when the walk of §5.4 reaches this fan-instance:
+
+- Every seam has been separated (§4.4). Each `e_new` with an untagged side was
+  attached to its two ends after all the input's edges, in `SplitEdge` order. Its
+  radial entry is the seam loop. `e_old`'s entry has moved to the seam loop's radial
+  successor if the seam loop was the entry.
+- `v` has been separated. On a new vertex, the anchor is the last edge that the
+  fan's collection walk recorded. On the original vertex, it is the first-attached
+  edge of those that are left
+  ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.7).
+- The glue does not change the pick, whether it runs before or after, because a fan with a
+  tagged face is never glued. The separation of another seam end changes neither
+  `v`'s disk nor the radial cycles.
+- No wall exists yet.
+
+```rust
+/// The far end of the edge that `v` slides along. `is_marked` is true for both halves
+/// of every seam.
+fn slide_target(
+    mesh: &Mesh,
+    v: VertRef,
+    is_marked: impl Fn(EdgeRef) -> bool,
+) -> Option<VertRef> {
+    let entry = mesh.radial_entry(mesh.disk_anchor(v));
+    let corner = [entry, mesh.prev(entry), mesh.next(entry)]
+        .into_iter()
+        .find(|&corner| mesh.vert(corner) == v)?;
+    let before = mesh.prev(corner);
+    if !is_marked(mesh.edge(corner)) {
+        Some(mesh.vert(mesh.next(corner)))
+    } else if !is_marked(mesh.edge(before)) {
+        Some(mesh.vert(before))
+    } else {
+        None
+    }
+}
+
+/// The direction times the even factor. §5.3's scaling by `thickness`, and by the seam's
+/// length with `use_relative_offset`, follows.
+fn one_seam_push(v: Vec3, target: Vec3, tangent: Vec3) -> Vec3 {
+    let slide = (target - v).normalize_or_zero(); // zero up to a squared length of 1e-35
+    let cosine = tangent.dot(slide).abs();
+    slide * if cosine < 1.0e-8 { 1.0 } else { 1.0 / cosine }
+}
+```
+
+**Where the neighbour is.** `target` is the position the far end has at that moment.
+If the far end is a seam end that the visiting order (§5.4) reached first, that is
+its new place, on the copy that this fan's edge now ends at. If it comes later, or is
+not a seam end, it is still at its old place. Section 5.5 differs: an edge rail aims
+at the place before the inset.
+
+**An edge of no length.** `normalize_or_zero` is the routine of
+[`../BMESH.md`](../BMESH.md) §11.1.4. If the squared distance to the far end is at
+most `1e-35`, the slide is zero and the corner has no in-plane move. It falls back
+neither to another edge nor to the tangent. `depth` still applies.
+
+#### When there is no edge
+
+Step 5 is reached only from a corner of a face outside the region whose two edges at
+`v` are both outside halves of seams, `e_old`. A tagged face has no loop on an
+`e_old`, so a tagged corner between two marked edges would give the fan two tagged-side
+seam edges.
+
+BMesh has no answer there: it reads a null pointer. An implementation has to choose.
+Moving the corner along the seam's tangent, as with `use_even_offset` off, is defined
+and needs no other edge.
+
+This happens only if the anchor leads to that face's corner. The examples from here to
+the end of §5.6 have `use_even_offset` on, unless they say otherwise, and
+`use_relative_offset` off. Take these five faces round vertex 0, created in this order,
+with `use_boundary` off:
+
+| Face | Selected |
+|---|---|
+| `[0, 1, 2]` | yes |
+| `[0, 3, 1]` | no |
+| `[0, 4, 3]` | yes |
+| `[0, 4, 5, 3]` | no |
+| `[0, 4, 6]` | yes |
+
+`{0,1}` and `{0,3}` are seams. `{0,4}` has two tagged faces and is declined, so it
+joins the last three faces, and `[0, 3, 1]` through the outside half of `{0,3}`, into
+one fan. The fan's one tagged-side seam edge is the `e_new` of `{0,3}`. Face
+`[0, 1, 2]` is a fan of its own and moves to a new vertex. The other fan stays on 0,
+whose anchor is now the `e_old` of `{0,1}`. Its only loop is on `[0, 3, 1]`, and that
+corner's other edge is the `e_old` of `{0,3}`, so there is no edge. In 60 of the 120
+orders in which the five faces can be created, the anchor leads there. In the other
+60 it leads to another corner, and the vertex slides.
+
+#### Worked example: a fan of two faces
+
+`open_disk_fan(3)` has the triangles `[0, 1, 2]`, `[0, 2, 3]` and `[0, 3, 4]` round
+hub 0, created in that order, with the rim on a half circle of radius 1. Vertex 1 is
+at `(1, 0, 0)` and vertex 2 at 60° from it. Select the first two, with `use_boundary`
+off. The hub's one seam is `{0,3}`.
+
+```
+        3 ─────── 2          {0,3}  the seam
+       / \       / \         {0,2}  interior to the region
+      /   \  B  /   \        {0,1}  on the mesh boundary
+     /     \   /  A  \
+    4 ────── 0 ─────── 1      A = [0,1,2], B = [0,2,3]
+```
+
+1. The hub's disk is `{0,2}`, `{0,1}`, the `e_old` of `{0,3}`, `{0,4}`, and the
+   `e_new` of `{0,3}`.
+2. The separation starts at `{0,2}`. Its walk records `{0,2}`, `{0,1}`, `e_new`,
+   and moves them to a new vertex, whose anchor is `e_new`.
+3. The loop on `e_new` runs from 3 to 0, so the corner at the hub is the one after it.
+   That corner's outgoing edge is `{0,2}`, which is not marked.
+
+The copy slides along `{0,2}`, away from the mesh boundary. At a `thickness` of 0.25
+it goes to `(0.144, 0.25, 0)`. Along `{0,1}` it would go to `(0.289, 0, 0)`.
+
+The order of the faces, and the corner that each list starts from, decide the pick:
+
+| Faces in the order created | Anchor | Corner | Slides along |
+|---|---|---|---|
+| `[0,1,2]`, `[0,2,3]`, `[0,3,4]` | `e_new` | on B, between `{0,2}` and `e_new` | `{0,2}`, outgoing |
+| `[2,1,0]`, `[3,2,0]`, `[4,3,0]` | `e_new` | on B, between `e_new` and `{0,2}` | `{0,2}`, incoming, since `e_new` is outgoing |
+| `[0,2,3]`, `[0,1,2]`, `[0,3,4]` | `{0,2}` | on A, whose loop is the entry | `{0,1}`, outgoing |
+
+#### Worked example: a closed ring with a face on a spoke
+
+With `use_boundary` on, select the four faces of `disk_fan(4)`, `[0, 1, 2]`,
+`[0, 2, 3]`, `[0, 3, 4]` and `[0, 4, 1]`, and a fifth, `[0, 1, 5]`. The spoke `{0,1}`
+has three tagged faces and is not a seam. `{0,5}` is the hub's only seam. Its
+fabricated `e_old` is a wire, a fan by itself, so the hub splits. The new vertex's
+anchor is `{0,3}`, whose entry is on `[0, 3, 4]`. The corner's outgoing edge is
+`{0,3}`, and the hub slides along it. Vertex 3 is opposite 1, so the cosine is negative,
+and the hub moves away from face `[0, 1, 5]`.
+
+Wind every face the other way, and the pick depends on the corner that each list starts
+from:
+
+| Faces in the order created | Anchor | Slides along |
+|---|---|---|
+| `[2,1,0]`, `[3,2,0]`, `[4,3,0]`, `[1,4,0]`, `[5,1,0]` | `{0,3}` | `{0,4}`, outgoing |
+| `[0,2,1]`, `[0,3,2]`, `[0,4,3]`, `[0,1,4]`, `[0,5,1]` | the `e_new` of `{0,5}` | `{0,1}`, incoming, since `e_new` is outgoing |
+
+#### Worked example: one face
+
+Take two quads sharing a single interior edge, and tag only one of them,
 with `use_boundary` off:
 
 [![The copy of v1 slides up and left toward v0. The copy of v2 slides down and left toward v3. One wall joins the displaced edge to the original seam.](../assets/illustrations/inset-one-seam-light.webp)](../assets/illustrations/inset-one-seam-light.webp)
@@ -730,57 +888,17 @@ with f0 and the original seam with unchanged f1.*
 
 </details>
 
-The right vertical edge `v1–v2` (shared between f0 and f1) carries the
-`seam` caption; the bottom edge `v0–v1` and the top edge `v2–v3` are the
-non-seam mesh-boundary "rail" edges the corners slide along (only the bottom
-one is labelled `rail` to keep the figure readable).
+The shared edge `v1–v2` has one tagged face, f0, and one untagged face, f1, so it is
+the seam. The other three edges of f0 are on the mesh boundary, and with
+`use_boundary` off none of them is a seam. At `v1` the tagged fan is f0 alone. It has
+the seam on one side and `v0–v1` on the other. At `v2` it has the seam and `v2–v3`.
+A fan of one face that visits the vertex once has only one edge that is not marked, so
+the order of the cycles does not matter.
 
-The shared edge `v1–v2` is mixed-radial (f0 tagged, f1 untagged) → it is the
-seam. The tagged face's three *other* edges (`v0–v1`, `v3–v0`, `v2–v3`) are
-all mesh-boundary, and with `use_boundary` off **none** of them is promoted.
-At `v1`, the tagged fan is just f0, bounded by the seam edge `v1–v2` on one
-side and the *non-seam* boundary edge `v0–v1` on the other — exactly one
-seam edge. The same is true at `v2` (seam `v1–v2`, non-seam boundary
-`v2–v3`). Both are one-seam verts. (Contrast: flip `use_boundary` on and the
-boundary edges become seams, so `v1` and `v2` each pick up a second seam and
-revert to the two-seam bisector case of §5.2.)
-
-#### Direction — gated on `use_even_offset`
-
-The one-seam offset direction has two distinct forms, and which one is used
-is gated on `use_even_offset`. This gate is load-bearing: it is the only
-place the two `use_even_offset` values produce *visibly different geometry*
-at a one-seam vertex, so an implementation that ignores the flag here passes
-casual inspection but diverges from BMesh.
-
-- **`use_even_offset` off.** The direction is simply the seam edge's inward
-  tangent (§4.3) — the fan-instance moves *perpendicular to the seam*, the
-  same direction a degenerate "no-corner" inset would use. The non-seam
-  boundary edge is ignored entirely. The displacement is
-  `tangent * thickness`, so its magnitude is exactly `thickness`.
-- **`use_even_offset` on.** The direction is the vector *along* the non-seam
-  boundary edge (from the fan-instance toward its neighbour across that
-  edge — i.e. *along* the mesh boundary, not perpendicular to the seam). The
-  magnitude is then scaled by `1/|tangent · slide|` (the §5.2 one-seam shell
-  factor) so that the displacement's *perpendicular projection onto the seam
-  tangent* equals `thickness`. This keeps the inset corner at a uniform
-  perpendicular distance `thickness` from the original seam edge even when
-  the boundary edge meets the seam at a non-right angle; without it, a sharp
-  mesh corner would produce an inset corner that pokes away from the seam.
-
-A worked check on the two-quad fixture above, with the shared edge skewed so
-the boundary edges meet the seam off-perpendicular (say `v1` pushed below the
-`v0–v4` line and `v2` pushed above the `v3–v5` line): with `use_even_offset`
-**off**, both `v1` and `v2` move by the *same* vector — the seam tangent
-times `thickness` — because both share the one seam edge and the boundary
-edge plays no role. With `use_even_offset` **on**, `v1` and `v2` move in
-*different* directions (each slides along its own boundary edge) and by
-slightly different magnitudes (each scaled by its own boundary-vs-seam
-angle). The two parameter values therefore disagree at both verts, which is
-what an A/B test pins.
-
-The `use_relative_offset` scaling in this case uses the single seam edge's
-length, not an average.
+With `use_even_offset` off, `v1` and `v2` move by the same vector, the seam's tangent
+times `thickness`. With it on, each slides along its own boundary edge, by its own
+factor. With `use_boundary` on, the boundary edges are seams too, and both corners
+take the two-seam rule of §5.2.
 
 ### 5.7 Interior verts (depth-only motion)
 
@@ -2330,7 +2448,10 @@ Run iff `depth != 0.0` after the in-plane offset has finished. The pass:
    into the normals of `e_new`'s two endpoints (this is essentially a per-vertex
    *area-less* normal averaging restricted to tagged faces). An end that did
    not split (§5) is included, and gets the normals of its seam loops' faces only.
-3. Normalises each endpoint's normal in place.
+3. Normalises each endpoint's normal in place with the `normalize_or_zero` of
+   [`../BMESH.md`](../BMESH.md) §11.1.4. A sum whose squared length is at most
+   `1e-35` gives a zero normal, and step 5 leaves that vertex where it is. The two
+   normals of a region folded flat onto itself cancel like this at the fold's ends.
 4. Clears the tag bit on every vertex of the mesh, then sets it on every
    vertex and every edge of every input face, boundary and interior alike.
    Edge tags are not cleared first, so an edge keeps any tag an earlier phase
@@ -3277,6 +3398,8 @@ because they're easy to get wrong:
   guides treat this as ambiguous — an implementation should match BMesh's
   iteration order to pass A/B (the order is the disk-cycle order at the
   vertex), or document the deviation and accept the A/B mismatch.
+- **A one-seam corner with no edge to slide along.** See "When there is no edge" in
+  [§5.6](#56-corners-with-one-seam-edge).
 - **A seam end that does not split.** A declined edge at the vertex can keep the
   faces on both sides of the seam in one fan. The vertex then gets no in-plane
   offset (§5), but the depth pass lifts it (§8). The wall is a triangle, or missing
@@ -3375,8 +3498,10 @@ fn inset_region(mesh: &mut Mesh, params: InsetRegionParams) -> Vec<FaceRef> {
 }
 ```
 
-`offset_and_glue_fans` is the per-vertex solver from §5, laid out in §5.4; `apply_depth` is the
-two-pass depth solver from §8; `build_wall_face` is the
+`offset_and_glue_fans` is the per-vertex solver from §5, laid out in §5.4. For a fan with one
+seam edge and `use_even_offset`, it takes `one_seam_push` toward `slide_target`, both in §5.6,
+and scales that by §5.3 to get the move. If `slide_target` gives `None`, see "When there is no
+edge" in §5.6. `apply_depth` is the two-pass depth solver from §8. `build_wall_face` is the
 construction from §6, which returns a quad, a triangle, or nothing where neither end split.
 
 The Euler-operator inventory the algorithm uses, in

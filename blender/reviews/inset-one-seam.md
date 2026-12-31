@@ -3,7 +3,7 @@
 ## Reading task
 
 Where do the two copies slide, and which edge gains a wall?
-In [Inset §5.6](../../operators/INSET.md#56-one-seam-boundary-verts-the-mesh-boundary-case),
+In [Inset §5.6](../../operators/INSET.md#56-corners-with-one-seam-edge),
 find the shared edge of the two quads. Follow each copy along its
 own rail and trace the wall back to its first corner.
 

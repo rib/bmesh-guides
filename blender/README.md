@@ -606,7 +606,7 @@ order. Read the table from C to A to follow the corner data
 at vertex 0. The three repeating tints identify no donors.
 
 The fifty-seventh pair shows the skewed example in
-[Inset §5.6](../operators/INSET.md#56-one-seam-boundary-verts-the-mesh-boundary-case).
+[Inset §5.6](../operators/INSET.md#56-corners-with-one-seam-edge).
 Only f0 is tagged. The heavy rails anchor v1 and v2 before the
 split. The seam copy anchors v1' and v2' after it. With even
 offset and thickness 1.5, the lower copy rises by 0.5 and the
