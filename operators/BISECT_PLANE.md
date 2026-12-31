@@ -2,7 +2,7 @@
 
 This document describes the **bisect-plane** operation: BMesh's "slice the mesh
 with an infinite plane, optionally throw away one side, and report the cut
-seam" tool. Bisect-plane classifies every input vert as lying on the negative
+seam" tool. Bisect-plane classifies the ends of every input edge as lying on the negative
 side, the positive side, or *on* the plane (within a distance tolerance), cuts
 every edge that crosses the plane (inserting a new vert at the crossing point),
 splits every face the cut passes through along the freshly inserted seam, and —
@@ -42,7 +42,7 @@ only what lay exactly on the plane.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The geometry to cut. In normal use this is the *whole* mesh. The operator tags the verts, edges, and faces reachable from this set and only cuts **tagged** edges / splits **tagged** faces — geometry outside `geom` is left untouched even if the plane passes through it. A caller that wants the whole mesh cut must name the whole mesh (in practice all faces, all edges, and all verts; see §8). |
+| `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The geometry to cut. In normal use this is the *whole* mesh. Each kind has to be named itself: naming a face does not name its edges and vertices. Only named edges are cut, only named faces are split, and only named vertices can be cleared (§4.1). Both ends of every named edge are classified (§3), whether or not they are named themselves; no other vertex is. A caller that wants the whole mesh cut names every face, edge and vertex (§8). The order of the vertices in `geom` decides which slots the clear leaves free (§4.2). |
 | `plane_co` | point (`[f32; 3]`) | (required) | A point the plane passes through. Together with `plane_no` this fixes the plane: a point `p` is on the positive side when `dot(p − plane_co, plane_no) > 0`. The plane is **not** restricted to the origin or to a coordinate axis (this is the chief generalisation over symmetrize's fixed origin-coordinate plane). |
 | `plane_no` | direction (`[f32; 3]`) | (required) | The plane normal. Need not be unit length — every geometric step is scale-invariant in the normal's magnitude: the side test is by the **sign** of the signed distance (§3), the crossing point divides it out (§4), and the snap (§3.1) divides by `dot(plane_no, plane_no)` so it lands a vert exactly on the plane for *any* magnitude. The **only** consequence of a non-unit normal is that `dist` (§3) is compared against the distance computed with the normal as given, so a caller that wants `dist` to read in world units should pass a unit normal; the operator never normalises on the caller's behalf. The positive side is the half the normal points into; `clear_outer` (§4) clears that side, `clear_inner` clears the other. |
 | `dist` | float | (required) | The **on-plane tolerance**: a vert whose signed plane-distance lies strictly inside the open band `(−dist, +dist)` is classified as lying *on* the plane rather than to either side (§3). The boundary is **asymmetric** — the negative test is inclusive and wins ties (§3), so a vert exactly at `−dist`, and (when `dist = 0`) a vert exactly *on* the plane, classifies to the negative side, **not** on-plane. `dist` governs (a) which pre-existing verts are treated as seam verts, (b) whether an edge is considered to cross (an edge with one on-plane endpoint does not get a new cut vert — the endpoint already *is* the crossing), and, with `use_snap_center`, (c) which near-plane verts are snapped exactly onto the plane. **`dist = 0` leaves the on-plane band empty**: nothing is classified on-plane, so a plane through a pre-existing on-plane column *duplicates* that column rather than keeping it single (§2.1 / §8.2). A caller who wants a pre-existing on-plane column treated as a single seam column passes a small positive `dist`. |
@@ -56,13 +56,18 @@ The operator emits two output slots:
   verts/edges/faces left after the optional clear, including the new cut verts
   and the new seam and split edges. With no clear flag this is the whole input
   plus the inscribed cut; with a clear flag it is the kept side plus the seam.
+  An input element that `geom` does not name is not listed.
 - `geom_cut.out` (the **cut seam**) — the verts and edges that lie *on* the
   plane after the cut: the new verts created where edges crossed, the
   pre-existing verts classified on-plane (snapped, if `use_snap_center`), and
   the edges running between consecutive on-plane verts. This is the boundary a
   consumer like symmetrize welds against ([`SYMMETRIZE.md`](SYMMETRIZE.md) §5).
-  It is a **subset** of `geom.out` (every seam element survives any clear,
-  since on-plane elements are removed by neither clear flag).
+  Every seam element survives both clears. The seam is a subset of `geom.out` with one
+  exception: an on-plane end of a named edge that is not named itself is only in
+  `geom_cut.out`. §5 gives the exact contents.
+
+Both lists hold the vertices first, then the edges, then, in `geom.out`, the faces. Each kind
+is in storage order after the clear ([`../BMESH.md`](../BMESH.md) §3).
 
 There is no separate "fill the cross-section" parameter at this operator's
 level: bisect-plane reports the seam but does not cap it. (Editor-level
@@ -219,8 +224,9 @@ result and the surviving degenerate seam face.
 
 ## 3. Per-vertex side classification and the `dist` tolerance
 
-The cut begins by classifying every tagged vert by its **signed plane
-distance**:
+The cut begins by classifying both ends of every named edge by their **signed plane
+distance**. It does not matter whether `geom` names the vertex itself. A vertex that is no
+end of a named edge has no side: it is never snapped and never in the seam.
 
 ```rust
 // Conceptual. The sign of `signed_dist` places the vert. The boundary is
@@ -274,7 +280,7 @@ The rules baked into this classification:
 
 ### 3.1 Snapping near-plane verts (`use_snap_center`)
 
-With `use_snap_center` set, each on-plane vert is projected onto the plane along
+With `use_snap_center` set, each vert classified on-plane is projected onto the plane along
 the normal so its signed distance becomes 0. The projection is **scale-invariant
 in `plane_no`**: it lands the vert exactly on the plane regardless of the
 normal's magnitude (it does not assume — and does not require — a unit normal),
@@ -312,7 +318,7 @@ was already decided by §3's classification) and never changes topology.
 ## 4. Cutting straddling edges and faces
 
 An edge **straddles** the plane when its two endpoints are classified on
-*opposite* sides (one Negative, one Positive). Every straddling tagged edge is
+*opposite* sides (one Negative, one Positive). Every straddling named edge is
 cut: a new vert is inserted at the point where the edge crosses the plane, found
 by linear interpolation along the edge:
 
@@ -342,7 +348,7 @@ takes `b`'s ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §10.1
 
 An edge with **one on-plane endpoint** is *not* cut: it already meets the seam
 at that endpoint. An edge with **both** endpoints on-plane lies *in* the plane
-and is itself a seam edge. An edge with both endpoints on the *same* side does
+and, if it is named, is itself a seam edge. An edge with both endpoints on the *same* side does
 not cross and is left whole. **Both of those "on-plane" cases require an
 endpoint to be classified on-plane, which only happens when `dist > 0` (§3).**
 
@@ -360,11 +366,13 @@ the cut is not aware the new vert is coincident; it simply splits every
 straddling edge, and a straddling edge with a `t = 0` (or `t = 1`) crossing
 produces a coincident duplicate.
 
-A **face** is split when the plane passes through its interior — that is, when
+A named **face** is split when the plane passes through its interior — that is, when
 its corner verts are classified onto *both* sides (it has at least one Negative
-and one Positive corner). After the straddling edges around it have been cut,
-the face has exactly two seam verts on its boundary (the two crossing points,
-or a crossing point and a pre-existing on-plane corner). The face is split along
+and one Positive corner). When all the face's edges are named and it is convex, it
+then has two seam verts on its boundary: two crossing points, a crossing point and
+an on-plane corner, or two on-plane corners. It has more where two neighbouring
+corners are both on-plane, or where a concave face crosses the plane again (§7), and
+it can have fewer when some of its edges are not named (§4.2). The face is split along
 a new seam edge joining those two seam verts, via the same face-split primitive
 [`CONNECT_VERTS.md`](CONNECT_VERTS.md) §3 documents: the face becomes two
 sub-faces, one wholly on each side, sharing the new seam edge. Each sub-face
@@ -373,9 +381,9 @@ get interpolated per-loop attributes.
 
 A face with corners only on one side and the plane (no corner on the far side)
 is *not* split — the plane touches it only along an existing edge or at a single
-vert, which is already part of the seam. The post-cut invariant: **every tagged
-face lies wholly on one side of the plane (with at most its boundary touching
-the seam); no face crosses the plane.**
+vert. The post-cut invariant: a named face whose edges are all named lies
+wholly on one side of the plane, with at most its boundary touching the seam. §7
+gives the exception, a face without a usable sort direction.
 
 **The degenerate seam face under `dist = 0`.** When a pre-existing on-plane
 column is duplicated (§2.1 / §3 regime B), the straddling face whose seam-side
@@ -399,8 +407,7 @@ want it passes a small positive `dist`.
 
 ### 4.1 The half-clear (`clear_inner` / `clear_outer`)
 
-After the cut, every tagged face lies wholly on one side. The clear flags then
-remove geometry on the selected side. **The clear has its own deletion rule,
+The clear flags remove geometry on the selected side after the cut. **The clear has its own deletion rule,
 distinct from the §3 cut classification.** The cut classification (§3) decides
 which edges straddle and get cut; the clear decides which *original input verts*
 to kill, and it does so by a **fresh, strict, `dist`-offset signed-distance
@@ -423,16 +430,17 @@ The clear rule, precisely:
   loop; nothing is removed).
 
 ```rust
-// Conceptual. The clear iterates ONLY the verts that were in the input `geom`
-// set — NOT the verts created during the cut. Both tests are STRICT (`>` / `<`)
-// and `dist`-shifted; this is a fresh distance test, not the §3 classification.
+// Conceptual. `input_verts` is the vertices that `geom` names, in its order. The
+// corners of named faces, the ends of named edges and the verts created during the
+// cut are not in it. Both tests are STRICT (`>` / `<`) and `dist`-shifted; this is
+// a fresh distance test, not the §3 classification.
 fn clear_verts(input_verts: &[VertRef], plane_co: Vec3, plane_no: Vec3,
                dist: f32, clear_inner: bool, clear_outer: bool) {
-    for &v in input_verts {
+    for &v in input_verts.iter().rev() {             // last named first (§4.2)
         let s = (position_of(v) - plane_co).dot(plane_no); // signed distance, §3 math
         let kill = (clear_outer && s - dist > 0.0)   // strictly positive side
                 || (clear_inner && s + dist < 0.0);  // strictly negative side
-        if kill { kill_vert(v); }                    // sweeps its now-loose edges/faces
+        if kill { kill_vert(v); }                    // and every edge and face at it
     }
 }
 ```
@@ -454,18 +462,94 @@ Two consequences are load-bearing, and both differ from a naive
    they survive unconditionally. This is the second reason the degenerate seam
    face survives both clears: both its duplicate corners are post-cut verts.
 
-The clear itself is a geometry removal in the spirit of
-[`DELETE.md`](DELETE.md): killing a vert sweeps the edges and faces that lose all
-their support. **The seam (the on-plane verts and edges) always survives both
-clears** — the new cut verts are post-cut (consequence 2) and any pre-existing
-on-plane verts sit at signed distance within `dist` (consequence 1) — so
-`geom_cut.out` is always a subset of `geom.out` (§1) no matter which side is
-cleared.
+Killing a vertex kills every edge at it and every face on those edges, whether or not `geom`
+names them. So an edge goes when either of its ends is killed, and a face when any of its
+corners is. A vertex that loses all its edges this way stays, as a loose vertex, unless it is
+killed itself.
 
-A pre-existing edge both of whose endpoints are killed is swept with them; a
-seam edge (both endpoints surviving on the plane) survives; a split edge with
-one surviving endpoint and one killed endpoint is swept along with the killed
-endpoint.
+The seam survives both clears. The cut vertices were not in the input (consequence 2), and a
+vertex classified on-plane is within `dist` of the plane, so it fails both tests.
+
+### 4.2 Order and storage slots
+
+The order of the cuts, splits and kills decides where the new elements are stored
+([`../BMESH.md`](../BMESH.md) §3, *Storage order*).
+
+**Cuts.** Go through the named edges in storage order, whatever order `geom` has them in.
+List them before the first cut, so that the edges the cuts make are not visited. At each
+edge, first collect faces to split, then cut:
+
+- If the edge straddles, add the faces on it, in radial order from its entry. Then cut it.
+- Otherwise, take each end that is on the plane, the first stored endpoint first. If this is
+  the first time the vertex is met, add the faces at it, in the order of the loops-of-vert
+  walk ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5).
+
+Add only named faces, and each face only the first time.
+
+A cut edge keeps its slot and its second stored endpoint, and the cut vertex becomes its
+first. The new edge runs from the old first endpoint to the cut vertex, stored in that order.
+
+**Splits.** When all the edges are cut, take the collected faces from the last added to the
+first. A *seam corner* is a cut vertex or an on-plane end of a named edge. A corner that is no
+end of a named edge counts for neither side and is not a seam corner. Then:
+
+- Skip a face that does not have corners on both sides, or that has fewer than two seam
+  corners.
+- With two seam corners, split from the first of them to the second, counting from the
+  face's first corner. If they are next to each other the split is refused, and the face
+  stays whole.
+- With more than two, §7 gives the pairs and the order of the splits.
+
+Fewer than two seam corners on a face with both sides, or only two that are neighbours, means
+that `geom` leaves out an edge that crosses the plane, or every edge at a corner on the plane.
+Two examples, both quads that stay whole:
+
+- Corners negative, on-plane, on-plane and positive, with every edge named but the one from
+  the positive corner to the negative one. The two seam corners are neighbours.
+- Corners negative, on-plane, positive and on-plane, with no edge named at the first
+  on-plane corner. Only the other one is a seam corner.
+
+In every split the face keeps its handle, its slot and the corners from the start of the
+split to its end, both included. The new face gets the rest, with both ends too. If an edge
+already joins the two corners, the split uses it instead of making a second one
+([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.3.1). The outputs treat that
+edge as made by the cut.
+
+**Clear.** Take the vertices that `geom` names, from the last to the first, and kill each one
+that passes the §4.1 test. Finish one vertex before going on to the next:
+
+1. Kill the edges of its disk, from the anchor on. Before each edge, kill the faces still on
+   it, in radial order from the entry.
+2. Free the vertex.
+
+This is a run of separate vertex kills. The clear does not delete all the faces first, then
+the edges and then the vertices, as the marked sweep of [`DELETE.md`](DELETE.md) §3.1 does.
+
+Because the slot freed last is used first, the next new vertices take the slots of the
+cleared vertices in the order in which `geom` names them. Symmetrize shows this order, since
+its clones take the freed slots ([`SYMMETRIZE.md`](SYMMETRIZE.md) §1).
+
+For example, take a strip of five quads with its columns at x = 3, 2, 1, −1.5, −2.5 and −3.5.
+Vertices 0 to 5 are the row y = 0 and 6 to 11 the row y = 1. Face `i` is
+`[i, i + 1, i + 7, i + 6]`, and no slot is free. The faces were added in slot order, and each
+one made its missing edges in this order: first the closing edge, from its last corner to its
+first, then the others from the first corner on. `geom` names the whole mesh, the vertices in
+storage order. Cut at x = 0 with `clear_outer`, normal +x and `dist = 0`. The cut makes
+vertices 12 and 13, and face 2 splits: `[12, 3, 9, 13]` keeps slot 2, and the positive half
+`[2, 12, 13, 8]` takes slot 5. The clear then goes like this:
+
+| Vertex killed | Faces freed with it |
+|---|---|
+| 8 | 5, 1 |
+| 7 | 0 |
+| 6, 2, 1, 0 | none |
+
+The anchor of vertex 8 is the edge `{2, 8}`, which face 1 made. Face 2 was added to that edge
+later, so the radial entry was its corner, which is now on face 5. Face 5 therefore goes
+before face 1.
+
+The next six vertices take slots 0, 1, 2, 6, 7 and 8, and the next three faces slots 0, 1
+and 5. Killing the vertices in the order named instead would give slots 8, 7, 6, 2, 1 and 0.
 
 ---
 
@@ -476,23 +560,22 @@ assembled from two sources:
 
 - **New cut verts** — the verts inserted into straddling edges (§4), each at
   signed distance 0 by construction.
-- **Pre-existing on-plane verts** — verts the §3 classification placed on-plane
-  (snapped onto the plane exactly, if `use_snap_center`).
+- **Pre-existing on-plane verts** — the on-plane ends of named edges (§3), named
+  themselves or not (snapped onto the plane exactly, if `use_snap_center`).
 
-and the **seam edges** are the edges both of whose endpoints are seam verts:
-the new seam edges created by splitting straddling faces (§4), plus any
-pre-existing edge that lay in the plane (both endpoints on-plane).
+The **seam edges** are the edges that the face splits made or reused (§4.2), and
+the named edges with both ends on-plane. An existing edge between two on-plane verts
+that `geom` does not name is not in the seam, unless a split reused it.
 
 ```rust
-// Conceptual. The seam is just the on-plane elements; it is read off the
-// post-cut classification, not recomputed by a separate distance test.
-fn collect_seam(verts: &[VertRef], edges: &[EdgeRef]) -> (Vec<VertRef>, Vec<EdgeRef>) {
-    let seam_verts: Vec<VertRef> =
-        verts.iter().copied().filter(|&v| is_on_plane(v)).collect();
-    let seam_edges: Vec<EdgeRef> = edges
-        .iter()
-        .copied()
-        .filter(|&e| is_on_plane(endpoint_a(e)) && is_on_plane(endpoint_b(e)))
+// Conceptual. Reads the marks that the cut left, over the whole mesh after the
+// clear. It must not start from `geom.out`, which can lack an on-plane vertex (§1).
+fn collect_seam(mesh: &Mesh) -> (Vec<VertRef>, Vec<EdgeRef>) {
+    let seam_verts = verts_in_storage_order(mesh)
+        .filter(|v| v.side == Some(OnPlane))
+        .collect();
+    let seam_edges = edges_in_storage_order(mesh)
+        .filter(|e| e.in_seam) // set in §6 steps 3 and 4
         .collect();
     (seam_verts, seam_edges)
 }
@@ -511,7 +594,7 @@ plus any genuine crossing verts. With `dist = 0` and a duplicated column (§2.1)
 the original column is negative-side geometry and is *not* in the seam; the seam
 is the freshly inserted coincident crossing verts (each set on-plane at
 construction) plus the seam edge between them. Either way the operator reports
-the seam off the post-cut on-plane classification, so a consumer reads
+the seam off the cut's own marks, so a consumer reads
 `geom_cut.out` directly rather than recomputing it.
 
 The seam is reported as the operator's discovered on-plane set rather than left
@@ -530,66 +613,80 @@ fn bisect_plane(mesh: &mut Mesh, params: BisectParams) -> BisectResult {
                              // a non-unit normal is fine. The only thing a unit
                              // normal buys is `dist` reading in world units (§3).
 
-    // 1. Classify every tagged vert by signed plane distance (§3).
-    for v in tagged_verts(mesh, &params.geom) {
-        v.side = classify(position_of(v), params.plane_co, n, params.dist);
+    // 1. Classify both ends of every named edge, named or not (§3). All other
+    //    vertices have no side.
+    let named_edges = in_storage_order(params.geom.edges()); // listed before any cut
+    for v in ends_of(&named_edges) {
+        v.side = Some(classify(position_of(v), params.plane_co, n, params.dist));
     }
 
     // 2. Optionally snap on-plane verts exactly onto the plane (§3.1).
     if params.use_snap_center {
-        for v in tagged_verts(mesh, &params.geom).filter(|v| v.side == OnPlane) {
+        for v in ends_of(&named_edges).filter(|v| v.side == Some(OnPlane)) {
             set_position(v, snap_onto_plane(position_of(v), params.plane_co, n));
         }
     }
 
-    // 3. Cut every straddling tagged edge: insert a crossing vert (§4). The
-    //    new vert is classified OnPlane and joins the seam. An edge straddles
-    //    when its endpoints are on opposite sides per the §3 classification —
-    //    note that at dist == 0 a pre-existing on-plane vert counts as Negative,
-    //    so an edge from it to a Positive vert straddles and is cut at t == 0,
-    //    inserting a vert COINCIDENT with the on-plane endpoint (§2.1 / §4).
-    //    That coincident split is what duplicates an on-plane column at dist 0;
-    //    nothing here special-cases it.
-    for e in tagged_edges(mesh, &params.geom).filter(|e| straddles(e)) {
-        let cut = crossing_point(pos_a(e), pos_b(e), params.plane_co, n);
-        let v_new = edge_split(mesh, e, cut); // edge-make-vert at the crossing
-        v_new.side = OnPlane;
+    // 3. Collect the faces to split, and cut the edges that straddle (§4, §4.2).
+    //    `add` takes a face only if `geom` names it, and only the first time.
+    //    At dist == 0 a vert exactly on the plane counts as Negative, so its edges
+    //    to Positive verts are cut at t == 0, next to it in the cycle and at the
+    //    same position. That is what duplicates an on-plane column (§2.1).
+    let mut to_split: Vec<FaceRef> = Vec::new();
+    for e in named_edges {
+        let [a, b] = ends(e); // in stored order
+        if opposite_sides(a, b) {
+            for l in radial_loops_from_entry(e) {
+                add(&mut to_split, l.face);
+            }
+            let cut = crossing_point(position_of(a), position_of(b), params.plane_co, n);
+            let (v_new, e_new) = edge_split(mesh, e, a, cut); // e_new = {a, v_new}
+            v_new.side = Some(OnPlane);
+            v_new.made = true;
+            e_new.made = true;
+        } else {
+            for v in [a, b].filter(|v| v.side == Some(OnPlane) && first_time_met(v)) {
+                for l in loops_of_vert(v) {
+                    add(&mut to_split, l.face);
+                }
+            }
+            e.in_seam = both_on_plane(a, b);
+        }
     }
 
-    // 4. Split every straddling tagged face along the new seam edge (§4),
-    //    so no face crosses the plane afterward.
-    //    The split's ONLY refusal is topological — its two targets already
-    //    adjacent corners (RADIAL_EDGE_STRUCTURE.md §8.3) — and that cannot
-    //    happen here. Each seam vert was inserted by step 3 strictly INSIDE a
-    //    distinct straddling edge of `f`, so on `f`'s loop cycle each is
-    //    flanked on both sides by original corners of `f`; two of them are
-    //    therefore always separated by at least one such corner. This holds
-    //    even in the dist == 0 coincident case above: the inserted vert is
-    //    coincident with an on-plane endpoint *in space*, but it is still a
-    //    separate corner in the cycle, and the refusal test is topological,
-    //    not geometric. So the split succeeds — it just yields a zero-length
-    //    seam edge. The unwrap asserts the invariant; it is not a failure path.
-    for f in tagged_faces(mesh, &params.geom).filter(|f| straddles(f)) {
-        let (s0, s1) = the_two_seam_verts_on(f);
-        // connect-verts across the face interior
-        face_split(mesh, f, s0, s1).expect("seam verts are never adjacent corners");
+    // 4. Split the collected faces, the last one first (§4.2).
+    while let Some(f) = to_split.pop() {
+        let seam = corners_from_first(f).filter(|c| c.vert.side == Some(OnPlane));
+        if !has_corners_on_both_sides(f) || seam.len() < 2 {
+            continue; // only touched, or `geom` leaves out an edge it needs (§4.2)
+        }
+        // Two seam corners are one pair. For more, §7 gives the pairs in order.
+        let mut parts = vec![f];
+        for (s0, s1) in seam_pairs(f, &seam) {
+            let Some(part) = parts.iter().find(|p| has_corners_at(p, s0, s1)) else {
+                continue;
+            };
+            // Refused, with the face left whole, when s0 and s1 are neighbours.
+            let Some((e_seam, f_new)) = face_split(mesh, part, s0, s1) else {
+                continue;
+            };
+            e_seam.in_seam = true; // also when the split reused an existing edge
+            e_seam.made = true;
+            f_new.made = true;
+            parts.push(f_new);
+        }
     }
 
-    // 5. Clear the selected side(s) (§4.1). NOTE: the clear does NOT re-read the
-    //    §3 `Side` of each vert. It runs a fresh, strict, `dist`-shifted
-    //    signed-distance test over the ORIGINAL INPUT verts only (the verts named
-    //    in `geom`, captured before steps 3-4 created any new verts). Verts made
-    //    during the cut, and original verts at signed distance within `dist`
-    //    (including exactly on the plane at `dist = 0`), are never killed — which
-    //    is why an on-plane column at `dist = 0` survives BOTH clears (§4.1).
-    let input_verts = params.geom_input_verts; // snapshot taken before step 3
-    clear_verts(input_verts, params.plane_co, n, params.dist,
+    // 5. Clear the selected side(s) with the separate test of §4.1. Only named
+    //    vertices, the last named first (§4.2).
+    clear_verts(params.geom.verts(), params.plane_co, n, params.dist,
                 params.clear_inner, params.clear_outer);
 
-    // 6. Collect outputs: the survivors as geom.out, the on-plane set as
-    //    geom_cut.out (§5).
-    let geom_out = surviving_geometry(mesh);
-    let (seam_verts, seam_edges) = collect_seam(&geom_out.verts, &geom_out.edges);
+    // 6. Collect outputs: what is left of the named elements and of those the cut
+    //    made, and the seam (§5). Vertices, edges, faces, each in storage order.
+    let geom_out = live_elements_in_storage_order(mesh)
+        .filter(|x| params.geom.contains(x) || x.made);
+    let (seam_verts, seam_edges) = collect_seam(mesh);
     BisectResult { geom_out, seam_verts, seam_edges }
 }
 ```
@@ -601,14 +698,13 @@ The primitive inventory is borrowed:
   `t` instead of `0.5`.
 - **Face-split (connect-verts)** — splitting straddling faces along the seam
   edge (§4); [`CONNECT_VERTS.md`](CONNECT_VERTS.md) §3.
-- **A delete-faces-style clear** — the half-removal (§4.1);
-  [`DELETE.md`](DELETE.md).
+- **Vertex kill** — the half-removal, one vertex at a time (§4.1, §4.2).
 
 Bisect-plane introduces **no Euler operator of its own**. Its contribution is
 the plane geometry: the side classification, the crossing-point interpolation,
 the choice of which faces to split, the snap, the half-clear, and the seam
 report. A loopmesh implementation composes the existing edge-split, face-split,
-and a delete pass, driven by the per-vert side test.
+and vertex kills, driven by the per-vert side test.
 
 ---
 
@@ -620,7 +716,8 @@ and a delete pass, driven by the per-vert side test.
   The seam is empty when no vert lies on the plane.
 - **Plane grazing a vert only (`dist > 0`).** A face with one corner classified
   on-plane and the rest on one side is not split (its only seam contact is that
-  single corner). The on-plane corner is a seam vert; no new vert is created.
+  single corner). The on-plane corner is a seam vert if one of its edges is named; no new
+  vert is created.
   *This requires `dist > 0`* — at `dist = 0` an exactly-on-plane corner
   classifies to a side (§3), so a face spanning it and the far side straddles and
   is split.
@@ -639,7 +736,7 @@ and a delete pass, driven by the per-vert side test.
     `dist > 0` case produces. A caller wanting the column left single must pass
     `dist > 0`.
 - **Face lying entirely in the plane.** With `dist > 0` all corners are
-  *classified* on-plane: the whole face is a seam element, not split, and
+  *classified* on-plane: its vertices and edges are in the seam, and it is not split and
   survives both clears — a flat patch in the plane is left intact. At `dist = 0`
   the corners classify to the negative side *for the cut* (so the face is not a
   seam element and contributes no seam edge), but it is **not** treated as
@@ -672,16 +769,42 @@ and a delete pass, driven by the per-vert side test.
   **stored** one; it does not recompute it. Crossings with equal keys keep the face's
   loop order, starting from its first loop. If the face has no corner on the plane,
   the operator then joins the first crossing to the second, the third to the fourth,
-  and so on. When that cross product is zero (a zero stored normal, or one parallel
+  and so on. The next item gives the general rule. When that cross product is zero (a zero stored normal, or one parallel
   to the plane normal) the operator has no usable sort direction and leaves the face
   uncut, so the invariant fails for that face. Faces with exactly two crossings never
   read the normal.
-- **Empty input / no tagged geometry.** A no-op; empty `geom.out` and
+- **More than two seam corners, some of them on-plane before the cut.** This also happens on
+  a convex face: with corners negative, on-plane, on-plane and positive, and the last edge
+  cut, there are three. Sort the seam corners as in the previous item. In that order some
+  corners cross the plane and some only touch it:
+
+  1. A seam corner *touches* if its two neighbours on the face have the same side. An
+     on-plane neighbour, a cut vertex and a corner with no side all count as the same side
+     here. Otherwise it *crosses*.
+  2. Take each run of two or more neighbouring seam corners. If the corners before and after
+     the run have the same side, every corner of the run touches.
+  3. Start *outside*. Go through the sorted corners, each with the one after it. If the two
+     are neighbours on the face as it was before its first split, go on to the next two.
+     Otherwise, if the first of the two crosses, change between outside and inside. If that
+     leaves you inside, split from the first of the two to the second.
+
+  Each split is made on the first part that has both corners, taking the face itself first
+  and then the new faces in the order they were made. It is skipped if there is no such part,
+  or if the two corners are neighbours on it.
+
+  In the example, call the corners N, A, B and P and the cut vertex C, on the edge from P to
+  N. A, B and C all cross. Sorted as A, B, C, the pair A–B is passed over and the split is
+  from B to C. Sorted as C, A, B, it is from C to A.
+- **Empty input.** A no-op; empty `geom.out` and
   `geom_cut.out`.
-- **Loose / wire / mixed input.** A wire edge straddling the plane is cut at the
-  crossing (becoming two wire edges meeting at a seam vert); a loose vert is
-  classified and, on the cleared side, removed; on the seam or kept side it
-  survives. No special handling beyond the per-element side test.
+- **Loose / wire / mixed input.** A named wire edge that straddles the plane is cut at the
+  crossing, and becomes two wire edges that meet at a seam vert. A loose vert is not
+  classified (§3): it is not snapped and is not in the seam, even exactly on the plane. A
+  clear removes it if it is named and passes the §4.1 test.
+- **`geom` names only part of the mesh.** §1 says what each kind of element does. With only
+  faces named, nothing is cut, split or cleared. With only vertices named, nothing is cut, and
+  the clears still work. A face that crosses the plane stays whole when it is not named, or
+  when `geom` leaves out the edges that would give it two seam corners (§4.2).
 
 ---
 
@@ -695,8 +818,8 @@ their crossings, the straddling faces split along the seam, the on-plane verts
 snapped (if requested), and the same seam reported. The observable contract:
 
 - **Topology** — the kept side(s) intact; one new cut vert per straddling
-  tagged edge; one new seam edge per straddling tagged face (per crossing pair);
-  every face wholly on one side post-cut. The cleared side's geometry absent.
+  named edge; the named faces split as §4.2 and §7 say, with one seam edge per split.
+  The named vertices on the cleared side are gone, with every edge and face at them.
   **The `dist` regime is part of the contract** (§2.1 / §3): for a mesh with a
   pre-existing on-plane column, `dist > 0` keeps the column single while
   `dist = 0` duplicates the column and inscribes a degenerate zero-width seam
@@ -722,8 +845,12 @@ snapped (if requested), and the same seam reported. The observable contract:
   (within the canonical quantisation epsilon, since the crossing is computed
   arithmetic); on-plane verts at signed distance 0 when `use_snap_center`, at
   their original position otherwise.
-- **Seam** — `geom_cut.out` is exactly the on-plane verts and edges, a subset of
-  `geom.out`. A consumer welds against the seam verts (symmetrize, §5).
+- **Outputs** — `geom.out` and `geom_cut.out` list the same elements in the same order (§1,
+  §5). A consumer welds against the seam verts (symmetrize, §5).
+- **Storage** — every element is in the slot that §4.2 gives it, and the free slots are
+  used again in the order that §4.2 gives. The isomorphic comparison does not see this. To
+  test it, compare the elements in storage order, then make a few after the cut and compare
+  where they go.
 - **Attributes** — cut verts and seam-edge loops carry per-element attributes
   interpolated at the crossing parameter `t` (§4); split sub-faces inherit the
   parent face's per-face attributes. **Only pinned if the canonical form
@@ -882,7 +1009,6 @@ tie-break rather than always (or never) duplicating the column.
   Bisect's contribution is deciding *which* two verts (the crossing points) and
   *which* faces (the straddling ones); the split surgery itself is connect-verts'.
 
-- **delete** ([`DELETE.md`](DELETE.md)) is bisect's half-clear: removing the
-  faces on the cleared side and sweeping the geometry that becomes loose.
-  Bisect's contribution is the per-side classification that decides the
-  delete set; the removal is delete's.
+- **delete** ([`DELETE.md`](DELETE.md)) leaves the same topology in its verts context as
+  bisect's half-clear on the same vertices. The clear has its own test for which vertices go
+  (§4.1) and its own order (§4.2).

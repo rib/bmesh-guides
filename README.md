@@ -457,6 +457,7 @@ its Euler-operator core:
     that places near-plane verts exactly onto the plane (§3.1), cutting
     straddling edges at their crossing point (§4) and splitting straddling faces
     along the new seam (§4), the `clear_inner` / `clear_outer` half-clears (§4.1),
+    the order of the cuts, splits and kills with the slots they take and free (§4.2),
     the `geom.out` survivor and `geom_cut.out` seam slots (§1, §5), and the
     edge-case / winding taxonomy (§7, §8). Adds **no Euler operator** of its own;
     cross-links [`SYMMETRIZE.md`](operators/SYMMETRIZE.md) for the chief consumer,
