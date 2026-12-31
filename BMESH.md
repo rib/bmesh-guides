@@ -101,6 +101,31 @@ kind is freed and its pool has more than one chunk, the pool drops every chunk
 but the first and rebuilds that chunk's free list in address order. A pool with
 a single chunk keeps its list.
 
+**Elements made during a walk.** A walk reads the pool as it goes. It comes to an element
+made after it started only if the element's slot is still ahead:
+
+- A slot behind the current one, free until then, is not visited.
+- A free slot ahead is visited in its place, before elements that were there already and are
+  stored after it. It does not matter which of two new elements was made first.
+- A new chunk is visited too, with one exception. When the walk takes the last slot of a
+  chunk, it moves on to the next chunk, or ends if there is none, before the caller handles
+  the element in that slot. If handling that element adds the first further chunk, the walk
+  has already ended.
+
+These rules are for a walk that looks for the next element after handling the current one. A
+walk that may delete the current element looks first. It misses an element made between the
+current one and the next, and every element made while it handles the last. If the next element
+is in the last slot of the last chunk, it also misses a chunk added while it handles the
+current one.
+
+The exception depends on where chunks end. In a mesh with tool flags (§7), a chunk of the edge
+pool holds 1638 edges. A mesh made empty starts with one chunk of each kind and adds one at a
+time, so the last slots of its edge pool are 1637, 3275 and so on, counting from 0. A mesh made
+with room for a known number of elements can start with more chunks. Its last slot is then
+further on, and the same edges in the same slots can give another result.
+[`operators/WELD_VERTS.md`](operators/WELD_VERTS.md) §5.1.1 shows a walk that depends on all
+three rules.
+
 A deliberate, important corollary: **adjacency is stored only as the three
 cycles, never as per-element neighbour arrays.** The implementation does not
 cache "the faces of this vertex" as a list; it walks the disk and radial cycles

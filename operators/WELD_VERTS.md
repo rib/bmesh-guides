@@ -52,15 +52,14 @@ implementation reproduces them at the call-site, not inside the core surgery.)
 
 ### 1.1 The map is a relation, not a function on both sides
 
-The map's **keys** are the verts that disappear; its **values** are the verts
-that survive. The two sets should be disjoint in well-formed input — see §7 for
-what happens when a vert is *both* a key and a value (a chained map). The
-operator does **not** resolve chains by a transitive map lookup; each lookup is
-direct-once. (One pass — the edge rewrite — nonetheless *iterates* its own
-one-step rule and so flattens chains for the edges that survive, while the face
-rebuild does not; §5.1.1 and §7 spell out the resulting split.) Each key maps to
-exactly one value (the map is single-valued on keys); many keys may share one
-value (many sources welding onto one survivor — the centroid-cluster case).
+The map's **keys** are the verts that disappear; its **values** are the verts that survive.
+The two sets should be disjoint in well-formed input — see §7 for what happens when a vert
+is *both* a key and a value (a chained map). The operator does **not** resolve chains by a
+transitive map lookup; each lookup is direct-once. (The edge pass can apply the lookup again
+to an edge that it made itself, and so carry the edge along a chain. The face rebuild does
+not. See §5.1.1 and §7.) Each key maps to exactly one value (the map is single-valued on
+keys); many keys may share one value (many sources welding onto one survivor — the
+centroid-cluster case).
 
 ---
 
@@ -149,6 +148,25 @@ time: the target ends up hidden only if it and every source were.
 BMesh stores sharp as a cleared smooth flag, which is why sharp is lost where smooth is
 gained.
 
+**Order along a chain.** Each pass merges flags as it comes to each element, in storage order,
+and reads the flags as earlier merges left them. In a chain, storage order therefore decides
+how far a flag travels. Take vertices with `a → v` and `v → b`, and only `a` selected:
+
+| Stored first | Step 1 | Step 2 | `b` at the end |
+|---|---|---|---|
+| `a` | `a` into `v`: `v` is selected | `v` into `b` | selected |
+| `v` | `v` into `b`: neither is selected | `a` into `v` | not selected |
+
+Where `b` is stored makes no difference, and neither does the order of the pairs in the map.
+Hidden follows the same steps: with `v` and `b` hidden and `a` visible, `b` ends visible if `a`
+is stored first and hidden if `v` is.
+
+Edges and faces follow the same rule in their own passes. With edges `{x, a}`, `{x, v}` and
+`{x, b}` all present, `{x, b}` gets the flags of `{x, a}` only if `{x, a}` is stored before
+`{x, v}`. With faces `[a, p, q]`, `[v, p, q]` and `[b, p, q]`, the first becomes a double of
+the second and the second of the third, and the third gets the first one's flags only if the
+first is stored before the second.
+
 ### 3.3 Cluster for centroid (only if `use_centroid`)
 
 Group the sources by the target they map to. After all sources are marked, for
@@ -158,6 +176,31 @@ the *only* geometric effect weld-verts has, and it happens **before** any
 topology surgery so that the later passes see the final positions. When
 `use_centroid` is clear, the target keeps its original position and the sources'
 positions are simply discarded with the sources.
+
+A vertex mapped to itself is not in any group. It is still moved if other sources map to it.
+
+**Chained targets.** The groups are handled one at a time: read the target and its sources, in
+storage order, average them, write the target. In a chain, a source of one group is the target
+of another, and the result depends on whether that one has been written yet. With `a → v` and
+`v → b`, at `x = 0`, `4` and `8`:
+
+| First group | Second group | `b` ends at |
+|---|---|---|
+| `b`: `(8 + 4) / 2 = 6` | `v`: `(4 + 0) / 2 = 2` | 6 |
+| `v`: `(4 + 0) / 2 = 2` | `b`: `(8 + 2) / 2 = 5` | 5 |
+
+BMesh has no fixed order here. It goes through the groups in the order of a hash table keyed by
+the address of the target. The same mesh and map, built again at another address, gave both
+results, for every storage order of `a`, `v` and `b` and both orders of the pairs. A caller
+cannot control it, so there is no BMesh result to match, only a set of possible ones: one for
+each order of the groups.
+
+An implementation should still give one result for one input. Take the targets in storage order,
+which is one of the orders BMesh can use. In the example, `b` then ends at 5 if `v` is stored
+before `b`, and at 6 if not.
+
+The choice affects only a vertex that stays and has a source that is the target of another
+vertex. In a map without chains no group reads what another writes.
 
 Note that source **vertex customdata is not interpolated onto the target.** The
 target keeps its own per-vert attributes; the source's per-vert customdata is
@@ -300,50 +343,78 @@ So after this pass, for every edge that touched a source there is a
 corresponding survivor edge between the substituted endpoints (unless it
 collapsed), and the old edge is flagged to die.
 
-#### 5.1.1 The pass re-visits edges it creates — iterative re-pointing
+#### 5.1.1 Edges that the pass makes
 
-The substitution above is **direct-once**: an endpoint is replaced by its
-*immediate* map value, never chased transitively through a chain of map
-entries. But the edge pass is a **mesh-wide walk over the live edge set**, and a
-fresh `{v1', v2'}` edge created mid-walk is appended to that set, so the same
-walk **re-visits it before finishing**. When it does, the newly created edge is
-substituted by the exact same rule as any other edge. This matters only when the
-re-pointed endpoint is *itself* a source (a chained map, §7): the second visit
-re-points the created edge again.
+The pass is a walk over the live edge pool in storage order
+([`../BMESH.md`](../BMESH.md) §3, *Elements made during a walk*). An edge made during the
+walk is visited if its slot is still ahead of the walk, and then handled like any other. This
+matters only in a chained map, where the edge made can have a source at its end. In any other
+map the new ends are targets that are not sources, and a visit changes nothing.
 
-Concretely, with a chained map `{a → b, b → c}` and a survivor edge `{x, a}`
-(where `x` is not a source):
+The steps:
 
-1. First visit re-points `{x, a} → {x, b}` (created or reused), and marks the
-   original `{x, a}` for deletion.
-2. The walk re-visits the just-created `{x, b}`. Now endpoint `b` *is* a source
-   (its map entry is `b → c`), so the rule fires again: `{x, b} → {x, c}`
-   (created or reused), and `{x, b}` is in turn marked for deletion.
-3. `{x, c}` is re-visited; `c` is not a source, so it is left untouched and
-   survives.
+1. Start at slot 0.
+2. If the slot holds the last edge that the pool has room for, note that the walk ends after
+   it. Do this before handling the edge.
+3. If the slot is free, go on. If it holds an edge, apply §5.1. An edge made now takes the
+   slot freed last. If none is free it takes the first slot never used, in a new chunk if
+   need be.
+4. End if step 2 said so or no edge is stored further on. Otherwise go to the next slot, and
+   to step 2.
 
-The net effect is that a *surviving* edge does get carried all the way to the
-**end of the chain** (`c`), not by a transitive map lookup but by **iterating
-the one-step rule over each edge the pass keeps minting**. Each intermediate
-edge along the way (`{x, b}` here) is delete-marked and dies in §6. This is the
-one place the operator's behaviour is *not* a pure direct-once substitution of
-the static map, and it is specific to the edge pass: the face rebuild (§5.2)
-does **not** re-iterate this way (see §5.2's note on the intermediate edge), so
-edges and faces can reach different endpoints under a chained map. §7 traces the
-full divergence.
+An implementation without chunks computes the room for step 2. Let `used` be one more than the
+highest edge slot ever used, counting slots that are free now. For a mesh made empty, the room
+is `used` rounded up to a multiple of 1638, and at least 1638. Step 2 therefore applies only
+when the slot is 1637, 3275 and so on, and no later slot has ever been used. Take `used` as it
+is when the walk comes to the slot, with the edges made so far. When the last edge of a mesh is
+deleted, the pool is back to one chunk, so count `used` from 0 again. This is for the room only:
+which slots are used next is a separate rule ([`../BMESH.md`](../BMESH.md) §3).
 
-Note the asymmetry this exposes between the edge pass and the *positional* /
-*per-corner* substitution used elsewhere: §3's centroid clustering and §5.2's
-ring rebuild both read the static map exactly once per element and never
-re-iterate, so they realise the literal direct-once map. Only the edge pass,
-by re-walking its own output, effectively flattens chains **for the edges that
-survive**.
+A new edge that has a source at its end has one of two fates:
 
-For a **non-chained** (well-formed) map this subsection changes nothing: every
-re-pointed edge's new endpoints are map *values*, which in well-formed input are
-never themselves keys, so the re-visit finds no source endpoint and the rule
-never fires a second time. The iterative re-pointing is dormant unless the map
-is chained — see §7's confirmation that the ordinary rows are unaffected.
+- **Visited.** §5.1 is applied to it again: it collapses, or an edge one step further along
+  the chain takes its place. Either way it is marked for deletion. This repeats while each new
+  edge lands ahead of the walk.
+- **Not visited.** It keeps its source and gets no mark. It is not replaced, so the edge at
+  the end of the chain is there only if the mesh had it or another edge leads to it. The
+  sweep deletes the unvisited edge with the source, in the vertex pass (§6.1).
+
+Two edges can have been made in one order and be stored in the other. They are visited in
+storage order, which decides the slots of the edges made for them and which flags are merged
+first (§3.2).
+
+**Example: an edge that is not visited.** The mesh has vertices `x`, `a`, `v`, `b`, `p`, `q`
+and `r`, and no faces. Edge `{p, q}` has been deleted, so slot 0 is free. The map is `a → v`,
+`v → b`.
+
+| Slot | Before | After slot 1 is handled | After the weld |
+|---|---|---|---|
+| 0 | free | `{x, v}`, new | free |
+| 1 | `{x, a}` | `{x, a}`, marked | free |
+| 2 | `{p, r}` | `{p, r}` | `{p, r}` |
+
+1. Slot 0 is free. The walk goes on.
+2. Slot 1 holds `{x, a}`. It becomes `{x, v}`, which is made in slot 0. `{x, a}` is marked.
+3. Slot 2 holds `{p, r}`, which has no source. The walk ends.
+4. The sweep deletes `{x, a}` in its edge pass, and `{x, v}` when it deletes `v`.
+
+`x` stays and has no edge. The next edges made take slot 0, then slot 1.
+
+**The same edges with the free slot at the end.** Now `{x, a}` is in slot 0, `{p, r}` in slot
+1, and slot 2 is free. `{x, v}` is made in slot 2, ahead of the walk. When the walk gets
+there, it makes `{x, b}` in slot 3 and marks `{x, v}`. The weld leaves `{p, r}` and `{x, b}`.
+
+Now put `{x, a}` in slot 1 and `{p, r}` in slot 3, with slots 0 and 2 free and slot 2 freed
+last. `{x, v}` is made and visited in slot 2, and `{x, b}` is then made in slot 0, behind
+the walk. `{x, b}` stays all the same: it has no source, so it needs no visit.
+
+**A full pool.** Suppose no slot is free, `{x, a}` is in the last slot of the last chunk, and
+no earlier edge has made a new one. `{x, v}` starts a new chunk, but the walk has already found
+that there is none (step 2). `{x, v}` is not visited and goes with `v`. If an edge handled
+earlier in the walk had started the chunk, the walk would go on into it and visit `{x, v}`.
+
+A list of the edges taken before the pass, with each new edge added at its end, is not
+equivalent. It visits every new edge, and in the order they were made.
 
 ### 5.2 The face pass
 
@@ -366,12 +437,10 @@ the substituted verts, dropping the collapsed edges:
    equal (a collapsed edge contributes no corner). The result is an ordered
    ring of distinct verts and the survivor edges between them.
 
-   The substitution here is **strictly direct-once and is not re-iterated** —
-   unlike §5.1's edge walk, the ring rebuild reads each corner's map value
-   exactly once. So under a chained map `{a → b, b → c}`, a corner on source
-   `a` becomes `b` (its *direct* value), **not** `c`, even though `b` is itself
-   a source that will be deleted in §6. The ring therefore can still contain a
-   delete-marked intermediate vert.
+   The ring rebuild reads each corner's map value exactly once. So under a chained map `{a →
+   b, b → c}`, a corner on source `a` becomes `b` (its *direct* value), **not** `c`, even
+   though `b` is itself a source that will be deleted in §6. The ring therefore can still
+   contain a delete-marked intermediate vert.
 
    A side with neither end mapped keeps the edge it is on. If a second edge joins the
    same two vertices, a lookup could return that one and move the face onto it.
@@ -380,15 +449,16 @@ the substituted verts, dropping the collapsed edges:
    the live mesh. Pass the vertex of the side's own corner first and that of the next
    corner second. When several edges join the two vertices, the order can decide which one
    comes back ([`../BMESH_API.md`](../BMESH_API.md) §6). Two faces that run along the same
-   pair of vertices in opposite directions can then land on different edges. Because §5.1 deferred all deletions, the
-   collapsed/intermediate edges are still present at rebuild time, so the
-   rebuild will happily pick up a **delete-marked** edge (e.g. the original
-   `{a, b}` edge, or an intermediate `{x, b}` edge §5.1 already superseded with
-   `{x, c}`) to span a ring step. That is intentional: the rebuilt face is only
-   provisional. If any edge or vert it leans on is delete-marked, §6's cascading
-   sweep reaps the rebuilt face along with that element. This is exactly why a
-   chained map drives the rebuilt face to **die** while the edge pass's
-   surviving re-pointed edges live on (§7).
+   pair of vertices in opposite directions can then land on different edges.
+
+   Because §5.1 deferred all deletions, the collapsed/intermediate edges are still present
+   at rebuild time, so the rebuild will happily pick up a **delete-marked** edge (e.g. the
+   original `{a, b}` edge, or an intermediate `{x, b}` that §5.1 has replaced by `{x, c}`)
+   to span a ring step. It can also pick up an `{x, b}` that the edge pass did not visit
+   (§5.1.1). That edge has no mark, but goes with `b`. The rebuilt face is only provisional:
+   if any edge or vert it leans on is delete-marked, §6's cascading sweep reaps the rebuilt
+   face along with that element. A face rebuilt on an intermediate vertex therefore goes,
+   while an edge carried to the end of the chain stays (§7).
 
 ### 5.3 Rebuilding the face
 
@@ -513,35 +583,16 @@ therefore touches only the doomed old elements and stops at the survivors. The
 cascade *does* bite in exactly one situation: a chained map (§7), where a map
 value is itself a key and so stays delete-marked through the whole run.
 
-Under a chained map the cascade splits the chained edges and the chained faces
-into **different** fates, and getting that split right is the subtle part of the
-contract:
+In a chained map, faces and edges fare differently:
 
-- **A face the §5.2 rebuild stitched onto a still-marked intermediate vert (or
-  onto a delete-marked intermediate edge) is reaped.** The rebuild does only
-  direct-once substitution (§5.2), so its ring can still name an intermediate
-  source vert, and it can lean on a still-tagged intermediate edge that §5.1
-  superseded. The sweep kills that vert/edge and the cascade drags the rebuilt
-  face down with it. This is why the chained-map face count collapses to zero in
-  §7.
-
-- **A survivor edge that §5.1's iterative re-pointing (§5.1.1) carried to the
-  *end* of the chain is *not* reaped.** Its endpoints are the chain's terminal
-  value (`c` in `{a → b, b → c}`) plus some non-source vert — neither of which is
-  delete-marked — so no tagged vert is incident on it and the cascade never
-  reaches it. The *intermediate* edge it superseded (`{x, b}`) is itself
-  delete-marked and dies, but its terminal replacement (`{x, c}`) lives.
-
-The decisive question — "what happens to a re-pointed survivor edge whose
-endpoint is itself a delete-marked source?" — is therefore answered **in §5.1's
-edge pass, not in §6's sweep**: such an edge is re-pointed *again* onto that
-source's own target the moment the pass re-visits it (§5.1.1), so by the time §6
-runs the surviving edge already lands on a non-marked terminal vert and escapes
-the cascade. It is *not* the case that the cascade silently keeps an edge on a
-deleted vert, nor that the edge is reaped: the edge is spliced forward in §5.1
-and survives at the chain's end. The naïve reading — re-point once, then let the
-sweep reap the edge that lands on a doomed vert — undercounts surviving edges;
-§5.1.1 is what corrects it.
+- **A face rebuilt on an intermediate vertex goes.** The rebuild substitutes once (§5.2), so
+  the ring can still name a source. The face is deleted with a marked edge that it is on or,
+  if none is marked, with the vertex.
+- **An edge carried to the end of the chain stays.** Its ends are not sources. The edges it
+  went through on the way, `{x, b}` in `{a → b, b → c}`, are marked and go in the edge pass.
+- **An edge that the walk did not come back to goes with its source.** It has no mark, so the
+  edge pass of the sweep leaves it. Deleting the source deletes it, together with any face
+  on it (§5.1.1).
 
 The survivor edges and faces created/adopted in §5 are not *directly* tagged and
 survive **unless** the cascade reaches them through a still-tagged vert or a
@@ -566,7 +617,7 @@ element takes the slot freed last, or a new slot at the end when none is free.
 | a rebuilt face | its own, however many faces are rebuilt |
 | the half of a split that keeps the face (§4.2) | the face's |
 | the new half of a split | the one it took at the split |
-| an edge made in §5.1 | the one it took when it was made |
+| an edge made in §5.1 | the one it took when it was made. This also decides whether the walk visits it (§5.1.1) |
 
 New halves and new edges are made before the weld frees any slot. They use up slots that
 were free before it, newest first, and then go to the end.
@@ -581,7 +632,8 @@ through its kind in storage order and deletes the marked elements:
 2. Collapsed and replaced edges. Deleting an edge first deletes the faces still on it, in
    radial order from the entry. Only a map with a key among its values leaves any (§7).
 3. Sources. Deleting a vertex first deletes the edges still on it, in disk order from the
-   anchor, again only with such a map.
+   anchor, again only with such a map. These are the edges that §5.1.1 left unvisited. Any
+   face on one goes just before it.
 
 The slot freed last is the first one used again. Without such a map, the next face made
 after the weld therefore takes the slot of the last face in storage order that was dropped
@@ -623,25 +675,20 @@ Cases worth calling out because they are easy to get wrong:
   nothing is deleted. The mesh is unchanged.
 
 - **A target is also a source (chained map `a → b`, `b → c`).** The operator
-  does **not** chase chains transitively *through the static map*. Each map
-  lookup substitutes a key by its *direct* value once. But the **edge pass
-  iteratively re-points the edges it creates** (§5.1.1), so a surviving edge is
-  carried forward step by step to the chain's terminal value, while the
-  **face rebuild** does only a single direct-once substitution per corner
-  (§5.2) and leans on the still-alive intermediate edges. The two passes
-  therefore reach *different* endpoints, and the §6 cascade keeps the edges but
-  reaps the faces. The whole outcome is still a fixed function of the static map
-  and the mesh, so it is **deterministic**; it is simply generally **not** what
-  the caller wanted, because the edge result has been chain-flattened while the
-  face result has not. Callers (remove-doubles, find-doubles) are responsible
-  for pre-flattening their maps so that every value is a *final* survivor not
-  itself a key. This is a "garbage in, garbage out" contract, not a guarded
-  error.
+  does not follow chains through the map. Each lookup replaces a key by its direct value.
+  The edge pass can visit an edge that it made and replace it again, so an edge can reach
+  the end of the chain, or be lost if its slot is behind the walk (§5.1.1). The face rebuild
+  substitutes once per corner (§5.2), so a face that had a corner at `a` goes with `b`.
+  Topology, slots and flags are fixed by the map and by how the mesh is stored, free slots
+  and the room in the edge pool included (§5.1.1). The order of the pairs in the map has no
+  effect. With `use_centroid`, the position of `c` is not fixed in BMesh (§3.3). Callers
+  that want `a` and `b` both at `c` must map both to `c`. Remove-doubles and find-doubles
+  do.
 
   Concretely, take the `pentagon` (corner ring `0-1-2-3-4`, ring edges
   `{0,1},{1,2},{2,3},{3,4},{4,0}`) under the chained map **`{0 → 1, 1 → 2}`** —
   vert `1` is both the value of `0`'s entry and the key of its own entry.
-  Tracing the guide's own passes:
+  No edge slot is free. The passes do this:
 
   - **§3** delete-marks `0` and `1`; `2,3,4` are untouched.
   - **§4** finds no pinch: `0`'s target `1` and `1`'s target `2` are each
@@ -653,10 +700,10 @@ Cases worth calling out because they are easy to get wrong:
     - `{2,3}`, `{3,4}`: neither endpoint a source → untouched.
     - `{4,0}`: `0` substitutes to `1`, giving `{4,1}` (differs) → **create
       `{4,1}`**; original `{4,0}` marked delete.
-    - **The pass now re-visits the freshly created `{4,1}` (§5.1.1).** Endpoint
+    - `{4,1}` took a new slot at the end, so the walk comes to it (§5.1.1). Endpoint
       `1` *is* a source (`1 → 2`), so the rule fires again: `{4,1}` differs from
       `{4,2}` → **create `{4,2}`**; the intermediate `{4,1}` is marked delete.
-    - The pass re-visits `{4,2}`: neither `4` nor `2` is a source → untouched,
+    - The walk comes to `{4,2}`: neither `4` nor `2` is a source → untouched,
       so `{4,2}` is a **terminal survivor**.
   - **§5.2** rebuilds the pentagon face: substituted corner count `5 − 1 = 4 ≥ 3`,
     so it rebuilds. Direct-once substitution gives the ring `(1,2,3,4)` (the
@@ -679,17 +726,14 @@ Cases worth calling out because they are easy to get wrong:
       vert-kill cascade reaches nothing new.
 
   **Surviving edges: `{2,3}`, `{3,4}`, and `{4,2}` — three edges, including the
-  chain-flattened `{4,2}`.** The re-pointed perimeter edge survived because
-  §5.1.1 spliced it forward off the doomed intermediate vert `1` onto `1`'s own
-  target `2`; the naïve "re-point once, then let the sweep reap `{4,1}` with
-  vert `1`" reading would wrongly report only two edges. The three surviving
-  verts are `{2,3,4}`.
+  chain-flattened `{4,2}`.** The three surviving verts are `{2,3,4}`. With a free slot before
+  `{4,0}`, `{4,1}` could be made there. The walk would then not come to it, `{4,2}` would not be
+  made, and only `{2,3}` and `{3,4}` would be left.
 
   The *flattened* intent — merge `0` onto `1` and keep `1` as the survivor — is
   the single-entry map **`{0 → 1}`** (vert `1` is now a value only, never a key).
-  Now the edge pass re-points `{0,1}` and `{4,0}` onto `1` and finds, when it
-  re-visits the created `{4,1}`, that `1` is *not* a source — so no second
-  re-point fires and `{4,1}` is a terminal survivor. The face rebuild produces
+  Now the edge pass re-points `{0,1}` and `{4,0}` onto `1` and makes
+  `{4,1}`, which has no source and stays, visited or not. The face rebuild produces
   the same `(1,2,3,4)` ring, but vert `1` and edge `{4,1}` are now **not**
   delete-marked, so §6 kills only vert `0` and its doomed old edges; the 4-gon
   **survives** (**F = 1**) and the surviving edges are the full ring
@@ -797,7 +841,10 @@ fn weld_verts(mesh: &mut Mesh, params: WeldVertsParams) {
         }
     }
     if params.use_centroid {
-        for (v_tar, sources) in &clusters {
+        // Any order of the targets is one BMesh can use. Storage order makes the
+        // result of a chained map the same each time (§3.3).
+        for v_tar in verts_of_mesh(mesh) {
+            let Some(sources) = clusters.get(v_tar) else { continue };
             let mut sum = position(mesh, v_tar);
             for &s in sources { sum += position(mesh, s); }
             set_position(mesh, v_tar, sum / (sources.len() + 1) as f32);
@@ -811,29 +858,20 @@ fn weld_verts(mesh: &mut Mesh, params: WeldVertsParams) {
 
     // §5.1 — Phase C edge pass.
     //
-    // This walks the *live* edge set, and edges created below are appended to
-    // it, so the same walk re-visits them (§5.1.1). That re-visit is what
-    // chain-flattens a surviving edge whose re-pointed endpoint is itself a
-    // source: `{x, a}` -> `{x, b}` (created) -> re-visited -> `{x, c}`. An
-    // implementation that snapshots the edge set up front and skips its own
-    // freshly created edges will under-count surviving edges on chained maps.
-    for e in edges_of_mesh_including_newly_created(mesh) {
-        let [v1, v2] = endpoints(mesh, e);
-        let v1p = map.get(v1).unwrap_or(v1);
-        let v2p = map.get(v2).unwrap_or(v2);
-        if !map.contains(v1) && !map.contains(v2) {
-            continue; // neither end is a source; one mapped to itself is (§7)
+    // A walk over the slots of the live pool. It visits an edge made below only if
+    // that edge's slot is still ahead (§5.1.1).
+    let mut slot = 0;
+    loop {
+        // Before the edge is handled: a chunk added while handling it is too late.
+        // `used` is one more than the highest edge slot ever used, free ones included.
+        let room = used(mesh.edges).next_multiple_of(1638).max(1638); // §5.1.1
+        let is_last = slot + 1 == room;
+        if let Some(e) = mesh.edges.live_at(slot) {
+            repoint_edge(mesh, map, e);
         }
-        if v1p == v2p {
-            mark_collapse(mesh, e);
-            mark_delete(mesh, e);
-        } else {
-            let survivor = edge_between(mesh, v1p, v2p)
-                .unwrap_or_else(|| create_edge(mesh, v1p, v2p, /*from*/ e)); // not selected
-            // Reused or created. A created edge lacks only `e`'s selection.
-            merge_header_flags_onto(mesh, survivor, e);
-            mark_delete(mesh, e); // a created intermediate edge gets re-pointed
-                                  // again and is itself marked here on re-visit
+        slot += 1;
+        if is_last || slot >= one_past_last_live_slot(mesh.edges) {
+            break;
         }
     }
 
@@ -868,6 +906,28 @@ fn weld_verts(mesh: &mut Mesh, params: WeldVertsParams) {
     // §6 — Phase D: one delete-tagged sweep, face -> edge -> vert order, each
     // kind in storage order (§6.1).
     delete_tagged(mesh);
+}
+```
+
+```rust
+// §5.1, for one edge.
+fn repoint_edge(mesh: &mut Mesh, map: &TargetMap, e: EdgeRef) {
+    let [v1, v2] = endpoints(mesh, e);
+    if !map.contains(v1) && !map.contains(v2) {
+        return; // neither end is a source; one mapped to itself is (§7)
+    }
+    let v1p = map.get(v1).unwrap_or(v1);
+    let v2p = map.get(v2).unwrap_or(v2);
+    mark_delete(mesh, e);
+    if v1p == v2p {
+        mark_collapse(mesh, e);
+        return;
+    }
+    // A new edge takes the slot freed last, or one at the end. It copies all of
+    // `e`'s flags but its selection, which the merge adds.
+    let survivor = edge_between(mesh, v1p, v2p)
+        .unwrap_or_else(|| create_edge(mesh, v1p, v2p, /*from*/ e));
+    merge_header_flags_onto(mesh, survivor, e);
 }
 ```
 
@@ -917,7 +977,7 @@ use_centroid)` and input mesh:
 - every surviving element is in the slot that §6.1 gives it;
 - the free slots are used again in the order that §6.1 gives.
 
-Two points qualify the comparison:
+Three points qualify the comparison:
 
 - **Customdata seeding** (§5.4). A created survivor edge takes its customdata
   from the old edge it replaces, and a rebuilt face keeps its own; pinning
@@ -928,6 +988,10 @@ Two points qualify the comparison:
 - **Centroid float tolerance.** With `use_centroid`, the survivor position is an
   average; two implementations agree within the position-quantisation epsilon of
   the canonical comparison.
+
+- **Centroids in a chained map.** The position of a vertex that stays and has a target among
+  its sources is not fixed in BMesh (§3.3). Leave it out, with the normals of the faces on it,
+  or check that it is one of the possible positions.
 
 The canonical comparison ignores storage. To test the slots, compare the faces in storage
 order, then make a few vertices, edges and faces after the weld and compare where they go.

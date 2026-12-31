@@ -1293,6 +1293,18 @@ rung reads it there and moves vertex 6 to `(−0.5, 0, 0)`. Vertices 0, 1, 2, 5
 and 6 remain. The edges are `0–1`, `1–2`, `2–5`, `5–6`, and `2–6`, which is
 `2–3` carried on to vertex 6.
 
+An edge outside the loops, from some vertex `x` to one of A's vertices, can take two steps:
+`x–8` becomes `x–3` and then `x–6`. The second step depends on the edge slots
+([`WELD_VERTS.md`](WELD_VERTS.md) §5.1.1). An earlier pair's weld frees slots (§8.1). If
+`x–3` takes one that comes before `x–8`, the weld does not visit `x–3`. It is then deleted with
+vertex 3, and `x–6` is not made.
+
+For example, put a third loop in front of these two, with its edges stored first and its centre
+farthest away, and add an edge `x–8` stored last. The first pair welds the third loop onto
+`[8, 7, 4, 3]` and frees its edge slots. In the second pair, `x–3` takes one of them, and `x`
+ends without an edge. A selected vertex 8 does not make vertex 6 selected, because 3 is stored
+before 8 ([`WELD_VERTS.md`](WELD_VERTS.md) §3.2). A selected vertex 3 does.
+
 A later pair that uses a removed vertex has no defined result. The first pair to
 contain `v` in its A loop removes it. If the other loop that contains `v` takes
 part in a later pair, that pair reads a removed vertex. BMesh does not check for
