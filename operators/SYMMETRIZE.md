@@ -64,19 +64,33 @@ half-removal and the directional choice are symmetrize's own.
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `input` | mixed element set (verts ∪ edges ∪ faces) | (required) | The geometry to symmetrize. In normal use this is the *whole* mesh, since the operator's contract is "make this geometry symmetric". The set is the bisect's input and, through it, the source of the kept half and the clone. |
+| `input` | mixed element set (verts ∪ edges ∪ faces) | (required) | The geometry to symmetrize. In normal use this is the *whole* mesh, since the operator's contract is "make this geometry symmetric". The set is the bisect's `geom`, so each kind has to be named itself: naming a face does not name its edges and vertices ([`BISECT_PLANE.md`](BISECT_PLANE.md) §1). An edge that is not named is not cut, and a vertex that is not named is not discarded. |
 | `direction` | enum (six ±axis directions, §2) | (required) | Which **half is kept** and, equivalently, which axis the reflection negates. One of `−X, −Y, −Z, X, Y, Z` (§2). The plane is always the coordinate plane through the **origin** perpendicular to the chosen axis; `direction` selects both the axis and which side of it is the source the result is built from (the named half is kept; the opposite half is discarded and overwritten by the reflection). |
 | `dist` | float | (required) | The on-plane tolerance handed to the bisect (§3): a vert whose axis coordinate is within `dist` of zero is treated as lying **on** the plane — it is snapped exactly onto the plane and becomes a **seam vert** (welded, not duplicated-and-reflected). It plays the role mirror's `merge_dist` plays, but it is consumed by the **bisect's** on-plane test, not by a separate post-reflect distance test (§5). |
 | `use_shapekey` | bool | `false` | Forwarded to the reflect (scale) step so shape-key positions are transformed alongside the base positions. A shape-key-model convenience with no effect on topology or on the base-mesh seam; a loopmesh consumer without a shape-key model can ignore it. |
 
 The operator emits one output slot:
 
-- `geom.out` — the geometry that makes up the symmetric result that the
-  operator *created or kept on the surviving side*: the surviving bisected half
-  **and** the reflected clone, minus the seam clones that welded back onto the
-  survivors. (Internally this is the union of "the bisect's surviving geometry"
-  and "the duplicate's geometry", with the welded-away seam clones removed by
-  the final weld.) The discarded half is gone and is not in this buffer.
+- `geom.out` — everything in the bisect's `geom.out`, and the clones that the seam weld
+  (§5) left alone: every cloned vertex that was not welded, and every cloned edge and face
+  with no welded vertex. The discarded half is gone. The list holds the vertices first, then
+  the edges, then the faces, each kind in storage order after the weld
+  ([`../BMESH.md`](../BMESH.md) §3).
+
+The kept half and the clones are not two runs in that list. The clones take the slots that
+the bisect freed, the most recently freed slot first
+([`BISECT_PLANE.md`](BISECT_PLANE.md) §4.2), so they can come before, between or after the
+kept elements. The order of `geom.out` therefore depends on the order in which the bisect
+deletes the discarded half.
+
+`geom.out` is not the whole mesh around a welded seam. A cloned face at the seam stays in the
+mesh, but the weld rebuilds it, which takes it off the list
+([`WELD_VERTS.md`](WELD_VERTS.md) §5.3.1). The same goes for the edges that replace clone
+edges with one end on the seam. Their counterparts on the kept side are listed, because the
+weld map has only clones as keys. To build the list, leave out each clone that is, or uses, a
+key of the weld map, before the weld. Add the bisect's `geom.out`, and put each kind in
+storage order. Checking afterwards which handles are still live keeps the rebuilt faces, which is
+wrong.
 
 There is no `matrix` parameter (unlike mirror): the symmetry plane is always a
 coordinate plane through the origin, fixed by `direction`. There is no separate
@@ -298,7 +312,8 @@ fn build_seam_weld_map(seam_verts: &[VertRef],
                        vert_map: &Map<VertRef, VertRef>) -> WeldMap {
     let mut weld = WeldMap::new();
     for v in seam_verts {
-        let clone = vert_map[v]; // the reflected copy of the seam vert
+        // The reflected copy of the seam vert.
+        let Some(clone) = vert_map.get(v) else { continue }; // not duplicated
         weld.insert(clone, v);   // weld CLONE onto ORIGINAL (survivor)
     }
     weld
@@ -316,6 +331,11 @@ The rules baked into this test:
   Equivalently, `dist` is consumed **once**, inside the bisect, not again at
   weld time. A parity implementation must capture the bisect's seam-vert output
   and weld over it, rather than re-deriving the seam from coordinates.
+
+- **A seam vertex that was not duplicated has no clone and is skipped.** This happens
+  when `input` does not name the vertex and no edge or face in the bisect's `geom.out`
+  uses it, for example because its only named edge went with the clear
+  ([`BISECT_PLANE.md`](BISECT_PLANE.md) §1).
 
 - **The weld direction is clone → original.** The map's *key* is the cloned
   (reflected) seam vert; its *value* is the original survivor. So the
@@ -389,14 +409,16 @@ fn symmetrize(mesh: &mut Mesh, params: SymmetrizeParams) -> Vec<ElemRef> {
     let weld_map = build_seam_weld_map(&bisect.seam_verts, &dup.vert_map);
 
     // 5. Weld the seam (WELD_VERTS.md §3–§6): seam clones collapse onto the
-    //    survivors, seam-internal clone edges collapse, clone faces on the
-    //    seam adopt the originals.
+    //    survivors, seam-internal clone edges collapse, clone faces at
+    //    the seam are rebuilt on the originals.
+    //    geom.out is chosen first: the bisect's, and only the clones that
+    //    the weld does not touch (§1).
+    let clones_out = without_elements_on(&dup.geom_out, weld_map.keys());
     weld_verts(mesh, WeldVertsParams { targetmap: weld_map, use_centroid: false });
 
-    // 6. Recompute normals on the affected geometry; surface the surviving
-    //    half + the surviving clone as geom.out.
+    // 6. Recompute normals on the affected geometry.
     recompute_normals(mesh, &affected);
-    surviving(&bisect.geom_out, &dup.geom_out) // minus the welded-away seam clones
+    in_storage_order(bisect.geom_out + clones_out)
 }
 ```
 
@@ -488,8 +510,11 @@ a face-reverse, and `weld_verts`, plus the reflect pass.
 
 - **Loose / wire / mixed input.** Routed through the bisect and duplicate's
   closure as any other geometry. A loose vert on the kept side reflects to a
-  loose vert on the discarded side; a loose vert on the plane welds its clone
-  away. No special handling beyond what the composed operators give.
+  loose vert on the discarded side. A loose vert on the plane is not welded: the
+  bisect does not classify it, so it is not in the seam
+  ([`BISECT_PLANE.md`](BISECT_PLANE.md) §7). Its clone stays, at the same position.
+  One that is near the plane, within `dist`, is not snapped either, and its clone
+  lands at the mirrored position.
 
 ---
 
@@ -500,7 +525,7 @@ dist)` and input mesh, the post-operator meshes are **isomorphic per
 [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** — the half on the discarded
 side gone, the kept half retained, the reflected clone added at the mirrored
 positions, the seam verts (the bisect's on-plane set) welded onto their
-survivors. The observable contract:
+survivors — and `geom.out` lists the same elements in the same order (§1). The observable contract:
 
 - **Topology** — the kept half (including any new verts/edges/faces from cutting
   straddling elements) intact; one surviving clone per kept-half vert *off* the

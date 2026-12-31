@@ -60,15 +60,28 @@ their originals, and whatever edges/faces collapse as a consequence of that weld
 
 The operator emits one output slot:
 
-- `geom.out` — the **new** (mirrored, post-weld) geometry: every cloned vert,
-  edge, and face that survived the seam weld. This is the reflected half, minus
-  the seam verts that fused back onto the originals. The originals are **not**
-  in this buffer (they were never re-created); a caller that wants "the whole
-  symmetric result" reads the original selection plus `geom.out`.
+- `geom.out` — the clones that the seam weld (§4) left alone: every cloned vertex that
+  was not welded, and every cloned edge and face with no welded vertex. The originals are
+  not in it. The list holds the vertices first, then the edges, then the faces, each kind in
+  storage order after the weld ([`../BMESH.md`](../BMESH.md) §3).
+
+`geom.out` is therefore not the whole reflected half when a seam welds. A cloned face at the
+seam stays in the mesh on the original seam vertices, but the weld rebuilds it, which takes
+it off the list ([`WELD_VERTS.md`](WELD_VERTS.md) §5.3.1). The edge that replaces a clone
+edge with one end on the seam is not listed either. When nothing welds, `geom.out` holds
+every clone. To build the list, take the clones before the weld and leave out each one that
+is, or uses, a key of the weld map. Then put each kind in storage order: clones that take
+freed slots are not stored in the order they were made. Checking afterwards which handles
+are still live keeps the rebuilt faces, which is wrong.
+
+For example, mirror a strip of two quads whose first edge lies on the plane, with a
+`merge_dist` that catches it. Of the two cloned quads only the outer one is in `geom.out`,
+with its four edges and four vertices. The quad at the seam and its two edges across to the
+seam are in the mesh and not in the list.
 
 There is no separate "reflected map" output — the source→clone correspondence
-lives inside the duplicate sub-step and is consumed by the weld; only the
-surviving clone geometry is surfaced.
+lives inside the duplicate sub-step and is consumed by the weld; only
+`geom.out` is returned.
 
 ---
 
@@ -436,11 +449,13 @@ fn mirror(mesh: &mut Mesh, params: MirrorParams) -> Vec<ElemRef> {
     // 5. Weld the seam (WELD_VERTS.md §3–§6): seam clones collapse onto their
     //    originals, seam-internal clone edges collapse, customdata of the
     //    surviving original is kept.
+    //    geom.out is chosen first: only clones that the weld does not touch (§1).
+    let geom_out = in_storage_order(without_elements_on(&dup.geom_out, weld_map.keys()));
     weld_verts(mesh, WeldVertsParams { targetmap: weld_map, use_centroid: false });
 
-    // 6. Surface the surviving clone as geom.out. The body computes no
-    //    normal; an outermost run's return refreshes them all (§3).
-    surviving(&dup.geom_out) // minus the welded-away seam clones
+    // 6. The body computes no normal; an outermost run's return refreshes
+    //    them all (§3).
+    geom_out
 }
 ```
 
@@ -525,7 +540,7 @@ merge_dist, axis, mirror_*)` and input mesh, the post-operator meshes are
 **isomorphic per [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** — the
 originals unchanged, the reflected half added at the mirrored positions, the seam
 verts within `merge_dist` of the **world `axis = 0` plane** (§4) welded onto their
-originals. The observable contract:
+originals — and `geom.out` lists the same elements in the same order (§1). The observable contract:
 
 - **Topology** — original selection intact; one surviving clone per closure vert
   *off* the seam, the seam clones welded away; clone edges intact except the

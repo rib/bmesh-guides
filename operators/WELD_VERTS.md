@@ -214,8 +214,9 @@ face. Each walk starts at that face's own first corner
 and stops when no corner passes the test. The order decides where the new faces are
 stored. On `[0, 1, 2, 3, 1, 4, 5, 1, 6, 7]` with 1 → 0, the first chord leaves
 `[7, 0, 1, 4, 5, 1, 6]` and `[0, 1, 2, 3, 1]`, each written from its first corner, and
-the second splits the former. The
-weld ends with `[7, 0, 6]`, `[0, 2, 3]` and `[0, 4, 5]`, in storage order.
+the second splits the former. If no face slot is free before the weld, it ends with
+`[7, 0, 6]`, `[0, 2, 3]` and `[0, 4, 5]`, in storage order. Each new face keeps the slot
+that its split gives it (§6.1).
 
 A face can still visit its target twice after this, because a corner beside the first
 visit is passed over. What happens to it depends on the ring that the rebuild makes, with
@@ -337,11 +338,11 @@ source)? Does any of its edges carry the collapse-bit from §5.1? If no corner i
 a source, the face is untouched. Otherwise the face must be **rebuilt** around
 the substituted verts, dropping the collapsed edges:
 
-1. Mark the original face for deletion.
+1. Mark the original face for deletion. A rebuild in §5.3 takes the mark off again.
 2. Compute the face's *substituted corner count*: `f.len` minus the number of
    collapse-bit edges on it. If this is **below 3**, the face has degenerated to
    a sliver (a 2-gon or 1-gon) and **is not rebuilt** — it is simply dropped
-   (its delete mark stands, and no replacement face is made). This is how a
+   (its delete mark stands, and it gets no new corners). This is how a
    triangle two of whose corners merge together, or a quad three of whose
    corners merge, vanishes entirely.
 3. If the count is 3 or more, build the **replacement corner list** by walking
@@ -358,9 +359,14 @@ the substituted verts, dropping the collapsed edges:
    a source that will be deleted in §6. The ring therefore can still contain a
    delete-marked intermediate vert.
 
-   The edge the rebuild picks to join two consecutive ring verts is the one that
-   *currently exists* between them in the live mesh — found by an edge-existence
-   query, not by re-deriving it. Because §5.1 deferred all deletions, the
+   A side with neither end mapped keeps the edge it is on. If a second edge joins the
+   same two vertices, a lookup could return that one and move the face onto it.
+
+   For a side with a mapped end, look up the edge between the two substituted vertices in
+   the live mesh. Pass the vertex of the side's own corner first and that of the next
+   corner second. When several edges join the two vertices, the order can decide which one
+   comes back ([`../BMESH_API.md`](../BMESH_API.md) §6). Two faces that run along the same
+   pair of vertices in opposite directions can then land on different edges. Because §5.1 deferred all deletions, the
    collapsed/intermediate edges are still present at rebuild time, so the
    rebuild will happily pick up a **delete-marked** edge (e.g. the original
    `{a, b}` edge, or an intermediate `{x, b}` edge §5.1 already superseded with
@@ -370,31 +376,80 @@ the substituted verts, dropping the collapsed edges:
    chained map drives the rebuilt face to **die** while the edge pass's
    surviving re-pointed edges live on (§7).
 
-### 5.3 Building (or adopting) the replacement face
+### 5.3 Rebuilding the face
 
 From the rebuilt corner ring:
 
-- **If a face with exactly that corner ring already exists**, the weld would
-  have produced a duplicate. The pre-existing face is kept and **no new face is
-  created** — the rebuilt ring is discarded. This is the duplicate-face contract
-  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.5): two faces
-  with the same corner cycle never coexist. The old (marked-for-delete) face
-  dies; the survivor is the pre-existing duplicate, whose flags absorb the old
-  face's.
+- **If a face with that corner ring already exists**, in either winding, the old face is
+  its double. The ring is discarded, the old face keeps its delete mark, and the existing
+  face absorbs its flags. This is the duplicate-face contract
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §8.5).
+
+  The lookup covers every face still in the mesh, whether or not it is marked for
+  deletion. That includes the face being rebuilt. A face whose ring comes out as its own,
+  because a vertex is mapped to itself or the map permutes the corners, is its own double:
+  it keeps the mark and goes in the sweep's face pass (§6.1).
 - **If the corner ring would re-use a vert twice** (the rebuild walk lands on a
   vert already placed in the ring — a self-touch the §4 pre-split was meant to
   prevent but that a pathological many-to-one map can still reach), the rebuild
   **bails**: no face is created and the old face just dies. This is the
   conservative guard against emitting an invalid self-touching face.
-- **Otherwise** create a fresh face from the rebuilt ring, copy the original
-  face's per-face customdata onto it, and copy each *surviving* corner's
-  per-loop customdata from the matching original loop. The freshly created face
-  takes the original's place: the implementation swaps the new face's data into
-  the old face's slot so callers holding the old face handle still see the
-  rebuilt face, then frees the now-redundant temporary. (This in-place swap is
-  an optimisation that preserves the original face's identity/handle; a parity
-  implementation may instead create-then-delete, which is observably equivalent
-  under isomorphism — see §10.)
+- **Otherwise** the face itself takes the new ring and loses its delete mark. It keeps its
+  handle, its storage slot, its per-face customdata and its material slot. Its first corner is the first one in
+  the ring, so it comes from the first corner of the old cycle that contributes one. Each
+  new corner copies the per-loop customdata of the old corner it comes from.
+
+  Attach the new corners to their edges, in ring order, before detaching the old ones, and
+  detach the old ones before going on to the next face. A new corner goes in after the
+  edge's radial entry and becomes the entry
+  ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §6.5). If the old corner is
+  the entry and is detached first, the new one goes in one place further round.
+
+  One way to do this is to build the ring as a temporary face, exchange the corner cycles
+  of the two faces, and delete the temporary face with the old corners. Triangulation can
+  use the same exchange to keep its source face
+  ([`../BMESH_POLYGON_TRIANGULATION.md`](../BMESH_POLYGON_TRIANGULATION.md) §9.5).
+  Creating a new face and deleting the original in §6 gives the same topology but not the
+  same result: the face moves to another slot, later walks over the faces meet it at another
+  time, and a caller's handle to it is dead.
+
+  The rebuilt face's other state:
+
+  | State | After the rebuild |
+  |---|---|
+  | smooth, hidden, tag | as before |
+  | selected, and selected in the UV editor | cleared |
+  | UV vertex and UV edge selection of its corners | cleared, although the corners copy their per-loop customdata |
+  | stored normal | as before, not computed from the new ring |
+  | tool flags, of this operator and of every operator it runs inside | cleared |
+
+  The outermost operator recomputes every normal when it returns
+  ([`../BMESH.md`](../BMESH.md) §11.3) and flushes the selection (§6 there). In vertex or
+  edge mode the flush can select the face again. In face mode the face stays deselected.
+
+#### 5.3.1 Marks of the calling operator
+
+An operator that runs a weld may have marked elements with tool flags
+([`../BMESH.md`](../BMESH.md) §7), and may collect its output from the marks afterwards.
+The weld leaves the caller's marks like this:
+
+| Element | Caller's mark after the weld |
+|---|---|
+| a vertex that stays, targets included | unchanged |
+| an edge that stays, including one that replaced edges are merged into | unchanged |
+| an edge made in §5.1 | none, even if the edge it replaces had one |
+| a face that is not rebuilt, including one that others became doubles of | unchanged |
+| a rebuilt face | none |
+| a new half of a split (§4.2) | none |
+
+No mark moves from a deleted element to the one that takes its place. So a list built from
+marks set before the weld leaves out every face that had a source among its corners, and
+every edge that had one as an end. The rebuilt faces are still in the mesh, under the same
+handles. An implementation that keeps a list of handles, and drops the dead ones after the
+weld, would wrongly keep them.
+[`MIRROR.md`](MIRROR.md) §1 and [`SYMMETRIZE.md`](SYMMETRIZE.md) §1 collect `geom.out` this
+way. [`DISSOLVE_DEGENERATE.md`](DISSOLVE_DEGENERATE.md) §6 reads its input marks after a
+weld.
 
 ### 5.4 Customdata on survivors
 
@@ -404,8 +459,7 @@ From the rebuilt corner ring:
   replaces (the first old edge that maps to that survivor); a *reused* survivor
   edge keeps its own customdata. Header flags (select/hide) are merged from
   every old edge that folds onto it.
-- **Per-face:** a created replacement face is seeded from the original face's
-  per-face customdata.
+- **Per-face:** a rebuilt face keeps its own per-face customdata.
 - **Per-loop:** each surviving corner of a rebuilt face copies its per-loop
   customdata from the original loop at the same corner. Corners that vanished
   (collapsed edges) contribute nothing.
@@ -420,8 +474,8 @@ incidence) is the primary contract and is always observable.
 ## 6. Phase D — delete the marked geometry
 
 After the edge and face passes have flagged every collapsed edge, every old
-rewritten edge, every source vert, and every original face that was rebuilt or
-dropped, a single **delete-tagged** sweep
+rewritten edge, every source vert, and every face that was dropped or became a
+double, a single **delete-tagged** sweep
 ([`DELETE.md`](DELETE.md) §8, the *tagged-only* context) removes everything
 carrying the delete-bit. The sweep does not expand the tagged set — it never
 cascades *downward* to drag in sub-elements a survivor still needs — but each
@@ -480,6 +534,66 @@ build the substituted rings, so deletion is deferred to the very end, the same
 deferral discipline dissolve-verts uses (§6 there) and connect-verts uses for
 duplicate faces ([`CONNECT_VERTS.md`](CONNECT_VERTS.md) §6.3).
 
+### 6.1 Storage slots
+
+These rules use the slot order of [`../BMESH.md`](../BMESH.md) §3, *Storage order*: a new
+element takes the slot freed last, or a new slot at the end when none is free.
+
+**Survivors.** No element that survives changes its slot.
+
+| Element | Slot after the weld |
+|---|---|
+| a face with no source, or one that others became doubles of | its own |
+| a rebuilt face | its own, however many faces are rebuilt |
+| the half of a split that keeps the face (§4.2) | the face's |
+| the new half of a split | the one it took at the split |
+| an edge made in §5.1 | the one it took when it was made |
+
+New halves and new edges are made before the weld frees any slot. They use up slots that
+were free before it, newest first, and then go to the end.
+
+**Rebuilds.** A rebuild leaves the free face slots as they were. An implementation that uses
+a temporary face must free its slot before going on to the next face.
+
+**The sweep.** It takes the faces first, then the edges, then the vertices. Each pass goes
+through its kind in storage order and deletes the marked elements:
+
+1. Faces that were dropped or became doubles, of themselves too (§5.3).
+2. Collapsed and replaced edges. Deleting an edge first deletes the faces still on it, in
+   radial order from the entry. Only a map with a key among its values leaves any (§7).
+3. Sources. Deleting a vertex first deletes the edges still on it, in disk order from the
+   anchor, again only with such a map.
+
+The slot freed last is the first one used again. Without such a map, the next face made
+after the weld therefore takes the slot of the last face in storage order that was dropped
+or became a double, and the ones after it the slots of the earlier such faces, going
+backwards. Then come the slots that were free before the weld and that no split has taken.
+Edges and vertices follow the same pattern.
+
+For example, take a square of 2 × 2 cells over vertices 0 to 8, in rows of three, with each
+cell cut into two triangles. No slot is free. Weld 4 onto 3:
+
+| Slot | Before | After the weld | After four more faces |
+|---|---|---|---|
+| 0 | `[0, 1, 4]` | `[0, 1, 3]` | |
+| 1 | `[0, 4, 3]` | free | second new face |
+| 2 | `[1, 2, 5]` | `[1, 2, 5]` | |
+| 3 | `[1, 5, 4]` | `[1, 5, 3]` | |
+| 4 | `[3, 4, 7]` | free | first new face |
+| 5 | `[3, 7, 6]` | `[3, 7, 6]` | |
+| 6 | `[4, 5, 8]` | `[3, 5, 8]` | |
+| 7 | `[4, 8, 7]` | `[3, 8, 7]` | |
+| 8 | | | third new face |
+| 9 | | | fourth new face |
+
+For a chained map, take a 3 × 3 grid of quads over vertices 0 to 15, in rows of four. Each
+face starts at its lowest corner and goes on to the vertex after it. No slot is free. The
+faces were added in slot order, and each one made its missing edges in this order: first
+the closing edge, from its last corner to its first, then the others from the first corner
+on. Under `{5 → 6, 6 → 7}`, faces 0, 1, 3 and 4 are rebuilt on vertex 6, and the edge pass
+of the sweep deletes them in the order 4, 1, 0, 3. The next four faces take slots 3, 0, 1
+and 4. Another edge order can give another face order.
+
 ---
 
 ## 7. Edge cases
@@ -532,7 +646,7 @@ Cases worth calling out because they are easy to get wrong:
     still-alive (but delete-marked) intermediate `{4,1}` — *not* the terminal
     `{4,2}`, because the ring vert is `1`, not `2`. To span `1→2` it picks up the
     still-alive (collapse/delete-marked) `{1,2}` edge.
-  - **§5.3** finds no duplicate and no repeated vert, so it **creates a fresh
+  - **§5.3** finds no duplicate and no repeated vert, so the face **becomes the
     4-gon `(1,2,3,4)`** spanning `{1,2}`, `{2,3}`, `{3,4}`, `{4,1}`. Note the
     ring still contains vert `1` (still delete-marked) and leans on edges `{1,2}`
     and `{4,1}` (both delete-marked) — nothing in §5.2/§5.3 strips those marks.
@@ -571,6 +685,12 @@ Cases worth calling out because they are easy to get wrong:
   `v` after the rewrite goes with it in §6, including those moved there from
   another source. Their other vertices stay, unless they are keys too. An entry
   like this is not the same as leaving `v` out of the map.
+
+  The edge pass marks the edges at `v` as it does those at any source, although their ends
+  do not change: looking up `{v, x}` returns that edge, or one parallel to it. The sweep
+  therefore deletes them in its edge pass, in storage order. If they were left for the
+  vertex pass, they would go in the disk order of each vertex, and new edges would take
+  the slots in another order (§6.1). A face with no other source is its own double (§5.3).
 
   A face that visits `v` twice, on corners that are not neighbours, must not be split
   between them. BMesh does split it, which makes an edge from `v` to itself
@@ -682,8 +802,8 @@ fn weld_verts(mesh: &mut Mesh, params: WeldVertsParams) {
         let [v1, v2] = endpoints(mesh, e);
         let v1p = map.get(v1).unwrap_or(v1);
         let v2p = map.get(v2).unwrap_or(v2);
-        if v1p == v1 && v2p == v2 {
-            continue; // neither endpoint a source (covers terminal created edges)
+        if !map.contains(v1) && !map.contains(v2) {
+            continue; // neither end is a source; one mapped to itself is (§7)
         }
         if v1p == v2p {
             mark_collapse(mesh, e);
@@ -706,20 +826,27 @@ fn weld_verts(mesh: &mut Mesh, params: WeldVertsParams) {
         if face_len(mesh, f) - collapsed < 3 {
             continue; // degenerate — dropped, not rebuilt
         }
-        let ring = rebuild_substituted_ring(mesh, f, map); // skips collapsed edges
+        // Skips collapsed sides. A side with neither end mapped keeps its own edge.
+        // Any other takes edge_between(this corner's vertex, the next corner's).
+        let ring = rebuild_substituted_ring(mesh, f, map);
+        // Either winding, marked faces and `f` itself included.
         if let Some(existing) = face_exists(mesh, &ring.verts) {
-            merge_header_flags_onto(mesh, existing, f); // adopt the duplicate
-            continue;
+            merge_header_flags_onto(mesh, existing, f);
+            continue; // `f` keeps its mark, also when `existing` is `f`
         }
         if ring.has_repeated_vert() {
             continue; // §5.3 self-touch bail
         }
-        let f_new = create_face(mesh, &ring.verts, &ring.edges, /*cd from*/ f);
-        copy_surviving_loop_cd(mesh, f, f_new, &ring);
-        take_place_of(mesh, f, f_new); // in-place swap (or create-then-delete)
+        // Same handle, slot, per-face customdata and stored normal. The new
+        // corners go onto their edges before the old ones come off.
+        give_new_corners(mesh, f, &ring);
+        clear_selection(mesh, f);
+        clear_tool_flags(mesh, f); // the caller's too (§5.3.1)
+        unmark_delete(mesh, f);
     }
 
-    // §6 — Phase D: one delete-tagged sweep, face -> edge -> vert order.
+    // §6 — Phase D: one delete-tagged sweep, face -> edge -> vert order, each
+    // kind in storage order (§6.1).
     delete_tagged(mesh);
 }
 ```
@@ -729,7 +856,7 @@ The Euler/primitive inventory:
 - **Face-split (SFME)** — the §4 pre-split, one call per non-adjacent
   self-merge chord.
 - **Edge create / edge lookup** — the §5.1 edge re-pointing.
-- **Face create / face lookup** — the §5.3 rebuild / duplicate adoption.
+- **Corner replacement / face lookup** — the §5.3 rebuild / duplicate adoption.
 - **Delete-tagged** — the single §6 cleanup sweep.
 
 Weld-verts adds no new Euler operator of its own; it is a *composition*. Its
@@ -763,17 +890,17 @@ weld a large dedup map in one pass.
 ## 10. Equivalence and testing
 
 Two weld-verts implementations are compatible if, for every `(targetmap,
-use_centroid)` and input mesh, the post-operator meshes are **isomorphic per
-[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** modulo:
+use_centroid)` and input mesh:
 
-- **Survivor element identity / handle reuse.** §5.3 swaps a rebuilt face into
-  the original's slot to preserve the handle; an implementation that instead
-  creates-then-deletes produces an isomorphic mesh with different internal
-  indices. The canonical comparison ignores indices, so this is not observable.
+- the post-operator meshes are isomorphic per
+  [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md);
+- every surviving element is in the slot that §6.1 gives it;
+- the free slots are used again in the order that §6.1 gives.
 
-- **Created-edge / created-face customdata seeding** (§5.4). When a survivor
-  edge or face is *created* (not adopted from a pre-existing duplicate), its
-  per-element customdata is seeded from the old element it replaces; pinning
+Two points qualify the comparison:
+
+- **Customdata seeding** (§5.4). A created survivor edge takes its customdata
+  from the old edge it replaces, and a rebuilt face keeps its own; pinning
   this requires per-edge / per-face / per-loop customdata on the source mesh and
   matching the §5.4 source rule. The *topology* outcome is customdata-independent
   and is the primary axis.
@@ -781,6 +908,9 @@ use_centroid)` and input mesh, the post-operator meshes are **isomorphic per
 - **Centroid float tolerance.** With `use_centroid`, the survivor position is an
   average; two implementations agree within the position-quantisation epsilon of
   the canonical comparison.
+
+The canonical comparison ignores storage. To test the slots, compare the faces in storage
+order, then make a few vertices, edges and faces after the weld and compare where they go.
 
 Strong A/B cases to cover (building on
 `bmesh-compat-tests/src/fixtures.rs`):

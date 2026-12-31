@@ -268,9 +268,13 @@ flags):
   transient flag bits organised into **layers**.
 - An operator that needs scratch marking **pushes** a fresh layer on entry,
   uses its bits freely, and **pops** it on exit, leaving no trace.
-- Multiple layers can be live at once, so an operator that calls another
-  operator does not clobber the caller's marks — this is what makes operators
-  *compose* safely.
+- Multiple layers can be live at once. A nested operator marks on its own layer
+  and does not write to the caller's.
+- A mark goes when its element goes. A nested operator that rebuilds a face also
+  clears the caller's marks on that face, although the face keeps its handle. A
+  caller that collects its output from marks after a weld therefore misses the
+  rebuilt faces
+  ([`operators/WELD_VERTS.md`](operators/WELD_VERTS.md) §5.3.1).
 - The transient store is only allocated when operator support is requested for
   a mesh, so meshes used purely for queries pay nothing for it.
 

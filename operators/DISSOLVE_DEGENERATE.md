@@ -337,7 +337,10 @@ For each loop `l` in `e`'s radial cycle:
   corner to be candidates; an isolated input edge with non-input
   neighbours does not qualify even if the corner happens to be
   collinear. This restricts the ear-clip surgery to edge runs the caller
-  has scoped together.
+  has scoped together. An edge that the §5 collapse made in place of an
+  input edge is not in the input set ([`WELD_VERTS.md`](WELD_VERTS.md)
+  §5.3.1), so neither corner at its ends is tested. An input edge that
+  the collapse left in place, or merged others into, still is.
 - Skip if either the loop's own edge or the loop's previous edge is
   flagged for collapse from
   §5. Those edges are about to be (re-)collapsed in §7; running the

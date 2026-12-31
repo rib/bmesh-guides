@@ -335,15 +335,16 @@ operators separately; it merely skips the intermediate map read-out.
 ## 7. Equivalence and testing
 
 Remove-doubles' observable output is a **mesh**, so two implementations are
-compatible iff, for every `(verts, dist, use_connected)` and input
-mesh, the post-operator meshes are **isomorphic** per
-[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md). This is the *composed-mesh*
-comparison [`FIND_DOUBLES.md`](FIND_DOUBLES.md) §10 calls the coarser fallback:
-two different maps can weld to isomorphic meshes (e.g. a near-coincident cluster
-of three collapses to one point regardless of which member survived, when the
-survivors coincide in position). For remove-doubles that coarser comparison is
-exactly the right granularity, because the map is internal and unobservable —
-the mesh is all the caller can see.
+compatible iff, for every `(verts, dist, use_connected)` and input mesh:
+
+- the post-operator meshes are isomorphic per
+  [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md);
+- surviving elements are in the same storage slots, and the free slots are used again in
+  the same order ([`WELD_VERTS.md`](WELD_VERTS.md) §6.1).
+
+The map itself is not visible to the caller. Two different maps can give isomorphic meshes:
+when three coincident vertices merge, the comparison passes whichever of them survives. The
+slots do show which one it was, because the others' are free.
 
 Two choices of find-doubles show in the merged mesh:
 
@@ -358,6 +359,9 @@ Two choices of find-doubles show in the merged mesh:
   ([`FIND_DOUBLES.md`](FIND_DOUBLES.md) §3.1), and the connected mode in input order. Both
   orders are fully specified, so dense chains and clouds are valid fixtures. The claimed
   vert's edges show which cluster took it, even when the same positions survive.
+
+The isomorphic comparison does not see storage. Test the slots as
+[`WELD_VERTS.md`](WELD_VERTS.md) §10 describes.
 
 Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
 
