@@ -33,8 +33,9 @@ operator: like dissolve it can remove geometry, but it *adds* the cut verts and
 seam edges first, then removes a side. With both clear flags off it is purely
 additive (the plane is inscribed onto the surface as a new edge loop, nothing
 removed); with one clear flag on it is the half-keeping cut symmetrize needs;
-with both on it deletes everything the plane touches on either side, leaving
-only what lay exactly on the plane.
+with both on it removes every named vertex farther than `dist` from the plane,
+with the edges and faces at it. The seam stays, and so does what lies within
+`dist` of the plane (§4.1).
 
 ---
 
@@ -44,11 +45,11 @@ only what lay exactly on the plane.
 |---|---|---|---|
 | `geom` | mixed element set (verts ∪ edges ∪ faces) | (required) | The geometry to cut. In normal use this is the *whole* mesh. Each kind has to be named itself: naming a face does not name its edges and vertices. Only named edges are cut, only named faces are split, and only named vertices can be cleared (§4.1). Both ends of every named edge are classified (§3), whether or not they are named themselves; no other vertex is. A caller that wants the whole mesh cut names every face, edge and vertex (§8). The order of the vertices in `geom` decides which slots the clear leaves free (§4.2). |
 | `plane_co` | point (`[f32; 3]`) | (required) | A point the plane passes through. Together with `plane_no` this fixes the plane: a point `p` is on the positive side when `dot(p − plane_co, plane_no) > 0`. The plane is **not** restricted to the origin or to a coordinate axis (this is the chief generalisation over symmetrize's fixed origin-coordinate plane). |
-| `plane_no` | direction (`[f32; 3]`) | (required) | The plane normal. A normal of exactly zero is refused (§7). It need not be unit length — every geometric step is scale-invariant in the normal's magnitude: the side test is by the **sign** of the signed distance (§3), the crossing point divides it out (§4), and the snap (§3.1) divides by `dot(plane_no, plane_no)` so it lands a vert exactly on the plane for any magnitude at which that product neither overflows nor rounds to 0. The operator never normalises it, and its length matters in two places. `dist` (§3) is compared against the distance computed with the normal as given, so a caller that wants `dist` to read in world units should pass a unit normal. The length also decides whether there is a usable sort direction, on a face with more than two seam corners (§7). The positive side is the half the normal points into; `clear_outer` (§4) clears that side, `clear_inner` clears the other. |
+| `plane_no` | direction (`[f32; 3]`) | (required) | The plane normal. A normal of exactly zero is refused (§7). It need not be unit length, and the operator never normalises it. The length does not change which side of the plane a point is on or where an edge crosses it (§4), as long as the signed distances neither overflow nor become subnormal. It matters in three places. `dist` is compared with the distance computed with the normal as given (§3), so a caller that wants `dist` in world units should pass a unit normal. The snap divides by the squared length, which fails for very short and very long normals (§3.1). The length also decides whether there is a usable sort direction, on a face with more than two seam corners (§7). The positive side is the half the normal points into; `clear_outer` (§4) clears that side, `clear_inner` clears the other. |
 | `dist` | float | (required) | The **on-plane tolerance**: a vert whose signed plane-distance lies strictly inside the open band `(−dist, +dist)` is classified as lying *on* the plane rather than to either side (§3). The boundary is **asymmetric** — the negative test is inclusive and wins ties (§3), so a vert exactly at `−dist`, and (when `dist = 0`) a vert exactly *on* the plane, classifies to the negative side, **not** on-plane. `dist` governs (a) which pre-existing verts are treated as seam verts, (b) whether an edge is considered to cross (an edge with one on-plane endpoint does not get a new cut vert — the endpoint already *is* the crossing), and, with `use_snap_center`, (c) which near-plane verts are snapped exactly onto the plane. **`dist = 0` leaves the on-plane band empty**: nothing is classified on-plane, so a plane through a pre-existing on-plane column *duplicates* that column rather than keeping it single (§2.1 / §8.2). A caller who wants a pre-existing on-plane column treated as a single seam column passes a small positive `dist`. |
-| `use_snap_center` | bool | `false` | When set, every vert classified on-plane (within `dist`) is moved so it sits **exactly** on the plane (its signed distance set to 0 by projecting it onto the plane along the normal). This straightens a near-plane vert onto the cut and is what lets a later weld be exact (it is the flag symmetrize asserts, [`SYMMETRIZE.md`](SYMMETRIZE.md) §3). Off ⇒ near-plane verts keep their original positions and are merely *classified* on-plane. Has no effect on topology, only on the on-plane verts' positions. |
-| `clear_inner` | bool | `false` | When set, the geometry on the **negative** side of the plane is removed after the cut. The clear is **not** keyed to the §3 cut classification — it is a separate, `dist`-offset, **strict** signed-distance test run over the **original input verts only** (§4.1): an input vert is removed when its signed distance to the `+dist`-shifted plane is `< 0`. At `dist = 0` this is the strict test `signed_dist < 0`, so an original vert sitting *exactly* on the plane (`signed_dist == 0`) is **not** removed — it survives `clear_inner` even though §3 would classify it `Negative` for cut purposes. Verts created *during* the cut (crossing verts, duplicate-column copies) are never deletion candidates: they are not in the input set the clear iterates (§4.1). |
-| `clear_outer` | bool | `false` | When set, the geometry on the **positive** side of the plane is removed after the cut. Symmetric to `clear_inner`: a strict signed-distance test over the original input verts only, removing an input vert whose signed distance to the `−dist`-shifted plane is `> 0` (§4.1). At `dist = 0` this is `signed_dist > 0`, so an original on-plane vert (`signed_dist == 0`) survives `clear_outer` too. Symmetrize sets exactly one of `clear_inner` / `clear_outer` to keep one half ([`SYMMETRIZE.md`](SYMMETRIZE.md) §3). |
+| `use_snap_center` | bool | `false` | When set, every vert classified on-plane (within `dist`) is projected onto the plane along the normal. Its signed distance becomes 0, up to rounding, for the normal lengths that §3.1 gives. This straightens a near-plane vert onto the cut and is what lets a later weld be exact (it is the flag symmetrize asserts, [`SYMMETRIZE.md`](SYMMETRIZE.md) §3). Off ⇒ near-plane verts keep their original positions and are merely *classified* on-plane. It changes only positions, except with a very short normal: a clear can then remove a vertex that the snap moved (§3.1). |
+| `clear_inner` | bool | `false` | After the cut, removes the named vertices whose signed distance is less than `−dist`, with the edges and faces at them. The test is not the classification of §3: a vertex exactly on the plane stays, and so does every vertex that the cut made (§4.1). |
+| `clear_outer` | bool | `false` | The same for a signed distance greater than `dist` (§4.1). |
 
 The operator emits two output slots:
 
@@ -62,7 +63,8 @@ The operator emits two output slots:
   pre-existing verts classified on-plane (snapped, if `use_snap_center`), and
   the edges running between consecutive on-plane verts. This is the boundary a
   consumer like symmetrize welds against ([`SYMMETRIZE.md`](SYMMETRIZE.md) §5).
-  Every seam element survives both clears. The seam is a subset of `geom.out` with one
+  Every seam element survives both clears, unless a snap with a very short normal moves it far
+  off the plane (§3.1). The seam is a subset of `geom.out` with one
   exception: an on-plane end of a named edge that is not named itself is only in
   `geom_cut.out`. §5 gives the exact contents.
 
@@ -90,18 +92,18 @@ fresh seam verts created:
          3 ------- 2          the edges {0,1} and {3,2} each cross x = 0.5;
          |         |          the face {0,1,2,3} straddles the plane.
          0 ------- 1
-                 ^
-           plane x = 0.5
+              ^
+        plane x = 0.5
 
-   after bisect (clear_outer; two new cut verts s0, s1 at x = 0.5):
+   after bisect (clear_outer; two new cut verts s0, s1 at x = 0.5; same scale):
 
-        x=0      x=0.5
-         |         |
-         3 ------- s1         edge {0,1} split at s0; edge {3,2} split at s1;
-         |         |          face {0,1,2,3} split along the new edge {s0, s1};
-         0 ------- s0         the x > 0.5 sub-face cleared. seam = {s0, s1}.
-                 ^
-           seam {s0, s1}
+        x=0  x=0.5
+         |    |
+         3 -- s1              edge {0,1} split at s0; edge {3,2} split at s1;
+         |    |               face {0,1,2,3} split along the new edge {s0, s1};
+         0 -- s0              the x > 0.5 sub-face cleared.
+              ^
+        seam: s0, s1 and the edge {s0, s1}
 ```
 
 The number of seam verts a straddling face contributes is the number of its
@@ -138,14 +140,17 @@ Take a 4-quad strip whose middle column sits exactly on the plane, cut with
                   plane x = 0 (verts 2, 7 lie exactly on it)
 ```
 
-**Regime A — `dist > 0` (the column is classified on-plane).** Verts 2 and 7
+**Regime A — `0 < dist < 1` (the column is classified on-plane).** `plane_no` is the
+unit vector `+x` here, and the next columns are at a distance of 1. Verts 2 and 7
 fall inside the open band, so they are seam verts; the edges from them to the
 positive column (`{2,3}`, `{7,8}`) do **not** straddle (one endpoint is
 on-plane), so nothing is cut and no face is split. After `clear_outer` the kept
-half is just the `x ≤ 0` columns sharing the single on-plane column:
+half is just the `x ≤ 0` columns sharing the single on-plane column. (At `dist = 1`
+verts 3 and 8 are still positive, but `clear_outer` keeps them too, since it
+removes only what is farther than `dist`, §4.1.)
 
 ```
-   after bisect, dist > 0 (positive side cleared; the on-plane column stays
+   after bisect, 0 < dist < 1 (positive side cleared; the on-plane column stays
    single — no new verts):
 
         x=-2      x=-1      x=0
@@ -175,11 +180,14 @@ between the two coincident columns:
         x=-2      x=-1      x=0
          |         |         |
          5 ------- 6 ------- 7  7'     the negative half keeps verts 2, 7;
-         |         |         | ||      the cut inserts coincident copies 2', 7'
+         |         |         |  |      the cut inserts coincident copies 2', 7'
          0 ------- 1 ------- 2  2'     and a zero-width quad {2, 2', 7', 7}.
-                             ^^^^
-                  seam: two coincident columns + degenerate face
+                                ^
+                  seam = {2', 7'} and the edge {2', 7'}
 ```
+
+`2` and `2'` are at the same position, as are `7` and `7'`; the diagram draws them
+apart. The quad, 2 and 7 are not in `geom_cut.out`.
 
 The degenerate face `{2, 2', 7', 7}` has zero area (all four corners at
 `x = 0`) but is a real face in the topology. All four of its corners survive
@@ -202,8 +210,8 @@ Consequently:
   split into two pairs across the duplicated column, plus the degenerate seam
   quad).
 
-The reported seam (`geom_cut.out`) is the on-plane crossing verts plus their
-connecting edge in every case.
+The reported seam (`geom_cut.out`) is 2', 7' and the edge between them in every
+case. 2 and 7 are on the negative side for the cut (§3), so they are only in `geom.out`.
 
 The two regimes (`dist = 0` vs `dist > 0`) differ because the **cut**
 classification (§3) differs, not because the clear special-cases the degenerate
@@ -281,37 +289,54 @@ The rules baked into this classification:
 ### 3.1 Snapping near-plane verts (`use_snap_center`)
 
 With `use_snap_center` set, each vert classified on-plane is projected onto the plane along
-the normal so its signed distance becomes 0. The projection is **scale-invariant
-in `plane_no`**: it lands the vert exactly on the plane regardless of the
-normal's magnitude (it does not assume — and does not require — a unit normal),
-consistent with the side test (§3) and the crossing point (§4), which are also
-scale-invariant. This matches the rest of the chapter: `plane_no` "need not be
-unit length" (§1), and the §6 call site feeds it the raw normal:
+the normal. Its signed distance becomes 0, up to rounding, for the normal lengths given
+below. The step is divided by the squared length of
+`plane_no`, which need not be 1:
 
 ```rust
 // Conceptual. Only verts classified OnPlane are moved; sides are untouched.
-// Scale-invariant in `plane_no`: the snap must land the vert exactly on the
-// plane whether or not the normal is unit length, matching the side test and
-// crossing-point math (which are themselves scale-invariant, §3 / §4).
 fn snap_onto_plane(p: Vec3, plane_co: Vec3, plane_no: Vec3) -> Vec3 {
     let signed_dist = (p - plane_co).dot(plane_no);
     // `signed_dist` is already scaled by |plane_no| (it is the raw dot, §3), so
     // dividing by dot(plane_no, plane_no) = |plane_no|² removes exactly the
-    // normal component. With a unit normal this reduces to `p - plane_no *
-    // signed_dist`, but the divisor keeps it correct for *any* magnitude — a
-    // bare `p - plane_no * signed_dist` would over-correct by |plane_no|² and
-    // miss the plane for a non-unit normal.
+    // normal component. Without the divisor the step would be |plane_no|² times
+    // too long.
     p - plane_no * (signed_dist / plane_no.dot(plane_no))
 }
 ```
+
+The squared length is an `f32`, and its range limits the lengths that work:
+
+- **Longer than about 1.84e19.** The squared length overflows to infinity, and the step is
+  zero. The vertices keep their positions. They are still on-plane, and in the seam.
+- **Shorter than about 1e-19.** The squared length is a subnormal number, with fewer digits the
+  shorter the normal is. The vertex stops short of the plane or goes past it. With a length of
+  1e-22, one 0.05 from the plane ends 0.001 from it, on the other side.
+- **Shorter than about 2.6e-23 along an axis.** The squared length rounds to 0, and the step is
+  infinite. The components are squared and rounded one by one, so this happens up to about
+  4.6e-23 with an oblique normal, depending on its direction. Each coordinate along which the
+  normal has a component becomes infinite, and each other one NaN. With the normal along +x, a
+  vertex on the positive side goes to (−∞, NaN, NaN). If no component of the normal is 0, it goes
+  to infinity on the other side of the plane, without a NaN. A vertex exactly on the plane gets
+  NaN in every coordinate. The stored normal of a face with such a corner is zero.
+
+  The side given in §3 does not change, so the same edges are cut, and a face with two seam
+  corners is split as usual. With more than two, the split sorts them by position (§7). That
+  has not been run with positions that are not finite.
+
+  The clears test the new position. A NaN coordinate makes the distance NaN, which passes
+  neither test, so the vertex stays. A vertex at infinity without a NaN is on the far side, and
+  that side's clear removes it: one that started on the positive side goes with `clear_inner`,
+  although it is a seam vertex.
 
 This is the step that makes a later weld exact: after the snap, a near-plane
 survivor and its reflected clone are *coincident* on the plane, so the weld
 collapses them with no position change ([`SYMMETRIZE.md`](SYMMETRIZE.md) §3, §5).
 Without the snap the survivor stays at its near-plane position and a reflected
 clone would land a small distance away — fine for a bare cut, wrong for a weld.
-The snap is purely positional; it never changes which verts are on-plane (that
-was already decided by §3's classification) and never changes topology.
+The snap does not change which vertices are on-plane (§3), nor which edges are
+cut. The clears test the position it leaves, so with a very short normal it can
+change what they remove.
 
 ---
 
@@ -358,7 +383,10 @@ on-plane — which is what happens at `dist = 0` to a pre-existing on-plane vert
 (§3, the boundary tie-break) — the edge from it to a vert on the opposite side
 *does* straddle, and is cut. The crossing parameter is `t = dₐ / (dₐ − d_b)`;
 with `dₐ = 0` at the on-plane endpoint this is `t = 0`, so the inserted vert
-lands **coincident** with that endpoint. The edge-split therefore manufactures a
+lands **coincident** with that endpoint. That is when the on-plane endpoint is
+the first stored one. When it is the second, `t` is 1 and the vert lands there too.
+Either way the vert takes the on-plane endpoint's layers, and its hidden flag
+comes from the first stored endpoint. The edge-split therefore manufactures a
 fresh vert at the same position as the existing one, splitting the column into
 two coincident copies and physically separating the two sides along it. This is
 the mechanism behind §2.1's duplicated-column / degenerate-seam-face result —
@@ -419,13 +447,12 @@ and keeps it.
 
 The clear rule, precisely:
 
-- **`clear_outer`** kills an **original input vert** `v` when its signed
-  distance to the plane shifted *toward the negative side by `dist`* is strictly
-  positive — i.e. `signed_dist(v) − dist > 0`, equivalently `signed_dist(v) >
-  dist`. (The shift makes a vert that is merely *within* `dist` of the plane on
-  the positive side survive, matching the on-plane tolerance.)
+- **`clear_outer`** kills an **original input vert** `v` when `signed_dist(v) −
+  dist > 0`, so when it is beyond the plane moved by `dist` toward the positive
+  side. A vert at a distance of `dist` or less survives.
 - **`clear_inner`** kills an **original input vert** `v` when `signed_dist(v) +
-  dist < 0`, equivalently `signed_dist(v) < −dist`.
+  dist < 0`, so when it is beyond the plane moved by `dist` toward the negative
+  side.
 - Both set kills both, leaving only what lies on (or within `dist` of) the plane.
 - Neither set keeps the whole cut mesh (the plane is inscribed as a new edge
   loop; nothing is removed).
@@ -469,7 +496,8 @@ corners is. A vertex that loses all its edges this way stays, as a loose vertex,
 killed itself.
 
 The seam survives both clears. The cut vertices were not in the input (consequence 2), and a
-vertex classified on-plane is within `dist` of the plane, so it fails both tests.
+vertex classified on-plane is within `dist` of the plane, so it fails both tests. §3.1 has the
+one exception, a snap with a very short normal.
 
 ### 4.2 Order and storage slots
 
@@ -612,10 +640,7 @@ fn bisect_plane(mesh: &mut Mesh, params: BisectParams) -> BisectResult {
     if params.plane_no == Vec3::ZERO {
         return BisectResult::default(); // refused with an error, mesh unchanged (§7)
     }
-    let n = params.plane_no; // used as-is — every step below is scale-invariant
-                             // in `n` (side test §3, crossing §4, snap §3.1), so
-                             // a non-unit normal is fine. Its length matters only
-                             // to `dist` (§3) and to the zero test of §7.
+    let n = params.plane_no; // used as given; §1 says where its length matters
 
     // 1. Classify both ends of every named edge, named or not (§3). All other
     //    vertices have no side.
@@ -718,17 +743,22 @@ and vertex kills, driven by the per-vert side test.
 
 ## 7. Edge cases
 
-- **Mesh entirely on one side.** No edge straddles, no face is split, no seam
-  vert is created (unless some vert happens to be on-plane). `clear_outer` on a
-  wholly-negative mesh clears nothing; `clear_inner` on it clears everything.
-  The seam is empty when no vert lies on the plane.
-- **Plane grazing a vert only (`dist > 0`).** A face with one corner classified
-  on-plane and the rest on one side is not split (its only seam contact is that
-  single corner). The on-plane corner is a seam vert if one of its edges is named; no new
-  vert is created.
-  *This requires `dist > 0`* — at `dist = 0` an exactly-on-plane corner
-  classifies to a side (§3), so a face spanning it and the far side straddles and
-  is split.
+- **Mesh entirely on one side.** When every vertex is farther than `dist` from the plane,
+  nothing is cut or split and `geom_cut.out` is empty. `clear_outer` empties a mesh on the
+  positive side and `clear_inner` one on the negative side, and `geom.out` is then empty too.
+  The other clear changes nothing.
+- **Plane grazing a vertex.** One corner is exactly on the plane, and the rest of the mesh is
+  on one side, farther than `dist` from it.
+  - **`dist > 0`:** nothing is cut or split. The corner is the whole seam, if `geom` names one of
+    its edges. The clear of the other vertices' side leaves it as a loose vertex.
+  - **`dist = 0`, the rest negative:** the corner counts as negative too (§3). Nothing is cut and
+    the seam is empty. `clear_inner` leaves the corner.
+  - **`dist = 0`, the rest positive:** the corner is negative and its neighbours are positive,
+    so each edge at it is cut at the corner's position, with `t` 0 or 1 by which end is stored
+    first (§4). Each face there is split between its two cut vertices, which leaves a triangle
+    of no area at the corner. A single quad becomes 6 V / 7 E / 2 F. The seam is the cut
+    vertices and the new edges, without the corner. `clear_outer` keeps the corner, the cut
+    vertices and the triangles.
 - **Edge lying in the plane.** Whether such an edge is "in the plane" at all
   depends on `dist` (§3), and the two regimes differ sharply:
   - **`dist > 0`:** both endpoints fall inside the open on-plane band, so the
@@ -743,19 +773,24 @@ and vertex kills, driven by the per-vert side test.
     strip whose middle column lay on the plane, versus the 6 V / 7 E / 2 F the
     `dist > 0` case produces. A caller wanting the column left single must pass
     `dist > 0`.
-- **Face lying entirely in the plane.** With `dist > 0` all corners are
-  *classified* on-plane: its vertices and edges are in the seam, and it is not split and
-  survives both clears — a flat patch in the plane is left intact. At `dist = 0`
-  the corners classify to the negative side *for the cut* (so the face is not a
-  seam element and contributes no seam edge), but it is **not** treated as
-  negative-side geometry by the clear: all its corners sit at signed distance
-  exactly 0, which the §4.1 strict clear test excludes, so the face still
-  survives both clears. (No straddling edge exists either, since every corner is
-  on the same — negative — side, so nothing is cut and the face is untouched.)
-- **`dist` larger than the geometry's extent.** Every vert is on-plane; nothing
-  straddles, nothing is cut, and with `use_snap_center` the whole mesh flattens
-  onto the plane. Both clears keep everything (all on-plane). The upper-bound
-  degenerate case.
+- **Face lying entirely in the plane.** The face is never split and survives both clears: its
+  corners are at a distance of 0, and the tests of §4.1 are strict.
+  - **`dist > 0`:** its vertices and edges are in the seam, and no edge at the face is cut.
+  - **`dist = 0`:** its corners count as negative, so none of its vertices or edges are in the
+    seam. An edge from the face to the positive side is cut at the face, with `t` 0 or 1 (§4), as
+    in the column of §2.1. An edge to the negative side is not.
+
+  For example, take a closed box with one face in the plane and the rest on the positive side.
+  At `dist = 0` the four edges that leave the face are cut, and the four faces beside it are
+  split. The box becomes 12 V / 20 E / 10 F, with a ring of four zero-width quads around the
+  face. The seam is the four cut vertices and the four edges between them. `clear_outer` leaves
+  the face and the ring, 8 V / 12 E / 5 F. The box stays whole if it is on the negative side, or
+  at a `dist` above 0 and below its depth. The clear of its side then leaves only the face.
+- **`dist` larger than the geometry's extent.** When every vertex is nearer than `dist`, every end
+  of a named edge is on-plane. Nothing is cut or split, and no clear removes anything. With the
+  whole mesh named, every edge and every vertex with an edge is in the seam, and
+  `use_snap_center` puts those vertices on the plane. A loose vertex is never classified (§3), so
+  it is not in the seam and keeps its position.
 - **`dist = 0` with a straddling mesh.** At `dist = 0` the on-plane band is
   empty (§3): *no* vert is pre-classified on-plane, and a vert that happens to
   lie exactly on the plane is classified to the **negative** side by the
@@ -885,12 +920,21 @@ and vertex kills, driven by the per-vert side test.
   output lists are empty. The stored normals are still refreshed on return, as after any call
   ([`../BMESH.md`](../BMESH.md) lists the operators that do this). Symmetrize never gets here:
   its plane normal is always a unit axis ([`SYMMETRIZE.md`](SYMMETRIZE.md) §2).
-- **Empty input.** A no-op; empty `geom.out` and
-  `geom_cut.out`.
-- **Loose / wire / mixed input.** A named wire edge that straddles the plane is cut at the
-  crossing, and becomes two wire edges that meet at a seam vert. A loose vert is not
-  classified (§3): it is not snapped and is not in the seam, even exactly on the plane. A
-  clear removes it if it is named and passes the §4.1 test.
+- **Empty input.** With an empty `geom` nothing is cut, snapped or cleared, even if the mesh
+  crosses the plane, and both lists are empty. The stored normals are refreshed all the same. An
+  empty mesh stays empty.
+- **Loose vertices and wire edges.** A wire edge follows the rules for an edge of a face:
+  - One that crosses the plane becomes two wire edges that meet at a seam vertex.
+  - One in the plane is in the seam with both its ends at `dist > 0`. At `dist = 0` it is left
+    alone and is not in the seam.
+  - One with an end on the plane is never cut at `dist > 0`, and that end is in the seam. At
+    `dist = 0` it is left alone if its other end is negative. If the other end is positive, it is
+    cut at the end on the plane, with `t` 0 or 1 (§4), which makes a wire edge of no length. The
+    new vertex is in the seam and the original end is not. Both survive the clears.
+
+  A loose vertex is not classified (§3). It is not snapped and is not in the seam, even exactly
+  on the plane and whatever `dist` is. A clear removes it if it is named and passes the §4.1
+  test, so one on the plane survives both.
 - **`geom` names only part of the mesh.** §1 says what each kind of element does. With only
   faces named, nothing is cut, split or cleared. With only vertices named, nothing is cut, and
   the clears still work. A face that crosses the plane stays whole when it is not named, or
@@ -911,12 +955,12 @@ snapped (if requested), and the same seam reported. The observable contract:
   named edge; the named faces split as §4.2 and §7 say, with one seam edge per split.
   The named vertices on the cleared side are gone, with every edge and face at them.
   **The `dist` regime is part of the contract** (§2.1 / §3): for a mesh with a
-  pre-existing on-plane column, `dist > 0` keeps the column single while
+  pre-existing on-plane column, a small `dist > 0` keeps the column single while
   `dist = 0` duplicates the column and inscribes a degenerate zero-width seam
   face. The full count table on `straddling_strip_x` cut at `x = 0` (verified
   against the oracle):
 
-  | mode | `dist = 0` (duplicated) | `dist > 0` (single) |
+  | mode | `dist = 0` (duplicated) | `0 < dist < 1` (single) |
   |---|---|---|
   | `clear_outer` | 8 V / 10 E / 3 F | 6 V / 7 E / 2 F |
   | `clear_inner` | 8 V / 10 E / 3 F | 6 V / 7 E / 2 F |
@@ -933,8 +977,9 @@ snapped (if requested), and the same seam reported. The observable contract:
   element counts on the nose.
 - **Positions** — cut verts at the exact plane-crossing point along their edge
   (within the canonical quantisation epsilon, since the crossing is computed
-  arithmetic); on-plane verts at signed distance 0 when `use_snap_center`, at
-  their original position otherwise.
+  arithmetic); on-plane verts at signed distance 0 when `use_snap_center`, up to
+  rounding, at their original position otherwise. §3.1 gives the normals for which
+  the snap misses the plane.
 - **Outputs** — `geom.out` and `geom_cut.out` list the same elements in the same order (§1,
   §5). A consumer welds against the seam verts (symmetrize, §5).
 - **Storage** — every element is in the slot that §4.2 gives it, and the free slots are
@@ -1000,7 +1045,8 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
 - **Seam reported distinctly (`geom_cut.out`).** Cut the straddling strip and
   read back the **seam slot** rather than re-deriving it: assert the reported
   cut seam is non-empty and is a subset of the survivor `geom.out` set — the
-  §5 / §1 claim that every on-plane element survives any clear, so the seam
+  §5 / §1 claim that every seam element survives any clear, with the exception in
+  §3.1, so here the seam
   count never exceeds the survivor count. Pins that the operator surfaces the
   seam as a first-class output (which symmetrize welds against, §5 /
   [`SYMMETRIZE.md`](SYMMETRIZE.md) §5) instead of leaving the caller to
@@ -1027,6 +1073,19 @@ Strong A/B cases to cover (building on `bmesh-compat-tests/src/fixtures.rs`):
   duplication. Scaffold: `bisect_plane_dist_positive_keeps_on_plane_column_single`
   (which `assert_ne!`s the single-column run against the duplicated-column run on
   the same fixture and plane). See §8.2.
+
+- **The edge cases of §7.** The arms are in `op_bisect_plane_edge_cases.rs`, and each runs
+  every combination of the clears:
+  - At `dist = 0` and at a `dist` above 0: a mesh on one side, a grazed vertex, a face in the
+    plane, an empty `geom`, loose and wire input, and an oblique normal at three lengths, with
+    the snap.
+  - At a `dist` past the extent, with and without the snap.
+  - At `dist` equal to the distance of two columns, which both clears keep (§2.1).
+  - The snap with normals of length 1e20, 1e-22 and 1e-23, along an axis and oblique, and with one
+    of 1e-23 along an axis through vertices exactly on the plane (§3.1).
+
+  Every vertex is at an exactly representable distance or well away from the edges of the band,
+  so that rounding decides nothing.
 
 ### 8.1 Canonical-form coverage note
 
@@ -1060,7 +1119,8 @@ the one fixture (`straddling_strip_x`, plane `x = 0`):
   is the regime the core / clear-side / seam scaffolds exercise (they pass
   `dist = 0`).
 
-- **`dist > 0` keeps the column single.** The on-plane verts fall inside the open
+- **`0 < dist < 1` keeps the column single.** The bound is the distance to the next columns,
+  with a unit normal (§2.1). The on-plane verts fall inside the open
   band, the spanning edges do not straddle, nothing is cut and no face is split;
   the kept halves share the single existing column. Counts: `clear_outer` →
   6 V / 7 E / 2 F; `clear_inner` → 6 V / 7 E / 2 F; no clear → 10 V / 13 E / 4 F
