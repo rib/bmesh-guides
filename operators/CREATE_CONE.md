@@ -225,9 +225,11 @@ dissolve-faces region-merge, [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md)): each
 fan's `n` triangles merge into one `n`-gon spanning that ring, and the now-
 isolated centre vertex is removed. The dissolve targets **only** the cap faces
 (the side-wall quads are never part of a cap fan), so the wall is untouched —
-the result is the side wall plus one `n`-gon per capped end. As with
-create-circle §3, building the n-gon directly from the ring (rather than fan-
-then-dissolve) is an acceptable equivalent route.
+the result is the side wall plus one `n`-gon per capped end. A port
+that builds the n-gon directly from the ring must meet the condition in
+[`CREATE_CIRCLE.md`](CREATE_CIRCLE.md) §3.3: the same slots used and free, in the
+same order, and the same first corner. This guide does not give the cone's own slot
+order.
 
 **Apex collapse interaction (§2.3).** The zero-radius collapse runs **after**
 the wall and caps are built but **before** the n-gon dissolve. For a capped

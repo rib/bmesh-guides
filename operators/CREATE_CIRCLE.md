@@ -29,18 +29,18 @@ and [`CREATE_CUBE.md`](CREATE_CUBE.md) intro).
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `segments` | int | The **number of vertices** on the ring — equivalently the number of sides of the polygon. A `segments` of `0` makes the operator a **no-op** (it returns having built nothing, §7); there is **no** clamp-to-minimum at the kernel level (unlike create-grid, which clamps segment counts up to 1, [`CREATE_GRID.md`](CREATE_GRID.md) §7). Values of `1` or `2` are accepted but produce degenerate output (§7); the editor-facing add-operator clamps `segments` to a sensible minimum of `3`, but the bare primitive does not. |
+| `segments` | int | The **number of vertices** on the ring — equivalently the number of sides of the polygon. A `segments` of `0` makes the operator a **no-op** (it returns having built nothing, §7); there is **no** clamp-to-minimum at the kernel level (unlike create-grid, which clamps segment counts up to 1, [`CREATE_GRID.md`](CREATE_GRID.md) §7). Values of `1` or `2` are accepted but produce degenerate output, and a negative value makes at most a lone centre vertex (§7); the editor-facing add-operator clamps `segments` to a sensible minimum of `3`, but the bare primitive does not. |
 | `radius` | float | The **radius** of the circle before transform — the distance from the local origin to each ring vertex. The untransformed ring lies on the circle of radius `radius` in the `z = 0` plane, centred on the local origin (§2). This is a *radius*, not a diameter: the editor-facing add-operator historically presents the size as a **diameter** (or a radius, depending on the UI preference), but at the kernel/BMOP level the parameter is the radius, and `diameter = 2 · radius`. A `radius` of `0` collapses every ring vertex onto the centre (§7). |
 | `cap_ends` | bool | When set, the ring is **filled** with a cap face (a disc); when unset, only the ring of vertices and edges is built (an open wire loop, no face — §3). |
-| `cap_tris` | bool | Only meaningful when `cap_ends` is set. When set, the cap is a **triangle fan** from a central vertex to each ring edge (`segments` triangles); when unset, the cap is a single **n-gon** spanning the whole ring (§3). Ignored entirely when `cap_ends` is unset. |
-| `matrix` | 4×4 matrix | An affine transform applied to **every** vertex position (the centre, when present, and every ring vertex) after it is placed at its local circle position (§2.2). The identity matrix leaves the circle flat in the xy-plane centred on the origin; a rotation/translation/scale matrix orients and places it arbitrarily. This is the only mechanism the operator offers for positioning. |
+| `cap_tris` | bool | Only meaningful when `cap_ends` is set. When set, the cap is a **triangle fan** from a central vertex to each ring edge (`segments` triangles); when unset, the cap is a single **n-gon** spanning the whole ring for `segments ≥ 3` (§3.3), and stays a fan at `1` and `2` (§7). Ignored entirely when `cap_ends` is unset. |
+| `matrix` | 4×4 matrix | An affine transform applied to **every** vertex position (the centre, when present, and every ring vertex) after it is placed at its local circle position (§2.3). The identity matrix leaves the circle flat in the xy-plane centred on the origin; a rotation/translation/scale matrix orients and places it arbitrarily. This is the only mechanism the operator offers for positioning. |
 | `calc_uvs` | bool | When set **and** the mesh carries a per-loop UV (2-component float) customdata layer **and** the ring is capped (`cap_ends`), populate that layer with a default radial unwrap (§4). When unset, when no such layer exists, or when the ring is uncapped, no UVs are written. |
 
 The operator emits one output slot:
 
 | Output slot | Type | Meaning |
 |---|---|---|
-| `verts.out` | a vertex element buffer | **Every** vertex the operator created — the `segments` ring vertices, plus the central vertex when `cap_ends` **and** `cap_tris` are both set and the cap survives as a fan (§3). The created edges and faces are *not* surfaced in an output slot; a caller that wants them iterates the verts' incidence or the mesh's new geometry. |
+| `verts.out` | a vertex element buffer | Every vertex the operator created that is still in the mesh, in storage order (§3.5): the `segments` ring vertices, plus the centre where the cap stays a fan (§2.2). Empty for a zero or negative `segments` (§7). The created edges and faces are *not* surfaced in an output slot; a caller that wants them iterates the verts' incidence or the mesh's new geometry. |
 
 Like the other primitive constructors, create-circle carries the framework's
 "calculate normals" and "flush selection" run flags: after the bare topology is
@@ -86,26 +86,34 @@ integers) land on the axes exactly rather than carrying floating-point drift —
 a numerical nicety that the position comparison's quantisation absorbs anyway
 (§8).
 
+For `n = 8`, seen from `+z` with `+x` to the right, the indices run down the left
+side and back up the right:
+
 ```
-            a=0  (0, +r)
-              ●
-       ●            ●
-   a=1                a=n-1
-     ●                ●          (example: n = 8; centre ● present only
-       ●            ●             when cap_ends && cap_tris, §3)
-              ●
-           (0, -r)
+                 0   (0, +r)
+            1         7
+  (-r, 0)  2     c     6  (+r, 0)
+            3         5
+                 4   (0, -r)
 ```
+
+Vertices `1` and `7` are on the upper diagonals, and `2` and `6` are on the
+horizontal axis. `c` is the centre vertex, which only some results have (§2.2).
 
 ### 2.2 The optional centre vertex
 
-When `cap_ends` is set, a single **centre vertex** is created at the local
-origin `(0, 0, 0)` (transformed by `matrix` like every other vertex). It is the
-apex the triangle fan radiates from (§3). When the cap is instead built as an
-n-gon (`cap_ends` set but `cap_tris` unset), this centre vertex is created
-during construction but does **not** survive into the final mesh — the n-gon
-build dissolves it away (§3), so an n-gon circle has only the `n` ring vertices.
-When `cap_ends` is unset, no centre vertex is created at all.
+When `cap_ends` is set and `segments` is not zero, a centre vertex is created at
+the local origin, mapped through `matrix` like every other vertex. It is the first
+element made. Both capped modes build the triangle fan around it (§3.2). Whether it
+stays depends on the mode and on `n`:
+
+| Mode | `n ≥ 3` | `n = 1` or `2` |
+|---|---|---|
+| uncapped | never made | never made |
+| n-gon cap | deleted when the fan is dissolved (§3.3) | stays, because the fan is not dissolved (§7) |
+| fan cap | stays | stays |
+
+For a negative `segments`, a capped call leaves only the centre (§7).
 
 ### 2.3 Transform
 
@@ -128,46 +136,136 @@ equivalent ways to reach a given circle.
 
 ## 3. Edge and face construction
 
-Construction proceeds in one pass around the ring, and the cap (if any) is
-either built directly as a fan or post-processed into an n-gon.
+The order in which elements are made decides their slots
+([`BMESH.md`](../BMESH.md) §3, *Storage order*), and later walks over the mesh
+follow the slots. A port must make them in the order given here. Below, `c` is the
+centre, `v_a` is ring vertex `a`, and an edge `(x, y)` stores `x` as its first end
+and `y` as its second.
 
-**The ring.** As each ring vertex `a` is created, an edge is added joining it to
-the previous ring vertex `a − 1` (for `a ≥ 1`). After the last ring vertex, a
-final **closing edge** joins the last vertex back to the first, completing the
-`n`-edge cycle. With `cap_ends` unset the operator stops here: the result is a
-bare wire loop of `n` vertices and `n` edges, no face (a closed polygon outline,
-each edge a boundary/wire edge with no incident face).
+### 3.1 The ring
 
-**The fan cap.** When `cap_ends` is set, as each new ring edge `(a−1, a)` is
-formed the operator also creates a **triangle** spanning the centre vertex and
-that edge — `(centre, vertex a−1, vertex a)`. After the closing edge is added, a
-final triangle closes the fan: `(centre, last vertex, first vertex)`. The result
-is a triangle fan of `n` triangles sharing the centre apex, every ring edge
-carried as the base of exactly one triangle, every spoke edge (centre to ring)
-shared by two adjacent triangles. The fan is wound consistently — because the
-ring is traced counter-clockwise from `+z` (§2.1), every triangle `(centre,
-a−1, a)` winds counter-clockwise too, giving the whole disc a `+z` normal.
+For `a = 0, 1, …, n − 1`:
 
-**The n-gon cap.** When `cap_ends` is set but `cap_tris` is **unset**, the
-operator first builds the triangle fan exactly as above, then **dissolves** the
-fan into a single face: the shared spoke edges between adjacent fan triangles
-are removed, merging the `n` triangles into one `n`-gon spanning the ring (the
-dissolve-faces operation, [`DISSOLVE_FACES.md`](DISSOLVE_FACES.md), whose
-region-merge semantics are summarised here). The interior
-centre vertex, now surrounded by no surviving edges, is removed by the dissolve
-as well (§2.2). The final n-gon has only the `n` ring vertices, the `n` ring
-edges, and one `n`-gon face wound counter-clockwise (`+z` normal) — no centre
-vertex, no spoke edges. Building the cap as a fan first and dissolving it,
-rather than minting the n-gon directly, is the operator's chosen route; an
-implementation may build the n-gon directly from the ring as long as the result
-is the same single counter-clockwise face (the equivalence check is order-free,
-§8).
+1. Make `v_a`.
+2. If `a ≥ 1`, make the ring edge `(v_a, v_{a−1})`, with the new vertex first.
+3. If `a ≥ 1` and the ring is capped, make the triangle `T_a` (§3.2).
 
-Faces are built with the standard face-create primitive
-([`BMESH_API.md`](../BMESH_API.md) §3 "Creation and deletion"); the ring edges
-minted during the sweep are reused by the cap rather than duplicated, so a
-capped circle is a single connected component (the cap shares its boundary with
-the ring), not a ring plus a disjoint face.
+Then close the ring with the edge `(v_0, v_{n−1})`. Here the older vertex comes
+first. Both kinds of ring edge are made without looking for an edge that already
+joins the two vertices, which matters at `n = 2` (§7). If the ring is capped, the
+closing triangle `T_n` comes last.
+
+Uncapped, this is the whole result: `n` vertices and `n` wire edges. The first
+edge of `v_0` and of `v_1` is `(v_1, v_0)`. For `a ≥ 2` the first edge of `v_a` is
+`(v_a, v_{a−1})`. A cap changes none of these, because each vertex gets its ring
+edge before any spoke.
+
+### 3.2 The fan
+
+`T_a` has the corners `(c, v_{a−1}, v_a)` for `1 ≤ a ≤ n − 1`, and `T_n` has the
+corners `(c, v_{n−1}, v_0)`. The first corner is always on the centre. The ring
+runs counter-clockwise seen from `+z` (§2.1), so the triangles do too, and their
+normals point to `+z`.
+
+A triangle reuses an edge that already joins two of its corners and makes the ones
+that are missing. It takes its sides in this order: last corner to first, first to
+second, second to third. So for a triangle `(c, p, q)`:
+
+1. the spoke `(q, c)`, with the ring vertex first;
+2. the spoke `(c, p)`, with the centre first;
+3. the ring edge between `p` and `q`, which is already there.
+
+Only `T_1` makes two spokes. Each later `T_a` makes `(v_a, c)`, and `T_n` makes
+none. The edges are therefore made in this order:
+
+```
+(v_1, v_0)  (v_1, c)  (c, v_0)        with T_1
+(v_2, v_1)  (v_2, c)                  with T_2
+(v_3, v_2)  (v_3, c)                  with T_3
+   ...
+(v_0, v_{n−1})                        the closing edge, then T_n
+```
+
+The first edge of `c` is `(v_1, c)`, and its disk cycle continues with `(c, v_0)`,
+`(v_2, c)`, `(v_3, c)` and so on. With `cap_tris` set, this is the whole result.
+
+### 3.3 The n-gon
+
+With `cap_tris` clear, the operator paints the UVs (§4) and then runs
+[`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) on the `n` triangles, listed in storage
+order. For `n ≥ 3` they become one face:
+
+- **Its slot.** The n-gon is made while the whole fan is still there, so it takes
+  none of the slots that the fan uses. On a mesh with no free slots it is stored
+  after the last triangle, and the `n` slots before it are left free.
+- **Its first corner.** The union starts at the ring edge of the first triangle
+  listed, which is the one in the lowest face slot. If that is `T_a`, the n-gon is
+  `(v_{a−1}, v_a, v_{a+1}, …)`, with the indices taken modulo `n`. The winding is
+  the fan's. If no face slot was free before the call, `T_1` is the lowest and the
+  n-gon starts at `v_0`. Otherwise any triangle can be the lowest (§3.4).
+- **Its edges.** The ring edges stay, in their slots and with their ends as they
+  were.
+
+Then the centre is deleted, and the spokes and triangles go with it. The slots are
+freed in this order:
+
+1. Take the spokes in the disk order of `c`: `(v_1, c)`, `(c, v_0)`, `(v_2, c)`,
+   `(v_3, c)`, …, `(v_{n−1}, c)`.
+2. For each spoke, free the triangles that are still on it, the one made later
+   first. Then free the spoke.
+3. Free `c`.
+
+Two triangles are on `(v_1, c)`, so `T_2` goes first and then `T_1`. `(c, v_0)`
+takes `T_n` with it. Each later spoke `(v_a, c)` takes `T_{a+1}`, unless that is
+`T_n`, which has gone. The faces are freed in the order
+
+```
+T_2, T_1, T_n, T_3, T_4, …, T_{n−1}
+```
+
+For `n = 3` this is `T_2, T_1, T_3`. New elements take these slots in reverse, the
+last freed first. The call leaves `n` face slots, `n` edge slots and one vertex
+slot free, besides any that were free before and that it did not use.
+
+For `n = 4` on an empty mesh the slots are:
+
+| Slot | Vertices | Edges | Faces |
+|---|---|---|---|
+| 0 | `c`, freed | `(v_1, v_0)` | `T_1`, freed second |
+| 1 | `v_0` | `(v_1, c)`, freed first | `T_2`, freed first |
+| 2 | `v_1` | `(c, v_0)`, freed second | `T_3`, freed fourth |
+| 3 | `v_2` | `(v_2, v_1)` | `T_4`, freed third |
+| 4 | `v_3` | `(v_2, c)`, freed third | the n-gon |
+| 5 | | `(v_3, v_2)` | |
+| 6 | | `(v_3, c)`, freed fourth | |
+| 7 | | `(v_0, v_3)` | |
+
+The next new vertex takes slot 0, the next four edges take 6, 4, 2 and 1, and the
+next four faces take 2, 3, 0 and 1.
+
+A port can make the n-gon without building the fan only if it leaves the same
+slots used and free, in the same order, and starts the n-gon at the same corner.
+Building the fan and dissolving it is the direct way to get this.
+
+### 3.4 Slots that were free before the call
+
+Every element made in §3.1 to §3.3 takes the most recently freed slot of its kind
+that is still free, or a new slot at the end when there is none. The order in which
+elements are made does not change, so the order of the slots can be any.
+
+Take a mesh whose faces 1 and 2 were deleted in that order, and where slot 4 is the
+first one never used. With `n = 3` and the n-gon cap, `T_1` takes slot 2, `T_2`
+slot 1, `T_3` slot 4 and the n-gon slot 5. `T_2` is in the lowest slot, so the n-gon
+is `(v_1, v_2, v_0)`. The dissolve then frees the slots 1, 2 and 4, and the next
+face takes slot 4.
+
+### 3.5 The order of `verts.out`
+
+`verts.out` lists the vertices in storage order. If no vertex slot was free before
+the call, this is the order in which they were made: `c` first where it stays, then
+`v_0, v_1, …`. If some were free, the vertices come in the order of the slots they
+took. The centre is then not always first, and the ring can be out of its angular
+order.
 
 ---
 
@@ -215,15 +313,13 @@ nothing but `inv_matrix · vertex_position`. Two consequences for an implementor
 the centre apex of a fan (all `n` of its corners) lands at exactly `(0.5, 0.5)`
 and each ring vertex's corners agree across the triangles that meet there,
 automatically — no explicit "make the shared corners consistent" step is needed;
-(2) the painting may be done at any point after the cap geometry exists and
-against any cap representation. The reference operator paints the **fan** faces
-and only afterwards dissolves them into the n-gon (§3) for the `cap_tris = false`
-path, but because every surviving boundary loop keeps the UV its ring vertex
-dictates, the dissolved n-gon ends up identically painted as if its loops had
-been painted directly. An implementation that builds the n-gon directly and
-paints each of its loops by vertex position reaches the same result; the
-fan-then-dissolve ordering is an implementation detail the position-keyed formula
-makes invisible.
+(2) the painting may be done at any point after the cap exists. The operator
+paints the fan before it dissolves it (§3.3). Each corner of the n-gon then copies
+its data from the fan's corner on the same ring edge and vertex, so the n-gon has
+the UVs that painting it directly would give.
+
+The same formula applies at one and two segments, where every cap is a fan. §7
+lists the UVs.
 
 Note the doubly-degenerate corner: when `radius = 0` (§7) **and** the ring is
 capped **and** `calc_uvs` is set, the `0.5 / radius` scale factor above divides
@@ -256,59 +352,67 @@ fn create_circle(mesh: &mut Mesh, params: CreateCircleParams) -> Vec<Vertex> {
     }
     let r = params.radius;
 
-    // Optional centre apex at the transformed local origin (§2.2).
+    // The centre comes first (§2.2).
     let centre = if params.cap_ends {
         Some(mesh.vertex_create(params.matrix.transform_point(vec3(0.0, 0.0, 0.0)), None))
     } else {
         None
     };
+    if n < 0 {
+        return Vec::new(); // the centre stays, and is not returned (§7)
+    }
 
     // Ring vertices, evenly spaced and wound CCW from +z (§2.1), each
     // transformed at creation (§2.3). Ring edges + optional fan triangles
     // are wired as the sweep proceeds (§3).
-    let mut ring = Vec::with_capacity(n);
+    let mut ring = Vec::with_capacity(n as usize);
+    let mut fan = Vec::new();
     for a in 0..n {
         let theta = std::f32::consts::TAU * (a as f32) / (n as f32);
         let local = vec3(-r * theta.sin(), r * theta.cos(), 0.0);
         let v = mesh.vertex_create(params.matrix.transform_point(local), None);
         if let Some(&prev) = ring.last() {
-            mesh.edge_create(prev, v);
+            // The new vertex is the first end, and no edge is looked up (§3.1).
+            mesh.edge_create(v, prev);
             if let Some(c) = centre {
-                mesh.face_create_verts(&[c, prev, v], /*reuse_edges=*/ true);
+                fan.push(mesh.face_create_verts(&[c, prev, v], /*reuse_edges=*/ true));
             }
         }
         ring.push(v);
     }
 
-    // Close the ring, and close the fan (§3).
-    mesh.edge_create(*ring.last().unwrap(), ring[0]);
+    // Close the ring, here with the older vertex first, and then the fan (§3.1).
+    // At n = 1 a port leaves out the self-edge and the corner on it (§7).
+    let (first, last) = (ring[0], ring[ring.len() - 1]);
+    if n > 1 {
+        mesh.edge_create(first, last);
+    }
     if let Some(c) = centre {
-        mesh.face_create_verts(&[c, *ring.last().unwrap(), ring[0]], true);
+        let closing = if n > 1 { vec![c, last, first] } else { vec![c, first] };
+        fan.push(mesh.face_create_verts(&closing, /*reuse_edges=*/ true));
     }
 
-    // Optional radial UV unwrap on the cap, if a UV layer exists (§4).
+    // Optional radial UV unwrap on the cap, if a UV layer exists (§4). The fan is
+    // painted before the dissolve, and the n-gon's corners copy its UVs.
     if params.cap_ends && params.calc_uvs {
         if let Some(uv) = mesh.loop_uv_layer() {
-            paint_circle_uvs(mesh, uv, &params.matrix, r);
+            paint_circle_uvs(mesh, &fan, uv, &params.matrix, r);
         }
     }
 
-    // n-gon cap = build the fan, then dissolve it into one face (§3). This
-    // removes the spoke edges and the now-isolated centre vertex.
+    // The n-gon cap dissolves the fan, with its faces in storage order (§3.3). At
+    // n = 1 and 2 the dissolve finds nothing to merge, and the centre stays (§7).
+    let mut created: Vec<Vertex> = centre.into_iter().chain(ring).collect();
     if params.cap_ends && !params.cap_tris {
-        mesh.dissolve_faces(/* the freshly-created fan faces */);
+        mesh.sort_by_storage(&mut fan);
+        mesh.dissolve_faces(&fan);
+        created.retain(|&v| mesh.is_live(v));
     }
 
     // Face normals are computed for the new faces; selection flush is the
     // wrapper's post-pass, not part of the bare primitive (§1).
-    //
-    // `verts.out` reports the centre first (when it survives — fan cap) then
-    // the ring in creation order (§1, §8): prepend the surviving centre so the
-    // returned buffer is self-consistent with §1/§8 (centre leads the ring).
-    match centre {
-        Some(c) if params.cap_tris => std::iter::once(c).chain(ring).collect(),
-        _ => ring, // n-gon cap dissolved its centre; uncapped never had one
-    }
+    mesh.sort_by_storage(&mut created); // `verts.out` (§3.5)
+    created
 }
 ```
 
@@ -325,9 +429,11 @@ additionally performs the region-merge surgery of dissolve-faces.
 
 ## 6. Element-count delta
 
-Create-circle's count delta depends on `segments` (`n`) and the two cap flags:
+The counts depend on `segments` (`n`) and the two cap flags. The formulas and the
+Euler checks below hold for `n ≥ 3`. For smaller values, zero and negative ones
+included, see §7.
 
-**Uncapped (`cap_ends = false`)** — a bare wire loop:
+**Uncapped (`cap_ends = false`)**, a bare wire loop:
 
 ```
 ΔV = n
@@ -372,16 +478,71 @@ element, so the post-op totals are the pre-op totals plus the above.
   no edges, no centre. A parity implementation must reproduce the no-op, not
   clamp up to a triangle.
 
-- **`segments = 1` or `2` — degenerate.** The bare primitive does **not** clamp
-  to a minimum of `3`. With `segments = 1` there is a single vertex and the
-  closing edge degenerates (a self-edge from the vertex to itself); with
-  `segments = 2` there are two vertices and the forward plus closing edges form
-  a doubled edge between them, and any cap is a degenerate zero-area sliver.
-  These are accepted but ill-formed; the editor-facing add-operator clamps
-  `segments` to `≥ 3` before invoking the primitive, so well-formed callers
-  never hit them. A parity implementation should match the bare primitive's
-  permissive behaviour (build the degenerate output) rather than erroring, and
-  leave the `≥ 3` clamp to the editor layer.
+- **`segments = 2`.** The steps of §3.1 and §3.2 run unchanged. The closing edge
+  does not reuse the first ring edge, so two parallel edges join `v_0` and `v_1`.
+  On a mesh with no free slots:
+
+  | | Uncapped | Either cap |
+  |---|---|---|
+  | `(V, E, F)` | `(2, 2, 0)` | `(3, 4, 2)` |
+  | vertices | `v_0`, `v_1` | `c`, `v_0`, `v_1` |
+  | edges | `(v_1, v_0)`, `(v_0, v_1)` | `(v_1, v_0)`, `(v_1, c)`, `(c, v_0)`, `(v_0, v_1)` |
+  | faces | none | `(c, v_0, v_1)`, `(c, v_1, v_0)` |
+  | `verts.out` | `v_0`, `v_1` | `c`, `v_0`, `v_1` |
+
+  Each triangle looks up the edge between `v_0` and `v_1` and finds the first one,
+  `(v_1, v_0)`. Both triangles are on it, and the closing edge stays a wire. The
+  first edge of `v_0` and of `v_1` is `(v_1, v_0)`, and the first edge of `c` is
+  `(v_1, c)`. With `calc_uvs` and a UV layer, every corner on `c` gets
+  `(0.5, 0.5)`, on `v_0` `(0.5, 1)` and on `v_1` `(0.5, 0)`.
+
+  The n-gon cap gives the same mesh as the fan cap. Each side of the two triangles
+  has both of them on it, so their union has no boundary edge to build a face from.
+  The join is declined ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §4.3) and both
+  triangles stay, with the centre. Nothing is freed.
+
+- **`segments = 1`.** The closing edge joins `v_0` to itself. On a mesh with no free
+  slots BMesh gives:
+
+  | | Uncapped | Either cap |
+  |---|---|---|
+  | `(V, E, F)` | `(1, 1, 0)` | `(2, 2, 1)` |
+  | vertices | `v_0` | `c`, `v_0` |
+  | edges | `(v_0, v_0)` | `(v_0, v_0)`, `(v_0, c)` |
+  | faces | none | `(c, v_0, v_0)` |
+  | `verts.out` | `v_0` | `c`, `v_0` |
+
+  The corners of the face are on the edges `(v_0, c)`, `(v_0, v_0)` and `(v_0, c)`,
+  and their UVs are `(0.5, 0.5)`, `(0.5, 1)` and `(0.5, 1)`. The first edge of `v_0`
+  is the self-edge, and the first edge of `c` is the spoke. The n-gon cap is not
+  dissolved here either: a region of one face is skipped
+  ([`DISSOLVE_FACES.md`](DISSOLVE_FACES.md) §3.1).
+
+  Do not reproduce the self-edge or the repeated corner on it. The self-edge breaks
+  the rule that an edge has two distinct ends
+  ([`RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §5.1). A port leaves
+  both out, as create-cone does ([`CREATE_CONE.md`](CREATE_CONE.md) §7), and keeps
+  the rest:
+
+  | | Uncapped | Either cap |
+  |---|---|---|
+  | `(V, E, F)` | `(1, 0, 0)` | `(2, 1, 1)` |
+  | edges | none | `(v_0, c)` |
+  | faces | none | `(c, v_0)`, both corners on the spoke |
+  | `verts.out` | `v_0` | `c`, `v_0` |
+
+  The corners' UVs are `(0.5, 0.5)` and `(0.5, 1)`. The spoke is then the first edge
+  of both vertices, and uncapped `v_0` has no edge. BMesh's self-edge takes an edge
+  slot before the spoke does. A port takes none for it, so the spoke gets that slot.
+
+- **Negative `segments`.** Only zero returns before anything is made. With a cap, the
+  centre is made, the ring loop does not run, and the operator returns. The mesh has
+  one new loose vertex, at the transformed origin, and `verts.out` is empty.
+  Uncapped, nothing is made.
+
+- **Callers.** The editor-facing add-operator raises `segments` to at least `3`. The
+  bare primitive does not, and a port must not panic or return an error for a
+  smaller value.
 
 - **`radius = 0` — a fully collapsed ring.** With a zero radius every ring
   vertex lands on the local origin, coincident with the centre (when capped).
@@ -422,10 +583,8 @@ element, so the post-op totals are the pre-op totals plus the above.
   honoured per-vertex; the circle becomes an ellipse but the topology and
   winding are unchanged.
 
-- **No failure mode (for `segments ≥ 1`).** As with the other constructors,
-  there is no precondition a caller can violate. Any finite `radius` (including
-  `0`, which collapses) and any finite matrix produce a valid circle;
-  `segments = 0` is the one input that produces nothing at all.
+- **No failure mode.** There is no precondition a caller can violate. Any finite
+  `radius` and any finite matrix produce a circle for `segments ≥ 1`.
 
 ---
 
@@ -433,7 +592,8 @@ element, so the post-op totals are the pre-op totals plus the above.
 
 Two create-circle implementations are compatible if, for matching parameters,
 the post-operator meshes are **isomorphic per
-[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)**. The observable contract:
+[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md)** and store their elements in the
+same order. The observable contract:
 
 - **Topology / counts** — the `ΔV / ΔE / ΔF / ΔLoops` of §6 for the relevant
   cap configuration, and the connectivity: an `n`-cycle of edges; for a fan cap,
@@ -467,15 +627,15 @@ the post-operator meshes are **isomorphic per
   [`CREATE_CUBE.md`](CREATE_CUBE.md) §8, and the create-vert customdata axis,
   [`CREATE_VERT.md`](CREATE_VERT.md) §5.1).
 
-- **`verts.out` order** — the ring-creation order of §2.1 (vertex `a` at angle
-  `2π a / n`), with the centre vertex's slot position determined by its
-  creation order (it is created first, before the ring, when present). This is
-  *not* captured by an isomorphism comparison (which is order-free); pinning the
-  slot order needs an explicit index-by-index check of the reported vertex
-  buffer against the expected angular sequence, which in turn needs a
-  slot-surfacing FFI extension (the same `verts.out` caveat as create-grid,
-  [`CREATE_GRID.md`](CREATE_GRID.md) §8, and create-cube,
-  [`CREATE_CUBE.md`](CREATE_CUBE.md) §8).
+- **Storage order**: the places of the vertices, edges and faces, the two ends of each
+  edge in order, each face's first corner, each vertex's first edge, and the slots
+  left free with the order in which they are reused (§3). An isomorphism comparison
+  sees none of this. Compare the meshes by place in storage, then make loose
+  elements of each kind until every free slot is used, and compare their places.
+
+- **`verts.out` order**: storage order (§3.5). Compare the buffers index by index, on
+  a mesh with free vertex slots as well as on one with none, where storage order and
+  creation order are the same.
 
 ### 8.1 Strong A/B cases
 
@@ -516,11 +676,16 @@ the post-operator meshes are **isomorphic per
   precedents ([`CREATE_GRID.md`](CREATE_GRID.md) §8.1,
   [`CREATE_CUBE.md`](CREATE_CUBE.md) §8.1).
 
-- **`calc_uvs` radial net (documented, layer-aware).** With a per-loop UV layer
-  registered on the mesh, build a capped circle with `calc_uvs = true` and
-  compare a layer-aware canonical form: the radial unwrap lands on both sides.
-  Pinned only when the canonical form captures the UV layer (§8); listed as the
-  natural UV-axis follow-up.
+- **`calc_uvs` radial net.** With a per-loop UV layer on the mesh, build a capped
+  circle with `calc_uvs = true` and compare the UV of every corner.
+
+- **Slots.** For each cap mode at 3, 4 and 8 segments, compare storage order as
+  described in §8. Repeat on a mesh with free slots of each kind, deleted so that
+  `T_1` does not take the lowest one. Otherwise an n-gon that always starts at `v_0`
+  passes.
+
+- **Low and negative `segments`.** Build each cap mode at 2, 1 and −1 segments and
+  compare with the tables of §7.
 
 ---
 
@@ -542,14 +707,15 @@ the post-operator meshes are **isomorphic per
 
 - **The other round constructors** (cone, uv-sphere) elaborate on create-circle:
   the cone is, in effect, two circles (rings of possibly different radii) joined
-  by a side wall, and reuses the same ring layout, the same counter-clockwise
-  winding choice, and the same optional cap. Create-circle is the simplest round
+  by a side wall, with the same even spacing and the same optional cap. Its rings
+  run clockwise seen from `+z`, where create-circle's runs counter-clockwise
+  ([`CREATE_CONE.md`](CREATE_CONE.md) §2.1). Create-circle is the simplest round
   constructor and the clearest example of the "evenly-spaced ring + optional
   fan-or-n-gon cap" pattern the curved constructors build on.
 
 - **The face-create primitive**
   ([`BMESH_API.md`](../BMESH_API.md) §3 "Creation and deletion") builds the fan
-  triangles (or the n-gon), and the **dissolve-faces** region-merge turns the fan
+  triangles, and the **dissolve-faces** region-merge turns the fan
   into an n-gon for the `cap_tris = false` path (§3) — the one place
   create-circle performs Euler surgery beyond bare creation, distinguishing it
   from create-grid and create-cube, which only *create* faces.

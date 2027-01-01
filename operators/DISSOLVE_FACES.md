@@ -889,7 +889,7 @@ was *minted*, and the mint is not unconditional. State the domain:
 |---|---|---|---|
 | Succeeds; no double, or a double under the **report** form (§4.1.7) | `n` (by name) | 1 | **`−(n − 1)`** |
 | Succeeds; a double resolved by **reuse** (§4.1.7) | `n` (by name) | 0 — the fresh union is minted and then killed; the pre-existing coincident face is returned in its place | **`−n`** |
-| Fails (§4.3: over-shared edge, or the boundary will not chain) | 0 | 0 | **`0`** |
+| Fails (§4.3: over-shared edge, no boundary edge, or the boundary will not chain) | 0 | 0 | **`0`** |
 
 So the naive `−(n − 1)` holds **on a successful join of `n ≥ 2` faces
 whose double, if any, is not resolved by reuse**. A reuse-resolved double
@@ -1358,15 +1358,20 @@ on failure. Failure modes the operator must handle:
   pathological boundary shapes — disconnected components, missing
   edges due to fixture bugs, or perimeters that fork at a shared
   vertex.
+- **No boundary edge.** When every edge of the region has a region count of two,
+  the union has no perimeter to build a face from, and the join is declined.
+  Create-circle's two-segment cap is such a region: two triangles on the same
+  three edges ([`CREATE_CIRCLE.md`](CREATE_CIRCLE.md) §7). The faces of a closed
+  surface are another.
 - **Genus > 0 union** (face with a hole). BMesh's face representation
   does not permit a face with an interior hole loop, so a region whose
   union *encloses* an unselected interior face manifests as a
   disconnected boundary (outer loop + hole loop) which the
   boundary-chaining step above rejects.
 
-Both failure modes are detected **before any surgery**: the over-shared reject
-happens during the classification scan, and the boundary-chaining failure
-happens while constructing the union, which is still ahead of both kill steps
+Every failure is detected before any surgery. The over-shared reject happens
+during the classification scan, a missing boundary is found at the end of that
+scan, and the boundary-chaining failure happens while constructing the union, which is still ahead of both kill steps
 (§4.1). So a failed join of a region deletes and creates nothing. It does leave
 internal marks on the interior edges and buried vertices it had found
 ([`../RADIAL_EDGE_STRUCTURE.md`](../RADIAL_EDGE_STRUCTURE.md) §9, *Marks left by
@@ -1429,9 +1434,8 @@ interior spokes die as part of the centre's disk. The reference goes
 same four spokes but leaves the centre behind as a loose vertex: `9 V`,
 not 8. Implement the vertex channel.
 
-The genuine failure cases of §4.3 are the non-manifold-edge case and
-the boundary-cannot-chain case; the operator does **not** specifically
-fail on "two faces share two edges" inputs unless those inputs happen
+The failure cases of §4.3 are an over-shared edge, no boundary edge and a
+boundary that cannot chain. The operator does **not** specifically fail on "two faces share two edges" inputs unless those inputs happen
 to also trigger one of those underlying conditions.
 
 ### 4.5 Why `BM_faces_join` and not `BM_faces_join_pair`
@@ -1939,7 +1943,7 @@ kills, plus the shared chord swept at the end).
 | Multi-face manifold region (`i_kept == 0`, so `s == 0`) | `BM_faces_join` once. Every input face has a manifold interior edge or a region-enclosed vert, so the cascade takes all of them. | `−(n−1) F, −(i_total − i_kept) E, −m V` — here that is simply `−i_total E`. | Same. §5's delete finds nothing to do and is skipped. |
 | Multi-face region with keep-alive interior edges, but every input face still has *some* manifold interior edge or region-enclosed vert (`i_kept > 0`, `s == 0`) | `BM_faces_join` once; the `i_kept` edges are left untouched. | `−(n−1) F, −(i_total − i_kept) E, −m V`. The `i_kept` edges survive, keeping their out-of-region radial loops. | Same. §5 skipped. |
 | **Multi-face region with `s > 0` survivors** — some input face's *only* interior edges are keep-alive, and it has no region-enclosed vert | `BM_faces_join` once. The union is constructed over the whole region's boundary, but the cascade never reaches the `s` survivor faces. | `−(n−1) + s` **F**, `−(i_total − i_kept) E, −m V`. The union **overlaps** the `s` survivors. When `s == n` (every interior edge is keep-alive and no vert is enclosed) this is `+1 F, 0 E, 0 V` and the join deletes *nothing*. | `−(n−1) F, −(i_total − i_kept) E, −m V` — §5's delete removes the `s` survivors, restoring the naive arithmetic. **This row is the only place the two columns differ, and it is where a pairwise-splice implementation diverges from the reference.** The edge term assumes the survivor's keep-alive edges still carry an out-of-region face once *every* region is done; when they do not, the **faces**-context delete sweeps them as well (§5.2) and the whole-call edge delta drops further. |
-| Multi-face region, join fails (it has an over-shared edge, its boundary cannot chain into a simple cycle, or the union would need a hole) | `BM_faces_join` returns null, with no element created or deleted (§4.3). | No change. | No change — the input faces survive; §5's flag is cleared for them. |
+| Multi-face region, join fails (it has an over-shared edge, it has no boundary edge, its boundary cannot chain into a simple cycle, or the union would need a hole) | `BM_faces_join` returns null, with no element created or deleted (§4.3). | No change. | No change — the input faces survive; §5's flag is cleared for them. |
 | Multi-face region, double face produced | Join succeeds; the union has the edge cycle of an existing face (§4.2). | With the report-the-double calling form (the one the operator and the shim use): **both** the union and the pre-existing face are alive. | `−n F, −(i_total − i_kept) E, −m V`. The operator kills the fresh union and adopts the pre-existing face as the `region.out` result. |
 
 With `use_verts = true`, every row above is additionally subject to the
