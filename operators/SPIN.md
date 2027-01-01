@@ -111,9 +111,9 @@ The same picture generalises:
   With `use_merge` nothing is deleted: the original and the `steps − 1`
   intermediate caps stay inside the closed tube, and the weld removes the
   final cap, which duplicates the original (§6.2).
-- **Profile = vert.** Each step extrudes the running vert (per-vertex
-  extrude, [`EXTRUDE.md`](EXTRUDE.md) §11) into a new vert one step round,
-  joined by a wire edge — the sweep traces a polyline approximating the
+- **Profile = vert.** Each step extrudes the running vert (the isolated-vert
+  wire of region extrude, [`EXTRUDE.md`](EXTRUDE.md) §3.5) into a new vert one
+  step round, joined by a wire edge — the sweep traces a polyline approximating the
   circle.
 - **`use_duplicate = true`.** No walls. Each step *duplicates the original
   profile* and rotates the copy to that step's angle. The output is a fan of
@@ -620,7 +620,7 @@ follow directly from the per-step primitive.
 Let the profile have `V` verts, `E` edges, `F` faces, with `B` of the edges on
 the profile's *open boundary* (the edges that get walls under extrude — for a
 single face profile `B = F`'s perimeter; for an edge profile `B = E`; for a
-vert profile `B = 0` and the per-vertex-extrude wire path applies). Let `Bv`
+vert profile `B = 0` and the isolated-vert wire path applies). Let `Bv`
 be the number of *distinct verts* on that boundary. Each extrude step adds one
 vertical edge per boundary *vert*, not per boundary edge
 ([`EXTRUDE.md`](EXTRUDE.md) §4.5), so the two counts differ when the boundary
@@ -699,6 +699,30 @@ faces of the profile); it is never the empty post-fuse remainder. A test that
 wants to compare the *whole* result compares the full canonical mesh, not the
 returned slot — but the returned *count* still pins this leading-edge contract
 and must read one ring's worth, not zero, after a merge.
+
+### 6.5 Storage order of a vert profile
+
+In extrude mode, a profile of verts alone follows the rules for isolated verts in a region
+extrude ([`EXTRUDE.md`](EXTRUDE.md) §3.4, §3.5) at every step:
+
+- The step copies the verts of the running ring in storage order, before it makes any wire.
+  At step 1 the order in which the caller named them has no effect, and a vert named twice
+  is copied once.
+- Each copy, and then each wire, takes the newest-freed slot of its kind, and a new one when
+  none is left. The order of the wires within one step is not fixed.
+- A wire stores the vert of the running ring first and its copy second. It stores them the
+  other way round if the running vert is the first end of its only edge and that edge has no
+  face. The copy is then the first end of its own only edge, so the wires of all later steps
+  are turned too.
+
+If at least one step runs and there is no merge, `geom_last.out` lists the last ring in
+storage order. For example, name the isolated verts `2, 0, 1` in a mesh with no free slots.
+Each step stores the copies of `0`, `1` and `2` in that order, and the output is the last
+three.
+
+With a merge (§5.2), the output is the penultimate ring (§5.5), also in storage order. The
+weld then replaces each copy of the final step by its original vert, in the wires too. With
+`steps = 0` the output is `geom` as the caller gave it, repeats included.
 
 ---
 
@@ -854,11 +878,13 @@ profile, the post-spin meshes are **isomorphic per
   bit-equality is not part of the contract);
 - the internal ordering of the swept rings and bands (incidence and winding
   are observable; the order in which the operator created the elements is not
-  — canonicalise per [`MESH_COMPARISON.md`](../MESH_COMPARISON.md));
+  part of this comparison — canonicalise per [`MESH_COMPARISON.md`](../MESH_COMPARISON.md));
 - the exact contents of `geom_last.out`'s *ordering* (the set of surviving
   leading-edge elements is part of the contract — and after a full-revolution
-  merge that set is the penultimate ring, §5.5, not the weld remainder; their
-  order in the slot is not observable).
+  merge that set is the penultimate ring, §5.5, not the weld remainder).
+
+A comparison of the meshes as stored can also check what §6.5 gives for a vert profile: the
+slots of the copies, the stored ends of the wires and the order of `geom_last.out`.
 
 What *is* part of the contract and must match exactly: the topology (incidence)
 of the whole swept surface, the consistent winding across all bands (§4.2),

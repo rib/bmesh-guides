@@ -449,7 +449,7 @@ For the first row, with `h0` and `h1` the vertices extruded from `w0` and `w1`:
 
    flag = false                      flag = true (swap fires)
    e' stores w0, w1                  e' stores w1, w0
-   wall cycle:  w0 → w1 → h1 → h0    wall cycle:  w0 → h0 → h1 → w1
+   wall cycle:  w1 → w0 → h0 → h1    wall cycle:  w0 → w1 → h1 → h0
                 (one orientation)                 (reversed orientation)
 ```
 

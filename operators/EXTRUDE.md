@@ -650,13 +650,14 @@ clears hidden. A smooth source therefore
 gives a smooth wall, a tagged source gives a tagged wall, and a hidden source
 still gives a visible wall. A wall with no source face keeps the flags of a new
 face: all clear, so it is flat, visible and untagged, even if the deleted input
-face was tagged. Edge-only extrude (§10) builds its walls with the same copy,
-so the rule there is identical. Discrete extrude (§9) differs; its walls
+face was tagged. Edge-only extrude (§10) uses the same copy, but
+reads it on the wall's bottom edge, which can be a parallel edge instead of the
+named one (§10.1). Discrete extrude (§9) differs; its walls
 copy the original face itself and keep hidden.
 
-The wall's own edges are not touched by this copy. Its bottom edge is
-`e_old` and its top edge is `e_dup` (flags from §3.4). §4.4 gives the flags
-of its two vertical edges.
+In a region extrude, the wall's bottom edge is `e_old` and its top edge is
+`e_dup` (flags from §3.4). The copy above changes no edge of the wall. §4.4
+gives the flags of the two vertical edges.
 
 ### 4.4 Vertical edge hflag inference
 
@@ -1708,7 +1709,10 @@ a deleted face. It kills the originals in storage order, not in the caller's ord
 ([`DELETE.md`](DELETE.md) §3.1).
 
 The output buffer `faces.out` holds the copied faces, hidden ones included, in
-storage order. It does not hold the walls.
+the storage order of the copies. It does not hold the walls, and there is no output for
+verts or edges. The copies are made in the caller's order and each takes the
+newest-freed face slot, so with free slots before the call the list can be in neither
+the caller's order nor the storage order of the originals.
 
 The discrete variant has no `edges_exclude`, no `use_keep_orig` (every
 input face is, by definition, extruded; keeping the original would mean
@@ -1801,12 +1805,18 @@ The phases:
    region radial count is 0). If the mesh has the skin layer, clear the
    root flag on every duplicate vert, as region extrude does (§3.4).
    Originals keep theirs.
+
+   The ends are named along with the edges. So the copies of all the ends are
+   made first, in the storage order of the originals, then the copies of the edges, in the
+   storage order of theirs. The caller's order has no effect. Each copy takes the
+   newest-freed slot of its kind, and a new one when none is left.
 3. **Build a wall per input edge.** For each boundary-map entry, build a
-   four-vert quad spanning the original and duplicate edges. Winding
+   four-vert quad over the ends of the original and of its duplicate. Winding
    uses the adjacent branch of §5's rule on every edge: `reverse_wall`
    is true when the original edge's radial entry loop starts at its
    first vert, and true when the edge has no loop, then combined with
-   `use_normal_flip` as in region extrude.
+   `use_normal_flip` as in region extrude. The wall's first corner is the first
+   vert of that order. §10.1 says which edges the wall is built on.
 
    Walls share verticals, and store their ends, as in §4.5. Where both of a
    wall's verticals are missing, the one at the first corner is made before
@@ -1826,17 +1836,99 @@ because they may still be attached to non-input faces in the surround.
 The result is "each input edge has a quad lifted off it; if the input
 was a contiguous strip of edges, the quads form a continuous ribbon".
 
-The wall's loop customdata uses the same "other loop across the original
-edge" rule as §4.3 — each wall column copies from the source loop the
-adjacent face has on the original edge (when there is one). Unlike region
-extrude, edge-only extrude has *no input face*, so a wire input edge has
-no other radial loop at all; in that genuinely-faceless case the wall's
-loop customdata is default-initialised.
+The wall takes its loop customdata, and the face data of §4.3, by the rule of
+§4.3, read on the wall's bottom edge (§10.1). If no face was on that edge, they have
+their default values.
 
 The edge-only variant is useful for extruding the boundary of a
 sub-mesh, or for growing ribbons from open edge curves. It is
 structurally simpler than region extrude because there's no interior to
 delete.
+
+### 10.1 The edges of a wall, and parallel edges
+
+An edge-only wall is built from its four verts alone. Each of its edges is looked up
+by its two ends, and created if there is none. With `a` and `b` the wall's first and
+second corner and `a'` and `b'` their copies, the steps are:
+
+1. the vertical `(a', a)`: looked up, or created with these stored ends;
+2. the bottom edge: looked up from `a` to `b`;
+3. the vertical `(b, b')`: looked up, or created with these stored ends;
+4. the top edge: looked up from `b'` to `a'`.
+
+The lookup is the one of [`BMESH_API.md`](../BMESH_API.md) §6. It returns the first
+edge that it meets in the two disk cycles. As a rule that is the oldest edge between the two
+verts. The bottom and the top are always found.
+
+With two parallel edges between the same verts, the edge found need not be the one named.
+Suppose first that the lookups from `a` to `b` and from `b` to `a` find the same edge. Call
+it the *front* edge and the other one the *back* edge. The table and the rules for two named
+edges below assume this. Every wall between these verts then stands on the front edge,
+whichever edge was named:
+
+| What the wall gets | Where it comes from |
+|---|---|
+| Bottom edge | The front edge. |
+| Top edge | The copy of the named edge. If both are named, the copy that was made first, which is that of the edge stored first. |
+| Winding | The named edge: its stored ends and its own radial entry. |
+| Loop and face data | The face that §4.3 finds on the front edge. |
+
+So when the back edge alone is named, it gets no wall, and a face on it gives the wall its
+direction but no data. The copy still has the back edge's attributes and flags.
+
+If both edges are named, both are copied and two walls are built on the same four verts
+and the same four edges. The copy made second has no face, and the back edge gains
+none. The front edge is usually the one stored first. After a slot was reused or an edge
+end was moved, it need not be, and then the walls join one edge to the copy of the other.
+
+The two walls are built in the order of the boundary map, which is not fixed. The order
+can change the winding of the front edge's wall:
+
+- The back edge's wall does not depend on the order, as no wall is ever added to the back
+  edge.
+- If the front edge's wall is built first, its winding comes from the faces that were on
+  the front edge before the call, or from the rule for an edge with no loop.
+- If it is built second, the back edge's wall is already the radial entry of the front
+  edge and gives the winding. The front edge's wall then runs against the back edge's
+  wall with `use_normal_flip` clear, and the same way with it set.
+
+For example, take two loose edges that are both stored as `(0, 1)`, name both, and leave
+the flip clear. If the front edge's wall is built first, both walls have the corners
+`1, 0, 0', 1'`. If it is built second, it has `0, 1, 1', 0'`.
+
+Both walls take their data from the same face in either order. The first wall goes in
+directly after the radial entry and becomes the entry. The second goes in after the first,
+and so before the same loop. With no face on the front edge, both have default data.
+
+The two lookups can find different edges once an edge end or a disk anchor was moved
+([`BMESH_API.md`](../BMESH_API.md) §6). There is then no single front edge. For each wall in
+turn, take the winding from the named edge's radial entry at that moment, which may be an
+earlier wall, then look up the bottom from `a` to `b`, and read the data on the edge found.
+The top is as in the table. With both edges named, the order of the walls can change the
+winding, the bottom edge and the data of either wall.
+
+A region extrude does not look up the bottom or the top. Its walls, those of named loose
+edges included, stand on the boundary edge itself and on that edge's own copy, so two
+named parallel edges get a wall each. It looks up the verticals only (§4.5).
+
+### 10.2 Output
+
+The output buffer `geom.out` holds, in this order:
+
+1. the copied verts;
+2. the copied edges;
+3. the walls.
+
+Each of the three groups is in the storage order of its own elements. The verticals are not in
+the buffer, and no original is. Copies of hidden elements are hidden, and are listed like
+the others.
+
+This differs from region extrude, whose `geom.out` has no walls (§12). A caller that moves the
+output has to move the verts only, as with a region.
+
+No face is copied or deleted, so the walls are the only new faces. Each takes the
+newest-freed face slot, and a new one when none is left. Which slots hold walls is therefore
+fixed. Which wall is in which of them depends on the order of the walls.
 
 ---
 
@@ -1850,9 +1942,16 @@ input. For each input vert:
 1. Create a duplicate vert at the same position, with the original as
    its example. It takes the original's attributes and every header flag
    except selection, hidden and the tag included
-   ([`BMESH_API.md`](../BMESH_API.md) §9).
+   ([`BMESH_API.md`](../BMESH_API.md) §9). It also takes the original's stored
+   normal as it is, stale or not.
 2. Connect the original to the duplicate with a fresh wire edge. The edge
    gets the creation defaults (§4.4).
+
+The verts are taken in the caller's order, each with its wire before the next vert. Each
+new element takes the newest-freed slot of its kind, and a new one when none is left.
+A vert named twice gets two duplicates and two wires, and all of them are in the output.
+The wire-endpoint rule below reads the mesh as it is at that moment: naming a loose vert
+`0` twice stores the first wire as `(0, 0')` and the second as `(0'', 0)`.
 
 The result is a set of "antennae" sticking out from the original verts;
 the caller typically translates the duplicates outward to grow a wire
@@ -1863,6 +1962,22 @@ was a *wire endpoint* (i.e. only attached to wire edges, with the vert
 being `v1` of its sole edge), the operator swaps original and duplicate
 in the wire edge it builds so the new wire continues to wind outward
 from existing wires.
+
+The operator does not refresh normals on return, unlike the other three. The stored
+normals of the originals do not change, and each duplicate still has its
+original's. A caller can therefore move the duplicates along their stored normals without a
+refresh.
+
+There are two output buffers. `verts.out` holds the duplicates and `edges.out` the new
+wires. Each is in the storage order of its own elements, hidden duplicates included. With
+free slots before the call, neither need be in the caller's order, and the two can differ
+from each other: entry `i` of `edges.out` need not end at entry `i` of `verts.out`. To pair
+them, read the ends of each wire.
+
+For example, name verts `2, 0, 1` in that order, with two free vert slots before all the
+verts and no free edge slot. The later of the two slots was freed last. The copy of `2`
+takes it, the copy of `0` takes the other, and the copy of `1` is stored at the end.
+`verts.out` is then `0', 2', 1'`, while `edges.out` is the wires of `2`, `0` and `1`.
 
 If the mesh has the skin layer (§3.4), the operator clears the root flag
 on each input vert right after creating its duplicate. The duplicate
@@ -1900,6 +2015,10 @@ the walls are the side surfaces, and the result is a closed, thick shell.
 ---
 
 ## 12. Output and downstream contracts
+
+This section covers region extrude only. The outputs of the others are in §9
+(`faces.out` of discrete extrude), §10.2 (`geom.out` of edge-only extrude) and §11.1
+(`verts.out` and `edges.out` of per-vertex extrude).
 
 After a successful region extrude, the operator exposes one element
 buffer, `geom.out`, containing the **lifted duplicate only**:
@@ -2010,6 +2129,18 @@ whose vert is the first corner of every wall there, or the second corner of ever
 there; a vertical with one wall is the simplest case. Compare these always. The ends of
 any other vertical depend on which wall was built first. If both meshes build the walls
 in one order, the slots and stored ends of all verticals must agree.
+
+The other three variants can be compared as stored too:
+
+- Discrete extrude: everything. The order of its walls is fixed (§9).
+- Edge-only extrude: the places of the copies, the slots that hold walls, and the order of
+  `geom.out` (§10.2). Which wall is where, the places of the verticals, and the
+  stored ends of a vertical that several walls share follow from the order of the walls. If
+  two parallel edges are both named, so do the winding of their walls and, where the two
+  lookup directions find different edges, the bottom edges and the data (§10.1). Compare
+  these only if both meshes build the walls in one order.
+- Per-vertex extrude: everything, the order of both buffers and the stored normals before
+  any refresh included (§11.1).
 
 The walls that `use_dissolve_ortho_edges` picks must be the same. The sum, its
 order, the fallback and the cutoff of §7.2 are part of the contract, on the
