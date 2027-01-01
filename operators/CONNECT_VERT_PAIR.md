@@ -298,9 +298,14 @@ The first state holds *A*, has length 0 and has no arrival. To add a step, compu
 point, then add `(point - last_point).length()` to the length. The point on an edge is
 `crossing(first, second)`, with the edge's ends in the order the edge stores them.
 
-**Each element is stepped onto once.** An edge or vertex is marked as soon as any state steps
-onto it, and *A* is marked at the start. No state steps onto a marked element again. The
-mark stays even if the state that made it leads nowhere.
+**Marks.** An edge or vertex is marked as soon as any state steps onto it, and *A* is marked
+at the start. A marked element is ignored when steps are looked for. The mark stays even if
+the state that made it leads nowhere.
+
+The mark is tested when an element is looked at, and not again when the step is taken. Inside
+a face, all sides are looked at before the first step onto a side, and all corners before the
+first step onto a corner. An element is therefore stepped onto once, with one exception: one
+search of a face can step onto the same element in both directions (§4.3).
 
 ### 4.2 Stepping a state
 
@@ -378,6 +383,20 @@ What follows from this:
 - Marked elements are ignored before anything is compared. If the nearest side is marked,
   the next one in that direction is taken.
 - On a tie the earlier one stays, and so a side beats a corner.
+- Both directions can name the same element, and then both steps are taken. They make two
+  states of equal length, and the second counts as a further step in §4.4. The extra state can
+  change which of two equal routes is taken. It needs a face that visits the element twice:
+
+  - A vertex has the same offset at both visits. It must be at `from`, and its first visit must
+    be the first candidate of the face. That sets a direction of zero, so the second visit
+    counts as the other direction. It is the nearest there unless another candidate in the same
+    place came between.
+  - A side can do the same. If its two visits run opposite ways, its crossing is also computed
+    from each end in turn, and the two can differ in the last bits. They can then fall in
+    different directions when the offset of the crossing is at about a right angle to the
+    direction, even away from `from`.
+
+  Do not test for these cases. Follow the computed offsets.
 - One search can give up to four steps. If a corner is nearer than the crossing in its
   direction, both are taken.
 - An offset at a right angle to the direction counts as the other direction, as does a
@@ -422,6 +441,7 @@ over `x = 1`.
 in a face only if it is the nearest in its direction.
 
 *B* is marked like any vertex, so the first state to step onto it is the only one that can.
+(If it does so in both directions, §4.3, the two states have the same route.)
 The route is therefore not always the shortest. Take a route over a ridge near *A* with
 a long way down to *B*, 5.12 in all, and another over a ridge half-way, 4.12 in all. The
 first ridge is nearer to *A*, so its state is taken first and steps onto *B*. The state over
@@ -598,7 +618,8 @@ fn connect_vert_pair(mesh: &mut Mesh, params: ConnectVertPairParams) -> EdgesOut
             break state;
         }
         let mut first = None;
-        // §4.2 and §4.3. Each step is added to `marked` before the next is looked for.
+        // §4.2 and §4.3. Each step adds its element to `marked`. The mark is tested when a
+        // candidate is looked at, and not again when its step is taken (§4.1).
         for_each_step(mesh, &plane, &params, &state, &mut marked, |element, arrival| {
             let next = state.with_step(mesh, &plane, element, arrival); // §4.1
             if first.is_none() {
@@ -684,6 +705,8 @@ Inputs that tell a wrong rule from the right one:
 - two equal routes, with the faces stored in either order (§4.4);
 - a face that the plane crosses on both sides of the last point, and twice on one side, with
   the nearest side already marked or not (§4.3);
+- two equal routes, and a face at *A* that visits twice another vertex in the place of *A*, or
+  a side that crosses the plane there (§4.3);
 - a vertex exactly `1e-4` from the plane, and one farther off (§3.4);
 - an excluded vertex on the plane, reached along an edge or across a face (§4.5);
 - a route over a ridge near *A* that is longer than another one (§4.5).
