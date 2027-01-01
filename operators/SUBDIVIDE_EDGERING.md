@@ -51,9 +51,9 @@ The operator's BMOP parameter surface:
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
 | `edges` | edge list | (required) | The **rungs** to cut. All of them must be named: the operator does not trace a ring from one of them. Neither the order of the list nor a repeated edge has any effect (§2.2). |
-| `cuts` | int | `1` | Number of new parallel rings to insert between the strip's two rim rings. `cuts = 1` (the core) inserts a single midpoint ring; `cuts = N` inserts `N` evenly-spaced rings (§6.1). `cuts = 0` changes no element, but `faces.out` is filled as for any other value (§6.4). |
-| `interp_mode` | enum | `LINEAR` | How the new ring verts are positioned across the strip: `LINEAR` (straight chord), `PATH` (follow the strip's edge path), `SURFACE` (a smoothed surface estimate). The core uses `LINEAR`. Separate parity row (§6.2). |
-| `smooth` | float | `0.0` | Bulge factor applied to the inserted rings — pushes the new rings off the flat chord toward a rounded profile. At `0.0` (the core) the rings stay on the straight chord. Separate parity row (§6.2). |
+| `cuts` | int | `1` | Number of new parallel rings to insert between the strip's two rim rings. `cuts = 1` (the core) inserts a single midpoint ring; `cuts = N` inserts `N` rings (§6.1), evenly spaced under `LINEAR`. `cuts = 0` changes no element, but `faces.out` is filled as for any other value (§6.4). |
+| `interp_mode` | enum | `LINEAR` | How the new ring verts are positioned across the strip: `LINEAR` (straight chord), `PATH` (follow the spline between the two rail centres), `SURFACE` (a cubic for each rung, along the surface tangents at its ends). The core uses `LINEAR`. Separate parity row (§6.2). |
+| `smooth` | float | `0.0` | Scales the handles of the curves that `PATH` and `SURFACE` place the new verts on (§6.2.1.1). No effect under `LINEAR`. At `0.0` the handles have no length. `SURFACE` then stays on the chord, and `PATH` can still leave it. Separate parity row (§6.2). |
 | `profile_shape` | enum | `SMOOTH` | The falloff curve shaping the per-level profile amplitude across the cut span (§6.3.2). Active whenever `profile_shape_factor ≠ 0` — independent of `smooth` (§6.3). |
 | `profile_shape_factor` | float | `0.0` | The profile's amplitude — how much the intermediate rings are pushed out (positive) or pinched in (negative) relative to the band's rims (§6.3). No effect at `0.0`. Separate parity row (§6.3). |
 
@@ -66,21 +66,11 @@ For the **core** this guide develops, the relevant parameters are `edges`
 and `cuts` (held at `1`), with `interp_mode = LINEAR`, `smooth = 0`, and
 the profile parameters at their no-op defaults.
 
-**BMOP input — the `edges` slot is the resolved rung set, not a seed.**
-At the operator (BMOP) level the `edges` slot must already contain the
-**full set of rung edges** that make up the ring(s) to cut. The operator
-does *not* auto-trace a ring outward from a single seed edge: handing it one
-interior rung leaves the mesh untouched, because only a face with at least two
-named sides is part of a strip (§2.2). The ring **trace** of
-§2.1 — growing the rung set from a seed by the radial-walk-across-quads — is
-the job of the *interactive* tool (BMesh's ring-mode loop walker) that
-*populates* the slot before invoking the BMOP; it is not part of the BMOP
-itself. So a parity implementation of the BMOP takes the resolved rung set as
-its input. (A higher-level "subdivide the ring through this one edge" entry
-point would compose the §2.1 walk in front of this operator.) The §2.1
-trace is documented here both because the walker is the same one
-[`bridge_loops`](BRIDGE_LOOPS.md) leans on and because an implementation that
-*also* wants the one-seed convenience entry point needs it.
+**The `edges` slot holds every rung to cut.** The operator does not trace a ring from one of
+them. One interior rung on its own leaves the mesh untouched, because only a face with at least
+two named sides is part of a strip (§2.2). Growing the list from a single edge is the work of
+the interactive tool, which walks the ring (§2.1) and then calls the operator with the rungs it
+found. An implementation that wants a call with one seed edge runs that walk first.
 
 ---
 
@@ -329,9 +319,8 @@ each rung `e = {a, b}` is split once at its midpoint:
    after:    a ───── m ───── b          (rung halves; midpoint m)
 ```
 
-A new vert `m` is inserted at `0.5·(a.co + b.co)` (the chord midpoint —
-`smooth` and the profile parameters displace it off the chord per §6.3,
-but at their defaults it stays on the straight segment). The
+A new vert `m` is inserted at `0.5·(a.co + b.co)` (the chord
+midpoint; `interp_mode`, `smooth` and the profile can then move it, §6.2 and §6.3). The
 split-edge-make-vert Euler operator preserves every radial cycle, so both
 quads bordering the rung gain `m` as a flat (180°) rim corner.
 
@@ -346,8 +335,8 @@ about to stitch into existence.
 
    a0 ─── a1 ─── a2 ─── a3
    │      │      │      │
-   m0 ─── m1 ─── m2 ─── m3        ← the new cut ring (verts only so far;
-   │      │      │      │            the connecting edges come in phase two)
+   m0     m1     m2     m3        ← one new vert on each rung;
+   │      │      │      │            no edge joins them before phase two
    b0 ─── b1 ─── b2 ─── b3
 ```
 
@@ -557,8 +546,8 @@ rung `e_i` — the straight `0.5·(a_i.co + b_i.co)`. So the new ring is the
 locus of rung midpoints, a polyline (or closed loop) sitting exactly
 halfway across the strip. This is the `interp_mode = LINEAR` placement;
 `PATH` and `SURFACE` (§6.2) instead route the ring along the strip's bent
-centre path or a tangent-matched per-ring cubic, and `smooth` / the profile
-parameters (§6.3) bulge it off the chord. At this core's `cuts = 1`, SURFACE
+centre path or along a cubic for each rung, and the profile (§6.3) scales it about the
+centre path. At this core's `cuts = 1`, SURFACE
 and `smooth` reduce to the chord midpoint when their controlling parameter is
 at its no-op default — SURFACE because its cubic's smoothstep
 parameterization fixes the lone `t = 1/2` sample on the chord midpoint
@@ -586,8 +575,7 @@ The parameters below are tracked as separate parity rows. The core algorithm
 `cuts = N` generalises the core in one axis only: instead of a single
 midpoint ring running down the middle of the strip, the operator inserts
 **`N` parallel cut rings** evenly spaced across the strip, splitting the
-band into `N + 1` rows of quads. The §2 ring trace is unchanged (the
-rung set is the same); §3's per-rung split becomes the multi-cut split;
+band into `N + 1` rows of quads. The rungs are the same; §3's per-rung split becomes the multi-cut split;
 and §4's single straight-cross fill becomes an `N`-fold ladder of
 straight crosses. The topology is fully determined by `N` and the rung
 set — nothing about `cuts ≥ 2` touches the placement-tolerant machinery
@@ -659,12 +647,11 @@ The dotted horizontals are not yet edges — phase two stitches them in.
 #### 6.1.2 Phase two — fill the band with `N` parallel rings
 
 Phase two processes each strip quad `Q` between consecutive rungs
-`e_i` and `e_{i+1}`. After the multi-cut, `Q` is a `(2N + 4)`-gon: it
-keeps its 4 original corners and picks up `N` midpoints on *each* of its
-two bounding rungs — both `e_i` and `e_{i+1}` are multi-cut, so the gon
-order tracks both rungs' cuts: `4 + 2N` corners. Its loop cycle reads
-down one rung (its `N` midpoints), across the far rail edge, back up the
-other rung (its `N` midpoints), and across the near rail edge —
+`e_i` and `e_{i+1}`. After the multi-cut, `Q` has `4 + 2N` corners: its 4
+original ones and `N` midpoints on each of its two rungs. At `N = 2` that is one
+face of eight corners, which two cuts divide into three quads. Its loop cycle
+reads down one rung (its `N` midpoints), across the far rail edge, back up the
+other rung (its `N` midpoints), and across the near rail edge:
 
 ```
    a_i ──────── a_{i+1}
@@ -686,7 +673,7 @@ the split-face-make-edge Euler operator
 applied to the two corners `m_i^j` and `m_{i+1}^j`.
 
 Each cut peels one quad row off `Q`, from the rail where the slicing starts
-(§4.2) toward the other. This turns the `(2N + 4)`-gon into `N + 1` quads
+(§4.2) toward the other. This turns the face of `4 + 2N` corners into `N + 1` quads
 stacked across the strip. Here it starts at rail A:
 
 ```
@@ -768,11 +755,9 @@ blended cut by cut from the rung's second stored endpoint, as §6.1.1 gives.
 A float layer gets the blend of the rung's endpoints at `t_j`, up to float
 rounding. A layer that rounds can differ from it. A single lerp at `t_j`
 gives the same LINEAR `cuts = N` positions up to the canonical position
-quantum, but not always bit for bit when `N > 1`. The `smooth` / profile
-bulge (§6.3) and the non-linear interp modes (§6.2) are what introduce the
-displacement that needs tolerances — and the `N`-row band is where that bulge
-does its most visible work, bowing the intermediate rings outward into a
-rounded cross-section.
+quantum, but not always bit for bit when `N > 1`. The profile (§6.3)
+and the other modes (§6.2) move the verts from there, and their positions need a
+tolerance. `smooth` has no effect under LINEAR.
 
 ### 6.2 `interp_mode` — LINEAR vs PATH vs SURFACE
 
@@ -793,11 +778,9 @@ the strip, `j = 1 .. N`), where does each level-`j` vert go?
 - **`LINEAR`** (the core, §5 / §6.1.4) places each level-`j` vert on the
   **straight chord of its own rung**, at `(1 − t_j)·a_i + t_j·b_i`. The
   inserted rings are flat slices across the strip. This is the baseline
-  the other two modes deviate from. PATH equals it only at `cuts = 1`, and only
-  when both rim normals lie along the line between the rail centres (§6.2.4).
-  SURFACE equals it at `cuts = 1` with `smooth = 0`, and at any `smooth` if the
-  tangent at each end points along the rung to the other end. At `cuts ≥ 2` and `smooth = 0` both re-space the interior
-  verts by smoothstep.
+  the other two modes deviate from. §6.2.4 lists the strips on which each of them
+  equals it. At `cuts ≥ 2` and `smooth = 0` both space the interior verts by
+  smoothstep.
 - **`PATH`** routes the inserted rings along the strip's **bent centre
   path**, rotating each ring's cross-section to follow the path's turning
   so the rings stay square to a folded strip rather than chording across
@@ -805,26 +788,26 @@ the strip, `j = 1 .. N`), where does each level-`j` vert go?
   between the rail centres, *even at `smooth = 0`*: the divergence comes from the
   rim-ring orientations, not from a bulge amount (§6.2.2). A flat strip can have
   such a normal too (§6.2.4).
-- **`SURFACE`** pulls each inserted ring onto a **smooth cubic that meets
-  the two rim rings tangentially**, giving a rounded cross-section. At
-  `smooth = 0` the cubic collapses onto the chord *line* (no off-chord
-  bulge), but it is only *exactly* LINEAR for `cuts = 1`: the cubic's
-  smoothstep parameterization re-spaces interior samples, so for `cuts ≥ 2`
-  the verts stay on the chord line but bunch toward the centre — *near*, not
-  exactly, LINEAR. The off-chord bulge proper scales with `smooth` and is a
-  no-op at the default (§6.2.3).
+- **`SURFACE`** places each rung's new verts on a **cubic of that rung's own**, which leaves
+  both rim verts along the surface tangent there. At `smooth = 0` the cubic lies on the
+  chord. Its samples are then spaced by smoothstep, so for `cuts ≥ 2` each is nearer its own
+  rim than under LINEAR: those at thirds sit at `7/27` and `20/27`. The distance from the chord
+  grows with `smooth` (§6.2.3).
 
-This distinction — **PATH bows the ring *off* the chord at `smooth = 0`,
-SURFACE does not** — is the single most load-bearing fact for an
-implementation and for testing: a PATH/LINEAR divergence is observable on a
-folded strip with no smoothing at all, whereas SURFACE's only `smooth = 0`
-deviation is an *in-line* re-spacing of interior verts along the chord
-(smoothstep parameterization, present for `cuts ≥ 2` but vanishing at the
-`cuts = 1` midpoint), and its *off-chord* bow needs `smooth > 0` (§6.2.3).
+So PATH can leave the chord at `smooth = 0`, and SURFACE cannot. SURFACE's only change
+there is the spacing along the chord, which vanishes at `cuts = 1`.
 
-Both non-linear modes share the same two pieces of per-strip setup
-(§6.2.1) before they place anything. Throughout, "rim ring" means a rail
-(§2); the inserted level-`j` "cut ring" runs between the rails.
+Both modes reduce each rim to a centre and a normal (§6.2.1) and use the same handle length
+(§6.2.1.1). They use the centres and normals differently:
+
+| | PATH | SURFACE |
+|---|---|---|
+| Curve for the positions | one spline between the two rim centres, which carries the whole cross-section (§6.2.2) | one cubic for each rung, between its two rim verts (§6.2.3) |
+| Centres and normals | define that spline | define the reference points of the profile, and nothing else (§6.3.3) |
+| Surface tangents | not read | define the cubics |
+
+Throughout, "rim ring" means a rail (§2); the inserted level-`j` "cut ring" runs between
+the rails.
 
 #### 6.2.1 Shared setup — rim-ring centres, normals, and reconciliation
 
@@ -966,19 +949,20 @@ about 0.8 apart, cut once with `smooth = 0`, it moved a vert by 2.5.
 ```
    strip seen edge-on, bending along its length:
 
-        rail A                         normal_A (reconciled: points toward B)
-       (rim ring) ●··center_A          ↘
-                   \                      ↘
-                    \   centre path        ●··· inserted rings ride here
-                     \    (curves)        ↗       (PATH / SURFACE)
-                      \                 ↗
-        rail B    ●··center_B   normal_B (reconciled: points toward A)
-       (rim ring)
-```
+   PATH                                     SURFACE
 
-The centre-path endpoints (`center_A`, `center_B`) and reconciled normals
-(`normal_A`, `normal_B`) are the only per-strip quantities PATH and SURFACE
-need beyond the inserted verts themselves.
+   ●  center_A                              ●  v_A
+    \                                        \
+     ↘  normal_A (toward B)                   ↘  tan_A
+      ○   the section, carried to              ○   a vert of this rung alone
+      │   a point of the centre spline         │
+      ○                                        ○
+     ↗  normal_B (toward A)                   ↗  tan_B
+    /                                        /
+   ●  center_B                              ●  v_B
+
+   one spline for the strip                 one cubic for each rung
+```
 
 #### 6.2.1.1 The Bézier handle length `H`
 
@@ -987,60 +971,53 @@ single shared **handle length** `H`. The same routine computes it for PATH
 (from the two rim **centres** and their reconciled **normals**) and for
 SURFACE (from the two rim **verts** of a cut ring and their **surface
 tangents**, §6.2.3). Write the routine with generic arguments — two anchor
-points `p0`, `p1` and two **unit** end directions `d0`, `d1` (each already
-pointing the way its handle will lean):
+points `p0`, `p1` and two end directions `d0`, `d1`, each pointing the way its
+handle leans. They have unit length but for the cases in points 4 and 5 below:
 
 ```
    fn handle_len(p0, d0, p1, d1) -> f32 {
-       let dot = d0 · d1;
+       let dot = d0.dot(d1);
+       let factor = if dot < 0.0 { 1.333333 + 0.583333 * dot } else { 1.333333 };
 
-       // Base factor: 4/3 ≈ 1.333333, the classic cubic-Bézier handle
-       // length that best approximates a quarter-circle blend when the two
-       // handles are parallel. When the directions point *into* each other
-       // (dot < 0) the factor is eased down toward 3/4 so a tight fold does
-       // not overshoot:
-       let mut fac = 4.0 / 3.0;
-       if dot < 0.0 {
-           let t = 1.0 + dot;            // t = 1 at dot = 0, t = 0 at dot = -1
-           fac = fac * t + 0.75 * (1.0 - t);   // lerp 4/3 → 3/4 as dot: 0 → -1
-       }
-
-       // Length: the chord p0→p1, but measured only *in the plane spanned by
-       // the two directions* — the component of the chord along the axis
-       // perpendicular to both (the fold's hinge axis) is discarded. So a
-       // strip that is long in the hinge direction but shallow in the bend
-       // plane gets a small handle, matching the shallow bow it should make.
-       let axis = d0 × d1;
-       let len = if |axis|² > epsilon {
-           // perpendicular distance from p1 to the line through p0 along axis
-           dist_point_to_line(p1, line(p0, axis))
+       let chord = p1 - p0;
+       let hinge = d0.cross(d1);
+       let length = if hinge.length_squared() > f32::EPSILON {
+           (chord - hinge * (chord.dot(hinge) / hinge.length_squared())).length()
        } else {
-           // d0 ∥ d1 (no bend plane): fall back to the full chord length
-           |p1 - p0|
+           chord.length()
        };
-
-       (len * 0.5) * fac
+       length * 0.5 * factor
    }
 ```
 
-Three load-bearing details, each verified against the oracle below:
+1. **Factor.** It is `1.333333` while the dot product is not negative, and falls linearly to
+   `0.75` as the two directions become opposite.
+2. **Length.** The part of the chord along the cross product of the two directions is
+   dropped. That product is the hinge about which the strip bends, so a strip that is long
+   along the hinge and shallow across it gets a short handle.
+3. **Limit.** The part is dropped only if the squared length of the cross product is above
+   `f32::EPSILON`, which is `2^-23` or about `1.19e-7`. For unit vectors that is an angle of
+   more than about `3.45e-4` radians from parallel or from opposite. Nearer than that, the
+   whole chord counts. BMesh measures from the line through `p0` and `p0 + hinge`, with both
+   points in 32 bits. If the anchor is so far from the origin that adding the hinge does not
+   change it, the whole chord counts there too. Nearer than that, the rounding of the sum tilts
+   the line. In the example below, `α = 1e-3` gives a hinge of length `1e-3`. It is lost once the
+   strip is moved by `2^16` along `x`.
+4. **Zero direction.** If either direction is zero, the dot product and the cross product are
+   zero. The factor is then `1.333333` and the whole chord counts.
+5. **Direction that is not of unit length.** The normal `(n_x, n_y, 1)` of §6.2.1 goes in as
+   it is. Its length, up to `√2`, then counts in both products. The dot product can fall below
+   `-1`, where the factor is below `0.75`.
 
-1. **The magic constants are `4/3` and `3/4`, blended by `t = 1 + dot`.**
-   `fac` is `4/3` for any `dot ≥ 0` (handles not opposed) and slides linearly
-   down to `3/4` as `dot → −1` (handles fully opposed). Reproduce the blend
-   exactly; an implementation that always uses `4/3`, or that clamps
-   differently, mis-scales every fold whose end tangents oppose.
-2. **The length is the *bend-plane projection* of the chord, not the raw
-   chord.** Removing the component along `d0 × d1` is what makes `H` track the
-   *bow* rather than the *span*. When the two directions are parallel
-   (`d0 × d1 ≈ 0`) there is no bend plane and the projection is undefined, so
-   the routine falls back to the full chord length `|p1 − p0|`.
-3. **`H` is then multiplied by `0.5` and by `fac`, and — at the call site —
-   by `smooth`.** The handle offset a mode finally applies is
-   `smooth · H · d`. So `H` is purely a length; `smooth` is what turns the
-   bow on. At `smooth = 0` the handle offset is zero regardless of `H`, which
-   is why `H` never affects the `smooth = 0` geometry of either mode (PATH's
-   straight-chord spline, SURFACE's chord-line samples).
+The caller multiplies the result by `smooth`, and puts the handle at
+`smooth · H · direction` from its anchor. At `smooth = 0` the handles are on the anchors,
+whatever `H` is.
+
+The limit shows where the chord runs along the hinge. Under SURFACE, take a flat strip with
+the rungs `(0, 0, 0)`–`(2, 1, 0)`, `(1, 0, 0)`–`(3, 1, 0)` and `(2, 0, 0)`–`(4, 1, 0)`, and
+quads beyond its second rail that go on in the same plane but for an angle `α`. The chord has
+the length `√5`. Its part across the hinge, which is the `x` axis, has the length 1. So at
+`α = 1e-4` the handle is `√5` times as long as at `α = 1e-3`.
 
 **Worked value (barrel fixture).** On the standard SURFACE fixture — a
 hexagonal barrel (`k = 6`) whose ring radii are `[1.0, 1.5, 1.7, 1.5, 1.0]`
@@ -1048,39 +1025,25 @@ at `z = 0..4`, subdividing the interior band between ring 1 (`z = 1`,
 radius 1.5) and ring 2 (`z = 2`, radius 1.7) — take the rung at angle 0:
 `v_A = (1.5, 0, 1.0)`, `v_B = (1.7, 0, 2.0)`. Its surface tangents (§6.2.3)
 are `tan_A ≈ (0.3511, 0, 0.9363)` and `tan_B ≈ (0.1483, 0, −0.9889)`, so
-`dot ≈ −0.8739` (handles oppose) and `t = 1 + dot ≈ 0.1261`, giving
-`fac ≈ (4/3)(0.1261) + (3/4)(0.8739) ≈ 0.8236`. The bend-plane-projected
-chord length here equals the full chord `|v_B − v_A| = √(0.2² + 1²) ≈ 1.0198`
+`dot ≈ −0.8739` (handles oppose), giving a factor of
+`1.3333 − 0.5833 · 0.8739 ≈ 0.8236`. The chord has no part along
+the hinge, so its length counts in full: `|v_B − v_A| = √(0.2² + 1²) ≈ 1.0198`
 (the chord already lies in the tangents' plane). So `H ≈ 1.0198 · 0.5 ·
 0.8236 ≈ 0.4199`, and at `smooth = 0.6` the handle offset magnitude is
 `smooth · H ≈ 0.2520` along each tangent.
 
 #### 6.2.2 PATH placement
 
-PATH builds a single **centre spline** for the whole strip, attaches a
-**minimum-twist orientation frame** to each level of the spline, materialises
-each frame as a small **reference triangle** planted at that level's centre,
-and then transports each inserted vert into its level's triangle by a
-**triangle-to-triangle affine map**. The cross-section is carried along the
-path and rotated to follow the path's turning.
+PATH carries the strip's cross-section along one spline between the two rim centres. Each
+level has a point on the spline and a **frame**, an orientation that turns as little as possible
+from one level to the next. A rim vert keeps its place relative to the frame of its own rim. That
+place, read in the frame of an inserted level, is where the vert would lie in that level's ring.
+The new vert is the blend of the places so found for the two ends of its rung.
 
-The single most important correction to make over a naïve reading: the
-transport in step 3 is **not** a hand-rolled "rigid reframe of the bare rung
-endpoint" — it is the specific triangle-correspondence map of step 3 below,
-fed by a frame whose **roll** is fixed by a particular axis/up convention in
-step 2. Both the roll convention and the triangle map are load-bearing: get
-either wrong and the inserted ring verts land off the oracle even though the
-topology, the spline, and the rim verts all still match. (An implementation
-that framed the path with an arbitrary shortest-arc rotation onto `dir[0]`
-and then rigidly re-planted each endpoint will diverge precisely here — see
-the "two pitfalls" note at the end of this section.)
+Write `resolu = N + 2` for the number of levels with the two ends. Level `i = 0` is rim A, level
+`i = resolu − 1` is rim B, and `i = 1 .. N` are the inserted levels.
 
-Throughout, write `resolu = N + 2` for the number of levels including the two
-ends, so levels run `i = 0 .. resolu − 1`, with `i = 0` the A end, `i = resolu − 1`
-the B end, and `i = 1 .. N` the inserted (interior) levels.
-
-**Step 1 — the centre spline.** Form a cubic Bézier from the four control
-points
+**Step 1 — the centre spline.** Form a cubic Bézier from the four control points
 
 ```
    center_A,
@@ -1089,236 +1052,153 @@ points
    center_B,
 ```
 
-where `H = handle_len(center_A, normal_A, center_B, normal_B)` is the shared
-handle length of §6.2.1.1 — the bend-plane-projected centre-to-centre
-distance, halved and scaled by the opposed-handle factor `fac`. It scales the
-bow, not its direction. Sample this Bézier at the `resolu` evenly spaced
-parameters
-`0, 1/(resolu − 1), …, 1` to get a path-point per *level* (including the two
-ends): `path[0] = center_A`, `path[resolu − 1] = center_B`, and `path[i]` the
-sampled centre for interior level `i`.
+where `H = handle_len(center_A, normal_A, center_B, normal_B)` (§6.2.1.1). Sample it at the
+`resolu` evenly spaced parameters `0, 1/(resolu − 1), …, 1`. This gives `path[i]` for each
+level, with `path[0] = center_A` and `path[resolu − 1] = center_B`. If the four control points
+are equal, every sample must be that same point to the last bit (*One centre*, below).
 
-Note `smooth` only scales the handle offsets. At `smooth = 0` the handles
-collapse onto the centres, so the Bézier degenerates to the **straight
-segment** `center_A → center_B`. The samples are not evenly spaced on it: with
-both handles on the ends, parameter `t` lands at the smoothstep fraction
-`B(t) = t²(3 − 2t)`, as in SURFACE (§6.2.3). Only `t = 1/2`, the one sample of
-`cuts = 1`, is at its even position. The
-path being straight does **not** make PATH equal to LINEAR, because the
-divergence comes from the frames in step 2 and the transport in step 3.
+At `smooth = 0` the spline is the straight segment from `center_A` to `center_B`, and `path[i]`
+lies at the smoothstep fraction `B(t) = t²(3 − 2t)` of it. For `cuts ≥ 2` the levels are
+therefore not evenly spaced, as under SURFACE (§6.2.3).
 
-**Step 2 — minimum-twist frames.** Assign each level a unit **direction**:
+**Step 2 — directions and frames.** Each level has a direction:
 
 ```
-   dir[0]          = normal_A      (reconciled end tangent at A)
-   dir[resolu − 1] = −normal_B     (reconciled end tangent at B, pointing onward)
-   dir[i]          = bisector(path[i−1], path[i], path[i+1])   for interior i
+   dir[0]          = normal_A
+   dir[resolu − 1] = −normal_B
+   dir[i]          = normalize( normalize(path[i] − path[i−1]) + normalize(path[i+1] − path[i]) )
 ```
 
-The interior directions are the path's local tangents (the unit angle
-bisector of the two incident path segments at each sampled point; for a
-straight path every interior `dir[i]` equals the path direction
-`center_B − center_A` normalised). Now propagate an orientation frame along
-the path with **minimum twist**:
+`normalize` gives the zero vector if the squared length is `1e-35` or less. No larger limit
+applies, and no other direction takes the place of a zero one. The normal `(n_x, n_y, 1)` of
+§6.2.1 is not normalised here.
 
-- **Seed.** `frame[0]` is the orientation that sends a fixed reference frame
-  onto `dir[0]` under a **specific axis/up convention**: the frame's local
-  **+Z axis is aligned to `dir[0]`**, and the local **+Y axis is the chosen
-  "up" reference**. This is the same convention a curve-tangent-to-orientation
-  routine uses (align one principal axis to the tangent, pick a second
-  principal axis as up, and let the resulting roll fall out
-  deterministically). It is **not** a free shortest-arc rotation: the up
-  choice pins the roll about `dir[0]`, and that roll is carried through every
-  subsequent level, so it directly affects where the cross-section lands. An
-  implementation must reproduce this exact axis = +Z, up = +Y seeding (or an
-  equivalent that yields the identical roll), not an arbitrary
-  `from_rotation_arc(reference, dir[0])`.
-- **Propagate.** For each subsequent level `i`, let `θ` be the angle between
-  `dir[i−1]` and `dir[i]`. If `θ = 0`, copy `frame[i−1]`. For any other `θ`, however
-  small, rotate `frame[i−1]` about `cross(dir[i−1], dir[i])` through `θ`,
-  **pre-multiplied** onto the previous frame (`frame[i] = Δ · frame[i−1]`), and
-  renormalise. A skipped turn misplaces a vert by about `θ` times its distance from
-  the centre.
+- **Start.** Choose `frame[0]` so that its local `+Z` axis is along `dir[0]`. Any roll about
+  that axis gives the same mesh, up to rounding, because step 3 uses only the rotation between
+  two frames. No reference direction is needed, and a direction along a coordinate axis is no
+  special case.
+- **Turn.** `frame[i]` is `frame[i−1]` turned about `cross(dir[i−1], dir[i])` by the angle `θ`
+  below. The rotation is applied in world space, after `frame[i−1]`. However small `θ` is, make
+  the turn: skipping it misplaces a vert by about `θ` times its distance from the centre.
+- **No turn.** If the cross product is zero by the limit of `normalize`, `frame[i]` is a copy
+  of `frame[i−1]`.
 
-  Compute `θ` as `2·asin(|dir[i] − dir[i−1]| / 2)` if the dot product is not negative,
-  and as `π − 2·asin(|dir[i] + dir[i−1]| / 2)` if it is. The arc cosine of a 32-bit dot
-  product is too coarse near zero.
+| `a · b` | `θ` |
+|---|---|
+| not negative | `2·asin(min(1, \|b − a\| / 2))` |
+| negative | `π − 2·asin(min(1, \|b + a\| / 2))` |
 
-  This is the standard
-  rotation-minimising-frame sweep: each step applies the smallest rotation
-  that carries the previous direction onto the current one, accumulating no
-  spurious roll beyond what the seed established.
+Here `a` and `b` are the two directions. The arc cosine of a 32-bit dot product is too coarse
+near zero. For unit vectors `θ` is the angle between them. If one of them is a normal
+`(n_x, n_y, 1)` it is not, and the result of this formula is what counts.
 
-The key consequence: **on a bent strip the end frames differ from the
-interior frames even when the path is straight.** `dir[0]` and `dir[resolu − 1]`
-are the *rim-ring normals*, which on a folded/twisted strip point in
-genuinely different directions, whereas the interior `dir[i]` track the
-(possibly straight) path tangent. So the frame rotates as it sweeps from rim
-A's orientation to rim B's. This is exactly why PATH ≠ LINEAR at `smooth = 0`
-on a fold. When `normal_A` and `−normal_B` both equal the path tangent, every
-minimum-twist frame is identical and no rotation happens; PATH then equals LINEAR
-at `cuts = 1` (§6.2.4).
-
-**Step 3 — reference triangles and triangle transport.** This is where the
-prior "rigid reframe" description was wrong. The transport is defined by a
-**reference triangle per level**, and the map is a **triangle-to-triangle
-affine transform**, not a rigid-body motion.
-
-*Build one reference triangle per level.* For each level `i`, take three
-local points — the origin and the tips of two unit legs along the frame's
-local X and Y axes — rotate them by `frame[i]`, and translate them to
-`path[i]`:
+**Step 3 — carry the rim verts.** Let `s` be the level's shape size, which is 1 without a
+profile (§6.3.1). For the rung from `v_A` to `v_B`:
 
 ```
-   p0_local = (0, 0, 0)
-   p1_local = (s, 0, 0)        ← leg along local +X, length s
-   p2_local = (0, s, 0)        ← leg along local +Y, length s
-
-   tri[i][k] = frame[i] · pk_local + path[i]      for k = 0,1,2
+   co_a = path[i] + s · R_A(v_A − center_A)       R_A = frame[i] · inverse(frame[0])
+   co_b = path[i] + s · R_B(v_B − center_B)       R_B = frame[i] · inverse(frame[resolu − 1])
+   new  = lerp(co_a, co_b, i / (resolu − 1))
 ```
 
-Here `s` is the per-level **shape size**: `s = 1` at the default, scaled by the
-§6.3 `profile_shape_factor` falloff amplitude for level `i` when that parameter
-is set (so the default `profile_shape_factor = 0.0` leaves `s = 1` unchanged);
-the exact scaling mapping is the undistilled §6.3 row and is out of scope here.
-At `smooth = 0` with the profile parameters at their defaults,
-`s = 1` for every level, so every reference triangle is a **unit right
-isosceles triangle** (legs of length 1 along the frame's X and Y), oriented
-by `frame[i]` and anchored at `path[i]`. The triangle is purely a carrier for
-the frame's position and orientation — it encodes `path[i]` (its first
-vertex) plus two orthonormal in-plane axes (its two legs) plus, implicitly,
-the frame's third axis (its normal, which equals `dir[i]` up to sign by the
-construction in step 2).
+Each end is read in the frame of its own rim. The blend uses the even fraction
+`i / (resolu − 1)`, although the levels are not evenly spaced on the path.
 
-*Transport each rung endpoint through the triangle correspondence.* Inserted
-ring level `i` runs from a vert `v_A` on rail A to a vert `v_B` on rail B
-(the rung's two original endpoints, left in place). For each interior level
-`i`, map **`v_A.co` from the A-end triangle into level `i`'s triangle**, and
-**`v_B.co` from the B-end triangle into level `i`'s triangle**, then lerp:
+If `s` is negative, the parts along the frame's local `X` and `Y` are multiplied by `s`, and the
+part along its local `Z` by `|s|`. This is the only case in which the axis of `frame[0]` matters.
 
-```
-   co_a = tri_transform(v_A.co, src = tri[0],          dst = tri[i])
-   co_b = tri_transform(v_B.co, src = tri[resolu − 1], dst = tri[i])
-   inserted_co = lerp(co_a, co_b, i / (resolu − 1))
-```
+The result differs from LINEAR wherever a frame turns. On a folded strip `dir[0]` and
+`dir[resolu − 1]` are the rim normals, which are not along the path, so the frames turn at
+`smooth = 0` too. On `Fixture::folded_strip(4, 0.6)`, with the lower strip cut once at
+`smooth = 0`, the first rung's vert is at `[-0.143, -0.224, -0.222]`.
 
-Note the **asymmetry of source triangles**: `v_A` is expressed relative to
-the *A end's* frame (level 0) and replanted at level `i`; `v_B` is expressed
-relative to the *B end's* frame (level `resolu − 1`) and replanted at level `i`.
-Each rim vert is read in its own rim's orientation, carried into the current
-level's orientation, and the two carried estimates are blended at the level
-parameter — a two-sided blend so neither rim dominates the interior (the same
-kink-cancelling idea SUBDIVIDE_EDGES §9.1 uses, here applied to the whole
-cross-section rather than a single off-chord offset).
+**A normal that is not of unit length.** Take rail A `(0, 0, 0)`, `(1, 0, 0)`, `(2, w, 0)` with
+`w = 2^-40`, and rail B `(5, -1, 0)`, `(5, 0, 0)`, `(5, 1, 0)`, with the faces created as in
+§6.2.1's diagram. Both sums of rail A are short, and its normal is `(n_x, n_y, 1)` with the length
+`√2`. At `cuts = 1` and `smooth = 0` the path runs along `x`, at a right angle to that normal. The
+formula above gives `θ = 2·asin(√3 / 2)`, which is 120° rather than 90°. The new verts are at
+`(3.25, -0.8062, -0.3062)`, `(3, 0, 0)` and `(2.75, 0.8062, 0.3062)`. The same normal also gives
+the signs of §6.2.1, the handle's offset and both products of §6.2.1.1 at its own length.
 
-*The triangle transport `tri_transform(p, src, dst)`* maps a point `p` from
-the plane/orientation of triangle `src` into that of triangle `dst`. It is
-**affine, not rigid**, and is defined entirely by the source/target triangle
-correspondence:
+**A path that doubles back.** At a large `smooth` the handles pass each other, and two
+neighbouring segments of the path can be opposite. Their bisector is then zero, and neither the
+turn to that level nor the turn from it is made. On a straight tube the order of the levels
+changes at these values:
 
-1. Compute the in-plane **barycentric coordinates** of `p` with respect to
-   `src` — i.e. project `p` into `src`'s plane and express that projection as
-   a weighted combination `w0·src0 + w1·src1 + w2·src2` of `src`'s three
-   vertices.
-2. Apply those same weights to `dst`'s three vertices to get the in-plane
-   image: `w0·dst0 + w1·dst1 + w2·dst2`.
-3. Add back the **out-of-plane offset**. Let `z` be the signed distance of
-   `p` from `src`'s plane (its height above `src` along `src`'s normal). The
-   image is offset along `dst`'s normal by `z` scaled by the ratio of the
-   triangles' linear sizes — concretely by `(z / sqrt(area_src)) · sqrt(area_dst)`,
-   where `area_src` and `area_dst` are the two triangles' areas. So the
-   out-of-plane component is scaled by `sqrt(area_dst / area_src)`, not copied
-   verbatim.
+| `cuts` | The levels change order above | Directions above it, along the tube |
+|---|---|---|
+| 1 | never | `+`, `+`, `+` |
+| 2 | `smooth = 26/9 ≈ 2.889` | `+`, `0`, `0`, `+` |
+| 3 | `smooth = 88/27 ≈ 3.259` | `+`, `0`, `−`, `0`, `+` |
 
-When `src` and `dst` are **congruent** (same leg lengths — which is exactly
-the case at `s = 1` for all levels, since every reference triangle is the
-same unit right isosceles triangle merely rotated and translated), the area
-ratio is 1 and the in-plane part is an isometry, so `tri_transform` reduces to
-the **rigid** motion that carries `src`'s frame onto `dst`'s frame. This is
-the regime the `smooth = 0`, default-profile PATH path runs in: the transport
-*is* rigid there, but only because the triangles are congruent — the rigidity
-is a consequence of `s = 1`, not the definition. (With `profile_shape_factor`
-set, the per-level `s` differs between levels, the triangles stop being
-congruent, and the `sqrt(area)` scaling genuinely widens or pinches the carried
-cross-section; that is the §6.3 shaping, a smooth>0/profile concern outside
-this section's scope.)
+With more cuts the value falls toward `8/3`, where the spline itself begins to double back. In
+exact arithmetic no frame turns on such a tube, and the verts stay on their rungs. A 32-bit
+result does the same if the tube runs along a coordinate axis. With `cuts = 2` and `smooth = 4` the
+tube of height 1 has its new rings at `z = 0.5926` and `0.4074`.
 
-**Why this reproduces the oracle at `smooth = 0`, and why a "rigid reframe of
-the bare endpoint" does not.** At `smooth = 0` the path is the straight chord
-of centres and the triangles are congruent, so each `tri_transform` is a rigid
-motion `M_i` that maps the A-end (resp. B-end) frame onto level `i`'s frame.
-The inserted vert is `lerp(M_i^A(v_A), M_i^B(v_B), t_i)`, where the lerp weight
-`t_i ≡ i/(resolu − 1) = t_j` is the §6.1.4 level fraction (since
-`resolu − 1 = N + 1` and level `i` is the same index as `j`, this is the
-document's standard `t_j = j/(N + 1)`). The non-trivial part
-— the reason PATH ≠ LINEAR — is that `M_i^A` and `M_i^B` carry a **rotation**:
-the frame at level `i` differs in orientation from the frame at the A end (and
-from the frame at the B end), because the rim normals `dir[0]`, `dir[resolu − 1]`
-differ from the interior tangents `dir[i]`. So `v_A` is swung out of the A-end
-plane into the level-`i` plane, `v_B` is swung out of the B-end plane into the
-level-`i` plane, and the blend lands **off** the straight chord that LINEAR
-would use. On the standard twisted-strip case — `Fixture::folded_strip(4, 0.6)`,
-subdividing the lower sub-strip with a single cut, `interp_mode = PATH`,
-`smooth = 0` — the oracle's first inserted (divergent) vert lands at
-**`[-0.143, -0.224, -0.222]`**. That is the value `bms_subdivide_edgering`
-actually produces, measured by the A/B harness on the real fixture; it is the
-ground-truth target an implementation must hit. The two pitfalls that send an
-implementation to a *different, wrong* off-chord point — one that no longer
-matches that oracle — are:
+The two segments need not cancel to the last bit. The remainder is normalised, however short it
+is. On a path along a coordinate axis the direction is then a unit vector along the path or
+against it. On any other path rounding decides the direction, the frames turn to it, and the verts
+can move by as much as the tube is wide. Two correct implementations can differ there, so a test
+needs a path along a coordinate axis.
 
-1. **Wrong seed roll.** Framing `dir[0]` with a free shortest-arc rotation
-   (`from_rotation_arc(reference, dir[0])`) instead of the axis = +Z / up = +Y
-   convention of step 2 gives `frame[0]` a different roll about `dir[0]`. That
-   roll propagates through every level via the minimum-twist sweep, so every
-   level's triangle is rolled by the same wrong amount and every inserted vert
-   is rotated off the correct position. This is a *systematic* offset, not a
-   rounding slip — every inserted vert misses the oracle in the same rotated
-   way, rather than a single vert drifting by a rounding-scale amount. (A
-   **PCA / best-fit-plane** rim normal in place of the §6.2.1 Newell normal is
-   a sibling of this pitfall: on the non-planar twisted rail the PCA axis and
-   the Newell normal differ in both direction and roll, so it likewise feeds
-   `dir[0]` / `dir[resolu − 1]` the wrong orientation and rolls every level off
-   the oracle. Use the area-weighted Newell construction of §6.2.1, not a
-   covariance-eigenvector fit.)
-2. **Transporting the wrong thing the wrong way.** Carrying the bare rung
-   endpoint by a rigid `reframe(point, origin_frame, target_frame)` that the
-   implementer constructs ad hoc (rather than via the triangle correspondence)
-   risks a different handedness, a different leg/axis pairing (local X vs local
-   Y as the "first leg"), or a different origin, any of which changes the
-   carried position even when the rotation magnitude is right. Defining the
-   carry *only* through the reference triangles — exactly the unit right
-   isosceles triangle with the first leg along local +X, the second along
-   local +Y, origin at `path[i]` — removes that ambiguity: it pins the
-   handedness and the axis pairing to the triangle's vertex order.
+**Two opposite directions in succession.** The angle is `π`, but the cross product is zero, so
+the frame is copied. It is not given a half turn. For `smooth ≥ 0` exact arithmetic gives no such
+pair: neighbouring levels share a segment of the path, and neither direction can point against it.
+Two kinds of input do give one:
 
-So: a correct implementation that (a) seeds the frame with the +Z-aligned,
-+Y-up convention, (b) sweeps it with the pre-multiplied minimum-twist rotation,
-(c) builds the unit reference triangle per level with legs along local +X then
-+Y, and (d) transports each rim vert via the barycentric-plus-scaled-normal
-triangle map from its **own** rim's triangle into the level triangle, then
-blends at `t_i`, reproduces the oracle's `smooth = 0` PATH geometry — including
-the `[-0.143, -0.224, -0.222]` divergent vert of the
-`Fixture::folded_strip(4, 0.6)` case above. The handle length `H` (§6.2.1.1)
-does **not** enter the `smooth = 0` PATH path at all: it is multiplied by
-`smooth` before it ever reaches a handle, so at `smooth = 0` the spline is the
-straight chord regardless of `H`. `H` is purely a `smooth > 0` concern.
+- The remainder above can be a vector against the path next to one along it. A tube with its
+  rails at `z = 0.08476257` and `z = 1.6855049`, `cuts = 2` and `smooth = 4` has the directions
+  `+`, `−`, `−`, `+`.
+- At a negative `smooth` the path can leave a rim backwards. The tube from `z = 0` to `z = 1`
+  with `cuts = 7` and `smooth = -9` has the direction `+` at rim A and `−` at level 1.
 
-`profile_shape_factor` (§6.3), if set, sets the per-level shape size `s` that
-scales each reference triangle's legs (a per-level `shape_size`), widening or
-pinching the rings and engaging the `sqrt(area)` term of `tri_transform`; at
-its default `s = 1` and the cross-section is carried at unit scale by a rigid
-(congruent-triangle) map.
+If the two are opposite only up to rounding, the cross product is not zero, and rounding
+decides the axis of a turn of nearly `π`.
+
+**One centre.** If the two centres are equal and `between` is zero, as on a flat band between
+two squares about one point, `H` is zero and all control points are equal. Every interior
+direction is zero. No frame turns at any level, the last included, so on a flat band the
+new verts are those of LINEAR at every `cuts` and `smooth`, with the same profile. The samples of
+step 1 must be equal for this.
+
+The centres must be equal as computed. If they differ only by rounding, the difference is
+normalised like any other. Rounding then decides the direction of the path, and the verts can
+move by about as far as the rails are from their centre.
+
+**Rounding.** A direction comes from the difference of two path points. Its error is about the
+rounding of the centres' coordinates divided by the gap between levels, and a vert moves by that
+error times its distance from the centre. A long strip with close rails, far from the origin, can
+therefore differ by more than the usual tolerance between two correct implementations. On
+`Fixture::folded_strip(12, 1.3)` at `cuts = 2` the gap is 0.03. With its centres at `x = 0` BMesh
+is within `2e-6` of the exact result, and with the strip moved so that they are at `x = 26` it is
+`3e-4` off.
+
+**Very large coordinates.** Step 3 as written gives finite positions at any size whose squares do
+not overflow. BMesh reaches the same map through a reference triangle at each level, with legs of
+length `s` along the frame's local `X` and `Y`, and in 32 bits that breaks down in two cases:
+
+| Condition | BMesh's result |
+|---|---|
+| A rim centre is about `2^24 ≈ 1.68e7` or more from the origin along a leg of its triangle. Adding the leg to the centre then has no effect, and the triangle has no area. | The height over the triangle is divided by zero. The positions are NaN. |
+| The section itself reaches about `2^24` from its centre. | The positions are finite and wrong. A tube about the `z` axis with verts at `(±2^24, ±2^24)` gets its new verts at `x = y = 1/3`. |
+
+The first limit depends on how the sum rounds. Between `2^24` and `2^25`, 1 is lost when added to
+every other 32-bit number, and from `2^25` on always. A leg that is oblique to the axes adds less
+than 1 to each coordinate, and can be lost from about `2^23`. Distance along the normal alone gives
+no NaN.
+
+Below these limits the positions are finite, with an error of about `w · c · 2^-24`. Here `w` is how
+far the section reaches from its centre, and `c` the largest coordinate of the path, the one along
+the normal included. A tube with `w = 1` is placed as well as its own coordinates allow at any
+distance along its axis. With `w = c = 2^13` the error is about 4, and with `w = c = 2^21` about
+`2.6e5`. Oblique sections can have an error a few times larger.
 
 #### 6.2.3 SURFACE placement
 
-SURFACE places each **inserted cut ring independently** on its own cubic
-Bézier — there is no shared centre spline and no frame sweep. For each cut
-ring (level family) running from rim vert `v_A` to rim vert `v_B`:
-
-(The "no shared centre spline" statement is about *placement*. When the
-profile cache is active the SURFACE path does build and sample a per-strip
-centre spline, but only as the *reference point* the profile blends against
-— §6.3.3 — not as the placement path itself.)
+SURFACE places the new verts of each rung on a cubic Bézier of its own, from the rim vert `v_A`
+to the rim vert `v_B`. No frames are used. The centre spline of §6.2.2 serves only as the line
+of the profile's reference points (§6.3.3).
 
 **Step 1 — per-rim surface tangents.** Estimate a unit **surface tangent**
 at `v_A` and at `v_B` — the direction the surrounding surface leaves each
@@ -1341,19 +1221,10 @@ product, which gives the same vector:
    }
 ```
 
-**This primitive reads the face's *stored* normal.** It is *not* recomputed
-on the fly here. So the surrounding faces' normals must already be current
-when the operator runs — in a half-normalised mesh (faces created but normals
-never updated) every `face.normal` is zero, `edge_vector × 0 = 0`, and *every
-surface tangent comes out zero*. A zero tangent collapses the handle to its
-anchor (Step 2), so the cubic degenerates to the straight chord and the
-off-chord bow vanishes entirely — SURFACE then differs from LINEAR only by
-the smoothstep re-spacing (the `smooth = 0` behaviour below), at *every*
-`smooth`. **This is a real, observable trap:** a parity implementation must
-ensure face normals are up to date before reading them, exactly as the BMesh
-side relies on the editor keeping them current. (A test harness that builds a
-mesh without a normals pass will see the degenerate, bow-free oracle and must
-trigger a normals update first to exercise the genuine `smooth > 0` bow.)
+**The face's stored normal is read**, not recomputed. A face with a stored normal of zero gives
+a zero vector. So the mesh's face normals must be current before the call, or the tangents
+come out zero and the strip gets the placement of `smooth = 0` (*A zero tangent*, below). The
+operator does not refresh them.
 
 *Which edges and faces count.* The tangents are computed for one pair of rims at a time. For
 a rim vert `v` of the pair, take every rim edge at `v` (§2.2), and every face on each of
@@ -1393,6 +1264,26 @@ outer faces to `t_outer`. The first row that applies gives the tangent at `v`:
 negation turns the outer sum from "out of the strip" to "across the strip toward the other
 rail". In the second row the inner faces have no effect.
 
+The table asks which faces are there, not whether their vectors are zero. `normalize` of a zero
+vector is zero. So if the faces beyond a rail have stored normals of zero, the second row gives
+a zero tangent, although the inner faces alone would have given one.
+
+**A zero tangent.** There is no substitute direction. The handle at that vert stays on the
+vert, and the other handle has the length that §6.2.1.1 gives for a zero direction:
+`smooth · 1.333333 · |v_B − v_A| / 2`. If both tangents are zero, the samples are those of
+`smooth = 0`. These inputs give one:
+
+| Input | Where the tangent is zero |
+|---|---|
+| The faces that count have stored normals of zero, or no area | at their rim verts |
+| An outer strip face on the same side of a straight rail as the inner face, and in the same plane | on the shared rail |
+| A cap in the plane of the strip faces beside it | at the verts where the two in-face sums have the same length |
+
+For the last row, take a flat band between the squares `(±1, ±1, 0)` and `(±3, ±3, 0)`, with a
+cap in the smaller one. At `(1, 1, 0)` the strip faces give `(1, 0, 0)` and `(0, 1, 0)`, and the
+cap gives `(−1, 0, 0)` and `(0, −1, 0)`. With `smooth = 0.7` and `cuts = 2` the
+new verts on that rung are at `(1.3111, 1.3111, 0)` and `(2.0667, 2.0667, 0)`.
+
 **A cap.** A band of four quads joins the square rails `(±1, ±1, 0)` and `(±1, ±1, 1)`, and
 a quad closes the lower one. At `(1, 1, 0)` the strip faces give `(0, 0, 1)` twice and the
 cap gives `(−1, 0, 0)` and `(0, −1, 0)`. All are inner, so the tangent is
@@ -1418,12 +1309,11 @@ For the upper pair the two bands change places, and the tangent at the same vert
 `(1.6136, 1.6136, 0.4489)`. The tangent at `(1, 1, 0)` is `(1, 1, 2)/√6`, from the lower
 band's faces alone.
 
-**A blend that cancels.** In the first row the two unit vectors are opposite if the outer
-strip face is on the same side of the rail as the inner face and in the same plane, and the
-rail is straight at the vert. This is usual beside a branch vertex on flat strips. The sum is
-then zero or rounding error, and rounding error has no meaningful direction. A test there
-needs strips or rails that bend at the vert. On a flat shared rail the two faces are on
-opposite sides, and the vectors add.
+**A sum that cancels only nearly.** Where the vectors cancel in exact arithmetic, as in the
+last two rows of the table under *A zero tangent*, rounding can leave a remainder. It is normalised like any other sum, so the
+tangent is then a unit vector in a direction that rounding decides. The sum cancels exactly on
+rails along the axes. On other flat strips beside a branch vertex, and on flat caps, it often
+does not. A test on such input needs strips or rails that bend at the vert.
 
 *When the tangents are read.* Every pair's tangents are computed and stored before the first
 cut, so no pair reads faces that an earlier one has sliced.
@@ -1431,7 +1321,7 @@ cut, so no pair reads faces that an earlier one has sliced.
 The result, `tan_A` at `v_A` and `tan_B` at `v_B`, is the analogue of the endpoint vertex
 normals that the SUBDIVIDE_EDGES §9.1 arc reads, but computed from face tangents at the rim.
 
-**Step 2 — the per-ring cubic.** Build a cubic Bézier from
+**Step 2 — the cubic of a rung.** Build a cubic Bézier from
 
 ```
    v_A,
@@ -1441,10 +1331,10 @@ normals that the SUBDIVIDE_EDGES §9.1 arc reads, but computed from face tangent
 ```
 
 with `H = handle_len(v_A, tan_A, v_B, tan_B)` the shared handle length of
-§6.2.1.1 (here fed the cut ring's two rim verts and their surface tangents
-rather than PATH's centres and normals). Sample it at the `N + 2` even
-parameters via the same uniform forward-difference evaluator PATH uses; the
-interior `N` samples are the inserted verts' positions for this ring.
+§6.2.1.1 (here fed the rung's two rim verts and their surface tangents
+rather than PATH's centres and normals). Sample it at the `N + 2` evenly spaced
+parameters, as in §6.2.2 step 1. The interior `N` samples are the positions of the
+verts on this rung.
 
 **Worked value (barrel fixture, `smooth = 0.6`, `cuts = 2`).** On the
 §6.2.1.1 barrel — `k = 6`, radii `[1.0, 1.5, 1.7, 1.5, 1.0]`, subdividing the
@@ -1478,75 +1368,41 @@ at `t = 2/3`.*
 
 </details>
 
-against the straight-chord LINEAR points `(1.56667, 0, 1.33333)` and
-`(1.63333, 0, 1.66667)`. The point-to-point gap from each bowed vert to its
-LINEAR counterpart is ≈ 0.041 (`t = 1/3`) and ≈ 0.053 (`t = 2/3`) — note the
-two differ, because that distance conflates the genuine off-chord bow with
-the in-line smoothstep re-spacing (the bowed and LINEAR samples sit at
-*different* parameters along the chord). The bow proper — the perpendicular
-distance from each bowed vert to the chord *line* `v_A → v_B` — is ≈ 0.037
-and ≈ 0.047 (peaking near ≈ 0.049 mid-ring); that is the figure to cross-check
-a SURFACE implementation's off-chord displacement against. **These are the
-oracle's coordinates** (measured with the surrounding-face normals made
-current first; without that normals pass the oracle degenerates to the
-on-chord smoothstep points `(1.55185, 0, 1.25926)` and `(1.64815, 0,
-1.74074)`, per the Step 1 trap — each ≈ 0.069 away from the bowed result,
-which measures the gap between the normals-current and stale-normals oracles,
-*not* a bow off LINEAR). An implementation reproducing the §6.2.1.1
-`H` and this tangent recipe — *and* keeping face normals current — hits the
-bowed coordinates exactly.
+LINEAR puts these verts at `(1.56667, 0, 1.33333)` and `(1.63333, 0, 1.66667)`, about 0.041
+and 0.053 away. That distance has a part along the chord, from the spacing. The perpendicular
+distance from the chord is about 0.037 and 0.047. With face normals of zero the verts are on the
+chord, at `(1.55185, 0, 1.25926)` and `(1.64815, 0, 1.74074)`.
 
-**Step 3 — assign.** Each interior level-`j` vert of this cut ring takes
-the `j`-th interior Bézier sample directly. With `profile_shape_factor`
-set, the sample is then blended toward the straight-path point by the
-per-level falloff (the §6.3 amplitude); at its default the Bézier sample
-stands.
+**Step 3 — assign.** Each interior level-`j` vert of this rung takes the `j`-th interior
+sample. If `profile_shape_factor` is not zero, the sample is then moved along the line from the
+level's reference point on the centre spline (§6.3.3).
 
-**SURFACE at `smooth = 0`: on the chord line, but with smoothstep
-spacing.** The handles are scaled by `smooth`. At `smooth = 0`,
-`handle_A = v_A` and `handle_B = v_B`, so the control polygon is
-`(v_A, v_A, v_B, v_B)` and the cubic collapses *geometrically* onto the
-straight segment `v_A → v_B` — every sample lies on the chord *line*. But
-the equivalence to LINEAR is only **partial**, and the reason is the cubic's
-**parameterization**, not its image. There is no `smooth == 0`
-short-circuit: the forward-difference Bézier is always evaluated, so the
-sample at parameter `t` is the cubic blend `B(t) = t²·(3 − 2t)` (the
-smoothstep curve) of the two endpoints, *not* the uniform lerp `t` that
-LINEAR uses. Smoothstep is non-uniform in the interior: `B(1/3) ≈ 0.259`
-and `B(2/3) ≈ 0.741`, against LINEAR's `1/3 ≈ 0.333` and `2/3 ≈ 0.667`. So
-the interior samples are bunched toward the centre of the chord rather than
-evenly spaced. Two cases follow:
+**Spacing along the chord.** At `smooth = 0` both handles are on the rim verts, and the sample
+at parameter `t` is the blend of the two ends at the smoothstep fraction
+`B(t) = t²·(3 − 2t)`. The cubic is evaluated at `smooth = 0` too, so its samples are not those of
+LINEAR:
 
-- **`cuts = 1` (the lone `t = 1/2` sample): SURFACE == LINEAR exactly.**
-  Smoothstep has a fixed point at the midpoint — `B(1/2) = 1/2` — so the
-  single mid-ring sample lands on the chord midpoint, coinciding with
-  LINEAR's `t = 1/2` lerp point. (This `B(1/2) = 1/2` fixed point is the
-  same fact the §6.2.4 single-ring caveat leans on.)
-- **`cuts ≥ 2` at `smooth = 0`: SURFACE is *near* LINEAR, not exact.** The
-  ring still lies on the chord *line*, but its interior verts sit at the
-  smoothstep positions `B(t_j)`, bunched toward the centre, where LINEAR
-  places them at the even `t_j`. The two agree only at any sample that
-  happens to be the `t = 1/2` fixed point.
+| `cuts` | LINEAR's fractions | `B(t)` |
+|---|---|---|
+| 1 | `1/2` | `1/2` |
+| 2 | `1/3`, `2/3` | `7/27 ≈ 0.259`, `20/27 ≈ 0.741` |
+| 3 | `1/4`, `1/2`, `3/4` | `5/32 ≈ 0.156`, `1/2`, `27/32 ≈ 0.844` |
 
-For `smooth > 0` SURFACE additionally displaces the rings *off* the chord
-line, by a bow whose magnitude scales linearly in `smooth`, bowing each ring
-out toward the estimated surface. Unlike PATH, there is no orientation sweep
-that could move a vert off the chord *line* at `smooth = 0` — the only
-`smooth = 0` deviation from LINEAR is the in-line smoothstep re-spacing
-above.
+Each sample but the middle one moves toward its own rim, so the rows of faces next to the rims
+are narrower than the rows between them. At `smooth > 0` the spacing changes as
+well. §6.2.4 gives it for tangents along the rung, where the samples stay on the chord.
 
 #### 6.2.4 Summary and degeneracies
 
 | Mode | Inserted vert lands on | Diverges from LINEAR when |
 |---|---|---|
 | `LINEAR` | straight chord of its rung at `t_j` | — (baseline) |
-| `PATH` | rim verts transported into each level's minimum-twist frame via the per-level reference-triangle map (§6.2.2 step 3), then blended | either reconciled rim normal is not along the line between the rail centres, *including* at `smooth = 0`; *and* for `cuts ≥ 2` the levels are not evenly spaced (smoothstep at `smooth = 0`) |
-| `SURFACE` | per-ring cubic meeting both rims tangentially | `smooth > 0` (off-chord bulge scales with `smooth`); *and* for `cuts ≥ 2` the interior verts are not evenly spaced (smoothstep `B(t)=t²(3−2t)` at `smooth = 0`) — `cuts = 1` is the only case exact to LINEAR at `smooth = 0` (smoothstep fixes `t = 1/2`) |
+| `PATH` | both ends of the rung, carried into the level's frame (§6.2.2 step 3) and blended | either rim normal is not along the line between the rail centres, at any `smooth`; or `cuts ≥ 2`, where the levels are not evenly spaced (smoothstep at `smooth = 0`) |
+| `SURFACE` | a cubic for each rung, along the surface tangents at its two ends | `smooth > 0` and a tangent is not along the rung; or `cuts ≥ 2`, where the verts are not evenly spaced (smoothstep at `smooth = 0`) |
 
-Degeneracy fallbacks (both modes):
+Special cases:
 
-- **Flat / non-bending strip.** Each mode reproduces LINEAR only under its own
-  conditions, matching the table above:
+- **Strips on which a mode equals LINEAR.** The conditions differ:
   - **PATH** coincides with LINEAR at `cuts = 1` when both reconciled normals lie
     along the line between the rail centres, whatever `smooth` is: every
     minimum-twist frame is then identical. Two parallel planar rings facing each
@@ -1560,8 +1416,9 @@ Degeneracy fallbacks (both modes):
     - a straight rail whose Newell sum is rounding error of `1e-10` or more has a
       normal that the rounding decides.
 
-    At `cuts ≥ 2` PATH differs from LINEAR on every strip at `smooth = 0`, because
-    the levels sit at the smoothstep fractions (§6.2.2 step 1).
+    At `cuts ≥ 2` and `smooth = 0` the levels sit at the smoothstep fractions (§6.2.2 step 1),
+    so PATH differs from LINEAR unless the two centres coincide. If they do, and the strip is
+    flat, PATH equals LINEAR at every `cuts` and `smooth` (§6.2.2, *One centre*).
   - **SURFACE** stays on the chord line at every `smooth` if the tangents at both ends of
     each rung lie along it, as on a lone flat strip with rungs at right angles to straight
     rails. With slanted rungs the cubic leaves the chord even on a flat strip. So where each
@@ -1570,87 +1427,44 @@ Degeneracy fallbacks (both modes):
       so the sample at `t = 1/2` is the chord midpoint.
     - **`cuts ≥ 2`** has its samples on the chord line, at the fraction
       `B(t) + (9/8)·smooth·t·(1 − t)·(1 − 2t)` with `B(t) = t²(3 − 2t)`. At `smooth = 0`
-      that is smoothstep, bunched toward the centre. At `smooth = 8/9` it is `t`, as in
-      LINEAR.
+      that is smoothstep, with the samples nearer their own rims than LINEAR's. A larger `smooth`
+      moves them toward the middle. At `smooth = 8/9` the fraction is `t`, as in LINEAR, and
+      above that the samples are nearer the middle than LINEAR's. The levels of PATH on a
+      straight tube follow the same formula.
 
   A lone flat strip with rungs at right angles to straight rails therefore tests neither
   mode's placement off the chord (§7).
 - **Degenerate rim ring.** A rim whose Newell sum has a length below `1e-10` takes
   the second sum of §6.2.1, which is at right angles to the ring's segments rather
   than along the centre line. If that sum is short too, the normal is
-  `(n_x, n_y, 1)` or `(0, 0, 1)`. A collinear rim does not always get there, since
+  `(n_x, n_y, 1)` or `(0, 0, 1)`. PATH uses the first of these at its own length, in
+  the handles and in the turn (§6.2.2). A collinear rim does not always get there, since
   the rounding of its Newell sum can exceed the limit.
-- **Stale surrounding-face normals (SURFACE only).** The surface tangents of
-  §6.2.3 step 1 read the *stored* normals of the surrounding faces. If those
-  normals are uncomputed (a mesh built without a normals pass), every tangent
-  is zero, the per-ring handles collapse, and SURFACE degenerates to the
-  on-chord smoothstep points at **every** `smooth` — the off-chord bow
-  disappears. This is not a property of the geometry but of the mesh's
-  bookkeeping state; an implementation (and any A/B harness) must refresh
-  face normals before the SURFACE pass to see the genuine `smooth > 0` bow.
-- **Single inserted ring (`cuts = 1`).** There is one interior level
-  (`t = 1/2`); PATH and SURFACE place that one mid-ring by the rules above.
-  All the machinery still applies — the only special case is that the
-  inserted-ring loop over levels has length one. **A testing caveat:** for
-  SURFACE the lone sample sits at the chord *midpoint*, and two effects both
-  land it back on the LINEAR midpoint:
-  - **Smoothstep fixes `t = 1/2`.** The cubic's parameterization is
-    smoothstep `B(t) = t²(3 − 2t)`, and `B(1/2) = 1/2` (§6.2.3). So even when
-    the cubic is a straight chord (`smooth = 0`), the lone mid-ring sample
-    lands on the chord midpoint regardless of tangents — the same fixed point
-    that makes `cuts = 1` SURFACE exactly LINEAR at `smooth = 0`.
-  - **Handle-symmetry bow cancellation.** With `smooth > 0`, a cubic whose
-    two rim handles are near-symmetric about the chord can bow out and back
-    to a point that lands *on* the chord at `t = 1/2`, so even a genuinely
-    bowing cubic can be indistinguishable from LINEAR at the midpoint.
-
-  Either way, a `cuts = 1` SURFACE cut can read as identical to LINEAR even
-  when the cubic genuinely differs off-centre. To exercise an unambiguous
-  SURFACE divergence, sample off-centre with `cuts ≥ 2` (interior levels at
-  `t = 1/3, 2/3, …`): these escape *both* effects — they avoid the
-  smoothstep fixed point (so `smooth = 0` already re-spaces them along the
-  chord) and they sit where a bowed cubic is off the chord. PATH has no such
-  cancellation: its divergence is the frame rotation, which moves the
-  `t = 1/2` vert too.
+- **Zero tangent (SURFACE).** The handle stays on its vert (§6.2.3). Stored face normals
+  that were never computed have this effect on every rung.
+- **Zero or opposite directions (PATH).** The frame is not turned (§6.2.2 step 2).
+- **One inserted ring (`cuts = 1`).** Under SURFACE the sample at `t = 1/2` can be the chord
+  midpoint even at `smooth > 0`. This is so when the two handle offsets add to zero.
+  If they are off the chord, the samples at `cuts ≥ 2` still leave it. PATH's middle vert moves with the turn
+  of the frame.
 
 These two non-linear modes change only positions, so the element-count
 deltas are exactly the §4.1 / §6.1.3 LINEAR deltas; only the inserted
 verts' coordinates differ, and the canonical comparison must therefore be
 position-sensitive (the bucket-by-quantized-position canonical form of
 [`../MESH_COMPARISON.md`](../MESH_COMPARISON.md) is, within the position
-quantum). The Bézier sampling and frame sweep involve trig and so need the
-position tolerance rather than bit-exactness (§7).
+quantum). Positions need a tolerance (§7).
 
 ### 6.3 `profile_shape` / `profile_shape_factor` — the profile amplitude
 
-This row covers the **profile shaping** controlled by `profile_shape`
-(the falloff *curve*) and `profile_shape_factor` (its *amplitude*). It is
-**separate from, and composes on top of**, the `smooth` bulge already
-documented in §6.2:
+The profile scales each inserted ring about the strip's centre path. `profile_shape_factor` is
+the amount, and `profile_shape` selects the curve by which it grows from the rims to the middle
+of the band. Each level has one scalar, its `shape_size`. It is 1 at the rims, and differs from 1
+on the inserted levels if the factor is not zero.
 
-- The **off-chord bulge that scales with `smooth`** is the §6.2 story.
-  SURFACE's tangent-matched cubic (§6.2.3) and PATH's frame-carried
-  cross-section (§6.2.2) are *where* the inserted rings land for a given
-  `smooth`. That displacement is fully distilled in §6.2 and is **not**
-  re-derived here.
-- The **profile** of this section is a *second*, independent modulation:
-  a per-level scalar `shape_size` that is **1.0 at the default** and is
-  driven *off* 1.0 only when `profile_shape_factor ≠ 0`. It re-scales the
-  inserted rings — pushing the band's *middle* rings further out (or
-  pulling them in) than its *edge* rings — to round or sharpen the
-  cross-section's silhouette across the cut span. `profile_shape` picks
-  the falloff curve that shapes how that re-scaling tapers from the band's
-  centre to its rims; `profile_shape_factor` is its amplitude.
-
-The two are orthogonal: `smooth` sets *how far off the chord* a ring is
-placed; the profile sets *how that off-chord amount is modulated across
-the levels of the band*. With `smooth = 0` the rings sit on the chord line
-(§6.2.3) and the profile still re-scales their positions toward/away from
-the chord per the rules below — so `profile_shape_factor` has a visible
-effect even at `smooth = 0` (it is **not** gated on `smooth`). Conversely
-`smooth > 0` with `profile_shape_factor = 0` is the plain §6.2 bulge with
-no profile modulation. The single gate for *this* row is
-`profile_shape_factor ≠ 0`.
+`smooth` and the profile are independent. `smooth` shapes the curves of §6.2 on which the verts
+are placed, and the profile then scales the result. With `smooth = 0` the profile still moves the
+verts. With a factor of zero this section does nothing, and the placement is that of §6.2.
 
 #### 6.3.1 The per-level shape-size cache
 
@@ -1689,33 +1503,20 @@ As an illustrative one-level evaluation:
    }
 ```
 
-Two load-bearing details:
+Levels at the same distance from the two rims have the same `shape_size`. With `cuts = 2` both
+inserted levels have the tent height `2/3`. The middle level of an odd number of cuts has the
+height 1.
 
-1. **The tent makes the profile symmetric about the band centre.** `u` runs
-   `0 → 1` across the levels, but stage 2 folds it to a *tent* that is `0`
-   at both ends and `1` at the centre level. So the two end levels (the
-   rims, `i = 0` and `i = resolu − 1`) always get `tent = 0` → `shaped = 0`
-   → `shape_size = 1.0` (no scaling — and those rim verts are not moved
-   anyway), while the centre of the band gets the full `shaped` height. A
-   band of `cuts = 2` (so `resolu = 4`, levels `0,1,2,3`) gives the two
-   interior levels `i = 1, 2` the *same* tent height `2/3` — the profile is
-   mirror-symmetric, never lopsided toward one rim. (For odd `cuts` the
-   centre level lands exactly on `tent = 1`; for even `cuts` the two
-   centre-most interior levels straddle it symmetrically.)
-2. **The amplitude is `1.0 + shaped · factor`, an additive offset from
-   unity.** At `profile_shape_factor = 0` this is exactly `1.0` for every
-   level (the no-op default). A **positive** factor pushes the interior
-   levels' `shape_size` *above* 1.0 (rings bow further from the chord — a
-   rounder, more barrelled silhouette); a **negative** factor pulls them
-   *below* 1.0 (rings pinch toward the chord — a waisted silhouette). The
-   factor is unbounded in principle; the rim levels are pinned at `1.0`
-   regardless because their `shaped` is `0`.
+A positive factor gives inserted levels a `shape_size` above 1, and a negative one a
+`shape_size` below 1. The factor has no limits. Below `-1` the size can be negative, which puts
+the ring on the other side of the centre path (§6.3.3).
 
 #### 6.3.2 The falloff curve family
 
 `profile_shape` selects which curve maps the tent height `tent ∈ [0, 1]`
-to the shaped height `shaped ∈ [0, 1]` (roughly — some curves can exceed
-the unit range slightly). This is the **same falloff-curve family** that
+to the shaped height. Each of the six maps `[0, 1]` into `[0, 1]`, rises all the
+way, and takes 0 to 0 and 1 to 1. Only the multiplication by the factor (§6.3.1) can
+give more than 1. This is the same falloff-curve family that
 shapes the off-chord magnitude in `subdivide_edges`
 ([`SUBDIVIDE_EDGES.md`](SUBDIVIDE_EDGES.md) §9.1.3); the curves are
 identical functions, only the quantity they shape differs (there, the arc
@@ -1732,122 +1533,79 @@ magnitude; here, the per-level shape-size). Each is a pure scalar function
 | `INVERSE_SQUARE` | `v·(2 − v)` | Eased rise, like a downward parabola arc |
 
 ```
-   falloff_curve shapes (v on x-axis 0→1, f(v) on y-axis 0→1):
+   shaped height against tent height v
 
-   1 ┤            ROOT ╱▔▔▔   SPHERE ╱▔▔
-     │        ╱▔▔▔        ╱▔▔
-     │     SMOOTH╱     ╱  LINEAR (diagonal)
-     │      ╱        ╱   ╱
-     │    ╱       ╱    ╱    SHARP ╲
-     │  ╱     ╱      ╱        ╲▁▁╱
-   0 ┤▁╱▁▁╱▁▁▁▁▁▁▁▁╱▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁
-     0                              1
+   P SPHERE   R ROOT   I INVERSE_SQUARE   M SMOOTH   L LINEAR   S SHARP
+   * all six. Where traces meet, one letter is drawn.
+
+   1 ┤                                       PPPPPPPPPRR*
+     │                                PPPPPPPIIIIRRRRRLS
+     │                          PPPPPP IIII  RRRR LLLSS
+     │                      PPPP    III  RRRR   LL  S
+     │                   PPP     III RRRRMM  LLL   S
+     │                PPP     IIIRRRR  MM  LL    SS
+     │              PP      IRRRR    MM LLL     S
+     │           PPP      RRR       M LL      SS
+     │          P      RRR        MMLL      SS
+     │        PP    RRRI        MML        S
+     │       P    RRII        LML        SS
+     │     PP   RR I        LMM        SS
+     │    P   RR II      LLMM        SS
+     │   P  RR II      LL M        SS
+     │  P RR  I     LLL MM       SS
+     │   R  II    LL  MM      SSS
+     │ PR  I   LLL  MM     SSS
+     │ R  I  LL   MM    SSS
+     │  IILLL  MMM  SSSS
+     │ ILL MMMMSSSSS
+   0 ┤*MMMMSSS
+     └───────────────────────────────────────────────────
+      0                       1/2                       1
 ```
+
+The order from the top changes along the axis:
+
+| `v` | `SPHERE` | `ROOT` | `INVERSE_SQUARE` | `SMOOTH` | `LINEAR` | `SHARP` |
+|---|---|---|---|---|---|---|
+| `0.25` | `0.661` | `0.5` | `0.4375` | `0.1563` | `0.25` | `0.0625` |
+| `0.5` | `0.866` | `0.707` | `0.75` | `0.5` | `0.5` | `0.25` |
+| `0.75` | `0.968` | `0.866` | `0.9375` | `0.8438` | `0.75` | `0.5625` |
+
+At `cuts = 1` the only inserted level has `v = 1`, so all six curves give the same mesh.
 
 `LINEAR` here is the **identity falloff** (the tent passes straight
 through) — distinct from `interp_mode = LINEAR`, which is about chord
-*placement*. The default `SMOOTH` is plain smoothstep `3v² − 2v³`. Note
-this falloff smoothstep is `3v² − 2v³`, the **same algebraic curve** as the
-SURFACE Bézier blend `B(t) = t²(3 − 2t)` of §6.2.3 — they are equal, but
-they act on different inputs (the falloff on the symmetric *tent height*,
-the Bézier on the *level parameter*) and serve different roles, so do not
-conflate them.
-
-A degenerate-input note: `SPHERE`'s `√(2v − v²)` and `ROOT`'s `√v` are real
-for all `v ∈ [0, 1]` (`2v − v² = v(2 − v) ≥ 0` on that range), so no clamp
-is needed for in-range tent heights.
+placement. The default `SMOOTH` is the same polynomial as the smoothstep fraction
+`B(t)` of §6.2.3. Here its argument is the tent height, and there the level
+parameter.
 
 #### 6.3.3 How the shape-size is applied (per interp_mode)
 
-The `shape_size[i]` cache modulates the inserted verts differently in each
-of the three placement modes. In **all** three, the rim levels
-(`i = 0`, `i = resolu − 1`) are untouched (their `shape_size` is `1.0` and
-those verts are the original rim verts, never moved); only the interior
-levels `i = 1 .. cuts` are re-scaled.
+The rim levels are not touched. On the inserted levels, `i = 1 .. cuts`, the three modes use
+`shape_size[i]` as follows. With several pairs, the centres are those of the vert's own pair
+(§6.2.1).
 
-- **`LINEAR` and `SURFACE` — blend along the line from the strip's centre
-  axis toward the placed vert.** For these two modes the shape-size is
-  applied as a **lerp of the already-placed vert position toward (or past) a
-  per-level reference point on the strip's centre axis**, using `shape_size`
-  as the lerp parameter. The reference is *not* the vert's own rung chord
-  point — that is exactly `placed_co` under LINEAR, so referencing it would
-  make the lerp a no-op. The reference is a point on the **strip's
-  lengthwise centre axis**, which is generally a *different* point in space:
-  the displacement runs from that central axis outward to the placed vert,
-  so re-scaling it pushes the interior rings radially away from (or pulls
-  them toward) the centre of the band — the silhouette-rounding the profile
-  is for.
-
-  With several pairs, the centres and the reference points below are those of the vert's
-  own pair (§6.2.1).
-
-  Let `placed_co` be the vert's position from the mode's own placement (the
-  §6.2.3 cubic sample for SURFACE, or the straight rung-chord point for
-  LINEAR), and let `ref_co[i]` be the level-`i` reference point on the
-  centre axis. **Both modes share the same reference construction:** the two
-  rim rings (rails — §2) are each reduced to a single **centre point**,
-  `center_A` and `center_B`, by the §6.2.1 edge-length-weighted mean. These
-  are the endpoints of the strip's lengthwise centre path (the same
-  `center_A`/`center_B` PATH and SURFACE build their splines between).
-  `ref_co[i]` is the level-`i` point along the path between them:
-
-  - For **LINEAR**, `ref_co[i]` is the **straight** centre-axis point —
-    the lerp of the two rim centres at the level fraction,
-    `(1 − t_i)·center_A + t_i·center_B` with `t_i = i / (resolu − 1)`. (This
-    is the rim-*centre* line, distinct from the level's rung-chord point
-    `(1 − t_i)·v_A + t_i·v_B` unless the rung happens to pass through the
-    axis.)
-  - For **SURFACE**, `ref_co[i]` is the level-`i` point on the **centre
-    spline** — the cubic Bézier through `center_A`/`center_B` with handles
-    `center_A + smooth·H·normal_A`, `center_B + smooth·H·normal_B` (the same
-    per-strip spline the §6.2.2 PATH setup samples). It is built and sampled
-    whenever the profile cache is active, even under SURFACE, because the
-    profile needs a smooth centre reference to blend against. At
-    `smooth = 0` the handles collapse and this spline runs along the
-    straight centre-axis line LINEAR uses, but its samples sit at the smoothstep
-    fractions `B(t_i)`, not at `t_i` (§6.2.2 step 1).
-
-  The final position is
+- **`LINEAR` and `SURFACE`** scale the vert's offset from a reference point on the strip's centre
+  path. Let `placed_co` be the vert's position from the mode's own placement:
 
   ```
-     final_co = lerp(ref_co[i], placed_co, shape_size[i])
-              = ref_co[i] + shape_size[i] · (placed_co − ref_co[i])
+     final_co = ref_co[i] + shape_size[i] · (placed_co − ref_co[i])
   ```
 
-  So `shape_size = 1.0` leaves `placed_co` exactly (the no-op default);
-  `shape_size > 1.0` **extrapolates past** `placed_co`, away from the
-  centre axis (pushing the ring further out — a rounder silhouette);
-  `shape_size < 1.0` pulls it back toward the axis (a waisted silhouette;
-  note `shape_size` can go below 0 or above 2 for large `|factor|`, and the
-  lerp follows linearly — there is no clamp). The displacement direction is
-  `placed_co − ref_co[i]`, i.e. *the radial vector from the strip's centre
-  axis out to the placed vert*, scaled by `shape_size`.
+  - For **LINEAR**, `ref_co[i]` is `(1 − t_i)·center_A + t_i·center_B` with
+    `t_i = i / (resolu − 1)`.
+  - For **SURFACE**, `ref_co[i]` is `path[i]`, the sample of PATH's centre spline (§6.2.2 step 1)
+    with the same `smooth`. The rim normals and the handle length of that spline are needed only
+    for this, and only if the factor is not zero. At `smooth = 0` the reference point and the
+    vert are both at the smoothstep fraction `B(t_i)`, one on the centre line and one on the rung.
 
-  This is why the profile is visible **even at `smooth = 0`** under *both*
-  LINEAR and SURFACE: `placed_co` (the rung chord/smoothstep point, off the
-  axis) and `ref_co[i]` (on the axis) are distinct points, so a
-  `shape_size ≠ 1` slides the vert along the radial vector between them. The
-  earlier no-op concern — "LINEAR's reference equals its placed point, so
-  the lerp does nothing" — only arises if `ref_co[i]` is mistakenly taken as
-  the rung's own chord point; taking it from the **rim-centre line** removes
-  it. Under SURFACE at `smooth = 0`, `placed_co` and `ref_co[i]` both sit at the
-  smoothstep fraction `B(t_i)`, one along the rung's chord and the other along the
-  centre axis. Their spacing therefore adds nothing to the displacement, and a rung
-  that lies on the axis is not moved by the profile, as under LINEAR.
+  A size above 1 moves the vert away from the centre path, and a size below 1 toward it. There
+  is no clamp: a negative size puts the vert on the other side. The
+  reference is not on the vert's own rung, so LINEAR's verts move too. A rung that lies on the
+  centre line is not moved.
 
-- **`PATH` — scale the per-level reference triangle.** PATH does not lerp.
-  Instead `shape_size[i]` is the **leg length `s`** of level `i`'s
-  reference triangle (§6.2.2 step 3): the unit right-isosceles triangle's
-  two legs are scaled to length `s = shape_size[i]` before the triangle is
-  rotated and planted. With `s ≠ 1` the per-level triangles are **no longer
-  congruent** to the rim triangles, so the triangle-transport's
-  `√(area_dst / area_src)` term (§6.2.2 step 3) genuinely widens (`s > 1`)
-  or pinches (`s < 1`) the carried cross-section. This is the affine,
-  non-rigid regime the §6.2.2 transport was built to handle: at the default
-  `s = 1` every triangle is congruent and the transport is rigid; the
-  profile factor is exactly what makes the triangles differ in size and
-  engages the area-ratio scaling. The rim triangles (levels `0` and
-  `resolu − 1`) keep `s = 1` since their `shape_size` is `1.0`.
+- **`PATH`** uses `shape_size[i]` as the `s` of §6.2.2 step 3. The carried section is scaled
+  about `path[i]`, the height over its plane included.
 
 #### 6.3.4 Worked shape-size values (`cuts = 2`)
 
@@ -1865,16 +1623,8 @@ interior shaped height, then `shape_size = 1 + shaped · profile_shape_factor`:
 | `LINEAR` | `2/3 ≈ 0.6667` | `1.3333` | `0.6667` |
 | `INVERSE_SQUARE` | `(2/3)·(4/3) ≈ 0.8889` | `1.4444` | `0.5556` |
 
-The rim levels stay `shape_size = 1.0` for every curve. These are the
-per-level multipliers a parity implementation must reproduce before the
-§6.3.3 application step; the curve choice changes the interior amplitude
-but never the symmetric, rim-pinned shape of the cache.
-
-**Worked positions — flat closed band under LINEAR.** To see these
-multipliers produce a *visible* displacement under LINEAR (and confirm the
-§6.3.3 reference is the centre axis, not the rung chord), take a flat closed
-band whose two rim rings are the unit `k`-gons at `z = 0` and `z = h` (the
-`quad_band_closed`-style cylinder of §4). The two rim centres are
+**Worked positions: a cylinder under LINEAR.** Take a closed
+band whose two rim rings are the unit `k`-gons at `z = 0` and `z = h`. The two rim centres are
 `center_A = (0, 0, 0)` and `center_B = (0, 0, h)`, so the strip's centre
 axis is the `z`-axis segment between them. For `cuts = 2` the LINEAR
 reference points are `ref_co[1] = (0, 0, h/3)` and `ref_co[2] = (0, 0, 2h/3)`
@@ -1907,44 +1657,17 @@ the four dots. Both rim endpoints stay at radius 1.*
 
 </details>
 
-At `factor = 0` the same rung's verts stay at `placed` — radius `1.0`. So the
-profile pushes both interior rings from radius `1.0` out to radius `1.3704`,
-a plainly visible (and `factor`-dependent) change with no off-chord
-`smooth`/normal/tangent machinery in play. A negative `factor` (e.g.
-`shape_size = 0.6296`) pulls them *in* to radius `0.6296`. This is the
-displacement the flat-band non-vacuity guard observes; the `z` coordinate is
-untouched because the rung chord and the centre axis are parallel here, so
-the entire effect is the radial re-scale.
+At `factor = 0` the same verts stay at radius 1. With `factor = -0.5` they are at radius
+`0.6296`. The `z` coordinate does not change, because the rung is parallel to the centre
+axis.
 
-#### 6.3.5 Equivalence and testing notes
+#### 6.3.5 Testing the profile
 
-The profile is **positions-only**, exactly like `interp_mode` (§6.2.4) and
-`smooth` — it never changes which rungs are split or how strip quads are
-sliced. So the element-count deltas are the §4.1 / §6.1.3 LINEAR deltas;
-only the inserted verts' coordinates differ, and the canonical comparison
-must be **position-sensitive** (the bucket-by-quantized-position form of
-[`../MESH_COMPARISON.md`](../MESH_COMPARISON.md), within the position
-quantum). The shape-size involves the falloff curves' `√`/polynomial math
-and so needs the position tolerance rather than bit-exactness.
-
-A `profile_shape_factor`-driven test must guard against vacuity the same
-way the §6.2 interp tests do: run the same `(fixture, interp_mode, smooth,
-cuts)` with `profile_shape_factor = 0` (the contrast) and assert the
-non-zero-factor result **differs**, so a fixture/parameter choice that
-silently leaves `shape_size = 1` everywhere cannot pass meaninglessly. And
-the `profile_shape` *curve* axis is best pinned by holding `factor` fixed
-and varying only `profile_shape`, asserting two different curves
-(e.g. `SHARP` vs `SPHERE`) produce *different* placements — since they
-yield different `f(2/3)` (§6.3.4) and hence different interior `shape_size`.
-The simplest non-vacuous fixture is a flat-ish band under LINEAR with
-`cuts = 2`: the profile re-scales the two interior rings **radially from the
-strip's centre axis** by the §6.3.4 multipliers (the §6.3.3 worked-positions
-example shows radius `1.0 → 1.3704` for `SMOOTH`/`factor = 0.5`), which is
-observable without any of the §6.2 normal/tangent machinery. (Note the
-reference point under LINEAR is the rim-*centre* line, **not** the rung's own
-chord — taking the rung chord would make the lerp a no-op; §6.3.3.) (Under SURFACE the stored-normals trap of §6.2.3
-still applies if the surface bow is also being exercised; under pure-LINEAR
-profile shaping it does not, since LINEAR reads no face normals.)
+The profile changes positions only. Compare each result with the same call at
+`profile_shape_factor = 0`, and check that a vert moved. A rung that passes through the
+reference points is not moved by any factor. To tell the curves apart use `cuts ≥ 2`, since
+at `cuts = 1` they agree (§6.3.2). Two cuts are enough: the six values of `f(2/3)` in §6.3.4
+differ.
 
 ### 6.4 `faces.out` output slot
 
@@ -1980,9 +1703,9 @@ free blocks of a record's size in a chosen order just before the call.
 
 Positions are compared with a tolerance. Core cut verts are a
 single lerp at `t = 0.5`; for `interp_mode = LINEAR`, `smooth = 0` the
-result is bit-stable up to the canonical position quantum. The
-non-linear interp modes and the `smooth` profile introduce
-trig/tangent math and need tolerances.
+result is bit-stable up to the canonical position quantum. The other modes and the
+profile need a tolerance. Under PATH it has to grow with the size of the strip and its distance
+from the origin, and shrink with the gap between levels (§6.2.2, *Rounding*).
 
 Strong A/B cases to cover (building on the fixtures in
 `bmesh-compat-tests/src/fixtures.rs`):
@@ -2024,54 +1747,25 @@ Strong A/B cases to cover (building on the fixtures in
 - **`cuts = 0`.** On a strip whose pair is joined and on one whose pair is not. The mesh is
   the same and `faces.out` differs (§6.4).
 
-- **`interp_mode = PATH` / `SURFACE` on a non-planar strip.** Both modes
-  are positions-only and must be pinned *position-sensitively* against the
-  BMesh oracle. Crucially, the two modes diverge from LINEAR under
-  *different* geometric conditions, so they need *different* fixtures — a
-  single "folded strip" does not suffice for both, and the foundational
-  flat `coplanar_strip` is the wrong input for either *off-chord* divergence
-  (its rails are straight and at right angles to the line between their centres, so
-  no mode leaves the chord). Note one subtlety for
-  SURFACE: at `cuts ≥ 2` it re-spaces its interior verts along the chord by
-  smoothstep even at `smooth = 0` (§6.2.3), so SURFACE is *near* LINEAR, not
-  exactly LINEAR, on a flat `cuts ≥ 2` strip — the *off-chord* divergence
-  below is the separate, `smooth > 0` effect:
-  - **PATH** diverges when a reconciled rim normal is not along the line between
-    the rail centres (§6.2.4), *even at `smooth = 0`*. A **twisted** strip (each
-    rung rotated about the length axis, so the rims spiral into non-parallel
-    planes) gives such normals. For a fixture that does not depend on rounding or on
-    the short-sum rules, give each rail a Newell sum well above `1e-10`, so not a
-    straight rail; §6.2.1's short sums need fixtures of their own.
-  - **SURFACE** diverges *off the chord* only for `smooth > 0` (§6.2.3),
-    and only when a rim vert's tangent is not along its rung. (Its `smooth = 0` `cuts ≥ 2` smoothstep
-    re-spacing stays *on* the chord line and is the separate, in-line
-    deviation noted above.)
-    A lone strip of rectangles has tangents along the rungs, and is vacuous. Slanted
-    rungs, twisted quads, a cap or a neighbouring band can turn a tangent off its rung;
-    subdividing an **interior band of a
-    curved (bulging) tube** gives the rims neighbouring bands whose tangents
-    lean radially off the chord, bowing the per-ring cubic. Sample the bow
-    **off-centre** (`cuts ≥ 2`): a lone `cuts = 1` mid-ring's `t = 1/2`
-    sample can cancel back onto the chord (§6.2.4 single-ring caveat).
-    **Critically — refresh the surrounding faces' normals before running the
-    SURFACE oracle.** The tangent estimate of §6.2.3 step 1 reads stored face
-    normals; a fixture built without a normals pass leaves them zero, the bow
-    collapses, and the oracle degenerates to the on-chord smoothstep points
-    (§6.2.3 step 1 trap / §6.2.4 stale-normals degeneracy). A harness that
-    skips the refresh will pin a *bow-free* oracle whose only deviation from
-    LINEAR is the smoothstep re-spacing — and the non-vacuity guard below
-    still passes (smoothstep alone makes SURFACE ≠ LINEAR), so the trap is
-    silent. To pin the genuine `smooth > 0` bow, update face normals first;
-    the worked barrel coordinates in §6.2.3 step 2 are the *normals-current*
-    oracle.
-  - Each case should carry a **non-vacuity guard**: run LINEAR on the same
-    fixture and assert the non-linear result differs, so a too-flat fixture
-    cannot silently make the assertion meaningless. (Note the guard does
-    **not** distinguish a real off-chord bow from the on-chord smoothstep
-    re-spacing — both make SURFACE ≠ LINEAR. For SURFACE at `smooth > 0`,
-    pair it with the normals refresh above, or additionally assert the bow's
-    *off-chord* magnitude directly, to be sure the bow — not just the
-    re-spacing — is being exercised.)
+- **`interp_mode = PATH` and `SURFACE` on a strip that bends.** Compare positions, and check
+  that a vert moved from its place under LINEAR. The two modes need different strips, and a lone
+  strip of rectangles moves no vert off its rung in either (§6.2.4).
+  - **PATH** needs a rim normal that is not along the line between the rail centres, as on a
+    strip whose rungs turn about its length. Unless the test is about the second sum or the
+    rounding of the first, avoid straight rails (§6.2.1). Run `smooth` 0 and above.
+  - **SURFACE** needs `smooth > 0`, current face normals and a tangent that is not along its
+    rung: slanted rungs, twisted quads, a cap, or a neighbouring band on a tube whose radius
+    changes. Use `cuts ≥ 2`. The spacing alone already differs from LINEAR there, so check the
+    move against the same call at `smooth = 0`.
+
+- **Input on which a direction is degenerate.** Each of these has a rule of its own, and
+  positions that no other rule gives:
+  - a rim normal `(n_x, n_y, 1)` on either rim and on both (§6.2.2, example);
+  - a tangent of zero at one end and at both (§6.2.3);
+  - directions just under and just over the limit of §6.2.1.1, with a chord that has a part along
+    their cross product;
+  - a straight tube at `smooth = 4` with two and three cuts, and a flat band about one centre
+    (§6.2.2).
 
 - **`cuts ≥ 2` open strip and closed band.** The §6.1 multi-ring band:
   `cuts = N` inserts `N` parallel rings, splitting the strip into `N + 1`
